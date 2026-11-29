@@ -17,6 +17,7 @@
 	import PinToSidebar from '$lib/catasong/PinToSidebar.svelte';
 	import Smoke from '$lib/catasong/Smoke.svelte';
 	import SongLinks from '$lib/catasong/SongLinks.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
@@ -27,9 +28,9 @@
 	type Try = { text: string; verdict: 'wrong' | 'artist' | 'skip' };
 	type Song = { id: number; title: string; artist: string; artistId: number; cover: string | null; album: string | null };
 	type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
-	type Today = { genre: string; label: string; play: { tries: Try[]; done: boolean; won: boolean }; stats: Stats; answer: Song | null; msToNext: number };
 	type Found = { id: number; title: string; artist: string; artistId: number };
-	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; best: number };
+	type Today = { genre: string; label: string; play: { tries: Try[]; done: boolean; won: boolean }; stats: Stats; answer: Song | null; msToNext: number; choices?: Found[] };
+	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; best: number; choices?: Found[] };
 
 	const steps = untrack(() => data.steps);
 	const LONGEST = steps[steps.length - 1];
@@ -43,11 +44,15 @@
 	let queued: { genre: string; round: Endless } | null = null;
 	let empty = $state(false);
 	let loading = $state(true);
+	/** Multiple choice: four songs to pick from instead of typing (as in Guess the Anime). */
+	let pickFromFour = $state(false);
 	let covers = $state<string[]>([]);
 	let showGenres = $state(false);
 	let typedGenre = $state('');
 	let genreMissing = $state(false);
 	let shake = $state(0);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	const endlessMode = $derived(data.mode === 'endless');
 	const game = $derived(endlessMode ? endless : today);
@@ -251,6 +256,11 @@
 		}
 	}
 
+	function songMenu(event: MouseEvent, song: Found) {
+		menuItems = [{ label: `Guess ${song.title}`, run: () => void send(song) }];
+		at = menuAt(event, menuItems.length);
+	}
+
 	/* ------------------------------------------------------------ what moves with the music */
 
 	let elapsed = $state(0);
@@ -380,6 +390,10 @@
 					<button type="button" class:active={!endlessMode} onclick={() => pickMode('daily')}>Daily</button>
 					<button type="button" class:active={endlessMode} onclick={() => pickMode('endless')}>Endless</button>
 				</div>
+				<div class="modes" role="group" aria-label="How you answer">
+					<button type="button" class:active={pickFromFour} onclick={() => (pickFromFour = true)}>Multiple choice</button>
+					<button type="button" class:active={!pickFromFour} onclick={() => (pickFromFour = false)}>Type it</button>
+				</div>
 				<span class="day">
 					{endlessMode ? data.label : `Today · ${data.label}`}
 					{#if endlessMode && endless}<span class="streak tabular">Streak {endless.streak} · Best {endless.best}</span>{/if}
@@ -424,7 +438,22 @@
 					<div class="viz"><Visualizer {player} /></div>
 				</div>
 
-				{#if !done && !loading && game}
+				{#if !done && !loading && game && pickFromFour && game.choices?.length}
+					<div class="choices">
+						{#each game.choices as song (song.id)}
+							{@const missed = tries.some((t) => t.text === `${song.title} · ${song.artist}`)}
+							<button type="button" class="choice-btn" class:wrong={missed} disabled={missed} onclick={() => send(song)} oncontextmenu={(event) => songMenu(event, song)}>
+								<span>{song.title}</span>
+								<span class="choice-alt">{song.artist}</span>
+							</button>
+						{/each}
+					</div>
+					<div class="choice-skip">
+						<button type="button" class="skip" onclick={() => send(null)}>
+							{step + 1 < steps.length ? `Skip +${+(steps[step + 1] - steps[step]).toFixed(1)}s` : 'Give up'}
+						</button>
+					</div>
+				{:else if !done && !loading && game}
 					<div class="guess-row">
 						<div class="guess">
 							<input
@@ -440,7 +469,7 @@
 							{#if found.length}
 								<ul class="suggestions" role="listbox">
 									{#each found as song, i (song.id)}
-										<li role="option" aria-selected={i === highlighted}>
+										<li role="option" aria-selected={i === highlighted} oncontextmenu={(event) => songMenu(event, song)}>
 											<button type="button" class:highlighted={i === highlighted} onmouseenter={() => (highlighted = i)} onclick={() => send(song)}>
 												<span>{song.title}</span>
 												<span class="by">{song.artist}</span>
@@ -481,6 +510,7 @@
 			{/if}
 		</section>
 
+		{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 		<p class="credit">Songs from Deezer.</p>
 	</div>
 </div>
@@ -718,6 +748,58 @@
 		justify-content: space-between;
 		align-items: center;
 		gap: 10px;
+	}
+	.choices {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 10px;
+	}
+	.choice-btn {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		padding: 14px 16px;
+		border-radius: 14px;
+		border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+		background: color-mix(in srgb, var(--surface) 80%, transparent);
+		backdrop-filter: blur(8px);
+		color: var(--ink);
+		font-weight: 600;
+		font-size: 0.95rem;
+		text-align: left;
+		cursor: pointer;
+		transition: transform 0.12s ease, border-color 0.2s ease, background 0.2s ease;
+	}
+	.choice-btn:hover:not(:disabled) {
+		transform: translateY(-1px);
+		border-color: color-mix(in srgb, var(--cs-hot) 60%, transparent);
+	}
+	.choice-btn:active:not(:disabled) {
+		transform: scale(0.97);
+	}
+	.choice-btn:disabled {
+		cursor: default;
+	}
+	.choice-btn.wrong {
+		border-color: color-mix(in srgb, #e5484d 60%, transparent);
+		background: color-mix(in srgb, #e5484d 15%, var(--sunk));
+		color: var(--ink-faint);
+		text-decoration: line-through;
+	}
+	.choice-alt {
+		font-weight: 500;
+		font-size: 0.82rem;
+		color: var(--ink-soft);
+	}
+	.choice-skip {
+		display: flex;
+		justify-content: flex-end;
+	}
+	@media (max-width: 640px) {
+		.choices {
+			grid-template-columns: 1fr;
+		}
 	}
 	.modes {
 		display: inline-flex;

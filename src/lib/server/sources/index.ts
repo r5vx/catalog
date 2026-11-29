@@ -22,6 +22,7 @@ import {
 	aniwaveEpisodes,
 	aniwaveShareKey,
 	aniwaveHasSoftSub,
+	aniwaveSubIsClean,
 	type AniwaveEntry,
 	type AniwaveEpisode
 } from './aniwave';
@@ -234,21 +235,34 @@ function specialName(label: string, names: string[], episodeTitle: string, numbe
 }
 
 /**
- * One episode's files on Aniwave: Japanese audio (without subtitles in the picture when the series
- * has that, `clean`; otherwise with them) and the English dub, whichever it has.
+ * Which Japanese-audio copy a series has on Aniwave: S-Sub ('ssub', clean picture), a plain "Sub"
+ * whose picture is clean after all ('sub-clean': its subtitles are tracks in the playlist), or
+ * only the one with subtitles burned in ('sub').
  */
-function copiesOf(id: number, e: AniwaveEpisode, name: string, clean: boolean): FileOption[] {
+type AniwavePicture = 'ssub' | 'sub-clean' | 'sub';
+
+async function aniwavePicture(id: number): Promise<AniwavePicture> {
+	if (await aniwaveHasSoftSub(id)) return 'ssub';
+	return (await aniwaveSubIsClean(id).catch(() => false)) ? 'sub-clean' : 'sub';
+}
+
+/**
+ * One episode's files on Aniwave: Japanese audio (without subtitles in the picture unless the
+ * series only has a copy with them, `picture`) and the English dub, whichever it has.
+ */
+function copiesOf(id: number, e: AniwaveEpisode, name: string, picture: AniwavePicture): FileOption[] {
 	const list: FileOption[] = [];
 	if (e.sub) {
+		const burnedIn = picture === 'sub';
 		list.push({
 			fid: -1,
 			quality: '1080p',
-			name: `${name} · Japanese audio${clean ? '' : ', subtitles in the picture'}`,
+			name: `${name} · Japanese audio${burnedIn ? ', subtitles in the picture' : ''}`,
 			size: '',
 			source: 'Aniwave',
 			audio: 'Japanese',
-			...(clean ? {} : { burnedIn: true }),
-			shareKey: aniwaveShareKey(id, e.number, clean ? 'ssub' : 'sub')
+			...(burnedIn ? { burnedIn: true } : {}),
+			shareKey: aniwaveShareKey(id, e.number, picture === 'ssub' ? 'ssub' : 'sub')
 		});
 	}
 	if (e.dub) {
@@ -286,7 +300,7 @@ export async function aniwaveFilm(title: string, year: string): Promise<FileOpti
 	if (!entry) return null;
 	const first = (await aniwaveEpisodes(entry.id))[0];
 	if (!first) return null;
-	const files = copiesOf(entry.id, first, entry.name, await aniwaveHasSoftSub(entry.id));
+	const files = copiesOf(entry.id, first, entry.name, await aniwavePicture(entry.id));
 	return files.length ? files : null;
 }
 
@@ -305,7 +319,7 @@ export async function aniwaveFiles(show: TmdbShow, title: string): Promise<Map<s
 		const names = await namesFor(show, title);
 		const placed = await placeAniwave(show, title);
 		// Series with no Japanese copy free of burned-in subtitles offer the burned-in one instead.
-		const softSub = new Map(await Promise.all(placed.map(async (p) => [p.id, await aniwaveHasSoftSub(p.id)] as const)));
+		const picture = new Map(await Promise.all(placed.map(async (p) => [p.id, await aniwavePicture(p.id)] as const)));
 		for (const p of placed) {
 			const episodes = await aniwaveEpisodes(p.id);
 			for (const e of episodes) {
@@ -316,7 +330,7 @@ export async function aniwaveFiles(show: TmdbShow, title: string): Promise<Map<s
 					: p.label
 						? specialName(p.label, names, e.title, e.number, episodes.length)
 						: e.title || undefined;
-				const list = copiesOf(p.id, e, `${show.name} S${p.season}E${episode}`, softSub.get(p.id) ?? true);
+				const list = copiesOf(p.id, e, `${show.name} S${p.season}E${episode}`, picture.get(p.id) ?? 'ssub');
 				if (list.length) files.set(`${p.season}-${episode}`, { files: list, name });
 			}
 		}

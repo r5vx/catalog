@@ -101,8 +101,22 @@
 			draw.globalAlpha = 1;
 			frame = requestAnimationFrame(paint);
 		};
-		frame = requestAnimationFrame(paint);
-		return () => cancelAnimationFrame(frame);
+		const update = () => {
+			cancelAnimationFrame(frame);
+			if (document.hidden || !document.hasFocus()) return;
+			last = performance.now();
+			frame = requestAnimationFrame(paint);
+		};
+		update();
+		window.addEventListener('blur', update);
+		window.addEventListener('focus', update);
+		document.addEventListener('visibilitychange', update);
+		return () => {
+			cancelAnimationFrame(frame);
+			window.removeEventListener('blur', update);
+			window.removeEventListener('focus', update);
+			document.removeEventListener('visibilitychange', update);
+		};
 	});
 </script>
 

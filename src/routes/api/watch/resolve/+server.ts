@@ -472,6 +472,12 @@ async function lookUp(url: URL): Promise<Response> {
 			const seasonEp = playable.find(ep => ep.season === startSeason);
 			if (seasonEp) targetEp = seasonEp;
 		}
+		// Only unverified embed copies for the first episode, but the official channel has later ones
+		// (Rotten Mango's YouTube starts at S4E18): a fresh start begins where the official copies do.
+		const official = (ep: typeof targetEp) => Boolean(ep?.files.some(f => f.shareKey?.startsWith('channel:')));
+		const guessOnly = (ep: typeof targetEp) => Boolean(ep?.files.every(f => f.source === 'Movy' || f.source === '7Movies'));
+		const officialStart = !startSeason && targetEp && !official(targetEp) && guessOnly(targetEp) ? playable.find(ep => ep.season > 0 && official(ep)) : undefined;
+		if (officialStart) targetEp = officialStart;
 		// The file the player will pick (warming another one's link was wasted).
 		const firstFile = targetEp ? (pickFile(targetEp.files, PREFERRED_QUALITY) ?? targetEp.files[0]) : undefined;
 		// An episode from another Showbox entry plays from that entry's share.
@@ -500,6 +506,7 @@ async function lookUp(url: URL): Promise<Response> {
 			posterUrl,
 			libraryEntry,
 			startSeason,
+			startEpisode: officialStart ? { season: officialStart.season, episode: officialStart.episode } : null,
 			// Showbox's folder couldn't be listed just now: the player asks again in this many seconds.
 			showboxBusy,
 			// The list is Showbox's own (its numbering), not another source's standing in.

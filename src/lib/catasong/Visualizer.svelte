@@ -10,6 +10,7 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 
 	$effect(() => {
+		const playing = player.playing;
 		const el = canvas;
 		if (!el) return;
 		const draw = el.getContext('2d')!;
@@ -50,7 +51,7 @@
 				draw.roundRect(x, height - h, barWidth, h, Math.min(3, barWidth / 2));
 				draw.fill();
 			}
-			frame = requestAnimationFrame(paint);
+			if (playing) frame = requestAnimationFrame(paint);
 		};
 		frame = requestAnimationFrame(paint);
 		return () => cancelAnimationFrame(frame);

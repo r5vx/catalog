@@ -10,6 +10,7 @@ import { playbackStops } from '$lib/server/playbackLog';
 import { speechJobs } from '$lib/server/heardSpeech';
 import { storageReports } from '$lib/server/storageHealth';
 import { caughtUpSummary } from '$lib/server/db/queries';
+import { pushState } from '$lib/server/onlinePush';
 import { newEpisodeFetches } from '$lib/server/newEpisodes';
 import { youtubePhoneStatus } from '$lib/server/youtubePhone';
 import { lastLibrarySync, libraryProfiles } from '$lib/server/librarySync';
@@ -36,6 +37,8 @@ export const GET: RequestHandler = async () => {
 		graphicsOff: process.env.CATALOG_GRAPHICS_OFF === '1',
 		// Names looked up over HTTPS (Cloudflare/Google) vs. falling back to the computer's DNS (secureDns.ts).
 		secureDns: secureDnsStats,
+		// News from the meeting point the moment it happens (onlinePush.ts): socket open, screens listening, failed tries.
+		onlinePush: pushState(),
 		// Outside requests that took over two seconds or were refused, newest first (site and path only).
 		slowRequests: slowRequests(),
 		// Live TV's listings: where the site is, how many, and why the last ask failed.

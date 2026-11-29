@@ -79,6 +79,8 @@
 		quick = saved?.quick ?? false;
 		leaveOutLibrary = !(saved?.library ?? false);
 		useGenre = true;
+		newBoxColor();
+		newBoxColor();
 		reset();
 		await tick();
 		if (quick) void roll();
@@ -99,7 +101,6 @@
 
 	function reset() {
 		rollAsked++;
-		newBoxColor();
 		phase = 'idle';
 		pick = null;
 		problem = '';
@@ -132,6 +133,7 @@
 
 	async function roll() {
 		if (phase === 'shaking' || phase === 'opening') return;
+		if (phase === 'shown') newBoxColor();
 		reset();
 		const mine = rollAsked;
 		phase = 'shaking';
@@ -449,7 +451,7 @@
 		background: none;
 		cursor: pointer;
 		animation: float 3s ease-in-out infinite;
-		filter: drop-shadow(0 0 18px color-mix(in srgb, var(--tier) 45%, transparent));
+		filter: drop-shadow(0 0 18px color-mix(in srgb, var(--box) 45%, transparent));
 	}
 
 	.crate:hover:not(:disabled) svg {

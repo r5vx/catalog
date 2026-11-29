@@ -1,9 +1,12 @@
 <script lang="ts">
 	import SourceCards from './SourceCards.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	let copied = $state(false);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	const cards = $derived([
 		{
@@ -60,6 +63,14 @@
 			// clipboard unavailable
 		}
 	}
+
+	function cardMenu(event: MouseEvent, card: { href: string; label: string }) {
+		menuItems = [
+			{ label: `Open ${card.label}`, run: () => window.location.assign(card.href) },
+			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(new URL(card.href, location.origin).href).catch(() => {}) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 <svelte:head><title>Settings · Catalog</title></svelte:head>
@@ -69,7 +80,7 @@
 
 	<div class="cards">
 		{#each cards as card (card.href)}
-			<a class="card" href={card.href}>
+			<a class="card" href={card.href} oncontextmenu={(event) => cardMenu(event, card)}>
 				<div class="card-top">
 					<span class="card-title">{card.label}</span>
 					<span class="pill" class:on={card.on === true} class:off={card.on === false}>
@@ -93,6 +104,8 @@
 </section>
 
 <SourceCards />
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.overview {

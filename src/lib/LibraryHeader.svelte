@@ -4,6 +4,7 @@
 	One component so switching between those tabs never moves anything.
 -->
 <script lang="ts">
+	import SectionNav from '$lib/SectionNav.svelte';
 	import { page } from '$app/state';
 	import { p } from '$lib/altText';
 	import BackToTop from '$lib/BackToTop.svelte';
@@ -52,11 +53,7 @@
 				</a>
 			{/if}
 			<MyProfileButton />
-			<a href="/settings" class="btn" title="Settings" aria-label="Settings">⚙</a>
-			<a href="/browse" class="btn">{pm ? p('Browse') : 'Browse'}</a>
-			<a href="/live" class="btn side-link">Live TV</a>
-			<a href="/youtube" class="btn side-link">YouTube</a>
-			<a href="/downloads" class="btn side-link">Downloads</a>
+			<SectionNav />
 			<a href="/entry/new" class="btn btn-primary">{pm ? p('alt:+ Add') : '+ Add'}</a>
 		</div>
 	</div>
@@ -93,13 +90,6 @@
 {/snippet}
 
 <style>
-	/* (With the sidebar showing, Live TV, YouTube and Downloads are in it.) */
-	@media (min-width: 901px) {
-		:global(.beside-nav) .side-link {
-			display: none;
-		}
-	}
-
 	.masthead {
 		display: flex;
 		flex-direction: column;

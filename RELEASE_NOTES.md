@@ -12,6 +12,38 @@ without both.
 
 ## Unreleased
 
+## 4.9.1 — 2026-11-29 — Twitch and faster whispers
+
+### New
+
+- **Twitch** opens Twitch’s own site inside the desktop app and the updated Android TV app (Android 9+), with a separate sign-in for each Catalog profile. Choose the Catalog window or a separate desktop window, and open multiple streams in tabs. Detected display ads are hidden and labeled video ad breaks are covered and muted.
+- **Twitch** has a start page like YouTube's: a moving wall of live streams, Open Twitch, Open in its own window, and browser-style tabs with back, forward, reload and a right-click menu (duplicate, copy link, close others). The ad panel on Twitch's front page is hidden.
+- **Rotten Mango** plays in Catalog's own player like any TV show, from her official YouTube channel (263 episodes, season 4 episode 18 onward). Watch starts at the first episode that has a copy.
+- **Right-click menus** on replay and channel cards, saved games, episodes, cast, sources, downloads, messages and profiles, with the same actions as each item's buttons.
+
+### Improved
+
+- **Live TV** shows every replay in one list per sport, newest first; keep scrolling for older full and condensed games. Over 123,000 full and condensed games, matches, races and event broadcasts from 112 official YouTube sports and esports channels (MLB, NBA, NFL, NHL, NASCAR, MotoGP, WWE, Premier League, Paralympics, BWF, ESL, BLAST and more). Older uploads show the year they went up. New categories split out Esports (by game: Counter-Strike, League of Legends, Valorant, Rainbow Six Siege, Rocket League, Dota 2, StarCraft, Smash, Hearthstone, Overwatch, Halo and more), Olympic sports, darts, pool, chess, poker, sailing, action sports, shooting, robot combat, pickleball, badminton, netball and bowling. Liverpool matches no longer show up under Pool. Games with missing or broken posters use sport artwork.
+- **Browse** keeps the random crate's color while it opens.
+- **Navigation** lets you right-click section shortcuts to move or hide them. Use Section options to bring them back.
+- **Friends** get whispers and Watch Together updates the moment they’re sent, instead of up to a minute later.
+- **Desktop** pauses background animations and controller polling when you switch windows. Media playback can keep running.
+- **Live TV** opens faster, and Replays, sport filters and loading more while scrolling are now almost instant.
+- **Live TV** Replays show only games and full event broadcasts: previews, talk shows, recaps, practice streams, highlight cuts and repeat uploads in other languages are gone.
+- **TV** playback uses less memory, so videos with big, detailed scenes play more smoothly on Fire TVs.
+- **Anime** copies whose subtitles come as separate tracks are no longer labeled as having subtitles in the picture, so subtitles turn on by themselves.
+
+### Fixed
+
+- **Settings** shows each source’s color as soon as the page opens.
+- **Player** tries another copy or offers a retry when a Vidfast stream fails to start.
+- **Vidfast** plays again in the desktop app: films and episodes that loaded forever now start in about 10 seconds.
+- **Fire TV app** reopens where you were instead of closing when the TV runs short of memory.
+- **Player** keeps the video already on its way when the picture stalls with plenty loaded, instead of starting the download over.
+- **Player** no longer shows "Timing subtitles to the video" after every stop to load, or on a TV that can't time that copy.
+- **Player** subtitles carried over from the previous episode no longer turn on over subtitles already in the picture.
+- **Live TV** replay cards no longer show "LIVE" as the title, and show no emoji.
+
 ## 4.9.0 — 2026-11-28 — Subtitles that stay in time
 
 ### New

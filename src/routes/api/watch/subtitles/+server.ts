@@ -2,7 +2,7 @@ import { json, error } from '@sveltejs/kit';
 import { fetchSubtitlesForTitle, type SubtitleOption } from '$lib/server/showbox-subs';
 import { tmdbShow } from '$lib/server/combinedEpisodes';
 import { nexusSubtitlesFor, tmdbEpisodeOfAniwave, episodesBefore, aniwaveExtra } from '$lib/server/sources';
-import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
+import { aniwaveStream, aniwaveSubIsClean, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { hianimeStream, parseHianimeShareKey } from '$lib/server/sources/hianime';
 import { toshoSubtitles, toshoFilmSubtitles, keepSeasonSubtitles, type ToshoSubtitle } from '$lib/server/sources/animetosho';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
@@ -222,14 +222,16 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// Anime in Japanese: subtitles on from the start, the best English there is. (The player
 	// moves on to the next English one if this one won't download.)
-	// Not over a picture that already has them (Aniwave's burned-in Japanese version).
+	// Not over a picture that already has them (Aniwave's burned-in Japanese version; a "Sub" copy
+	// whose subtitles are tracks in its playlist has a clean picture: aniwaveSubIsClean).
 	const inFile: Option[] = await inFileSoon;
 	if (inFile.length) {
 		if (inFile.some((s) => s.default)) for (const s of list) delete s.default;
 		return json([...inFile, ...list]);
 	}
 
-	if (anime && !dub && share?.kind !== 'sub') {
+	const burnedIn = share?.kind === 'sub' && !(await aniwaveSubIsClean(share.id).catch(() => false));
+	if (anime && !dub && !burnedIn) {
 		const usable = list.filter((s) => !s.check);
 		const pick =
 			japaneseRelease[0] ??

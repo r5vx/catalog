@@ -1,12 +1,22 @@
 <script lang="ts">
-	import { SOURCE_GROUPS, ALL_SOURCES } from '$lib/sourceList';
+	import { SOURCE_GROUPS, ALL_SOURCES, type SourceInfo } from '$lib/sourceList';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
 	/** name → true (answers) / false (no answer); missing while the first check runs. */
 	let online = $state<Record<string, boolean>>({});
-	/** name → the color picked out of its site icon, the card's theme. */
-	let brand = $state<Record<string, string>>({});
 	/** Icons that didn't load: the card shows the first letter instead. */
 	let noIcon = $state<Record<string, boolean>>({});
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
+
+	function sourceMenu(event: MouseEvent, source: SourceInfo) {
+		const href = `https://${source.domain}`;
+		menuItems = [
+			{ label: `Open ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
+			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
 
 	const checked = $derived(Object.keys(online).length);
 	const up = $derived(Object.values(online).filter(Boolean).length);
@@ -23,28 +33,6 @@
 		return () => { stopped = true; clearInterval(timer); };
 	});
 
-	/** The icon's main color: the average of its colorful pixels (or all of them, for a grey icon). */
-	function themeFrom(img: HTMLImageElement, name: string) {
-		const size = 24;
-		const canvas = document.createElement('canvas');
-		canvas.width = canvas.height = size;
-		const ctx = canvas.getContext('2d', { willReadFrequently: true });
-		if (!ctx) return;
-		ctx.drawImage(img, 0, 0, size, size);
-		const px = ctx.getImageData(0, 0, size, size).data;
-		const colorful = [0, 0, 0, 0];
-		const any = [0, 0, 0, 0];
-		for (let i = 0; i < px.length; i += 4) {
-			const [r, g, b, a] = [px[i], px[i + 1], px[i + 2], px[i + 3]];
-			if (a < 128) continue;
-			const max = Math.max(r, g, b), min = Math.min(r, g, b);
-			const sum = max > 20 && max - min > 50 ? colorful : any;
-			sum[0] += r; sum[1] += g; sum[2] += b; sum[3]++;
-		}
-		const pick = colorful[3] >= 6 ? colorful : any;
-		if (!pick[3]) return;
-		brand[name] = `rgb(${Math.round(pick[0] / pick[3])} ${Math.round(pick[1] / pick[3])} ${Math.round(pick[2] / pick[3])})`;
-	}
 </script>
 
 <section class="sources">
@@ -60,7 +48,7 @@
 		<div class="source-grid">
 			{#each group.sources as source (source.name)}
 				{@const state = online[source.name] === undefined ? 'checking' : online[source.name] ? 'up' : 'down'}
-				<div class="source-card" class:down={state === 'down'} style={brand[source.name] ? `--brand: ${brand[source.name]}` : ''}>
+				<div class="source-card" class:down={state === 'down'} style:--brand={source.color} role="group" aria-label={source.name} oncontextmenu={(event) => sourceMenu(event, source)}>
 					<div class="icon-tile">
 						{#if noIcon[source.name]}
 							<span class="letter">{source.name[0]}</span>
@@ -70,7 +58,7 @@
 								alt=""
 								width="22"
 								height="22"
-								onload={(e) => themeFrom(e.currentTarget as HTMLImageElement, source.name)}
+
 								onerror={() => (noIcon[source.name] = true)}
 							/>
 						{/if}
@@ -88,6 +76,8 @@
 		</div>
 	{/each}
 </section>
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.sources {

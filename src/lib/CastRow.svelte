@@ -1,5 +1,6 @@
 <script lang="ts">
 	import MusicCredits from '$lib/MusicCredits.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 
 	/**
 	 * Who's in it, in billing order.
@@ -34,6 +35,8 @@
 	} = $props();
 
 	let tab = $state<'cast' | 'music'>('cast');
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 	/** The Music tab was opened once: it stays drawn (and doesn't ask again) after going back to Cast. */
 	let musicSeen = $state(false);
 	const showMusic = $derived(Boolean(music?.title && (music.sourceId || music.source === 'manual')));
@@ -57,6 +60,15 @@
 		const query = params.toString();
 		return `/person/${person.id || person.sourceId}${query ? `?${query}` : ''}`;
 	};
+
+	function personMenu(event: MouseEvent, person: { id?: number | null; sourceId?: string | null; name: string; photo: string | null }) {
+		const page = person.id || person.sourceId ? href(person) : null;
+		menuItems = [
+			...(page ? [{ label: `Open ${person.name}'s page`, run: () => window.location.assign(page) } as MenuItem] : []),
+			{ label: `Search Browse for ${person.name}`, run: () => window.location.assign(`/browse?cat=actors&q=${encodeURIComponent(person.name)}`) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 {#if cast.length > 0 || showMusic}
@@ -79,7 +91,7 @@
 		{#if tab === 'cast' && !cast.length}<p class="faint">No cast listed.</p>{/if}
 		<ul hidden={tab !== 'cast' || !cast.length}>
 			{#each cast as person, index (person.id ?? person.name + index)}
-				<li>
+				<li oncontextmenu={(event) => personMenu(event, person)}>
 					{#if person.id || person.sourceId}
 						<a href={href(person)} title="Everything else with {person.name}">
 							{#if person.photo}
@@ -107,6 +119,8 @@
 		{#if note && tab === 'cast'}<p class="faint hint">{note}</p>{/if}
 	</section>
 {/if}
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.tabs {

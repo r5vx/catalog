@@ -148,6 +148,13 @@ export async function connectOnline(joinCode: string, name = '', profile = 0): P
 export function disconnectOnline(): void {
 	for (const { id } of listProfiles()) void cloud('/v1/presence', { method: 'DELETE', profile: id });
 	updateSettings({ onlineOff: '1' });
+	void import('./onlinePush').then((m) => m.stopPush()).catch(() => {});
+}
+
+/** Where this computer's socket for news goes (onlinePush.ts), and its key. Null while it isn't online. */
+export function pushAddress(): { url: string; authorization: string } | null {
+	const who = saved();
+	return who ? { url: serverUrl(), authorization: `Bearer ${who.house}.${who.key}` } : null;
 }
 
 /* ------------------------------------------------------------ the switches (Settings → Online) */
@@ -907,7 +914,10 @@ async function shareIfLibraryChanged(): Promise<void> {
 
 /** Says hello, shares what each profile has watched (looked at every 10 minutes, sent when it changed), and keeps the synced profiles in step every two minutes. */
 export function startOnline(): void {
-	if (started || !onlineConnected()) return;
+	if (!onlineConnected()) return;
+	// News the moment it comes (onlinePush.ts): also when coming back from "offline for now".
+	void import('./onlinePush').then((m) => m.startPush()).catch(() => {});
+	if (started) return;
 	started = true;
 	const hello = () => void cloud<{ account: Me }>('/v1/hello', { profile: 0, body: { house: houseName() } }).then((answer) => keepMe(0, answer.data?.account));
 	setTimeout(hello, 20_000).unref?.();

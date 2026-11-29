@@ -2,57 +2,57 @@
  * Every site Catalog plays from, for Settings' Sources cards. `name` matches SITES in
  * server/reachable.ts (its Online check); `domain` is where the card's icon comes from.
  */
-export type SourceInfo = { name: string; domain: string; about: string };
+export type SourceInfo = { name: string; domain: string; color: string; about: string };
 export type SourceGroup = { title: string; sources: SourceInfo[] };
 
 export const SOURCE_GROUPS: SourceGroup[] = [
 	{
 		title: 'Movies and TV',
 		sources: [
-			{ name: 'Showbox', domain: 'showbox.media', about: 'Films and series, played through your Febbox accounts' },
-			{ name: '7Movies', domain: 'vidrift.net', about: 'Films and series' },
-			{ name: 'Movy', domain: 'movy.sx', about: 'Films and series' },
-			{ name: 'Vidfast', domain: 'vidfast.vc', about: 'Films and series' },
-			{ name: 'YouTube', domain: 'youtube.com', about: 'Full films and episodes uploaded by their own publishers' }
+			{ name: 'Showbox', domain: 'showbox.media', color: '#409f9b', about: 'Films and series, played through your Febbox accounts' },
+			{ name: '7Movies', domain: 'vidrift.net', color: '#4c8de4', about: 'Films and series' },
+			{ name: 'Movy', domain: 'movy.sx', color: '#ab65ed', about: 'Films and series' },
+			{ name: 'Vidfast', domain: 'vidfast.vc', color: '#3aade2', about: 'Films and series' },
+			{ name: 'YouTube', domain: 'youtube.com', color: '#ff0033', about: 'Full films and episodes uploaded by their own publishers' }
 		]
 	},
 	{
 		title: 'Free with no account',
 		sources: [
-			{ name: 'Tubi', domain: 'tubitv.com', about: 'Free films and shows, on the computer only' },
-			{ name: 'Plex', domain: 'plex.tv', about: 'Free films and shows' },
-			{ name: 'Pluto TV', domain: 'pluto.tv', about: 'Free films, shows and live channels' },
-			{ name: 'Xumo Play', domain: 'xumo.com', about: 'Free films and shows' }
+			{ name: 'Tubi', domain: 'tubitv.com', color: '#ff6744', about: 'Free films and shows, on the computer only' },
+			{ name: 'Plex', domain: 'plex.tv', color: '#e5a00d', about: 'Free films and shows' },
+			{ name: 'Pluto TV', domain: 'pluto.tv', color: '#f8cb00', about: 'Free films, shows and live channels' },
+			{ name: 'Xumo Play', domain: 'xumo.com', color: '#598fee', about: 'Free films and shows' }
 		]
 	},
 	{
 		title: 'Anime',
 		sources: [
-			{ name: 'HiAnime', domain: 'hianime.to', about: 'Japanese audio and English dub' },
-			{ name: 'Aniwave', domain: 'aniwaves.ru', about: 'Japanese audio and English dub' },
-			{ name: 'KickAssAnime', domain: 'kaa.lt', about: 'Japanese audio and English dub' },
-			{ name: 'AllAnime', domain: 'allmanga.to', about: 'Japanese audio and English dub, used last' },
-			{ name: 'Anime Nexus', domain: 'anime.nexus', about: 'Subtitles for anime' }
+			{ name: 'HiAnime', domain: 'hianime.to', color: '#ffa7c4', about: 'Japanese audio and English dub' },
+			{ name: 'Aniwave', domain: 'aniwaves.ru', color: '#a294ff', about: 'Japanese audio and English dub' },
+			{ name: 'KickAssAnime', domain: 'kaa.lt', color: '#e44a61', about: 'Japanese audio and English dub' },
+			{ name: 'AllAnime', domain: 'allmanga.to', color: '#61b4cf', about: 'Japanese audio and English dub, used last' },
+			{ name: 'Anime Nexus', domain: 'anime.nexus', color: '#97a7ff', about: 'Subtitles for anime' }
 		]
 	},
 	{
 		title: 'Torrents, with a debrid account',
 		sources: [
-			{ name: 'Torrentio', domain: 'strem.io', about: 'Finds torrents for films and series' },
-			{ name: 'Nyaa', domain: 'nyaa.si', about: 'Finds anime torrents' },
-			{ name: 'Real-Debrid', domain: 'real-debrid.com', about: 'Plays a torrent straight away' },
-			{ name: 'TorBox', domain: 'torbox.app', about: 'Plays a torrent straight away' },
-			{ name: 'AllDebrid', domain: 'alldebrid.com', about: 'Plays a torrent straight away' },
-			{ name: 'Premiumize', domain: 'premiumize.me', about: 'Plays a torrent straight away' }
+			{ name: 'Torrentio', domain: 'strem.io', color: '#854ee7', about: 'Finds torrents for films and series' },
+			{ name: 'Nyaa', domain: 'nyaa.si', color: '#558ac9', about: 'Finds anime torrents' },
+			{ name: 'Real-Debrid', domain: 'real-debrid.com', color: '#99cf50', about: 'Plays a torrent straight away' },
+			{ name: 'TorBox', domain: 'torbox.app', color: '#4eddb4', about: 'Plays a torrent straight away' },
+			{ name: 'AllDebrid', domain: 'alldebrid.com', color: '#efbd45', about: 'Plays a torrent straight away' },
+			{ name: 'Premiumize', domain: 'premiumize.me', color: '#e7aa46', about: 'Plays a torrent straight away' }
 		]
 	},
 	{
 		title: 'Live and sports',
 		sources: [
-			{ name: 'DaddyLive', domain: 'thedaddy.li', about: 'Live games and sports channels' },
-			{ name: 'Football replays', domain: 'nfl-video.com', about: 'Full NFL game replays' },
-			{ name: 'Basketball replays', domain: 'basketball-video.com', about: 'Full NBA game replays' },
-			{ name: 'Soccer replays', domain: 'soccerfull.net', about: 'Full soccer match replays' }
+			{ name: 'DaddyLive', domain: 'thedaddy.li', color: '#e75954', about: 'Live games and sports channels' },
+			{ name: 'Football replays', domain: 'nfl-video.com', color: '#426bb0', about: 'Full NFL game replays' },
+			{ name: 'Basketball replays', domain: 'basketball-video.com', color: '#f38a46', about: 'Full NBA game replays' },
+			{ name: 'Soccer replays', domain: 'soccerfull.net', color: '#62a75f', about: 'Full soccer match replays' }
 		]
 	}
 ];

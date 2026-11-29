@@ -54,6 +54,8 @@
 	{:else if name === 'live'}
 		<!-- An aerial on a screen. -->
 		<rect x="3" y="8" width="18" height="12" rx="2" /><path d="M8 3l4 5 4-5" />
+	{:else if name === 'twitch'}
+		<path d="M4 3h17v12l-5 4h-5l-4 3v-3H4z M11 7v6 M16 7v6" />
 	{:else if name === 'youtube'}
 		<!-- a play button -->
 		<rect x="2.5" y="5.5" width="19" height="13" rx="4" /><path d="M10 9.2v5.6l4.8-2.8Z" />

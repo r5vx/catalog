@@ -8,7 +8,7 @@ enum WebViews {
 	static let youtubeHome = URL(string: "https://m.youtube.com/")!
 
 	/// How Catalog's pages know they're inside this app (src/lib/phoneApp.ts looks for it).
-	static let appMark = "CatalogPhone/1"
+	static let appMark = "CatalogPhone/2"
 
 	/// The name pages take messages under: window.webkit.messageHandlers.catalog.postMessage("…")
 	static let messages = "catalog"
@@ -52,6 +52,21 @@ enum WebViews {
 		let config = settings()
 		config.applicationNameForUserAgent = safariName + " " + appMark
 		config.userContentController.add(listener, name: messages)
+		return view(config)
+	}
+
+	static func twitch(store: UUID) -> WKWebView {
+		let config = settings()
+		config.applicationNameForUserAgent = safariName
+		if #available(iOS 17, *) {
+			config.websiteDataStore = WKWebsiteDataStore(forIdentifier: store)
+		} else {
+			config.websiteDataStore = .nonPersistent()
+		}
+		if let url = Bundle.main.url(forResource: "twitch", withExtension: "js"),
+			let script = try? String(contentsOf: url, encoding: .utf8) {
+			config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+		}
 		return view(config)
 	}
 

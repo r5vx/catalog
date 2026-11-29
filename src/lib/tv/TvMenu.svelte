@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { tvFocus, startTvNav } from '$lib/tvNav';
 	import type { TileMenu } from './tiles';
@@ -93,6 +93,9 @@
 			return;
 		}
 		const actions = actionsFor(what);
+		if (what.kind === 'liveRecent' && from.getAttribute('href')) {
+			actions.unshift({ label: 'Play', run: () => goto(from.getAttribute('href')!) });
+		}
 		if (!actions.length) return;
 		menu = { title: from.dataset.tvTitle ?? '', actions, from };
 		await tick();

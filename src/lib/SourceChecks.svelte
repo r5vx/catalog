@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { SourceCheck } from './watchCheck';
+	import { ALL_SOURCES } from './sourceList';
+	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 
 	/** Each source being looked through for the Watch button, and how it went. */
 	let { sources, anime = true, series = false }: { sources: SourceCheck[]; anime?: boolean; series?: boolean } = $props();
@@ -25,13 +27,26 @@
 	const hiddenCount = $derived(
 		found && allDone ? applicable.filter((s) => s.state === 'no').length : 0
 	);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
+
+	function sourceMenu(event: MouseEvent, source: SourceCheck) {
+		const info = ALL_SOURCES.find((one) => one.name.toLowerCase() === source.name.toLowerCase());
+		if (!info) return;
+		const href = `https://${info.domain}`;
+		menuItems = [
+			{ label: `Open ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
+			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 {#if visible.length || hiddenCount > 0}
 	{#if series && found}<p class="scope-note">Sources for this series · availability varies by episode.</p>{/if}
 	<ul class="source-checks" aria-label="Sources">
 		{#each visible as source (source.name)}
-			<li title={source.name === 'YouTube' ? (series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie') : undefined} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'}>
+			<li title={source.name === 'YouTube' ? (series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie') : undefined} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} oncontextmenu={(event) => sourceMenu(event, source)}>
 				{#if source.state === 'checking'}
 					<span class="spin" aria-hidden="true"></span>
 				{:else if listing(source)}
@@ -51,6 +66,8 @@
 		{/if}
 	</ul>
 {/if}
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.scope-note { margin: 10px 0 0; color: var(--ink-muted); font-size: .85rem; }

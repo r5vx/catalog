@@ -19,7 +19,8 @@
 	import { isTv, startTv } from '$lib/tv';
 	import { startGamepad } from '$lib/gamepad';
 	import { startPhoneApp } from '$lib/phoneApp';
-	import { reportPageErrors, watchSlowPages } from '$lib/problemReport';
+	import { reportPageErrors, sendProblemReport, watchSlowPages } from '$lib/problemReport';
+	import { noteTvReopened } from '$lib/tvPlayback';
 	import { inkFor, DEFAULT_ACCENT } from '$lib/accent';
 	import { applyCustomTheme } from '$lib/customTheme';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
@@ -91,10 +92,28 @@
 	// On a TV (the Fire TV app), the remote's arrows move around the page.
 	onMount(startTv);
 	onMount(startGamepad);
+	onMount(() => {
+		const update = () => {
+			const idle = document.hidden || !document.hasFocus();
+			document.documentElement.classList.toggle('window-away', idle);
+		};
+		update();
+		window.addEventListener('blur', update);
+		window.addEventListener('focus', update);
+		document.addEventListener('visibilitychange', update);
+		return () => {
+			window.removeEventListener('blur', update);
+			window.removeEventListener('focus', update);
+			document.removeEventListener('visibilitychange', update);
+			document.documentElement.classList.remove('window-away');
+		};
+	});
 	// In the iPhone app, YouTube links open the app's own YouTube (src/lib/phoneApp.ts).
 	onMount(startPhoneApp);
 	// Errors on any page, on any screen, go to the owner as problem reports (src/lib/problemReport.ts).
 	onMount(reportPageErrors);
+	// The Fire TV app reopened the page after Android stopped it: told to the owner (tvPlayback.ts).
+	onMount(() => noteTvReopened(sendProblemReport));
 
 	// The phone app (the secure Tailscale address, Settings → TV and phones): its offline page is made
 	// ready (static/sw.js), and places from watching with no connection are handed back. Never

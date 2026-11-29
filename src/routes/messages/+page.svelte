@@ -7,6 +7,7 @@
 	import { wording } from '$lib/altText';
 	import { chat, sendMessage, markRead, inviteRoom, type Message } from '$lib/chat.svelte';
 	import { together, joinRoom } from '$lib/watchTogether.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
 	/**
 	 * Whispers with each friend (owner, 2026-11-15: "a messages page so you can view your whispers
@@ -30,6 +31,8 @@
 	let problem = $state('');
 	let listEl = $state<HTMLUListElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	const withId = $derived(page.url.searchParams.get('with') ?? '');
 	const picked = $derived(threads.find((one) => one.id === withId) ?? null);
@@ -120,6 +123,23 @@
 		const today = new Date().toDateString() === date.toDateString();
 		return today ? date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
+
+	async function markThreadRead(thread: Thread) {
+		const answer = await fetch(`/api/online/c/messages/with/${thread.id}`)
+			.then((response) => (response.ok ? response.json() : null))
+			.catch(() => null);
+		const newest = [...(answer?.messages ?? [])].reverse().find((message: Message) => message.from === thread.id);
+		if (newest) await markRead(thread.id, newest.id);
+		threads = threads.map((one) => (one.id === thread.id ? { ...one, unread: 0 } : one));
+	}
+
+	function threadMenu(event: MouseEvent, thread: Thread) {
+		menuItems = [
+			{ label: t(`Open ${thread.name}'s conversation`), run: () => void goto(`/messages?with=${thread.id}`, { replaceState: true, noScroll: true, keepFocus: true }) },
+			...(thread.unread ? [{ label: t('Mark read'), run: () => void markThreadRead(thread) } as MenuItem] : [])
+		];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 <svelte:head><title>Messages · Catalog</title></svelte:head>
@@ -136,7 +156,7 @@
 	<div class="messages" class:picked={Boolean(withId)}>
 		<ul class="threads">
 			{#each threads as thread (thread.id)}
-				<li>
+				<li oncontextmenu={(event) => threadMenu(event, thread)}>
 					<button type="button" class:on={thread.id === withId} onclick={() => goto(`/messages?with=${thread.id}`, { replaceState: true, noScroll: true, keepFocus: true })}>
 						<Avatar id={thread.id} name={thread.name} rev={thread.avatar} size={36} />
 						<span class="about">
@@ -183,6 +203,8 @@
 		</section>
 	</div>
 {/if}
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	h1 {

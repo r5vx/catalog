@@ -43,6 +43,25 @@ After changing `schema.sql`:
 npx wrangler d1 execute catalog-meeting --remote --file schema.sql --yes
 ```
 
+## News the moment it happens (bells)
+
+Each computer keeps one socket open to its own **bell** (`GET /v1/push` with the house's key; the
+`Bell` class in `src/worker.js`, a SQLite-backed Durable Object per house, on the free plan). A
+whisper rings the bells of the houses its person is on (`{"t":"msg","to":<account>,"id":<n>}`), and
+a room's change (join, leave, play/pause/skip, a group-chat line) rings everyone in the room
+(`{"t":"room","code":<code>}`). Nothing private goes down the socket: the Catalog then asks as it
+always did. `GET /v1/info` says `"push": 1` when the server has bells; older Catalogs never open a
+socket and work as before.
+
+Costs: the bells sleep between rings (no duration billed); Catalog sends `ping` every 50 s only
+while one of its screens is open, answered `pong` without waking the bell. Pings, socket opens and
+rings count toward the free plan's 100,000 Durable Object requests a day (not shown in Server use;
+see the dashboard's Durable Objects page). The first deploy with bells needs no database change,
+only `npx wrangler deploy` (the `[[migrations]]` in `wrangler.toml` makes the class).
+
+`scripts/dev/online/pushtest.mjs` tries it through two test Catalogs on a local server (`--slow`
+also waits out the two minutes after which a socket nobody listens to is closed).
+
 ## Signing in with Google (not set up yet)
 
 The server has it built, switched off until it is given a Google client:

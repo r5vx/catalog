@@ -1,3 +1,4 @@
+import channels from '$lib/sportsChannels.json';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { youTubeWindowOpen } from '$lib/server/youtubeWindowState';
@@ -24,7 +25,9 @@ function fromTheComputer(request: Request, getClientAddress: () => string): bool
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	if (!inDesktop()) return error(409, 'Not in the desktop app');
 	if (!fromTheComputer(request, getClientAddress)) return error(403, 'Only on the computer Catalog runs on');
-	process.send!({ type: 'youtube-open', inside: readSettings().youtubeInside === '1' });
+	const path = new URL(request.url).searchParams.get('channel');
+	if (path && path !== '@rottenmangopod' && path !== 'playlist?list=PLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O' && !channels.some(channel => channel.path === path)) error(400, 'Unknown publisher');
+	process.send!({ type: 'youtube-open', channel:path, inside: readSettings().youtubeInside === '1' });
 	return json({ ok: true });
 };
 

@@ -89,6 +89,18 @@ final class YouTubeView {
 		view.loadUrl(HOME);
 	}
 
+	/**
+	 * The page process both web views share was stopped (MainActivity.rendererGone): this one is
+	 * taken away without asking anything of its page, which is gone.
+	 */
+	void dropAfterCrash() {
+		if (view == null) return;
+		WebView gone = view;
+		view = null;
+		root.removeView(gone);
+		gone.destroy();
+	}
+
 	/** Back to Catalog. YouTube is closed for good (it loads again in a few seconds next time). */
 	void close() {
 		if (view == null) return;
@@ -163,6 +175,14 @@ final class YouTubeView {
 	}
 
 	private class Pages extends WebViewClient {
+		/** The page process stopped: Catalog's screen is made again (MainActivity.rendererGone). */
+		@Override
+		public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail detail) {
+			if (activity instanceof MainActivity) ((MainActivity) activity).rendererGone(detail.didCrash());
+			else dropAfterCrash();
+			return true;
+		}
+
 		/**
 		 * YouTube's TV page itself is fetched here, so Catalog's script can go in at the very top,
 		 * before any of YouTube's own (they read the formats and ads the moment they start). Its

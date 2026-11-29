@@ -36,10 +36,10 @@ const stubs = new Map(Object.entries({
 registerHooks({resolve(id,ctx,next){
 	if(id.endsWith('.json')) return {shortCircuit:true,url:new URL(id,ctx.parentURL).href};
 	if(id.startsWith('$lib/')) return {shortCircuit:true,url:source(id.slice(5))};
-	if (ctx.parentURL?.split('?')[0].endsWith('.ts') && id.startsWith('.') && !id.endsWith('.ts')) return {shortCircuit:true,url:new URL(id+'.ts',ctx.parentURL).href};
+	if (ctx.parentURL?.split('?')[0].endsWith('.ts') && id.startsWith('.') && !id.endsWith('.ts') && !id.endsWith('.js')) return {shortCircuit:true,url:new URL(id+'.ts',ctx.parentURL).href};
 	return next(id,ctx);
 },load(url,ctx,next){
-	if(url.endsWith('/official-works.json')) return {shortCircuit:true,format:'module',source:'export default '+readFileSync(new URL(url),'utf8')};
+	if(url.endsWith('.json')) return {shortCircuit:true,format:'module',source:'export default '+readFileSync(new URL(url),'utf8')};
 	if(!new URL(url).pathname.endsWith('.ts')) return next(url,ctx);
 	return {shortCircuit:true,format:'module',source:stubs.get(url) ?? ts.transpileModule(readFileSync(new URL(url),'utf8'), {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};
 }});
@@ -63,6 +63,9 @@ assert.equal(observe(page,'a',playlist),null);
 assert.equal(observe(page,'b',video),null);
 assert.equal(observe(page.replace('65392','259405'),'a',video),null);
 assert.equal(observe(page,'a',video),playlist.url);
+assert.equal(observe(page,'c',{url:'https://moon.goldenkite.invalid/master.m3u8',status:200,mimeType:'application/vnd.apple.mpegurl'}),null);
+assert.equal(observe(page,'c',{url:'https://stormhive.invalid/init-s1080p.mp4',status:200,mimeType:'application/octet-stream'}),'https://moon.goldenkite.invalid/master.m3u8');
+assert.equal(observe(page,'d',{url:'https://stormhive.invalid/x.mp4',status:200,mimeType:'video/mp4'}),null);
 const {db} = await get('server/db/index');
 const q = await get('server/db/queries');
 const {withProfile} = await get('server/profile');
@@ -152,7 +155,7 @@ try {
 	assert.ok(!(await statusOn('Electron/40','tv:9')).sources.some(s=>s.name==='YouTube'));
 	const {compile}=await import('svelte/compiler');
 	const {render}=await import('svelte/server');
-	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`);
+	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`).replace(/from ['"]\.\/sourceList['"]/g,`from '${source('sourceList')}'`).replace(/import ContextMenu,\s*\{\s*menuAt\s*\}\s*from\s*['"]\.\/ContextMenu\.svelte['"];?/,'const ContextMenu=()=>{},menuAt=()=>null;');
 	const {default:Chips}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 	const {body}=render(Chips,{props:{sources:[...badges,{name:'Showbox',state:'yes'}],series:true}});
 	assert.equal((body.match(/<li /g)||[]).length,2);
@@ -165,12 +168,13 @@ try {
 	assert.equal(placeEpisode({...alphabet,episodeTitle:'Another name'},[{season:1,episode:2,name:'A-Z'}]),undefined);
 	assert.deepEqual(await publisherMatches('Alphablocks',2010,'tv','tv:9'),[]);
 	const {publisherReplayPage,publisherReplay,isPublisherReplay}=await get('server/sources/publisherReplays');
-	const params = new URLSearchParams(); const first=publisherReplayPage(params);params.set('offset',first.next);const second=publisherReplayPage(params);
+	for (const work of works.filter(isPublisherReplay)) q.saveOrderCache('yt-listing-v1|'+work.videoId,'listed',Date.now());
+	const params = new URLSearchParams(); const first=await publisherReplayPage(params);params.set('offset',first.next);const second=await publisherReplayPage(params);
 	assert.equal(first.items.length,12);assert.equal(second.items.length,12);assert.ok(!first.items.some(a=>second.items.some(b=>a.id===b.id)));
 	const replay=publisherReplay('G3zxz-ewBxc');assert.ok(replay);assert.ok(!publisherReplay(alphabet.videoId));
 	assert.ok(!isPublisherReplay({...replay,uploadTitle:'Full match highlights'}));assert.ok(!isPublisherReplay({...replay,title:'Date unresolved'}));
-	const search=new URLSearchParams({sport:'soccer',q:'Netherlands Japan'});assert.ok(publisherReplayPage(search).items.some(w=>w.id===replay.videoId && w.poster.includes(replay.videoId)));
-	search.set('sport','tennis');assert.equal(publisherReplayPage(search).items.length,0);
+	const search=new URLSearchParams({sport:'soccer',q:'Netherlands Japan'});assert.ok((await publisherReplayPage(search)).items.some(w=>w.id===replay.videoId && w.poster.includes(replay.videoId)));
+	search.set('sport','tennis');assert.equal((await publisherReplayPage(search)).items.length,0);
 	const playback=await get('../routes/api/youtube/play/+server');
 	const req=(ua,scope='tv:8',id=alphabet.videoId,e='2')=>({url:new URL(`http://localhost/api/youtube/play?scope=${scope}&v=${id}&s=1&e=${e}`),request:new Request('http://localhost/',{headers:{'user-agent':ua,origin:'http://localhost'}})});
 	await assert.rejects(()=>playback.GET(req('CatalogTV/1.0')),e=>e.status===409);
@@ -219,9 +223,9 @@ try {
 		assert.equal((await channelStream('channel:'+id)).url,`/api/youtube/hls/${id}/main.m3u8`);
 		const open=req('iPhone','replay',replay.videoId);open.url.searchParams.set('open','1');
 		await assert.rejects(()=>playback.GET(open),e=>e.status===302 && e.location.endsWith(replay.videoId));
-		response=404; assert.equal((await playback.GET(open)).status,410);assert.ok(!publisherReplayPage(new URLSearchParams({q:'Netherlands Japan'})).items.some(w=>w.id===replay.videoId));
+		response=404; assert.equal((await playback.GET(open)).status,410);assert.ok(!(await publisherReplayPage(new URLSearchParams({q:'Netherlands Japan'}))).items.some(w=>w.id===replay.videoId));
 		response=404;assert.equal(await videoListing(id,true),'unavailable');assert.deepEqual(await officialMovies('Frozen Fever','2015',fixture.id),[]);
-		q.saveOrderCache('yt-listing-v1|'+id,'unavailable',Date.now()-2*3600_000);response=429;assert.equal(await videoListing(id),'unknown');
+		q.saveOrderCache('yt-listing-v1|'+id,'unavailable',Date.now()-25*3600_000);response=429;assert.equal(await videoListing(id),'unknown');
 		q.saveOrderCache('yt-listing-v1|'+id,'unknown',Date.now()-2*60_000);response=200;assert.equal(await videoListing(id),'listed');
 	} finally {globalThis.fetch=realFetch}
 	// The show listing is not the pilot's file list. Check real matching and selection with only upstream data stubbed.

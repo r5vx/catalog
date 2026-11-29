@@ -13,3 +13,13 @@ enabled = true
 binding = "DB"
 database_name = "catalog-meeting"
 database_id = "77311a67-78fa-4833-86a9-b7ead3cb74a9"
+
+# Each computer's bell (the Bell class in src/worker.js): the socket that tells it of a whisper or
+# a room's change the moment it happens. SQLite-backed, so it's on the free plan.
+[[durable_objects.bindings]]
+name = "BELL"
+class_name = "Bell"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Bell"]

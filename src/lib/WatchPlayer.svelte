@@ -1180,8 +1180,9 @@
 		soundTrackFailed = '';
 		subSync?.retime();
 		clearTimeout(timingSubsTimer);
-		timingSubs = true;
-		timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+		timingSubs = timingHere();
+		timingSaidFor = '';
+		if (timingSubs) timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
 	}
 	/*
 	 * Fit unless Fill is picked (owner, 2026-11-15: "fill is only good in some scenarios"; it crops
@@ -1931,6 +1932,9 @@
 		// The format piece always (it's small); pieces of sound and picture together are too big to keep.
 		if (piece.isInit) appendedSound = appendedSound.filter((p) => !p.isInit);
 		else if (type !== 'audio') return;
+		// A TV never hears a copy with its own sound track itself (the computer does, for Showbox's):
+		// the last 150 sound pieces kept for that only took its memory.
+		else if (isTv() && hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url) return;
 		appendedSound.push({ ...piece, data: data.slice() });
 		const pieces = appendedSound.filter((p) => !p.isInit);
 		if (pieces.length > 150) appendedSound.splice(appendedSound.indexOf(pieces[0]), 1);
@@ -2144,9 +2148,27 @@
 	/**
 	 * "Timing subtitles to the video" at the top while auto-timing works on subtitles just put on,
 	 * until they fit (then "re-timed" if they moved), it says they don't match, or 2 minutes pass.
+	 * Once for each subtitles on each copy: it came back after every stop to load (`playing` went
+	 * false and true again), so a Fire TV said it three times through JoJo's opening (2026-11-29).
 	 */
 	let timingSubs = $state(false);
 	let timingSubsTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The subtitles and copy it was last said for (see above). */
+	let timingSaidFor = '';
+	const timingKey = () => `${activeSubUrl}|${activeFile ? (activeFile.source ? shareOf(activeFile) : activeFile.fid) : ''}|${episodeKey(activeEpisode)}`;
+	/**
+	 * Whether anything will time subtitles on this screen. A TV hears a video whose sound comes
+	 * inside the picture itself, and leaves a separate sound track to the computer, which only hears
+	 * Showbox's: a TV playing another source's copy with its own sound track (Aniwave's JoJo) never
+	 * has its subtitles timed, so saying it is would be wrong.
+	 */
+	function timingHere(): boolean {
+		if (!isTv() || downloadMode) return true;
+		if (tvHearingOff) return false;
+		const track = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
+		const ownTrack = Boolean(track) && track !== soundTrackFailed;
+		return !ownTrack || Boolean(activeFile && !activeFile.source && activeFile.fid > 0);
+	}
 	$effect(() => {
 		const canTimeNow = playing || Boolean(streamUrl && isPlaylist(streamUrl)) || downloadMode;
 		const wanted = subtitlesOn && subAutoSync && !signsOnly && subtitleCues.length > 0 && canTimeNow && (!sportsMode || downloadMode);
@@ -2155,8 +2177,13 @@
 			clearTimeout(timingSubsTimer);
 			// Read once the effects above have handed the new subtitles over.
 			timingSubsTimer = setTimeout(() => {
-				timingSubs = wanted && !subSync?.fits && !tvHearingOff;
-				if (timingSubs) timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+				const key = timingKey();
+				const already = timingSaidFor === key && !timingSubs;
+				timingSubs = wanted && !subSync?.fits && timingHere() && !already;
+				if (timingSubs) {
+					timingSaidFor = key;
+					timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+				}
 			}, 0);
 		});
 	});
@@ -2460,6 +2487,7 @@
 		sendProblemReport(videoTitle || startParams.get('title') || 'A video', {
 			error: 'Keeps playing a moment and stopping to load',
 			stopsInAMinute: stopStarts.length,
+			...tvPlaybackFacts(),
 			timingSubtitles: timingSubs,
 			tvHearing,
 			events: playerEvents.slice(-12).map((e) => `${Math.round((e.at - now) / 100) / 10}s ${e.what}`),
@@ -4424,6 +4452,30 @@
 		restoreSavedSubs(place);
 	}
 
+	const hasStreamForStartup = $derived(Boolean(streamUrl));
+
+	// A Vidfast manifest can arrive even when none of its pieces plays. Keep the deadline
+	// across manifest retries, but discard it when the viewer changes episode or copy.
+	$effect(() => {
+		const file = activeFile;
+		const episode = activeEpisode;
+		if (away || !hasStreamForStartup || file?.source !== 'Vidfast' || problem) return;
+		let since = performance.now();
+		const timer = setInterval(() => {
+			if (streamHasPlayed && streamHasFrame) { clearInterval(timer); return; }
+			if (userPaused || (changingQuality && qualityTimer === null && prevStreamUrl)) { since = performance.now(); return; }
+			if (performance.now() - since < 25_000) return;
+			clearInterval(timer);
+			clearStallWatch();
+			void moveToAnotherCopy('Vidfast sent no playable picture in 25 s', "Vidfast didn't start").then(() => {
+				if (activeEpisode !== episode || activeFile !== file || away || (streamHasPlayed && streamHasFrame)) return;
+				problem = "Vidfast didn't start. Try a different source or retry.";
+				stalledOut = true;
+			});
+		}, 1000);
+		return () => clearInterval(timer);
+	});
+
 	/** Files that came at low quality and were given a fresh link (once each). */
 	const lowQualityRetried = new Set<number>();
 
@@ -5270,12 +5322,20 @@
 			again = Boolean(found?.length && file && (!file.source || file.hevc) && !found.some((s) => s.type === 'credits') && !localStorage.getItem(againKey));
 			if (again) localStorage.setItem(againKey, '1');
 		} catch {}
+		let tvHears = false;
 		if (again && file && copy && !isTv()) findSkipsFor(ep, file, key, copy, fromAniSkip, false, found);
 		else if ((found === null || incomplete) && file && copy) {
 			if (!isTv()) findSkipsFor(ep, file, key, copy, fromAniSkip, false, incomplete ? found : null);
 			else if (!file.source || file.hevc) askComputerForSkips(ep, file, key, copy, fromAniSkip);
-			else findSkipsFor(ep, file, key, copy, fromAniSkip, true, incomplete ? found : null);
+			else {
+				tvHears = true;
+				findSkipsFor(ep, file, key, copy, fromAniSkip, true, incomplete ? found : null);
+			}
 		}
+		// A TV that won't look for them itself has no use for the sound kept for it (up to 12 minutes
+		// of the start and 7 of the end, decoded: tens of MB on a TV with little memory, kept through
+		// the opening of JoJo on a Fire TV, whose intro came from a database, 2026-11-29).
+		if (isTv() && !tvHears && file && downloadedFor === skipKeyOf(file)) downloadedSound = null;
 	}
 
 	/** The intro and credits found for a copy before (null: not looked for yet). */
@@ -5989,7 +6049,9 @@
 		febboxSubs = byCut(list, duration);
 		loadingSubs = false;
 
-		if (autoMatch && febboxSubs.length > 0) {
+		// (Carried over from the episode before, or saved with its place: not over subtitles in the
+		// picture, like every other way subtitles go on by themselves.)
+		if (autoMatch && febboxSubs.length > 0 && !activeFile?.burnedIn) {
 			const stripEp = (n: string) => n.replace(/\.?S\d+\.?E\d+\.?/i, '.').replace(/\.?E\d+\.?/i, '.');
 			const prevPattern = stripEp(autoMatch.fileName);
 			// A file named for another episode is never the right pick, even in the right language.
@@ -6946,9 +7008,21 @@
 					: {}),
 				enableWebVTT: false,
 				enableIMSC1: false,
-				maxBufferLength: 300,
-				maxMaxBufferLength: 600,
-				backBufferLength: 90,
+				// How far ahead to load. hls.js takes the larger of maxBufferLength and what maxBufferSize
+				// holds at the copy's bitrate. A TV was told 300 s whatever the copy: JoJo on Aniwave
+				// (4.7 Mbps, 8-15 in the opening) asked for ~175 MB of video, more than a Fire TV's browser
+				// holds (it topped out near a minute), so the TV sat at its memory limit through the
+				// opening, stalled and then closed (2026-11-29). On a TV it's ~60 MB ahead: still
+				// 300 s of a 1.6 Mbps copy (7Movies' HEVC), about 100 s of that JoJo. (For 7Movies and Movy the
+				// computer downloads further ahead anyway: heldRanges.)
+				maxBufferLength: isTv() ? 30 : 300,
+				maxBufferSize: 60 * 1000 * 1000,
+				maxMaxBufferLength: isTv() ? 300 : 600,
+				// What's kept behind the spot, for jumping back without downloading again. On a TV 20 s:
+				// a Fire TV has little memory, and 90 s of an opening at 8-15 Mbps was up to ~100 MB on
+				// top of the minute ahead (JoJo on a Fire TV: stalls and then the app closing, 2026-11-29).
+				// Further back comes again from the computer, which keeps what it relayed.
+				backBufferLength: isTv() ? 20 : 90,
 				maxBufferHole: 0.5,
 				highBufferWatchdogPeriod: 2,
 				nudgeMaxRetry: 5,
@@ -7099,7 +7173,12 @@
 					const status = data.response?.code;
 					const detail = failed ? ` (${failed}${piece ? ` ${piece.type} #${piece.sn}` : ''}${status ? ` HTTP ${status}` : ''})` : '';
 					notePlayerEvent(`player: ${PLAYER_WARNINGS[data.details] ?? data.details}${detail}`);
-					if (data.details === 'bufferStalledError' && !waitingForRelayPiece()) {
+					// Out of video at the spot: loading is started again from there. Not with plenty loaded
+					// ahead: then the picture's decoder stalled, not the download (checkStall steps past it),
+					// and starting again only cancels the pieces on their way. A Fire TV, JoJo S6E11
+					// on Aniwave (2026-11-29): 52-60 s loaded, and the stalls in the opening came with
+					// "aborted" pieces.
+					if (data.details === 'bufferStalledError' && !waitingForRelayPiece() && bufferedAhead() < 3) {
 						hls.startLoad(-1);
 					}
 					if (data.type === 'networkError' && (data.details === 'fragLoadError' || data.details === 'fragLoadTimeOut')) {
@@ -7668,7 +7747,11 @@
 							}
 						}
 					} catch {}
-					if (!resumeSeason) {
+					const officialStart = !resumeSeason && data.startEpisode && episodes.find(ep => ep.season === data.startEpisode.season && ep.episode === data.startEpisode.episode);
+					if (officialStart) {
+						activeSeason = officialStart.season;
+						activeEpisode = officialStart;
+					} else if (!resumeSeason) {
 						if (data.startSeason && seasons.includes(data.startSeason)) {
 							activeSeason = data.startSeason;
 							const first = episodes.find(ep => ep.season === data.startSeason);
@@ -7870,8 +7953,9 @@
 			return;
 		}
 		clearTimeout(timingSubsTimer);
-		timingSubs = true;
-		timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+		timingSubs = timingHere();
+		timingSaidFor = '';
+		if (timingSubs) timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
 	}
 
 	/** True when the copy's link came and it's loading, false when it had none; undefined when it didn't try or something else took over. */
@@ -7932,7 +8016,7 @@
 			if (data.url) {
 				oldPicture = false;
 				seekAfterLoad = savedTime;
-				loadPaused = !fresh && (videoEl?.paused ?? userPaused);
+				loadPaused = byItself ? userPaused : !fresh && (videoEl?.paused ?? userPaused);
 				if (!fresh) timeNewCopy(activeFile ?? null, file);
 				notePlayerEvent(`copy changed${byItself ? ' automatically' : ' by you'} to ${file.source ?? 'Showbox'} ${file.quality} at ${fmt(savedTime)}`);
 				streamUrl = data.url;

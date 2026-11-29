@@ -55,6 +55,8 @@ export type Settings = {
 	libraryView?: string;
 	/** Tabs you've hidden (category slugs, "watching", "friends", "orders", "notes"), comma separated. */
 	hiddenTabs?: string;
+	hiddenSections?: string;
+	sectionOrder?: string;
 	/** The library tabs in the order you dragged them into, comma separated. */
 	tabOrder?: string;
 	/** How the notes list is ordered: updated (default), created or title. */

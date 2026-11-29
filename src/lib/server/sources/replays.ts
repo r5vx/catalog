@@ -21,6 +21,7 @@
  */
 import { createHash } from 'node:crypto';
 import { trustLiveHost } from '../relayHosts';
+import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { Sport } from '$lib/live';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -74,8 +75,27 @@ const known = new Map<string, Replay>();
 let listed: { at: number; replays: Replay[] } | null = null;
 const KEEP = 30 * 60 * 1000;
 
+/**
+ * The last list is kept in the library too, so the first Live TV after starting Catalog answers at
+ * once instead of waiting on every site's pages (2.8 s, 2026-11-29); the new list comes behind it.
+ */
+const KEPT_LIST = 'live-replays-recent';
+function keptList(): { at: number; replays: Replay[] } | null {
+	try {
+		const kept = getOrderCache(KEPT_LIST);
+		const replays = kept?.value as Replay[] | undefined;
+		return kept && Array.isArray(replays) && replays.length ? { at: kept.at, replays } : null;
+	} catch {
+		return null;
+	}
+}
+
 /** The newest replays from every site (a few pages each), newest first; kept half an hour. */
 export async function replayList(): Promise<Replay[]> {
+	if (!listed) {
+		listed = keptList();
+		if (listed) for (const r of listed.replays) known.set(r.id, r);
+	}
 	if (listed && Date.now() - listed.at < KEEP) return listed.replays;
 	// An older list is answered at once (Replays took 1–2 s to open); the new one comes behind it.
 	if (listed) {
@@ -111,7 +131,12 @@ async function fetchReplays(): Promise<Replay[]> {
 	// Newest first: by the date in the title (soccer has none: in the site's own order, after).
 	replays.sort((a, b) => (b.date || '0').localeCompare(a.date || '0'));
 	for (const r of replays) known.set(r.id, r);
-	if (replays.length) listed = { at: Date.now(), replays };
+	if (replays.length) {
+		listed = { at: Date.now(), replays };
+		try {
+			saveOrderCache(KEPT_LIST, replays, listed.at);
+		} catch {}
+	}
 	return replays.length ? replays : (listed?.replays ?? []);
 }
 

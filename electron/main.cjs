@@ -70,8 +70,14 @@ function isFebbox(url) {
  * preload of its own, whatever its tag asks for: a page tricked into making one can't reach the
  * computer through it (2026-11-16).
  */
+const twitchSessions = new WeakSet();
 app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-attach-webview', (_e, webPreferences, params) => {
+		if (/^persist:twitch-\d+$/.test(params.partition)) {
+			if (params.src !== 'https://www.twitch.tv/') { _e.preventDefault(); return; }
+			twitchSessions.add(session.fromPartition(params.partition));
+			webPreferences.sandbox = true;
+		}
 		delete webPreferences.preload;
 		webPreferences.nodeIntegration = false;
 		webPreferences.nodeIntegrationInSubFrames = false;
@@ -79,6 +85,37 @@ app.on('web-contents-created', (_event, contents) => {
 		if (params.src && !/^https:\/\//i.test(params.src)) _e.preventDefault();
 	});
 });
+
+function attachTwitchGuests(host) {
+	host.on('did-attach-webview', (_event, guest) => {
+		if (!twitchSessions.has(guest.session)) return;
+		const allowed = (url) => /^https:\/\/(?:[a-z0-9-]+\.)*twitch\.tv(?:\/|$)/i.test(url);
+		guest.setWindowOpenHandler(({ url }) => {
+			if (allowed(url)) guest.loadURL(url).catch(() => {});
+			return { action: 'deny' };
+		});
+		for (const event of ['will-navigate', 'will-redirect']) guest.on(event, (e) => {
+			if (e.isMainFrame && !allowed(e.url)) e.preventDefault();
+		});
+		guest.on('media-started-playing', () => guest.setBackgroundThrottling(false));
+		guest.on('media-paused', () => guest.setBackgroundThrottling(true));
+		guest.on('dom-ready', () => {
+			if (allowed(guest.getURL())) guest.executeJavaScript(fs.readFileSync(path.join(__dirname, '../android/assets/twitch.js'), 'utf8')).catch(() => {});
+		});
+	});
+}
+
+function openTwitchWindow(parent) {
+	const address = ORIGIN + '/twitch?window=1';
+	const child = new BrowserWindow({
+		parent, width: 1200, height: 820, autoHideMenuBar: true, icon: iconPath(),
+		webPreferences: { webviewTag: true, sandbox:true, nodeIntegration:false, contextIsolation:true }
+	});
+	child.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
+	child.webContents.on('will-navigate', e => e.preventDefault());
+	attachTwitchGuests(child.webContents);
+	child.loadURL(address).catch(() => child.close());
+}
 
 let server = null;
 let window = null;
@@ -373,6 +410,8 @@ function findOnMovyNow(pageUrl, onStop, dub) {
  */
 const VIDFAST_OWN = /(^|\.)vidfast\.vc$/;
 let vidfastSessionReady = false;
+/** Each lookup's window (by webContents id) and what it does with a response. */
+const vidfastWatchers = new Map();
 
 function vidfastSession() {
 	const vidfast = session.fromPartition('persist:vidfast');
@@ -388,6 +427,10 @@ function vidfastSession() {
 		const skip = ['image', 'font', 'stylesheet', 'media'].includes(details.resourceType) || (details.resourceType === 'subFrame' && !own);
 		callback({ cancel: skip });
 	});
+	vidfast.webRequest.onHeadersReceived((details, callback) => {
+		callback({});
+		vidfastWatchers.get(details.webContentsId)?.(details);
+	});
 	vidfast.setPermissionRequestHandler((_contents, _permission, done) => done(false));
 	return vidfast;
 }
@@ -401,7 +444,10 @@ function findOnVidfastNow(pageUrl, onStop) {
 			finished = true;
 			clearTimeout(timer);
 			try {
-				if (win && !win.isDestroyed()) win.destroy();
+				if (win && !win.isDestroyed()) {
+					vidfastWatchers.delete(win.webContents.id);
+					win.destroy();
+				}
 			} catch {}
 			resolve(result);
 		};
@@ -422,13 +468,16 @@ function findOnVidfastNow(pageUrl, onStop) {
 					event.preventDefault();
 				}
 			});
+			// Its page stops asking for video while a debugger is attached, so the session's responses are read instead.
 			const observe = require('./vidfastEvidence.cjs')(pageUrl);
-			const dbg = win.webContents.debugger;
-			dbg.attach('1.3');
-			dbg.sendCommand('Network.enable').catch(() => {});
-			dbg.on('message', (_event, method, params) => {
-				if (method !== 'Network.responseReceived') return;
-				const url = observe(win.webContents.getURL(), params.frameId, params.response);
+			const id = win.webContents.id;
+			vidfastWatchers.set(id, (details) => {
+				if (details.resourceType === 'mainFrame' && details.url === pageUrl && details.statusCode >= 400) {
+					finish({ url: '', error: `Vidfast returned HTTP ${details.statusCode}` });
+					return;
+				}
+				const type = Object.entries(details.responseHeaders ?? {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1]?.[0] ?? '';
+				const url = observe(win.webContents.getURL(), String(id), { url: details.url, status: details.statusCode, mimeType: String(type) });
 				if (url) finish({ url });
 			});
 			win.loadURL(pageUrl).catch(() => {});
@@ -936,7 +985,7 @@ function startServer() {
 		// YouTube (youtubeWindow.cjs), from Catalog's YouTube page, which is
 		// told when it opens and closes (and asks once when the server starts).
 		// `inside`: over all of Catalog's window instead (the switch on Catalog's YouTube page).
-		if (message?.type === 'youtube-open') openYouTube(iconPath(), tellYouTubeState, { inside: message.inside === true, host: window });
+		if (message?.type === 'youtube-open') openYouTube(iconPath(), tellYouTubeState, { inside: message.inside === true, host: window, channel:message.channel });
 		if (message?.type === 'youtube-ask') tellYouTubeState(youTubeOpen());
 		if (message?.type === 'youtube-cookies-ask') {
 			for (const profile of Array.isArray(message.profiles) ? message.profiles : [0]) tellYouTubeCookies(profile).catch(() => {});
@@ -1717,10 +1766,14 @@ function createWindow() {
 			nodeIntegration: false,
 			contextIsolation: true,
 			webviewTag: true,
-			backgroundThrottling: false
+			backgroundThrottling: true
 		}
 	});
 
+	// Keep playback timers at full speed, including muted video. Idle renderers can sleep.
+	const renderer = window.webContents;
+	renderer.on('media-started-playing', () => renderer.setBackgroundThrottling(false));
+	renderer.on('media-paused', () => renderer.setBackgroundThrottling(true));
 	window.once('ready-to-show', () => window.show());
 	// Closing Catalog's window closes Catalog — the hidden windows it uses for lookups (Movy,
 	// preview pictures for a TV, hearing a sound track) don't keep it running unseen. They did:
@@ -1732,6 +1785,7 @@ function createWindow() {
 	});
 	addTextMenu(window.webContents);
 	escapeInFullscreen(window);
+	attachTwitchGuests(window.webContents);
 	window.loadURL(ORIGIN);
 
 	// "ready-to-show" never comes if the first load fails (the server not quite up yet,
@@ -1759,6 +1813,10 @@ function createWindow() {
 	// Electron gives a window the page opens the page's own cookie store whatever it's told, so the
 	// "other" account signed in over the main one and was saved as it (2026-11-08).
 	window.webContents.setWindowOpenHandler(({ url }) => {
+		if (url === ORIGIN + '/twitch?window=1' && window.webContents.getURL().split('?')[0] === ORIGIN + '/twitch') {
+			openTwitchWindow(window);
+			return { action:'deny' };
+		}
 		const signIn = { width: 500, height: 700, autoHideMenuBar: true, icon: iconPath() };
 		if (isFebbox(url) && url.includes('#catalog-more')) {
 			const own = new BrowserWindow({ ...signIn, parent: window, webPreferences: { partition: 'febbox-signin' } });

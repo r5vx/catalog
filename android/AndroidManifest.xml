@@ -5,8 +5,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="app.catalog.tv"
-	android:versionCode="11"
-	android:versionName="1.10">
+	android:versionCode="14"
+	android:versionName="1.13">
 
 	<uses-sdk android:minSdkVersion="22" android:targetSdkVersion="34" />
 
@@ -29,6 +29,8 @@
 		android:usesCleartextTraffic="true"
 		android:hardwareAccelerated="true"
 		android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+
+		<activity android:name=".TwitchActivity" android:exported="false" android:process=":twitch" android:configChanges="orientation|screenSize|keyboardHidden" />
 
 		<activity
 			android:name=".MainActivity"
