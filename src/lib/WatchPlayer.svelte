@@ -5,7 +5,7 @@
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { page } from '$app/state';
-	import { afterNavigate, beforeNavigate, goto, replaceState } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll, replaceState } from '$app/navigation';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import Hls from 'hls.js';
 	import { sendProblemReport } from '$lib/problemReport';
@@ -26,7 +26,7 @@
 	import { airsText } from '$lib/airs';
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
-	import { SubtitleSync } from '$lib/subtitleSync';
+	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
 	import { subtitleText } from '$lib/subtitleText';
 	import { findAndKeepSkips, skipKeyOf, type Found } from '$lib/skipFinder';
 	import { DownloadedSound } from '$lib/downloadedSound';
@@ -36,7 +36,7 @@
 	import { keptPlayer, showKept } from '$lib/keptPlayer.svelte';
 	import { signInOutcome } from '$lib/signInWindow';
 	import LiveStar from '$lib/LiveStar.svelte';
-	import { EARLY_MS, sendSaved, whenText, type LiveGame } from '$lib/live';
+	import { EARLY_MS, bestChannel, channelsBestFirst, sendSaved, whenText, type LiveGame } from '$lib/live';
 
 	const pm = $derived(page.data.altMode);
 
@@ -130,10 +130,29 @@
 	$effect(() => {
 		if (tvMode && liveWaitButton) liveWaitButton.focus({ preventScroll: true });
 	});
-	function watchLiveNow() {
+	async function watchLiveNow() {
+		const waited = liveWaitFor !== null;
 		liveWaitFor = null;
+		// Waited for since it was on the schedule as upcoming: its channels asked again first. Which
+		// channels carry a game is often only known near its start, so the one picked hours ahead
+		// said "isn't on" once the game came on (a college basketball game, 2026-11-29).
+		if (waited && liveGame) {
+			const fresh = await fetch(`/api/live/game?id=${encodeURIComponent(liveGame.id)}`)
+				.then((r) => (r.ok ? r.json() : null))
+				.catch(() => null);
+			if (fresh?.game?.channels?.length) {
+				liveGame = fresh.game;
+				const best = bestChannel(fresh.game);
+				if (best && best.id !== liveNow.id && !fresh.game.channels.some((c: { id: number }) => c.id === liveNow.id)) {
+					switchLiveChannel(best);
+					return;
+				}
+			}
+		}
 		startLive();
 	}
+	/** The game's channels already tried this visit (one that wouldn't play moves on to the next). */
+	const liveTried = new Set<number>();
 	/** "Starts at 7:00 PM" / "Starts tomorrow 1:30 PM" / "Starts Wed 8:00 PM". */
 	function startsText(start: number, now: number): string {
 		const when = whenText({ sport: liveGame?.sport ?? 'other', start }, now);
@@ -1218,6 +1237,8 @@
 	let autoplayNext = $state(false);
 	let autoplayFired = false;
 	let skipResume = false;
+	/** Opened with Start over (`over=1`, the TV's title page): the first video plays from its start, with its subtitles kept. */
+	let startOver = startParams.get('over') === '1';
 	/**
 	 * "Finished already: on to the next one" is only for the episode the player opened on. One
 	 * picked by hand plays, even finished: a reload at 0:00 just after the pick (a copy that
@@ -1322,6 +1343,20 @@
 	let windowFillsScreen = $state(false);
 	let showSettings = $state(false);
 	let showCaptions = $state(false);
+	/*
+	 * On a TV the subtitles menu opens on what's picked (the subtitles on, else Off), not at its
+	 * bottom: Up from the bar landed on the Look buttons, and every choice was a long way up.
+	 */
+	$effect(() => {
+		if (!showCaptions || !tvMode) return;
+		untrack(() =>
+			tick().then(() => {
+				const menu = document.querySelector<HTMLElement>('.popup-captions');
+				const here = menu?.querySelector<HTMLElement>('.popup-item.active') ?? menu?.querySelector<HTMLElement>('button');
+				here?.focus();
+			})
+		);
+	});
 	let showDelay = $state(false);
 	let showAudioPicker = $state(false);
 	let showFilePicker = $state(false);
@@ -1764,8 +1799,17 @@
 		}, 6000);
 	}
 
+	/*
+	 * A jump made while the video is still finding where it was left: the jump wins. Back to the
+	 * start while JoJo was loading on a Fire TV, then the saved place came in and put it back
+	 * halfway (2026-11-29). Set to the video being started, and to where it was jumped to.
+	 */
+	let startingVideo: object | null = null;
+	let jumpedWhileStarting: number | null = null;
+
 	function seekTo(target: number) {
 		if (!videoEl) return;
+		if (startingVideo) jumpedWhileStarting = seekable(target);
 		const from = videoEl.currentTime;
 		const length = lengthNow();
 		seekTarget = length > 0 ? (target / length) * 100 : 0;
@@ -1777,12 +1821,41 @@
 		if (hlsInstance) hlsInstance.startLoad(-1);
 	}
 
+	/*
+	 * The arrows' 10-second skips: each press moves the bar and the time at once, but the video
+	 * itself only goes there once the presses stop (JUMP_SETTLE_MS), unless the spot is already
+	 * loaded. Held Left on a Fire TV sent about 30 jumps in 7 seconds from 11:38 back to 0:00, each
+	 * one cancelling the pieces on their way and asking again; Aniwave's server answered 429 (too
+	 * many requests) for the 0:00 piece and the TV sat 21 s with no picture (report #66, 2026-11-29).
+	 * Owner's rule (2026-10-02): every press shows its own 10 s, never one big batched jump.
+	 */
+	const JUMP_SETTLE_MS = 400;
+	let pendingJump: number | null = null;
+	let jumpTimer: ReturnType<typeof setTimeout> | undefined;
 	function skip(delta: number) {
 		if (!videoEl) return;
 		const length = lengthNow();
 		const cap = length > 0.5 ? length - 0.5 : length;
-		seekTo(Math.max(0, Math.min(cap, videoEl.currentTime + delta)));
+		const target = Math.max(0, Math.min(cap, (pendingJump ?? videoEl.currentTime) + delta));
+		clearTimeout(jumpTimer);
+		const loaded = Array.from({ length: videoEl.buffered.length }, (_, i) => [videoEl!.buffered.start(i), videoEl!.buffered.end(i)]).some(
+			([start, end]) => target >= start && target < end - 1
+		);
+		if (loaded && pendingJump === null) {
+			seekTo(target);
+			return;
+		}
+		pendingJump = target;
+		seekTarget = length > 0 ? (target / length) * 100 : 0;
+		isVideoSeeking = true;
+		if (startingVideo) jumpedWhileStarting = seekable(target);
+		jumpTimer = setTimeout(() => {
+			const to = pendingJump;
+			pendingJump = null;
+			if (to !== null) seekTo(to);
+		}, JUMP_SETTLE_MS);
 	}
+	onDestroy(() => clearTimeout(jumpTimer));
 
 	/** An intro or recap lands on its last second (owner: Skip Intro cut into the start of Dungeon Meshi's story). */
 	const SKIP_LEAVES = 1;
@@ -1948,10 +2021,13 @@
 		const language = hlsInstance?.audioTracks[hlsActiveAudio]?.lang ?? '';
 		const fid = activeFile && !activeFile.source ? activeFile.fid : 0;
 		if (isTv()) {
+			// Every copy, not only Showbox's: a TV playing Aniwave's JoJo (its own sound track) had its
+			// subtitles never timed, and "Timing subtitles…" stayed up for nothing (2026-11-29).
+			const key: SpeechKey = fid || (activeFile?.source ? shareOf(activeFile) : '');
 			// Heard before (by this or another screen, or by the computer for a TV): nothing to fetch.
-			if (fid && (await sync.useKept(fid, language))) return;
+			if (key && (await sync.useKept(key, language))) return;
 			// A TV leaves the hearing to the computer, then picks up what it heard.
-			if (fid) askComputerToHear(fid, language, track);
+			if (key) askComputerToHear(key, language, track);
 			return;
 		}
 		// Heard before, all of it or part (closed partway, or heard ahead as the episode before
@@ -2058,8 +2134,18 @@
 		}
 	}
 
-	function askComputerToHear(fid: number, language: string, track: string) {
+	function askComputerToHear(key: SpeechKey, language: string, track: string) {
 		const ep = showType === 'tv' ? activeEpisode : null;
+		// Another source's copy: the computer hears the very playlist this TV plays (its address on
+		// the computer), since only a Showbox file can be looked up again by its number.
+		let stream = '';
+		if (typeof key === 'string') {
+			try {
+				const url = new URL(streamUrl, location.href);
+				if (url.origin === location.origin) stream = url.pathname + url.search;
+			} catch {}
+			if (!stream) return;
+		}
 		fetch('/api/watch/speech/prepare', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -2069,7 +2155,7 @@
 				year: lastResolveArgs?.year ?? '',
 				season: ep?.season ?? 0,
 				episode: ep?.episode ?? 0,
-				fid,
+				...(typeof key === 'number' ? { fid: key } : { copy: key, stream }),
 				lang: language,
 				// Heard from here first.
 				from: videoEl?.currentTime ?? 0
@@ -2081,7 +2167,7 @@
 		let tries = 0;
 		const look = setInterval(async () => {
 			const current = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
-			if (++tries > 90 || !subSync || current !== track || (await subSync.useKeptSoFar(fid, language)) === 'all') clearInterval(look);
+			if (++tries > 90 || !subSync || current !== track || (await subSync.useKeptSoFar(key, language)) === 'all') clearInterval(look);
 		}, 10_000);
 	}
 
@@ -2147,11 +2233,12 @@
 
 	/**
 	 * "Timing subtitles to the video" at the top while auto-timing works on subtitles just put on,
-	 * until they fit (then "re-timed" if they moved), it says they don't match, or 2 minutes pass.
+	 * until they fit (then "re-timed" if they moved), it says they don't match, or 15 seconds pass.
 	 * Once for each subtitles on each copy: it came back after every stop to load (`playing` went
 	 * false and true again), so a Fire TV said it three times through JoJo's opening (2026-11-29).
 	 */
 	let timingSubs = $state(false);
+	const TIMING_NOTE_MS = 15_000;
 	let timingSubsTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The subtitles and copy it was last said for (see above). */
 	let timingSaidFor = '';
@@ -2164,10 +2251,11 @@
 	 */
 	function timingHere(): boolean {
 		if (!isTv() || downloadMode) return true;
-		if (tvHearingOff) return false;
 		const track = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
 		const ownTrack = Boolean(track) && track !== soundTrackFailed;
-		return !ownTrack || Boolean(activeFile && !activeFile.source && activeFile.fid > 0);
+		// Its own sound track: the computer hears it, for any copy (askComputerToHear).
+		if (ownTrack) return Boolean(activeFile);
+		return !tvHearingOff;
 	}
 	$effect(() => {
 		const canTimeNow = playing || Boolean(streamUrl && isPlaylist(streamUrl)) || downloadMode;
@@ -2182,7 +2270,9 @@
 				timingSubs = wanted && !subSync?.fits && timingHere() && !already;
 				if (timingSubs) {
 					timingSaidFor = key;
-					timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+					// Up for 15 s at most: timing goes on out of sight, and "re-timed" says when it moves them.
+					// Two minutes of it through a scene with nobody talking was too long (owner, 2026-11-29).
+					timingSubsTimer = setTimeout(() => (timingSubs = false), TIMING_NOTE_MS);
 				}
 			}, 0);
 		});
@@ -3283,7 +3373,17 @@
 				copy: activeFile?.name ?? '',
 				quality: activeQuality,
 				why: debugInfo.slice(0, 800),
-				kind: liveMode ? 'live' : replayMode ? 'replay' : downloadMode ? 'download' : 'video'
+				kind: liveMode ? 'live' : replayMode ? 'replay' : downloadMode ? 'download' : 'video',
+				// Live: which channel, and which of the game's channels were tried ("isn't on" reports from a TV
+				// didn't say, 2026-11-28).
+				...(liveMode
+					? {
+							channel: liveNow.name || String(liveNow.id),
+							gameChannels: liveGame ? liveGame.channels.map((c) => c.name) : [],
+							triedChannels: [...liveTried],
+							startsAt: liveGame ? new Date(liveGame.start).toISOString() : ''
+						}
+					: {})
 			})
 		);
 	});
@@ -3672,6 +3772,7 @@
 		seekTarget = ratio * 100;
 		isVideoSeeking = true;
 		const target = seekable(ratio * lengthNow());
+		if (startingVideo) jumpedWhileStarting = target;
 		checkJump(videoEl.currentTime, target);
 		if (hlsInstance) hlsInstance.stopLoad();
 		videoEl.currentTime = target;
@@ -4258,6 +4359,29 @@
 		});
 	}
 
+	/*
+	 * Back from the player on a TV: the place saved without holding the TV up. The waiting kind
+	 * (saveProgressSync) froze the TV until the computer answered over the house's Wi-Fi, and only
+	 * then did the title page start loading: about a second on Back (owner, 2026-11-29). The page
+	 * no longer waits; it's asked again once the place is in, so its Resume is never the old one.
+	 */
+	function saveProgressLeaving() {
+		const body = buildProgressBody();
+		if (!body) return;
+		// (Up next after it, as the waiting save had it: the order decides what Continue Watching shows.
+		// Worked out now, while the player still has the episode.)
+		const upNext = upNextBody();
+		const sendUpNext = () => {
+			if (upNext) navigator.sendBeacon('/api/watch/progress', new Blob([upNext], { type: 'application/json' }));
+		};
+		fetch('/api/watch/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true })
+			.then((r) => {
+				sendUpNext();
+				if (r.ok && away) void invalidateAll();
+			})
+			.catch(sendUpNext);
+	}
+
 	function saveProgressSync() {
 		const body = buildProgressBody();
 		if (!body) return;
@@ -4335,18 +4459,23 @@
 	 * episode, or that save would put this one back on top.
 	 */
 	function noteUpNext() {
-		if (showType !== 'tv' || !videoEl || switchingEpisode || loadingEpisode) return;
+		const payload = upNextBody();
+		if (payload) navigator.sendBeacon('/api/watch/progress', new Blob([payload], { type: 'application/json' }));
+	}
+
+	/** What noteUpNext sends (null: not near the end, or there's no next episode). */
+	function upNextBody(): string | null {
+		if (showType !== 'tv' || !videoEl || switchingEpisode || loadingEpisode) return null;
 		const length = fullLength();
-		if (!length || !isFinite(length) || videoEl.currentTime / length < 0.95) return;
+		if (!length || !isFinite(length) || videoEl.currentTime / length < 0.95) return null;
 		const next = nextEpisode();
-		if (!next) return;
-		const payload = JSON.stringify({
+		if (!next) return null;
+		return JSON.stringify({
 			title: videoTitle.replace(/ S\d+E\d+$/, ''), type: 'tv',
 			season: next.season, episode: next.episode,
 			currentTime: 0, duration: 0,
 			posterUrl: watchPosterUrl
 		});
-		navigator.sendBeacon('/api/watch/progress', new Blob([payload], { type: 'application/json' }));
 	}
 
 	function startProgressSaving() {
@@ -4382,6 +4511,11 @@
 			if (!data) return { at: 0 };
 			let at = 0;
 			const pct = data.duration > 0 ? data.currentTime / data.duration : 0;
+			if (startOver) {
+				startOver = false;
+				mayMoveOn = false;
+				return { at: 0, subUrl: data.subUrl, subFileName: data.subFileName, subDelay: data.subDelay, subRate: data.subRate, subByHand: Boolean(data.subByHand), fid: data.fid };
+			}
 			// Finished already: on to the next one, leaving this one's finished place as it is. (Also
 			// one ticked by hand, kept as 1 s of 1: it was played again from its start, and its tick
 			// went once it had played a few seconds.)
@@ -4437,18 +4571,27 @@
 	/** For a plain video file (not a playlist): jumps to where it was left once it has loaded. */
 	async function loadAndResumeProgress() {
 		if (downloadMode) return;
+		const video = videoEl;
+		startingVideo = video ?? null;
+		jumpedWhileStarting = null;
 		const place = await savedPlace();
-		if (!place || !videoEl) return;
-		const seekTo = place.at;
+		const mine = startingVideo === video;
+		// Jumped somewhere while the saved place was asked for, or before the video could go there: left there.
+		const jumpedAlready = () => mine && jumpedWhileStarting !== null;
+		const done = () => { if (startingVideo === video) startingVideo = null; };
+		if (!place || !videoEl) return done();
+		const seekTo = jumpedAlready() ? 0 : place.at;
 		if (seekTo > 0) {
 			if (videoEl.readyState >= 1) {
 				videoEl.currentTime = seekTo;
+				done();
 			} else {
 				videoEl.addEventListener('loadeddata', () => {
-					if (videoEl) videoEl.currentTime = seekTo;
+					if (videoEl && !jumpedAlready()) videoEl.currentTime = seekTo;
+					done();
 				}, { once: true });
 			}
-		}
+		} else done();
 		restoreSavedSubs(place);
 	}
 
@@ -4509,6 +4652,15 @@
 			const neverPlayed = liveMode && !((videoEl?.currentTime ?? 0) > 0);
 			if (liveRestarts++ >= (neverPlayed ? 0 : 4)) {
 				tellChannel(false);
+				// A game on other channels too: the next of them, by itself, before saying it won't play.
+				liveTried.add(liveNow.id);
+				const next = liveGame ? channelsBestFirst(liveGame).find((c) => !liveTried.has(c.id)) : null;
+				if (liveMode && next) {
+					notePlayerEvent(`channel ${liveNow.name || liveNow.id} wouldn't play: trying ${next.name}`);
+					showQualityToast(`Trying ${next.name}…`);
+					switchLiveChannel(next);
+					return;
+				}
 				problem = liveMode
 					? neverPlayed
 						? "This channel isn't on right now. Try another channel, or try again later."
@@ -5434,7 +5586,8 @@
 		// Only when the player itself is left (kept hidden, every other page's navigation passes by).
 		if (away) return;
 		fetch('/api/watch/stream', { method: 'DELETE', keepalive: true }).catch(() => {});
-		saveProgressSync();
+		if (tvMode) saveProgressLeaving();
+		else saveProgressSync();
 		offerRatingOnLeaving();
 	});
 
@@ -7051,6 +7204,8 @@
 				}
 			});
 			hls.subtitleDisplay = false;
+			startingVideo = liveMode ? null : hls;
+			jumpedWhileStarting = null;
 			appendedSound = [];
 			trackRanges = {};
 			holesSeen.clear();
@@ -7139,7 +7294,10 @@
 				untrack(() => noteCopyAudio(loadingCopy, hls.audioTracks));
 				placeSoon.then((place) => {
 					if (hlsInstance !== hls) return; // another video took its place meanwhile
-					const at = place?.at ?? 0;
+					const jumped = startingVideo === hls ? jumpedWhileStarting : null;
+					if (startingVideo === hls) startingVideo = null;
+					const at = jumped ?? place?.at ?? 0;
+					if (jumped !== null) notePlayerEvent(`jumped to ${fmt(jumped)} while it was starting: the saved place is passed over`);
 					notePlayerEvent(`source starts at ${fmt(at)}`);
 					hls.startLoad(at > 0 ? at : -1);
 					if (at > 0 && videoEl) videoEl.currentTime = at;
@@ -8084,6 +8242,9 @@
 		// Left nearly done (the credits skipped to here): its download can go.
 		if (duration > 0 && currentTime >= duration * 0.9) finishedDownload();
 		const mine = ++episodeSwitch;
+		// A skip still settling was for the episode before.
+		clearTimeout(jumpTimer);
+		pendingJump = null;
 		changingQuality = false;
 		if (qualityTimer) { clearTimeout(qualityTimer); qualityTimer = null; }
 		prevStreamUrl = '';
@@ -9297,7 +9458,7 @@
 									{#each Object.entries(subsByLanguage) as [lang, subs] (lang)}
 										<p class="sub-lang-label">{lang}</p>
 										<!-- Five at first (and the one in use), so Look isn't a long scroll away. -->
-										{#each allSubsShown ? subs : subs.filter((s, i) => i < 5 || s.id === activeSubFid) as sub (sub.id)}
+										{#each allSubsShown ? subs : subs.filter((s, i) => i < (tvMode ? 3 : 5) || s.id === activeSubFid) as sub (sub.id)}
 											<button
 												class="popup-item"
 												class:active={activeSubFid === sub.id && subtitlesOn}
@@ -9332,7 +9493,7 @@
 											</button>
 										{/each}
 									{/each}
-									{#if !allSubsShown && Object.values(subsByLanguage).some((subs) => subs.length > 5)}
+									{#if !allSubsShown && Object.values(subsByLanguage).some((subs) => subs.length > (tvMode ? 3 : 5))}
 										<button class="popup-item more-languages" onclick={() => (allSubsShown = true)}>Show more</button>
 									{/if}
 								{/if}
@@ -9371,9 +9532,16 @@
 								<button class="sub-delay-jump" class:on={subLook.bold} onclick={() => setSubLook({ bold: !subLook.bold })}>
 									{subLook.bold ? 'Bold: On' : 'Bold: Off'}
 								</button>
-								{#each SUB_SIZES as size (size.key)}
-									<button class="sub-delay-jump" class:on={subLook.size === size.key} onclick={() => setSubLook({ size: size.key })}>{size.label}</button>
-								{/each}
+								{#if tvMode}
+									<!-- One stop for the remote, not four small ones in a row: OK steps to the next size. -->
+									<button class="sub-delay-jump" onclick={() => setSubLook({ size: SUB_SIZES[(SUB_SIZES.findIndex((x) => x.key === subLook.size) + 1) % SUB_SIZES.length].key })}>
+										Size: {SUB_SIZES.find((x) => x.key === subLook.size)?.label ?? 'M'}
+									</button>
+								{:else}
+									{#each SUB_SIZES as size (size.key)}
+										<button class="sub-delay-jump" class:on={subLook.size === size.key} onclick={() => setSubLook({ size: size.key })}>{size.label}</button>
+									{/each}
+								{/if}
 							</div>
 							{#if !tvMode && hasStyledCues}
 								<div class="sub-look">
@@ -9796,6 +9964,19 @@
 	.sub-look .sub-delay-jump.on { background: rgba(255, 255, 255, 0.3); }
 	.sub-look .sub-delay-jump:focus { background: #fff; color: #000; outline: none; }
 	:global(html.tv) .sub-look .sub-delay-jump { padding: 8px 14px; font-size: 0.95rem; border-radius: 16px; }
+	/* On a TV: a narrow panel down the right, under a third of the screen, one choice per line, so
+	   the remote goes straight up and down it. It covered most of the screen (owner, 2026-11-29). */
+	:global(html.tv) .popup-captions { right: 2vw; bottom: 64px; width: 30vw; min-width: 260px; max-width: 30vw; max-height: min(62vh, calc(100vh - 140px)); padding: 6px 0; scroll-padding: 40px 0; }
+	:global(html.tv) .popup-captions .popup-item { padding: 6px 14px; font-size: 0.8rem; }
+	:global(html.tv) .popup-captions .popup-item:focus { outline: none; background: #fff; color: #000; }
+	:global(html.tv) .popup-captions .popup-item:focus .sub-source-badge { color: #000; }
+	:global(html.tv) .popup-captions .sub-look,
+	:global(html.tv) .popup-captions .tv-delay { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 4px; padding: 4px 14px 6px; white-space: normal; }
+	:global(html.tv) .popup-captions .sub-look .sub-delay-jump,
+	:global(html.tv) .popup-captions .tv-delay .sub-delay-jump,
+	:global(html.tv) .popup-captions .tv-delay .sub-delay-reset { padding: 6px 12px; font-size: 0.8rem; border-radius: 6px; text-align: left; }
+	:global(html.tv) .popup-captions .tv-delay .sub-delay-value { padding: 2px 0; font-size: 0.8rem; }
+	:global(html.tv) .popup-captions :focus { outline-offset: -2px; }
 
 	/* --------------------------------------------------------- PiP placeholder */
 	.pip-placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--ink-faint); font-size: 1.1rem; pointer-events: none; z-index: 2; background: #000; }

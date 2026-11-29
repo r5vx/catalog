@@ -25,10 +25,23 @@ const DIRECTIONS: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down'
 const remembered = new WeakMap<Element, number>();
 /** The last thing highlighted on the screen (not the menu), for coming back from the menu. */
 let lastInMain: HTMLElement | null = null;
+/**
+ * Where that was on the screen. When it goes away under the highlight (a "More" button while
+ * the next page loads, a list redrawn), the nearest thing to this spot is highlighted instead of
+ * the first thing on the screen, which jumped a held arrow back to the top.
+ */
+let lastSpot: { x: number; y: number } | null = null;
+
+/** A disabled button can't take the highlight: it looked highlighted while OK pressed the one before. */
+const disabled = (el: HTMLElement) => (el as HTMLButtonElement).disabled === true;
 
 const items = (scope: Element) =>
 	[...scope.querySelectorAll<HTMLElement>('[data-tv-item]')].filter((el) => {
-		if (el.closest('[inert]')) return false;
+		if (el.closest('[inert]') || disabled(el)) return false;
+		// Inside a closed box (Live TV's "Browse all channels"): still measured, but it can't take the
+		// highlight, so Down from "More replays" aimed at a hidden link and nothing moved.
+		const shut = el.closest("details");
+		if (shut && !shut.open && !el.closest('summary')) return false;
 		const box = el.getBoundingClientRect();
 		return box.width > 1 && box.height > 1;
 	});
@@ -42,7 +55,7 @@ const center = (el: Element) => {
 };
 
 /** Inside a grid (or between grids side by side): the nearest item that way, by position. */
-function byPosition(from: HTMLElement, pool: HTMLElement[], direction: Direction): HTMLElement | null {
+function byPosition(from: HTMLElement, pool: HTMLElement[], direction: Direction, anyLine = false): HTMLElement | null {
 	const a = center(from);
 	let best: HTMLElement | null = null;
 	let bestScore = Infinity;
@@ -52,12 +65,15 @@ function byPosition(from: HTMLElement, pool: HTMLElement[], direction: Direction
 		const along =
 			direction === 'right' ? b.x - a.x : direction === 'left' ? a.x - b.x : direction === 'down' ? b.y - a.y : a.y - b.y;
 		if (along <= 4) continue;
-		const across = direction === 'left' || direction === 'right' ? Math.abs(b.y - a.y) : Math.abs(b.x - a.x);
+		const sideways = direction === 'left' || direction === 'right';
+		const across = sideways ? Math.abs(b.y - a.y) : Math.abs(b.x - a.x);
 		// Things in line first: a key on the same row of the keyboard beats a closer one below.
-		const inLine =
-			direction === 'left' || direction === 'right'
-				? b.box.bottom > a.box.top + 2 && b.box.top < a.box.bottom - 2
-				: b.box.right > a.box.left + 2 && b.box.left < a.box.right - 2;
+		const inLine = sideways
+			? b.box.bottom > a.box.top + 2 && b.box.top < a.box.bottom - 2
+			: b.box.right > a.box.left + 2 && b.box.left < a.box.right - 2;
+		// Left and right stay on their own line: from the start of a line, left used to slip to a
+		// narrower chip on the line below instead of opening the menu.
+		if (sideways && !inLine && !anyLine) continue;
 		const score = along + across * (inLine ? 0.2 : 4) + (inLine ? 0 : 10000);
 		if (score < bestScore) {
 			bestScore = score;
@@ -114,6 +130,8 @@ function slideTo(el: HTMLElement) {
 	}
 	// Along a row: keep the highlighted card in view, with a little of the next one showing.
 	const strip = el.closest<HTMLElement>('[data-tv-strip]');
+	// A strip on a page that scrolls (Live TV's sports in Replays): the page brings it into view too.
+	if (strip && !track) strip.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: glide() });
 	if (strip) {
 		const left = el.offsetLeft - strip.clientWidth * 0.06;
 		const right = el.offsetLeft + el.offsetWidth - strip.clientWidth * 0.86;
@@ -126,7 +144,7 @@ function slideTo(el: HTMLElement) {
 
 /** Highlights something on a TV screen. It's also marked with a class, for drawing the highlight. */
 export function tvFocus(el: HTMLElement | null) {
-	if (!el) return;
+	if (!el || disabled(el)) return;
 	document.querySelectorAll('.tv-focused').forEach((other) => other.classList.remove('tv-focused'));
 	el.classList.add('tv-focused');
 	el.focus({ preventScroll: true });
@@ -136,6 +154,8 @@ export function tvFocus(el: HTMLElement | null) {
 	} else {
 		app?.classList.remove('nav-open');
 		lastInMain = el;
+		const { x, y } = center(el);
+		lastSpot = { x, y };
 		const row = el.closest<HTMLElement>('[data-tv-row]');
 		if (row) remembered.set(row, items(row).indexOf(el));
 		slideTo(el);
@@ -153,7 +173,7 @@ function move(app: HTMLElement, direction: Direction): boolean {
 	const current = document.activeElement as HTMLElement | null;
 	const inApp = current && app.contains(current) && current.hasAttribute('data-tv-item');
 	if (!inApp) {
-		tvFocus(lastInMain && app.contains(lastInMain) ? lastInMain : firstItem(app));
+		tvFocus(backInMain(app));
 		return true;
 	}
 
@@ -161,7 +181,7 @@ function move(app: HTMLElement, direction: Direction): boolean {
 	const nav = current.closest('[data-tv-nav]');
 	if (nav) {
 		if (direction === 'right') {
-			tvFocus(lastInMain && app.contains(lastInMain) ? lastInMain : firstItem(app));
+			tvFocus(backInMain(app));
 		} else if (direction === 'up' || direction === 'down') {
 			const list = items(nav);
 			const at = list.indexOf(current);
@@ -194,13 +214,20 @@ function move(app: HTMLElement, direction: Direction): boolean {
 		if (other) tvFocus(landIn(other, current));
 		return true;
 	}
-	// Sideways out of a grid: whatever is beside it (the keyboard and its results).
+	// Sideways out of a row: whatever stands wholly beside it that way (the keyboard and its
+	// results). Rows above and below don't count, or left never reached the menu.
+	const rowBox = row.getBoundingClientRect();
 	const beside = byPosition(
 		current,
 		rows(app)
-			.filter((r) => r !== row)
+			.filter((r) => {
+				if (r === row || r.contains(row) || row.contains(r)) return false;
+				const box = r.getBoundingClientRect();
+				return direction === 'left' ? box.right <= rowBox.left + 2 : box.left >= rowBox.right - 2;
+			})
 			.flatMap(items),
-		direction
+		direction,
+		true
 	);
 	if (beside) {
 		const besideRow = beside.closest<HTMLElement>('[data-tv-row]');
@@ -242,6 +269,30 @@ export function tvBack(): 'handled' | 'exit' | 'default' {
 		return 'handled';
 	}
 	return 'exit';
+}
+
+/**
+ * Back to the screen: the last thing highlighted there, or, when that's gone (the page under it
+ * changed), whatever is now nearest to where it was. Only a new screen starts from the top.
+ */
+function backInMain(app: Element): HTMLElement | null {
+	if (lastInMain && lastInMain.isConnected && app.contains(lastInMain) && !lastInMain.closest('[inert]')) return lastInMain;
+	const main = app.querySelector('[data-tv-main]');
+	if (lastSpot && main) {
+		const spot = lastSpot;
+		let best: HTMLElement | null = null;
+		let bestDistance = Infinity;
+		for (const el of items(main)) {
+			const c = center(el);
+			const distance = Math.hypot(c.x - spot.x, (c.y - spot.y) * 1.5);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = el;
+			}
+		}
+		if (best) return best;
+	}
+	return firstItem(app);
 }
 
 /** Where a screen starts: what it marks [data-tv-autofocus], else the first thing on it. */

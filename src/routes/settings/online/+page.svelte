@@ -312,7 +312,7 @@
 			<div><button type="button" class="btn btn-primary" onclick={google} disabled={waitingForGoogle}>{waitingForGoogle ? 'Waiting for Google…' : 'Sign in with Google'}</button></div>
 		{/if}
 		<div class="row">
-			<button type="button" class="btn" onclick={showLinkCode}>Show a code for another computer</button>
+			<button type="button" class="btn" onclick={showLinkCode}>Show a code for another computer or TV</button>
 			{#if linkCode}<strong class="code tabular">{linkCode}</strong><span class="faint">15 minutes</span>{/if}
 		</div>
 		<form onsubmit={useOtherCode}>

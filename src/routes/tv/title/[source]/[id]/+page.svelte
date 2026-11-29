@@ -292,13 +292,23 @@
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
 					{resumeLabel}
 				</a>
+				<!-- Part-way through: this episode (or film) again from its start. Before, the only way was to drag the bar back once it had loaded. -->
+				{#if data.continuing && !data.continuing.newEpisode && data.continuing.progress > 0}
+					<a
+						class="button"
+						data-tv-item
+						href={playHref(playTitle, data.type, d.year, data.continuing.season, data.continuing.episode, true)}
+						onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode })}
+						onblur={watchWarm.stop}>Start over</a
+					>
+				{/if}
 				{#if data.continuing && data.type === 'tv'}
 					<a
 						class="button"
 						data-tv-item
 						href={playHref(playTitle, data.type, d.year, 1, 1)}
 						onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: 1, episode: 1 })}
-						onblur={watchWarm.stop}>From the start</a
+						onblur={watchWarm.stop}>From S1E1</a
 					>
 				{/if}
 			{/if}

@@ -43,7 +43,8 @@
 </script>
 
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { tvFocus } from './tvNav';
 	import { goto } from '$app/navigation';
 	import channels from './sportsChannels.json';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
@@ -69,7 +70,10 @@
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
+	/** On Catalog's TV screens (src/routes/tv), moved with the remote. */
+	let onTvScreen = $state(false);
 	onMount(() => {
+		onTvScreen = Boolean(document.querySelector('[data-tv-app]'));
 		device = appleMobile(navigator.userAgent, navigator.maxTouchPoints) ? 'apple' : catalogDesktop(navigator.userAgent) ? 'desktop' : 'other';
 	});
 
@@ -117,6 +121,9 @@
 		busy = true;
 		failed = false;
 		const key = `${query}|${offset}`;
+		// The TV's highlight on More (an arrow held down): it goes on to the first of the new ones.
+		const onMore = Boolean(document.activeElement?.classList.contains('more') && document.querySelector('[data-tv-app]'));
+		const before = items.length;
 		const early = ahead?.key === key ? ahead.page : null;
 		(early ? early.then((page) => page ?? askPage(query, offset)) : askPage(query, offset))
 			.then((page) => {
@@ -128,6 +135,9 @@
 				games?.(page.games);
 				remember(query, { items, next, counts: page.counts, games: page.games });
 				fetchAhead(query, page.next);
+				if (onMore && page.items.length && document.activeElement?.classList.contains('more')) {
+					void tick().then(() => tvFocus(document.querySelectorAll<HTMLElement>('.replays [data-tv-item]')[before] ?? null));
+				}
 			})
 			.catch(() => {
 				if (query === filters) failed = true;
@@ -186,7 +196,6 @@
 						<strong title={item.title}>{item.title}</strong>
 						<small>{item.line}</small>
 						{#if item.from === 'recent' && item.condensed}<small>Condensed, {item.condensed} min</small>{/if}
-						{#if !href}<small>Plays on the computer, iPhone or iPad</small>{/if}
 					</a>
 				</li>
 			{/each}
@@ -200,16 +209,21 @@
 	{:else if !items.length}
 		<p class="faint">No matching replays.</p>
 	{/if}
-	{#if next !== null && !failed && !busy}
-		<div data-tv-row><button class="more" type="button" data-tv-item use:onReachBottom={more} onclick={more}>More replays</button></div>
+	<!-- Stays while the next page loads: a TV's highlight on it was lost, and the next arrow jumped to the top. -->
+	{#if next !== null && !failed && (items.length || !busy)}
+		<div data-tv-row><button class="more" type="button" data-tv-item use:onReachBottom={busy ? null : more} onclick={more}>{busy ? 'Loading…' : 'More replays'}</button></div>
 	{/if}
 
+	<!-- On a TV, only at the very end: below an endless list, an arrow held down went past More
+	     onto it while the next page loaded, instead of on into the new games. -->
+	{#if !onTvScreen || next === null}
 	<details data-tv-row data-tv-grid>
 		<summary data-tv-item>Browse all {channels.length} sports and esports channels</summary>
 		<div class="publishers">
 			{#each channels as channel (channel.path)}<PublisherLink path={channel.path} label={channel.name} />{/each}
 		</div>
 	</details>
+	{/if}
 </section>
 
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
