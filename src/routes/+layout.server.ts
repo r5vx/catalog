@@ -72,6 +72,8 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		tmdbMissing: !hasTmdbKey(),
 		accent: isHexColour(saved) ? saved : DEFAULT_ACCENT,
 		hiddenSorts: (settings.hiddenSorts ?? '').split(',').filter(Boolean),
+		sectionOrder: (settings.sectionOrder ?? '').split(',').filter(Boolean),
+		hiddenSections: (settings.hiddenSections ?? '').split(',').filter(Boolean),
 		hiddenTabs: (settings.hiddenTabs ?? '').split(',').filter(Boolean),
 		tabOrder: (settings.tabOrder ?? '').split(',').filter(Boolean),
 		theme: settings.theme ?? '',

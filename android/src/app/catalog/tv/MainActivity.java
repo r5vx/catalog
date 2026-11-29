@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -68,6 +69,11 @@ public class MainActivity extends Activity {
 	private SelfUpdate selfUpdate;
 	/** The TV's refresh rate matched to the video's frame rate while one plays (FrameRate.java). */
 	private FrameRate frameRate;
+	/** The page to open again after the web view's page process was stopped (see rendererGone). */
+	private static String reopen = null;
+	/** When that last happened: twice within a minute opens the start page instead. */
+	private static long lastRecovery = 0;
+	private boolean recovering = false;
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
@@ -103,8 +109,46 @@ public class MainActivity extends Activity {
 		frameRate = new FrameRate(this, web);
 
 		String saved = prefs().getString(KEY_SERVER, null);
-		if (saved != null) open(saved);
+		String again = reopen;
+		reopen = null;
+		if (saved != null && again != null) open(again);
+		else if (saved != null) open(saved);
 		else web.loadUrl(SETUP_PAGE);
+	}
+
+	/*
+	 * Android stops the web view's page process when the TV runs short of memory, or when it
+	 * crashes. With no one handling that, Android closed the whole app with it (a Fire TV playing
+	 * JoJo on Aniwave, 2026-11-29: stops to load, then Catalog closed). Now the
+	 * screen is made again and the same page opens (a video starts from the place it saved); a
+	 * second time within a minute, the start page instead, so a page that can't load can't loop.
+	 */
+	void rendererGone(boolean crashed) {
+		if (recovering) return;
+		recovering = true;
+		String url = web.getUrl();
+		String origin = serverOrigin;
+		long now = System.currentTimeMillis();
+		boolean again = now - lastRecovery < 60 * 1000;
+		lastRecovery = now;
+		reopen = !again && url != null && origin != null && url.startsWith(origin) ? url : null;
+		// The page tells the owner why it was reopened (tvPlayback.ts noteTvReopened).
+		if (reopen != null) reopen = reopen + (reopen.contains("?") ? "&" : "?") + "tvReopened=" + (crashed ? "crash" : "memory");
+		frameRate.restore();
+		youtube.dropAfterCrash();
+		root.removeView(web);
+		recreate();
+	}
+
+	@Override
+	protected void onDestroy() {
+		super.onDestroy();
+		// (Its page process may already be gone: see rendererGone.)
+		try {
+			web.destroy();
+		} catch (Exception e) {
+			// nothing more to free
+		}
 	}
 
 	private SharedPreferences prefs() {
@@ -142,6 +186,13 @@ public class MainActivity extends Activity {
 				String tried = prefs().getString(KEY_SERVER, "");
 				view.loadUrl(SETUP_PAGE + "?unreachable=" + Uri.encode(tried));
 			}
+		}
+
+		/** The page process stopped (Android 8+): see rendererGone. */
+		@Override
+		public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+			rendererGone(detail.didCrash());
+			return true;
 		}
 	}
 
@@ -317,8 +368,8 @@ public class MainActivity extends Activity {
 	@Override
 	protected void onPause() {
 		super.onPause();
-		// Leaving the app pauses whatever was playing.
-		web.evaluateJavascript("document.querySelectorAll('video').forEach(function (v) { v.pause(); })", null);
+		// Leaving the app pauses whatever was playing (not while being made again: see rendererGone).
+		if (!recovering) web.evaluateJavascript("document.querySelectorAll('video').forEach(function (v) { v.pause(); })", null);
 		youtube.pause();
 		frameRate.restore();
 	}
@@ -426,6 +477,24 @@ public class MainActivity extends Activity {
 			} catch (Exception e) {
 				return 0;
 			}
+		}
+
+		@JavascriptInterface
+		public boolean openTwitch(final int profile) {
+			if (android.os.Build.VERSION.SDK_INT < 28 || profile < 0) return false;
+			runOnUiThread(new Runnable() {
+				public void run() {
+				if (web.getUrl() == null || serverOrigin == null) return;
+				Uri uri = Uri.parse(web.getUrl());
+				if (!serverOrigin.equals(uri.getScheme() + "://" + uri.getAuthority())) return;
+				if (!"/tv/twitch".equals(uri.getPath()) && !"/twitch".equals(uri.getPath())) return;
+				String key = java.util.UUID.nameUUIDFromBytes((serverOrigin + "/" + profile).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+				android.content.Intent launch = new android.content.Intent(MainActivity.this, TwitchActivity.class);
+				launch.putExtra("store", key);
+				startActivity(launch);
+				}
+			});
+			return true;
 		}
 
 		/** YouTube's own TV app, over Catalog (YouTubeView.java). */

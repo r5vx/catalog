@@ -22,7 +22,8 @@ export function GET({ url }) {
 	if (what === 'round') {
 		const kinds = url.searchParams.get('kinds') ?? 'both';
 		if (!isLevel(level) || !isKinds(kinds)) error(400, 'Unknown level.');
-		return json(newRound(level, kinds), fresh);
+		const round = newRound(level, kinds);
+		return json('token' in round ? { ...round, choices: choicesFor(round.token) } : round, fresh);
 	}
 	if (what === 'choices') {
 		const token = url.searchParams.get('token');

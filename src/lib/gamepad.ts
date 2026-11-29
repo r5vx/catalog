@@ -154,18 +154,19 @@ function handBack(event: Event) {
 export function startGamepad(): void {
 	if (!browser || started || !('getGamepads' in navigator)) return;
 	started = true;
-	window.addEventListener('gamepadconnected', () => {
-		startRemoteKeys();
-		// Checked 60 times a second while a controller is connected (a browser only reports one
-		// to the window in front, so nothing happens in the background).
-		if (!timer) timer = setInterval(poll, 16);
-	});
-	window.addEventListener('gamepaddisconnected', () => {
-		if ([...navigator.getGamepads()].some((p) => p && p.connected)) return;
+	const update = () => {
 		clearInterval(timer);
 		timer = undefined;
 		held.clear();
-	});
+		if (document.hidden || !document.hasFocus()) return;
+		if ([...navigator.getGamepads()].some((pad) => pad?.connected)) {
+			startRemoteKeys();
+			timer = setInterval(poll, 16);
+		}
+	};
+	for (const event of ['focus', 'blur', 'gamepadconnected', 'gamepaddisconnected']) window.addEventListener(event, update);
+	document.addEventListener('visibilitychange', update);
+	update();
 	window.addEventListener('mousedown', handBack, true);
 	window.addEventListener('keydown', handBack, true);
 }

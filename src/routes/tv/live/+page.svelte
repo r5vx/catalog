@@ -1,5 +1,5 @@
 <script lang="ts">
-	import PublisherReplays from '$lib/PublisherReplays.svelte';
+	import LiveReplays from '$lib/LiveReplays.svelte';
 	/**
 	 * Live TV on the TV (see /live). Along the top: On now, Your teams, Saved, each sport picked,
 	 * Channels, Replays and Search. OK on a game plays it on its best channel (one click); the
@@ -15,14 +15,12 @@
 	import { startTvNav, tvFocus } from '$lib/tvNav';
 	import {
 		SPORTS,
+		ESPORTS_GAMES,
 		bestChannel,
 		channelsBestFirst,
 		countryRank,
-		fetchReplays,
-		replayLine,
 		allCountriesKept,
 		keepAllCountries,
-		warmReplay,
 		freshScores,
 		liveKept,
 		gameText,
@@ -38,7 +36,6 @@
 		whenText,
 		type LiveChannel,
 		type LiveGame,
-		type LiveReplay,
 		type Sport,
 		type TeamArt,
 		type RecentReplay
@@ -170,11 +167,6 @@
 	});
 
 	/** Replays of past games: asked for as Live TV opens. */
-	let replays = $state<LiveReplay[] | null>(liveKept.replays);
-	onMount(() => {
-		fetchReplays().then((list) => (replays = list));
-	});
-
 	const savedIds = $derived(new Set(guide?.savedGames.map((g) => g.id) ?? []));
 	const channelById = $derived(new Map((guide?.channels ?? []).map((c) => [c.id, c])));
 	const showingNow = $derived.by(() => {
@@ -225,9 +217,25 @@
 	}
 	/** Only the sports this profile picked (asked the first time; "+" changes them). Search covers all. */
 	const mine = $derived(guide?.sports?.length ? new Set<string>(guide.sports) : null);
-	const publisherFilters = $derived(new URLSearchParams({ sports: [...(mine ?? [])].join(',') }).toString());
+	let replaySport = $state<Sport | 'all'>('all');
+	let replayGame = $state('');
+	let replayCounts = $state<Record<string, number>>({});
+	let replayGames = $state<Record<string, number>>({});
+	const publisherFilters = $derived(new URLSearchParams({
+		sports: query.trim() ? '' : [...(mine ?? [])].join(','),
+		sport: replaySport,
+		game: replaySport === 'esports' ? replayGame : '',
+		q: query.trim()
+	}).toString());
 	const isMine = (s: Sport) => !mine || mine.has(s);
 	const sportsWithGames = $derived(SPORTS.filter((s) => isMine(s.key) && guide?.games.some((g) => g.sport === s.key && isLocal(g))));
+	const replaySports = $derived(SPORTS.filter((s) => (isMine(s.key) && replayCounts[s.key]) || replaySport === s.key));
+
+	function openRecentMenu(event: MouseEvent) {
+		event.preventDefault();
+		(event.currentTarget as HTMLElement).focus();
+		window.dispatchEvent(new Event('catalog:tv-menu'));
+	}
 
 	let pickingSports = $state(false);
 	let choice = $state<Sport[]>([]);
@@ -337,7 +345,7 @@
 
 {#snippet channelCard(channel: { id: number; name: string; country?: string }, recent = false)}
 	{@const showing = showingNow.get(channel.id)}
-	<a class="channel" href={watchHref(channel, showing)} data-tv-item data-tv-menu={recent ? JSON.stringify({ kind: 'liveRecent', channel: channel.id }) : undefined} data-tv-title={recent ? channel.name : undefined}>
+	<a class="channel" href={watchHref(channel, showing)} data-tv-item data-tv-menu={recent ? JSON.stringify({ kind: 'liveRecent', channel: channel.id }) : undefined} data-tv-title={recent ? channel.name : undefined} oncontextmenu={recent ? openRecentMenu : undefined}>
 		<span class="name">{channel.name}</span>
 		{#if showing}<span class="now"><span class="dot"></span>{showing.title}</span>{:else if channel.country}<span class="country">{channel.country}</span>{/if}
 	</a>
@@ -368,22 +376,33 @@
 	<div class="content">
 		{#if view === 'replays'}
 			<h2>Replays</h2>
-			{#if replays === null}
-				<p class="empty">Loading replays…</p>
-			{:else if !replays.length}
-				<p class="empty">No recent replays right now.</p>
-			{:else}
-				<div class="grid" data-tv-row data-tv-grid>
-					{#each replays.filter((r) => isMine(r.sport)).slice(0, MOST) as replay (replay.id)}
-						<a class="game" href={replayHref(replay)} data-tv-item onfocus={() => warmReplay(replay.id)}>
-							<span class="art"><GameArt sport={replay.sport} poster={replay.poster} /></span>
-							<span class="title">{replay.title}</span>
-							<span class="league">{replayLine(replay)}</span>
-						</a>
+			<div class="chips" role="group" aria-label="Sport" data-tv-row data-tv-grid>
+				<button type="button" class="chip" class:on={replaySport === 'all'} data-tv-item aria-pressed={replaySport === 'all'} onclick={() => { replaySport = 'all'; replayGame = ''; }}>All</button>
+				{#each replaySports as s (s.key)}
+					<button type="button" class="chip" class:on={replaySport === s.key} data-tv-item aria-pressed={replaySport === s.key} onclick={() => { replaySport = s.key; replayGame = ''; }}>
+						{s.label}<span class="count">{replayCounts[s.key] ?? 0}</span>
+					</button>
+				{/each}
+				<button type="button" class="chip add" data-tv-item aria-label="Change which sports show" onclick={openSports}>+</button>
+			</div>
+			{#if replaySport === 'esports'}
+				<div class="chips" role="group" aria-label="Esports game" data-tv-row data-tv-grid>
+					<button type="button" class="chip" class:on={!replayGame} data-tv-item aria-pressed={!replayGame} onclick={() => (replayGame = '')}>All games</button>
+					{#each ESPORTS_GAMES.filter((game) => replayGames[game] || replayGame === game) as game (game)}
+						<button type="button" class="chip" class:on={replayGame === game} data-tv-item aria-pressed={replayGame === game} onclick={() => (replayGame = game)}>
+							{game}<span class="count">{replayGames[game] ?? 0}</span>
+						</button>
 					{/each}
 				</div>
 			{/if}
-			{#key publisherFilters}<PublisherReplays filters={publisherFilters} />{/key}
+			{#key publisherFilters}
+				<LiveReplays
+					filters={publisherFilters}
+					counts={(counts) => (replayCounts = counts)}
+					games={(games) => (replayGames = games)}
+					search={(value) => (query = value)}
+				/>
+			{/key}
 		{:else if !guide}
 			<p class="empty">{failed ? "Live TV can't be reached right now." : 'Loading the schedule…'}</p>
 		{:else if view === 'recent'}
@@ -391,7 +410,7 @@
 			{#if guide.recentReplays?.length}
 				<div class="grid" data-tv-row data-tv-grid>
 					{#each guide.recentReplays as replay (replay.id)}
-						<a class="game" href={replayHref(replay)} data-tv-item data-tv-menu={JSON.stringify({ kind: 'liveRecent', replay: replay.id })} data-tv-title={replay.title}>
+						<a class="game" href={replayHref(replay)} data-tv-item data-tv-menu={JSON.stringify({ kind: 'liveRecent', replay: replay.id })} data-tv-title={replay.title} oncontextmenu={openRecentMenu}>
 							<span class="art">
 								<GameArt sport={replay.sport} poster={replay.poster} />
 								{#if replay.duration > 0 && replay.currentTime > 0}

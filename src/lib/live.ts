@@ -16,8 +16,48 @@ export type Sport =
 	| 'cricket'
 	| 'golf'
 	| 'rugby'
+	| 'esports'
+	| 'olympics'
+	| 'darts'
+	| 'pool'
+	| 'chess'
+	| 'poker'
+	| 'sailing'
+	| 'action'
+	| 'shooting'
+	| 'robots'
+	| 'pickleball'
+	| 'badminton'
+	| 'netball'
+	| 'bowling'
 	| 'tv'
 	| 'other';
+
+export const ESPORTS_GAMES = [
+	'Counter-Strike 2',
+	'League of Legends',
+	'Valorant',
+	'Rainbow Six Siege',
+	'Rocket League',
+	'Dota 2',
+	'Super Smash Bros.',
+	'Tetris',
+	'Sim racing',
+	'Microsoft Excel',
+	'EA Sports FC',
+	'StarCraft',
+	'Hearthstone',
+	'Overwatch',
+	'Battlefield',
+	'Call of Duty',
+	'Quake',
+	'PUBG',
+	'Fortnite',
+	'Apex Legends',
+	'Halo',
+	'Warcraft',
+	'Other esports'
+] as const;
 
 export type LiveGame = {
 	id: string;
@@ -62,6 +102,20 @@ export const SPORTS: { key: Sport; label: string; hours: number }[] = [
 	{ key: 'golf', label: 'Golf', hours: 6 },
 	{ key: 'cricket', label: 'Cricket', hours: 8 },
 	{ key: 'rugby', label: 'Rugby', hours: 2 },
+	{ key: 'esports', label: 'Esports', hours: 3 },
+	{ key: 'olympics', label: 'Olympic sports', hours: 3 },
+	{ key: 'darts', label: 'Darts', hours: 3 },
+	{ key: 'pool', label: 'Pool', hours: 3 },
+	{ key: 'chess', label: 'Chess', hours: 4 },
+	{ key: 'poker', label: 'Poker', hours: 4 },
+	{ key: 'sailing', label: 'Sailing', hours: 2 },
+	{ key: 'action', label: 'Action sports', hours: 2 },
+	{ key: 'shooting', label: 'Shooting', hours: 2 },
+	{ key: 'robots', label: 'Robot combat', hours: 2 },
+	{ key: 'pickleball', label: 'Pickleball', hours: 2 },
+	{ key: 'badminton', label: 'Badminton', hours: 2 },
+	{ key: 'netball', label: 'Netball', hours: 2 },
+	{ key: 'bowling', label: 'Bowling', hours: 2 },
 	// (The schedule's TV Shows: Jeopardy!, Family Feud, SNL, late-night shows.)
 	{ key: 'tv', label: 'TV shows', hours: 1 },
 	{ key: 'other', label: 'Other', hours: 2.5 }
@@ -80,6 +134,20 @@ export const SPORT_COLORS: Record<Sport, string> = {
 	cricket: '#2b6b3a',
 	golf: '#3f6315',
 	rugby: '#7a3214',
+	esports: '#673ab7',
+	olympics: '#087e8b',
+	darts: '#b83c5f',
+	pool: '#146b82',
+	chess: '#5d4935',
+	poker: '#22543d',
+	sailing: '#145da0',
+	action: '#c05621',
+	shooting: '#555d6e',
+	robots: '#354f52',
+	pickleball: '#619b27',
+	badminton: '#2f8fce',
+	netball: '#c0399f',
+	bowling: '#8a5cd6',
 	tv: '#283a5c',
 	other: '#4b2a85'
 };
@@ -100,7 +168,11 @@ export function keepAllCountries(on: boolean) {
 }
 
 /** A photo of the sport (static/sports/), for a game without team logos and the sports picker. */
-export const sportPicture = (sport: Sport) => `/sports/${SPORTS.some((s) => s.key === sport) ? sport : 'other'}.jpg`;
+const SPORT_PICTURES = new Set<Sport>([
+	'football', 'basketball', 'soccer', 'baseball', 'hockey', 'tennis', 'fighting',
+	'motorsport', 'cricket', 'golf', 'rugby', 'tv', 'other'
+]);
+export const sportPicture = (sport: Sport) => `/sports/${SPORT_PICTURES.has(sport) ? sport : 'other'}.jpg`;
 
 export const sportLabel = (sport: Sport) => SPORTS.find((s) => s.key === sport)?.label ?? 'Other';
 
@@ -146,6 +218,20 @@ const SPORT_TESTS: [Sport, RegExp][] = [
 	['baseball', /baseball|\bmlb\b|⚾/i],
 	['hockey', /hockey|\bnhl\b|\bkhl\b|\bahl\b|\bshl\b|🏒/i],
 	['tennis', /tennis|\batp\b|\bwta\b|🎾/i],
+	['darts', /darts?|\bpdc\b|🎯/i],
+	['pool', /snooker|\bpool\b|billiards?|heyball|🎱/i],
+	['chess', /chess|\bfide\b|♟/i],
+	['poker', /poker|\bwsop\b|world poker/i],
+	['sailing', /sailing|sailgp|america'?s cup|yacht|⛵/i],
+	['action', /surf(?:ing)?|skate(?:boarding)?|bmx|x games|action sports|world airsoft|drone racing|red bull(?! salzburg| leipzig| bragantino| new york)|arcteryx|🏄|🛹/i],
+	['shooting', /shooting|rifle|marksman|f-class|swat challenge|issf|practical competition|precision rifle/i],
+	['robots', /robot combat|battlebots|\bnhrl\b|robot fighting/i],
+	['pickleball', /pickleball/i],
+	['badminton', /badminton|\bbwf\b|🏸/i],
+		['netball', /netball/i],
+		['bowling', /pba on fox|pba tour|ten-?pin|\bbowlers? tour|\bpba (league|playoffs|championship|world)/i],
+	['olympics', /olympic|paralympic|athletics|swimming|judo|archery|badminton|gymnastics|volleyball|skating|track and field|🏅/i],
+	['esports', /esports?|e-sports?|counter[- ]?strike|cs2|league of legends|\blol\b|valorant|dota|rocket league|rainbow six|\br6\b|super smash|tetris|excel esports|sim racing/i],
 	['fighting', /boxing|\bmma\b|\bufc\b|wrestling|\baew\b|\bwwe\b|combat|kickboxing|🥊|🤼|🥋/i],
 	['motorsport', /motorsport|motogp|\bf1\b|formula|nascar|indycar|\brally\b|superbike|🏎|🏁|🏍/i],
 	['cricket', /cricket|willow|🏏/i],

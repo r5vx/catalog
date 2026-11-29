@@ -1,7 +1,6 @@
 <script lang="ts">
 	/*
-	 * Catasong → Guess the Anime: 15 s of an anime opening or ending (from where the song starts,
-	 * or from any part of it), played as often as wanted; three guesses to name the anime.
+	 * Catasong → Guess the Anime: 15 s of an anime opening or ending from the start of the song, played as often as wanted; three guesses to name the anime.
 	 * Everything about the round is on the server (src/lib/server/catasong/anime.ts); this page
 	 * plays the sound it's given (lib/catasong/player.svelte.ts) and sends guesses.
 	 *
@@ -22,7 +21,6 @@
 
 	type Level = (typeof data.levels)[number]['value'];
 	type Kinds = 'op' | 'ed' | 'both';
-	type Part = 'start' | 'any';
 	type Choice = { id: number; name: string; other: string | null };
 	type Name = { id: number; name: string; other: string | null };
 	type Answer = {
@@ -35,7 +33,7 @@
 		song: string | null;
 		artist: string | null;
 	};
-	type RoundStart = { token: string; type: 'OP' | 'ED' };
+	type RoundStart = { token: string; type: 'OP' | 'ED'; choices: Choice[] };
 	type Waiting = { waiting: true; have: number; progress: { done: number; of: number } | null };
 
 	const SNIPPET = 15;
@@ -46,8 +44,9 @@
 
 	let level = $state<Level>('easy');
 	let kinds = $state<Kinds>('both');
-	let part = $state<Part>('start');
-	let easyMode = $state(false);
+	const difficulties = $derived(data.levels.filter((option) => option.value !== 'mine'));
+	let difficulty = $state(0);
+	let easyMode = $state(true);
 	let best = $state<Partial<Record<Level, number>>>(untrack(() => ({ ...data.best })));
 	let posters = $state<string[]>([]);
 
@@ -56,7 +55,7 @@
 	let roundType = $state<'OP' | 'ED' | null>(null);
 	let waiting = $state<Waiting | null>(null);
 	let empty = $state(false);
-	let snippetAt = 0;
+	let roundRequest = 0;
 
 	let wrong = $state<string[]>([]);
 	let answer = $state<Answer | null>(null);
@@ -123,6 +122,7 @@
 
 	async function nextRound() {
 		if (gone) return;
+		const request = ++roundRequest;
 		clearTimeout(pollTimer);
 		clearTimeout(slowTimer);
 		slow = false;
@@ -144,7 +144,7 @@
 			queued = null;
 			round = await askRound();
 		}
-		if (gone || `${level}|${kinds}` !== askedFor) return;
+		if (gone || request !== roundRequest || `${level}|${kinds}` !== askedFor) return;
 		if ('waiting' in round) {
 			waiting = round;
 			pollTimer = setTimeout(nextRound, 2000);
@@ -157,6 +157,7 @@
 		}
 		token = round.token;
 		roundType = round.type;
+		choices = round.choices;
 		void refreshNames();
 		slowTimer = setTimeout(() => (slow = true), 4000);
 		const loaded = await Promise.race([player.load(audioUrl(round.token)), new Promise<false>((done) => setTimeout(() => done(false), SONG_WAIT))]);
@@ -174,24 +175,20 @@
 			return;
 		}
 		missed = 0;
-		// "Any part": somewhere that still leaves a whole snippet before the end.
-		const room = Math.max(0, player.buffer.duration - player.songStart - SNIPPET - 1);
-		snippetAt = part === 'any' ? Math.random() * room : 0;
-		player.play(SNIPPET, snippetAt);
-		if (!easyMode) guessEl?.focus();
-		if (easyMode && round.token) void loadChoices(round.token);
+		player.play(answer ? player.buffer.duration : SNIPPET);
+		if (!easyMode && !answer) guessEl?.focus();
 		void queueNext();
 	}
 
-	async function loadChoices(forToken: string) {
-		const response = await fetch(`/api/catasong/anime?do=choices&token=${forToken}`).catch(() => null);
-		if (response?.ok && token === forToken) choices = await response.json();
-	}
-
-	function pickChoice(choice: Choice) {
-		if (!token || answer || choicePicked !== null) return;
+	async function pickChoice(choice: Choice) {
+		if (!token || answer || choicePicked !== null || wrong.includes(choice.name)) return;
+		const forToken = token;
 		choicePicked = choice.id;
-		void send(choice.id, choice.name);
+		try {
+			await send(choice.id, choice.name);
+		} finally {
+			if (token === forToken) choicePicked = null;
+		}
 	}
 
 	async function refreshNames() {
@@ -217,16 +214,10 @@
 		if (started && !answer) void nextRound();
 	}
 
-	function changePart(to: Part) {
-		if (to === part) return;
-		part = to;
-		if (started && !answer) void nextRound();
-	}
-
 	function pressPlay() {
 		if (player.playing) player.stop();
 		else if (answer) player.play(player.buffer ? player.buffer.duration : 90);
-		else player.play(SNIPPET, snippetAt);
+		else player.play(SNIPPET);
 	}
 
 	async function noteBest() {
@@ -241,6 +232,7 @@
 
 	async function send(id: number | null, text: string) {
 		if (!token || answer) return;
+		const forToken = token;
 		const response = await fetch('/api/catasong/anime', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -248,6 +240,7 @@
 		}).catch(() => null);
 		if (!response?.ok) return;
 		const result = (await response.json()) as { right: boolean; answer?: Answer };
+		if (gone || forToken !== token) return;
 		typed = '';
 		highlighted = 0;
 		if (result.right && result.answer) {
@@ -256,7 +249,7 @@
 			score += GUESSES - wrong.length;
 			streak++;
 			void noteBest();
-			if (!player.playing) player.play(player.buffer ? player.buffer.duration : 90);
+			if (player.buffer && !player.playing) player.play(player.buffer.duration);
 			return;
 		}
 		if (id !== null) wrong = [...wrong, text];
@@ -264,7 +257,7 @@
 			answer = result.answer ?? (await reveal());
 			won = false;
 			streak = 0;
-			if (!player.playing) player.play(player.buffer ? player.buffer.duration : 90);
+			if (player.buffer && !player.playing) player.play(player.buffer.duration);
 		} else guessEl?.focus();
 	}
 
@@ -356,28 +349,30 @@
 		</header>
 
 		<div class="pickers">
-			<div class="choice-row" role="group" aria-label="Level">
-				{#each data.levels as option (option.value)}
-					<button type="button" class="chip" class:active={level === option.value} onclick={() => changeLevel(option.value)}>
-						{option.label}
-						{#if best[option.value]}<span class="best tabular">{best[option.value]}</span>{/if}
-					</button>
-				{/each}
+			<div class="choice-row">
+				<label class="difficulty" style:--glow={`${2 + difficulty * 4}px`}>
+					<span>Difficulty · {difficulties[difficulty].label}</span>
+					<input type="range" min="0" max={difficulties.length - 1} step="1" value={difficulty}
+						disabled={level === 'mine'} aria-valuetext={difficulties[difficulty].label}
+						oninput={(event) => {
+							difficulty = event.currentTarget.valueAsNumber;
+							changeLevel(difficulties[difficulty].value);
+						}} />
+				</label>
+				<button type="button" class="chip" class:active={level === 'mine'} aria-pressed={level === 'mine'}
+					onclick={() => changeLevel(level === 'mine' ? difficulties[difficulty].value : 'mine')}>My anime</button>
 			</div>
 			<div class="choice-row">
-				<div class="seg" role="group" aria-label="Mode">
-					<button type="button" class:active={easyMode} onclick={() => (easyMode = true)}>Easy</button>
-					<button type="button" class:active={!easyMode} onclick={() => (easyMode = false)}>Hard</button>
+				<div class="seg" role="group" aria-label="How you answer">
+					<button type="button" class:active={easyMode} onclick={() => (easyMode = true)}>Multiple choice</button>
+					<button type="button" class:active={!easyMode} onclick={() => (easyMode = false)}>Type it</button>
 				</div>
 				<div class="seg" role="group" aria-label="Songs">
 					<button type="button" class:active={kinds === 'both'} onclick={() => changeKinds('both')}>Both</button>
 					<button type="button" class:active={kinds === 'op'} onclick={() => changeKinds('op')}>Openings</button>
 					<button type="button" class:active={kinds === 'ed'} onclick={() => changeKinds('ed')}>Endings</button>
 				</div>
-				<div class="seg" role="group" aria-label="Which part">
-					<button type="button" class:active={part === 'start'} onclick={() => changePart('start')}>From the start</button>
-					<button type="button" class:active={part === 'any'} onclick={() => changePart('any')}>Any part</button>
-				</div>
+
 			</div>
 		</div>
 
@@ -428,9 +423,9 @@
 							<button
 								type="button"
 								class="choice-btn"
-								class:wrong={choicePicked === choice.id && wrong.includes(choice.name)}
+								class:wrong={wrong.includes(choice.name)}
 								class:right={answer != null && choice.id === answer.id}
-								disabled={answer != null || wrong.includes(choice.name)}
+								disabled={answer != null || choicePicked !== null || wrong.includes(choice.name)}
 								onclick={() => pickChoice(choice)}
 							>
 								<span>{choice.name}</span>
@@ -613,12 +608,8 @@
 		box-shadow: 0 8px 24px -10px var(--cs-hot);
 		text-shadow: 0 1px 2px rgb(0 0 0 / 35%);
 	}
-	.best {
-		font-size: 0.72rem;
-		padding: 1px 7px;
-		border-radius: 999px;
-		background: rgb(0 0 0 / 22%);
-	}
+	.difficulty { display: grid; gap: 6px; min-width: 11rem; font-weight: 600; }
+	.difficulty input { accent-color: var(--cs-hot); filter: drop-shadow(0 0 var(--glow) var(--cs-hot)); }
 	.seg {
 		display: inline-flex;
 		padding: 3px;

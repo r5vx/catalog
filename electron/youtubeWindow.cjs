@@ -731,14 +731,16 @@ function prepareYouTube(icon, onChange, host) {
 }
 
 /** Opens (shows) YouTube: in its own window, or over all of Catalog's window (`inside`). */
-function openYouTube(icon, onChange, { inside: overCatalog = false, host = null } = {}) {
+function openYouTube(icon, onChange, { inside: overCatalog = false, host = null, channel = null } = {}) {
 	if (onChange) tell = onChange;
 	if (quitting) return;
+	const publisher = typeof channel === 'string' && /^(?:@?[\w.%-]+|channel\/[\w-]+|playlist\?list=[\w-]+)$/.test(channel) ? WEBSITE + channel : null;
 	const useInside = overCatalog && host && !host.isDestroyed();
 	fs.writeFile(usedFile(), JSON.stringify({ used: new Date().toISOString(), inside: !!useInside }), () => {});
 	if (useInside) {
 		dropWindow();
 		showInside(host);
+		if (publisher) inside.tabs.open(publisher);
 		return;
 	}
 	dropInside();
@@ -747,6 +749,7 @@ function openYouTube(icon, onChange, { inside: overCatalog = false, host = null 
 		fs.rm(path.join(app.getPath('userData'), 'youtube-layout.json'), { force: true }, () => {});
 		makeWindow(icon);
 	}
+	if (publisher) win.tabs.open(publisher);
 	if (win.isMinimized()) win.restore();
 	win.show();
 	win.focus();

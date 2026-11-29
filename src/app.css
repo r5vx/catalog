@@ -383,3 +383,8 @@ html.tv .has-more:focus-within .more,
 html.pad .has-more:focus-within .more {
 	opacity: 1;
 }
+
+/* Background decoration can wait until this screen is in front again. */
+html.window-away *, html.window-away *::before, html.window-away *::after {
+	animation-play-state: paused !important;
+}

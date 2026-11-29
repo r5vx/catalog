@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
 	/**
 	 * "Who's watching?", like Netflix's: everyone in the house has their own Continue Watching,
@@ -13,6 +14,8 @@
 
 	let managing = $state(false);
 	let choosing = $state(false);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	/*
 	 * "Remember this profile on this TV" (owner, 2026-11-23): on, this TV opens straight as the
@@ -47,6 +50,18 @@
 	}
 
 	const initial = (name: string) => name.slice(0, 1).toUpperCase();
+
+	function profileMenu(event: MouseEvent, person: { id: number; name: string }) {
+		menuItems = managing
+			? [{ label: `Edit ${person.name}`, run: () => void goto(`/tv/profiles/edit?id=${person.id}`) }]
+			: [{ label: `Switch to ${person.name}`, run: () => void choose(person.id) }];
+		at = menuAt(event, menuItems.length);
+	}
+
+	function addMenu(event: MouseEvent) {
+		menuItems = [{ label: 'Add profile', run: () => void goto('/tv/profiles/edit') }];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 <svelte:head><title>Who's watching? · Catalog</title></svelte:head>
@@ -57,7 +72,7 @@
 	<div class="people" data-tv-row>
 		{#each data.profiles as person (person.id)}
 			{#if managing}
-				<a class="person" href="/tv/profiles/edit?id={person.id}" data-tv-item data-tv-autofocus={person.id === data.profile.id || undefined}>
+				<a class="person" href="/tv/profiles/edit?id={person.id}" data-tv-item data-tv-autofocus={person.id === data.profile.id || undefined} oncontextmenu={(event) => profileMenu(event, person)}>
 					<span class="avatar" style:background={person.color}>
 						{initial(person.name)}
 						<span class="pencil" aria-hidden="true">
@@ -73,6 +88,7 @@
 					data-tv-item
 					data-tv-autofocus={person.id === data.profile.id || undefined}
 					onclick={() => choose(person.id)}
+					oncontextmenu={(event) => profileMenu(event, person)}
 				>
 					<span class="avatar" style:background={person.color}>{initial(person.name)}</span>
 					<span class="name">{person.name}</span>
@@ -80,7 +96,7 @@
 			{/if}
 		{/each}
 		{#if data.profiles.length < 8}
-			<a class="person" href="/tv/profiles/edit" data-tv-item>
+			<a class="person" href="/tv/profiles/edit" data-tv-item oncontextmenu={addMenu}>
 				<span class="avatar add">+</span>
 				<span class="name">Add profile</span>
 			</a>
@@ -99,6 +115,8 @@
 		</button>
 	</div>
 </div>
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.picker {

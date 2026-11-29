@@ -161,6 +161,36 @@ export async function aniwaveHasSoftSub(id: number): Promise<boolean> {
 	return has;
 }
 
+/**
+ * Whether a series' plain "Sub" copy (offered when it has no S-Sub) has a clean picture after all.
+ * Some are another service's release with their subtitles as separate tracks in the playlist, not
+ * burned in: JoJo's Steel Ball Run's lists 62 subtitle tracks and 15 sound tracks, and its picture
+ * has no words on it (2026-11-29). It was labeled "subtitles in the picture", so Catalog's own
+ * subtitles didn't go on by themselves. Told by its first episode's playlist; kept for a week.
+ */
+export async function aniwaveSubIsClean(id: number): Promise<boolean> {
+	const key = `aniwave-subclean|${id}`;
+	const known = saved<boolean>(key, 7 * 24 * HOUR);
+	if (known !== undefined) return known;
+	const first = (await aniwaveEpisodes(id))[0];
+	if (!first?.sub) return false;
+	const stream = await aniwaveStream(id, first.number, 'sub');
+	if (!stream) return false;
+	let clean = stream.tracks.some((t) => /\.(vtt|srt|ass)(\?|$)/i.test(t.file));
+	if (!clean) {
+		try {
+			const resp = await fetch(stream.url, { headers: VIDEO_HEADERS, signal: AbortSignal.timeout(10_000) });
+			if (!resp.ok) return false;
+			clean = /#EXT-X-MEDIA:[^\n]*TYPE=SUBTITLES/i.test(await resp.text());
+		} catch {
+			// No answer: asked again next time.
+			return false;
+		}
+	}
+	saveOrderCache(key, clean, Date.now());
+	return clean;
+}
+
 /* ------------------------------------------------ the video */
 
 const streams = new Map<string, { stream: AniwaveStream; at: number }>();

@@ -13,6 +13,7 @@
 	import { downloadName } from '$lib/downloadName';
 	import { canKeep, kept, keepOnPhone, refreshKept, removeFromPhone, stopKeeping } from '$lib/phoneKeep.svelte';
 	import { inPhoneApp } from '$lib/phoneApp';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
 	type Download = {
 		id: number;
@@ -40,6 +41,8 @@
 	let downloads = $state<Download[] | null>(null);
 	let free = $state<number | null>(null);
 	let failed = $state(false);
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	async function load() {
 		try {
@@ -221,6 +224,48 @@
 		load();
 	}
 
+	function downloadMenu(event: MouseEvent, d: Download) {
+		menuItems = [
+			...(d.state === 'done' ? [{ label: 'Play', run: () => window.location.assign(`/watch?download=${d.id}`) } as MenuItem] : []),
+			...(d.state === 'failed' ? [{ label: 'Try again', run: () => void retry(d) } as MenuItem] : []),
+			...(d.state === 'done' && !phoneApp && !inApp
+				? [{ label: 'Save to this device', run: () => window.location.assign(`/api/downloads/${d.id}/file?save=1`) } as MenuItem]
+				: []),
+			...(d.state === 'done' && d.hasSubtitles && !inApp
+				? [{ label: 'Subtitles', run: () => window.location.assign(`/api/downloads/${d.id}/subtitles?save=1`) } as MenuItem]
+				: []),
+			...(d.state === 'done' && inApp
+				? [
+						{ label: 'Save a copy to Files', run: () => window.location.assign(`/api/downloads/${d.id}/file?save=1`) } as MenuItem,
+						...(d.hasSubtitles
+							? [{ label: 'Save its subtitles to Files', run: () => window.location.assign(`/api/downloads/${d.id}/subtitles?save=1`) } as MenuItem]
+							: [])
+					]
+				: []),
+			...(d.state === 'done' && phoneApp
+				? [
+						...(kept.ids.includes(d.id)
+							? [{ label: 'Remove from phone', run: () => void unkeep(d) } as MenuItem]
+							: d.id in kept.saving
+								? [{ label: 'Stop saving to phone', run: () => stopKeeping(d.id) } as MenuItem]
+								: [{ label: 'Keep on this phone', run: () => keep(d) } as MenuItem])
+					]
+				: []),
+			'-',
+			{ label: ['waiting', 'downloading', 'finishing'].includes(d.state) ? 'Cancel download' : 'Delete', run: () => void remove(d), danger: true }
+		];
+		at = menuAt(event, menuItems.length);
+	}
+
+	function aheadMenu(event: MouseEvent, a: Ahead) {
+		menuItems = [
+			...(a.title ? [{ label: 'Play', run: () => window.location.assign(aheadHref(a)) } as MenuItem] : []),
+			...(a.title && aheadAll(a) ? [{ label: 'Keep', run: () => void keepAhead(a) } as MenuItem] : []),
+			{ label: 'Remove', run: () => void removeAhead(a), danger: true }
+		];
+		at = menuAt(event, menuItems.length);
+	}
+
 	const used = $derived((downloads ?? []).filter((d) => d.state === 'done').reduce((sum, d) => sum + d.bytes, 0));
 </script>
 
@@ -266,7 +311,7 @@
 	{:else}
 		<ul>
 			{#each downloads as d (d.id)}
-				<li class:failed={d.state === 'failed'}>
+				<li class:failed={d.state === 'failed'} oncontextmenu={(event) => downloadMenu(event, d)}>
 					{#if d.state === 'done'}
 						<a class="poster" href="/watch?download={d.id}" aria-label="Play {downloadName(d)}">
 							{#if d.poster}<img src={d.poster} alt="" loading="lazy" />{/if}
@@ -344,7 +389,7 @@
 			</p>
 			<ul>
 				{#each ahead as a (a.share)}
-					<li>
+					<li oncontextmenu={(event) => aheadMenu(event, a)}>
 						<a class="poster" href={aheadHref(a)} aria-label="Play {aheadName(a)}">
 							{#if a.poster}<img src={a.poster} alt="" loading="lazy" />{/if}
 						</a>
@@ -368,6 +413,8 @@
 		</section>
 	{/if}
 </div>
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.ahead {

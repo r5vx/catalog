@@ -262,6 +262,16 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 		guard message.name == WebViews.messages, message.frameInfo.isMainFrame, let text = message.body as? String else { return }
 		if message.webView === catalog {
 			// From Catalog's own pages (src/lib/phoneApp.ts).
+			if text.hasPrefix("twitch:"), let id = Int(text.dropFirst(7)), id >= 0,
+				let home = Store.address, catalog.url?.host == home.host, catalog.url?.path == "/twitch" {
+				let key = "catalogTwitchStore/" + home.absoluteString + "/" + String(id)
+				let store = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+				UserDefaults.standard.set(store.uuidString, forKey: key)
+				let screen = TwitchViewController(store: store)
+				let nav = UINavigationController(rootViewController: screen)
+				nav.modalPresentationStyle = .fullScreen
+				present(nav, animated: true)
+			}
 			if text == "youtube" { openYouTube(nil) }
 			if text == "setup" { showSetup(first: false) }
 		} else if message.webView === youtube {

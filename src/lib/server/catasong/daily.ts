@@ -327,7 +327,38 @@ export type TodayAnswer = {
 	stats: Stats;
 	answer: Song | null;
 	msToNext: number;
+	/** Four songs to pick from (Multiple choice), the right one among them. */
+	choices: Guess[];
 };
+
+const asGuess = (song: Song): NonNullable<Guess> => ({ id: song.id, title: song.title, artist: song.artist, artistId: song.artistId });
+
+/**
+ * Multiple choice (owner, 2026-11-29, as in Guess the Anime): the song and three others of the
+ * genre, each by another artist (a wrong pick is never "right artist"), in an order from `seedText`.
+ */
+function choicesFor(song: Song, pool: Song[], seedText: string): Guess[] {
+	const artists = new Set([plainName(song.artist)]);
+	const others: Song[] = [];
+	for (const other of [...pool].sort((a, b) => seed(`${seedText}|${a.id}`) - seed(`${seedText}|${b.id}`))) {
+		if (others.length === 3) break;
+		const artist = plainName(other.artist);
+		if (other.id === song.id || other.artistId === song.artistId || artists.has(artist)) continue;
+		artists.add(artist);
+		others.push(other);
+	}
+	return [song, ...others].sort((a, b) => seed(`${seedText}|order|${a.id}`) - seed(`${seedText}|order|${b.id}`)).map(asGuess);
+}
+
+/** Today's four, worked out once and kept for the day (the genre's list can be refreshed meanwhile). */
+async function todayChoices(key: string, song: Song): Promise<Guess[]> {
+	const dayKey = `catasong-choices1|${today()}|${key}`;
+	const kept = getOrderCache(dayKey)?.value as Guess[] | undefined;
+	if (kept?.length) return kept;
+	const choices = choicesFor(song, await poolFor(key), `${today()}|${key}`);
+	if (choices.length > 1) saveOrderCache(dayKey, choices, Date.now());
+	return choices;
+}
 
 /** How far New York's clock is ahead of UTC at that moment, in ms (negative: behind). */
 function zoneOffset(at: number): number {
@@ -360,7 +391,8 @@ export async function todayOf(key: string): Promise<TodayAnswer | null> {
 		play,
 		stats: readStats()[key] ?? emptyStats,
 		answer: play.done ? song : null,
-		msToNext: msToMidnight()
+		msToNext: msToMidnight(),
+		choices: await todayChoices(key, song)
 	};
 }
 
@@ -415,12 +447,12 @@ function judge(song: Song, guess: Guess, play: Play) {
  * have been played. The streak counts songs got in a row; the best is kept per genre
  * (setting catasongEndlessBest).
  */
-type EndlessRound = { key: string; song: Song; play: Play; at: number };
+type EndlessRound = { key: string; song: Song; play: Play; at: number; choices: Guess[] };
 const endlessRounds = new Map<string, EndlessRound>();
 const endlessRecent: Record<string, number[]> = {};
 const endlessStreak: Record<string, number> = {};
 
-export type EndlessAnswer = { token: string; play: Play; answer: Song | null; streak: number; best: number };
+export type EndlessAnswer = { token: string; play: Play; answer: Song | null; streak: number; best: number; choices: Guess[] };
 
 function endlessBest(): Record<string, number> {
 	try {
@@ -436,7 +468,8 @@ function endlessAnswer(token: string, round: EndlessRound): EndlessAnswer {
 		play: round.play,
 		answer: round.play.done ? round.song : null,
 		streak: endlessStreak[round.key] ?? 0,
-		best: endlessBest()[round.key] ?? 0
+		best: endlessBest()[round.key] ?? 0,
+		choices: round.choices
 	};
 }
 
@@ -451,7 +484,7 @@ export async function newEndless(key: string): Promise<EndlessAnswer | null> {
 	while (recent.length > Math.min(60, Math.floor(pool.length / 2))) recent.shift();
 	for (const [old, round] of endlessRounds) if (Date.now() - round.at > 6 * 60 * 60 * 1000) endlessRounds.delete(old);
 	const token = randomBytes(9).toString('base64url');
-	const round: EndlessRound = { key, song, play: { tries: [], done: false, won: false }, at: Date.now() };
+	const round: EndlessRound = { key, song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, pool, token) };
 	endlessRounds.set(token, round);
 	return endlessAnswer(token, round);
 }

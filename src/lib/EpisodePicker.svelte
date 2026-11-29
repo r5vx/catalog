@@ -8,6 +8,7 @@
 	import { airsText } from '$lib/airs';
 	import { playHref } from '$lib/tv/tiles';
 	import { warmWhenResting } from '$lib/watch';
+	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 
 	let {
 		source,
@@ -64,6 +65,8 @@
 	 */
 	let holding = $state(false);
 	let row: HTMLElement | undefined = $state();
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	// The show's seasons, then (a second later, as on the TV) the player's own list.
 	$effect(() => {
@@ -216,6 +219,16 @@
 	function scrollBy(direction: number) {
 		if (row) row.scrollBy({ left: direction * row.clientWidth * 0.8, behavior: 'smooth' });
 	}
+
+	function episodeMenu(event: MouseEvent, ep: Episode) {
+		const href = playHref(episodeTitle, 'tv', playYear || null, season, ep.episode);
+		menuItems = [
+			{ label: `Play episode ${ep.episode}`, run: () => window.location.assign(href) },
+			'-',
+			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(new URL(href, location.origin).href).catch(() => {}) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 {#if show}
@@ -254,6 +267,7 @@
 								class:next={isNext(ep)}
 								href={playHref(episodeTitle, 'tv', playYear || null, season, ep.episode)}
 								title={ep.overview ?? undefined}
+								oncontextmenu={(event) => episodeMenu(event, ep)}
 								onpointerenter={() => watchWarm.start({ title: episodeTitle, type: 'tv', year: playYear || null, season, episode: ep.episode })}
 								onpointerleave={watchWarm.stop}
 							>
@@ -285,6 +299,8 @@
 		{/if}
 	</section>
 {/if}
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.head {

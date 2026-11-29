@@ -1,5 +1,5 @@
 <script lang="ts">
-	import PublisherReplays from '$lib/PublisherReplays.svelte';
+	import LiveReplays from '$lib/LiveReplays.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
 	 * Live TV (sources/daddylive.ts): games from the schedule, by sport, with the channels showing
@@ -17,14 +17,13 @@
 	import GameArt from '$lib/GameArt.svelte';
 	import {
 		SPORTS,
+		ESPORTS_GAMES,
 		bestChannel,
 		channelsBestFirst,
 		countryRank,
 		fetchReplays,
-		replayLine,
 		allCountriesKept,
 		keepAllCountries,
-		warmReplay,
 		freshScores,
 		liveKept,
 		gameText,
@@ -235,16 +234,12 @@
 	}
 	const favoritesFirst = (list: LiveGame[]) => [...list].sort((a, b) => Number(hasFavorite(b, favorites)) - Number(hasFavorite(a, favorites)));
 
-	/** Replays of past games (sources/replays.ts): asked for as Live TV opens. */
+	/** Replays are used to offer the Replays tab when the schedule has nothing on. */
 	let replays = $state<LiveReplay[] | null>(liveKept.replays);
 	onMount(() => {
 		fetchReplays().then((list) => (replays = list));
 		void loadPlutoGuide();
 	});
-	const replaysFound = $derived(
-		(replays ?? []).filter((r) => isMine(r.sport) && (sport === 'all' || r.sport === sport) && (!searched || matches(`${r.title} ${r.league}`, searched)))
-	);
-
 	const savedGameIds = $derived(new Set(guide?.savedGames.map((g) => g.id) ?? []));
 	const savedChannelIds = $derived(new Set(guide?.savedChannels ?? []));
 	const channelById = $derived(new Map((guide?.channels ?? []).map((c) => [c.id, c])));
@@ -265,8 +260,16 @@
 	 * so the page isn't every sport there is. A search still looks through all of them.
 	 */
 	const mine = $derived(guide?.sports?.length ? new Set<string>(guide.sports) : null);
-	let publisherCounts = $state<Record<string,number>>({});
-	const publisherFilters = $derived(new URLSearchParams({ sports: searched ? '' : [...(mine ?? [])].join(','), sport, q:searched }).toString());
+	let replayCounts = $state<Record<string, number>>({});
+	let replayGames = $state<Record<string, number>>({});
+	let replayGame = $state('');
+	const replayCount = (key: Sport) => replayCounts[key] ?? 0;
+	const publisherFilters = $derived(new URLSearchParams({
+		sports: searched ? '' : [...(mine ?? [])].join(','),
+		sport,
+		game: sport === 'esports' ? replayGame : '',
+		q: searched
+	}).toString());
 	const isMine = (s: Sport) => !mine || mine.has(s) || Boolean(searched);
 	let picking = $state(false);
 	let choice = $state<Sport[]>([]);
@@ -388,6 +391,7 @@
 
 	function pickSport(next: Sport | 'all') {
 		sport = next;
+		replayGame = '';
 		league = '';
 		window.scrollTo({ top: 0 });
 	}
@@ -405,10 +409,10 @@
 	 * Right-click on a game or a channel: its channels to watch on, Save or Unsave, and for a game
 	 * the rest of its sport. Kept inside the window.
 	 */
-	let menu = $state<{ x: number; y: number; game?: LiveGame; channel?: { id: number; name: string } } | null>(null);
-	function openMenu(event: MouseEvent, what: { game?: LiveGame; channel?: { id: number; name: string } }) {
+	let menu = $state<{ x: number; y: number; game?: LiveGame; channel?: { id: number; name: string }; replay?: RecentReplay } | null>(null);
+	function openMenu(event: MouseEvent, what: { game?: LiveGame; channel?: { id: number; name: string }; replay?: RecentReplay }) {
 		event.preventDefault();
-		const rows = what.game ? Math.min(what.game.channels.length, 6) + 3 : 3;
+		const rows = what.game ? Math.min(what.game.channels.length, 6) + 3 : what.replay ? 3 : 4;
 		menu = {
 			x: Math.min(event.clientX, window.innerWidth - 240),
 			y: Math.min(event.clientY, window.innerHeight - rows * 36 - 20),
@@ -548,6 +552,11 @@
 				<button type="button" role="menuitem" onclick={() => fromMenu(() => toggleTeam(team))}>{favorites.has(team.name) ? `★ ${team.name}: not a favorite` : `☆ Favorite ${team.name}`}</button>
 			{/each}
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => { tab = 'games'; pickSport(game.sport); })}>More {sportLabel(game.sport).toLowerCase()}</button>
+		{:else if menu.replay}
+			{@const replay = menu.replay}
+			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(replayHref(replay)))}>▶ Play</button>
+			<button type="button" role="menuitem" onclick={() => fromMenu(() => forgetReplay(replay.id))}>Remove from Recently watched</button>
+			<button type="button" role="menuitem" onclick={() => fromMenu(forgetAll)}>Clear all</button>
 		{:else if menu.channel}
 			{@const channel = menu.channel}
 			{@const showing = showingNow.get(channel.id)}
@@ -556,6 +565,7 @@
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => saveChannel(channel))}>{savedChannelIds.has(channel.id) ? 'Unsave' : 'Save'}</button>
 			{#if recentIds.has(channel.id)}
 				<button type="button" role="menuitem" onclick={() => fromMenu(() => forgetChannel(channel.id))}>Remove from Recently watched</button>
+				<button type="button" role="menuitem" onclick={() => fromMenu(forgetAll)}>Clear all</button>
 			{/if}
 			{#if showing && !savedGameIds.has(showing.id)}
 				<button type="button" role="menuitem" onclick={() => fromMenu(() => saveGame(showing))}>Save {showing.title}</button>
@@ -690,34 +700,31 @@
 	{:else if tab === 'replays'}
 		<div class="sports" role="group" aria-label="Sport">
 			<button type="button" class="chip" class:on={sport === 'all'} onclick={() => pickSport('all')}>All</button>
-			{#each SPORTS.filter((s) => isMine(s.key) && ((replays ?? []).some((r) => r.sport === s.key) || publisherCounts[s.key])) as s (s.key)}
+			{#each SPORTS.filter((s) => (isMine(s.key) && replayCount(s.key)) || s.key === sport) as s (s.key)}
 				<button type="button" class="chip" class:on={sport === s.key} onclick={() => pickSport(s.key)}>
-					{s.label}<span class="count">{(replays ?? []).filter((r) => r.sport === s.key).length + (publisherCounts[s.key] || 0)}</span>
+					{s.label}<span class="count">{replayCount(s.key)}</span>
 				</button>
 			{/each}
 			<button type="button" class="chip add" title="Change which sports show" aria-label="Change which sports show" onclick={() => (picking = true)}>+</button>
 		</div>
-		{#if replays === null}
-			<p class="faint">Loading replays…</p>
-		{:else if !replaysFound.length}
-			<p class="faint">{searched ? 'No replay called that.' : 'No recent replays right now.'}</p>
-		{:else}
-			<p class="faint replay-note">Whole games, a few hours to weeks old. One only hours old may not be ready yet.</p>
-			<ul class="replays">
-				{#each replaysFound as replay (replay.id)}
-					<li>
-						<a class="replay" href={replayHref(replay)} onpointerenter={() => warmReplay(replay.id)}>
-							<span class="replay-art">{#if replay.poster}<img src={replay.poster} alt="" loading="lazy" />{/if}</span>
-							<span class="replay-text">
-								<span class="title">{replay.title}</span>
-								<span class="league">{replayLine(replay)}</span>
-							</span>
-						</a>
-					</li>
+		{#if sport === 'esports'}
+			<div class="sports" role="group" aria-label="Esports game">
+				<button type="button" class="chip" class:on={!replayGame} data-tv-item aria-pressed={!replayGame} onclick={() => (replayGame = '')}>All games</button>
+				{#each ESPORTS_GAMES.filter((game) => replayGames[game] || replayGame === game) as game (game)}
+					<button type="button" class="chip" class:on={replayGame === game} data-tv-item aria-pressed={replayGame === game} onclick={() => (replayGame = game)}>
+						{game}<span class="count">{replayGames[game] ?? 0}</span>
+					</button>
 				{/each}
-			</ul>
+			</div>
 		{/if}
-		{#key publisherFilters}<PublisherReplays filters={publisherFilters} counts={(counts) => publisherCounts = counts} />{/key}
+		{#key publisherFilters}
+			<LiveReplays
+				filters={publisherFilters}
+				counts={(counts) => (replayCounts = counts)}
+				games={(games) => (replayGames = games)}
+				search={(query) => (search = query)}
+			/>
+		{/key}
 	{:else if !guide}
 		<p class="faint">{failed ? "Live TV can't be reached right now." : 'Loading the schedule…'}</p>
 	{:else if tab === 'saved'}
@@ -771,9 +778,9 @@
 							<button type="button" class="see-all" onclick={forgetAll}>Clear</button>
 						</div>
 						{#if guide.recentReplays?.length}
-							<ul class="replays recent">
-								{#each guide.recentReplays as replay (replay.id)}
-									<li class="recent">
+								<ul class="replays recent">
+									{#each guide.recentReplays as replay (replay.id)}
+										<li class="recent" oncontextmenu={(e) => openMenu(e, { replay })}>
 										{@render removeButton(replay.title, () => forgetReplay(replay.id))}
 										<a class="replay" href={replayHref(replay)}>
 											<span class="replay-art">
@@ -1444,10 +1451,6 @@
 	}
 
 	/* Replays: a picture of each game and its name, in a grid. */
-	.replay-note {
-		margin: 0;
-	}
-
 	.replays {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -1550,13 +1553,6 @@
 
 	.replays .recent .remove:hover {
 		background: rgb(0 0 0 / 0.85);
-	}
-
-	.replay-art img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
 	}
 
 	.replay-text {

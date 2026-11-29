@@ -7,7 +7,7 @@
 	 * Not on narrow screens, where there's no room beside the page.
 	 */
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
-	import TabIcon from '$lib/TabIcon.svelte';
+	import SectionNav from '$lib/SectionNav.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
@@ -25,16 +25,6 @@
 		return '-';
 	});
 
-	const elsewhere = $derived([
-		{ key: 'browse', href: '/browse', label: 'Browse' },
-		{ key: 'live', href: '/live', label: 'Live TV' },
-		{ key: 'youtube', href: '/youtube', label: 'YouTube' },
-		// Only once pinned from the game (lib/catasong/PinToSidebar.svelte): it's hidden otherwise.
-		...(page.data.catasongPinned ? [{ key: 'catasong', href: '/catasong', label: 'Catasong' }] : []),
-		{ key: 'downloads', href: '/downloads', label: 'Downloads' },
-		{ key: 'settings', href: '/settings', label: 'Settings' }
-	]);
-	const here = (href: string) => page.url.pathname === href || page.url.pathname.startsWith(href + '/');
 </script>
 
 <nav class="side" aria-label="Sections">
@@ -49,12 +39,7 @@
 		<CategoryTabs {...tabs} {active} vertical altMode={page.data.altMode} />
 	{/if}
 	<div class="gap" aria-hidden="true"></div>
-	{#each elsewhere as link (link.key)}
-		<a href={link.href} class:here={here(link.href)}>
-			<TabIcon name={link.key} />
-			{link.label}
-		</a>
-	{/each}
+	<SectionNav vertical />
 	<MyProfileButton wide />
 </nav>
 
@@ -123,12 +108,6 @@
 	a:hover {
 		background: var(--hover);
 		color: var(--ink);
-	}
-
-	a.here {
-		background: var(--accent-bg);
-		color: var(--accent);
-		font-weight: 600;
 	}
 
 	@media (max-width: 900px) {

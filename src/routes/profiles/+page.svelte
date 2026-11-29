@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import type { PageData } from './$types';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
 	/**
 	 * "Who's watching?" on a phone (or another computer): asked the first time it opens Catalog,
@@ -13,6 +14,8 @@
 	let adding = $state(false);
 	let newName = $state('');
 	let problem = $state('');
+	let at = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
 
 	async function choose(id: number) {
 		if (choosing) return;
@@ -48,6 +51,14 @@
 	}
 
 	const initial = (name: string) => name.slice(0, 1).toUpperCase();
+	function profileMenu(event: MouseEvent, person: { id: number; name: string }) {
+		menuItems = [{ label: `Switch to ${person.name}`, run: () => void choose(person.id) }];
+		at = menuAt(event, menuItems.length);
+	}
+	function addMenu(event: MouseEvent) {
+		menuItems = [{ label: 'Add profile', run: () => (adding = true) }];
+		at = menuAt(event, menuItems.length);
+	}
 </script>
 
 <svelte:head><title>Who's watching? · Catalog</title></svelte:head>
@@ -57,13 +68,13 @@
 
 	<div class="people">
 		{#each data.profiles as person (person.id)}
-			<button type="button" class="person" class:current={person.id === data.current} onclick={() => choose(person.id)} disabled={choosing}>
+			<button type="button" class="person" class:current={person.id === data.current} onclick={() => choose(person.id)} oncontextmenu={(event) => profileMenu(event, person)} disabled={choosing}>
 				<span class="avatar" style:background={person.color}>{initial(person.name)}</span>
 				<span class="name">{person.name}</span>
 			</button>
 		{/each}
 		{#if data.profiles.length < 8 && !adding}
-			<button type="button" class="person" onclick={() => (adding = true)}>
+			<button type="button" class="person" onclick={() => (adding = true)} oncontextmenu={addMenu}>
 				<span class="avatar add">+</span>
 				<span class="name">Add profile</span>
 			</button>
@@ -82,6 +93,8 @@
 
 	<p class="note">Remembered on this device. Tap your picture at the top of the library to change it.</p>
 </main>
+
+{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
 	.picker {

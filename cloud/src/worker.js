@@ -12,7 +12,13 @@
  *   - Problem reports are read with the ADMIN_KEY secret (the owner's own Catalog has it).
  *
  * Everything is JSON. See cloud/README.md for each address.
+ *
+ * News the moment it happens (2026-11-18): each computer keeps one socket open to its own "bell"
+ * (the Bell class below, a Durable Object per house). A whisper rings the bells of the houses its
+ * person is on, and a room's change rings everyone in the room, with only "something new" in it
+ * (an account and a message id, or a room code); the Catalog then asks as it always did.
  */
+import { DurableObject } from 'cloudflare:workers';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -286,6 +292,93 @@ async function googleConfirm(request, env) {
 	return page('Signed in', '<h1>Signed in</h1><p>Go back to Catalog. You can close this page.</p>');
 }
 
+/* ------------------------------------------------------------ news the moment it happens */
+
+/**
+ * One house's bell: the socket its Catalog keeps open (GET /v1/push), and `ring` sends news down it.
+ * Asleep between rings (the hibernation API), so an open socket costs nothing while nothing
+ * happens; Catalog's "ping" every 50 s is answered "pong" without waking it.
+ */
+export class Bell extends DurableObject {
+	constructor(ctx, env) {
+		super(ctx, env);
+		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+	}
+
+	async fetch(request) {
+		if (request.headers.get('Upgrade') !== 'websocket') return new Response('A socket only', { status: 426 });
+		// (One computer, one socket; a few are let be in case of a line that dropped without a word.)
+		const open = this.ctx.getWebSockets();
+		for (const old of open.slice(0, Math.max(0, open.length - 3))) {
+			try {
+				old.close(1000, 'Too many');
+			} catch {}
+		}
+		const [client, server] = Object.values(new WebSocketPair());
+		this.ctx.acceptWebSocket(server);
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	/** News for this house: sent to its socket as it is. */
+	async ring(news) {
+		const frame = JSON.stringify(news);
+		for (const socket of this.ctx.getWebSockets()) {
+			try {
+				socket.send(frame);
+			} catch {}
+		}
+	}
+
+	// Nothing but "ping" is ever said to it, and that's answered without waking it.
+	async webSocketMessage() {}
+
+	async webSocketClose(socket, code) {
+		try {
+			socket.close(code === 1005 || code === 1006 ? 1000 : code, 'Bye');
+		} catch {}
+	}
+
+	async webSocketError() {}
+}
+
+/** Rings the bells of `houses`. (A setup without bells rings none.) */
+function ringHouses(env, houses, news) {
+	if (!env.BELL) return Promise.resolve();
+	return Promise.all([...new Set(houses)].map((house) => env.BELL.get(env.BELL.idFromName(house)).ring(news).catch(() => {})));
+}
+
+/** A whisper for `account`: the bells of its houses ring, after the answer (so the sender never waits on it). */
+function ringAccount(env, ctx, account, news) {
+	if (!env.BELL) return;
+	ctx.waitUntil(
+		housesOf(env, account)
+			.then((houses) => ringHouses(env, houses, news))
+			.catch(() => {})
+	);
+}
+
+/** The houses an account is on (one person may be on two computers). */
+async function housesOf(env, account) {
+	const rows = await env.DB.prepare('SELECT house FROM members WHERE account = ?').bind(account).all();
+	return rows.results.map((r) => r.house);
+}
+
+/** The houses of everyone in a room now (seen there in the last two minutes). */
+async function roomHouses(env, code) {
+	const rows = await env.DB.prepare('SELECT DISTINCT m.house FROM room_members r JOIN members m ON m.account = r.account WHERE r.code = ? AND r.at > ?').bind(code, Date.now() - 2 * MINUTE).all();
+	return rows.results.map((r) => r.house);
+}
+
+/** Something changed in a room: everyone in it is told, after the answer. */
+function ringRoom(env, ctx, code) {
+	if (!env.BELL) return;
+	ctx.waitUntil(
+		roomHouses(env, code)
+			.then((houses) => ringHouses(env, houses, { t: 'room', code }))
+			.catch(() => {})
+	);
+}
+
 /* ------------------------------------------------------------ everything a house can ask */
 
 async function answer(request, env, ctx) {
@@ -297,7 +390,7 @@ async function answer(request, env, ctx) {
 	if (Math.random() < 0.02) ctx.waitUntil(tidy(env).catch(() => {}));
 
 	// `library`: this server keeps library rows (kind "entry", up to ENTRY_MOST characters each) and can list one kind.
-	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1 });
+	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1 });
 
 	// A TV with only a short code: where its computer is. Open to anyone, so it's limited per address.
 	const pairCode = path.match(/^\/v1\/pair\/(\d{6})$/);
@@ -347,6 +440,13 @@ async function answer(request, env, ctx) {
 	}
 
 	const house = await houseOf(request, env);
+
+	// This computer's socket for news (the Bell above): one a house, whichever profile is asking.
+	if (is('GET', '/v1/push')) {
+		if (!env.BELL) return bad(404, 'No such address');
+		if (request.headers.get('Upgrade') !== 'websocket') return bad(426, 'A socket only');
+		return env.BELL.get(env.BELL.idFromName(house.id)).fetch(request);
+	}
 
 	/* ---- who's asking */
 
@@ -981,6 +1081,9 @@ async function answer(request, env, ctx) {
 		const row = await env.DB.prepare('INSERT INTO messages (from_account, to_account, room, body, at) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(account.id, to, to ? '' : roomCode, said, now).first();
 		// (Writing to someone counts as having read what they'd sent.)
 		if (to) await env.DB.prepare('INSERT INTO message_reads (account, other, last) VALUES (?, ?, ?) ON CONFLICT (account, other) DO UPDATE SET last = max(last, excluded.last)').bind(account.id, to, row.id).run();
+		// Their computers are told now, not at their next look.
+		if (to) ringAccount(env, ctx, to, { t: 'msg', to, id: row.id });
+		else ringRoom(env, ctx, roomCode);
 		return json({ ok: true, message: { id: row.id, from: account.id, name: account.name, avatar: account.avatar ?? 0, to, room: to ? '' : roomCode, text: said, at: now } });
 	}
 	if (is('GET', '/v1/messages')) {
@@ -1093,11 +1196,13 @@ async function answer(request, env, ctx) {
 		if (room[2] === '/join' && method === 'POST') {
 			if (!(await allowed(env, `code:${house.id}`, 40))) return bad(429, 'Too many tries today');
 			await env.DB.prepare('INSERT INTO room_members (code, account, name, at) VALUES (?, ?, ?, ?) ON CONFLICT (code, account) DO UPDATE SET name = excluded.name, at = excluded.at').bind(code, account.id, account.name, Date.now()).run();
+			ringRoom(env, ctx, code);
 			return roomAnswer(found);
 		}
 		if (!(await inRoom(code))) return bad(403, 'Join the room first');
 		if (room[2] === '/leave' && method === 'POST') {
 			await env.DB.prepare('DELETE FROM room_members WHERE code = ? AND account = ?').bind(code, account.id).run();
+			ringRoom(env, ctx, code);
 			return json({ ok: true });
 		}
 		if (room[2] === '/state' && method === 'PUT') {
@@ -1106,6 +1211,7 @@ async function answer(request, env, ctx) {
 				env.DB.prepare('UPDATE rooms SET state = ?, rev = rev + 1, updated = ? WHERE code = ?').bind(JSON.stringify(stateFrom(sent, account.name)), Date.now(), code),
 				env.DB.prepare('UPDATE room_members SET at = ? WHERE code = ? AND account = ?').bind(Date.now(), code, account.id)
 			]);
+			ringRoom(env, ctx, code);
 			return roomAnswer(await roomOf(code));
 		}
 		if (!room[2] && method === 'GET') {

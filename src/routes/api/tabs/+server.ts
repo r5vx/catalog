@@ -10,10 +10,10 @@ const isKeyList = (value: unknown): value is string[] =>
  * Either can be sent alone.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const { hidden, order } = await request.json();
+	const { hidden, order, sectionLinks } = await request.json();
 	if (hidden !== undefined && !isKeyList(hidden)) return error(400, 'Bad list of tabs');
 	if (order !== undefined && !isKeyList(order)) return error(400, 'Bad tab order');
-	if (hidden !== undefined) updateSettings({ hiddenTabs: [...new Set(hidden)].join(',') });
-	if (order !== undefined) updateSettings({ tabOrder: [...new Set(order)].join(',') });
+	if (hidden !== undefined) updateSettings({ [sectionLinks === true ? 'hiddenSections' : 'hiddenTabs']: [...new Set(hidden)].join(',') });
+	if (order !== undefined) updateSettings({ [sectionLinks === true ? 'sectionOrder' : 'tabOrder']: [...new Set(order)].join(',') });
 	return json({ ok: true });
 };

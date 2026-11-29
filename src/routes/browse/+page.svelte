@@ -614,7 +614,7 @@
 	{#if data.q}
 		{#if data.results.length === 0}
 			<p class="empty muted">Nothing found for "{data.q}".</p>
-		{:else}
+		{:else if data.results.length}
 			<p class="results-meta faint small tabular">
 				{data.results.length} {data.results.length === 1 ? 'result' : 'results'} for "{data.q}"
 			</p>

@@ -6,6 +6,11 @@
  *
  * Asked for every 15 seconds while talking, less often when quiet (askEvery). In a room, they ride along with the room's
  * own looks instead (src/lib/watchTogether.svelte.ts), so a room costs no extra asking.
+ *
+ * News the moment it happens (2026-11-18): this computer hears from the meeting point when a whisper
+ * comes or a room changes (src/lib/server/onlinePush.ts), and tells each page (/api/online/news).
+ * The page then asks at once, so a whisper shows in about a second; while that line is open the
+ * looks of its own are only a safety look every few minutes. Without it, as often as before.
  */
 
 export type Message = {
@@ -37,6 +42,8 @@ const ASK_TALKING = 15_000;
 const ASK_QUIET = 60_000;
 const ASK_AWAY = 3 * 60_000;
 const TALKING_FOR = 5 * 60_000;
+/** While news comes the moment it happens: a look now and then anyway, in case some went missing. */
+const ASK_SAFETY = 5 * 60_000;
 let lastTalk = 0;
 let lastLook = 0;
 
@@ -46,6 +53,7 @@ function videoPlaying(): boolean {
 }
 
 function askEvery(): number {
+	if (chat.live) return ASK_SAFETY;
 	if (chat.open || Date.now() - lastTalk < TALKING_FOR) return ASK_TALKING;
 	return document.hasFocus() || videoPlaying() ? ASK_QUIET : ASK_AWAY;
 }
@@ -75,7 +83,9 @@ export const chat = $state({
 	/** The round chat button shows (Settings → Online, "Show the chat button"). */
 	button: true,
 	/** Friends this person has: -1 until known. With none (and no room) there's no chat button. */
-	friends: -1
+	friends: -1,
+	/** News comes the moment it happens (the line to this computer is open, and its socket to the meeting point). */
+	live: false
 });
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -85,6 +95,12 @@ let inRoom: () => boolean = () => false;
 
 export function chatRoomCheck(check: () => boolean): void {
 	inRoom = check;
+}
+
+/** What the room does on news: looks now (`code`: the room that changed; none: whatever room this screen is in). */
+let roomNews: (code?: string) => void = () => {};
+export function chatRoomNews(run: (code?: string) => void): void {
+	roomNews = run;
 }
 
 /** New messages, from a look of our own or one riding along with the room's. */
@@ -163,12 +179,69 @@ function notify(message: Message): void {
 	} catch {}
 }
 
+let looking = false;
+let lookAgain = false;
+
 async function look(): Promise<void> {
-	lastLook = Date.now();
+	// (One look at a time: news during one is looked at straight after it.)
+	if (looking) {
+		lookAgain = true;
+		return;
+	}
+	looking = true;
 	try {
-		const response = await fetch(`/api/online/c/messages?after=${chat.known ? chat.last : ''}`);
-		if (response.ok) takeChat(await response.json());
-	} catch {}
+		do {
+			lookAgain = false;
+			lastLook = Date.now();
+			try {
+				const response = await fetch(`/api/online/c/messages?after=${chat.known ? chat.last : ''}`);
+				if (response.ok) takeChat(await response.json());
+			} catch {}
+		} while (lookAgain);
+	} finally {
+		looking = false;
+	}
+}
+
+/** News: the room looks if this screen is in one (whispers ride along with it), else the chat does. */
+function lookNow(): void {
+	if (inRoom()) roomNews();
+	else void look();
+}
+
+let news: EventSource | null = null;
+
+/** The line for news from this computer (once). EventSource opens it again by itself when it drops. */
+function listenForNews(): void {
+	if (news || typeof EventSource === 'undefined') return;
+	news = new EventSource('/api/online/news');
+	news.addEventListener('live', (event) => {
+		let now = false;
+		try {
+			now = JSON.parse((event as MessageEvent).data)?.live === true;
+		} catch {}
+		if (now === chat.live) return;
+		chat.live = now;
+		// (Back to looking often, or not: the room's next look is set by it.)
+		if (inRoom()) roomNews();
+	});
+	news.addEventListener('msg', lookNow);
+	news.addEventListener('resync', lookNow);
+	news.addEventListener('room', (event) => {
+		try {
+			roomNews(String(JSON.parse((event as MessageEvent).data)?.code ?? ''));
+		} catch {}
+	});
+	news.addEventListener('error', () => {
+		// (Not open now: looked for as often as before until it is again, and looked at once then.)
+		if (chat.live) {
+			chat.live = false;
+			if (inRoom()) roomNews();
+		}
+	});
+	news.addEventListener('open', () => {
+		if (chat.known) lookNow();
+	});
 }
 
 /** Waits a short while and looks again whenever it's due (so a quiet wait shortens when talk starts). */
@@ -203,6 +276,7 @@ async function begin(): Promise<void> {
 	if (running || !chat.online) return;
 	running = true;
 	clearInterval(onlineTimer);
+	listenForNews();
 	await look();
 	lookLater();
 	document.addEventListener('visibilitychange', lookNowIfStale);

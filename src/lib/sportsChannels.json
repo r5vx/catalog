@@ -1,0 +1,612 @@
+[
+  {
+    "name": "24 Heures du Mans",
+    "path": "@24heuresdumans",
+    "group": "Sport"
+  },
+  {
+    "name": "Action Streaming Live",
+    "path": "@ActionStreamingLive",
+    "group": "Sport"
+  },
+  {
+    "name": "ADAC RAVENOL 24h Nürburgring",
+    "path": "@24hnbr",
+    "group": "Sport"
+  },
+  {
+    "name": "AFC Clubs",
+    "path": "@TheAFCHub",
+    "group": "Sport"
+  },
+  {
+    "name": "AFC National Teams",
+    "path": "@AFCAsianCup",
+    "group": "Sport"
+  },
+  {
+    "name": "All Elite Wrestling",
+    "path": "@AEW",
+    "group": "Sport"
+  },
+  {
+    "name": "America's Cup",
+    "path": "@americascup",
+    "group": "Sport"
+  },
+  {
+    "name": "Arcteryx",
+    "path": "@arcteryx",
+    "group": "Sport"
+  },
+  {
+    "name": "Australian Open",
+    "path": "@australianopen",
+    "group": "Sport"
+  },
+  {
+    "name": "Badminton World Federation/BWF TV",
+    "path": "@BWF",
+    "group": "Sport"
+  },
+  {
+    "name": "Battlebots",
+    "path": "@BattleBots",
+    "group": "Sport"
+  },
+  {
+    "name": "beIN SPORTS Asia",
+    "path": "@beINSPORTSAsia",
+    "group": "Sport"
+  },
+  {
+    "name": "Big Bash League",
+    "path": "@BigBash",
+    "group": "Sport"
+  },
+  {
+    "name": "Bleacher Report",
+    "path": "@BleacherReport",
+    "group": "Sport"
+  },
+  {
+    "name": "Bundesliga",
+    "path": "@Bundesliga",
+    "group": "Sport"
+  },
+  {
+    "name": "CBS Sports",
+    "path": "@CBSSports",
+    "group": "Sport"
+  },
+  {
+    "name": "CON.C.A.C.A.F.",
+    "path": "@concacaf",
+    "group": "Sport"
+  },
+  {
+    "name": "CONMEBOL",
+    "path": "@conmebol",
+    "group": "Sport"
+  },
+  {
+    "name": "CPBL",
+    "path": "@CPBL",
+    "group": "Sport"
+  },
+  {
+    "name": "DAZN Canada",
+    "path": "@dazncanada",
+    "group": "Sport"
+  },
+  {
+    "name": "Drone Racing League",
+    "path": "@thedroneracingleague",
+    "group": "Sport"
+  },
+  {
+    "name": "ESPN",
+    "path": "@espn",
+    "group": "Sport"
+  },
+  {
+    "name": "F-Class Points Series",
+    "path": "@f-classpointsseries",
+    "group": "Sport"
+  },
+  {
+    "name": "FIA World Endurance Championship",
+    "path": "@FIAWEC",
+    "group": "Sport"
+  },
+  {
+    "name": "FIA World Rally Championship",
+    "path": "@wrc",
+    "group": "Sport"
+  },
+  {
+    "name": "FIA – Fédération Internationale de l'Automobile",
+    "path": "@FIAOfficialVideo",
+    "group": "Sport"
+  },
+  {
+    "name": "FIDE Chess",
+    "path": "@FIDE_chess",
+    "group": "Sport"
+  },
+  {
+    "name": "FIFA",
+    "path": "@fifa",
+    "group": "Sport"
+  },
+  {
+    "name": "fim-moto",
+    "path": "@fim-moto",
+    "group": "Sport"
+  },
+  {
+    "name": "Formula 1",
+    "path": "@formula1",
+    "group": "Sport"
+  },
+  {
+    "name": "Formula E",
+    "path": "@FIAFormulaE",
+    "group": "Sport"
+  },
+  {
+    "name": "FOX Sports",
+    "path": "@foxsports",
+    "group": "Sport"
+  },
+  {
+    "name": "GTWorld",
+    "path": "@gtworld",
+    "group": "Sport"
+  },
+  {
+    "name": "House of Highlights",
+    "path": "@HouseofHighlights",
+    "group": "Sport"
+  },
+  {
+    "name": "IMSA",
+    "path": "@imsaofficial",
+    "group": "Sport"
+  },
+  {
+    "name": "Indian Super League",
+    "path": "@IndianSuperLeague",
+    "group": "Sport"
+  },
+  {
+    "name": "INDYCAR on FOX",
+    "path": "@indycaronfox",
+    "group": "Sport"
+  },
+  {
+    "name": "International Judo Federation",
+    "path": "@judo",
+    "group": "Sport"
+  },
+  {
+    "name": "ISSF - International Shooting Sport Federation",
+    "path": "@issfchannel",
+    "group": "Sport"
+  },
+  {
+    "name": "Japanese High School Football",
+    "path": "@sportsbull_soccer",
+    "group": "Sport"
+  },
+  {
+    "name": "Japanese Industrial League",
+    "path": "@jabastationthe4290",
+    "group": "Sport"
+  },
+  {
+    "name": "KBO League",
+    "path": "@KBO1982",
+    "group": "Sport"
+  },
+  {
+    "name": "LaLiga",
+    "path": "@LaLiga",
+    "group": "Sport"
+  },
+  {
+    "name": "Ligue 1",
+    "path": "@Ligue1",
+    "group": "Sport"
+  },
+  {
+    "name": "Major League Soccer",
+    "path": "@mls",
+    "group": "Sport"
+  },
+  {
+    "name": "Matchroom Pool USA",
+    "path": "@MatchroomPool1",
+    "group": "Sport"
+  },
+  {
+    "name": "MLB",
+    "path": "@MLB",
+    "group": "Sport"
+  },
+  {
+    "name": "MLB Vault",
+    "path": "@mlbvault",
+    "group": "Sport"
+  },
+  {
+    "name": "MotoGP",
+    "path": "@motogp",
+    "group": "Sport"
+  },
+  {
+    "name": "NASCAR",
+    "path": "@nascar",
+    "group": "Sport"
+  },
+  {
+    "name": "NASCAR Classics",
+    "path": "@NASCARClassics",
+    "group": "Sport"
+  },
+  {
+    "name": "National Havoc Robot League/NHRL",
+    "path": "@NHRL",
+    "group": "Sport"
+  },
+  {
+    "name": "National Rifle League Hunter",
+    "path": "@NationalRifleLeague",
+    "group": "Sport"
+  },
+  {
+    "name": "NBA",
+    "path": "@NBA",
+    "group": "Sport"
+  },
+  {
+    "name": "NBC Sports",
+    "path": "@NBCSports",
+    "group": "Sport"
+  },
+  {
+    "name": "Netflix Sports",
+    "path": "@netflixsports",
+    "group": "Sport"
+  },
+  {
+    "name": "NFL",
+    "path": "@NFL",
+    "group": "Sport"
+  },
+  {
+    "name": "NHL",
+    "path": "@NHL",
+    "group": "Sport"
+  },
+  {
+    "name": "Nippon Professional Baseball",
+    "path": "@NPB.official",
+    "group": "Sport"
+  },
+  {
+    "name": "NTT INDYCAR SERIES",
+    "path": "@indycar",
+    "group": "Sport"
+  },
+  {
+    "name": "Nürburgring",
+    "path": "@N%C3%BCrburgring-o5h",
+    "group": "Sport"
+  },
+  {
+    "name": "Olympics",
+    "path": "Olympics",
+    "group": "Sport"
+  },
+  {
+    "name": "On Ice Perspectives",
+    "path": "@OnIcePerspectives",
+    "group": "Sport"
+  },
+  {
+    "name": "Overtime",
+    "path": "@overtime",
+    "group": "Sport"
+  },
+  {
+    "name": "Paralympics",
+    "path": "@paralympics",
+    "group": "Sport"
+  },
+  {
+    "name": "PGA TOUR",
+    "path": "@PGATour",
+    "group": "Sport"
+  },
+  {
+    "name": "PPA Asia Tour",
+    "path": "@PPATourAsia",
+    "group": "Sport"
+  },
+  {
+    "name": "Practical Competition Shooting League/ PCSL",
+    "path": "@PCS_League",
+    "group": "Sport"
+  },
+  {
+    "name": "Precision Rifle Series PRS",
+    "path": "@precisionrifleseriesprs4498",
+    "group": "Sport"
+  },
+  {
+    "name": "Premier League",
+    "path": "@premierleague",
+    "group": "Sport"
+  },
+  {
+    "name": "Professional Darts Corporation",
+    "path": "@officialpdc",
+    "group": "Sport"
+  },
+  {
+    "name": "Red Bull",
+    "path": "@redbull",
+    "group": "Sport"
+  },
+  {
+    "name": "SailGP",
+    "path": "@SailGP",
+    "group": "Sport"
+  },
+  {
+    "name": "Serie A",
+    "path": "@seriea",
+    "group": "Sport"
+  },
+  {
+    "name": "Shooting USA",
+    "path": "@ShootingUSA",
+    "group": "Sport"
+  },
+  {
+    "name": "Skating ISU",
+    "path": "@SkatingISU",
+    "group": "Sport"
+  },
+  {
+    "name": "Sky Sports",
+    "path": "@skysports",
+    "group": "Sport"
+  },
+  {
+    "name": "Sky Sports Premiere League",
+    "path": "@skysportspremierleague",
+    "group": "Sport"
+  },
+  {
+    "name": "TGL",
+    "path": "@tgl",
+    "group": "Sport"
+  },
+  {
+    "name": "The Emirates FA Cup",
+    "path": "@thefacup",
+    "group": "Sport"
+  },
+  {
+    "name": "The Masters",
+    "path": "@TheMasters",
+    "group": "Sport"
+  },
+  {
+    "name": "TNT Sports Brasil",
+    "path": "@TNTSportsBR",
+    "group": "Sport"
+  },
+  {
+    "name": "UAE SWAT Challenge",
+    "path": "@uaeswatchallenge",
+    "group": "Sport"
+  },
+  {
+    "name": "UEFA",
+    "path": "@UEFA",
+    "group": "Sport"
+  },
+  {
+    "name": "UFC - Ultimate Fighting Championship",
+    "path": "@ufc",
+    "group": "Sport"
+  },
+  {
+    "name": "Ultimate Pool UK",
+    "path": "@UltimatePool",
+    "group": "Sport"
+  },
+  {
+    "name": "Ultimate Pool USA",
+    "path": "@UltimatePoolUSA",
+    "group": "Sport"
+  },
+  {
+    "name": "US Open Tennis Championships",
+    "path": "@usopen",
+    "group": "Sport"
+  },
+  {
+    "name": "Virtual Kokou Yakyu",
+    "path": "@virtual_kokoyakyu",
+    "group": "Sport"
+  },
+  {
+    "name": "Wimbledon",
+    "path": "@Wimbledon",
+    "group": "Sport"
+  },
+  {
+    "name": "World Airsoft Games",
+    "path": "@worldairsoftgames",
+    "group": "Sport"
+  },
+  {
+    "name": "World Archery",
+    "path": "@WorldArcheryTV",
+    "group": "Sport"
+  },
+  {
+    "name": "World Athletics",
+    "path": "@worldathletics",
+    "group": "Sport"
+  },
+  {
+    "name": "World Baseball Classic",
+    "path": "@worldbaseballclassic",
+    "group": "Sport"
+  },
+  {
+    "name": "World Heyball Tour",
+    "path": "@WorldHeyballTour",
+    "group": "Sport"
+  },
+  {
+    "name": "World Poker Tour",
+    "path": "@WorldPokerTour",
+    "group": "Sport"
+  },
+  {
+    "name": "World Rugby",
+    "path": "@worldrugby",
+    "group": "Sport"
+  },
+  {
+    "name": "World Surf League",
+    "path": "@wsl",
+    "group": "Sport"
+  },
+  {
+    "name": "WWE",
+    "path": "@WWE",
+    "group": "Sport"
+  },
+  {
+    "name": "WWE on Netflix",
+    "path": "@wweonnetflix",
+    "group": "Sport"
+  },
+  {
+    "name": "WWE Vault",
+    "path": "@WWEVault",
+    "group": "Sport"
+  },
+  {
+    "name": "BLAST Premier",
+    "path": "@BLASTPremier",
+    "group": "Esport"
+  },
+  {
+    "name": "BLAST Premier CS2 Highlights",
+    "path": "@BLASTPremierHighlights",
+    "group": "Esport"
+  },
+  {
+    "name": "BLAST Premier VOD Archive",
+    "path": "@BLASTPremierVOD",
+    "group": "Esport"
+  },
+  {
+    "name": "BLAST SLAM Dota 2",
+    "path": "@BLASTDota",
+    "group": "Esport"
+  },
+  {
+    "name": "Classic Tetris",
+    "path": "@ClassicTetris",
+    "group": "Esport"
+  },
+  {
+    "name": "ESL Archives",
+    "path": "eslarchives",
+    "group": "Esport"
+  },
+  {
+    "name": "ESL Counter-Strike",
+    "path": "@ESLCS",
+    "group": "Esport"
+  },
+  {
+    "name": "ESL Counter-Strike Highlights",
+    "path": "@ESLCSHighlights",
+    "group": "Esport"
+  },
+  {
+    "name": "ESL Dota 2",
+    "path": "@esldota2",
+    "group": "Esport"
+  },
+  {
+    "name": "Excel Esports",
+    "path": "@msexcelesports",
+    "group": "Esport"
+  },
+  {
+    "name": "iRacing",
+    "path": "@iRacingOfficial",
+    "group": "Esport"
+  },
+  {
+    "name": "LCK",
+    "path": "@LCK",
+    "group": "Esport"
+  },
+  {
+    "name": "LCK Global",
+    "path": "@LCKglobal",
+    "group": "Esport"
+  },
+  {
+    "name": "LEC",
+    "path": "@LEC",
+    "group": "Esport"
+  },
+  {
+    "name": "Rainbow Six Esports",
+    "path": "@RainbowSixEsports",
+    "group": "Esport"
+  },
+  {
+    "name": "Rainbow Six Esports Match Vods",
+    "path": "@R6EsportsVods",
+    "group": "Esport"
+  },
+  {
+    "name": "Rocket League Esports",
+    "path": "@rlesports",
+    "group": "Esport"
+  },
+  {
+    "name": "StarLadder CS2",
+    "path": "@starladder_cs",
+    "group": "Esport"
+  },
+  {
+    "name": "StarLadder CS2 Highlights",
+    "path": "@starladder_cs_highlights",
+    "group": "Esport"
+  },
+  {
+    "name": "StarLadder CS2 LIVE",
+    "path": "@starladder_cs_live",
+    "group": "Esport"
+  },
+  {
+    "name": "VGBootCamp",
+    "path": "@vgbootcamp",
+    "group": "Esport"
+  }
+]

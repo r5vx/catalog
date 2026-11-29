@@ -10,7 +10,9 @@
  *
  * Kept in step by asking the meeting point every second and a half (every eight seconds while
  * nobody else is in the room): the room's state carries the server's clock at the moment it was
- * set, so each house works out where "now" is.
+ * set, so each house works out where "now" is. While news comes the moment it happens (the
+ * meeting point rings this computer when the room changes: lib/server/onlinePush.ts), the room is
+ * asked at once on news instead, and otherwise only every ten seconds (still there, who left).
  *
  * Watching along: with "Let friends watch along" on (the library's Friends), the player starts a
  * room by itself when something plays, and friends see a Watch along button beside what you're
@@ -22,7 +24,7 @@
  *
  * The room's chat and any whispers ride along with each look at the room (src/lib/chat.svelte.ts).
  */
-import { takeChat, chat, chatRoomCheck } from '$lib/chat.svelte';
+import { takeChat, chat, chatRoomCheck, chatRoomNews } from '$lib/chat.svelte';
 
 export type RoomState = {
 	title: string;
@@ -86,6 +88,8 @@ const KEPT_FOLLOWING = 'catalog:room-following';
 const ASK_EVERY = 1500;
 /** While nobody else is in the room there's nobody to keep in step with: asked this seldom. */
 const ASK_EVERY_ALONE = 8000;
+/** While the room's changes come the moment they happen: a look this often anyway (a room member is let go after two minutes unseen). */
+const ASK_EVERY_LIVE = 10_000;
 /** Further apart than this and the video jumps to where the room is. */
 const OUT_OF_STEP = 1.5;
 /** The same, for the look every few seconds while nothing changed: a little drift is left alone. */
@@ -194,15 +198,43 @@ function took(answer: RoomAnswer): void {
 	if (!timer) lookLater();
 }
 
-/** The next look at the room: soon with company, seldom alone. */
+/** The next look at the room: soon with company, seldom alone; seldom too while its news comes by itself. */
 function lookLater(): void {
 	clearTimeout(timer);
 	const alone = together.people.filter((person) => !person.me).length === 0;
 	timer = setTimeout(async () => {
-		await look();
+		await lookOnce();
 		if (together.code) lookLater();
-	}, alone ? ASK_EVERY_ALONE : ASK_EVERY);
+	}, chat.live ? ASK_EVERY_LIVE : alone ? ASK_EVERY_ALONE : ASK_EVERY);
 }
+
+let looking = false;
+let lookAgain = false;
+
+/** One look at a time: news during one is looked at straight after it. */
+async function lookOnce(): Promise<void> {
+	if (looking) {
+		lookAgain = true;
+		return;
+	}
+	looking = true;
+	try {
+		do {
+			lookAgain = false;
+			await look();
+		} while (lookAgain && together.code);
+	} finally {
+		looking = false;
+	}
+}
+
+// News: someone in the room played, paused, moved, came, went or said something (or a whisper came,
+// which rides along with the room's look). Looked at now, and the next look set again from here.
+chatRoomNews((code) => {
+	if (!together.code || (code && code !== together.code)) return;
+	clearTimeout(timer);
+	void lookOnce().then(() => together.code && lookLater());
+});
 
 /** A room started here; its code is in `together.code`. */
 export async function startRoom(): Promise<boolean> {

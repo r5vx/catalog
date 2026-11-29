@@ -21,7 +21,7 @@ export function inPhoneApp(): boolean {
 }
 
 /** Says it to the app. False when this isn't the app (nothing happened). */
-export function tellPhoneApp(message: 'youtube' | 'setup'): boolean {
+export function tellPhoneApp(message: 'youtube' | 'setup' | `twitch:${number}`): boolean {
 	if (!inPhoneApp()) return false;
 	try {
 		(window as AppWindow).webkit!.messageHandlers!.catalog!.postMessage(message);

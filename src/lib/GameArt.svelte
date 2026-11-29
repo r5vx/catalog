@@ -13,17 +13,17 @@
 		score = null
 	}: { art?: GameArt | null; sport: Sport; poster?: string | null; score?: GameScore | null } = $props();
 
-	let posterFailed = $state(false);
-	let logoFailed = $state(false);
+	let failedPoster = $state<string | null>(null);
+	let failedLogo = $state<string | null>(null);
 </script>
 
-<span class="art" aria-hidden="true">
-	{#if poster && !posterFailed}
-		<img class="poster" src={poster} alt="" loading="lazy" onerror={() => (posterFailed = true)} />
-	{:else if art && !logoFailed}
+<span class="art" aria-hidden="true" style:background-image={'url("' + sportPicture(sport) + '")'}>
+	{#if poster && failedPoster !== poster}
+		<img class="poster" src={poster} alt="" loading="lazy" onerror={() => (failedPoster = poster)} />
+	{:else if art?.teams.length === 2 && art.teams.every(team => team.logo && team.logo !== failedLogo)}
 		{#each art.teams as team, i (i)}
 			<span class="side" style:--team={team.color}>
-				<img src={team.logo} alt="" loading="lazy" onerror={() => (logoFailed = true)} />
+				<img src={team.logo} alt="" loading="lazy" onerror={() => (failedLogo = team.logo)} />
 			</span>
 		{/each}
 		{#if score && score.state !== 'pre'}
@@ -47,7 +47,7 @@
 		width: 100%;
 		overflow: hidden;
 		border-radius: inherit;
-		background: #0e1013;
+		background: #0e1013 center / cover;
 		container-type: inline-size;
 	}
 

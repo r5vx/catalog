@@ -41,6 +41,7 @@ xcrun --sdk "$SDK_NAME" swiftc \
 cp ios/Info.plist "$APP/Info.plist"
 printf 'APPL????' > "$APP/PkgInfo"
 # The no-ads script is the one the computer and the Fire TV use: one file, three places.
+cp android/assets/twitch.js "$APP/twitch.js"
 cp android/assets/youtube-tv.js "$APP/youtube-tv.js"
 cp ios/Catalog/youtube-phone.js "$APP/youtube-phone.js"
 # The icon (the pink square phones already use for the Home Screen).
