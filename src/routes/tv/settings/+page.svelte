@@ -80,6 +80,10 @@
 			<strong>Profiles</strong>
 			<span>Everyone gets their own Continue Watching and My List.</span>
 		</a>
+		<a href="/tv/settings/connect" class="option" data-tv-item>
+			<strong>Connect your computer</strong>
+			<span>Type the code from Catalog on your own computer: this profile gets your friends, messages and library. Only this profile.</span>
+		</a>
 		<button type="button" class="option" data-tv-item onclick={nextLanguage}>
 			<strong>Audio language: {languageName}</strong>
 			<span>For this profile: dubbed in this language where there's a copy in it. OK changes it.</span>

@@ -44,8 +44,10 @@ export function bigPicture(url: string | null): string | null {
 export const titleHref = (source: string, sourceId: string) => `/tv/title/${source}/${encodeURIComponent(sourceId)}`;
 
 /** Straight into the player, picking up where it was left. */
-export function playHref(title: string, type: string, year?: number | string | null, season?: number, episode?: number) {
+/** `over`: from the episode's (or film's) start, not where it was left. */
+export function playHref(title: string, type: string, year?: number | string | null, season?: number, episode?: number, over = false) {
 	const params = new URLSearchParams({ title, type, auto: '1' });
+	if (over) params.set('over', '1');
 	if (year) params.set('year', String(year));
 	if (type === 'tv' && season && episode) {
 		params.set('resume_s', String(season));

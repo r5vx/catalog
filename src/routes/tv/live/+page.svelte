@@ -376,7 +376,7 @@
 	<div class="content">
 		{#if view === 'replays'}
 			<h2>Replays</h2>
-			<div class="chips" role="group" aria-label="Sport" data-tv-row data-tv-grid>
+			<div class="chips strip" role="group" aria-label="Sport" data-tv-row data-tv-strip>
 				<button type="button" class="chip" class:on={replaySport === 'all'} data-tv-item aria-pressed={replaySport === 'all'} onclick={() => { replaySport = 'all'; replayGame = ''; }}>All</button>
 				{#each replaySports as s (s.key)}
 					<button type="button" class="chip" class:on={replaySport === s.key} data-tv-item aria-pressed={replaySport === s.key} onclick={() => { replaySport = s.key; replayGame = ''; }}>
@@ -386,7 +386,7 @@
 				<button type="button" class="chip add" data-tv-item aria-label="Change which sports show" onclick={openSports}>+</button>
 			</div>
 			{#if replaySport === 'esports'}
-				<div class="chips" role="group" aria-label="Esports game" data-tv-row data-tv-grid>
+				<div class="chips strip" role="group" aria-label="Esports game" data-tv-row data-tv-strip>
 					<button type="button" class="chip" class:on={!replayGame} data-tv-item aria-pressed={!replayGame} onclick={() => (replayGame = '')}>All games</button>
 					{#each ESPORTS_GAMES.filter((game) => replayGames[game] || replayGame === game) as game (game)}
 						<button type="button" class="chip" class:on={replayGame === game} data-tv-item aria-pressed={replayGame === game} onclick={() => (replayGame = game)}>
@@ -512,7 +512,8 @@
 				{/each}
 			</div>
 			<div class="pick-actions" data-tv-row>
-				<button type="button" class="action" data-tv-item disabled={!choice.length} onclick={() => saveSports(choice)}>Done</button>
+				<!-- Nothing picked: Done is the same as Every sport (a disabled Done looked highlighted while OK ticked the sport above). -->
+				<button type="button" class="action" data-tv-item onclick={() => saveSports(choice)}>Done</button>
 				<button type="button" class="action" data-tv-item onclick={() => saveSports([])}>Every sport</button>
 			</div>
 		</div>
@@ -524,10 +525,21 @@
 		max-width: 80vw;
 	}
 
+	/* Every sport fits on the screen at once, with Done in sight under it. */
 	.pick-list {
 		display: grid;
-		grid-template-columns: repeat(6, 1fr);
-		gap: 0.8vw;
+		grid-template-columns: repeat(7, 1fr);
+		gap: 0.7vw;
+		max-height: 70vh;
+		overflow-y: auto;
+		scrollbar-width: none;
+	}
+
+	.pick-name {
+		padding: 0 0.5vw;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.pick {
@@ -540,7 +552,7 @@
 		background: var(--paper);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 1.3vw;
+		font-size: 1.15vw;
 		font-weight: 600;
 		overflow: hidden;
 		opacity: 0.55;
@@ -602,6 +614,31 @@
 	.chip.on {
 		border-color: var(--accent);
 		color: var(--accent);
+	}
+
+	/* How many replays, a little apart from the name and quieter. */
+	.count {
+		margin-left: 0.6vw;
+		font-size: 1.1vw;
+		opacity: 0.6;
+	}
+
+	/* Replays' sports and esports games: one line each that slides along with the highlight,
+	   instead of rows of buttons filling the screen. */
+	.chips.strip {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		padding: 0.3vw 0.2vw;
+	}
+
+	.chips.strip::-webkit-scrollbar {
+		display: none;
+	}
+
+	.chips.strip .chip {
+		flex: none;
+		white-space: nowrap;
 	}
 
 	.chip:focus,

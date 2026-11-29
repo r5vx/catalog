@@ -33,30 +33,47 @@
 			const season = Number(params.get('season')) || 0;
 			const episode = Number(params.get('episode')) || 0;
 			const fid = Number(params.get('fid')) || 0;
-			const query = new URLSearchParams({ title: params.get('title') ?? '', type, year: params.get('year') ?? '', nostream: '1' });
-			const data = await (await fetch(`/api/watch/resolve?${query}`)).json().catch(() => null);
-			let share = data?.shareKey ?? '';
-			if (type === 'tv') {
-				const ep = (data?.episodes?.episodes as Episode[] | undefined)?.find((e) => e.season === season && e.episode === episode);
-				share = ep?.shareKey || share;
+			// Another source's copy: the playlist the TV is playing, kept under the copy's share key.
+			const copy = params.get('copy') ?? '';
+			const stream = params.get('stream') ?? '';
+			const key = copy && stream.startsWith('/api/') ? copy : fid;
+			let link = key === copy ? stream : '';
+			if (!link) {
+				const query = new URLSearchParams({ title: params.get('title') ?? '', type, year: params.get('year') ?? '', nostream: '1' });
+				const data = await (await fetch(`/api/watch/resolve?${query}`)).json().catch(() => null);
+				let share = data?.shareKey ?? '';
+				if (type === 'tv') {
+					const ep = (data?.episodes?.episodes as Episode[] | undefined)?.find((e) => e.season === season && e.episode === episode);
+					share = ep?.shareKey || share;
+				}
+				link = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}`)
+					.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : {}))
+					.then((r: { url?: string }) => r.url ?? '');
 			}
-			const link = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}`)
-				.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : {}))
-				.then((r: { url?: string }) => r.url ?? '');
 			if (!link) {
 				status = 'No video.';
 				return;
 			}
 			// Not playing anything: a stand-in video, at the start.
-			sync = new SubtitleSync(document.createElement('video'), () => [], () => 0, () => true);
+			// Another source's copy (Aniwave, 7Movies…): its pieces come from the same server the TV is
+			// playing from, so a group of them every 5 seconds at most, not back to back. Aniwave's
+			// server answered 429 (too many requests) to a TV that asked too fast (report #66, 2026-11-29).
+			let lastGroup = 0;
+			const gently = (first: boolean) => {
+				if (key !== copy || first) return true;
+				if (Date.now() - lastGroup < 5000) return false;
+				lastGroup = Date.now();
+				return true;
+			};
+			sync = new SubtitleSync(document.createElement('video'), () => [], () => 0, gently);
 			status = 'Hearing…';
 			// Part heard already (the computer's player keeps it as it goes): only the rest.
-			const kept = await sync.resumeKept(fid, params.get('lang') ?? '');
+			const kept = await sync.resumeKept(key, params.get('lang') ?? '');
 			if (kept === 'all') {
 				status = 'Done.';
 				return;
 			}
-			const ok = await sync.analyseTrack(link, params.get('lang') ?? '', fid, {
+			const ok = await sync.analyseTrack(link, params.get('lang') ?? '', key, {
 				from: Number(params.get('from')) || 0,
 				keepAsItGoes: true,
 				resume: kept === 'partial'
@@ -70,7 +87,7 @@
 					await fetch('/api/watch/speech/prepare', {
 						method: 'PUT',
 						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ fid: Number(params.get('fid')) || 0, lang: params.get('lang') ?? '', outcome: status })
+						body: JSON.stringify({ fid: Number(params.get('fid')) || 0, copy: params.get('copy') ?? '', lang: params.get('lang') ?? '', outcome: status })
 					}).catch(() => {});
 				}
 				clearTimeout(giveUp);

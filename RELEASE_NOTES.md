@@ -12,6 +12,31 @@ without both.
 
 ## Unreleased
 
+## 4.9.2 — 2026-11-29 — Smoother Fire TV
+
+### New
+
+- **TV** profiles can connect to your own computer's Catalog with a code: Settings → Connect your computer. Only the profile you're on is connected.
+- **TV** title pages have Start over, to play a half-watched episode or film from its beginning.
+
+### Improved
+
+- **TV** subtitles are timed to the video for every source, not only Showbox, with the computer doing the work.
+- **TV** "Timing subtitles to the video" shows for a few seconds at most.
+- **TV** caption menu is a narrow panel on the right, opens on the subtitles in use, and has one choice per line.
+- **TV** Back from the player goes back straight away.
+- **Live TV** on the TV: Replays' sports and esports games are one sliding line each, with their counts spaced apart.
+- **Live TV** tries a game's other channels by itself when one won't play, and checks a game's channels again when it starts.
+- **Live TV** replay cards are tidier: the line about where they play is gone.
+
+### Fixed
+
+- **TV** Left goes to the side menu from the first item on any screen.
+- **TV** holding Down no longer loses the highlight or jumps back to the top.
+- **TV** sport picker fits on the screen, and Done can be picked without choosing a sport first.
+- **Player** a jump made while a video is still loading is kept, instead of going back to where it was left.
+- **Player** holding the arrows to skip a long way moves the bar with every press, then loads once where you stop, instead of loading at every step and getting stuck.
+
 ## 4.9.1 — 2026-11-29 — Twitch and faster whispers
 
 ### New
