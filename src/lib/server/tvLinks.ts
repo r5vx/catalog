@@ -1,7 +1,15 @@
 import { releaseParts, filmHit } from '../release';
-import { titleSourceByName } from './db/queries';
+import { titleSourceByName, type ContinueItem } from './db/queries';
 import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet } from './metadata/tmdb';
+
+export function continueTitleLink(item: ContinueItem) {
+	if (item.type === 'replay' || item.needsRelease) return null;
+	if (item.tmdbId && (item.type === 'movie' || item.type === 'tv')) return { source: 'tmdb', id: `${item.type}:${item.tmdbId}` };
+	const { title, year } = releaseParts(item.title);
+	const release = year || item.releaseYear;
+	return tvTitleLink(release ? `${title} (${release})` : title, item.type).catch(() => null);
+}
 
 /**
  * Which page a title opens on the TV (`/tv/title/<source>/<id>`), from its name: the library's

@@ -21,7 +21,7 @@
 
 	type Level = (typeof data.levels)[number]['value'];
 	type Kinds = 'op' | 'ed' | 'both';
-	type Choice = { id: number; name: string; other: string | null };
+	type Choice = { id: number; name: string; other: string | null; cover: string | null };
 	type Name = { id: number; name: string; other: string | null };
 	type Answer = {
 		id: number;
@@ -176,7 +176,7 @@
 		}
 		missed = 0;
 		player.play(answer ? player.buffer.duration : SNIPPET);
-		if (!easyMode && !answer) guessEl?.focus();
+		if ((!easyMode || !choices.length) && !answer) guessEl?.focus();
 		void queueNext();
 	}
 
@@ -428,6 +428,7 @@
 								disabled={answer != null || choicePicked !== null || wrong.includes(choice.name)}
 								onclick={() => pickChoice(choice)}
 							>
+								{#if choice.cover}<img class="choice-art" src={choice.cover} alt="" loading="lazy" />{/if}
 								<span>{choice.name}</span>
 								{#if choice.other}<span class="choice-alt">{choice.other}</span>{/if}
 							</button>
@@ -435,7 +436,7 @@
 					</div>
 				{/if}
 				{#if !answer && token}
-					{#if !easyMode}
+					{#if !easyMode || !choices.length}
 						<div class="guess-row">
 							<div class="guess">
 								<input
@@ -509,6 +510,7 @@
 </div>
 
 <style>
+	.choice-art { width: 36px; height: 50px; object-fit: cover; border-radius: 5px; }
 	.page {
 		position: relative;
 		min-height: 100%;

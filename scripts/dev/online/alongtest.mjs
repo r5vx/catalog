@@ -1,7 +1,7 @@
 // Watching along, the year friends are told, and "offline for now", through two test Catalogs
 // (5297 and 5301) that are already friends (run seentest.mjs first, same local meeting point).
 //   node scripts/dev/online/alongtest.mjs
-const A = 'http://127.0.0.1:5297', B = 'http://127.0.0.1:5301';
+const [A = 'http://127.0.0.1:5297', B = 'http://127.0.0.1:5301'] = process.argv.slice(2);
 let failed = 0;
 const check = (name, ok, extra = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); };
 async function ask(base, path, method = 'GET', body) {
@@ -14,7 +14,10 @@ const progress = (title) => ask(B, '/api/watch/progress', 'POST', { title, type:
 
 let r = await ask(B, '/api/online?light=1');
 check('the light answer: connected, watching along on to begin with', r.data.connected === true && r.data.switches.along === true, JSON.stringify(r.data));
-await ask(B, '/api/online', 'POST', { action: 'switches', reports: true, share: true, shared: true, along: false });
+await ask(B, '/api/online', 'POST', { action: 'switches', reports: false, share: true, shared: false, along: false, chatButton: false });
+await ask(B, '/api/online', 'POST', { action: 'switches', autoJoin: true });
+const afterAutoJoin = (await ask(B, '/api/online?light=1')).data.switches;
+check('setting auto-join alone preserves disabled switches', afterAutoJoin.autoJoin === true && afterAutoJoin.along === false && afterAutoJoin.reports === false && afterAutoJoin.shared === false && afterAutoJoin.chatButton === false);
 
 // Along off: friends get the year, never the room.
 const room = (await ask(B, '/api/online/c/rooms', 'POST', { title: 'Along Film', type: 'movie', year: '1999', playing: true, position: 60 })).data.code;
@@ -40,7 +43,7 @@ await progress('Unrelated Film');
 await wait(1500);
 seen = (await bob())?.watching;
 check("another title's year and room are not borrowed", seen?.title === 'Unrelated Film' && seen.year === '' && seen.room === '', JSON.stringify(seen));
-await ask(B, '/api/online', 'POST', { action: 'switches', reports: true, share: true, shared: true, along: false });
+await ask(B, '/api/online', 'POST', { action: 'switches', reports: true, share: true, shared: true, along: false, autoJoin: false, chatButton: true });
 
 // Offline for now, and back: the same person, the same friends.
 const before = (await ask(A, '/api/online')).data;
@@ -59,3 +62,4 @@ r = await ask(A, '/api/online/c/friends');
 check('with the same friends', r.data.friends?.some((f) => f.name === 'Bob'), JSON.stringify(r.data.friends?.map((f) => f.name)));
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+if (failed) process.exitCode = 1;

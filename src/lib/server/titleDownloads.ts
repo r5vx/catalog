@@ -76,7 +76,7 @@ export async function titleDownloads(title: string, type: 'tv' | 'movie', year: 
 			type: 'movie',
 			title: found.title,
 			can: Boolean(pickCopy(found.files ?? [])),
-			already: Boolean(findDownload('film', found.title, 0, 0, null))
+			already: Boolean(findDownload('film', found.title, year, 0, 0, null))
 		};
 	}
 	const listed = (found.episodes?.episodes ?? []).filter((ep) => ep.season > 0 && ep.available !== false);
@@ -94,7 +94,7 @@ export async function titleDownloads(title: string, type: 'tv' | 'movie', year: 
 				episode: ep.episode,
 				name: ep.name ?? names.get(ep.season)?.[String(ep.episode)] ?? null,
 				can: Boolean(pickCopy(ep.files)),
-				already: Boolean(findDownload('episode', found.title, ep.season, ep.episode, null))
+				already: Boolean(findDownload('episode', found.title, year, ep.season, ep.episode, null))
 			}))
 	};
 }

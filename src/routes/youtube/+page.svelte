@@ -113,7 +113,7 @@
 
 	<div class="middle">
 		{#if data.canOpen}
-			<button type="button" class="open" onclick={open}>
+			<button type="button" class="btn action-chip btn-primary launch-chip" onclick={open}>
 				<svg class="mark" viewBox="0 0 68 48" aria-hidden="true">
 					<path
 						d="M66.5 7.5a8.6 8.6 0 0 0-6-6C55.2 0 34 0 34 0S12.8 0 7.5 1.5a8.6 8.6 0 0 0-6 6C0 12.8 0 24 0 24s0 11.2 1.5 16.5a8.6 8.6 0 0 0 6 6C12.8 48 34 48 34 48s21.2 0 26.5-1.5a8.6 8.6 0 0 0 6-6C68 35.2 68 24 68 24s0-11.2-1.5-16.5z"
@@ -161,7 +161,7 @@
 			{/if}
 		{:else if data.phoneLink}
 			<!-- A phone: YouTube's mobile website, through the computer, without ads. -->
-			<a class="open" href={data.phoneLink}>
+			<a class="btn action-chip btn-primary launch-chip" href={data.phoneLink}>
 				<svg class="mark" viewBox="0 0 68 48" aria-hidden="true">
 					<path
 						d="M66.5 7.5a8.6 8.6 0 0 0-6-6C55.2 0 34 0 34 0S12.8 0 7.5 1.5a8.6 8.6 0 0 0-6 6C0 12.8 0 24 0 24s0 11.2 1.5 16.5a8.6 8.6 0 0 0 6 6C12.8 48 34 48 34 48s21.2 0 26.5-1.5a8.6 8.6 0 0 0 6-6C68 35.2 68 24 68 24s0-11.2-1.5-16.5z"
@@ -356,60 +356,13 @@
 		text-align: center;
 	}
 
-	.open {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 18px;
-		padding: 38px 64px 30px;
-		border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
-		border-radius: 28px;
-		background: color-mix(in srgb, var(--surface) 72%, transparent);
-		backdrop-filter: blur(12px);
-		color: var(--ink);
-		font: inherit;
-		text-decoration: none;
-		cursor: pointer;
-		box-shadow: 0 18px 50px -20px rgb(255 0 51 / 55%);
-		transition:
-			transform 0.18s ease,
-			box-shadow 0.18s ease;
-	}
-
-	.open:hover {
-		transform: translateY(-3px) scale(1.02);
-		box-shadow: 0 26px 60px -18px rgb(255 0 51 / 70%);
-	}
-
-	.open:active {
-		transform: scale(0.98);
-	}
-
-	.open:focus-visible {
-		outline: 3px solid var(--accent);
-		outline-offset: 4px;
-	}
-
 	.mark {
-		width: 132px;
+		width: 18px;
 		height: auto;
-		filter: drop-shadow(0 8px 18px rgb(255 0 51 / 35%));
-		transition: transform 0.18s ease;
-	}
-
-	.open:hover .mark {
-		transform: scale(1.06);
 	}
 
 	.mark.still {
 		width: 96px;
-	}
-
-	.open-words {
-		font-family: var(--display);
-		font-size: 1.9rem;
-		font-weight: 600;
-		letter-spacing: -0.01em;
 	}
 
 	/* "No ads": what makes this YouTube different, in bold on the button. */
@@ -433,6 +386,9 @@
 		width: 26px;
 		height: auto;
 	}
+
+	.launch-chip .no-ads { margin: 0; padding: 2px 6px; font-size: 0.65rem; letter-spacing: 0; box-shadow: none; }
+	.launch-chip .no-ads :global(svg) { width: 14px; }
 
 	.state {
 		margin: -6px 0 0;
@@ -519,20 +475,6 @@
 		color: var(--ink-soft);
 		font-size: 0.85rem;
 		line-height: 1.4;
-	}
-
-	@media (max-width: 520px) {
-		.open {
-			padding: 30px 36px 24px;
-		}
-
-		.mark {
-			width: 104px;
-		}
-
-		.open-words {
-			font-size: 1.5rem;
-		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {

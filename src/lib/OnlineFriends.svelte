@@ -334,13 +334,13 @@
 		<div class="head">
 			<h2>{t('Friends')}</h2>
 			<span class="row">
-				{#if me?.id}<a class="btn" href="/friends/{me.id}">{t('My profile')}</a>{/if}
-				<a class="btn" href="/messages">
+				{#if me?.id}<a class="btn action-chip" href="/friends/{me.id}">{t('My profile')}</a>{/if}
+				<a class="btn action-chip" href="/messages">
 					{t('Messages')}
 					{#if chat.unread}<span class="badge">{chat.unread}</span>{/if}
 				</a>
-				<button type="button" class="btn" onclick={refresh} disabled={refreshing}>{refreshing ? '…' : t('Refresh')}</button>
-				<button type="button" class="btn" class:btn-primary={!friends.length} onclick={openAdding} aria-expanded={adding}>{t('Add a friend')}</button>
+				<button type="button" class="btn action-chip" onclick={refresh} disabled={refreshing}>{refreshing ? '…' : t('Refresh')}</button>
+				<button type="button" class="btn action-chip" onclick={openAdding} aria-expanded={adding}>{t('Add a friend')}</button>
 			</span>
 		</div>
 

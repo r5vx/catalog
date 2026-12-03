@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
-import { cloud, forgetProfileAnswers, keepFriendsAnswer, keepMe } from '$lib/server/online';
+import { cloud, disconnectOnline, forgetOnlineAccount, forgetProfileAnswers, forgetSyncPlaces, keepFriendsAnswer, keepMe, setSyncProfile, syncSoon } from '$lib/server/online';
+import { libraryProfiles, setLibraryProfile, syncLibrary } from '$lib/server/librarySync';
 import { currentProfile } from '$lib/server/profile';
 import { withNicknames } from '$lib/server/friendNicknames';
 import type { RequestHandler } from './$types';
@@ -11,8 +12,8 @@ import type { RequestHandler } from './$types';
  */
 const ALLOWED: [string, RegExp][] = [
 	['PUT', /^me$/],
-	['POST', /^signout$/],
-	['POST', /^link\/(code|join)$/],
+	['POST', /^account\/delete$/],
+	['POST', /^link\/(code|join|recovery)$/],
 	['POST', /^google\/start$/],
 	['GET', /^friends$/],
 	['POST', /^friends\/(code|add|request|unrequest|answer)$/],
@@ -41,6 +42,13 @@ const pass: RequestHandler = async ({ request, params, url }) => {
 	const profile = currentProfile();
 	const answer = await cloud(`/v1/${path}${url.search}`, { method: request.method, body, profile });
 	if (!answer.ok) return json({ error: answer.error }, { status: answer.status || 502 });
+	if (path === 'account/delete') {
+		disconnectOnline(profile);
+		setSyncProfile(profile, false);
+		await setLibraryProfile(profile, false);
+		forgetOnlineAccount(profile);
+		return json({ ok: true });
+	}
 	// Friends' nicknames (kept on this computer) instead of the names they picked.
 	const data = withNicknames(profile, answer.data);
 	// Kept, so the Friends page can show them at once next time it opens.
@@ -50,6 +58,13 @@ const pass: RequestHandler = async ({ request, params, url }) => {
 	if (path === 'me') keepMe(profile, (answer.data as { account?: unknown })?.account);
 	// A change (profile, privacy, friends): profile pages are asked afresh, not shown from what was kept.
 	if (request.method !== 'GET') forgetProfileAnswers(profile);
+	// Joined another computer's person by code: both syncs start over for this profile.
+	if (path === 'link/join') {
+		forgetSyncPlaces(profile);
+		keepMe(profile, (answer.data as { account?: unknown })?.account);
+		syncSoon(profile, 500);
+		if (libraryProfiles().includes(profile)) void syncLibrary(profile).catch(() => {});
+	}
 	return json(data);
 };
 

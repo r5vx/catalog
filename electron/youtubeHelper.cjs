@@ -319,4 +319,4 @@ async function capture(message) {
 	}
 }
 
-module.exports = { captureYouTube: capture, TV_AGENT: AGENT };
+module.exports = { captureYouTube: capture };

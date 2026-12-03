@@ -1,6 +1,6 @@
 <script lang="ts">
 	import TvCard from '$lib/tv/TvCard.svelte';
-	import { fromLibrary } from '$lib/tv/tiles';
+	import { fromLibraryCard } from '$lib/tv/tiles';
 	import type { PageData } from './$types';
 
 	/** Your library on the TV: pick which part along the top, then the posters, five across. */
@@ -13,7 +13,7 @@
 		{ value: 'completed', label: 'Watched' }
 	];
 
-	const tiles = $derived(data.items.map(fromLibrary));
+	const tiles = $derived(data.items.map(fromLibraryCard));
 </script>
 
 <svelte:head><title>My Library · Catalog</title></svelte:head>

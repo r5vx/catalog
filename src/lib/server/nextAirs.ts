@@ -41,7 +41,7 @@ async function lookUp(title: string, year: string): Promise<void> {
 
 let running = false;
 
-export async function refreshNextAirs(): Promise<void> {
+async function refreshNextAirs(): Promise<void> {
 	if (running) return;
 	running = true;
 	try {

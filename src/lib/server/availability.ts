@@ -1,6 +1,8 @@
 import { filmHit } from '../release';
 import { ambiguousRelease } from './seriesIdentity';
 import { publisherMatches } from './sources/official';
+import { archiveMovies } from './sources/archive';
+import { discoveredFilmCopies } from './sources/freeFilms';
 import { cachedListing } from './sources/videoListing';
 import { channelFiles } from './sources/channels';
 /**
@@ -256,6 +258,14 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 			return found;
 		}),
 		noted(list, 'Showbox', onShowbox(title, type, year)),
+		...(type === 'movie' && year ? (() => {
+			const reviewed = archiveMovies(title, year).length > 0;
+			const discovered = byTmdbId(title, type, year).then(what => what ? discoveredFilmCopies(what.id, title, year) : []).catch(() => []);
+			return [
+				noted(list, 'Internet Archive', reviewed ? Promise.resolve(true) : discovered.then(copies => copies.some(copy => copy.source === 'Internet Archive'))),
+				...(process.env.YOUTUBE_API_KEY ? [noted(list, 'YouTube (free)', discovered.then(copies => copies.some(copy => copy.source === 'YouTube (free)')))] : [])
+			];
+		})() : []),
 		noted(list, '7Movies', on7Movies(title, type, year)),
 		noted(list, 'Aniwave', onAniwave(title, type, year)),
 		noted(list, 'HiAnime', onHianime(title, type, year)),
@@ -346,4 +356,3 @@ function inCinemasFor(key: string, title: string, type: string, year: string): b
 	}
 	return known?.only;
 }
-

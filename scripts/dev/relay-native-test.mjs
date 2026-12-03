@@ -10,6 +10,16 @@ const cwd = process.cwd();
 process.chdir(dir);
 process.env.CATALOG_DB = ':memory:';
 const host = 'https://fixture.vidrift.net';
+const send = process.send;
+const paths = [];
+process.send = (message) => {
+	assert.equal(message.type, 'live-capture');
+	const path = new URL(message.page).pathname;
+	paths.push(path);
+	const url = path.startsWith('/cast/') ? host + '/live.m3u8' : '';
+	queueMicrotask(() => process.emit('message', { type: 'live-capture-result', id: message.id, url }));
+	return true;
+};
 let reply;
 globalThis.fetch = async (url, options) => {
 	assert.equal(new URL(url).origin, host, 'no network access');
@@ -65,7 +75,19 @@ try {
 	reply = () => split(segment, {'Content-Type':'text/html'});
 	assert.deepEqual(Buffer.from(await (await relay(part.pathname)).arrayBuffer()), segment);
 	console.log('Relay passed: web-player HTML and challenges refused; MP4 decoded, range seek and HLS segment bytes preserved.');
+
+	const { GET: live } = await import('../../.svelte-kit/output/server/entries/endpoints/api/live/playlist/_server.ts.js');
+	reply = () => new Response('#EXTM3U\n#EXTINF:4,\npiece.ts\n');
+	for (const ch of [11, 22]) {
+		const url = new URL(`http://catalog.test/api/live/playlist?check=1&ch=${ch}`);
+		assert.equal((await live({ url })).status, 502);
+		assert.equal((await live({ url })).status, 204);
+	}
+	assert.deepEqual(paths, ['/stream/stream-11.php', '/cast/stream-11.php', '/stream/stream-22.php', '/cast/stream-22.php']);
+	console.log('Live: a failed DaddyLive capture advances exactly one player and does not affect the next channel.');
 } finally {
+	if (send) process.send = send;
+	else delete process.send;
 	process.chdir(cwd);
 	rmSync(dir, {recursive:true, force:true});
 }

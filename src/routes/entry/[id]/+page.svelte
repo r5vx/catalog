@@ -78,11 +78,6 @@
 		data.categories.find((one) => one.id === entry.categoryId) ?? null
 	);
 
-	const isAnime = $derived(category?.slug === 'anime' || entry.source === 'anilist');
-	const musicLink = $derived(entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')
-		? { source: entry.source, sourceId: entry.sourceId }
-		: { source: 'manual' });
-
 	const watchType = $derived(watchTypeOf({ categorySlug: category?.slug, sourceId: entry.sourceId, episodesTotal: entry.episodesTotal }));
 	// (Its own copy of the title, so a click below doesn't ask again whether it can be watched.)
 	const checkKey = $derived(`${data.entry.title}|${watchType}|${data.entry.year ?? ''}`);
@@ -347,16 +342,16 @@
 				{#if watchAvailable === true}
 					<a
 						href={watchHref}
-						class="btn btn-watch"
+						class="btn action-chip btn-primary"
 						onpointerenter={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
 						onpointerleave={watchWarm.stop}
 						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
 						onblur={watchWarm.stop}
 					>{pm ? p('▶ Watch') : '▶ Watch'}</a>
 				{:else if watchAvailable === false}
-					<span class="btn btn-watch unavailable">Not available</span>
+					<span class="btn action-chip btn-watch unavailable">Not available</span>
 				{:else}
-					<span class="btn btn-watch checking">Checking availability…</span>
+					<span class="btn action-chip btn-watch checking">Checking availability…</span>
 				{/if}
 				{#if watchAvailable === true}
 					<DownloadTitle title={entry.title} type={watchType} year={entry.year} poster={entry.posterUrl} />
@@ -406,7 +401,6 @@
 	<CastRow
 		{cast}
 		back={page.url.pathname + page.url.search}
-		music={{ ...musicLink, title: entry.title, year: entry.year, type: watchType, anime: isAnime }}
 	/>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
@@ -585,7 +579,6 @@
 		background: var(--good);
 		color: var(--paper);
 		border: none;
-		border-radius: var(--radius);
 		font-size: 0.9rem;
 		font-weight: 600;
 		text-decoration: none;

@@ -30,7 +30,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const type = film ? 'movie' : 'tv';
 	const names = [details.title, entry?.title, details.altTitle].filter(Boolean).map((n) => n!.toLowerCase());
 	const dated = await ambiguousRelease(details.title, type, String(details.year ?? ''));
-	const continuing = continueWatchingList().find((item) => item.type === type && progressMatches(item.title, names, details.year, dated)) ?? null;
+	const continuing = continueWatchingList().find((item) => item.type === type && progressMatches(item.title, names, details.year, dated, item.releaseYear)) ?? null;
 	const all = type === 'tv' ? await showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : null;
 	// Not Specials on the Roku yet: its app would call them "Season 0" (roku/components/TitleScreen.brs).
 	const show = all ? { ...all, seasons: all.seasons.filter((s) => s.number > 0) } : null;

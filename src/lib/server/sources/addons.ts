@@ -38,7 +38,7 @@ import { tmdbGet, toResult, type TmdbItem } from '../metadata/tmdb';
 import type { SearchResult } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustAddonHost } from '../relayHosts';
-import { debridSetting, ranked, readyLink, type Release } from './debrid';
+import { debridAccountKey, debridSetting, ranked, readyLink, type Release } from './debrid';
 
 export type Addon = {
 	/** The address everything is asked under (the install link without /manifest.json). */
@@ -313,23 +313,25 @@ export function addonStream(shareKey: string, fresh = false): Promise<AddonAnswe
 	const what = parseAddonShareKey(shareKey);
 	const addon = what && savedAddons().find((a) => a.key === what.key);
 	if (!what || !addon) return Promise.resolve({ url: null, why: 'This addon was removed (Settings → Services)', name: '' });
-	const kept = known.get(shareKey);
+	const debrid = debridSetting();
+	const key = debrid ? `${shareKey}|${debridAccountKey(debrid.service, debrid.key)}` : shareKey;
+	const kept = known.get(key);
 	if (kept && !fresh && Date.now() - kept.at < (kept.url ? 30 : 10) * MINUTE) return Promise.resolve(kept);
-	const under = asking.get(shareKey);
+	const under = asking.get(key);
 	if (under) return under;
-	const result = find(addon, what)
+	const result = find(addon, what, debrid)
 		.then((answer) => {
-			if (answer.url || answer.why.startsWith('No ')) known.set(shareKey, { ...answer, at: Date.now() });
+			if (answer.url || answer.why.startsWith('No ')) known.set(key, { ...answer, at: Date.now() });
 			return answer;
 		})
-		.finally(() => asking.delete(shareKey));
-	asking.set(shareKey, result);
+		.finally(() => asking.delete(key));
+	asking.set(key, result);
 	return result;
 }
 
 const isPlaylist = (url: string) => /\.m3u8($|\?)/i.test(new URL(url).pathname + new URL(url).search);
 
-async function find(addon: Addon, what: What & { quality: Wanted }): Promise<AddonAnswer> {
+async function find(addon: Addon, what: What & { quality: Wanted }, debrid: ReturnType<typeof debridSetting>): Promise<AddonAnswer> {
 	const streams = await addonStreams(addon, what);
 	if (streams === null) return { url: null, why: `${addon.name} couldn't be asked (or TMDB has no IMDb id for this)`, name: '' };
 	const all = streams.map(candidateFrom).filter((c): c is Candidate => c !== null);
@@ -352,7 +354,6 @@ async function find(addon: Addon, what: What & { quality: Wanted }): Promise<Add
 	// Then torrents, through the debrid service.
 	const torrents = list.filter((c) => !c.url && c.hash);
 	if (!torrents.length) return { url: null, why: `No ${label} stream from ${addon.name} Catalog can play`, name: '' };
-	const debrid = debridSetting();
 	if (!debrid) return { url: null, why: `${addon.name} only has torrents for this: set up a debrid service in Settings → Services to play them`, name: '' };
 	return readyLink(torrents, debrid.service, debrid.key);
 }

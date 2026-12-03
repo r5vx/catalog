@@ -402,11 +402,7 @@ function ask(id: number): Promise<Link | null> {
 		return { url: found.url, headers, until: expires > Date.now() ? expires : Date.now() + 120_000 };
 	})()
 		.then((link) => {
-			if (!link) {
-				liveTrouble(id);
-				return null;
-			}
-			links.set(id, link);
+			if (link) links.set(id, link);
 			return link;
 		})
 		.finally(() => asking.delete(id));

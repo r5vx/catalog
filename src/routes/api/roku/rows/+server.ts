@@ -4,7 +4,7 @@ import { tvLibrary } from '$lib/server/db/queries';
 import { withNextAir } from '$lib/server/nextAirs';
 import { continueWatchingWithPosters } from '$lib/server/continueWatching';
 import { browseShelves } from '$lib/server/metadata';
-import { tvTitleLink } from '$lib/server/tvLinks';
+import { continueTitleLink } from '$lib/server/tvLinks';
 import { browseFor } from '$lib/server/tvBrowse';
 import { bigPicture, fromContinue, fromLibrary, fromResult, type Tile, type TileMenu, type TileRow } from '$lib/tv/tiles';
 import type { RequestHandler } from './$types';
@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (screen === 'home') {
 		const library = withNextAir(tvLibrary());
 		const continuing = await continueWatchingWithPosters();
-		const links = await Promise.all(continuing.map((item) => (item.type === 'replay' || item.needsRelease ? null : tvTitleLink(item.title, item.type).catch(() => null))));
+		const links = await Promise.all(continuing.map(continueTitleLink));
 		const overviewOf = (title: string) => library.find((item) => item.title.toLowerCase() === title.toLowerCase())?.overview ?? null;
 		rows = [
 			{ label: 'Continue Watching', tiles: continuing.map((item, i) => fromContinue({ ...item, link: links[i] }, overviewOf(item.title))) },

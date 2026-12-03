@@ -30,7 +30,7 @@ import type { FileOption } from '../showbox';
 import { isPictureTrack, isTextTrack, playable, subtitleFile } from '../mkv';
 import { readMkvPictures, toSrt, type Cue } from '../pictureSubs';
 import { linkInfo, linkSubtitles } from '../linkFile';
-import { debridSetting, getOnDebrid, serviceName, type Release } from './debrid';
+import { debridAccountKey, debridSetting, getOnDebrid, serviceName, type Release } from './debrid';
 
 type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number };
 
@@ -333,8 +333,9 @@ async function filesOf(torrent: Buffer): Promise<TorrentFile[]> {
 export type NyaaPick = { hash: string; file: number; name: string; release: string; url: string; at: number };
 
 /** A release that didn't play (the service couldn't get it, or a file this player can't play): not tried again for a day. */
-const badKey = (hash: string, file: number) => `nyaa-bad|${hash}:${file}`;
-const pickKey = (shareKey: string) => `nyaa-pick|${shareKey}`;
+type Debrid = NonNullable<ReturnType<typeof debridSetting>>;
+const badKey = (account: string, hash: string, file: number) => `nyaa-bad|${account}|${hash}:${file}`;
+const pickKey = (account: string, shareKey: string) => `nyaa-pick|${account}|${shareKey}`;
 const LINK_LASTS = 3 * HOUR;
 
 /** At most this many releases are asked of the debrid service per ask (each is added to the account). */
@@ -342,20 +343,25 @@ const MOST_TRIES = 3;
 
 /** Each file's link, for its subtitle tracks (`torrent:<hash>:<file>:<track>`). */
 const links = new Map<string, string>();
+const linkKey = (account: string, hash: string, file: number) => `${account}|${hash}:${file}`;
 
 const picking = new Map<string, Promise<{ pick: NyaaPick | null; why: string }>>();
 
 /** The release and file for a share key, from the debrid service (the player's link waits on this). */
 export function nyaaPick(shareKey: string, fresh = false): Promise<{ pick: NyaaPick | null; why: string }> {
-	let job = picking.get(shareKey);
+	const on = debridSetting();
+	if (!on) return Promise.resolve({ pick: null, why: 'Nyaa needs a debrid service (Settings → Services)' });
+	const account = debridAccountKey(on.service, on.key);
+	const key = pickKey(account, shareKey);
+	let job = picking.get(key);
 	if (!job) {
-		job = pickNow(shareKey, fresh)
+		job = pickNow(shareKey, fresh, on, account)
 			.then((found) => {
-				if (found.pick?.url) links.set(`${found.pick.hash}:${found.pick.file}`, found.pick.url);
+				if (found.pick?.url) links.set(linkKey(account, found.pick.hash, found.pick.file), found.pick.url);
 				return found;
 			})
-			.finally(() => picking.delete(shareKey));
-		picking.set(shareKey, job);
+			.finally(() => picking.delete(key));
+		picking.set(key, job);
 	}
 	return job;
 }
@@ -373,9 +379,9 @@ const releaseOf = (pick: NyaaPick): Release => ({
 });
 
 /** Whether the file at the link plays here (an MKV's tracks are read; anything else is taken as playable). */
-async function playsHere(pick: NyaaPick): Promise<{ ok: boolean; why: string }> {
+async function playsHere(pick: NyaaPick, account: string): Promise<{ ok: boolean; why: string }> {
 	if (!/\.mkv$/i.test(pick.name)) return { ok: true, why: '' };
-	const info = await linkInfo(`${pick.hash}:${pick.file}`, pick.url);
+	const info = await linkInfo(linkKey(account, pick.hash, pick.file), pick.url);
 	return info ? playable(info) : { ok: false, why: "the file couldn't be read" };
 }
 
@@ -383,41 +389,38 @@ async function playsHere(pick: NyaaPick): Promise<{ ok: boolean; why: string }> 
  * Asks the debrid service for a pick's file: ready, still being got (kept, so the next ask carries
  * on with the same release), or failed (passed over for a day).
  */
-async function askDebrid(shareKey: string, pick: NyaaPick): Promise<{ pick: NyaaPick | null; why: string; failed: boolean }> {
-	const on = debridSetting();
-	if (!on) return { pick: null, why: 'Nyaa needs a debrid service (Settings → Services)', failed: false };
+async function askDebrid(key: string, pick: NyaaPick, on: Debrid, account: string): Promise<{ pick: NyaaPick | null; why: string; failed: boolean }> {
 	const got = await getOnDebrid(releaseOf(pick), on.service, on.key);
 	if (got.url) {
 		const ready = { ...pick, url: got.url, at: Date.now() };
-		const plays = await playsHere(ready);
+		const plays = await playsHere(ready, account);
 		if (!plays.ok) {
-			saveOrderCache(badKey(pick.hash, pick.file), plays.why, Date.now());
+			saveOrderCache(badKey(account, pick.hash, pick.file), plays.why, Date.now());
 			return { pick: null, why: plays.why, failed: true };
 		}
-		saveOrderCache(pickKey(shareKey), ready, Date.now());
+		saveOrderCache(key, ready, Date.now());
 		return { pick: ready, why: '', failed: false };
 	}
 	if (got.failed) {
-		saveOrderCache(badKey(pick.hash, pick.file), got.why, Date.now());
+		saveOrderCache(badKey(account, pick.hash, pick.file), got.why, Date.now());
 		return { pick: null, why: got.why, failed: true };
 	}
-	saveOrderCache(pickKey(shareKey), { ...pick, url: '', at: 0 }, Date.now());
+	saveOrderCache(key, { ...pick, url: '', at: 0 }, Date.now());
 	return { pick: null, why: `${got.why}. Try again in a few minutes`, failed: false };
 }
 
-async function pickNow(shareKey: string, fresh: boolean): Promise<{ pick: NyaaPick | null; why: string }> {
+async function pickNow(shareKey: string, fresh: boolean, on: Debrid, account: string): Promise<{ pick: NyaaPick | null; why: string }> {
 	const what = parseNyaaShareKey(shareKey);
 	if (!what) return { pick: null, why: 'not a Nyaa copy' };
-	const on = debridSetting();
-	if (!on) return { pick: null, why: 'Nyaa needs a debrid service (Settings → Services)' };
+	const key = pickKey(account, shareKey);
 
 	// The release picked before: its link while it lasts, else the service is asked again (it may
 	// have finished getting it since).
-	const kept = getOrderCache(pickKey(shareKey));
+	const kept = getOrderCache(key);
 	if (kept && Date.now() - kept.at < 14 * 24 * HOUR) {
 		const pick = kept.value as NyaaPick;
 		if (pick.url && !fresh && Date.now() - pick.at < LINK_LASTS) return { pick, why: '' };
-		const asked = await askDebrid(shareKey, pick);
+		const asked = await askDebrid(key, pick, on, account);
 		if (!asked.failed) return asked;
 	}
 
@@ -453,13 +456,13 @@ async function pickNow(shareKey: string, fresh: boolean): Promise<{ pick: NyaaPi
 		const files = await filesOf(meta).catch(() => []);
 		const index = fileFor(files, what, show.before);
 		if (index < 0) continue;
-		const bad = getOrderCache(badKey(c.release.hash, index));
+		const bad = getOrderCache(badKey(account, c.release.hash, index));
 		if (bad && Date.now() - bad.at < 24 * HOUR) {
 			why = String(bad.value);
 			continue;
 		}
 		tries++;
-		const asked = await askDebrid(shareKey, { hash: c.release.hash, file: index, name: files[index].name, release: c.release.title, url: '', at: 0 });
+		const asked = await askDebrid(key, { hash: c.release.hash, file: index, name: files[index].name, release: c.release.title, url: '', at: 0 }, on, account);
 		// Ready, or being got: either way this is the release (the next ask carries on with it).
 		if (!asked.failed) return asked;
 		why = asked.why;
@@ -540,11 +543,17 @@ export type FileSubtitle = { id: string; url: string; lang: string; language: st
 
 /** The subtitle tracks inside the Nyaa file a share key plays (waits for the pick, if one's being made). */
 export async function nyaaFileSubtitles(shareKey: string): Promise<FileSubtitle[]> {
-	const kept = getOrderCache(pickKey(shareKey));
-	const pick = picking.has(shareKey) ? (await nyaaPick(shareKey)).pick : kept ? (kept.value as NyaaPick) : null;
+	const on = debridSetting();
+	if (!on) return [];
+	const account = debridAccountKey(on.service, on.key);
+	const key = pickKey(account, shareKey);
+	const kept = getOrderCache(key);
+	const job = picking.get(key);
+	const pick = job ? (await job).pick : kept ? (kept.value as NyaaPick) : null;
 	if (!pick?.url || !/\.mkv$/i.test(pick.name)) return [];
-	links.set(`${pick.hash}:${pick.file}`, pick.url);
-	const read = await linkSubtitles(`${pick.hash}:${pick.file}`, pick.url);
+	const fileKey = linkKey(account, pick.hash, pick.file);
+	links.set(fileKey, pick.url);
+	const read = await linkSubtitles(fileKey, pick.url);
 	if (!read) return [];
 	const tracks = read.info.tracks.filter((t) => isTextTrack(t) || isPictureTrack(t));
 	const list = tracks.map((t) => {
@@ -580,17 +589,21 @@ export async function fileSubtitleText(url: string): Promise<{ text: string; com
 	const keptKey = `nyaa-picture-text|${m[1]}:${m[2]}:${m[3]}`;
 	const kept = getOrderCache(keptKey);
 	if (kept && typeof kept.value === 'string') return { text: kept.value, complete: true };
-	const link = links.get(`${m[1]}:${m[2]}`);
+	const on = debridSetting();
+	if (!on) return { text: '', complete: false };
+	const fileKey = linkKey(debridAccountKey(on.service, on.key), m[1], Number(m[2]));
+	const link = links.get(fileKey);
 	if (!link) return { text: '', complete: false };
-	const read = await linkSubtitles(`${m[1]}:${m[2]}`, link);
+	const read = await linkSubtitles(fileKey, link);
 	if (!read) return { text: '', complete: false };
 	const track = read.info.tracks.find((t) => t.number === +m[3]);
 	if (!track) return { text: '', complete: true };
 	if (isPictureTrack(track)) {
-		let job = pictureReadings.get(url);
+		const readingKey = `${fileKey}:${m[3]}`;
+		let job = pictureReadings.get(readingKey);
 		if (!job) {
 			job = { cues: [], read: 0, busy: false, done: false };
-			pictureReadings.set(url, job);
+			pictureReadings.set(readingKey, job);
 		}
 		const reading = job;
 		if (!reading.busy && !reading.done) {
@@ -609,7 +622,7 @@ export async function fileSubtitleText(url: string): Promise<{ text: string; com
 					if (read.reader.done && reading.read === read.reader.lines.filter((l) => l.track === track.number).length) {
 						saveOrderCache(keptKey, toSrt(reading.cues), Date.now());
 						reading.done = true;
-						pictureReadings.delete(url);
+						pictureReadings.delete(readingKey);
 					}
 				} catch (e) {
 					console.warn('[nyaa] reading pictures failed:', e);

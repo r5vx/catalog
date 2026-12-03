@@ -89,7 +89,7 @@ const ASK_EVERY = 1500;
 /** While nobody else is in the room there's nobody to keep in step with: asked this seldom. */
 const ASK_EVERY_ALONE = 8000;
 /** While the room's changes come the moment they happen: a look this often anyway (a room member is let go after two minutes unseen). */
-const ASK_EVERY_LIVE = 10_000;
+const ASK_EVERY_LIVE = 30_000;
 /** Further apart than this and the video jumps to where the room is. */
 const OUT_OF_STEP = 1.5;
 /** The same, for the look every few seconds while nothing changed: a little drift is left alone. */

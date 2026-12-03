@@ -6,7 +6,7 @@
 	import TabIcon from './TabIcon.svelte';
 	import { p } from './altText';
 
-	let { vertical = false }: { vertical?: boolean } = $props();
+	let { vertical = false, manage = false }: { vertical?: boolean; manage?: boolean } = $props();
 	const links = $derived([
 		['browse', !vertical && page.data.altMode ? p('Browse') : 'Browse'], ['live', 'Live TV'], ['twitch', 'Twitch'], ['youtube', 'YouTube'],
 		...(page.data.catasongPinned ? [['catasong', 'Catasong']] : []),
@@ -20,14 +20,17 @@
 	let items = $state<MenuItem[]>([]);
 	let moving = $state('');
 	let problem = $state('');
+	let saving = $state(false);
 
 	async function save(layout: { hidden?: string[]; order?: string[] }) {
+		saving = true;
 		problem = '';
 		try {
 			const response = await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type':'application/json' }, body:JSON.stringify({ sectionLinks:true, ...layout }) });
 			if (!response.ok) throw Error();
 			await invalidateAll();
 		} catch { problem = 'Couldn’t save the section layout.'; }
+		finally { saving = false; }
 	}
 	function move(key: string, other: string) {
 		if (!key || !other || key === other) return;
@@ -52,25 +55,63 @@
 		menu = menuAt(event, items.length);
 	}
 </script>
-<nav class="sections has-more" class:vertical aria-label="Section shortcuts">
-	{#each visible as key (key)}
-		<a href={'/' + key} class:here={page.url.pathname.split('/')[1] === key}
-			class:side-link={key !== 'browse' && key !== 'settings'}
-			aria-current={page.url.pathname.split('/')[1] === key ? 'page' : undefined}
-			draggable="true" ondragstart={() => moving = key} ondragend={() => moving = ''}
-			ondragover={e => moving && e.preventDefault()} ondrop={e => { e.preventDefault(); move(moving, key); moving = ''; }}
-			oncontextmenu={e => options(e, key)}>
-			{#if vertical}<TabIcon name={key} />{/if}{name(key)}
-		</a>
-	{/each}
-	<MoreButton variant="inline" label="Section options" onopen={e => options(e)} />
-</nav>
+{#if manage}
+	<details class="shortcut-settings">
+		<summary>Section shortcuts</summary>
+		<ul>
+			{#each visible as key, index (key)}
+				<li>
+					<span>{name(key)}</span>
+					<div class="shortcut-actions">
+						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' earlier'} disabled={saving || index === 0} onclick={() => move(key, visible[index - 1])}>↑</button>
+						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' later'} disabled={saving || index === visible.length - 1} onclick={() => move(key, visible[index + 1])}>↓</button>
+						<button type="button" class="btn" aria-label={'Hide ' + name(key)} disabled={saving} onclick={() => save({ hidden: [...hidden, key] })}>Hide</button>
+					</div>
+				</li>
+			{/each}
+			{#each links as [key, label] (key)}
+				{#if hidden.includes(key)}
+					<li>
+						<span>{label}</span>
+						<button type="button" class="btn" aria-label={'Show ' + label} disabled={saving} onclick={() => save({ hidden: hidden.filter(id => id !== key) })}>Show</button>
+					</li>
+				{/if}
+			{/each}
+		</ul>
+		<button type="button" class="btn" disabled={saving} onclick={() => save({ order: [], hidden: [] })}>Restore default sections</button>
+	</details>
+{:else}
+	<nav class="sections" class:vertical class:has-more={vertical} aria-label="Section shortcuts">
+		{#each visible as key (key)}
+			<a href={'/' + key} class:here={page.url.pathname.split('/')[1] === key}
+				class={vertical ? undefined : 'btn action-chip'}
+				class:side-link={key !== 'browse' && key !== 'settings'}
+				aria-current={page.url.pathname.split('/')[1] === key ? 'page' : undefined}
+				draggable="true" ondragstart={() => moving = key} ondragend={() => moving = ''}
+				ondragover={e => moving && e.preventDefault()} ondrop={e => { e.preventDefault(); move(moving, key); moving = ''; }}
+				oncontextmenu={e => options(e, key)}>
+				{#if vertical}<TabIcon name={key} />{/if}{name(key)}
+			</a>
+		{/each}
+		{#if vertical}<MoreButton variant="inline" label="Section options" onopen={e => options(e)} />{/if}
+	</nav>
+{/if}
 {#if problem}<small role="status">{problem}</small>{/if}
 {#if menu}<ContextMenu at={menu} {items} close={() => menu = null} />{/if}
 <style>
 	.sections { display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+	.shortcut-settings { margin-top: 16px; }
+	.shortcut-settings summary { cursor: pointer; font-weight: 600; }
+	.shortcut-settings ul { list-style: none; padding: 0; max-width: 26rem; }
+	.shortcut-settings li, .shortcut-actions { display: flex; align-items: center; gap: 6px; }
+	.shortcut-settings li { justify-content: space-between; flex-wrap: wrap; padding: 5px 0; }
+	.shortcut-settings button:disabled { opacity: 0.5; cursor: default; }
 	.vertical { flex-direction:column; flex-wrap:nowrap; align-items:stretch; }
-	a { display:inline-flex; align-items:center; gap:10px; padding:7px 10px; border-radius:var(--radius-sm); text-decoration:none; color:var(--ink-soft); font-size:.86rem; }
-	a:hover { background:var(--hover); } a.here { color:var(--accent); background:var(--accent-bg); }
+	a { display:inline-flex; align-items:center; gap:10px; padding:6px 9px; text-decoration:none; color:var(--ink-soft); font-size:.86rem; }
+	.vertical a { padding:7px 10px; border-radius:var(--radius-sm); }
+	a.here { color:var(--accent); background:var(--accent-bg); }
+	@media (hover: hover) and (pointer: fine) {
+		:global(html:not(.tv)) a:not(.here):hover { background:var(--surface-2); color:var(--ink); }
+	}
 	@media(min-width:901px) { :global(.beside-nav) .sections:not(.vertical) .side-link { display:none; } }
 </style>

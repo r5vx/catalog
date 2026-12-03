@@ -537,6 +537,20 @@ try { db.exec('ALTER TABLE watch_progress ADD COLUMN sub_rate REAL NOT NULL DEFA
 // The delay was set by hand (the player's Timing buttons): auto-timing leaves it alone when it's
 // opened again (owner, 2026-11-16).
 try { db.exec('ALTER TABLE watch_progress ADD COLUMN sub_by_hand INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE watch_progress ADD COLUMN tmdb_id INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec("ALTER TABLE watch_progress ADD COLUMN release_year TEXT NOT NULL DEFAULT ''"); } catch {}
+
+db.exec(`CREATE TABLE IF NOT EXISTS sync_conflicts (
+	id INTEGER PRIMARY KEY,
+	profile INTEGER NOT NULL,
+	at INTEGER NOT NULL,
+	title TEXT NOT NULL,
+	field TEXT NOT NULL,
+	local TEXT NOT NULL,
+	remote TEXT NOT NULL,
+	winner TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sync_conflicts_profile ON sync_conflicts (profile, id DESC);`);
 
 /**
  * Shows someone has watched to the last episode there was to play (src/lib/server/newEpisodes.ts).

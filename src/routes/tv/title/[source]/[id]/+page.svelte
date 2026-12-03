@@ -286,7 +286,7 @@
 					data-tv-item
 					data-tv-autofocus
 					href={playHref(playTitle, data.type, d.year, data.continuing?.season, data.continuing?.episode)}
-					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode })}
+					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode, tmdb: data.source === 'tmdb' ? data.id : undefined })}
 					onblur={watchWarm.stop}
 				>
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>

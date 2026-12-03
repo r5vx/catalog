@@ -23,6 +23,30 @@ export type ListItem = {
 	imdbId?: string;
 };
 
+type MatchedItem = { item: ListItem; options: SearchResult[] };
+
+export async function matchListBatches(items: ListItem[], onProgress: (done: number) => void) {
+	const matched: MatchedItem[] = [];
+	const have = new Set<string>();
+	for (let i = 0; i < items.length; i += 20) {
+		const batch = items.slice(i, i + 20);
+		const response = await fetch('/api/import/match-list', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ items: batch })
+		});
+		if (!response.ok) throw new Error('List matching failed');
+		const answer = await response.json() as { matched: MatchedItem[]; have: string[] } | null;
+		if (!Array.isArray(answer?.matched) || answer.matched.length !== batch.length || !Array.isArray(answer.have)) {
+			throw new Error('Incomplete list match');
+		}
+		for (const entry of answer.matched) matched.push(entry);
+		for (const key of answer.have) have.add(key);
+		onProgress(i + batch.length);
+	}
+	return { matched, have };
+}
+
 /** One title to add: what it matched on TMDB (the others to pick from), and what's carried over. */
 export type ImportRow = {
 	options: SearchResult[];

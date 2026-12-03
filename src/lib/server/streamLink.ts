@@ -12,6 +12,8 @@ import { movyStream, parseMovyShareKey } from './sources/movy';
 import { hianimeStream, parseHianimeShareKey } from './sources/hianime';
 import { vidfastStream, parseVidfastShareKey } from './sources/vidfast';
 import { xumoStream, parseXumoShareKey } from './sources/xumo';
+import { archiveStream } from './sources/archive';
+import { discoveredArchiveStream } from './sources/freeFilms';
 import { tubiStream, parseTubiShareKey } from './sources/tubi';
 import { plexStream, parsePlexShareKey } from './sources/plex';
 import { plutoStream, parsePlutoShareKey } from './sources/pluto';
@@ -31,6 +33,7 @@ import { trustVideoHost } from './relayHosts';
  * it's downloaded ahead onto this computer (episodeDownloads.ts) while Febbox's allowance has room.
  */
 export async function streamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
+	if (shareKey.startsWith('archive:')) return { url: archiveStream(shareKey, fid) || discoveredArchiveStream(shareKey, fid) };
 	// Another source's file: its share key says which show, episode and version. Its video
 	// comes through Catalog's relay, so it plays anywhere Catalog does (phone and TV too).
 	const aniwave = parseAniwaveShareKey(shareKey);

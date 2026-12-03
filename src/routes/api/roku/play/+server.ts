@@ -31,6 +31,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// A fresh link (the last one stopped working on the Roku).
 	const fresh = url.searchParams.get('refresh') === '1';
 	if (!title) return error(400, 'What to play?');
+	if (type === 'tv' && (![wanted.season, wanted.episode].every(Number.isSafeInteger) || wanted.season < 0 || wanted.episode < 0)) {
+		return error(400, 'Invalid episode.');
+	}
 
 	// Couldn't be played: said on the Roku, and sent to the owner as a problem report too.
 	const cantPlay = (message: string, why: Record<string, unknown> = {}) => {
@@ -55,7 +58,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	if (wanted.season || wanted.episode) params.set('resume_s', String(wanted.season));
 	if (wanted.episode) params.set('resume_e', String(wanted.episode));
 	const [found, anime] = await Promise.all([
-		ask<{ title: string; shareKey?: string; files?: FileOption[]; episodes?: { episodes: Episode[] }; posterUrl?: string; error?: string; audioLanguage?: string }>(`/api/watch/resolve?${params}`),
+		ask<{ title: string; tmdbId?: number; shareKey?: string; files?: FileOption[]; episodes?: { episodes: Episode[] }; posterUrl?: string; error?: string; audioLanguage?: string }>(`/api/watch/resolve?${params}`),
 		ask<{ anime?: boolean }>(`/api/watch/is-anime?${new URLSearchParams({ title, type, year })}`)
 	]);
 	if (!found || found.error) return cantPlay("Couldn't find that to play.", { why: found?.error ?? 'no answer from the title lookup' });
@@ -179,6 +182,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		bif,
 		headers: fromShowbox ? ['Referer: https://www.febbox.com/'] : [],
 		title: found.title,
+		tmdbId: found.tmdbId,
 		type,
 		year,
 		season,

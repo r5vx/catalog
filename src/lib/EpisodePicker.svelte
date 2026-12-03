@@ -170,7 +170,7 @@
 			episode: e.episode,
 			name: names[e.episode] ?? `Episode ${e.episode}`,
 			still: tmdbFor(e.episode)?.still ?? null,
-			airDate: e.airDate,
+			airDate: tmdbFor(e.episode)?.airDate ?? e.airDate,
 			runtime: tmdbFor(e.episode)?.runtime ?? null,
 			overview: tmdbFor(e.episode)?.overview ?? null,
 			progress: Math.min(1, watched.find((w) => w.season === wanted && w.episode === e.episode)?.pct ?? 0),
@@ -250,7 +250,7 @@
 		{#if seasons.length > 1 && !holding}
 			<div class="seasons">
 				{#each seasons as one (one.number)}
-					<button type="button" class="chip" class:on={season === one.number} onclick={() => (season = one.number)}>
+					<button type="button" class="chip" class:on={season === one.number} onclick={() => season = one.number}>
 						{one.number === 0 ? 'Specials' : `Season ${one.number}`}
 					</button>
 				{/each}

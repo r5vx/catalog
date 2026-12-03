@@ -141,7 +141,10 @@ async function houseOf(request, env) {
 	if (!house || !same(house.key_hash, await sha256(sent.slice(dot + 1)))) throw new Problem(401, 'Not signed in');
 	// (Only a note of when it was last here: a refused write, as when the free plan's daily writes
 	// run out, mustn't fail the request. On 2026-11-16 it made every profile page a 502.)
-	if (Date.now() - house.seen > HOUR) await env.DB.prepare('UPDATE houses SET seen = ? WHERE id = ?').bind(Date.now(), id).run().catch(() => {});
+	const now = Date.now();
+	if (now - house.seen > HOUR) {
+		await env.DB.prepare('UPDATE houses SET seen = ? WHERE id = ? AND seen < ?').bind(now, id, now - HOUR).run().catch(() => {});
+	}
 	return house;
 }
 
@@ -381,13 +384,18 @@ function ringRoom(env, ctx, code) {
 
 /* ------------------------------------------------------------ everything a house can ask */
 
+let nextTidy = 0;
+
 async function answer(request, env, ctx) {
 	const url = new URL(request.url);
 	const path = url.pathname.replace(/\/+$/, '');
 	const method = request.method;
 	const is = (m, p) => method === m && path === p;
 
-	if (Math.random() < 0.02) ctx.waitUntil(tidy(env).catch(() => {}));
+	if (Date.now() >= nextTidy && Math.random() < 0.02) {
+		nextTidy = Date.now() + 15 * MINUTE;
+		ctx.waitUntil(tidy(env).catch(() => {}));
+	}
 
 	// `library`: this server keeps library rows (kind "entry", up to ENTRY_MOST characters each) and can list one kind.
 	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1 });
@@ -458,6 +466,30 @@ async function answer(request, env, ctx) {
 		return json({ account: publicAccount(account), computers: others?.n ?? 1, google: googleOn(env) });
 	}
 
+	if (is('POST', '/v1/account/delete')) {
+		const sent = await body(request);
+		if (sent.confirmation !== 'DELETE' || typeof sent.account !== 'string' || !/^[A-Z0-9]{16}$/.test(sent.account)) {
+			return bad(400, 'Confirm which account to delete');
+		}
+		const profile = whole(request.headers.get('X-Catalog-Profile'), 0, 99);
+		const own = 'EXISTS (SELECT 1 FROM members WHERE account = ?1 AND house = ?2 AND profile = ?3)';
+		await statusTable(env.DB);
+		const result = await env.DB.batch([
+			'DELETE FROM friends WHERE (a = ?1 OR b = ?1)',
+			...['seen', 'seen_info', 'profiles', 'looks', 'privacy', 'presence', 'status', 'avatars',
+				'sync_rows', 'codes', 'friend_codes', 'activity'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
+			"DELETE FROM codes WHERE kind = 'google-yes' AND (house, profile) IN (SELECT house, profile FROM members WHERE account = ?1)",
+			'DELETE FROM messages WHERE (from_account = ?1 OR to_account = ?1)',
+			'DELETE FROM message_reads WHERE (account = ?1 OR other = ?1)',
+			'DELETE FROM friend_requests WHERE (from_account = ?1 OR to_account = ?1)',
+			'DELETE FROM room_members WHERE (account = ?1 OR code IN (SELECT code FROM rooms WHERE host = ?1))',
+			'DELETE FROM rooms WHERE host = ?1',
+			'DELETE FROM accounts WHERE id = ?1',
+			'DELETE FROM members WHERE account = ?1'
+		].map(sql => env.DB.prepare(`${sql} AND ${own}`).bind(sent.account, house.id, profile)));
+		return result.at(-2)?.meta?.changes ? json({ ok: true }) : bad(409, 'This profile is no longer linked to that account');
+	}
+
 	const account = await accountOf(request, env, house);
 
 	// The name and picture friends see. Either can be sent alone; picture '' takes it away.
@@ -486,20 +518,24 @@ async function answer(request, env, ctx) {
 		return new Response(bytes, { headers: { 'Content-Type': `image/${parts[1]}`, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
 	}
 
-	// This profile leaves its account for a new, empty one (what was synced stays with the account).
+	if (is('POST', '/v1/link/recovery')) {
+		const code = random(32);
+		await env.DB.prepare("INSERT INTO codes (code, kind, account, house, profile, expires) VALUES (?, 'recovery', ?, ?, ?, ?)")
+			.bind(await sha256(code), account.id, house.id, account.profile, Number.MAX_SAFE_INTEGER).run();
+		return json({ code });
+	}
+
 	if (is('POST', '/v1/signout')) {
-		await env.DB.prepare('DELETE FROM members WHERE house = ? AND profile = ?').bind(house.id, account.profile).run();
-		// Nobody can ever get back to an account with no computer left and no Google sign-in: it goes,
-		// or its friends would keep a name on their list that is never watching anything again.
-		const left = await env.DB.prepare('SELECT count(*) AS n FROM members WHERE account = ?').bind(account.id).first();
-		if (!left?.n && !account.google_sub) {
-			await statusTable(env.DB);
-			await env.DB.batch(
-				['DELETE FROM friends WHERE a = ?1 OR b = ?1', 'DELETE FROM seen WHERE account = ?1', 'DELETE FROM seen_info WHERE account = ?1', 'DELETE FROM profiles WHERE account = ?1', 'DELETE FROM looks WHERE account = ?1', 'DELETE FROM privacy WHERE account = ?1', 'DELETE FROM messages WHERE from_account = ?1 OR to_account = ?1', 'DELETE FROM message_reads WHERE account = ?1','DELETE FROM presence WHERE account = ?1', 'DELETE FROM status WHERE account = ?1','DELETE FROM avatars WHERE account = ?1', 'DELETE FROM sync_rows WHERE account = ?1', 'DELETE FROM codes WHERE account = ?1', 'DELETE FROM friend_codes WHERE account = ?1', 'DELETE FROM activity WHERE account = ?1', 'DELETE FROM friend_requests WHERE from_account = ?1 OR to_account = ?1', 'DELETE FROM accounts WHERE id = ?1'].map((sql) => env.DB.prepare(sql).bind(account.id))
-			);
-		}
-		const fresh = await accountOf(request, env, house, account.name);
-		return json({ account: publicAccount(fresh) });
+		const sent = await body(request);
+		const code = /^[A-Z0-9]{32}$/.test(sent?.recovery ?? '') ? await sha256(sent.recovery) : '';
+		const recoverable = code && await env.DB.prepare("SELECT 1 FROM codes WHERE code = ? AND kind = 'recovery' AND account = ?").bind(code, account.id).first();
+		if (!recoverable) return bad(409, 'Save a recovery code before signing out. Older Catalog versions must be updated first.');
+		const id = random(16);
+		await env.DB.batch([
+			env.DB.prepare('INSERT INTO accounts (id, name, created) VALUES (?, ?, ?)').bind(id, account.name, Date.now()),
+			env.DB.prepare('UPDATE members SET account = ? WHERE house = ? AND profile = ? AND account = ?').bind(id, house.id, account.profile, account.id)
+		]);
+		return json({ account: publicAccount({ id, name: account.name }) });
 	}
 
 	/* ---- one account on several computers */
@@ -512,7 +548,10 @@ async function answer(request, env, ctx) {
 	if (is('POST', '/v1/link/join')) {
 		const sent = await body(request);
 		if (!(await allowed(env, `code:${house.id}`, 40))) return bad(429, 'Too many tries today');
-		const row = await useCode(env, sent.code, 'link');
+		const code = String(sent.code ?? '').trim().toUpperCase();
+		const row = code.length === 32 && /^[A-Z0-9]+$/.test(code)
+			? await env.DB.prepare("SELECT account FROM codes WHERE code = ? AND kind = 'recovery'").bind(await sha256(code)).first()
+			: await useCode(env, sent.code, 'link');
 		if (!row) return bad(404, "That code isn't right, or it ran out");
 		await env.DB.prepare('UPDATE members SET account = ? WHERE house = ? AND profile = ?').bind(row.account, house.id, account.profile).run();
 		const joined = await env.DB.prepare('SELECT id, name, google_sub, email FROM accounts WHERE id = ?').bind(row.account).first();
@@ -1336,7 +1375,18 @@ async function answer(request, env, ctx) {
  * it is lost: the numbers are a little under, never over.
  */
 const USAGE_EVERY = 25;
-let pending = { day: '', requests: 0, read: 0, written: 0, since: 0 };
+const usageDay = (day, since, written = 0) => ({ day, requests: 0, read: 0, written, since, features: {} });
+let pending = usageDay('', 0);
+
+const FEATURES = {
+	info: 'Connection', hello: 'Connection', houses: 'Connection', pair: 'TV pairing',
+	push: 'Live updates', seen: 'Watched titles', sync: 'Sync', rooms: 'Watch Along',
+	presence: 'Presence', status: 'Presence', activity: 'Activity', friends: 'Friends',
+	messages: 'Messages', avatar: 'Profiles', banner: 'Profiles', me: 'Profiles',
+	profile: 'Profiles', people: 'Profiles', privacy: 'Profiles', shared: 'Sharing',
+	account: 'Account', link: 'Account', google: 'Account', signout: 'Account', reports: 'Reports', usage: 'Server use'
+};
+const requestFeature = url => FEATURES[(/^\/v1\/([a-z]+)(?:\/|$)/.exec(url.pathname) ?? [])[1]] ?? (url.pathname === '/' ? 'Connection' : 'Other');
 
 /** env.DB, telling `tally` how many rows each answer read and wrote. */
 function counted(db, tally) {
@@ -1379,6 +1429,7 @@ function counted(db, tally) {
 }
 
 const USAGE_TABLE = 'CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, rows_read INTEGER NOT NULL DEFAULT 0, rows_written INTEGER NOT NULL DEFAULT 0)';
+const USAGE_FEATURES_TABLE = 'CREATE TABLE IF NOT EXISTS usage_features (day TEXT PRIMARY KEY, counts TEXT NOT NULL)';
 
 /** The statuses someone can pick beside My profile. */
 const STATUSES = ['online', 'away', 'dnd', 'invisible'];
@@ -1407,39 +1458,48 @@ function stateOf(status, seen, watching) {
 
 /** Adds what's been counted here to its day's row. */
 async function keepUsage(db, done) {
-	const add = () =>
+	const add = () => db.batch([
 		db
 			.prepare('INSERT INTO usage (day, requests, rows_read, rows_written) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET requests = requests + excluded.requests, rows_read = rows_read + excluded.rows_read, rows_written = rows_written + excluded.rows_written')
-			.bind(done.day, done.requests, done.read, done.written)
-			.run();
+			.bind(done.day, done.requests, done.read, done.written),
+		db.prepare(`INSERT INTO usage_features (day, counts) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET counts = (
+			SELECT json_group_object(feature, total) FROM (
+				SELECT feature, SUM(n) AS total FROM (
+					SELECT key AS feature, value AS n FROM json_each(usage_features.counts)
+					UNION ALL SELECT key, value FROM json_each(excluded.counts)
+				) GROUP BY feature
+			)
+		)`).bind(done.day, JSON.stringify(done.features))
+	]);
 	try {
 		await add();
 	} catch (problem) {
 		// A server put online before its database was given the table: it makes it itself.
 		if (!/no such table/i.test(String(problem?.message ?? problem))) throw problem;
-		await db.prepare(USAGE_TABLE).run();
+		await db.batch([db.prepare(USAGE_TABLE), db.prepare(USAGE_FEATURES_TABLE)]);
 		await add();
 	}
 }
 
 /** One request answered, and the rows it read and wrote: counted, and now and then kept. */
-function countRequest(env, ctx, tally) {
+function countRequest(env, ctx, tally, feature) {
 	const now = Date.now();
 	const day = new Date(now).toISOString().slice(0, 10);
 	// A new day (UTC): what's counted so far is the day before's.
 	if (pending.day && pending.day !== day && pending.requests) {
 		const done = pending;
-		pending = { day, requests: 0, read: 0, written: 0, since: now };
+		pending = usageDay(day, now, 2);
 		ctx.waitUntil(keepUsage(env.DB, done).catch(() => {}));
 	}
-	if (pending.day !== day) pending = { day, requests: 0, read: 0, written: 0, since: now };
+	if (pending.day !== day) pending = usageDay(day, now);
 	pending.requests += 1;
 	pending.read += tally.read;
 	pending.written += tally.written;
+	pending.features[feature] = (pending.features[feature] ?? 0) + 1;
 	if (pending.requests >= USAGE_EVERY || now - pending.since > MINUTE) {
 		const done = pending;
 		// (Its own row written is counted with the next ones.)
-		pending = { day, requests: 0, read: 0, written: 1, since: now };
+		pending = usageDay(day, now, 2);
 		ctx.waitUntil(keepUsage(env.DB, done).catch(() => {}));
 	}
 }
@@ -1447,11 +1507,22 @@ function countRequest(env, ctx, tally) {
 /** The owner's look at the last 30 days (oldest first), with what this copy hasn't kept yet. */
 async function usageAnswer(env) {
 	let rows = [];
+	const features = {};
 	try {
 		const answer = await env.DB.prepare('SELECT day, requests, rows_read AS rowsRead, rows_written AS rowsWritten FROM usage ORDER BY day DESC LIMIT 30').all();
 		rows = (answer.results ?? []).reverse();
 	} catch {}
+	try {
+		const answer = await env.DB.prepare('SELECT day, counts FROM usage_features ORDER BY day DESC LIMIT 30').all();
+		for (const row of answer.results ?? []) features[row.day] = JSON.parse(row.counts);
+	} catch {}
+	const now = Date.now();
+	const installations = await env.DB.prepare(
+		'SELECT COUNT(*) AS registered, COUNT(CASE WHEN seen >= ? THEN 1 END) AS last24h, COUNT(CASE WHEN seen >= ? THEN 1 END) AS last7d FROM houses'
+	).bind(now - DAY, now - 7 * DAY).first();
 	if (pending.day && pending.requests) {
+		const day = features[pending.day] ??= {};
+		for (const [feature, count] of Object.entries(pending.features)) day[feature] = (day[feature] ?? 0) + count;
 		const today = rows.find((row) => row.day === pending.day);
 		if (today) {
 			today.requests += pending.requests;
@@ -1459,7 +1530,7 @@ async function usageAnswer(env) {
 			today.rowsWritten += pending.written;
 		} else rows.push({ day: pending.day, requests: pending.requests, rowsRead: pending.read, rowsWritten: pending.written });
 	}
-	return json({ days: rows, limits: { requests: 100_000, rowsRead: 5_000_000, rowsWritten: 100_000 } });
+	return json({ days: rows, features, limits: { requests: 100_000, rowsRead: 5_000_000, rowsWritten: 100_000 }, installations });
 }
 
 export default {
@@ -1467,11 +1538,11 @@ export default {
 		const tally = { read: 0, written: 0 };
 		// Every binding as it is, but the database counts its rows.
 		const env = Object.assign(Object.create(real), { DB: counted(real.DB, tally) });
+		const url = new URL(request.url);
 		try {
-			const url = new URL(request.url);
 			if (request.method === 'GET' && url.pathname.replace(/\/+$/, '') === '/v1/usage') {
 				const refused = await notOwner(request, env);
-				return refused ?? (await usageAnswer(real));
+				return refused ?? (await usageAnswer(env));
 			}
 			return await answer(request, env, ctx);
 		} catch (problem) {
@@ -1479,7 +1550,7 @@ export default {
 			console.error(problem);
 			return bad(500, 'Something went wrong here');
 		} finally {
-			countRequest(real, ctx, tally);
+			countRequest(real, ctx, tally, requestFeature(url));
 		}
 	}
 };

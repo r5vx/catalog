@@ -124,7 +124,7 @@ const WARM_AGAIN_MS = 10 * 60 * 1000;
  * server caches), with `warm=1` so the computer also starts the link for the episode the player
  * will start (the one given, else where it was left off). Films get theirs as part of the lookup.
  */
-export async function warmUpTitle(item: { title: string; type: string; year?: number | string | null; season?: number; episode?: number }) {
+export async function warmUpTitle(item: { title: string; type: string; year?: number | string | null; season?: number; episode?: number; tmdb?: string }) {
 	const key = `${item.title}:${item.type}:${item.year ?? ''}:${item.season ?? 0}:${item.episode ?? 0}`;
 	if (Date.now() - (warmed.get(key) ?? 0) < WARM_AGAIN_MS) return;
 	warmed.set(key, Date.now());
@@ -132,6 +132,7 @@ export async function warmUpTitle(item: { title: string; type: string; year?: nu
 		const params = new URLSearchParams({ title: item.title, nostream: '1', warm: '1' });
 		if (item.type) params.set('type', item.type);
 		if (item.year) params.set('year', String(item.year));
+		if (item.type === 'movie' && item.tmdb) params.set('tmdb', item.tmdb);
 		if (item.type === 'tv' && item.season && item.episode) {
 			params.set('resume_s', String(item.season));
 			params.set('resume_e', String(item.episode));

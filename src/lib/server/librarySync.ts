@@ -25,9 +25,10 @@ import { dirname, join } from 'node:path';
 import { db, dbPath } from './db/index';
 import { readSettings, updateSettings } from './settings';
 import { categoryIdForSlug, existingSourceKeysWithIds, insertEntry, listProfiles, noteRemoved } from './db/queries';
-import { cloud, everyRound, onlineConnected, profileList } from './online';
+import { cloud, everyRound, onlineConnected, onlineServerInfo, profileList } from './online';
 import { titleKey } from '$lib/titleKey';
 import { STATUSES } from '$lib/constants';
+import { recordConflict } from './syncConflicts';
 
 const KIND = 'entry';
 /** Titles added per round at most; the rest come in the next round (a few seconds later). */
@@ -198,14 +199,9 @@ function localRows(profile: number): Local[] {
 	return out.sort((a, b) => a.updated - b.updated);
 }
 
-/** Whether the meeting point keeps library rows yet (it needed an update for them). Asked once per 10 minutes. */
-let serverKnown: { at: number; library: boolean } | null = null;
+/** Whether the meeting point keeps library rows yet (it needed an update for them). */
 async function serverReady(): Promise<boolean> {
-	if (serverKnown && Date.now() - serverKnown.at < 10 * 60_000) return serverKnown.library;
-	const answer = await cloud<{ library?: number }>('/v1/info', { open: true, timeout: 10_000 });
-	if (!answer.ok) return false;
-	serverKnown = { at: Date.now(), library: answer.data?.library === 1 };
-	return serverKnown.library;
+	return (await onlineServerInfo())?.library === 1;
 }
 const NOT_READY = 'The meeting point needs an update before libraries can be kept in step';
 
@@ -371,7 +367,9 @@ async function oneRound(profile: number): Promise<LibraryRound> {
 		const { pushed: pushedBefore, rev: revBefore } = before ?? { pushed: 0, rev: 0 };
 
 		// Out: titles changed here since the last round, oldest first, a few hundred to an upload.
-		const changed = localRows(profile).filter((r) => r.updated > pushedBefore && justTaken.get(`${profile}|${r.key}`) !== r.updated);
+		const local = localRows(profile);
+		const changed = local.filter((r) => r.updated > pushedBefore && justTaken.get(`${profile}|${r.key}`) !== r.updated);
+		const localByKey = new Map(local.map(row => [row.key, row]));
 		let pushed = pushedBefore;
 		let at = 0;
 		while (at < changed.length) {
@@ -454,9 +452,19 @@ async function oneRound(profile: number): Promise<LibraryRound> {
 					}
 					added.push(add(profile, row));
 					round.added++;
-				} else if (row.updated > here.updated) {
-					change(profile, here.id, row);
-					round.taken++;
+				} else {
+					const mine = localByKey.get(row.key);
+					if (before && mine && mine.updated > pushedBefore && row.updated !== mine.updated && justTaken.get(`${profile}|${row.key}`) !== row.updated) {
+						const winner = row.updated > here.updated ? 'remote' : 'local';
+						recordConflict(profile, value.t, 'Status', mine.value.s.replaceAll('_', ' '), value.s.replaceAll('_', ' '), winner);
+						if (value.r !== undefined && mine.value.r !== undefined) {
+							recordConflict(profile, value.t, 'Rating', String(mine.value.r ?? 'Not rated'), String(value.r ?? 'Not rated'), winner);
+						}
+					}
+					if (row.updated > here.updated) {
+						change(profile, here.id, row);
+						round.taken++;
+					}
 				}
 				justTaken.set(`${profile}|${row.key}`, row.updated);
 				rev = row.rev;
@@ -571,6 +579,6 @@ export function startLibrarySync(): void {
 	const all = () => {
 		for (const profile of libraryProfiles()) void syncLibrary(profile);
 	};
-	// Every 2 minutes while someone is using this Catalog, every 10 when not (online.ts everyRound).
+	// Every 2 minutes while someone is using this Catalog, every 20 when not (online.ts everyRound).
 	everyRound(all, 45_000);
 }

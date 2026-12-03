@@ -110,7 +110,7 @@
 		bind:value={query}
 		oninput={onQuery}
 	/>
-	<button type="button" class="btn" class:btn-primary={!adding} onclick={toggleAdd}>
+	<button type="button" class="btn action-chip" onclick={toggleAdd}>
 		{adding ? 'Done' : '+ Add watch list'}
 	</button>
 </div>
@@ -156,7 +156,7 @@
 		<div class="empty">
 			<h2>No watch lists yet</h2>
 			<p class="muted">Add a franchise to see it in release order, and what's next.</p>
-			<button type="button" class="btn btn-primary" onclick={toggleAdd}>+ Add watch list</button>
+			<button type="button" class="btn action-chip" onclick={toggleAdd}>+ Add watch list</button>
 		</div>
 	{/if}
 {:else}

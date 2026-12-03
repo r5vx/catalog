@@ -14,6 +14,7 @@ import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { fetchRomajiTitle } from '../metadata/anilist';
 import { tmdbGet } from '../metadata/tmdb';
 import { anilistResting } from '../metadata/anilistNodes';
+import { timed, type ResolveTiming } from '../resolveTiming';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { TmdbShow } from '../combinedEpisodes';
 import type { FileOption } from '../showbox';
@@ -160,16 +161,18 @@ async function tmdbFilms(show: TmdbShow): Promise<{ title: string; date: string 
 	return films;
 }
 
-async function placeAniwave(show: TmdbShow, title: string): Promise<AniwavePlaced[]> {
+async function placeAniwave(show: TmdbShow, title: string, namesForList?: Promise<string[]>, timing?: ResolveTiming): Promise<AniwavePlaced[]> {
 	const key = `aniwave-placed3|${show.id}`;
 	const known = saved<AniwavePlaced[]>(key, 6 * HOUR);
 	if (known) return known;
 
 	const found = new Map<number, AniwaveEntry>();
-	const names = await namesFor(show, title);
 	// All the searches at once, then every series' episode count at once. The show's films are
 	// searched by their own names: a search for the show only shows its seasons.
-	const films = await tmdbFilms(show).catch(() => []);
+	const [names, films] = await Promise.all([
+		namesForList ?? timed(timing, 'anilist-romaji', () => namesFor(show, title)),
+		timed(timing, 'tmdb-anime-films', () => tmdbFilms(show)).catch(() => [])
+	]);
 	const terms = [...searchTerms(show, title, names), ...films.map((f) => f.title)];
 	for (const results of await Promise.all(terms.map(searchAniwave))) {
 		for (const entry of results) found.set(entry.id, entry);
@@ -312,12 +315,12 @@ export type AniwaveCopies = { files: FileOption[]; name?: string };
  * no subtitles in the picture) and an English dub, whichever the episode has. OVAs and
  * specials are season 0, numbered in the order they came out.
  */
-export async function aniwaveFiles(show: TmdbShow, title: string): Promise<Map<string, AniwaveCopies>> {
+export async function aniwaveFiles(show: TmdbShow, title: string, timing?: ResolveTiming): Promise<Map<string, AniwaveCopies>> {
 	const files = new Map<string, AniwaveCopies>();
 	if (!show.anime) return files;
 	try {
-		const names = await namesFor(show, title);
-		const placed = await placeAniwave(show, title);
+		const namesWork = timed(timing, 'anilist-romaji', () => namesFor(show, title));
+		const [names, placed] = await Promise.all([namesWork, placeAniwave(show, title, namesWork, timing)]);
 		// Series with no Japanese copy free of burned-in subtitles offer the burned-in one instead.
 		const picture = new Map(await Promise.all(placed.map(async (p) => [p.id, await aniwavePicture(p.id)] as const)));
 		for (const p of placed) {
@@ -348,8 +351,8 @@ export function episodesBefore(show: TmdbShow, season: number): number {
 }
 
 /** Where each of Aniwave's series for the show begins, counting from the show's first episode (1 = the first). */
-export async function aniwaveSeriesStarts(show: TmdbShow, title: string): Promise<number[]> {
-	return (await placeAniwave(show, title))
+export async function aniwaveSeriesStarts(show: TmdbShow, title: string, timing?: ResolveTiming): Promise<number[]> {
+	return (await placeAniwave(show, title, undefined, timing))
 		.filter((p) => p.season > 0)
 		.map((p) => episodesBefore(show, p.season) + p.offset + 1);
 }
@@ -435,24 +438,32 @@ export async function hianimeFiles(
 	show: TmdbShow,
 	title: string,
 	episodes: { season: number; episode: number; overall: number }[],
-	wait: number
+	wait: number,
+	onPending?: () => void
 ): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
 	if (!show.anime || !episodes.length) return out;
 	const work = (async () => {
 		// One at a time: the first builds the chain (a few Kitsu requests), the rest read it.
 		const spots: { e: { season: number; episode: number }; spot: { malId: number; episode: number } | null }[] = [];
+		let romaji: string | null | undefined;
 		for (const e of episodes) {
-			spots.push({ e, spot: await malEpisodeOf(title, e.overall).catch(() => null) });
+			let spot = await malEpisodeOf(title, e.overall).catch(() => null);
+			if (!spot) {
+				if (romaji === undefined) romaji = await fetchRomajiTitle(title).catch(() => null);
+				if (romaji && romaji !== title) spot = await malEpisodeOf(romaji, e.overall).catch(() => null);
+			}
+			spots.push({ e, spot });
 		}
 		// The last episode wanted of each entry: HiAnime may have only its first few (hianimeEpisodeCount).
 		const wanted = new Map<number, number>();
 		for (const { spot } of spots) if (spot) wanted.set(spot.malId, Math.max(wanted.get(spot.malId) ?? 0, spot.episode));
 		const upTo = async (mal: number, kind: 'sub' | 'dub') =>
 			(await hianimeHas(mal, kind)) ? await hianimeEpisodeCount(mal, kind, wanted.get(mal) ?? 1) : 0;
-		const has = new Map(
-			await Promise.all([...wanted.keys()].map(async (mal) => [mal, { sub: await upTo(mal, 'sub'), dub: await upTo(mal, 'dub') }] as const))
-		);
+		const has = new Map(await Promise.all([...wanted.keys()].map(async (mal) => {
+			const [sub, dub] = await Promise.all([upTo(mal, 'sub'), upTo(mal, 'dub')]);
+			return [mal, { sub, dub }] as const;
+		})));
 		for (const { e, spot } of spots) {
 			if (!spot) continue;
 			const count = has.get(spot.malId) ?? { sub: 0, dub: 0 };
@@ -460,7 +471,8 @@ export async function hianimeFiles(
 			if (files.length) out.set(`${e.season}-${e.episode}`, files);
 		}
 	})().catch((error) => console.warn('[hianime] could not list:', error));
-	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, wait))]);
+	const done = await Promise.race([work.then(() => true), new Promise<false>((resolve) => setTimeout(() => resolve(false), wait))]);
+	if (!done) onPending?.();
 	return new Map(out);
 }
 
@@ -538,7 +550,7 @@ const ALLANIME_ON = true;
  * AllAnime's copies of a show's episodes, by "season-episode": Japanese audio and English
  * dub, whichever the show has. Desktop app only (the video comes through a hidden window).
  */
-export async function allanimeFiles(show: TmdbShow, title: string, wait: number): Promise<Map<string, FileOption[]>> {
+export async function allanimeFiles(show: TmdbShow, title: string, wait: number, onPending?: () => void): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
 	if (!ALLANIME_ON || !show.anime) return out;
 	let done = false;
@@ -556,7 +568,10 @@ export async function allanimeFiles(show: TmdbShow, title: string, wait: number)
 		}
 	})().catch((error) => console.warn('[allanime] could not list:', error)).finally(() => { done = true; });
 	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, wait))]);
-	if (!done) console.warn(`[allanime] timed out after ${wait} ms for "${title}" (${out.size} episodes so far)`);
+	if (!done) {
+		console.warn(`[allanime] timed out after ${wait} ms for "${title}" (${out.size} episodes so far)`);
+		onPending?.();
+	}
 	return new Map(out);
 }
 
@@ -591,7 +606,7 @@ async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
 }
 
 /** KickAssAnime's copies of a show's episodes, by "season-episode": Japanese audio and English dub. */
-export async function kaaFiles(show: TmdbShow, title: string, wait: number): Promise<Map<string, FileOption[]>> {
+export async function kaaFiles(show: TmdbShow, title: string, wait: number, onPending?: () => void): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
 	if (!show.anime) return out;
 	let done = false;
@@ -613,6 +628,9 @@ export async function kaaFiles(show: TmdbShow, title: string, wait: number): Pro
 		}
 	})().catch((error) => console.warn('[kaa] could not list:', error)).finally(() => { done = true; });
 	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, wait))]);
-	if (!done) console.warn(`[kaa] timed out after ${wait} ms for "${title}" (${out.size} episodes so far)`);
+	if (!done) {
+		console.warn(`[kaa] timed out after ${wait} ms for "${title}" (${out.size} episodes so far)`);
+		onPending?.();
+	}
 	return new Map(out);
 }

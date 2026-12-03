@@ -16,6 +16,34 @@ export type TimedCue = { start: number; end: number; text?: string; sung?: boole
 const plainText = (cue: TimedCue) => (cue.text ?? 'x').replace(/<[^>]*>/g, '').trim();
 const isSong = (cue: TimedCue) => /♪|♫/.test(plainText(cue));
 
+export function lyricLineCount(cues: TimedCue[]): number {
+	return cues.filter((cue) => isSong(cue) &&
+		(plainText(cue).replace(/\[[^\]]*\]|\([^)]*\)/g, '').match(/\p{L}+/gu)?.length ?? 0) >= 2).length;
+}
+
+export function lyricCoverage(cues: TimedCue[]) {
+	const dialogue = cues.filter((cue) => /\p{L}/u.test(plainText(cue).replace(/\[[^\]]*\]|\([^)]*\)/g, '')));
+	return {
+		cues: dialogue.length,
+		seconds: dialogue.reduce((sum, cue) => sum + Math.min(8, Math.max(0, cue.end - cue.start)), 0),
+		marked: lyricLineCount(dialogue)
+	};
+}
+
+export function lyricCoverageRanks<T>(tracks: Map<T, ReturnType<typeof lyricCoverage>>): Map<T, number> {
+	const median = (values: number[]) => {
+		values.sort((a, b) => a - b);
+		return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+	};
+	const usable = [...tracks.values()].filter((track) => track.cues >= 40);
+	const baseline = median(usable.map((track) => track.cues));
+	const seconds = median(usable.map((track) => track.seconds));
+	return new Map([...tracks].map(([key, track]) => [
+		key, track.marked >= 4 ? 2 : usable.length >= 3 && track.cues >= 40 &&
+			(track.cues > baseline * 1.15 || (track.seconds > seconds * 1.2 && track.cues >= baseline)) ? 1 : 0
+	]));
+}
+
 /**
  * The lines to time by. Lines that aren't someone talking are left out: songs, "(MUSIC)",
  * "[DOOR OPENS]", signs.
@@ -126,7 +154,7 @@ function shiftScores(speech: Float32Array, cues: TimedCue[], first: number, last
 	const grid = subtitleGrid(cues, from, frames, size);
 	const offset = Math.round(-from / size); // grid index of subtitle time 0
 
-	const talk = new Float32Array(count);
+	const talk = new Float64Array(count + 1);
 	let known = 0;
 	for (let c = 0; c < count; c++) {
 		let sum = 0;
@@ -137,18 +165,23 @@ function shiftScores(speech: Float32Array, cues: TimedCue[], first: number, last
 			sum += p > 0.5 ? 1 : -1;
 			heard++;
 		}
-		talk[c] = heard ? sum / heard : 0;
+		talk[c + 1] = talk[c] + (heard ? Math.fround(sum / heard) : 0);
 		known += heard / step;
 	}
 	const firstK = Math.round((first * FRAME) / size);
 	const scores = new Float32Array(highK - lowK + 1);
+	const starts: number[] = [];
+	const ends: number[] = [];
+	for (let g = 0; g < frames; g++) {
+		if (grid[g] === 1 && (g === 0 || grid[g - 1] === -1)) starts.push(g);
+		if (grid[g] === 1 && (g === frames - 1 || grid[g + 1] === -1)) ends.push(g + 1);
+	}
+	const clamp = (i: number) => Math.min(count, Math.max(0, i));
 	for (let k = lowK; k <= highK; k++) {
-		let sum = 0;
 		const base = firstK - k + offset;
-		for (let i = 0; i < count; i++) {
-			const g = base + i;
-			if (talk[i] !== 0 && g >= 0 && g < frames) sum += talk[i] * grid[g];
-		}
+		let sum = talk[clamp(-base)] - talk[clamp(frames - base)];
+		for (let i = 0; i < starts.length; i++)
+			sum += 2 * (talk[clamp(ends[i] - base)] - talk[clamp(starts[i] - base)]);
 		scores[k - lowK] = known ? sum / known : 0;
 	}
 	return { scores, lowK };

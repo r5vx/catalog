@@ -383,3 +383,9 @@ export function withXumo(files: FileOption[], xumo: FileOption[]): FileOption[] 
 export function warmXumo(): void {
 	readIndex();
 }
+
+export async function xumoCatalogCounts() {
+	if (!(await indexWithin(5000))) return undefined;
+	const saved = getOrderCache(INDEX_KEY)?.value as Index | undefined;
+	return saved && { movies: saved.films.length, shows: saved.shows.length };
+}

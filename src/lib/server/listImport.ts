@@ -194,15 +194,14 @@ function fromImdb(csv: string): ListItem[] {
 		.filter((r) => /^tt\d+$/.test(r.Const))
 		.map((r) => {
 			const type = (r['Title Type'] ?? '').toLowerCase();
-			const rated = Number(r['Your Rating']);
+			const score = tenth(Number(r['Your Rating']));
 			return {
 				title: r.Title,
 				alt: [],
 				year: yearOf(r.Year),
 				kind: /series|mini/.test(type) ? ('tv' as const) : ('movie' as const),
-				// A watchlist export has no rating column: those are still to watch.
-				status: 'Your Rating' in r ? ('completed' as const) : ('planned' as const),
-				score: tenth(rated),
+				status: score === null ? ('planned' as const) : ('completed' as const),
+				score,
 				progress: null,
 				imdbId: r.Const
 			};

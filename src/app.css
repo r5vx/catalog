@@ -291,6 +291,10 @@ textarea {
 	border-color: color-mix(in srgb, var(--accent) 85%, var(--ink));
 }
 
+.action-chip {
+	border-radius: 999px;
+}
+
 .btn-danger {
 	color: var(--accent);
 	border-color: color-mix(in srgb, var(--accent) 40%, transparent);

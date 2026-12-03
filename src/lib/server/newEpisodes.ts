@@ -196,7 +196,9 @@ export async function checkNewEpisodes(): Promise<void> {
 		const shows = new Map<string, CaughtUp[]>();
 		for (const row of due) {
 			const key = `${row.title.toLowerCase()}|${row.year}`;
-			shows.set(key, [...(shows.get(key) ?? []), row]);
+			const grouped = shows.get(key);
+			if (grouped) grouped.push(row);
+			else shows.set(key, [row]);
 		}
 		for (const rows of shows.values()) {
 			const asked = await lookAt(rows).catch((e) => {

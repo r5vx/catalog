@@ -16,7 +16,7 @@ registerHooks({
 		}).outputText };
 	}
 });
-const { fitDelays, FRAME } = await import('../../../src/lib/subtitleAlign.ts');
+const { bestShift, fitDelays, FRAME, lyricLineCount, lyricCoverage, lyricCoverageRanks } = await import('../../../src/lib/subtitleAlign.ts');
 const { planFromMatches } = await import('../../../src/lib/wordTiming.ts');
 const { SubtitleSync } = await import('../../../src/lib/subtitleSync.ts');
 
@@ -32,6 +32,18 @@ for (let t = 8; t < 680;) {
 }
 const voicePlan = fitDelays(speech, cues);
 assert.ok(voicePlan?.fits && Math.abs(voicePlan.steps[0].delay - 2.4) < 0.15);
+assert.ok(Math.abs(bestShift(speech, cues, 0, speech.length, -3, 3).shift - 2.4) < 0.15);
+assert.equal(lyricLineCount([
+	{ start: 1, end: 2, text: '<i>♪ I am still standing ♪</i>' },
+	{ start: 2, end: 3, text: '♪ [MUSIC PLAYING] ♪' },
+	{ start: 3, end: 4, text: 'He is singing.' }
+]), 1);
+const songCue = (i, text) => ({ start: i * 2, end: i * 2 + 1, text });
+const captionCounts = [1412, 1482, 1510, 1520, 1600, 1630, 1670, 1735, 1644, 1550, 1600, 1740, 1982, 1636, 1651, 2408];
+const songs = new Map(captionCounts.map((count, i) => [i, lyricCoverage(Array.from({ length: count }, (_, row) =>
+	songCue(row, i === 15 && row < 712 ? '♪ I am still standing ♪' : 'Spoken or unmarked lyrics.'))) ]));
+const ranks = lyricCoverageRanks(songs);
+assert.deepEqual([...ranks].filter(([, rank]) => rank).sort((a, b) => b[1] - a[1]), [[15, 2], [12, 1]]);
 assert.ok(!fitDelays(new Float32Array(speech.length).fill(NaN), cues)?.fits);
 const points = Array.from({ length: 28 }, (_, i) => ({ t: 140 * i, off: i % 7 ? 0.1 : 4 }));
 const words = planFromMatches(points);

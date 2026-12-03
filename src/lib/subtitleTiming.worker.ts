@@ -141,21 +141,22 @@ async function probabilities(samples: Float32Array, state: Float32Array, previou
 	const session = await model();
 	const sr = new ort.Tensor('int64', BigInt64Array.from([BigInt(RATE)]), []);
 	const probs = new Float32Array(Math.floor(samples.length / SAMPLES));
+	const input = new Float32Array(CONTEXT + SAMPLES);
+	const inputTensor = new ort.Tensor('float32', input, [1, CONTEXT + SAMPLES]);
+	input.set(previous, 0);
 	for (let n = 0; n < probs.length; n++) {
 		const slice = samples.subarray(n * SAMPLES, (n + 1) * SAMPLES);
-		const input = new Float32Array(CONTEXT + SAMPLES);
-		input.set(previous, 0);
 		input.set(slice, CONTEXT);
-		previous = slice.slice(SAMPLES - CONTEXT);
 		const out = await session.run({
-			input: new ort.Tensor('float32', input, [1, CONTEXT + SAMPLES]),
+			input: inputTensor,
 			state: new ort.Tensor('float32', state, [2, 1, 128]),
 			sr
 		});
 		state = out.stateN.data as Float32Array;
 		probs[n] = (out.output.data as Float32Array)[0];
+		input.copyWithin(0, SAMPLES, SAMPLES + CONTEXT);
 	}
-	return { probs, state, previous };
+	return { probs, state, previous: input.slice(0, CONTEXT) };
 }
 
 function record(frame: number, probability: number): void {

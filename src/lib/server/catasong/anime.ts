@@ -37,8 +37,9 @@ const PAGES: Record<Exclude<Level, 'mine'>, { from: number; to: number }> = {
 	easy: { from: 1, to: 3 },
 	medium: { from: 4, to: 10 },
 	hard: { from: 11, to: 24 },
-	niche: { from: 25, to: 50 }
+	niche: { from: 1, to: 30 }
 };
+const NICHE_MAX = 10_000;
 
 export type Show = { id: number; english: string | null; romaji: string; cover: string | null; year: number | null };
 type Theme = { audio: string; show: number; type: 'OP' | 'ED'; sequence: number | null; song: string | null; artist: string | null };
@@ -52,33 +53,35 @@ const AUDIO = 'https://a.animethemes.moe/';
 /** AnimeThemes asks for a User-Agent. A plain name, nothing that says whose Catalog it is (as music.ts). */
 export const UA = 'Catalog/4 (personal media library)';
 
-const cacheKey = (level: Level) => `catasong-anime2|${level}`;
+const cacheKey = (level: Level) => `${level === 'niche' ? 'catasong-anime3' : 'catasong-anime2'}|${level}`;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /* ------------------------------------------------------------------ asking AniList and AnimeThemes */
 
 const SHOWS_QUERY = `
-query ($page: Int, $ids: [Int]) {
+query ($page: Int, $ids: [Int], $popularity: Int, $niche: Boolean!) {
   Page(page: $page, perPage: 50) {
-    media(type: ANIME, sort: POPULARITY_DESC, isAdult: false, id_in: $ids, format_in: [TV, TV_SHORT, MOVIE, ONA, OVA, SPECIAL]) {
+    media(type: ANIME, sort: POPULARITY_DESC, popularity_lesser: $popularity, isAdult: false, id_in: $ids, format_in: [TV, TV_SHORT, MOVIE, ONA, OVA, SPECIAL]) {
       id
       title { romaji english }
       coverImage { large }
       seasonYear
+      relations @include(if: $niche) { edges { relationType node { popularity } } }
     }
   }
 }`;
 
-type AniListShow = { id: number; title: { romaji: string | null; english: string | null }; coverImage: { large: string | null }; seasonYear: number | null };
+type AniListShow = { id: number; title: { romaji: string | null; english: string | null }; coverImage: { large: string | null }; seasonYear: number | null; relations?: { edges: { relationType: string; node: { popularity: number | null } }[] } };
+type BrowseShow = Show & { popularRelative?: boolean };
 
 /** One page of shows, or null when AniList can't be asked right now. */
-async function showsPage(page: number, ids?: number[]): Promise<Show[] | null> {
+async function showsPage(page: number, ids?: number[], popularity?: number): Promise<BrowseShow[] | null> {
 	if (anilistResting()) return null;
 	try {
 		const response = await fetch(ANILIST, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: SHOWS_QUERY, variables: ids ? { page, ids } : { page } }),
+			body: JSON.stringify({ query: SHOWS_QUERY, variables: { page, ids, popularity, niche: popularity !== undefined } }),
 			signal: AbortSignal.timeout(10_000)
 		});
 		if (response.status === 429) {
@@ -92,7 +95,8 @@ async function showsPage(page: number, ids?: number[]): Promise<Show[] | null> {
 			english: m.title.english,
 			romaji: m.title.romaji ?? m.title.english ?? '',
 			cover: m.coverImage.large,
-			year: m.seasonYear
+			year: m.seasonYear,
+			popularRelative: m.relations?.edges.some(e => ['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE'].includes(e.relationType) && (e.node.popularity ?? 0) >= NICHE_MAX)
 		}));
 	} catch {
 		return null;
@@ -296,8 +300,10 @@ async function build(level: Level, fresh: boolean) {
 		const range = PAGES[level];
 
 		for (let page = Math.max(pool.page + 1, range.from); page <= range.to; page++) {
-			const shows = await showsPage(page);
-			if (!shows) return;
+			const listed = await showsPage(page, undefined, level === 'niche' ? NICHE_MAX : undefined);
+			if (!listed) return;
+			if (!listed.length) break;
+			const shows = listed.filter(s => !s.popularRelative);
 			const themes = await themesFor(shows.map((s) => s.id));
 			if (!themes) return;
 			const withSongs = new Set(themes.map((t) => t.show));
@@ -362,7 +368,7 @@ function poolFor(level: Level): Pool | undefined {
 
 /* ------------------------------------------------------------------ rounds */
 
-type Round = { theme: Theme; show: Show; at: number };
+type Round = { theme: Theme; show: Show; level: Level; at: number };
 const rounds = new Map<string, Round>();
 const recent: Record<string, number[]> = {};
 const ROUND_LIFE = 6 * 60 * 60 * 1000;
@@ -372,7 +378,7 @@ export type RoundAnswer =
 	| { waiting: true; have: number; progress: { done: number; of: number } | null }
 	| { empty: true };
 
-export type Choice = { id: number; name: string; other: string | null };
+export type Choice = { id: number; name: string; other: string | null; cover: string | null };
 
 /*
  * Rounds made ahead: AnimeThemes takes about a second to start sending a song and two or three to
@@ -392,6 +398,7 @@ const sounds = new Map<string, Promise<{ bytes: ArrayBuffer; type: string } | nu
 /** Rounds whose song has come, and ones whose song didn't. */
 const arrived = new Set<string>();
 const missing = new Set<string>();
+const failedAudio = new Map<string, number>();
 
 function fetchSound(token: string): Promise<{ bytes: ArrayBuffer; type: string } | null> {
 	let sound = sounds.get(token);
@@ -403,6 +410,7 @@ function fetchSound(token: string): Promise<{ bytes: ArrayBuffer; type: string }
 					.catch(() => null)
 					.then((got) => {
 						(got ? arrived : missing).add(token);
+						if (!got) failedAudio.set(round.theme.audio, Date.now());
 						return got;
 					})
 			: Promise.resolve(null);
@@ -464,8 +472,10 @@ function makeRound(level: Level, kinds: Kinds): RoundAnswer {
 
 	// No show twice within the last half of the level (or 30 rounds), so a season's songs don't bunch up.
 	const last = (recent[level] ??= []);
-	const fresh = fits.filter((t) => !last.includes(t.show));
-	const choices = fresh.length ? fresh : fits;
+	for (const [audio, at] of failedAudio) if (Date.now() - at > 5 * 60_000) failedAudio.delete(audio);
+	const usable = fits.filter(t => Date.now() - (failedAudio.get(t.audio) ?? 0) > 5 * 60_000);
+	const fresh = usable.filter((t) => !last.includes(t.show));
+	const choices = fresh.length ? fresh : usable.length ? usable : fits;
 	const theme = choices[Math.floor(Math.random() * choices.length)];
 	const show = pool!.shows.find((s) => s.id === theme.show)!;
 	last.push(theme.show);
@@ -480,7 +490,7 @@ function makeRound(level: Level, kinds: Kinds): RoundAnswer {
 		}
 	}
 	const token = randomBytes(9).toString('base64url');
-	rounds.set(token, { theme, show, at: Date.now() });
+	rounds.set(token, { theme, show, level, at: Date.now() });
 	return { token, type: theme.type };
 }
 
@@ -488,15 +498,20 @@ function makeRound(level: Level, kinds: Kinds): RoundAnswer {
 export function choicesFor(token: string): Choice[] | undefined {
 	const round = rounds.get(token);
 	if (!round) return undefined;
-	const all = allShows();
-	const right: Choice = { id: round.show.id, name: round.show.english ?? round.show.romaji, other: round.show.english && round.show.english !== round.show.romaji ? round.show.romaji : null };
-	const pool = [...all.values()].filter((s) => s.id !== round.show.id && !names(s).some((a) => names(round.show).some((b) => sameShowByName(a, b))));
+	const right = asChoice(round.show);
+	const pool = [...(saved(round.level)?.pool.shows ?? [])].filter(s => s.id !== round.show.id && !names(s).some(a => names(round.show).some(b => sameShowByName(a, b))));
 	for (let i = pool.length - 1; i > 0; i--) {
 		const j = Math.floor(Math.random() * (i + 1));
 		[pool[i], pool[j]] = [pool[j], pool[i]];
 	}
-	const wrong: Choice[] = pool.slice(0, 3).map((s) => ({ id: s.id, name: s.english ?? s.romaji, other: s.english && s.english !== s.romaji ? s.romaji : null }));
-	const choices = [right, ...wrong];
+	const choices = [right];
+	for (const show of pool) {
+		const choice = asChoice(show);
+		if (choices.some(c => sameShowByName(c.name, choice.name))) continue;
+		choices.push(choice);
+		if (choices.length === 4) break;
+	}
+	if (choices.length < 4) return [];
 	for (let i = choices.length - 1; i > 0; i--) {
 		const j = Math.floor(Math.random() * (i + 1));
 		[choices[i], choices[j]] = [choices[j], choices[i]];
@@ -523,19 +538,30 @@ export type Answer = {
 
 function answerOf(round: Round): Answer {
 	const { show, theme } = round;
+	const display = asChoice(show);
 	return {
 		id: show.id,
-		title: show.english ?? show.romaji,
-		other: show.english && show.english !== show.romaji ? show.romaji : null,
+		title: display.name,
+		other: display.other,
 		cover: show.cover,
 		year: show.year,
-		theme: `${theme.type === 'OP' ? 'Opening' : 'Ending'}${theme.sequence ? ` ${theme.sequence}` : ''}`,
+		theme: theme.type === 'OP' ? 'Opening' : 'Ending',
 		song: theme.song,
 		artist: theme.artist
 	};
 }
 
 const names = (show: Show) => [show.english, show.romaji].filter((n): n is string => Boolean(n));
+
+export function baseAnimeName(title: string) {
+	return title.replace(/\s*[:—–-]?\s+(?:(?:\d+(?:st|nd|rd|th)|final)\s+season|(?:season|part|cour)\s+(?:\d+|[IVX]+))\b.*$/i, '').trim() || title;
+}
+
+function asChoice(show: Show): Choice {
+	const name = baseAnimeName(show.english ?? show.romaji);
+	const romaji = baseAnimeName(show.romaji);
+	return { id: show.id, name, other: name !== romaji ? romaji : null, cover: show.cover };
+}
 
 /**
  * A guess (an AniList id from the names list) or a give-up (null). Another season of the same
@@ -565,11 +591,12 @@ function allShows(): Map<number, Show> {
 
 /** Every anime the guess box can offer: all the levels' lists together, so the box doesn't hint at the level. */
 export function guessNames(): { id: number; name: string; other: string | null }[] {
-	return [...allShows().values()].map((show) => ({
-		id: show.id,
-		name: show.english ?? show.romaji,
-		other: show.english && show.english !== show.romaji ? show.romaji : null
-	}));
+	const unique = new Map<string, ReturnType<typeof asChoice>>();
+	for (const show of allShows().values()) {
+		const choice = asChoice(show);
+		if (!unique.has(choice.name)) unique.set(choice.name, choice);
+	}
+	return [...unique.values()].map(({ id, name, other }) => ({ id, name, other }));
 }
 
 /* ------------------------------------------------------------------ best streaks */

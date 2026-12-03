@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { confirmAction } from '$lib/confirm.svelte';
+	import { askText, confirmAction } from '$lib/confirm.svelte';
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
 	import Profile from './Profile.svelte';
@@ -26,6 +26,7 @@
 		switches: { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean };
 		sync: boolean;
 		lastSync: { at: number; sent: number; got: number; error: string } | null;
+		conflicts?: { at: number; title: string; field: string; local: string; remote: string; winner: 'local' | 'remote' }[];
 		library: { on: boolean; last: LibraryRound | null; nameOnly: number };
 		removals: boolean;
 		computerName: string;
@@ -46,6 +47,9 @@
 	let linkCode = $state('');
 	let otherCode = $state('');
 	let linkProblem = $state('');
+	let deleting = $state(false);
+	let deleteProblem = $state('');
+	let deleted = $state(false);
 
 	let waitingForGoogle = $state(false);
 	/** Before the library's first round: what it would do, with Go and Cancel. */
@@ -112,7 +116,7 @@
 	async function leave() {
 		const yes = await confirmAction({
 			title: 'Go offline?',
-			message: 'Friends and syncing stop until you go back online. Nothing is lost.',
+			message: 'This computer pauses friends and syncing. Your Online account is kept, and you can go back online anytime.',
 			confirmLabel: 'Go offline'
 		});
 		if (!yes) return;
@@ -235,17 +239,30 @@
 		}, 4000);
 	}
 
-	async function signOut() {
-		const yes = await confirmAction({
-			title: 'Sign out?',
-			message: 'This profile goes back to having no friends or synced progress here. Your account keeps everything.',
-			confirmLabel: 'Sign out'
+	async function deleteAccount() {
+		const account = status?.account;
+		if (!account || deleting) return;
+		deleteProblem = '';
+		const confirmation = await askText({
+			title: `Delete the Online account for ${account.name}?`,
+			message: 'This permanently deletes your friends, profile look and picture, messages, and the synced copy of your library and progress on the server. All linked computers are disconnected from this account, and Online pauses on this computer. Your local library stays. Type DELETE to confirm.',
+			placeholder: 'Type DELETE',
+			confirmLabel: 'Delete account'
 		});
-		if (!yes) return;
-		await cloud('signout', 'POST', {});
-		await post({ action: 'sync', on: false });
-		await post({ action: 'library', on: false });
-		await load();
+		if (confirmation === null) return;
+		if (confirmation !== 'DELETE') {
+			deleteProblem = 'Account not deleted. Type DELETE to confirm.';
+			return;
+		}
+		deleting = true;
+		const answer = await cloud('account/delete', 'POST', { account: account.id, confirmation }).catch(() => null);
+		if (answer?.ok) {
+			deleted = true;
+			await load();
+		} else {
+			deleteProblem = answer?.data?.error ?? "Couldn't delete your Online account";
+		}
+		deleting = false;
 	}
 
 
@@ -260,7 +277,11 @@
 {:else if !status.connected && status.joined}
 	<section>
 		<h2>Offline for now</h2>
-		<p class="muted">Nothing is sent while offline. Your friends are kept.</p>
+		{#if deleted}
+			<p>Your Online account was deleted. Your local library is still here. Going back online starts with a new account.</p>
+		{:else}
+			<p class="muted">Nothing is sent from this computer while offline. Your Online account is kept.</p>
+		{/if}
 		<div><button type="button" class="btn btn-primary" onclick={comeBack} disabled={working}>{working ? 'Connecting…' : 'Go back online'}</button></div>
 		{#if problem}<p class="msg bad">{problem}</p>{/if}
 	</section>
@@ -316,10 +337,10 @@
 			{#if linkCode}<strong class="code tabular">{linkCode}</strong><span class="faint">15 minutes</span>{/if}
 		</div>
 		<form onsubmit={useOtherCode}>
-			<label for="other">Code from another computer</label>
+			<label for="other">Sign in with a recovery code or a code from another computer</label>
 			<div class="row">
-				<input id="other" type="text" bind:value={otherCode} autocomplete="off" spellcheck="false" maxlength="12" />
-				<button type="submit" class="btn" disabled={!otherCode.trim()}>Join</button>
+				<input id="other" type="text" bind:value={otherCode} autocomplete="off" spellcheck="false" maxlength="40" />
+				<button type="submit" class="btn" disabled={!otherCode.trim()}>Sign in</button>
 			</div>
 		</form>
 		{#if linkProblem}<p class="msg bad">{linkProblem}</p>{/if}
@@ -376,7 +397,18 @@
 			{#if status.library.last?.longNotes}<p class="faint small">{status.library.last.longNotes === 1 ? '1 review is too long to send and stays' : `${status.library.last.longNotes} reviews are too long to send and stay`} on this computer.</p>{/if}
 			{#if status.library.nameOnly}<p class="faint small">{status.library.nameOnly === 1 ? '1 title typed in by name stays' : `${status.library.nameOnly} titles typed in by name stay`} on this computer only.</p>{/if}
 		{/if}
-		<div><button type="button" class="btn" onclick={signOut}>Sign out</button></div>
+		{#if status.conflicts?.length}
+			<details>
+				<summary>Sync conflict history</summary>
+				<ul>
+					{#each status.conflicts as item}
+						<li><strong>{item.title}</strong> · {item.field} · {when(item.at)}<br />
+							This computer: {item.local} · Other computer: {item.remote} · Kept {item.winner === 'local' ? 'this computer’s value' : 'the other computer’s value'}
+						</li>
+					{/each}
+				</ul>
+			</details>
+		{/if}
 	</section>
 
 	<section>
@@ -420,8 +452,16 @@
 
 
 	<section>
-		<div><button type="button" class="btn" onclick={leave}>Go offline</button></div>
+		<p class="muted">Pause Online on this computer without deleting your account.</p>
+		<div><button type="button" class="btn" onclick={leave} disabled={deleting}>Go offline</button></div>
 	</section>
+	{#if status.account}
+		<section class="account-deletion">
+			<p class="muted">Permanently remove your Online account from all linked computers. Your local library stays.</p>
+			<div><button type="button" class="btn delete-account" onclick={deleteAccount} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete account'}</button></div>
+			{#if deleteProblem}<p class="msg bad" role="alert">{deleteProblem}</p>{/if}
+		</section>
+	{/if}
 {/if}
 
 <style>
@@ -430,6 +470,15 @@
 		flex-direction: column;
 		gap: 10px;
 		margin-bottom: 28px;
+	}
+
+	.account-deletion {
+		border-top: 1px solid var(--rule);
+		padding-top: 18px;
+	}
+
+	.delete-account {
+		color: color-mix(in srgb, var(--rating-bad) 70%, var(--ink));
 	}
 
 	h2 {

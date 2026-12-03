@@ -3,6 +3,7 @@ export { trendingPeopleTmdb, searchPeopleTmdb };
 import { normalizeTitle, withoutQualifier, type SearchResult } from './types';
 import { watchRegion as getWatchRegion } from './providers';
 import { hasNumberToSwap, numbersAsDigits } from '../../numberWords';
+import { keepBounded } from '../boundedCache';
 
 export { hasTmdbKey };
 export type { SearchResult, BrowseFilters };
@@ -198,7 +199,7 @@ async function wikiDidYouMean(query: string): Promise<string | null> {
 		const data = (await res.json()) as { query?: { searchinfo?: { suggestion?: string } } };
 		const suggestion = data.query?.searchinfo?.suggestion?.trim() || null;
 		const cleaned = suggestion && normalizeTitle(suggestion) !== key ? suggestion : null;
-		suggestionCache.set(key, { at: Date.now(), value: cleaned });
+		keepBounded(suggestionCache, key, { at: Date.now(), value: cleaned }, 256);
 		return cleaned;
 	} catch {
 		return null;
@@ -320,7 +321,7 @@ export async function browsePage(
 			refreshing.add(key);
 			fetchBrowsePage(category, mode, page, region, filters)
 				.then((data) => {
-					if (data.length) browseCache.set(key, { data, time: Date.now() });
+					if (data.length) keepBounded(browseCache, key, { data, time: Date.now() }, 256);
 				})
 				.catch(() => {})
 				.finally(() => refreshing.delete(key));
@@ -329,7 +330,7 @@ export async function browsePage(
 	}
 
 	const data = await fetchBrowsePage(category, mode, page, region, filters);
-	if (data.length > 0) browseCache.set(key, { data, time: Date.now() });
+	if (data.length > 0) keepBounded(browseCache, key, { data, time: Date.now() }, 256);
 	return data;
 }
 

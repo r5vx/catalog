@@ -18,7 +18,7 @@
  * hear the news otherwise, and each ping counts toward the meeting point's free daily allowance
  * (Durable Object requests, 100,000 a day). Closed two minutes after the last one goes.
  */
-import { pushAddress } from './online';
+import { onlineServerInfo, pushAddress } from './online';
 
 export type News = { t: 'msg'; to: string; id: number } | { t: 'room'; code: string } | { t: 'live'; live: boolean } | { t: 'resync' };
 
@@ -42,14 +42,13 @@ let pinger: ReturnType<typeof setInterval> | undefined;
 let lastHeard = 0;
 let lastTick = 0;
 let closing: ReturnType<typeof setTimeout> | undefined;
-/** The meeting point said whether it has bells (GET /v1/info), and when. */
-let hasBells: { url: string; yes: boolean; at: number } | null = null;
+let hasBells: boolean | null = null;
 
 /** The socket is open: news comes the moment it happens. */
 export const pushLive = () => live;
 
 /** For /api/diagnostics: whether it's open, how many screens listen, tries failed in a row, and whether the meeting point has bells. */
-export const pushState = () => ({ live, listening: listeners.size, failures, serverHasBells: hasBells?.yes ?? null });
+export const pushState = () => ({ live, listening: listeners.size, failures, serverHasBells: hasBells });
 
 /** Hears every piece of news (and `live` changes); answers how to stop hearing. */
 export function listenForNews(run: (news: News) => void): () => void {
@@ -120,21 +119,6 @@ function tryLater(wait = WAITS[Math.min(failures, WAITS.length - 1)]): void {
 	retry.unref?.();
 }
 
-/** Whether the meeting point has bells (an older one doesn't: it's then asked again in an hour, and nothing else is tried). */
-async function serverHasBells(url: string): Promise<boolean> {
-	if (hasBells && hasBells.url === url && Date.now() - hasBells.at < RECHECK_EVERY) return hasBells.yes;
-	try {
-		const response = await fetch(`${url}/v1/info`, { signal: AbortSignal.timeout(15_000) });
-		const info = (await response.json().catch(() => null)) as { push?: number } | null;
-		if (!response.ok) return false;
-		hasBells = { url, yes: info?.push === 1, at: Date.now() };
-		return hasBells.yes;
-	} catch {
-		// (Not reached: asked again at the next try, not kept.)
-		return false;
-	}
-}
-
 async function connect(): Promise<void> {
 	clearTimeout(retry);
 	if (!wanted || socket) return;
@@ -146,9 +130,11 @@ async function connect(): Promise<void> {
 	}
 	// (Nobody listening: opened when someone is.)
 	if (!listeners.size) return;
-	if (!(await serverHasBells(where.url))) {
+	const info = await onlineServerInfo();
+	hasBells = info ? info.push === 1 : null;
+	if (info?.push !== 1) {
 		failures++;
-		return tryLater(hasBells && !hasBells.yes ? RECHECK_EVERY : undefined);
+		return tryLater(info ? RECHECK_EVERY : undefined);
 	}
 	if (!wanted || socket || !listeners.size) return;
 	let opened = 0;

@@ -28,7 +28,7 @@
 	type Try = { text: string; verdict: 'wrong' | 'artist' | 'skip' };
 	type Song = { id: number; title: string; artist: string; artistId: number; cover: string | null; album: string | null };
 	type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
-	type Found = { id: number; title: string; artist: string; artistId: number };
+	type Found = { id: number; title: string; artist: string; artistId: number; cover?: string | null };
 	type Today = { genre: string; label: string; play: { tries: Try[]; done: boolean; won: boolean }; stats: Stats; answer: Song | null; msToNext: number; choices?: Found[] };
 	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; best: number; choices?: Found[] };
 
@@ -200,12 +200,12 @@
 		pickGenre(answer.key);
 	}
 
-	async function send(guess: Found | null) {
+	async function send(guess: Found | null, multiple = false) {
 		if (!game || done) return;
 		const response = await fetch('/api/catasong', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(endlessMode && endless ? { token: endless.token, guess } : { genre: data.genre, guess })
+			body: JSON.stringify(endlessMode && endless ? { token: endless.token, guess, multiple } : { genre: data.genre, guess, multiple })
 		}).catch(() => null);
 		if (!response?.ok) return;
 		const answer = await response.json();
@@ -256,8 +256,8 @@
 		}
 	}
 
-	function songMenu(event: MouseEvent, song: Found) {
-		menuItems = [{ label: `Guess ${song.title}`, run: () => void send(song) }];
+	function songMenu(event: MouseEvent, song: Found, multiple = false) {
+		menuItems = [{ label: `Guess ${song.title}`, run: () => void send(song, multiple) }];
 		at = menuAt(event, menuItems.length);
 	}
 
@@ -441,13 +441,14 @@
 				{#if !done && !loading && game && pickFromFour && game.choices?.length}
 					<div class="choices">
 						{#each game.choices as song (song.id)}
-							{@const missed = tries.some((t) => t.text === `${song.title} · ${song.artist}`)}
-							<button type="button" class="choice-btn" class:wrong={missed} disabled={missed} onclick={() => send(song)} oncontextmenu={(event) => songMenu(event, song)}>
+							<button type="button" class="choice-btn" onclick={() => send(song, true)} oncontextmenu={(event) => songMenu(event, song, true)}>
+								{#if song.cover}<img class="choice-art" src={song.cover} alt="" loading="lazy" />{/if}
 								<span>{song.title}</span>
 								<span class="choice-alt">{song.artist}</span>
 							</button>
 						{/each}
 					</div>
+					<p class="choice-rule">A wrong pick ends the round. Skip to hear more before you choose.</p>
 					<div class="choice-skip">
 						<button type="button" class="skip" onclick={() => send(null)}>
 							{step + 1 < steps.length ? `Skip +${+(steps[step + 1] - steps[step]).toFixed(1)}s` : 'Give up'}
@@ -516,6 +517,8 @@
 </div>
 
 <style>
+	.choice-art { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
+	.choice-rule { font-size: .85rem; }
 	.page {
 		position: relative;
 		min-height: 100%;
@@ -780,12 +783,6 @@
 	}
 	.choice-btn:disabled {
 		cursor: default;
-	}
-	.choice-btn.wrong {
-		border-color: color-mix(in srgb, #e5484d 60%, transparent);
-		background: color-mix(in srgb, #e5484d 15%, var(--sunk));
-		color: var(--ink-faint);
-		text-decoration: line-through;
 	}
 	.choice-alt {
 		font-weight: 500;

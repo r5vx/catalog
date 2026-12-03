@@ -74,11 +74,11 @@
 	];
 
 	/** Filters live in the URL, so a search you liked is a link you can keep. */
-	function setParam(key: string, value: string, replaceState = false) {
+	function setParam(key: string, value: string) {
 		const params = new URLSearchParams(window.location.search);
 		if (value) params.set(key, value);
 		else params.delete(key);
-		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true, replaceState });
+		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
 	}
 
 	function setParams(pairs: Record<string, string>) {
@@ -122,7 +122,7 @@
 	const activeShelf = $derived(data.shelves[0] ?? null);
 	function onSearch() {
 		clearTimeout(typing);
-		typing = setTimeout(() => setParam('q', searchText, true), 150);
+		typing = setTimeout(() => setParam('q', searchText), 150);
 	}
 
 	function onBrowseKeydown(e: KeyboardEvent) {
@@ -358,7 +358,8 @@
 		}
 	});
 
-	afterNavigate(async ({ from, to }) => {
+	afterNavigate(async ({ from, to, type }) => {
+		if (type === 'popstate') searchText = data.q;
 		const saved = returnToShelf;
 		returnToShelf = undefined;
 		if (!saved || !to || saved.href !== to.url.pathname + to.url.search ||
@@ -405,7 +406,9 @@
 	{#each TABS as tab (tab.value)}
 		<button
 			type="button"
-			class:active={data.cat === tab.value}
+			class="btn action-chip"
+			class:btn-primary={data.cat === tab.value}
+			aria-pressed={data.cat === tab.value}
 			onclick={() => setParam('cat', tab.value)}
 		>
 			{pm ? p(tab.label) : tab.label}
@@ -417,8 +420,9 @@
 			{#each MODES as option (option.value)}
 				<button
 					type="button"
-					class="mode"
-					class:active={data.mode === option.value}
+					class="btn action-chip mode"
+					class:btn-primary={data.mode === option.value}
+					aria-pressed={data.mode === option.value}
 					onclick={() => setParam('mode', option.value === 'trending' ? '' : option.value)}
 				>
 					{pm ? p(option.label) : option.label}
@@ -442,7 +446,7 @@
 		<div class="browse-filter-wrap" bind:this={browseFilterPanel}>
 			<button
 				type="button"
-				class="btn browse-filter-trigger"
+				class="btn action-chip browse-filter-trigger"
 				class:on={browseFilterCount > 0}
 				aria-expanded={browseFilterOpen}
 				onclick={(e) => { e.stopPropagation(); browseFilterOpen = !browseFilterOpen; }}
@@ -725,24 +729,8 @@
 	}
 
 	.tabs button {
-		background: none;
-		border: 1px solid transparent;
-		border-radius: 100px;
 		padding: 5px 13px;
 		font-size: 0.86rem;
-		color: var(--ink-soft);
-		cursor: pointer;
-	}
-
-	.tabs button:hover {
-		color: var(--ink);
-	}
-
-	.tabs button.active {
-		background: var(--accent-bg);
-		border-color: var(--accent);
-		color: var(--accent);
-		font-weight: 600;
 	}
 
 	/* Pushed to the far end: a different question from which category. */
@@ -758,12 +746,6 @@
 	.mode {
 		padding: 4px 12px;
 		font-size: 0.82rem;
-	}
-
-	.tabs .mode.active {
-		background: var(--accent);
-		border-color: transparent;
-		color: var(--accent-ink);
 	}
 
 	.browse-toolbar {

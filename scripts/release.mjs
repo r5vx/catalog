@@ -29,6 +29,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from 'no
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { releaseDownloads } from './release-downloads.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const packageFile = join(root, 'package.json');
@@ -182,7 +183,7 @@ if (run('npm', ['run', 'build']).status !== 0) {
 }
 
 console.log('\n— Packaging the desktop app —');
-run('npx', ['electron-builder', '--win', 'dir', `-c.directories.output=${OUT}`]);
+run('npx', ['electron-builder', '--win', 'dir', '--x64', `-c.directories.output=${OUT}`]);
 
 if (!existsSync(join(root, UNPACKED, 'Catalog.exe'))) {
 	abort('No app was produced. See the errors above.');
@@ -224,6 +225,7 @@ run('npx', [
 	'electron-builder',
 	'--win',
 	'nsis',
+	'--x64',
 	'--prepackaged',
 	UNPACKED,
 	`-c.directories.output=${OUT}`,
@@ -298,6 +300,7 @@ function tokenFromEnvFile() {
 const token = process.env.GH_TOKEN || tokenFromEnvFile();
 const { owner, repo } = manifest.build.publish[0];
 const tag = `v${next}`;
+const downloadButtons = releaseDownloads({ owner, repo, tag, version: next, installerName });
 
 /** What GitHub says when a token is missing the one permission that matters. */
 function explain(status, body) {
@@ -347,6 +350,10 @@ async function upload() {
 				body: `${notes}
 
 ---
+
+### Download Catalog
+
+${downloadButtons}
 
 **Windows** — Download **Catalog-Setup-${next}.exe** below. Copies already installed update themselves.
 
@@ -416,6 +423,7 @@ if (!token) {
 	console.log(`and attach BOTH of these from the ${OUT} folder:`);
 	console.log(`  ${installerName}`);
 	console.log(`  ${manifestName}`);
+	console.log(`\nPaste this into the release description to add the download buttons:\n${downloadButtons}`);
 	console.log('\nThe .yml is what tells an installed Catalog that a new version exists.');
 	process.exit(0);
 }

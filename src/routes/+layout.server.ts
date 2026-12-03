@@ -28,7 +28,9 @@ function whoIsWatching(request: Request, getClientAddress: () => string) {
 }
 
 /** The accent colour and the sort list are wanted app-wide, so they load once. */
-export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies }) => {
+export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies, url }) => {
+	// TV preview can select a different profile on the same device.
+	void url.pathname;
 	const settings = readSettings();
 	const seen = cookies.get(WHATS_NEW_SEEN);
 	const updateCard = whatsNewCard(seen);
@@ -64,6 +66,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 	const onlineMe = online ? (keptMe(currentProfile()) ?? { id: '', name: '', avatar: 0 }) : null;
 
 	return {
+		playbackProfile: currentProfile(),
 		onlineMe,
 		// The status beside My profile (online, away, dnd, invisible).
 		onlineStatus: online ? statusOf(currentProfile()) : 'online',

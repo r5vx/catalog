@@ -256,7 +256,7 @@ function lookLater(): void {
 
 /** Back to Catalog after a while away: asked now, not at the next turn. */
 function lookNowIfStale(): void {
-	if (!document.hidden && !inRoom() && Date.now() - lastLook > ASK_TALKING) void look();
+	if (!document.hidden && !inRoom() && Date.now() - lastLook > (chat.live ? ASK_SAFETY : ASK_TALKING)) void look();
 }
 
 let running = false;

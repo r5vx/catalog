@@ -6,7 +6,7 @@
 	 */
 	import { page } from '$app/state';
 	import { STATUSES } from '$lib/constants';
-	import { groupMatches, type ImportRow, type ListItem, type ListSite } from '$lib/listImport';
+	import { groupMatches, matchListBatches, type ImportRow, type ListItem, type ListSite } from '$lib/listImport';
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import type { PageData } from './$types';
 
@@ -33,7 +33,6 @@
 	type Row = ImportRow & { selected: string; include: boolean; have: boolean };
 	let rows = $state<Row[]>([]);
 	let unmatched = $state<string[]>([]);
-	let have = new Set<string>();
 	let tab = $state<'add' | 'have' | 'none'>('add');
 	let outcome = $state({ imported: 0, skipped: 0 });
 
@@ -76,20 +75,13 @@
 	async function match(items: ListItem[]) {
 		stage = 'matching';
 		progress = { done: 0, total: items.length };
-		const matched: { item: ListItem; options: SearchResult[] }[] = [];
-		have = new Set();
-		for (let i = 0; i < items.length; i += 20) {
-			const answer = await fetch('/api/import/match-list', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ items: items.slice(i, i + 20) })
-			})
-				.then((r) => (r.ok ? r.json() : null))
-				.catch(() => null);
-			for (const m of answer?.matched ?? []) matched.push(m);
-			for (const key of answer?.have ?? []) have.add(key);
-			progress = { done: Math.min(items.length, i + 20), total: items.length };
+		const answer = await matchListBatches(items, (done) => { progress = { done, total: items.length }; }).catch(() => null);
+		if (!answer) {
+			problem = "Some titles couldn't be checked. Try again.";
+			stage = 'pick';
+			return;
 		}
+		const { matched, have } = answer;
 		unmatched = matched.filter((m) => !m.options.length).map((m) => m.item.title);
 		rows = groupMatches(matched).map((row) => {
 			const inLibrary = have.has(row.options[0].key);

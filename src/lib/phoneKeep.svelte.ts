@@ -12,6 +12,7 @@ export type KeptMeta = {
 	kind: 'film' | 'episode' | 'replay';
 	title: string;
 	year: string;
+	tmdbId?: number;
 	season: number;
 	episode: number;
 	episodeName: string | null;
@@ -158,7 +159,7 @@ export async function sendKeptPlaces(): Promise<void> {
 			await fetch('/api/watch/progress', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: meta.title, type, season: meta.season, episode: meta.episode, currentTime: where.place, duration: where.duration, posterUrl: meta.poster ?? '' })
+				body: JSON.stringify({ title: meta.title, type, year: meta.year, tmdbId: meta.tmdbId, season: meta.season, episode: meta.episode, currentTime: where.place, duration: where.duration, posterUrl: meta.poster ?? '' })
 			}).catch(() => {});
 		}
 		delete places[id];

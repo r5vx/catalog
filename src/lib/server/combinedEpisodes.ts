@@ -46,6 +46,8 @@ import { xumoFiles, withXumo } from './sources/xumo';
 import { plexFiles, withPlex } from './sources/plex';
 import { plutoFiles, withPluto } from './sources/pluto';
 import { tubiFiles, withTubi } from './sources/tubi';
+import { timed, type ResolveTiming } from './resolveTiming';
+import { warmMalEpisodeLookup } from './metadata/skiptimes';
 
 /**
  * 7Movies', Movy's and Vidfast's copies of a film or episode, listed by its TMDB id without asking
@@ -83,7 +85,7 @@ export type ListedEpisode = EpisodeInfo & {
 };
 
 /** `partial`: other sources were too slow to wait for this time; they'll be ready next time. */
-export type EpisodeList = { seasons: number[]; episodes: ListedEpisode[]; qualities: string[]; partial?: boolean };
+export type EpisodeList = { seasons: number[]; episodes: ListedEpisode[]; qualities: string[]; partial?: boolean; pendingSources?: string[] };
 
 export type TmdbSeason = { number: number; name: string; count: number; airDate: string | null };
 /** `anime`: Japanese animation, the shows other sources are asked about. */
@@ -330,13 +332,13 @@ function wholeSeriesNumbers(episodes: ListedEpisode[], show: TmdbShow): Map<numb
  *
  * `lengths`: each Showbox season's length, when worked out already; otherwise its last episode.
  */
-async function onShowboxSeasons(
-	others: Map<string, AniwaveCopies>,
+async function onShowboxSeasons<T>(
+	others: Map<string, T>,
 	showbox: ListedEpisode[],
 	show: TmdbShow,
-	title: string,
+	seriesStarts: () => Promise<number[]>,
 	lengths: Map<number, number> | null
-): Promise<Map<string, AniwaveCopies> | null> {
+): Promise<Map<string, T> | null> {
 	const seasons = lengths
 		? [...lengths.keys()].sort((a, b) => a - b)
 		: [...new Set(showbox.map((e) => e.season))].filter((n) => n > 0).sort((a, b) => a - b);
@@ -355,8 +357,8 @@ async function onShowboxSeasons(
 		return season > 0 ? episodesBefore(show, season) + episode : 0;
 	};
 	const last = Math.max(0, ...[...others.keys()].map(toCount));
-	const starts = new Set(await aniwaveSeriesStarts(show, title));
 	const endsWithTmdb = tmdbSeasonEnds(show).includes(total);
+	const starts = new Set(endsWithTmdb ? [] : await seriesStarts());
 	const linedUp =
 		endsWithTmdb ||
 		seasons.every((n) => {
@@ -366,7 +368,7 @@ async function onShowboxSeasons(
 	if (!linedUp) return null;
 
 	const lastSeason = seasons[seasons.length - 1];
-	const moved = new Map<string, AniwaveCopies>();
+	const moved = new Map<string, T>();
 	for (const [key, files] of others) {
 		// Specials aren't counted in; they stay in Specials.
 		if (key.startsWith('0-')) {
@@ -377,7 +379,8 @@ async function onShowboxSeasons(
 		if (!at) continue;
 		// Past the end of Showbox's seasons, when those end where a TMDB season does: TMDB's
 		// next seasons follow on as new ones (Black Clover's 2026 season is Showbox's season 5).
-		if (at > total && endsWithTmdb) {
+		if (at > total) {
+			if (!endsWithTmdb) continue;
 			const [season, episode] = key.split('-').map(Number);
 			const firstAfter = show.seasons.filter((s) => s.number > 0 && episodesBefore(show, s.number) >= total);
 			const index = firstAfter.sort((a, b) => a.number - b.number).findIndex((s) => s.number === season);
@@ -396,6 +399,44 @@ async function onShowboxSeasons(
 const order = (a: ListedEpisode, b: ListedEpisode) =>
 	(a.season === 0 ? 1000 : a.season) - (b.season === 0 ? 1000 : b.season) || a.episode - b.episode;
 
+/** Start the lookups that use only the show's identity, not Showbox's episode coordinates. */
+export function discoverEpisodes(title: string, year: string, showboxId: number, timing?: ResolveTiming) {
+	return timed(timing, 'tmdb-show', () => tmdbShow(title, year)).then(show => {
+		if (!show) return null;
+		let partial = false;
+		const wait = showboxId ? 4000 : 10000;
+		const listSource = (name: string, work: () => Promise<Map<string, FileOption[]>>) =>
+			timed(timing, name, work).catch(() => { partial = true; return new Map<string, FileOption[]>(); });
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const aniwave = show.anime ? timed(timing, 'aniwave-list', () => Promise.race([
+			aniwaveFiles(show, title, timing),
+			new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), showboxId ? 6000 : 30000); })
+		]).finally(() => clearTimeout(timer))) : Promise.resolve(null);
+		const free = Promise.all([
+			listSource('xumo-list', () => xumoFiles(show, wait)),
+			listSource('plex-list', () => plexFiles(show, wait)),
+			listSource('pluto-list', () => plutoFiles(show, wait)),
+			listSource('tubi-list', () => tubiFiles(show, wait)),
+			listSource('official-list', () => channelFiles(show, showboxId ? 4000 : 15000))
+		]);
+		const seasons = show.seasons.filter(s => s.number > 0 && s.count > 0);
+		const dated = timed(timing, 'tmdb-air-dates', () => Promise.all(seasons.map(async s => [s, await airDates(show.id, s.number)] as const)));
+		let kickassPending = false;
+		const kickass = show.anime
+			? timed(timing, 'kickassanime-list', () => kaaFiles(show, title, showboxId ? 6000 : 15000, () => { kickassPending = true; }))
+			: Promise.resolve(new Map<string, FileOption[]>());
+		if (show.anime) void timed(timing, 'hianime-identity', () => warmMalEpisodeLookup(title)).catch(() => {});
+		// Observe rejections even if the Febbox listing failed or is still in flight.
+		const lists = Promise.all([aniwave, dated, free]);
+		void lists.catch(() => {});
+		void kickass.catch(() => {});
+		return { show, lists, kickass, kickassPending: () => kickassPending, partial: () => partial };
+	}).catch(error => {
+		console.warn('[episodes] could not start discovery:', error);
+		return null;
+	});
+}
+
 /**
  * The main entry's episodes, plus any other entry's, plus greyed-out placeholders.
  * Anything that goes wrong leaves the main list as it was.
@@ -404,19 +445,24 @@ export async function combineEpisodes(
 	main: EpisodeList,
 	mainTitle: string,
 	mainShowboxId: number,
-	year: string
+	year: string,
+	timing?: ResolveTiming,
+	discovery = discoverEpisodes(mainTitle, year, mainShowboxId, timing),
+	onShowboxReady?: (episodes: ListedEpisode[]) => void
 ): Promise<EpisodeList> {
 	try {
-		const show = await tmdbShow(mainTitle, year);
-		if (!show) return main;
+		const found = await discovery;
+		if (!found) return main;
+		const { show } = found;
 
 		const episodes: ListedEpisode[] = main.episodes.map((e) => ({ ...e }));
 		const have = new Set(episodes.map((e) => `${e.season}-${e.episode}`));
 		const qualities = new Set(main.qualities);
 
-		const companions = mainShowboxId ? await findCompanions(mainTitle, mainShowboxId, show, main) : [];
+		const companions = mainShowboxId ? await timed(timing, 'showbox-companions', () => findCompanions(mainTitle, mainShowboxId, show, main)) : [];
 		const listings = companions.map((companion) =>
-			listEpisodes(`https://www.febbox.com/share/${companion.shareKey}`).then((value) => ({ value }), (error: unknown) => ({ error }))
+			timed(timing, 'febbox-companion-list', () => listEpisodes(`https://www.febbox.com/share/${companion.shareKey}`))
+				.then((value) => ({ value }), (error: unknown) => ({ error }))
 		);
 		let companionRefused = false;
 		for (const [index, companion] of companions.entries()) {
@@ -441,42 +487,52 @@ export async function combineEpisodes(
 		}
 
 		// Episodes Showbox numbered from the series' start, moved to their own seasons.
+		const mappedShowbox = timing?.begin('showbox-numbering');
 		const lengths = wholeSeriesNumbers(episodes, show);
 		if (lengths) {
 			have.clear();
 			for (const e of episodes) have.add(`${e.season}-${e.episode}`);
 		}
 
-		// Other sources and greyed-out placeholders go by TMDB's numbering — only when Showbox
-		// numbers seasons the same way, or they'd point at the wrong episodes.
+		// Compare against Showbox before adding anything from another provider.
+		const showboxEpisodes = [...episodes];
+		onShowboxReady?.(showboxEpisodes);
 		const count = (n: number) => episodes.filter((e) => e.season === n).length;
 		const sameNumbering = [...new Set(episodes.map((e) => e.season))].every((n) => {
 			const tmdb = show.seasons.find((s) => s.number === n);
-			return tmdb ? count(n) <= tmdb.count : n === 0;
+			return n === 0 || Boolean(tmdb && episodes.every((e) => e.season !== n || e.episode <= tmdb.count));
 		});
+		mappedShowbox?.();
+		let starts: Promise<number[]> | undefined;
+		const seriesStarts = () => starts ??= timed(timing, 'aniwave-season-starts', () => aniwaveSeriesStarts(show, mainTitle, timing));
+		const inPlayerOrder = async <T>(mapped: Map<string, T>) =>
+			sameNumbering || !mapped.size ? mapped : await onShowboxSeasons(mapped, showboxEpisodes, show, seriesStarts, lengths) ?? new Map<string, T>();
 
 		// Aniwave's copies: alongside Showbox's files where both have an episode (Showbox's
 		// stay first), and on their own where only Aniwave has it. Waited on for six seconds at
 		// most when Showbox has the show (a slower answer is kept for next time); longer when
 		// another source is all there is.
 		let partial = companionRefused;
-		let others: Map<string, AniwaveCopies> | null = null;
-		if (show.anime) {
-			const wait = mainShowboxId ? 6000 : 30000;
-			others = await Promise.race([
-				aniwaveFiles(show, mainTitle),
-				new Promise<null>((resolve) => setTimeout(() => resolve(null), wait))
-			]);
-			if (!others) partial = true;
+		const pendingSources: string[] = [];
+		const pending = (source: string) => () => { partial = true; pendingSources.push(source); };
+		const placeAniwaveCopies = async (others: Map<string, AniwaveCopies> | null): Promise<Map<string, AniwaveCopies> | null> => {
+			if (!show.anime) return null;
+			if (!others) pending('Aniwave')();
 			// Showbox numbering seasons its own way (Re:Zero: TMDB has one season of 85, Showbox
 			// four): Aniwave's episodes are moved onto Showbox's seasons, or left out if they
 			// can't be lined up for certain.
 			else if (!sameNumbering) {
 				// When the seasons can't be lined up, the specials still can: they're numbered on their own.
 				const specials = new Map([...others].filter(([key]) => key.startsWith('0-')));
-				others = (await onShowboxSeasons(others, episodes, show, mainTitle, lengths)) ?? specials;
+				const placed = await timed(timing, 'aniwave-mapping', () => inPlayerOrder(others));
+				return placed.size ? placed : specials;
 			}
-		}
+			return others;
+		};
+		const [aniwave, dated, free] = await found.lists;
+		partial ||= found.partial();
+		const others = await placeAniwaveCopies(aniwave);
+		const [xumo, plex, pluto, tubi, channel] = await timed(timing, 'free-source-mapping', () => Promise.all(free.map(inPlayerOrder)));
 		if (others) {
 			// OVAs and specials go after any specials Showbox already has, never onto one of them.
 			const showboxSpecials = Math.max(0, ...episodes.filter((e) => e.season === 0).map((e) => e.episode));
@@ -491,32 +547,23 @@ export async function combineEpisodes(
 			}
 		}
 
-		// 7Movies and Movy: every episode TMDB says is out, by TMDB's own numbering (the same as
-		// their players use), alongside the other sources' copies. Only when Showbox numbers
-		// seasons the same way.
-		if (sameNumbering) {
-			const out = show.seasons.filter((s) => s.number > 0 && s.count > 0);
-			const wait = mainShowboxId ? 4000 : 10000;
-			const missedList = () => { partial = true; return new Map<string, FileOption[]>(); };
-			// Fetch independent lists together. Merge them below in source-priority order.
-			const [dated, xumo, plex, pluto, tubi, channel] = await Promise.all([
-				Promise.all(out.map(async (s) => [s, await airDates(show.id, s.number)] as const)),
-				xumoFiles(show, wait).catch(missedList), plexFiles(show, wait).catch(missedList),
-				plutoFiles(show, wait).catch(missedList), tubiFiles(show, wait).catch(missedList),
-				channelFiles(show, mainShowboxId ? 4000 : 15000).catch(missedList)
-			]);
+		// Keep the TMDB coordinates in share keys; only the player's episode slots are renumbered.
+		{
+			const probes = new Map<string, { files: FileOption[]; vidfastCandidate: string; airDate: string }>();
 			for (const [season, dates] of dated) {
 				for (let episode = 1; episode <= season.count; episode++) {
 					const aired = dates.get(episode);
 					if (!aired || !hasAired(aired)) continue;
 					const what = { type: 'tv' as const, id: show.id, season: season.number, episode };
-					const files = unasked(what);
-					const listed = episodes.find((e) => e.season === season.number && e.episode === episode);
-					const vidfastCandidate = vidfastShareKey(what);
-					if (listed) { listed.files = [...listed.files, ...files]; listed.vidfastCandidate = vidfastCandidate; }
-					else episodes.push({ season: season.number, episode, files, vidfastCandidate });
-					have.add(`${season.number}-${episode}`);
+					probes.set(`${season.number}-${episode}`, { files: unasked(what), vidfastCandidate: vidfastShareKey(what), airDate: aired });
 				}
+			}
+			for (const [key, { files, vidfastCandidate, airDate }] of await timed(timing, 'tmdb-episode-mapping', () => inPlayerOrder(probes))) {
+				const [season, episode] = key.split('-').map(Number);
+				const listed = episodes.find((e) => e.season === season && e.episode === episode);
+				if (listed) { listed.files = [...listed.files, ...files]; listed.vidfastCandidate = vidfastCandidate; listed.airDate ??= airDate; }
+				else episodes.push({ season, episode, files, vidfastCandidate, airDate });
+				have.add(key);
 			}
 
 			// Free ad-supported VOD sources matched by TMDB numbering.
@@ -572,27 +619,34 @@ export async function combineEpisodes(
 			for (const e of episodes) if (e.season > 0) last.set(e.season, Math.max(last.get(e.season) ?? 0, e.episode));
 			const before = (season: number) => [...last].filter(([s]) => s < season).reduce((n, [, count]) => n + count, 0);
 			const listed = episodes.filter((e) => e.season > 0 && e.files.length > 0).map((e) => ({ season: e.season, episode: e.episode, overall: before(e.season) + e.episode }));
-			const hianime = await hianimeFiles(show, mainTitle, listed, mainShowboxId ? 6000 : 15000);
+			const wait = mainShowboxId ? 6000 : 15000;
+			const [hianime, all, kickass] = await Promise.all([
+				timed(timing, 'hianime-list', () => hianimeFiles(show, mainTitle, listed, wait, pending('HiAnime'))),
+				timed(timing, 'allanime-list', () => allanimeFiles(show, mainTitle, wait, pending('AllAnime'))),
+				found.kickass
+			]);
+			if (found.kickassPending()) pending('KickAssAnime')();
+			const [allanime, kaa] = await timed(timing, 'anime-episode-mapping', () => Promise.all([inPlayerOrder(all), inPlayerOrder(kickass)]));
 			for (const e of episodes) {
 				const files = hianime.get(`${e.season}-${e.episode}`);
 				if (files) e.files = [...e.files, ...files];
-			}
-			// AllAnime (sources/allanime.ts) and KickAssAnime (sources/kickassanime.ts) in parallel.
-			const [allanime, kaa] = await Promise.all([
-				allanimeFiles(show, mainTitle, mainShowboxId ? 6000 : 15000),
-				kaaFiles(show, mainTitle, mainShowboxId ? 6000 : 15000)
-			]);
-			for (const e of episodes) {
-				const kaaF = kaa.get(`${e.season}-${e.episode}`);
+				const kaaF = kaa?.get(`${e.season}-${e.episode}`);
 				if (kaaF) e.files = [...e.files, ...kaaF];
-				const allF = allanime.get(`${e.season}-${e.episode}`);
+				const allF = allanime?.get(`${e.season}-${e.episode}`);
 				if (allF) e.files = [...e.files, ...allF];
 			}
 			// Nyaa last (sources/nyaa.ts, when turned on): a torrent is the slowest to start, so it's
 			// asked only when picked or when everything else has failed (WatchPlayer's linkFor).
 			if (nyaaOn()) {
+				const indexed = new Map<string, { season: number; episode: number }>();
+				for (const s of show.seasons.filter((s) => s.number > 0)) {
+					for (let episode = 1; episode <= s.count; episode++)
+						indexed.set(`${s.number}-${episode}`, { season: s.number, episode });
+				}
+				const coords = await inPlayerOrder(indexed);
 				for (const e of episodes) {
-					if (e.season > 0 && e.files.length) e.files = [...e.files, ...nyaaCopy({ type: 'tv', id: show.id, season: e.season, episode: e.episode })];
+					const slot = coords.get(`${e.season}-${e.episode}`);
+					if (slot && e.files.length) e.files = [...e.files, ...nyaaCopy({ type: 'tv', id: show.id, ...slot })];
 				}
 			}
 		}
@@ -617,6 +671,7 @@ export async function combineEpisodes(
 			seasons,
 			episodes,
 			qualities: [...qualities].sort((a, b) => parseInt(b) - parseInt(a)),
+			...(pendingSources.length ? { pendingSources } : {}),
 			...(partial ? { partial } : {})
 		};
 	} catch (error) {
