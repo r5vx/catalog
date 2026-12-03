@@ -194,8 +194,10 @@ function serviceOf(title: string): string {
 	return title.match(/\b(CR|AMZN|NF|BILI|HIDIVE|DSNP|ADN|ABEMA|B-Global|Baha)\b/i)?.[1].toUpperCase() ?? '';
 }
 
+export const releaseHasEnglishDub = (title: string) => /\b(?:dual[\s._-]*audio|(?:english|eng)[\s._-]+dub(?:bed)?)\b/i.test(title);
+
 function rank(title: string): number {
-	let score = 0;
+	let score = releaseHasEnglishDub(title) ? 3 : 0;
 	if (/multi|dual/i.test(title)) score += 2;
 	// Dub-only copies often carry no subtitles at all.
 	if (/english dub/i.test(title)) score += 0.5;
@@ -232,17 +234,13 @@ export async function toshoSubtitles(
 		return found;
 	};
 	const counted = overall && overall !== episode ? overall : 0;
-	const queries = names.flatMap((n) => [
-		`${n} S${pad(season)}E${pad(episode)}`,
-		`${n} ${pad(episode)}`,
-		...(counted ? [`${n} ${pad(counted)}`] : [])
-	]);
 	const singles = new Map<number, Release>();
-	for (const r of await ask(queries)) {
-		const single = (r.num_files ?? 1) === 1;
-		if (!single || !isThisShow(r.title, names)) continue;
-		if (isEpisode(r.title, season, episode) || (counted && isEpisode(r.title, 1, counted))) singles.set(r.id, r);
-	}
+	const collect = (releases: Release[]) => {
+		for (const r of releases) {
+			if ((r.num_files ?? 1) !== 1 || !isThisShow(r.title, names)) continue;
+			if (isEpisode(r.title, season, episode) || (counted && isEpisode(r.title, 1, counted))) singles.set(r.id, r);
+		}
+	};
 
 	// Up to three copies of the episode, looked at together, best-looking first; one with the
 	// dub's captions wins.
@@ -251,22 +249,26 @@ export async function toshoSubtitles(
 		lists.find((english) => english.some((t) => t.label === 'English CC')) ??
 		lists.find((english) => english.some((t) => t.label === 'English')) ??
 		lists.find((english) => english.length);
+	collect(await ask(names.map((n) => `${n} S${pad(season)}E${pad(episode)}`)));
 	const ranked = [...singles.values()].sort(byRank);
-	const fromSingles = await Promise.all(ranked.slice(0, 3).map((r) => englishTracks({ page: `/view/${r.id}`, title: r.title })));
-	// No dub captions in those: up to three copies from other services. Re:Zero S3E8's Crunchyroll
-	// copies have none at all (two uploads each of two of them filled the top places); only
-	// Amazon's has them (ToonsHub AMZN), seventh (owner, 2026-11-19: E2-E7 had them).
-	if (!fromSingles.some((english) => english.some((t) => t.label === 'English CC')) && ranked.length > 3) {
-		const looked = new Set(ranked.slice(0, 3).map((r) => serviceOf(r.title)));
-		const others: Release[] = [];
-		for (const r of ranked.slice(3)) {
-			const service = serviceOf(r.title);
-			if (looked.has(service)) continue;
-			looked.add(service);
-			others.push(r);
-			if (others.length === 3) break;
-		}
-		fromSingles.push(...(await Promise.all(others.map((r) => englishTracks({ page: `/view/${r.id}`, title: r.title })))));
+	const services = new Set<string>();
+	const first = ranked.filter((r) => {
+		const service = serviceOf(r.title);
+		if (!service || services.has(service)) return false;
+		services.add(service);
+		return true;
+	}).slice(0, 3);
+	for (const r of ranked) if (first.length < 3 && !first.includes(r)) first.push(r);
+	const fromSingles = await Promise.all(first.map((r) => englishTracks({ page: `/view/${r.id}`, title: r.title })));
+	// If none has usable dub captions, try up to three more copies.
+	if (!fromSingles.some((english) => english.some((t) => t.label === 'English CC'))) {
+		collect(await ask(names.flatMap((n) => [
+			`${n} ${pad(episode)}`,
+			...(counted ? [`${n} ${pad(counted)}`] : [])
+		])));
+		const tried = new Set(first.map((r) => r.id));
+		const others = [...singles.values()].filter((r) => !tried.has(r.id)).sort(byRank).slice(0, 3);
+		fromSingles.push(...await Promise.all(others.map((r) => englishTracks({ page: `/view/${r.id}`, title: r.title }))));
 	}
 	const single = best(fromSingles);
 	if (single?.some((t) => t.label === 'English CC')) return single;
@@ -335,6 +337,21 @@ function cueShare(text: string): number {
 	return spoken.filter((l) => /\[[^\]]{2,}\]|♪/.test(l)).length / spoken.length;
 }
 
+function cueCount(text: string): number {
+	return (text.match(/^(?:Dialogue:\s|\s*(?:\d+:)?\d{2}:\d{2}[.,]\d+\s+-->)/gm) ?? []).length;
+}
+
+function differentDialogue(translation: string, captions: string): boolean {
+	const words = (text: string) => new Set(spokenLines(text).join(' ')
+		.replace(/\{[^}]*\}|\[[^\]]*\]|<[^>]*>|\\[Nn]/g, ' ')
+		.toLowerCase().match(/\b[a-z]{6,}\b/g) ?? []);
+	const left = words(translation);
+	const right = words(captions);
+	const shorter = Math.min(left.size, right.size);
+	if (shorter < 120) return false;
+	return [...left].filter((word) => right.has(word)).length / shorter < 0.35;
+}
+
 /**
  * A release's English text subtitles, named: "English CC" (the dub's captions), "English", and
  * "English Signs". Newer releases name their tracks ("English (SDH)"). Older ones only say
@@ -342,9 +359,7 @@ function cueShare(text: string): number {
  * inside and the one full of sound cues is the captions. Kept for a week.
  */
 async function englishTracks(copy: Copy): Promise<ToshoSubtitle[]> {
-	// "3": lists made before scrambled files were dropped (2026-10-21), and empty ones kept from a
-	// page that couldn't be had (tracksOf), are looked at again.
-	const key = `tosho-english3|${copy.page}`;
+	const key = `tosho-english5|${copy.page}`;
 	const known = saved<ToshoSubtitle[]>(key, 7 * 24 * HOUR);
 	if (known) return known;
 
@@ -353,20 +368,31 @@ async function englishTracks(copy: Copy): Promise<ToshoSubtitle[]> {
 	if (!tracks) return [];
 	const english = tracks.filter(([, label]) => /\[eng,/i.test(label) && TEXT.test(label));
 	const plain = english.filter(([, label]) => !forced(label));
-	let captions = plain.filter(([, label]) => /SDH|CC|hearing/i.test(label)).map(([path]) => path);
+	const dubRelease = releaseHasEnglishDub(copy.title);
+	let captions = plain.filter(([, label]) => /\b(?:SDH|CC|hearing)\b/i.test(label)).map(([path]) => path);
 	/** Unnamed tracks that turned out to be signs only, or that wouldn't download. */
 	const signs: string[] = [];
 	const broken: string[] = [];
+	const reads = new Map<string, Promise<string>>();
+	const read = (path: string) => {
+		const url = `${SITE}${path}`;
+		let content = reads.get(path);
+		if (!content) {
+			content = Promise.resolve(savedSubtitle(url) || downloadSubtitle(url));
+			reads.set(path, content);
+		}
+		return content;
+	};
 
 	if (!captions.length && plain.length) {
 		const ass = plain.filter(([, label]) => /, ASS\]/i.test(label));
 		const srt = plain.filter(([, label]) => /, SRT\]/i.test(label));
 		// Crunchyroll's usual shape: the translation is ASS, the captions SRT.
-		if (plain.length === 2 && ass.length === 1 && srt.length === 1) captions = [srt[0][0]];
+		if (dubRelease && plain.length === 2 && ass.length === 1 && srt.length === 1) captions = [srt[0][0]];
 		else {
 			// Unnamed: looked inside. Near-empty is signs only (or nothing), and the one full of
 			// sound cues is the captions — even when it's the only track (a dub copy's).
-			const looked = await Promise.all(plain.map(async ([path]) => [path, await downloadSubtitle(`${SITE}${path}`)] as const));
+			const looked = await Promise.all(plain.map(async ([path]) => [path, await read(path)] as const));
 			const shares: [string, number][] = [];
 			for (const [path, text] of looked) {
 				const lines = spokenLines(text).length;
@@ -377,10 +403,24 @@ async function englishTracks(copy: Copy): Promise<ToshoSubtitle[]> {
 			const best = [...shares].sort((a, b) => b[1] - a[1])[0];
 			// (A lone track only needs to be full of cues; several need one clearly ahead.)
 			const others = shares.filter((x) => x !== best).map((x) => x[1]);
-			if (best && best[1] >= 0.08 && best[1] > 2 * Math.max(0, ...others)) captions = [best[0]];
+			if (dubRelease && best && best[1] >= 0.08 && best[1] > 2 * Math.max(0, ...others)) captions = [best[0]];
 		}
 	}
 
+	// AnimeTosho can link another show's file even under a release's labeled CC track.
+	let complete = true;
+	const reference = plain.find(([path]) => !captions.includes(path) && !signs.includes(path) && !broken.includes(path));
+	if (!dubRelease) captions = [];
+	if (captions.length) {
+		const [translation, ...dub] = await Promise.all([reference ? read(reference[0]) : Promise.resolve(''), ...captions.map(read)]);
+		const baseline = cueCount(translation);
+		complete = !reference || baseline > 0;
+		for (const [i, path] of captions.entries()) {
+			const count = cueCount(dub[i]);
+			if (!count) complete = false;
+			if (!count || (reference && (!baseline || count < 0.75 * baseline || differentDialogue(translation, dub[i])))) broken.push(path);
+		}
+	}
 	let plainCount = 0;
 	const named = english.filter(([path]) => !broken.includes(path)).map(([path, label]) => {
 		let name = captions.includes(path) ? 'English CC' : forced(label) || signs.includes(path) ? 'English Signs' : 'English';
@@ -388,7 +428,7 @@ async function englishTracks(copy: Copy): Promise<ToshoSubtitle[]> {
 		if (name === 'English' && ++plainCount > 1) name = `English ${plainCount}`;
 		return { label: name, lang: 'en', url: `${SITE}${path}`, release: copy.title };
 	});
-	saveOrderCache(key, named, Date.now());
+	if (complete) saveOrderCache(key, named, Date.now());
 	return named;
 }
 

@@ -19,16 +19,21 @@ import {
 	getSavedShowboxMatch,
 	saveShowboxMatch,
 	forgetShowboxMatch,
-	watchedEpisodesForTitle
+	watchedEpisodesForTitle,
+	progressIdentityForRelease,
+	savedEpisodeCopy,
+	upNextEpisodeShare,
+	libraryProgressTmdbId
 } from '$lib/server/db/queries';
+import { currentProfile } from '$lib/server/profile';
 import { pickFile, PREFERRED_QUALITY } from '$lib/watch';
 import { fetchAlternativeTitles, tmdbGet } from '$lib/server/metadata/tmdb';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
-import { combineEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
+import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
 import { aniwaveFilm } from '$lib/server/sources';
 import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { sourceHasNot } from '$lib/server/sourceAnswers';
-import { confirmedVidfast, parseVidfastShareKey } from '$lib/server/sources/vidfast';
+import { confirmedVidfast, parseVidfastShareKey, vidfastStream } from '$lib/server/sources/vidfast';
 import { vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
@@ -40,9 +45,12 @@ import { tubiFilm, withTubi } from '$lib/server/sources/tubi';
 import { plexFilm, withPlex } from '$lib/server/sources/plex';
 import { plutoFilm, withPluto } from '$lib/server/sources/pluto';
 import { officialMovies } from '$lib/server/sources/official';
+import { archiveMovies } from '$lib/server/sources/archive';
+import { discoveredFilmCopies } from '$lib/server/sources/freeFilms';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { measureFilmAhead } from '$lib/server/copySharpness';
 import { downloadLikelyAhead } from '$lib/server/downloadAheadAsk';
+import { ResolveTiming, timed } from '$lib/server/resolveTiming';
 import type { RequestHandler } from './$types';
 
 /**
@@ -80,15 +88,17 @@ async function tmdbFilmId(title: string, year: string): Promise<number | null> {
 }
 
 /** 7Movies' and Movy's copies of a film, which play alongside (or instead of) Showbox's. */
-async function filmCopies(title: string, year: string): Promise<FileOption[]> {
-	const id = await tmdbFilmId(title, year).catch(() => null);
-	if (!id) return [];
-	const official = await officialMovies(title, year, id);
+async function filmCopies(title: string, year: string, knownId: number): Promise<FileOption[]> {
+	const id = knownId || await tmdbFilmId(title, year).catch(() => null);
+	const archive = archiveMovies(title, year);
+	if (!id) return archive;
 	const what = { type: 'movie' as const, id, season: 0, episode: 0 };
 	// (Not a source's that said lately it hasn't got the film: picked, it failed at once.)
 	// Nyaa's copy last, for an anime film, when it's turned on (sources/nyaa.ts).
 	// Xumo Play, Plex, and Pluto TV free copies, when matched by name and year.
-	const [anime, xumo, tubi, plex, pluto] = await Promise.all([
+	const [official, discovered, anime, xumo, tubi, plex, pluto] = await Promise.all([
+		officialMovies(title, year, id),
+		discoveredFilmCopies(id, title, year).catch(() => []),
 		nyaaOn() ? Promise.race([isAnimeFilm(title, year).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]) : null,
 		xumoFilm(title, year),
 		tubiFilm(title, year),
@@ -96,7 +106,8 @@ async function filmCopies(title: string, year: string): Promise<FileOption[]> {
 		plutoFilm(title, year)
 	]);
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
-	return [...official, ...freeCopies, ...(anime ? nyaaCopy(what) : [])];
+	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
+	return [...official, ...archive, ...verified, ...freeCopies, ...(anime ? nyaaCopy(what) : [])];
 }
 
 async function findOnShowbox(title: string, type: string, year: string) {
@@ -109,15 +120,16 @@ async function findOnShowbox(title: string, type: string, year: string) {
  * Not on Showbox at all: a show other sources have (7Movies; Aniwave for anime). Same
  * one-list-per-show numbering as everything else. Null when no source has it.
  */
-async function fromOtherSources(title: string, year: string) {
+async function fromOtherSources(title: string, year: string, timing?: ResolveTiming) {
 	const seasonPart = title.match(/\s+(season|s)\s*(\d+)\s*$/i);
 	const base = seasonPart ? title.replace(/\s+(season|s)\s*\d+\s*$/i, '').trim() : title;
 	// A later season's year isn't the year the show started.
 	const showYear = seasonPart ? '' : year;
-	const show = await tmdbShow(base, showYear);
+	const show = await timed(timing, 'fallback-tmdb-show', () => tmdbShow(base, showYear));
 	if (!show) return null;
-	const episodes = await combineEpisodes({ seasons: [], episodes: [], qualities: [] }, base, 0, showYear);
-	if (!episodes.episodes.some((e) => e.available !== false && e.files.length)) return null;
+	const episodes = await timed(timing, 'combined-episodes', () =>
+		combineEpisodes({ seasons: [], episodes: [], qualities: [] }, base, 0, showYear, timing));
+	if (!episodes.episodes.some((e) => e.available !== false && (e.files.length || e.vidfastCandidate))) return null;
 	return { title: base, episodes, startSeason: seasonPart ? Number(seasonPart[2]) : 0 };
 }
 
@@ -133,6 +145,7 @@ interface ResolveCache {
 }
 const resolveCache = new Map<string, ResolveCache>();
 const RESOLVE_TTL = 30 * 60 * 1000;
+const completingResumes = new Map<string, Promise<ResolveCache>>();
 
 /**
  * The video link for the episode the player will most likely start, fetched now, while the rest
@@ -144,6 +157,24 @@ const RESOLVE_TTL = 30 * 60 * 1000;
  */
 /** The title other sources' links were last warmed for. */
 let warming = '';
+let warmingFilm = '';
+const warmedFilms = new Map<number, number>();
+
+function warmFilmLinks(title: string, year: string, tmdb: number): void {
+	const request = JSON.stringify([title, year]);
+	warmingFilm = request;
+	const wanted = () => warmingFilm === request;
+	void (tmdb > 0 && Number.isSafeInteger(tmdb) ? Promise.resolve(tmdb) : tmdbFilmId(title, year)).then(id => {
+		const now = Date.now();
+		if (!id || !wanted() || now - (warmedFilms.get(id) ?? 0) < 4 * 60_000) return;
+		warmedFilms.set(id, now);
+		if (warmedFilms.size > 250) for (const [film, at] of warmedFilms) if (now - at >= 4 * 60_000) warmedFilms.delete(film);
+		const what = { type: 'movie' as const, id };
+		if (!sourceHasNot('7Movies', what)) void vidriftStream(`vidrift:movie:${id}:0:0:avc`).catch(() => {});
+		if (!sourceHasNot('Movy', what)) void movyStream(`movy:movie:${id}:0:0`, false, { start: wanted, keep: wanted }).catch(() => {});
+		if (!sourceHasNot('Vidfast', what)) void vidfastStream(`vidfast:movie:${id}:0:0`).catch(() => {});
+	}).catch(() => {});
+}
 
 function warmLikelyEpisode(list: EpisodeList, share: string, title: string, startSeason: number, asked: { season: number; episode: number }) {
 	if (!list.episodes.length) return;
@@ -159,8 +190,9 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 		}
 		if (!target && startSeason) target = episodes.find((e) => e.season === startSeason);
 	}
-	target ??= episodes[0];
 	const plays = (e: (typeof episodes)[number]) => e.available !== false && e.files.length > 0;
+	if (asked.season && asked.episode && (!target || !plays(target))) return;
+	target ??= episodes[0];
 	if (!plays(target)) target = episodes.find((e) => e.season === target!.season && plays(e)) ?? episodes.find(plays);
 	if (!target) return;
 	// No Showbox copy: 7Movies' and Movy's links are looked up now instead, as checks that make
@@ -199,16 +231,23 @@ export const GET: RequestHandler = async (event) => {
 	const params = event.url.searchParams;
 	const key = `${params.get('title')?.trim().toLowerCase()}:${params.get('type') ?? ''}:${params.get('year') ?? ''}`;
 	const before = lookingUp.get(key);
-	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => lookUp(event.url));
+	const timing = params.get('timing') === '1' ? new ResolveTiming() : undefined;
+	const queued = before && timing?.begin('queue');
+	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => {
+		queued?.();
+		return lookUp(event.url, timing);
+	});
 	lookingUp.set(key, mine);
 	try {
-		return await mine;
+		const response = await mine;
+		if (timing) response.headers.set('Server-Timing', timing.header());
+		return response;
 	} finally {
 		if (lookingUp.get(key) === mine) lookingUp.delete(key);
 	}
 };
 
-async function lookUp(url: URL): Promise<Response> {
+async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = url.searchParams.get('type') ?? '';
 	// For series the player picks the episode itself, then asks for that stream.
@@ -218,10 +257,25 @@ async function lookUp(url: URL): Promise<Response> {
 	const asked = { season: Number(url.searchParams.get('resume_s') ?? 0), episode: Number(url.searchParams.get('resume_e') ?? 0) };
 
 	if (!title) return error(400, 'Missing title');
+	const progress = progressIdentityForRelease(title, type, year);
+	const knownId = progress?.tmdbId || libraryProgressTmdbId(title, type, year);
+	if (warm && type === 'movie') warmFilmLinks(title, year, knownId || Number(url.searchParams.get('tmdb')));
 
-	const dated = await ambiguousRelease(title, type, year);
+	const dated = await timed(timing, 'release-identity', () => ambiguousRelease(title, type, year));
 	const cacheKey = `${title.toLowerCase()}:${type}:${year}${dated ? ':dated' : ''}`;
-	const cached = resolveCache.get(cacheKey);
+	const runtimeKey = knownId ? `${cacheKey}:tmdb:${knownId}` : cacheKey;
+	const cached = resolveCache.get(runtimeKey);
+	const setup = unaskedSetup();
+	const continuationKey = JSON.stringify([runtimeKey, setup, currentProfile()]);
+	const completing = url.searchParams.get('resume_finish') === '1' ? completingResumes.get(continuationKey) : undefined;
+	const reuse = completing ? await timed(timing, 'resume-completion', () => completing) :
+		cached && Date.now() - cached.time < RESOLVE_TTL && cached.setup === setup ? cached : undefined;
+	const resumeCopy = !reuse && warm && type === 'tv' && url.searchParams.get('resume_fast') === '1' &&
+		Number.isSafeInteger(asked.season) && asked.season > 0 && Number.isSafeInteger(asked.episode) && asked.episode > 0 &&
+		readSettings().febboxToken
+		? (progress && savedEpisodeCopy(progress.title, year, asked.season, asked.episode)) ??
+			upNextEpisodeShare(title, year, asked.season, asked.episode, knownId, dated)
+		: undefined;
 	let matchTitle = '';
 	let matchId = 0;
 	let matchType = '';
@@ -238,16 +292,19 @@ async function lookUp(url: URL): Promise<Response> {
 	 * seasons went back to another source's 2 that way (2026-11-23).
 	 */
 	let standIn = false;
+	let resumeFid = 0;
+	let resumeShareKey = '';
 
-	if (cached && Date.now() - cached.time < RESOLVE_TTL && cached.setup === unaskedSetup()) {
-		matchTitle = cached.match.title;
-		matchId = cached.match.id;
-		matchType = cached.match.type;
-		matchPosterUrl = cached.match.posterUrl;
-		shareKey = cached.shareKey;
-		episodeData = cached.episodes;
-		movieFileList = cached.files;
-		startSeason = cached.startSeason;
+	if (reuse) {
+		if (!completing) timing?.begin('episode-cache-hit')();
+		matchTitle = reuse.match.title;
+		matchId = reuse.match.id;
+		matchType = reuse.match.type;
+		matchPosterUrl = reuse.match.posterUrl;
+		shareKey = reuse.shareKey;
+		episodeData = reuse.episodes;
+		movieFileList = reuse.files;
+		startSeason = reuse.startSeason;
 		if (warm && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked);
 	} else {
 		// Remembered from an earlier session: skips the Showbox search, but re-lists so new episodes show.
@@ -257,16 +314,18 @@ async function lookUp(url: URL): Promise<Response> {
 		const kept = getSavedShowboxMatch(cacheKey);
 		const saved = kept?.shareKey ? kept : null;
 		let restored = false;
+		let discovery: ReturnType<typeof discoverEpisodes> | undefined;
 		/** Playing from another source because Showbox's folder came back empty this time. */
 		let otherInstead = false;
 		if (saved) {
 			const shareUrl = `https://www.febbox.com/share/${saved.shareKey}`;
 			if (saved.type === 'tv') {
-				const listed = await listing(listEpisodes(shareUrl));
+				discovery = discoverEpisodes(saved.title, year, saved.showboxId, timing);
+				const listed = await timed(timing, 'febbox-list', () => listing(listEpisodes(shareUrl)));
 				if ('busy' in listed) showboxBusy = listed.busy;
 				else if (listed.value.episodes.length) { episodeData = listed.value; restored = true; }
 			} else {
-				const [listed, sevenMovies] = await Promise.all([listing(listMovieFiles(shareUrl)), filmCopies(title, year)]);
+				const [listed, sevenMovies] = await Promise.all([listing(listMovieFiles(shareUrl)), filmCopies(title, year, knownId)]);
 				if ('busy' in listed) {
 					// Febbox busy: the match stays; 7Movies plays meanwhile, and Showbox's files join
 					// when the player asks again.
@@ -288,7 +347,7 @@ async function lookUp(url: URL): Promise<Response> {
 			} else if (saved.type === 'tv') {
 				// Busy, or an empty folder (which can be the host acting up too): the match is kept,
 				// and another source plays it in the meantime if it has it.
-				const other = await fromOtherSources(saved.title, year);
+				const other = await fromOtherSources(saved.title, year, timing);
 				if (other) {
 					matchTitle = other.title;
 					matchType = 'tv';
@@ -305,7 +364,7 @@ async function lookUp(url: URL): Promise<Response> {
 		}
 
 		if (!restored && !otherInstead) {
-			let match = await findOnShowbox(title, type, year);
+			let match = await timed(timing, 'showbox-search', () => findOnShowbox(title, type, year));
 
 			if (!match) {
 				const seasonPart = title.match(/\s+(season|s)\s*(\d+)\s*$/i);
@@ -314,7 +373,7 @@ async function lookUp(url: URL): Promise<Response> {
 					const cleaned = title.replace(/\s+(season|part|s)\s*\d+\s*$/i, '').trim();
 					if (cleaned.length >= 2) {
 						const forceType = seasonPart ? 'tv' : type;
-						match = await findOnShowbox(cleaned, forceType, year);
+						match = await timed(timing, 'showbox-search-qualified', () => findOnShowbox(cleaned, forceType, year));
 						if (match && seasonPart) startSeason = Number(seasonPart[2]);
 					}
 				}
@@ -323,12 +382,12 @@ async function lookUp(url: URL): Promise<Response> {
 			if (!match && !dated) {
 				const altTitles: string[] = [];
 				const tmdbType = type === 'movie' ? 'movie' as const : 'tv' as const;
-				const tmdbAlts = await fetchAlternativeTitles(title, tmdbType);
+				const [tmdbAlts, romaji] = await Promise.all([
+					timed(timing, 'tmdb-alternative-titles', () => fetchAlternativeTitles(title, tmdbType)),
+					type === 'tv' || !type ? timed(timing, 'anilist-romaji', () => fetchRomajiTitle(title)) : null
+				]);
 				altTitles.push(...tmdbAlts);
-				if (type === 'tv' || !type) {
-					const romaji = await fetchRomajiTitle(title);
-					if (romaji && !altTitles.includes(romaji)) altTitles.push(romaji);
-				}
+				if (romaji && !altTitles.includes(romaji)) altTitles.push(romaji);
 				const origWords = new Set(title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1));
 				for (const alt of altTitles) {
 					const candidate = await findOnShowbox(alt, type, year);
@@ -344,21 +403,22 @@ async function lookUp(url: URL): Promise<Response> {
 			const hadShowboxHit = Boolean(match);
 			const fallbackType = type || match?.type;
 			if (match && !match.id && match.slug) match.id = await resolveSlugId(match.slug, match.type);
-			const link = match?.id ? await getFebboxLink(match.id, match.type) : null;
+			const matched = match;
+			const link = matched?.id ? await timed(timing, 'showbox-share', () => getFebboxLink(matched.id, matched.type)) : null;
 			const sk = link && extractShareKey(link);
 			if (!sk) match = null;
 			const missing = hadShowboxHit ? 'no_link' : 'not_found';
 			if (!match && fallbackType === 'movie') {
 				// A film Showbox doesn't have: an anime one from Aniwave (Re:Zero's Memory Snow),
 				// any from 7Movies (Thor: Love and Thunder).
-				const [anime, sevenMovies] = await Promise.all([aniwaveFilm(title, year), filmCopies(title, year)]);
+				const [anime, sevenMovies] = await Promise.all([aniwaveFilm(title, year), filmCopies(title, year, knownId)]);
 				const film = [...(anime ?? []), ...sevenMovies];
 				if (!film.length) return json({ error: missing });
 				matchTitle = title;
 				matchType = 'movie';
 				movieFileList = film;
 			} else if (!match) {
-				const other = await fromOtherSources(title, year);
+				const other = await fromOtherSources(title, year, timing);
 				if (!other) return json({ error: missing });
 				matchTitle = other.title;
 				matchType = 'tv';
@@ -374,13 +434,14 @@ async function lookUp(url: URL): Promise<Response> {
 				shareKey = sk;
 
 				if (match.type === 'tv') {
-					const answer = await listing(listEpisodes(link));
+					discovery = discoverEpisodes(matchTitle, year, matchId, timing);
+					const answer = await timed(timing, 'febbox-list', () => listing(listEpisodes(link)));
 					if ('busy' in answer) showboxBusy = answer.busy;
 					const listed = 'busy' in answer ? { seasons: [], episodes: [], qualities: [] } : answer.value;
 					episodeData = listed;
 					if (!listed.episodes.length) {
 						// Same as above: another source plays it while Showbox's folder is busy or empty.
-						const other = await fromOtherSources(match.title, year);
+						const other = await fromOtherSources(match.title, year, timing);
 						if (!other) return json(showboxBusy ? { error: 'busy', retryIn: showboxBusy } : { error: 'no_file' });
 						matchTitle = other.title;
 						episodeData = other.episodes;
@@ -390,7 +451,7 @@ async function lookUp(url: URL): Promise<Response> {
 					}
 				} else {
 					// Showbox's files, then 7Movies' (played when Showbox's won't, or picked).
-					const [answer, sevenMovies] = await Promise.all([listing(listMovieFiles(link)), filmCopies(title, year)]);
+					const [answer, sevenMovies] = await Promise.all([listing(listMovieFiles(link)), filmCopies(title, year, knownId)]);
 					if ('busy' in answer) {
 						showboxBusy = answer.busy;
 						otherInstead = true;
@@ -417,22 +478,51 @@ async function lookUp(url: URL): Promise<Response> {
 		// the list, and episodes no one has yet show greyed out. (Already done for a show only
 		// other sources have.)
 		if (warm && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked);
-		if (matchType === 'tv' && episodeData && shareKey) {
-			episodeData = await combineEpisodes(episodeData as EpisodeList, matchTitle, matchId, year);
-		}
-
-		// Not kept when another source was too slow this time (so it joins on the next visit), or
-		// when Showbox's folder came back empty (so Showbox is back as soon as it answers again).
 		standIn = otherInstead;
-		if (!(episodeData as EpisodeList | undefined)?.partial && !otherInstead) resolveCache.set(cacheKey, {
-			match: { id: matchId, title: matchTitle, type: matchType, posterUrl: matchPosterUrl },
-			shareKey,
-			episodes: episodeData,
-			files: movieFileList,
-			startSeason,
-			time: Date.now(),
-			setup: unaskedSetup()
-		});
+		const keep = (episodes: unknown): ResolveCache => {
+			const result = {
+				match: { id: matchId, title: matchTitle, type: matchType, posterUrl: matchPosterUrl },
+				shareKey,
+				episodes,
+				files: movieFileList,
+				startSeason,
+				time: Date.now(),
+				setup
+			};
+			// A provisional or incomplete list must not stand in for the full list on other visits.
+			if (!(episodes as EpisodeList | undefined)?.partial && !standIn && unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
+			return result;
+		};
+		if (matchType === 'tv' && episodeData && shareKey) {
+			const main = episodeData as EpisodeList;
+			const verified = resumeCopy?.shareKey ? Promise.withResolvers<EpisodeList>() : undefined;
+			const combined = timed(timing, 'combined-episodes', () =>
+				combineEpisodes(main, matchTitle, matchId, year, timing, discovery, resumeCopy && verified && ((episodes) => {
+					const target = episodes.find(ep => ep.season === asked.season && ep.episode === asked.episode);
+					if (!target || target.available === false ||
+						!target.files.some(f => !f.source && f.fid > 0 &&
+							(f.shareKey || target.shareKey || shareKey) === resumeCopy.shareKey &&
+							(!resumeCopy.fid || f.fid === resumeCopy.fid))) return;
+					verified.resolve({
+						seasons: [target.season], episodes: [{ ...target, files: [...target.files] }],
+						qualities: main.qualities, partial: true, pendingSources: ['Other sources']
+					});
+				}))).then(keep);
+			const first = verified ? await Promise.race([
+				combined.then(result => ({ result })),
+				verified.promise.then(provisional => ({ provisional }))
+			]) : { result: await combined };
+			if ('result' in first) episodeData = first.result.episodes;
+			else {
+				episodeData = first.provisional;
+				resumeFid = resumeCopy!.fid;
+				resumeShareKey = resumeCopy!.shareKey!;
+				completingResumes.set(continuationKey, combined);
+				void combined.finally(() => setTimeout(() => {
+					if (completingResumes.get(continuationKey) === combined) completingResumes.delete(continuationKey);
+				}, 60_000).unref()).catch(() => {});
+			}
+		} else keep(episodeData);
 	}
 
 	const { febboxToken } = readSettings();
@@ -447,12 +537,14 @@ async function lookUp(url: URL): Promise<Response> {
 		return [copy, ...list.filter((file) => file.shareKey !== copy.shareKey)];
 	};
 	const libraryEntry = findEntryByTitle(matchTitle, year, matchType);
+	const progressTitle = (matchType === type ? progress?.title : null) ?? (dated ? `${title} (${year})` : matchTitle);
+	const tmdbSeries = matchType === 'tv' ? await timed(timing, 'tmdb-response', () => tmdbShow(matchTitle, year)) : null;
 	// The library's poster, else TMDB's (Showbox's can be missing or broken, and a show only
 	// another source has has none) — it's what Continue Watching shows.
 	const tmdbPoster = libraryEntry?.posterUrl
 		? null
 		: matchType === 'tv'
-			? (await tmdbShow(matchTitle, year))?.poster
+			? tmdbSeries?.poster
 			: !matchPosterUrl
 				? await tmdbFilmPoster(matchTitle, year)
 				: null;
@@ -492,7 +584,8 @@ async function lookUp(url: URL): Promise<Response> {
 		}
 
 		return json({
-			title: dated ? `${title} (${year})` : matchTitle,
+			title: progressTitle,
+			tmdbId: (matchType === type ? knownId : 0) || tmdbSeries?.id,
 			showboxId: matchId,
 			type: matchType,
 			shareKey,
@@ -500,6 +593,7 @@ async function lookUp(url: URL): Promise<Response> {
 			fid: firstFile?.fid ?? 0,
 			hasToken: Boolean(febboxToken),
 			febboxAccount: febboxAccountsName(),
+			...(resumeShareKey ? { resumeShareKey, ...(resumeFid ? { resumeFid } : {}) } : {}),
 			episodes: epData,
 			audioLanguage: audioLanguageName(dub),
 			debug: streamDebug,
@@ -516,7 +610,7 @@ async function lookUp(url: URL): Promise<Response> {
 		});
 	}
 
-	const filmId = await tmdbFilmId(matchTitle, year);
+	const filmId = (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year);
 	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast');
 	const files = withDub([...otherFilms, ...(filmId ? confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }) : [])]);
 	if (!files.length) return json({ error: 'no_file' });
@@ -541,7 +635,8 @@ async function lookUp(url: URL): Promise<Response> {
 	}
 
 	return json({
-		title: dated ? `${title} (${year})` : matchTitle,
+		title: progressTitle,
+		tmdbId: filmId,
 		showboxId: matchId,
 		type: matchType,
 		shareKey,

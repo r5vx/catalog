@@ -134,11 +134,11 @@
 				</p>
 			{/if}
 
-			<a href="/notes/{data.note.id}/history" class="btn">
+			<a href="/notes/{data.note.id}/history" class="btn action-chip">
 				🕘 Version history{data.versionCount ? ` (${data.versionCount})` : ''}
 			</a>
 
-			<button type="button" class="btn btn-danger" onclick={remove}>Delete this page</button>
+			<button type="button" class="btn action-chip btn-danger" onclick={remove}>Delete this page</button>
 		</div>
 	{/if}
 {/if}

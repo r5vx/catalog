@@ -4,8 +4,8 @@
  *
  * The server keeps the chosen picture as app-icon.png beside the library and tells us where it is
  * (src/lib/server/appIcon.ts), at start and whenever it changes. Windows shortcuts only take .ico
- * files, so one is made from it here. Back to the pink circle: the shortcuts point at Catalog.exe's
- * own icon again.
+ * files, so one is made from it here. The default shortcut icon lives outside the install folder
+ * too: NSIS can temporarily remove Catalog.exe while keeping the .lnk that targets it.
  *
  * Shortcuts are looked at on every start too, since an update puts the installer's back.
  */
@@ -61,7 +61,7 @@ function shortcutFiles() {
 
 const same = (a, b) => path.resolve(a || '.').toLowerCase() === path.resolve(b || '.').toLowerCase();
 
-/** Points Catalog's shortcuts at `icon` (an .ico, or Catalog.exe for its own). Installed copies only. */
+/** Updates icons without changing where the shortcuts launch or recreating missing links. */
 function pointShortcuts(icon) {
 	if (process.platform !== 'win32' || !app.isPackaged) return;
 	for (const file of shortcutFiles()) {
@@ -75,6 +75,23 @@ function pointShortcuts(icon) {
 			shell.writeShortcutLink(file, 'update', { icon, iconIndex: 0 });
 		} catch {}
 	}
+}
+
+function defaultShortcutIcon() {
+	const stable = path.join(app.getPath('userData'), 'catalog-default.ico');
+	try {
+		fs.mkdirSync(path.dirname(stable), { recursive: true });
+		fs.copyFileSync(DEFAULT_ICON, stable, fs.constants.COPYFILE_EXCL);
+	} catch (error) {
+		if (error.code !== 'EEXIST') return null;
+	}
+	return stable;
+}
+
+function refreshShortcutIcons() {
+	if (process.platform !== 'win32' || !app.isPackaged) return;
+	const icon = customIco ?? defaultShortcutIcon();
+	if (icon) pointShortcuts(icon);
 }
 
 /** Uses the icon at `file` (a PNG), or the pink circle when null. */
@@ -113,7 +130,7 @@ function useAppIcon(file) {
 			app.dock?.setIcon(customIco ? image : nativeImage.createFromPath(DEFAULT_PNG));
 		} catch {}
 	}
-	pointShortcuts(customIco ?? process.execPath);
+	refreshShortcutIcons();
 }
 
-module.exports = { iconPath, useAppIcon };
+module.exports = { iconPath, useAppIcon, refreshShortcutIcons };

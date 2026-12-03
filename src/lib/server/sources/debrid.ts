@@ -25,6 +25,7 @@
  * is never exported. Tests point everything at a pretend server: CATALOG_DEBRID_TEST_BASE and
  * CATALOG_TORRENTIO_BASE (scripts/dev/debridtest.mjs).
  */
+import { createHash } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import { readSettings } from '../settings';
 import { tmdbGet } from '../metadata/tmdb';
@@ -419,6 +420,7 @@ export async function checkDebridKey(service: DebridService, key: string): Promi
 
 const known = new Map<string, { at: number; url: string | null; why: string; name: string }>();
 const asking = new Map<string, Promise<DebridAnswer>>();
+export const debridAccountKey = (service: DebridService, key: string) => `${service}|${createHash('sha256').update(key).digest('hex')}`;
 export type DebridAnswer = { url: string | null; why: string; name: string };
 
 /** How many releases are tried one by one where the service can't say for many at once. */
@@ -432,7 +434,7 @@ export function debridStream(shareKey: string, fresh = false): Promise<DebridAns
 	const what = parseDebridShareKey(shareKey);
 	const on = debridSetting();
 	if (!what || !on) return Promise.resolve({ url: null, why: 'Debrid is off (Settings → Services)', name: '' });
-	const cacheKey = `${on.service}|${shareKey}`;
+	const cacheKey = `${debridAccountKey(on.service, on.key)}|${shareKey}`;
 	const kept = known.get(cacheKey);
 	if (kept && !fresh && Date.now() - kept.at < (kept.url ? 180 : 30) * MINUTE) return Promise.resolve(kept);
 	const under = asking.get(cacheKey);
@@ -468,28 +470,29 @@ async function find(what: What & { quality: Wanted }, service: DebridService, ke
 export type Getting = { url: string | null; percent: number; why: string; failed: boolean };
 
 /** The torrent added to the account for a release's file, kept so it's asked about, not added again. */
-const gettingKey = (service: DebridService, release: Release) => `debrid-getting|${service}|${release.hash}|${release.filename}`;
+const gettingKey = (account: string, release: Release) => `debrid-getting|${account}|${release.hash}|${release.filename}`;
 
-function remembered(service: DebridService, release: Release): string | null {
-	const kept = getOrderCache(gettingKey(service, release));
+function remembered(account: string, release: Release): string | null {
+	const kept = getOrderCache(gettingKey(account, release));
 	return kept && Date.now() - kept.at < 14 * 24 * 60 * MINUTE ? String(kept.value) : null;
 }
-const remember = (service: DebridService, release: Release, id: string) => saveOrderCache(gettingKey(service, release), id, Date.now());
-const forget = (service: DebridService, release: Release) => saveOrderCache(gettingKey(service, release), '', 0);
+const remember = (account: string, release: Release, id: string) => saveOrderCache(gettingKey(account, release), id, Date.now());
+const forget = (account: string, release: Release) => saveOrderCache(gettingKey(account, release), '', 0);
 
 const along = (name: string, percent: number, sharing?: number) =>
 	`${name} is getting it: ${Math.floor(percent)}%${sharing !== undefined ? `, from ${sharing} sharing` : ''}`;
 
 async function getRealDebrid(release: Release, key: string): Promise<Getting> {
+	const account = debridAccountKey('realdebrid', key);
 	const base = BASE.realdebrid;
 	const auth = { Authorization: `Bearer ${key}` };
 	type Info = { id: string; status: string; progress?: number; seeders?: number; files?: { id: number; path: string; bytes: number; selected: number }[]; links?: string[] };
-	let id = remembered('realdebrid', release);
+	let id = remembered(account, release);
 	let info: Info | null = id ? await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth }).catch(() => null) : null;
 	if (!info) {
 		const added = await ask<{ id: string }>(`${base}/torrents/addMagnet`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash) }) });
 		id = added.id;
-		remember('realdebrid', release, id);
+		remember(account, release, id);
 		info = await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth });
 		for (let i = 0; i < 4 && info.status === 'magnet_conversion'; i++) {
 			await new Promise((r) => setTimeout(r, 700));
@@ -508,7 +511,7 @@ async function getRealDebrid(release: Release, key: string): Promise<Getting> {
 		return { url: open.download ?? null, percent: 100, why: open.download ? '' : "Real-Debrid didn't give a link", failed: !open.download };
 	}
 	if (/^(magnet_error|error|virus|dead)$/.test(info.status)) {
-		forget('realdebrid', release);
+		forget(account, release);
 		await ask(`${base}/torrents/delete/${id}`, { method: 'DELETE', headers: auth }).catch(() => null);
 		return { url: null, percent: 0, why: `Real-Debrid couldn't get it (${info.status.replace('_', ' ')})`, failed: true };
 	}
@@ -516,21 +519,22 @@ async function getRealDebrid(release: Release, key: string): Promise<Getting> {
 }
 
 async function getTorBox(release: Release, key: string): Promise<Getting> {
+	const account = debridAccountKey('torbox', key);
 	const base = BASE.torbox;
 	const auth = { Authorization: `Bearer ${key}` };
 	type Answer<T> = { success?: boolean; detail?: string; data?: T };
 	type Item = { id: number; progress?: number; seeds?: number; download_finished?: boolean; download_present?: boolean; download_state?: string; files?: { id: number; name: string; short_name?: string; size: number }[] };
-	let id = remembered('torbox', release);
+	let id = remembered(account, release);
 	if (!id) {
 		const made = await ask<Answer<{ torrent_id: number }>>(`${base}/torrents/createtorrent`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash), allow_zip: 'false' }) });
 		if (!made.data?.torrent_id) return { url: null, percent: 0, why: made.detail || "TorBox didn't take it", failed: true };
 		id = String(made.data.torrent_id);
-		remember('torbox', release, id);
+		remember(account, release, id);
 	}
 	const listed = await ask<Answer<Item>>(`${base}/torrents/mylist?id=${id}&bypass_cache=true`, { headers: auth }).catch(() => null);
 	const item = listed?.data;
 	if (!item) {
-		forget('torbox', release);
+		forget(account, release);
 		return { url: null, percent: 0, why: 'TorBox no longer has it: ask again', failed: false };
 	}
 	if (/^(error|failed|stalled \(no seeds\))$/i.test(item.download_state ?? '') && !item.download_present) {
@@ -546,21 +550,22 @@ async function getTorBox(release: Release, key: string): Promise<Getting> {
 }
 
 async function getAllDebrid(release: Release, key: string): Promise<Getting> {
+	const account = debridAccountKey('alldebrid', key);
 	const base = BASE.alldebrid;
 	const auth = { Authorization: `Bearer ${key}` };
 	type Magnet = { id: number; statusCode?: number; status?: string; downloaded?: number; size?: number; seeders?: number };
-	let id = remembered('alldebrid', release);
+	let id = remembered(account, release);
 	if (!id) {
 		const up = await ask<{ status?: string; data?: { magnets: { id: number }[] } }>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) });
 		const added = up.data?.magnets?.[0];
 		if (!added?.id) return { url: null, percent: 0, why: "AllDebrid didn't take it", failed: true };
 		id = String(added.id);
-		remember('alldebrid', release, id);
+		remember(account, release, id);
 	}
 	const status = await ask<{ data?: { magnets?: Magnet | Magnet[] } }>(`${base}/v4.1/magnet/status?agent=${AGENT}&id=${id}`, { headers: auth });
 	const m = Array.isArray(status.data?.magnets) ? status.data?.magnets[0] : status.data?.magnets;
 	if (!m) {
-		forget('alldebrid', release);
+		forget(account, release);
 		return { url: null, percent: 0, why: 'AllDebrid no longer has it: ask again', failed: false };
 	}
 	if (m.statusCode === 4) {
@@ -568,7 +573,7 @@ async function getAllDebrid(release: Release, key: string): Promise<Getting> {
 		return { url: answer, percent: 100, why: answer ? '' : "AllDebrid didn't give a link", failed: !answer };
 	}
 	if ((m.statusCode ?? 0) >= 5) {
-		forget('alldebrid', release);
+		forget(account, release);
 		return { url: null, percent: 0, why: `AllDebrid couldn't get it (${m.status ?? 'error'})`, failed: true };
 	}
 	const percent = m.size ? ((m.downloaded ?? 0) / m.size) * 100 : 0;
@@ -576,15 +581,16 @@ async function getAllDebrid(release: Release, key: string): Promise<Getting> {
 }
 
 async function getPremiumize(release: Release, key: string): Promise<Getting> {
+	const account = debridAccountKey('premiumize', key);
 	const base = BASE.premiumize;
 	const withKey = (path: string) => `${base}${path}${path.includes('?') ? '&' : '?'}apikey=${encodeURIComponent(key)}`;
 	type Transfer = { id: string; status: string; progress?: number; message?: string };
-	let id = remembered('premiumize', release);
+	let id = remembered(account, release);
 	if (!id) {
 		const made = await ask<{ status?: string; id?: string; message?: string }>(withKey('/transfer/create'), { method: 'POST', body: form({ src: magnet(release.hash) }) });
 		if (made.status !== 'success' || !made.id) return { url: null, percent: 0, why: made.message || "Premiumize didn't take it", failed: true };
 		id = made.id;
-		remember('premiumize', release, id);
+		remember(account, release, id);
 	}
 	const list = await ask<{ transfers?: Transfer[] }>(withKey('/transfer/list'));
 	const t = list.transfers?.find((one) => one.id === id);
@@ -592,11 +598,11 @@ async function getPremiumize(release: Release, key: string): Promise<Getting> {
 		// Done (it's then in Premiumize's cache), or gone from the list: either way, ask for the file.
 		const url = await debridLink('premiumize', key, release);
 		if (url) return { url, percent: 100, why: '', failed: false };
-		forget('premiumize', release);
+		forget(account, release);
 		return { url: null, percent: 0, why: t ? "Premiumize didn't give a link" : 'Premiumize no longer has it: ask again', failed: Boolean(t) };
 	}
 	if (/^(error|deleted|banned|timeout)$/.test(t.status)) {
-		forget('premiumize', release);
+		forget(account, release);
 		return { url: null, percent: 0, why: `Premiumize couldn't get it (${t.message || t.status})`, failed: true };
 	}
 	const percent = (t.progress ?? 0) * 100;

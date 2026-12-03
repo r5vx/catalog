@@ -5,12 +5,16 @@
 	import { playHref } from '$lib/tv/tiles';
 	import { withBack } from '$lib/back';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { fitOnScreen } from '$lib/fitOnScreen';
+	import TabIcon from '$lib/TabIcon.svelte';
+	import { wording } from '$lib/altText';
 	import type { ContinueItem } from '$lib/server/db/queries';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const t = (text: string) => wording(page.data.altMode, text);
 
 	let dismissedCw = $state<Set<string>>(new Set());
 	let cwCtx = $state<{ x: number; y: number; item: ContinueItem; href: string } | null>(null);
@@ -142,7 +146,15 @@
 
 <svelte:head><title>Home · Catalog</title></svelte:head>
 
-<BackBar />
+<div class="home-top">
+<div class="home-back"><BackBar /></div>
+
+<nav class="home-shortcuts" aria-label="Home shortcuts">
+	<a href="/browse" class="btn action-chip btn-primary" title={t('Browse')}><TabIcon name="browse" /><span>{t('Browse')}</span></a>
+	<a href="/settings" class="btn action-chip" title={t('Settings')}><TabIcon name="settings" /><span>{t('Settings')}</span></a>
+	<a href="/entry/new" class="btn action-chip" title={t('alt:+ Add')}><TabIcon name="add" /><span>{t('alt:Add')}</span></a>
+	<a href={page.data.onlineMe ? '/friends/me' : '/settings/online'} class="btn action-chip" title="My profile"><TabIcon name="profile" /><span>My profile</span></a>
+</nav>
 
 <section class="hero" class:empty={!featured && !pending} aria-label="Home"
 	onmouseenter={() => (hovered = true)} onmouseleave={() => (hovered = false)}
@@ -182,13 +194,14 @@
 		{/if}
 	</div>
 </section>
+</div>
 
 {#await data.continueWatching then items}
 	{@const visibleCw = items.filter((item) => !dismissedCw.has(`${item.title}:${item.type}`))}
 	{#if visibleCw.length}
 		<section class="block"><h2>Continue watching</h2><div class="continue-list">
 			{#each visibleCw as item (`${item.title}:${item.type}`)}
-				{@const href = withBack(item.href ?? playHref(item.title, item.type, null, item.season, item.episode), '/new')}
+				{@const href = withBack(item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.episode), '/new')}
 				<ContinueCard {item} {href} oncontextmenu={(e) => openCwCtx(e, item, href)} />
 			{/each}
 		</div></section>
@@ -322,6 +335,24 @@
 
 
 <style>
+	.home-top { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+	.home-back { grid-area: 1 / 1 / 2 / -1; }
+	.hero { grid-area: 2 / 1 / 3 / -1; }
+	.home-shortcuts {
+		grid-area: 2 / 1 / 3 / -1;
+		position: absolute;
+		inset: 12px 12px auto auto;
+		z-index: 1;
+		display: flex;
+		gap: 5px;
+	}
+	.home-shortcuts .btn { min-height: 36px; padding: 5px 10px; font-size: 0.85rem; }
+	@media (max-width: 900px) {
+		.home-back { grid-column: 1; }
+		.home-shortcuts { grid-area: 1 / 2; position: relative; inset: auto; align-self: start; margin-block: -5px; }
+		.home-shortcuts .btn { width: 38px; min-height: 38px; padding: 0; }
+		.home-shortcuts .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	}
 	.continue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 20px 16px; }
 	@media (max-width: 560px) { .continue-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; } }
 	.slide-controls { display: flex; align-items: center; gap: 12px; margin-top: 16px; }

@@ -83,9 +83,10 @@
 		});
 	});
 	$effect(() => {
-		if (watchAvailable !== true) return;
-		const item = { title: details.title ?? '', type: data.watchType, year: details.year };
-		const timer = setTimeout(() => warmUpTitle(item), 500);
+		const tmdb = data.source === 'tmdb' && data.watchType === 'movie' && !details.unreleased ? data.sourceId : undefined;
+		if (!tmdb && watchAvailable !== true) return;
+		const item = { title: details.title ?? '', type: data.watchType, year: details.year, tmdb };
+		const timer = setTimeout(() => warmUpTitle(item), tmdb ? 750 : 500);
 		return () => clearTimeout(timer);
 	});
 
@@ -161,7 +162,7 @@
 
 			<div class="title-actions">
 				{#if details.inCinemas && watchAvailable === false}
-					<span class="btn btn-watch unavailable">
+					<span class="btn action-chip btn-watch unavailable">
 						In cinemas{details.homeFrom ? ` · to watch from ${new Date(`${details.homeFrom}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}
 					</span>
 				{:else if !details.unreleased}
@@ -172,12 +173,12 @@
 							onpointerleave={watchWarm.stop}
 							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
 							onblur={watchWarm.stop}
-							class="btn btn-watch"
+							class="btn action-chip btn-primary"
 						>▶ Watch</a>
 					{:else if watchAvailable === false}
-						<span class="btn btn-watch unavailable">Not available</span>
+						<span class="btn action-chip btn-watch unavailable">Not available</span>
 					{:else}
-						<span class="btn btn-watch checking">Checking availability…</span>
+						<span class="btn action-chip btn-watch checking">Checking availability…</span>
 					{/if}
 					{#if watchAvailable === true}
 						<DownloadTitle title={details.title ?? ''} type={data.watchType === 'tv' ? 'tv' : 'movie'} year={details.year} poster={details.posterUrl ?? null} />
@@ -185,14 +186,14 @@
 				{/if}
 
 				{#if data.ownedEntryId}
-					<a class="library-link" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">View library entry →</a>
+					<a class="btn action-chip library-link" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">View library entry →</a>
 				{:else if addedId}
 					<span class="add-done">
 						Added! <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">View entry</a>
 					</span>
 				{:else}
 					<details class="library-menu" bind:open={libraryMenu}>
-						<summary>{listStatus ? `Change status · ${listLabel}` : data.ownList ? '+ Save to my list' : '+ Save to library'}</summary>
+						<summary class="btn action-chip">{listStatus ? `Change status · ${listLabel}` : data.ownList ? '+ Save to my list' : '+ Save to library'}</summary>
 						<div class="choices" aria-label="Library status">
 							{#each STATUSES as option (option.value)}
 								<button type="button" disabled={addBusy} onclick={async () => { await addToLibrary(option.value); if (!addError) libraryMenu = false; }}>{option.label}</button>
@@ -214,11 +215,9 @@
 	<Synopsis trailer={details.trailerKey} title={details.title ?? "Title"} text={details.overview} tagline={details.tagline} />
 
 	<!-- Everyone is clickable: ours by id, the rest by the provider's. -->
-	<!-- With a Music tab beside it: who did the music, the soundtrack, an anime's openings and endings. -->
 	<CastRow
 		cast={data.cast.map((person) => ({ ...person, id: person.entryPersonId }))}
 		back={page.url.pathname + page.url.search}
-		music={{ source: data.source, sourceId: data.sourceId, title: details.title ?? '', year: details.year, type: data.watchType === 'movie' ? 'movie' : 'tv', anime: details.categorySlug === 'anime' }}
 	/>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
@@ -330,7 +329,6 @@
 		background: var(--good);
 		color: var(--paper);
 		border: none;
-		border-radius: var(--radius);
 		font-size: 0.9rem;
 		font-weight: 600;
 		text-decoration: none;
@@ -363,7 +361,7 @@
 
 
 	.library-menu { position:relative; }
-	.library-menu summary, .library-link { cursor:pointer; padding: .5rem .2rem; font-weight:600; color:var(--ink); }
+	.library-menu summary, .library-link { font-weight:600; color:var(--ink); }
 	.choices { position:absolute; z-index:3; top:100%; left:0; min-width:9rem; display:grid; padding:.3rem; border:1px solid var(--rule); border-radius:var(--radius); background:var(--surface); }
 	.choices button { text-align:left; padding:.55rem; color:inherit; background:none; border:0; cursor:pointer; }
 	.choices button:hover, .choices button:focus-visible { background:var(--surface-2); }

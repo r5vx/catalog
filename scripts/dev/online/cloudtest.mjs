@@ -25,10 +25,16 @@ r = await ask('/v1/houses', { method: 'POST', body: { join: 'wrong', name: 'Nope
 check('wrong join code refused', r.status === 403);
 r = await ask('/v1/friends', { house: { house: 'AAAAAAAAAAAA', key: 'nope' } });
 check('unknown house refused', r.status === 401);
+r = await ask('/v1/usage');
+check('usage closed without the owner key', r.status === 403);
+const before = (await ask('/v1/usage', { admin: secrets.ADMIN_KEY })).data?.installations;
 
 const A = (await ask('/v1/houses', { method: 'POST', body: { join: secrets.JOIN_CODE, name: 'Test A' } })).data;
 const B = (await ask('/v1/houses', { method: 'POST', body: { join: secrets.JOIN_CODE, name: 'Test B' } })).data;
 check('two houses made', Boolean(A?.key && B?.key));
+const usage = await ask('/v1/usage', { admin: secrets.ADMIN_KEY });
+check('owner sees installations, including both newly registered houses', usage.status === 200 && usage.data.limits.requests === 100_000
+	&& Boolean(before) && ['registered', 'last24h', 'last7d'].every((key) => usage.data.installations?.[key] === before[key] + 2));
 r = await ask('/v1/friends', { house: { house: A.house, key: B.key } });
 check("another house's key refused", r.status === 401);
 
@@ -44,7 +50,7 @@ const fcode2 = (await ask('/v1/friends/code', { method: 'POST', house: A })).dat
 r = await ask('/v1/friends/add', { method: 'POST', house: B, body: { code: fcode2.toLowerCase() } });
 check('friend added', r.status === 200 && r.data.name === 'Ann');
 r = await ask('/v1/friends/add', { method: 'POST', house: B, body: { code: fcode2 } });
-check('a code works once', r.status === 404);
+check('reusing a lasting friend code does not duplicate a friendship', r.status === 400 && /friends already/.test(r.data.error));
 await ask('/v1/presence', { method: 'PUT', house: A, body: { title: 'Test Show', type: 'tv', season: 2, episode: 3, year: 2020, poster: 'https://evil.example/x.png' } });
 r = await ask('/v1/friends', { house: B });
 check("friend's watching shown", r.data.friends.length === 1 && r.data.friends[0].watching?.title === 'Test Show' && r.data.friends[0].watching.poster === '', JSON.stringify(r.data.friends[0]?.watching));
@@ -116,6 +122,36 @@ check('wrong pairing code', r.status === 404);
 r = await ask('/v1/google/start', { method: 'POST', house: A });
 check('Google sign-in off until set up', r.status === 404);
 r = await ask('/v1/signout', { method: 'POST', house: B, profile: 3 });
-check('sign out gives a fresh account', r.data.account.id !== helloA.account.id);
+check('legacy sign out cannot delete the account', r.status === 409);
+const recovery = (await ask('/v1/link/recovery', { method: 'POST', house: A })).data.code;
+check('recovery code works only for the account that made it', (await ask('/v1/signout', { method: 'POST', house: B, body: { recovery } })).status === 409);
+r = await ask('/v1/signout', { method: 'POST', house: A, body: { recovery } });
+check('sign out gives a fresh account', r.status === 200 && r.data.account.id !== helloA.account.id);
+r = await ask('/v1/link/join', { method: 'POST', house: A, body: { code: recovery } });
+check('recovery restores the original account', r.status === 200 && r.data.account.id === helloA.account.id);
+r = await ask('/v1/friends', { house: A });
+check('recovery preserves friendships', r.data.friends.some(friend => friend.id === helloB.account.id));
+const countedUsage = (await ask('/v1/usage', { admin: secrets.ADMIN_KEY })).data;
+const today = new Date().toISOString().slice(0, 10);
+check('owner sees batched requests by feature', countedUsage.features?.[today]?.Connection >= 4 && countedUsage.features[today].Account >= 3);
+
+const deletion = { account: helloA.account.id, confirmation: 'DELETE' };
+check('delete requires explicit confirmation', (await ask('/v1/account/delete', { method: 'POST', house: A, body: { account: deletion.account } })).status === 400);
+check("another profile cannot delete the account", (await ask('/v1/account/delete', { method: 'POST', house: B, body: deletion })).status === 409);
+check('profile and sync data are still present after refusal', (await ask('/v1/sync?since=0', { house: A })).data.rows.length === 2);
+check('picture saved before deletion', (await ask('/v1/me', { method: 'PUT', house: A, body: { avatar: 'data:image/png;base64,AAAA' } })).status === 200);
+check('message saved before deletion', (await ask('/v1/messages', { method: 'POST', house: A, body: { to: helloB.account.id, text: 'Delete fixture' } })).status === 200);
+check('a linked installation can delete the account', (await ask('/v1/account/delete', { method: 'POST', house: B, profile: 3, body: deletion })).status === 200);
+check('delete removes friendships and messages', (await ask('/v1/friends', { house: B })).data.friends.length === 0
+	&& !(await ask('/v1/messages', { house: B })).data.messages?.length);
+check('delete removes the picture', (await ask(`/v1/avatar/${helloA.account.id}`, { house: B })).status === 404);
+check('delete closes hosted rooms', (await ask(`/v1/rooms/${room.code}`, { house: B })).status === 404);
+const afterA = (await ask('/v1/hello', { method: 'POST', house: A })).data.account;
+const afterB = (await ask('/v1/hello', { method: 'POST', house: B, profile: 3 })).data.account;
+check('delete unlinks both installations and leaves other profiles alone', afterA.id !== deletion.account && afterB.id !== deletion.account && afterA.id !== afterB.id
+	&& (await ask('/v1/hello', { method: 'POST', house: B })).data.account.id === helloB.account.id);
+check('fresh account has no synced rows', (await ask('/v1/sync?since=0', { house: A })).data.rows.length === 0);
+check('deleted account cannot be recovered by code', (await ask('/v1/link/join', { method: 'POST', house: A, body: { code: recovery } })).status === 404);
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+if (failed) process.exitCode = 1;

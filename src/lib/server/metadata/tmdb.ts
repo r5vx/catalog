@@ -954,22 +954,20 @@ export interface CastMember {
 
 export async function fetchCast(
 	title: string,
-	type: 'movie' | 'tv'
+	type: 'movie' | 'tv',
+	id?: number
 ): Promise<CastMember[]> {
 	const key = tmdbKey();
 	if (!key) return [];
 
 	try {
-		const searchUrl = new URL(`${BASE}/search/${type}`);
-		searchUrl.searchParams.set('query', title);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
-		if (!searchResp.ok) return [];
+		if (!id) {
+			const search = await tmdbGet<{ results?: { id: number }[] }>(`/search/${type}`, { query: title });
+			id = search?.results?.[0]?.id;
+			if (!id) return [];
+		}
 
-		const searchData = (await searchResp.json()) as { results?: { id: number }[] };
-		const item = searchData.results?.[0];
-		if (!item) return [];
-
-		const creditsUrl = new URL(`${BASE}/${type}/${item.id}/credits`);
+		const creditsUrl = new URL(`${BASE}/${type}/${id}/credits`);
 		const creditsResp = await fetch(creditsUrl, authorize(creditsUrl, key));
 		if (!creditsResp.ok) return [];
 
@@ -994,33 +992,44 @@ export async function fetchCast(
 export async function fetchEpisodeCast(
 	title: string,
 	season: number,
-	episode: number
+	episode: number,
+	id?: number,
+	date = ''
 ): Promise<CastMember[]> {
 	const key = tmdbKey();
 	if (!key) return [];
 
 	try {
-		const searchUrl = new URL(`${BASE}/search/tv`);
-		searchUrl.searchParams.set('query', title);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
-		if (!searchResp.ok) return [];
+		if (!id) {
+			const search = await tmdbGet<{ results?: { id: number }[] }>('/search/tv', { query: title });
+			id = search?.results?.[0]?.id;
+			if (!id) return [];
+		}
 
-		const searchData = (await searchResp.json()) as { results?: { id: number }[] };
-		const item = searchData.results?.[0];
-		if (!item) return [];
-
-		const epCreditsUrl = new URL(`${BASE}/tv/${item.id}/season/${season}/episode/${episode}/credits`);
-		const epResp = await fetch(epCreditsUrl, authorize(epCreditsUrl, key));
-		if (!epResp.ok) return [];
-
-		const credits = (await epResp.json()) as {
+		type Credits = {
 			cast?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[];
 			guest_stars?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[];
 		};
+		const answer = (s: number, e: number) => tmdbGet<{ air_date?: string; credits?: Credits }>(
+			`/tv/${id}/season/${s}/episode/${e}`,
+			{ append_to_response: 'credits' }
+		);
+		let credits = await answer(season, episode);
+		if (date && credits?.air_date !== date) {
+			const show = await tmdbGet<{ seasons?: { season_number: number; air_date?: string }[] }>(`/tv/${id}`);
+			const numbers = (show?.seasons ?? []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= date)
+				.sort((a, b) => b.air_date!.localeCompare(a.air_date!));
+			const closest = numbers[0]?.season_number;
+			const list = closest === undefined ? null : await tmdbGet<{ episodes?: { air_date?: string; episode_number: number }[] }>(`/tv/${id}/season/${closest}`);
+			const matches = list?.episodes?.filter(e => e.air_date === date);
+			credits = closest !== undefined && matches?.length === 1 ? await answer(closest, matches[0].episode_number) : null;
+			if (credits?.air_date !== date) credits = null;
+		}
 
-		const mainCast = (credits.cast ?? []).map(c => ({ ...c, isGuest: false }));
-		const guests = (credits.guest_stars ?? []).map(c => ({ ...c, isGuest: true }));
+		const mainCast = (credits?.credits?.cast ?? []).map(c => ({ ...c, isGuest: false }));
+		const guests = (credits?.credits?.guest_stars ?? []).map(c => ({ ...c, isGuest: true }));
 		const all = [...mainCast, ...guests];
+		if (!all.length) return fetchCast(title, 'tv', id);
 
 		const seen = new Set<number>();
 		const unique = all.filter(c => { if (seen.has(c.id)) return false; seen.add(c.id); return true; });

@@ -69,6 +69,25 @@ export async function cloud<T = unknown>(
 	}
 }
 
+type ServerInfo = { seenAll?: number; library?: number; push?: number };
+let infoRequest: { url: string; expires: number; result: Promise<ServerInfo | null> } | undefined;
+
+export function onlineServerInfo(): Promise<ServerInfo | null> {
+	const url = serverUrl();
+	if (infoRequest?.url === url && Date.now() < infoRequest.expires) return infoRequest.result;
+	const previous = infoRequest?.url === url ? infoRequest.result : null;
+	const request = {
+		url,
+		expires: Infinity,
+		result: cloud<ServerInfo>('/v1/info', { open: true, timeout: 10_000 }).then((answer) => {
+			request.expires = Date.now() + (answer.data ? 60 * 60_000 : 15_000);
+			return answer.data ?? previous;
+		})
+	};
+	infoRequest = request;
+	return request.result;
+}
+
 /** A profile's name on this computer ('' for the owner's while it has never been named). */
 function profileName(profile: number): string {
 	try {
@@ -145,8 +164,10 @@ export async function connectOnline(joinCode: string, name = '', profile = 0): P
  * key are kept, so its profiles are the same people, with the same friends, when it does (forgetting
  * them made everyone a stranger again, 2026-11-14).
  */
-export function disconnectOnline(): void {
-	for (const { id } of listProfiles()) void cloud('/v1/presence', { method: 'DELETE', profile: id });
+export function disconnectOnline(deletedProfile?: number): void {
+	for (const { id } of listProfiles()) {
+		if (id !== deletedProfile) void cloud('/v1/presence', { method: 'DELETE', profile: id });
+	}
 	updateSettings({ onlineOff: '1' });
 	void import('./onlinePush').then((m) => m.stopPush()).catch(() => {});
 }
@@ -368,15 +389,10 @@ const seenSent = new Map<number, string>();
 /**
  * Whether the meeting point keeps every status and the Anime category (`seenAll`, 2026-11-17).
  * An older one would count a Want to watch title as watched, so until it says so only watched
- * titles go, as film or show. Asked at most every 10 minutes.
+ * titles go, as film or show.
  */
-let seenAllKnown: { at: number; yes: boolean } | null = null;
 export async function serverKeepsAll(): Promise<boolean> {
-	if (seenAllKnown && Date.now() - seenAllKnown.at < 10 * 60_000) return seenAllKnown.yes;
-	const answer = await cloud<{ seenAll?: number }>('/v1/info', { open: true, timeout: 10_000 });
-	if (!answer.ok) return seenAllKnown?.yes ?? false;
-	seenAllKnown = { at: Date.now(), yes: answer.data?.seenAll === 1 };
-	return seenAllKnown.yes;
+	return (await onlineServerInfo())?.seenAll === 1;
 }
 
 /**
@@ -608,6 +624,14 @@ export function forgetProfileAnswers(profile: number): void {
  */
 export type Me = { id: string; name: string; avatar: number };
 const meKept = new Map<number, Me>();
+export function forgetOnlineAccount(profile: number): void {
+	meKept.delete(profile);
+	meAsked.delete(profile);
+	friendsKept.delete(profile);
+	forgetProfileAnswers(profile);
+	forgetSyncPlaces(profile);
+}
+
 export function keepMe(profile: number, account: unknown): void {
 	const a = account as Partial<Me> | null;
 	if (a && typeof a.id === 'string' && /^[A-Z0-9]{16}$/.test(a.id)) meKept.set(profile, { id: a.id, name: String(a.name ?? ''), avatar: Number(a.avatar ?? 0) || 0 });
@@ -643,7 +667,7 @@ function syncState(): SyncState {
 	}
 }
 
-type ProgressRow = { title: string; type: string; season: number; episode: number; place: number; duration: number; poster: string; updated: string };
+type ProgressRow = { title: string; type: string; season: number; episode: number; place: number; duration: number; poster: string; updated: string; tmdbId: number; year: string };
 const syncing = new Set<number>();
 /** When each profile's last sync finished, and what it did (Settings → Online shows it). */
 export const lastSync = new Map<number, { at: number; sent: number; got: number; error: string }>();
@@ -666,7 +690,7 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 		// Out: what changed here since last time (oldest first, so a part that fails is asked again).
 		const changed = db
 			.prepare(
-				`SELECT title, type, season, episode, CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated
+				`SELECT title, type, season, episode, CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
 				 FROM watch_progress WHERE profile = ? AND updated_at > ? ORDER BY updated_at LIMIT 2000`
 			)
 			.all(profile, state.pushed) as ProgressRow[];
@@ -682,7 +706,7 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 					rows: part.map((r) => ({
 						kind: 'progress',
 						key: `${r.title}|${r.type}|${r.season}|${r.episode}`,
-						value: { t: r.place, d: r.duration, p: r.poster ?? '' },
+						value: { t: r.place, d: r.duration, p: r.poster ?? '', i: r.tmdbId, y: r.year },
 						updated: Date.parse(`${r.updated.replace(' ', 'T')}Z`)
 					}))
 				}
@@ -695,18 +719,20 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 		let rev = state.rev;
 		let got = 0;
 		const take = db.prepare(
-			`INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', ?, '', 0, ?)
+			`INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, updated_at, tmdb_id, release_year)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', ?, '', 0, ?, ?, ?)
 			 ON CONFLICT (profile, title, type, season, episode) DO UPDATE SET
 				"current_time" = excluded."current_time",
 				duration = excluded.duration,
 				poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE watch_progress.poster_url END,
+				tmdb_id = COALESCE(NULLIF(watch_progress.tmdb_id, 0), excluded.tmdb_id),
+				release_year = COALESCE(NULLIF(watch_progress.release_year, ''), excluded.release_year),
 				updated_at = excluded.updated_at
 			 WHERE excluded.updated_at > watch_progress.updated_at`
 		);
 		// A show's episode: the place here, to keep the farther of the two.
 		const mine = db.prepare(
-			`SELECT CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated
+			`SELECT CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
 			 FROM watch_progress WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`
 		);
 		const takeFarther = db.prepare(
@@ -715,11 +741,13 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 			 WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`
 		);
 		const stamp = db.prepare(`UPDATE watch_progress SET updated_at = ? WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`);
+		const takeIdentity = db.prepare(`UPDATE watch_progress SET tmdb_id = COALESCE(NULLIF(tmdb_id, 0), ?), release_year = COALESCE(NULLIF(release_year, ''), ?)
+			WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ? AND (tmdb_id = 0 OR release_year = '')`);
 		/** Episodes where this computer had got farther: sent back out at once, so the others get the farther place too. */
-		const sendBack: { kind: string; key: string; value: { t: number; d: number; p: string }; updated: number }[] = [];
+		const sendBack: { kind: string; key: string; value: { t: number; d: number; p: string; i: number; y: string }; updated: number }[] = [];
 		const asTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 		for (let round = 0; round < 20; round++) {
-			type Row = { kind: string; key: string; value: { t?: number; d?: number; p?: string }; updated: number };
+			type Row = { kind: string; key: string; value: { t?: number; d?: number; p?: string; i?: number; y?: string }; updated: number };
 			const answer = await cloud<{ rows: Row[]; rev: number; more: boolean }>(`/v1/sync?since=${rev}`, { profile, timeout: 30_000 });
 			if (!answer.ok || !answer.data) return done(sent, got, answer.error);
 			for (const row of answer.data.rows) {
@@ -732,10 +760,15 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 				const poster = /^https:\/\/image\.tmdb\.org\//.test(row.value?.p ?? '') ? row.value.p! : '';
 				const s = Number(season) || 0;
 				const e = Number(episode) || 0;
+				const id = Number(row.value?.i);
+				const tmdbId = Number.isSafeInteger(id) && id > 0 ? id : 0;
+				const year = /^\d{4}$/.test(row.value?.y ?? '') ? row.value.y! : '';
+				const kind = type === 'tv' ? 'tv' : 'movie';
+				if (tmdbId || year) takeIdentity.run(tmdbId, year, profile, title, kind, s, e);
 				// A show (owner, 2026-11-14: "for tv shows make it accept the one that has farther
 				// progress"): half an episode watched here and half there ends at the farther place on
 				// both, whichever was saved last. Films: the one saved last, as before.
-				const here = type === 'tv' ? (mine.get(profile, title, s, e) as { place: number; duration: number; poster: string; updated: string } | undefined) : undefined;
+				const here = type === 'tv' ? (mine.get(profile, title, s, e) as ProgressRow | undefined) : undefined;
 				if (here) {
 					if (place > here.place) {
 						takeFarther.run(place, duration, when, poster, poster, profile, title, s, e);
@@ -744,11 +777,11 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 						// Saved after the farther one there: this one goes back out, a second later than theirs.
 						const theirs = row.updated + 1000;
 						if (Date.parse(`${here.updated.replace(' ', 'T')}Z`) < theirs) stamp.run(asTime(theirs), profile, title, s, e);
-						sendBack.push({ kind: 'progress', key: row.key, value: { t: here.place, d: here.duration, p: here.poster ?? '' }, updated: Math.max(theirs, Date.parse(`${here.updated.replace(' ', 'T')}Z`) || 0) });
+						sendBack.push({ kind: 'progress', key: row.key, value: { t: here.place, d: here.duration, p: here.poster ?? '', i: here.tmdbId, y: here.year }, updated: Math.max(theirs, Date.parse(`${here.updated.replace(' ', 'T')}Z`) || 0) });
 					}
 					continue;
 				}
-				const result = take.run(profile, title, type === 'tv' ? 'tv' : 'movie', s, e, place, duration, poster, when);
+				const result = take.run(profile, title, kind, s, e, place, duration, poster, when, tmdbId, year);
 				if (result.changes) got++;
 			}
 			rev = answer.data.rev;
@@ -769,6 +802,24 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 	} finally {
 		syncing.delete(profile);
 	}
+}
+
+/**
+ * This profile is now another person online (a code from their computer, or signed out): where
+ * both syncs had got to was counted in the old account's rows (each account counts its own), so
+ * the new account's older rows were never taken. A TV profile joined to a brother's PC by code got
+ * none of his library or places (2026-11-29). Both start over: everything is taken and sent once.
+ */
+export function forgetSyncPlaces(profile: number): void {
+	for (const key of ['onlineSyncState', 'onlineLibraryState'] as const) {
+		try {
+			const all = JSON.parse(readSettings()[key] ?? '{}') as Record<string, unknown>;
+			if (!(String(profile) in all)) continue;
+			delete all[String(profile)];
+			updateSettings({ [key]: Object.keys(all).length ? JSON.stringify(all) : undefined });
+		} catch {}
+	}
+	lastSync.delete(profile);
 }
 
 /**
@@ -851,11 +902,11 @@ export async function pairingCode(port: string): Promise<{ code: string; minutes
  * Syncing every 2 minutes is only worth it while someone is using this Catalog (owner, 2026-11-15:
  * "ask less often"; measured that day, the two syncs were 14% of everything the server was asked,
  * mostly from computers nobody was at). In use = any page or player request in the last 15
- * minutes (src/hooks.server.ts). Otherwise a round every 10 minutes, and one at once when someone
+ * minutes (src/hooks.server.ts). Otherwise a round every 20 minutes, and one at once when someone
  * comes back, so another computer's places show up when they're wanted.
  */
 const IN_USE_FOR = 15 * 60 * 1000;
-const IDLE_EVERY = 10 * 60 * 1000;
+const IDLE_EVERY = 20 * 60 * 1000;
 let lastUse = Date.now();
 const backListeners: (() => void)[] = [];
 
@@ -867,7 +918,7 @@ export function noteInUse(): void {
 export const inUse = () => Date.now() - lastUse < IN_USE_FOR;
 
 /**
- * Runs `round` every 2 minutes while in use, every 10 when not, and right away when someone comes
+ * Runs `round` every 2 minutes while in use, every 20 when not, and right away when someone comes
  * back after a quiet spell. Used by the progress sync here and the library sync (librarySync.ts).
  */
 export function everyRound(round: () => void, firstAfter: number): void {
@@ -929,7 +980,7 @@ export function startOnline(): void {
 	// A rating or status changed: sent within about 20 s, not at the next 10-minute look (owner,
 	// 2026-11-16: "changed a rating... it took forever" on the profile).
 	setInterval(() => void shareIfLibraryChanged(), 20_000).unref?.();
-	// Progress in step: every 2 minutes while in use, every 10 when not (everyRound above).
+	// Progress in step: every 2 minutes while in use, every 20 when not (everyRound above).
 	everyRound(() => {
 		for (const profile of syncProfiles()) void syncNow(profile);
 	}, 3_000);

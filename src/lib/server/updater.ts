@@ -41,6 +41,8 @@ export type UpdateState = {
 	status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
 	version?: string;
 	percent?: number;
+	progressAt?: number;
+	fullDownload?: boolean;
 	message?: string;
 };
 

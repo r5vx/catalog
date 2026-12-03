@@ -4,7 +4,7 @@ import { tmdbShow } from '$lib/server/combinedEpisodes';
 import { nexusSubtitlesFor, tmdbEpisodeOfAniwave, episodesBefore, aniwaveExtra } from '$lib/server/sources';
 import { aniwaveStream, aniwaveSubIsClean, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { hianimeStream, parseHianimeShareKey } from '$lib/server/sources/hianime';
-import { toshoSubtitles, toshoFilmSubtitles, keepSeasonSubtitles, type ToshoSubtitle } from '$lib/server/sources/animetosho';
+import { toshoSubtitles, toshoFilmSubtitles, keepSeasonSubtitles, releaseHasEnglishDub, type ToshoSubtitle } from '$lib/server/sources/animetosho';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { isCinemaRecording } from '$lib/watch';
@@ -18,7 +18,7 @@ import type { RequestHandler } from './$types';
  * `default`: turns itself on when nothing was chosen before.
  * `check`: not a subtitle — anime.nexus wants its human check before it hands over its list.
  */
-type Option = SubtitleOption & { default?: boolean; check?: boolean };
+type Option = SubtitleOption & { default?: boolean; check?: boolean; dubTrack?: boolean };
 
 const ANIWAVE_LANGUAGES: Record<string, string> = {
 	ENG: 'English', ARA: 'Arabic', FRE: 'French', GER: 'German', ITA: 'Italian',
@@ -33,7 +33,7 @@ const within = <T>(work: Promise<T>, ms: number, fallback: T) =>
  * Subtitles for what's playing. For anime, the official English ones come first, found by
  * themselves: on Japanese audio "English" (on by default), on the English dub "English CC",
  * which follows the dub's words. They come from AnimeTosho (Crunchyroll's own tracks), or from
- * anime.nexus for an episode AnimeTosho doesn't have. Then OpenSubtitles and the rest, then the
+ * anime.nexus when it has captions for the dub or AnimeTosho lacks an English translation. Then OpenSubtitles and the rest, then the
  * player's own (Aniwave S-Sub).
  */
 export const GET: RequestHandler = async ({ url }) => {
@@ -72,9 +72,14 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// anime.nexus goes by TMDB's numbering; Showbox's can differ (Re:Zero), so the episode is
 	// found through its Aniwave copy when there is one.
-	const tmdb = show && ref ? await tmdbEpisodeOfAniwave(show, title, ref.id, ref.episode) : null;
+	const aniwaveRef = share ?? ref;
+	const tmdb = show && aniwaveRef ? await tmdbEpisodeOfAniwave(show, title, aniwaveRef.id, aniwaveRef.episode) : null;
 	const nexusSeason = tmdb?.season ?? season;
 	const nexusEpisode = tmdb?.episode ?? episode;
+	const getNexus = () => show && anime && nexusSeason && nexusEpisode
+		? within(nexusSubtitlesFor(show, title, nexusSeason, nexusEpisode), 25000, [])
+		: Promise.resolve([]);
+	const nexusForDub = dub ? getNexus() : null;
 
 	// A film in the show's Specials (Re:Zero's Memory Snow): looked up as that film, by its own
 	// name, everywhere ("season 0" finds other episodes' subtitles).
@@ -107,8 +112,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			});
 
 	// The official English subtitles: AnimeTosho first — it never asks for a check, so they're
-	// there every time — and anime.nexus only for an episode AnimeTosho has none for. Each gets
-	// 8 seconds; slower answers are kept for next time. AnimeTosho goes by the release names,
+	// there without a human check — and anime.nexus for the dub or if AnimeTosho lacks an English
+	// translation. Slower answers are kept for next time. AnimeTosho goes by the release names,
 	// which number seasons the way the player does; the rest of the season's are kept on this PC
 	// in the background.
 	let tosho: ToshoSubtitle[] = [];
@@ -119,7 +124,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		const names = [...new Set([title, show.name, ...(romaji ? [romaji] : [])])];
 		// Its number counting from the show's first episode, which long shows' releases go by.
 		const overall = tmdb ? episodesBefore(show, tmdb.season) + tmdb.episode : undefined;
-		tosho = await within(toshoSubtitles(names, season, episode, overall), 8000, []);
+		tosho = await within(toshoSubtitles(names, season, episode, overall), 16000, []);
 		// Only the episodes the season has left (TMDB's count): past the end it searched for two that
 		// don't exist, ~45 AnimeTosho searches as Re:Zero S2E25, the season's last, opened (2026-10-31).
 		const seasonSize = tmdb ? show.seasons.find((s) => s.number === tmdb.season)?.count : undefined;
@@ -128,10 +133,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	} else if (animeFilm) {
 		tosho = await within(toshoFilmSubtitles([...new Set([title, ...(filmRomaji ? [filmRomaji] : [])])]), 8000, []);
 	}
-	const nexusAnswer =
-		!tosho.length && show && anime && nexusSeason && nexusEpisode
-			? await within(nexusSubtitlesFor(show, title, nexusSeason, nexusEpisode), 8000, [])
-			: [];
+	const nexusAnswer = nexusForDub ? await nexusForDub
+		: tosho.some((s) => s.label === 'English') ? [] : await getNexus();
 
 	// Kitsunekko (sources/kitsunekko.ts), only when nothing official was found: old shows' fan
 	// subtitles, picture ones read into text (Jungle King Tar-chan's English is only that).
@@ -172,7 +175,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			lang: s.lang,
 			language: english(s.label) ? 'English' : s.label,
 			fileName: s.label,
-			source: 'anime.nexus'
+			source: 'anime.nexus',
+			dubTrack: s.label.toLowerCase() === 'english cc'
 		}));
 
 	const fromTosho: Option[] = [...tosho]
@@ -183,7 +187,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			lang: t.lang,
 			language: 'English',
 			fileName: t.label,
-			source: 'AnimeTosho'
+			source: 'AnimeTosho',
+			dubTrack: t.label === 'English CC'
 		}));
 
 	const fromPlayer: Option[] = playerTracks.map((t, i) => ({
@@ -208,17 +213,17 @@ export const GET: RequestHandler = async ({ url }) => {
 	const madeForJapanese = (s: Option) => s.language === 'English' && /(^|[^a-z])(japanese|jpn)([^a-z]|$)/i.test(s.fileName);
 	const japaneseRelease = anime && !dub ? others.filter(madeForJapanese) : [];
 
-	// The dub with no official captions found: another site's English file named as captions
-	// ("…English[CC]", "SDH") goes first instead.
-	const officialCaptions = [...fromTosho, ...fromNexus].some((s) => s.fileName === 'English CC');
-	const markedCaptions =
-		dub && !officialCaptions
-			? others.filter((s) => s.language === 'English' && /\bCC\b|\bSDH\b/i.test(s.fileName) && !madeForJapanese(s))
-			: [];
+	// CC or SDH only describes the captions; it doesn't say which audio they follow.
+	const officialCaptions = [...fromNexus, ...fromTosho].filter((s) => s.dubTrack);
+	const markedCaptions = dub ? others.filter((s) =>
+		s.language === 'English' && /\b(?:CC|SDH)\b/i.test(s.fileName) &&
+		releaseHasEnglishDub(s.fileName) && !madeForJapanese(s)) : [];
+	for (const s of markedCaptions) s.dubTrack = true;
 	const rest = others.filter((s) => !markedCaptions.includes(s) && !japaneseRelease.includes(s));
 
 	// Aniwave's own subtitle server often doesn't answer, so its files go last.
-	const list: Option[] = [...askCheck, ...japaneseRelease, ...markedCaptions, ...fromTosho, ...fromNexus, ...fromKitsunekko, ...rest, ...fromPlayer];
+	const list: Option[] = [...askCheck, ...japaneseRelease, ...(dub ? officialCaptions : []), ...markedCaptions,
+		...[...fromTosho, ...fromNexus].filter((s) => !dub || !s.dubTrack), ...fromKitsunekko, ...rest, ...fromPlayer];
 
 	// Anime in Japanese: subtitles on from the start, the best English there is. (The player
 	// moves on to the next English one if this one won't download.)
@@ -231,6 +236,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 
 	const burnedIn = share?.kind === 'sub' && !(await aniwaveSubIsClean(share.id).catch(() => false));
+	if (anime && dub && officialCaptions[0]) officialCaptions[0].default = true;
 	if (anime && !dub && !burnedIn) {
 		const usable = list.filter((s) => !s.check);
 		const pick =

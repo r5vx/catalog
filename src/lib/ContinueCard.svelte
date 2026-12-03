@@ -10,7 +10,7 @@
 	function cancelWarm() { if (timer) clearTimeout(timer); }
 	function scheduleWarm() {
 		cancelWarm();
-		if (!item.needsRelease) timer = setTimeout(() => warmUpTitle(item), 250);
+		if (!item.needsRelease) timer = setTimeout(() => warmUpTitle({ ...item, year: item.releaseYear }), 250);
 	}
 	onDestroy(cancelWarm);
 	function progress(current: number, total: number) {

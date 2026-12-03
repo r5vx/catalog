@@ -8,12 +8,12 @@ import { listProfiles } from './db/queries';
  */
 export function reportScreen(request: Request): { screen: string; profile: string } {
 	const agent = request.headers.get('user-agent') ?? '';
-	const screen = /CatalogTV\//.test(agent)
-		? 'Fire TV app'
-		: /CatalogPhone\//.test(agent)
-			? 'iPhone app'
-			: /Roku/i.test(agent)
-				? 'Roku'
+	const screen = /Roku/i.test(agent)
+		? 'Roku'
+		: /CatalogTV\//.test(agent)
+			? 'Fire TV app'
+			: /CatalogPhone\//.test(agent)
+				? 'iPhone app'
 				: /Electron\//.test(agent)
 					? 'Catalog window'
 					: /Tizen|SMART-TV|SmartTV|Web0S|AFT/i.test(agent)

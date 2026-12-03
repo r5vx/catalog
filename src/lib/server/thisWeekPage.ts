@@ -5,7 +5,7 @@ import { hasTmdbKey } from '$lib/server/metadata/tmdb';
 import { withBack } from '$lib/back';
 import { titleHref } from '$lib/tv/tiles';
 import { continueWatchingWithPosters } from '$lib/server/continueWatching';
-import { tvTitleLink } from '$lib/server/tvLinks';
+import { continueTitleLink } from '$lib/server/tvLinks';
 
 /** At most `ms` for one list; the page shows the rest either way. */
 const within = <T>(work: Promise<T>, ms: number, fallback: T) =>
@@ -51,7 +51,7 @@ export async function loadThisWeek(tv = false) {
 		.then((result) => ({ ...result, items: mark(unwatched(result.items)) }));
 	const continueWatching = continueWatchingWithPosters().then(async (items) => Promise.all(items.map(async (item) => ({
 		...item,
-		link: tv && !item.needsRelease && item.type !== 'replay' ? await tvTitleLink(item.title, item.type).catch(() => null) : null
+		link: tv ? await continueTitleLink(item) : null
 	}))));
 	const yours = (tmdbReady && currentProfile() === MAIN_PROFILE
 		? within(yourShows(), 12_000, { out: [], soon: [], failed: true })

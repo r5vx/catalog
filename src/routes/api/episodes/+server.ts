@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	// Where it was left: Continue Watching, under either of its names.
 	const names = [title, alt].filter(Boolean).map((n) => n.toLowerCase());
 	const dated = await ambiguousRelease(title, 'tv', String(year ?? ''));
-	const continuing = continueWatchingList().find((item) => item.type === 'tv' && progressMatches(item.title, names, year, dated)) ?? null;
+	const continuing = continueWatchingList().find((item) => item.type === 'tv' && progressMatches(item.title, names, year, dated, item.releaseYear)) ?? null;
 
 	// (-1 when nothing's being watched: 0 is Specials now, and the page opened on them, 2026-11-15.)
 	let season = continuing?.season ?? -1;

@@ -1007,13 +1007,15 @@ export function saveWatchProgress(
 	shareKey?: string,
 	fid?: number,
 	subRate?: number,
-	subByHand?: boolean
+	subByHand?: boolean,
+	tmdbId = 0,
+	releaseYear = ''
 ): void {
 	// No length yet (duration 0) is "started this episode": it moves to the front of Continue
 	// Watching, but a place already saved in it is kept.
 	db.prepare(`
-		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, sub_rate, sub_by_hand, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, sub_rate, sub_by_hand, tmdb_id, release_year, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
 		ON CONFLICT (profile, title, type, season, episode)
 		DO UPDATE SET
 			current_time = CASE WHEN excluded.duration > 0 THEN excluded.current_time ELSE watch_progress.current_time END,
@@ -1026,8 +1028,10 @@ export function saveWatchProgress(
 			poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE watch_progress.poster_url END,
 			share_key = CASE WHEN excluded.share_key != '' THEN excluded.share_key ELSE watch_progress.share_key END,
 			fid = CASE WHEN excluded.fid != 0 THEN excluded.fid ELSE watch_progress.fid END,
+			tmdb_id = COALESCE(NULLIF(excluded.tmdb_id, 0), watch_progress.tmdb_id),
+			release_year = COALESCE(NULLIF(excluded.release_year, ''), watch_progress.release_year),
 			updated_at = excluded.updated_at
-	`).run(currentProfile(), title, type, season, episode, currentTime, duration, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, subRate && subRate > 0.5 && subRate < 2 ? subRate : 1, subByHand ? 1 : 0);
+	`).run(currentProfile(), title, type, season, episode, currentTime, duration, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, subRate && subRate > 0.5 && subRate < 2 ? subRate : 1, subByHand ? 1 : 0, tmdbId, releaseYear);
 }
 
 export function getWatchProgress(
@@ -1116,7 +1120,62 @@ export type ContinueItem = WatchProgress & {
 	newEpisode: boolean;
 	/** Where it opens, when not the usual player address (a sports replay). */
 	href?: string;
+	tmdbId?: number;
+	releaseYear?: string;
+	savedCopy?: string;
+	savedPoster?: string;
 };
+
+export function rememberProgressIdentity(title: string, type: string, season: number, episode: number, tmdbId: number, year: string) {
+	db.prepare("UPDATE watch_progress SET tmdb_id = ?, release_year = ? WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ? AND (tmdb_id = 0 OR release_year = '')")
+		.run(tmdbId, year, currentProfile(), title, type, season, episode);
+}
+
+export function libraryProgressTmdbId(title: string, type: string, year: string): number {
+	if (!year || (type !== 'movie' && type !== 'tv')) return 0;
+	const profile = currentProfile();
+	const list = profile === MAIN_PROFILE ? 'entries' : `(SELECT * FROM profile_titles WHERE profile = ${Number(profile)})`;
+	const rows = db.prepare(`SELECT DISTINCT source_id AS id FROM ${list}
+		WHERE title = ? COLLATE NOCASE AND year = ? AND source = 'tmdb' AND source_id LIKE ?`)
+		.all(title, Number(year), `${type}:%`) as { id: string }[];
+	return rows.length === 1 && /^\d+$/.test(rows[0].id.split(':')[1]) ? Number(rows[0].id.split(':')[1]) : 0;
+}
+
+/** Keep using an existing undated row only after its release is known, never by name alone. */
+export function progressIdentityForRelease(title: string, type: string, year: string) {
+	if (!year) return null;
+	return db.prepare(`SELECT title, tmdb_id AS tmdbId FROM watch_progress WHERE profile = ? AND type = ?
+		AND title COLLATE NOCASE IN (?, ?) AND (release_year = ? OR title = ? COLLATE NOCASE)
+		ORDER BY title = ? COLLATE NOCASE DESC, updated_at DESC LIMIT 1`).get(currentProfile(), type, title, `${title} (${year})`, year, `${title} (${year})`, `${title} (${year})`) as { title: string; tmdbId: number } | undefined;
+}
+
+export function savedEpisodeCopy(title: string, year: string, season: number, episode: number) {
+	return db.prepare(`SELECT share_key AS shareKey, fid FROM watch_progress
+		WHERE profile = ? AND type = 'tv' AND title COLLATE NOCASE = ? AND (release_year = ? OR title = ? COLLATE NOCASE)
+			AND season = ? AND episode = ? AND fid > 0 AND share_key != ''
+		LIMIT 1`).get(currentProfile(), title, year, title.endsWith(` (${year})`) ? title : '', season, episode) as { shareKey: string; fid: number } | undefined;
+}
+
+export function upNextEpisodeShare(title: string, year: string, season: number, episode: number, tmdbId: number, dated: boolean) {
+	if (!year && unassignedRelease(title, 'tv')) return undefined;
+	return db.prepare(`WITH history AS (
+		SELECT title, season, episode, "current_time", duration, share_key, fid, updated_at
+		FROM watch_progress WHERE profile = :profile AND type = 'tv'
+			AND title COLLATE NOCASE IN (:title, :label)
+			AND (release_year = :year OR (:year != '' AND title = :label COLLATE NOCASE) OR (:undated AND release_year = ''))
+			AND (:tmdbId = 0 OR tmdb_id IN (0, :tmdbId))
+	), target AS (
+		SELECT * FROM history WHERE season = :season AND episode = :episode
+		ORDER BY title = :label COLLATE NOCASE DESC, updated_at DESC LIMIT 1
+	)
+	SELECT COALESCE(NULLIF(target.share_key, ''), (
+		SELECT h.share_key FROM history h WHERE h.title = target.title COLLATE NOCASE AND h.duration > 0 AND h.share_key != ''
+			AND (h.season != target.season OR h.episode != target.episode)
+		ORDER BY h.updated_at DESC, h.season DESC, h.episode DESC LIMIT 1
+	)) AS shareKey, 0 AS fid FROM target WHERE target.duration = 0 AND target."current_time" = 0 AND target.fid = 0`)
+		.get({ profile: currentProfile(), title, year, label: year ? `${title} (${year})` : title, season, episode, tmdbId, undated: dated ? 0 : 1 }) as
+		{ shareKey: string | null; fid: 0 } | undefined;
+}
 
 /**
  * What you're in the middle of, newest first. A show stays until Remove is pressed, or its last
@@ -1125,7 +1184,7 @@ export type ContinueItem = WatchProgress & {
  * back when a later episode can be played, at that episode, marked new (`newEpisode`) until
  * that's dismissed; it comes back even after Remove, as long as the new episode turned up later.
  */
-export function continueWatchingList(): ContinueItem[] {
+export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 	cleanupCompletedProgress();
 	// The owner's list is the library; anyone else's is their own titles.
 	const profile = currentProfile();
@@ -1134,6 +1193,7 @@ export function continueWatchingList(): ContinueItem[] {
 		const rows = db
 			.prepare(`
 				SELECT w.title, w.type, w.season, w.episode, w."current_time" AS currentTime, w.duration,
+						w.tmdb_id AS tmdbId, w.release_year AS releaseYear, w.share_key AS savedCopy, w.poster_url AS savedPoster,
 						MAX(w.updated_at, COALESCE(c.found_at, '')) AS updatedAt,
 						c.new_season AS newSeason, c.new_episode AS newEpisodeNumber, c.dismissed AS dismissed,
 						-- The library entry with the same name; for a show, one whose name starts the other's
@@ -1177,10 +1237,11 @@ export function continueWatchingList(): ContinueItem[] {
 				ORDER BY updatedAt DESC
 				LIMIT 20
 			`)
-			.all({ profile }) as unknown as (ContinueItem & { newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
+				.all({ profile }) as unknown as (ContinueItem & { newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
 		// A replay opens itself again (Live TV's, by its id), with the picture it was watched with.
 		const replays = new Map(recentReplays().map((r) => [r.title, r]));
-		return rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, ...item }) => {
+		return rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, savedCopy, savedPoster, ...row }) => {
+			const item = includeEvidence ? { ...row, savedCopy, savedPoster } : row;
 			if (item.type === 'replay') {
 				const replay = replays.get(item.title);
 				if (!replay) return [];
@@ -1327,20 +1388,22 @@ export function deleteTitleProgress(title: string, type: string): void {
  * changes — subtitles and delay saved for an episode stay. "Not watched" keeps the row at the
  * start rather than deleting it, so nothing else saved for it is lost.
  */
-export function markEpisodes(title: string, episodes: { season: number; episode: number }[], watched: boolean): void {
+export function markEpisodes(title: string, episodes: { season: number; episode: number }[], watched: boolean, tmdbId = 0, year = ''): void {
 	const upsert = db.prepare(`
-		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, updated_at)
-		VALUES (?, ?, 'tv', ?, ?, ?, 1, '', 0, '', '', '', 0, datetime('now'))
+		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, tmdb_id, release_year, updated_at)
+		VALUES (?, ?, 'tv', ?, ?, ?, 1, '', 0, '', '', '', 0, ?, ?, datetime('now'))
 		ON CONFLICT (profile, title, type, season, episode)
 		DO UPDATE SET current_time = CASE WHEN ? THEN MAX(watch_progress.duration, 1) ELSE 0 END,
 			duration = MAX(watch_progress.duration, 1),
+			tmdb_id = COALESCE(NULLIF(watch_progress.tmdb_id, 0), excluded.tmdb_id),
+			release_year = COALESCE(NULLIF(watch_progress.release_year, ''), excluded.release_year),
 			updated_at = CASE WHEN ? THEN datetime('now') ELSE watch_progress.updated_at END
 	`);
 	const profile = currentProfile();
 	db.exec('BEGIN');
 	try {
 		for (const { season, episode } of episodes) {
-			upsert.run(profile, title, season, episode, watched ? 1 : 0, watched ? 1 : 0, watched ? 1 : 0);
+			upsert.run(profile, title, season, episode, watched ? 1 : 0, tmdbId, year, watched ? 1 : 0, watched ? 1 : 0);
 		}
 		db.exec('COMMIT');
 	} catch (error) {
@@ -1477,6 +1540,7 @@ export function deleteProfile(id: number): void {
 		db.prepare('DELETE FROM watch_progress WHERE profile = ?').run(id);
 		db.prepare('DELETE FROM continue_hidden WHERE profile = ?').run(id);
 		db.prepare('DELETE FROM profile_titles WHERE profile = ?').run(id);
+		db.prepare('DELETE FROM sync_conflicts WHERE profile = ?').run(id);
 		db.prepare('DELETE FROM live_saved WHERE profile = ?').run(id);
 		db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
 		db.exec('COMMIT');
@@ -1723,12 +1787,12 @@ export function getDownload(id: number): DownloadRow | null {
 }
 
 /** The same episode, film or replay already downloaded or on its way (not a failed one). */
-export function findDownload(kind: string, title: string, season: number, episode: number, replayId: string | null): DownloadRow | null {
+export function findDownload(kind: string, title: string, year: string, season: number, episode: number, replayId: string | null): DownloadRow | null {
 	const row = db
 		.prepare(
-			`SELECT ${DOWNLOAD_COLUMNS} FROM downloads WHERE kind = ? AND title = ? AND season = ? AND episode = ? AND IFNULL(replay_id, '') = ? AND state != 'failed'`
+			`SELECT ${DOWNLOAD_COLUMNS} FROM downloads WHERE kind = ? AND title = ? AND (kind = 'replay' OR year = ?) AND season = ? AND episode = ? AND IFNULL(replay_id, '') = ? AND state != 'failed'`
 		)
-		.get(kind, title, season, episode, replayId ?? '');
+		.get(kind, title, year, season, episode, replayId ?? '');
 	return row ? downloadRow(row) : null;
 }
 

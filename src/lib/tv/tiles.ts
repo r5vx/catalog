@@ -56,22 +56,22 @@ export function playHref(title: string, type: string, year?: number | string | n
 	return `/watch?${params}`;
 }
 
-type LibraryItem = {
+export type LibraryCardItem = {
 	id: number;
 	title: string;
 	year: number | null;
 	posterUrl: string | null;
-	overview: string | null;
 	source: string;
 	sourceId: string | null;
 	category: string;
-	categoryName: string;
 	lastSeason: number | null;
 	lastEpisode: number | null;
 	status: string;
 	/** A caught-up show's next episode, when announced (nextAirs.ts). */
-	nextAir?: { date: string; season: number; episode: number } | null;
+	nextAir?: { date: string } | null;
 };
+
+type LibraryItem = LibraryCardItem & { overview: string | null; categoryName: string };
 
 const STATUS_WORDS: Record<string, string> = {
 	watching: 'Watching',
@@ -81,9 +81,9 @@ const STATUS_WORDS: Record<string, string> = {
 	dropped: 'Dropped'
 };
 
-export function fromLibrary(item: LibraryItem): Tile {
-	const reached = item.lastSeason && item.lastEpisode ? `S${item.lastSeason}E${item.lastEpisode}` : null;
+const reachedIn = (item: LibraryCardItem) => item.lastSeason && item.lastEpisode ? `S${item.lastSeason}E${item.lastEpisode}` : null;
 
+export function fromLibraryCard(item: LibraryCardItem) {
 	return {
 		key: `lib-${item.id}`,
 		// Its own page when Catalog knows where it's from; otherwise straight to playing it.
@@ -93,10 +93,16 @@ export function fromLibrary(item: LibraryItem): Tile {
 				: playHref(item.title, watchTypeOf({ categorySlug: item.category, sourceId: item.sourceId }), item.year),
 		title: item.title,
 		poster: item.posterUrl,
-		meta: [item.year, item.categoryName, STATUS_WORDS[item.status], reached].filter(Boolean).join(' · '),
-		overview: item.overview,
-		note: item.nextAir ? `New ep ${whenText(item.nextAir.date)}` : item.status === 'watching' ? reached : null,
-		menu: { kind: 'library', id: item.id, status: item.status }
+		note: item.nextAir ? `New ep ${whenText(item.nextAir.date)}` : item.status === 'watching' ? reachedIn(item) : null,
+		menu: { kind: 'library' as const, id: item.id, status: item.status }
+	};
+}
+
+export function fromLibrary(item: LibraryItem): Tile {
+	return {
+		...fromLibraryCard(item),
+		meta: [item.year, item.categoryName, STATUS_WORDS[item.status], reachedIn(item)].filter(Boolean).join(' · '),
+		overview: item.overview
 	};
 }
 
@@ -140,6 +146,7 @@ type Continuing = {
 	newEpisode?: boolean;
 	/** Where it opens, when not the usual player address (a sports replay). */
 	href?: string;
+	releaseYear?: string;
 };
 
 export function fromContinue(item: Continuing, overview: string | null = null): Tile {
@@ -148,7 +155,7 @@ export function fromContinue(item: Continuing, overview: string | null = null): 
 	const fresh = Boolean(item.newEpisode && episode);
 	return {
 		key: `cw-${item.type}-${item.title}`,
-		href: item.needsRelease ? `/tv/search?q=${encodeURIComponent(item.title)}` : item.href ?? (item.link ? titleHref(item.link.source, item.link.id) : playHref(item.title, item.type, null, item.season, item.episode)),
+		href: item.needsRelease ? `/tv/search?q=${encodeURIComponent(item.title)}` : item.href ?? (item.link ? titleHref(item.link.source, item.link.id) : playHref(item.title, item.type, item.releaseYear, item.season, item.episode)),
 		title: item.title,
 		poster: item.posterUrl,
 		meta: item.needsRelease ? 'Choose release' : fresh

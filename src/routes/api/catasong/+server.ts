@@ -46,7 +46,7 @@ function readGuess(g: Record<string, unknown> | null | undefined): Guess {
  * puts Catasong in the sidebar or takes it out.
  */
 export async function POST({ request }) {
-	const body = (await request.json().catch(() => ({}))) as { genre?: unknown; token?: unknown; guess?: unknown; volume?: unknown; pinned?: unknown };
+	const body = (await request.json().catch(() => ({}))) as { genre?: unknown; token?: unknown; guess?: unknown; volume?: unknown; pinned?: unknown; multiple?: unknown };
 	if (typeof body.volume === 'number' && Number.isFinite(body.volume)) {
 		setVolume(body.volume);
 		return json({ ok: true });
@@ -57,10 +57,10 @@ export async function POST({ request }) {
 	}
 	const guess = readGuess(body.guess as Record<string, unknown> | null | undefined);
 	if (typeof body.token === 'string') {
-		const answer = guessEndless(body.token, guess);
+		const answer = guessEndless(body.token, guess, body.multiple === true);
 		if (!answer) error(404, 'That round is over.');
 		return json(answer);
 	}
 	if (!isGenre(body.genre)) error(400, 'Unknown genre.');
-	return json((await guessToday(body.genre, guess)) ?? { empty: true });
+	return json((await guessToday(body.genre, guess, body.multiple === true)) ?? { empty: true });
 }

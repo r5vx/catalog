@@ -17,6 +17,7 @@ import { goto } from '$app/navigation';
 export type Kept = {
 	/** Changes when a new player replaces the old one. */
 	id: number;
+	profile: number;
 	/** The address (`?…`) the player was opened with. */
 	search: string;
 	/** Set by the player: whether it may be kept while another page is open. */
@@ -53,25 +54,36 @@ function mediaOf(params: URLSearchParams): string {
 function isKept(kept: Kept, url: URL): boolean {
 	const season = Number(url.searchParams.get('resume_s')) || 0;
 	const episode = Number(url.searchParams.get('resume_e')) || 0;
-	if (season && kept.season && (season !== kept.season || (episode && episode !== kept.episode))) return false;
+	if (episode && kept.episode && (season !== kept.season || episode !== kept.episode)) return false;
+	if (url.searchParams.get('over') === '1') return false;
 	if (url.search === kept.search) return true;
 	const wanted = mediaOf(url.searchParams);
-	if (!wanted || wanted !== mediaOf(new URLSearchParams(kept.search))) return false;
-	if (url.searchParams.get('mini') || url.searchParams.get('fid')) return false;
+	const previous = new URLSearchParams(kept.search);
+	if (!wanted || wanted !== mediaOf(previous)) return false;
+	if (['mini', 'fid'].some(key => url.searchParams.has(key))) return false;
+	const oldId = previous.get('tmdb');
+	const newId = url.searchParams.get('tmdb');
+	if (oldId && newId && oldId !== newId) return false;
+	const oldYear = previous.get('year') || '';
+	const newYear = url.searchParams.get('year') || '';
+	if (oldYear && newYear && oldYear !== newYear) return false;
+	if ((!oldId || oldId !== newId) && (oldYear !== newYear || (!oldYear && oldId !== newId))) return false;
+	if (previous.has('publisher') && (previous.get('s') !== url.searchParams.get('s') || previous.get('e') !== url.searchParams.get('e'))) return false;
 	return true;
 }
 
 /** Called by the root layout whenever the address changes, before the page draws. */
-export function followRoute(url: URL) {
+export function followRoute(url: URL, profile: number) {
 	const kept = keptPlayer.current;
+	if (kept && kept.profile !== profile) letGo();
 	if (url.pathname === '/watch') {
 		clearTimeout(letGoTimer);
 		letGoTimer = undefined;
-		if (kept && isKept(kept, url)) return;
-		keptPlayer.current = { id: nextId++, search: url.search, keepable: false, title: '', poster: '', season: 0, episode: 0 };
+		if (kept?.profile === profile && isKept(kept, url)) return;
+		keptPlayer.current = { id: nextId++, profile, search: url.search, keepable: false, title: '', poster: '', season: 0, episode: 0 };
 		return;
 	}
-	if (!kept) return;
+	if (!kept || kept.profile !== profile) return;
 	if (!kept.keepable) {
 		letGo();
 		return;

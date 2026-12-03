@@ -120,12 +120,20 @@ function openMini(main, origin, path, icon) {
 async function handOver(main, shown) {
 	readying = true;
 	const until = Date.now() + READY_WAIT;
+	let ready = false;
 	while (Date.now() < until && !shown.isDestroyed()) {
 		const bigAt = await ask(main, 'window.catalogPlaceNow ? window.catalogPlaceNow() : null', 1000, null);
-		if (await ask(shown, `Boolean(window.catalogMiniReady && window.catalogMiniReady(${JSON.stringify(bigAt)}))`, 1000, false)) break;
+		ready = await ask(shown, `Boolean(window.catalogMiniReady && window.catalogMiniReady(${JSON.stringify(bigAt)}))`, 1000, false);
+		if (ready) break;
 		await later(200);
 	}
 	if (shown.isDestroyed()) return;
+	if (!ready) {
+		shown.show();
+		keepOnTop(shown);
+		readying = false;
+		return;
+	}
 	const handed = await ask(main, 'window.catalogHandToMini ? window.catalogHandToMini() : null', 2000, null);
 	await ask(shown, `window.catalogMiniGo ? window.catalogMiniGo(${JSON.stringify(handed)}) : false`, 1500, false);
 	readying = false;

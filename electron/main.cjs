@@ -8,7 +8,7 @@
 const { app, BrowserWindow, shell, Menu, session, components } = require('electron');
 const { openMini, closeMini } = require('./miniPlayer.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
-const { iconPath, useAppIcon } = require('./appIcon.cjs');
+const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
 const { captureLive } = require('./liveCapture.cjs');
@@ -71,11 +71,14 @@ function isFebbox(url) {
  * computer through it (2026-11-16).
  */
 const twitchSessions = new WeakSet();
+const { installTwitchAdFilter } = require('./twitchAds.cjs');
 app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-attach-webview', (_e, webPreferences, params) => {
 		if (/^persist:twitch-\d+$/.test(params.partition)) {
 			if (params.src !== 'https://www.twitch.tv/') { _e.preventDefault(); return; }
-			twitchSessions.add(session.fromPartition(params.partition));
+			const partition = session.fromPartition(params.partition);
+			installTwitchAdFilter(partition);
+			twitchSessions.add(partition);
 			webPreferences.sandbox = true;
 		}
 		delete webPreferences.preload;
@@ -1062,22 +1065,29 @@ function startServer() {
 				return;
 			}
 			if (message.auto) updateLog(`installing ${readyVersion} at night`);
-			if (window) {
-				window.loadURL(`data:text/html,
-					<html><body style="background:#111;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;flex-direction:column;gap:12px">
-					<h2 style="font-weight:600;font-size:1.4rem">Installing update…</h2>
-					<p style="opacity:0.6;font-size:0.9rem">Catalog will restart in a moment.</p>
-					</body></html>
-				`);
+			if (!readyVersion || restartingForUpdate) return;
+			restartingForUpdate = true;
+			if (window && !message.auto) {
+				const popup = new BrowserWindow({
+					parent: window, modal: true, width: 430, height: 235, resizable: false,
+					closable: false, autoHideMenuBar: true, title: 'Updating Catalog', icon: iconPath(),
+					webPreferences: { sandbox: true, contextIsolation: true }
+				});
+				const html = `<!doctype html><meta charset="utf-8"><title>Updating Catalog</title>
+					<body style="background:#18141c;color:white;font:15px system-ui;padding:20px 28px">
+					<h2>Restarting to update Catalog</h2><progress style="width:100%;accent-color:#ed83be"></progress>
+					<p>Keep the installer open. Select Finish when it is ready to reopen Catalog.</p>
+					<p>Restart time depends on your computer.</p>`;
+				void popup.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
 			}
-			// Remembered, so the next start can tell whether it took (see reportFailedUpdate). A copy
-			// installed where Windows asks permission to write (Program Files, "for all users") gets
-			// the installer's own window rather than a silent install, which can fail there unseen.
-			const quietly = canWriteAppFolder();
+			// Remembered, so the next start can tell whether it took (see reportFailedUpdate).
+			// Manual updates show the installer after Catalog quits. Only unattended updates are silent.
+			const quietly = Boolean(message.auto && canWriteAppFolder());
+			refreshShortcutIcons();
 			rememberUpdateAttempt();
 			try { session.defaultSession.flushStorageData(); } catch {}
-			updateLog(`installing ${readyVersion ?? '?'} over ${app.getVersion()}${quietly ? '' : ', with the installer window (the app folder needs permission)'}`);
-			setTimeout(() => autoUpdater().quitAndInstall(quietly, true), 1500);
+			updateLog(`installing ${readyVersion ?? '?'} over ${app.getVersion()}${quietly ? '' : ', with the installer window'}`);
+			setTimeout(() => autoUpdater().quitAndInstall(quietly, true), message.auto ? 0 : 1800);
 		}
 
 		if (message?.type === 'get-video-url') {
@@ -1549,6 +1559,7 @@ async function makePdf(id, path) {
 let updater = null;
 /** The version downloaded and waiting to be installed. */
 let readyVersion = null;
+let restartingForUpdate = false;
 
 /** On a Mac, Catalog's own updater instead (electron/macUpdate.cjs says why). */
 const macUpdater =
@@ -1634,14 +1645,23 @@ function autoUpdater() {
 	// Installed on closing, quietly — except where the folder needs Windows' permission, where a
 	// quiet install can't work: there it's only the Update button, with the installer showing.
 	updater.autoInstallOnAppQuit = canWriteAppFolder();
+	let downloadVersion = null;
+	let fullDownload = false;
+	let progressBucket = -1;
+	let lastProgressAt = 0;
 	updater.logger = {
 		info: (m) => updateLog(String(m)),
 		warn: (m) => updateLog(`warn: ${m}`),
-		error: (m) => updateLog(`error: ${m}`),
+		error: (m) => {
+			updateLog(`error: ${m}`);
+			if (downloadVersion && String(m).startsWith('Cannot download differentially, fallback to full download:')) {
+				fullDownload = true;
+				progressBucket = -1;
+				send({ status: 'downloading', version: downloadVersion, fullDownload: true });
+			}
+		},
 		debug: () => {}
 	};
-
-	let downloadVersion = null;
 
 	const send = (state) => {
 		try {
@@ -1668,13 +1688,26 @@ function autoUpdater() {
 		checking = false;
 		retries = 0;
 		downloadVersion = info?.version;
+		fullDownload = false;
+		progressBucket = -1;
+		lastProgressAt = 0;
 		send({ status: 'downloading', version: info?.version, percent: 0 });
 	});
-	updater.on('download-progress', (progress) =>
-		send({ status: 'downloading', version: downloadVersion, percent: Math.round(progress?.percent ?? 0) })
-	);
+	updater.on('download-progress', (progress) => {
+		const percent = Number.isFinite(progress.percent) ? Math.floor(progress.percent) : undefined;
+		const progressAt = Date.now();
+		const bucket = Math.floor((percent ?? 0) / 10);
+		if (bucket !== progressBucket || (lastProgressAt && progressAt - lastProgressAt > 5000)) {
+			updateLog(`download ${progress.transferred}/${progress.total} bytes (${percent ?? '?'}%; ${fullDownload ? 'full retry' : 'updater progress'})`);
+			progressBucket = bucket;
+		}
+		lastProgressAt = progressAt;
+		send({ status: 'downloading', version: downloadVersion, percent, progressAt, fullDownload });
+	});
 	updater.on('update-downloaded', (info) => {
+		updateLog(`update ${info?.version ?? '?'} ready; last progress ${lastProgressAt ? `${Date.now() - lastProgressAt} ms ago` : 'not reported'}`);
 		readyVersion = info?.version ?? null;
+		downloadVersion = null;
 		send({ status: 'ready', version: info?.version });
 	});
 	updater.on('error', (error) => {
@@ -1743,8 +1776,11 @@ function addTextMenu(contents) {
 				{ type: 'separator' },
 				{ role: 'selectAll', enabled: can.canSelectAll }
 			);
-		} else if (params.selectionText.trim()) {
-			items.push({ role: 'copy' });
+		} else {
+			if (params.selectionText.trim()) items.push({ role: 'copy' });
+			if (params.mediaType === 'image' && params.hasImageContents) {
+				items.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) });
+			}
 		}
 		if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) ?? undefined });
 	});
@@ -2443,7 +2479,10 @@ if (!app.requestSingleInstanceLock()) {
 		// What pages remember (each show's audio and subtitles, volume): onto the disk now.
 		try { session.defaultSession.flushStorageData(); } catch {}
 		// Closing with an update waiting installs it: remembered, so the next start can check.
-		if (readyVersion && updater?.autoInstallOnAppQuit) rememberUpdateAttempt();
+		if (readyVersion && updater?.autoInstallOnAppQuit) {
+			refreshShortcutIcons();
+			rememberUpdateAttempt();
+		}
 		// On a Mac, a downloaded update is swapped in now, for next time (as on Windows).
 		if (macUpdater?.isReady() && macUpdater.install({ restart: false })) rememberUpdateAttempt();
 		tvDiscovery?.close();

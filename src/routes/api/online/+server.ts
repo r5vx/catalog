@@ -4,6 +4,7 @@ import { forgetOwner, isOwner, rememberOwner } from '$lib/server/ownerSession';
 import { updateSettings } from '$lib/server/settings';
 import { currentProfile } from '$lib/server/profile';
 import { lastLibrarySync, libraryPreview, libraryProfiles, nameOnlyCount, removalsOn, setLibraryProfile, syncLibrary } from '$lib/server/librarySync';
+import { syncConflicts } from '$lib/server/syncConflicts';
 import type { RequestHandler } from './$types';
 
 /**
@@ -42,6 +43,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		switches: onlineSwitches(),
 		sync: syncProfiles().includes(profile),
 		lastSync: lastSync.get(profile) ?? null,
+		conflicts: syncConflicts(profile),
 		library: { on: libraryProfiles().includes(profile), last: lastLibrarySync.get(profile) ?? null, nameOnly: nameOnlyCount(profile) },
 		removals: removalsOn(),
 		/** The computer's name: a person still called that hasn't picked a name (the page asks for one). */
@@ -82,10 +84,10 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 	if (body.action === 'switches') {
 		const flag = (value: unknown) => (value === false ? '0' : undefined);
 		updateSettings({
-			onlineReports: flag(body.reports),
-			onlineShare: flag(body.share),
-			onlineShared: flag(body.shared),
-			onlineAlong: flag(body.along),
+			...('reports' in body ? { onlineReports: flag(body.reports) } : {}),
+			...('share' in body ? { onlineShare: flag(body.share) } : {}),
+			...('shared' in body ? { onlineShared: flag(body.shared) } : {}),
+			...('along' in body ? { onlineAlong: flag(body.along) } : {}),
 			// (Sent alone by the "Join?" box; left as it is when a page sends only the others.)
 			...('autoJoin' in body ? { onlineAutoJoin: body.autoJoin === true ? '1' : undefined } : {}),
 			...('chatButton' in body ? { onlineChatButton: body.chatButton === false ? '0' : undefined } : {})

@@ -1,5 +1,7 @@
 import { tmdbGet, type TmdbItem } from '../metadata/tmdb';
 import inventory from './official-works.json';
+import filmRise from './filmrise-works.json';
+import studio from './studio-works.json';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FileOption } from '../showbox';
 import { cachedListing } from './videoListing';
@@ -7,9 +9,9 @@ import { cachedListing } from './videoListing';
 export interface OfficialWork {
 	videoId: string; title: string; type: string; channel: string; uploadTitle: string;
 	collectionOnly?: boolean; desktopVerified?: boolean;
-	year?: number | null; season?: number | null; episode?: number | null; episodeTitle?: string | null; tmdbEpisodeId?: number; playlistId?: string | null;
+	year?: number | null; season?: number | null; episode?: number | null; episodeTitle?: string | null; tmdbId?: number; tmdbEpisodeId?: number; playlistId?: string | null;
 }
-export const works: OfficialWork[] = inventory;
+export const works: OfficialWork[] = [...inventory, ...filmRise, ...studio];
 const byId = new Map(works.map(w => [w.videoId, w]));
 const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 const releaseKey = (title: string, year: string | number, type: string) => JSON.stringify([clean(title), Number(year), type]);
@@ -23,12 +25,30 @@ for (const w of works) {
 	releases.get(key)!.push(w);
 }
 const candidates = (title: string, year: string | number, type: string) => releases.get(releaseKey(title, year, type)) ?? [];
+export function officialInventoryCounts() {
+	const movies = new Set<string>();
+	const shows = new Set<string>();
+	const episodes = new Set<string>();
+	for (const [key, items] of releases) {
+		for (const work of items) {
+			const release = String(work.tmdbId ?? key);
+			if (work.type === 'episode') {
+				shows.add(release);
+				episodes.add(JSON.stringify([release, work.season ?? '', work.episode ?? work.episodeTitle ?? '']));
+			} else movies.add(release);
+		}
+	}
+	return { movies: movies.size, shows: shows.size, episodes: episodes.size, scope: 'Catalog’s publisher inventory' };
+}
 type Matched = OfficialWork & { tmdb: string; poster: string; season: number; episode: number };
 const jobs = new Map<string, Promise<Matched[]>>();
 const episodeName = (s: string) => clean(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 type Episode = { id?: number; season: number; episode: number; name: string; seasonName?: string };
 export function placeEpisode(w: OfficialWork, episodes: Episode[]) {
 	if (w.tmdbEpisodeId) return episodes.find(e => e.id === w.tmdbEpisodeId);
+	if (w.tmdbId && w.episodeTitle && w.season && w.episode) {
+		return episodes.find(e => e.season === w.season && e.episode === w.episode && episodeName(e.name) === episodeName(w.episodeTitle!));
+	}
 	if (w.episodeTitle) {
 		const name = episodeName(w.episodeTitle);
 		const same = episodes.filter(e => name && episodeName(e.name) === name);
@@ -58,14 +78,17 @@ export function placeEpisode(w: OfficialWork, episodes: Episode[]) {
 export async function publisherMatches(title: string, year: string | number, type: string, expected?: string): Promise<Matched[]> {
 	const rows = candidates(title, year, type);
 	if (!rows.length) return [];
-	const key = 'publisher-match-v4|' + releaseKey(title, year, type) + '|' + rows.length;
+	const key = 'publisher-match-v5|' + releaseKey(title, year, type) + '|' + rows.length;
 	let job = jobs.get(key);
 	if (!job) {
 		job = (async () => {
 			type Placement = [string, number, number];
 			type Result = { tmdb: string; poster: string; places: Placement[] };
 			const hydrate = (r: Result): Matched[] => r.places.flatMap(([id, season, episode]) => {
-				const w = byId.get(id); return w ? [{ ...w, tmdb: r.tmdb, poster: r.poster, season, episode }] : [];
+				const w = rows.find(row => row.videoId === id);
+				if (!w || (w.tmdbId && (r.tmdb !== `${type}:${w.tmdbId}` ||
+					(type === 'tv' && (w.season !== season || w.episode !== episode))))) return [];
+				return [{ ...w, tmdb: r.tmdb, poster: r.poster, season, episode }];
 			});
 			const cache = getOrderCache(key);
 			if (cache && Date.now() - cache.at < 86400000) return hydrate(cache.value as Result);
@@ -75,14 +98,17 @@ export async function publisherMatches(title: string, year: string | number, typ
 			const hits = search.results.filter(h => (h.release_date || h.first_air_date)?.slice(0,4) === y && [h.title,h.name,h.original_title,h.original_name].some(n => n && clean(n) === clean(title)));
 			if (hits.length !== 1) return [];
 			const hit = hits[0];
+			const matchingRows = rows.filter(w => !w.tmdbId || w.tmdbId === hit.id);
+			if (!matchingRows.length) return [];
 			const r: Result = { tmdb: `${type}:${hit.id}`, poster: hit.poster_path ? `https://image.tmdb.org/t/p/w342${hit.poster_path}` : '', places: [] };
 			let complete = true;
-			if (type === 'movie') r.places = rows.map(w => [w.videoId, 0, 0]);
+			if (type === 'movie') r.places = matchingRows.map(w => [w.videoId, 0, 0]);
 			else {
 				const show = await tmdbGet<{ seasons: { season_number: number; name?: string }[] }>(`/tv/${hit.id}`);
 				if (!show?.seasons) return [];
 				const episodes: Episode[] = [];
-				const seasons = show.seasons.filter(s => s.season_number > 0 || rows.some(w => w.season === 0 && w.tmdbEpisodeId));
+				const seasons = show.seasons.filter(s => (s.season_number > 0 && matchingRows.some(w => !w.tmdbId || w.season === s.season_number)) ||
+					matchingRows.some(w => w.season === 0 && w.tmdbEpisodeId && s.season_number === 0));
 				for (let i = 0; i < seasons.length; i += 4) {
 					const batch = await Promise.all(seasons.slice(i,i+4).map(async s => {
 						const data = await tmdbGet<{ episodes: { id?: number; episode_number: number; name: string }[] }>(`/tv/${hit.id}/season/${s.season_number}`);
@@ -90,8 +116,8 @@ export async function publisherMatches(title: string, year: string | number, typ
 					}));
 					for (const s of batch) { if (s) episodes.push(...s); else complete = false; }
 				}
-				for (const w of rows) {
-					if (!complete && !w.tmdbEpisodeId) continue;
+				for (const w of matchingRows) {
+					if (!complete && !w.tmdbId && !w.tmdbEpisodeId) continue;
 					const ep = placeEpisode(w, episodes); if (ep) r.places.push([w.videoId, ep.season, ep.episode]); }
 			}
 			if (complete) saveOrderCache(key, r, Date.now());

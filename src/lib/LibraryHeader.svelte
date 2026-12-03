@@ -10,6 +10,7 @@
 	import BackToTop from '$lib/BackToTop.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
+	import TabIcon from '$lib/TabIcon.svelte';
 	import type { Category } from '$lib/server/db/types';
 
 	type Props = {
@@ -54,14 +55,14 @@
 			{/if}
 			<MyProfileButton />
 			<SectionNav />
-			<a href="/entry/new" class="btn btn-primary">{pm ? p('alt:+ Add') : '+ Add'}</a>
+			<a href="/entry/new" class="btn action-chip"><TabIcon name="add" />{pm ? p('alt:Add') : 'Add'}</a>
 		</div>
 	</div>
 	{#if showStats}
 	<div class="stat-tiles">
-		{@render tile(pm ? p('alt:Watched') : 'Watched', completed, total, posters?.all ?? [])}
+		{@render tile(pm ? p('alt:Watched') : 'Watched', completed, total, posters?.all ?? [], '/?library=1')}
 		{#each categories.filter((c) => !hiddenTabs.includes(c.slug)) as cat (cat.id)}
-			{@render tile(cat.name, completedByCategory[cat.id] ?? 0, countByCategory[cat.id] ?? 0, posters?.byCategory[cat.id] ?? [])}
+			{@render tile(cat.name, completedByCategory[cat.id] ?? 0, countByCategory[cat.id] ?? 0, posters?.byCategory[cat.id] ?? [], `/?cat=${encodeURIComponent(cat.slug)}`)}
 		{/each}
 	</div>
 	{/if}
@@ -73,8 +74,8 @@
 	in front), the newest one blurred faintly behind everything, and how far through it you are
 	as a bar along the bottom in the accent.
 -->
-{#snippet tile(label: string, done: number, of: number, list: string[])}
-	<div class="tile" class:with-posters={list.length > 0}>
+{#snippet tile(label: string, done: number, of: number, list: string[], href: string)}
+	<a {href} class="tile" class:with-posters={list.length > 0}>
 		{#if list[0]}<span class="tile-wash" aria-hidden="true" style:background-image="url('{list[0]}')"></span>{/if}
 		{#if list.length}
 			<span class="tile-posters" aria-hidden="true">
@@ -86,7 +87,7 @@
 		<span class="tile-label">{label}</span>
 		<span class="tile-value">{done} <span class="tile-of">of {of}</span></span>
 		<span class="tile-bar" aria-hidden="true"><span style:width="{of ? Math.round((done / of) * 100) : 0}%"></span></span>
-	</div>
+	</a>
 {/snippet}
 
 <style>
@@ -167,6 +168,8 @@
 	}
 
 	.tile {
+		color: inherit;
+		text-decoration: none;
 		position: relative;
 		display: flex;
 		flex-direction: column;

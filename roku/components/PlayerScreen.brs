@@ -775,7 +775,8 @@ sub saveProgress()
     if m.video.state = "finished" then at = length
     api("/api/watch/progress", {}, "ignore", "POST", {
         title: plan.title, type: plan.type, season: plan.season, episode: plan.episode,
-        currentTime: at, duration: length, posterUrl: plan.poster, shareKey: plan.shareKey, fid: plan.fid
+        currentTime: at, duration: length, posterUrl: plan.poster, shareKey: plan.shareKey, fid: plan.fid,
+        tmdbId: plan.tmdbId, year: plan.year
     })
 end sub
 

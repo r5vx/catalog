@@ -11,6 +11,7 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import { downloadName } from '$lib/downloadName';
+	import { tmdbIdFromCopy } from '$lib/release';
 	import { canKeep, kept, keepOnPhone, refreshKept, removeFromPhone, stopKeeping } from '$lib/phoneKeep.svelte';
 	import { inPhoneApp } from '$lib/phoneApp';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -25,6 +26,7 @@
 		episodeName: string | null;
 		poster: string | null;
 		source: string;
+		shareKey?: string | null;
 		height: number;
 		hasSubtitles: boolean;
 		state: 'waiting' | 'downloading' | 'finishing' | 'done' | 'failed';
@@ -146,6 +148,7 @@
 			kind: d.kind,
 			title: d.title,
 			year: d.year,
+			tmdbId: tmdbIdFromCopy(d.shareKey ?? '', d.kind === 'episode' ? 'tv' : d.kind === 'film' ? 'movie' : 'replay'),
 			season: d.season,
 			episode: d.episode,
 			episodeName: d.episodeName,
@@ -334,27 +337,27 @@
 						{#if d.state === 'done'}
 							{#if phoneApp && kept.ids.includes(d.id)}
 								<!-- the copy on the phone: Catalog's own player plays from it (no data used) -->
-								<a class="btn btn-primary" href="/watch?download={d.id}">Play</a>
+								<a class="btn action-chip btn-primary" href="/watch?download={d.id}">Play</a>
 								<span class="on-phone">On this phone</span>
-								<button type="button" class="btn" onclick={() => unkeep(d)}>Remove from phone</button>
+								<button type="button" class="btn action-chip" onclick={() => unkeep(d)}>Remove from phone</button>
 							{:else if phoneApp}
-								<a class="btn btn-primary" href="/watch?download={d.id}">Play</a>
+								<a class="btn action-chip btn-primary" href="/watch?download={d.id}">Play</a>
 								{#if d.id in kept.saving}
-									<button type="button" class="btn" onclick={() => stopKeeping(d.id)}>Stop saving</button>
+									<button type="button" class="btn action-chip" onclick={() => stopKeeping(d.id)}>Stop saving</button>
 								{:else}
-									<button type="button" class="btn" onclick={() => keep(d)}>Keep on this phone</button>
+									<button type="button" class="btn action-chip" onclick={() => keep(d)}>Keep on this phone</button>
 								{/if}
 							{:else}
-								<a class="btn btn-primary" href="/watch?download={d.id}">Play</a>
+								<a class="btn action-chip btn-primary" href="/watch?download={d.id}">Play</a>
 								{#if !inApp}
-									<a class="btn" href="/api/downloads/{d.id}/file?save=1" download>Save to this device</a>
-									{#if d.hasSubtitles}<a class="btn" href="/api/downloads/{d.id}/subtitles?save=1" download>Subtitles</a>{/if}
+									<a class="btn action-chip" href="/api/downloads/{d.id}/file?save=1" download>Save to this device</a>
+									{#if d.hasSubtitles}<a class="btn action-chip" href="/api/downloads/{d.id}/subtitles?save=1" download>Subtitles</a>{/if}
 								{/if}
 							{/if}
 							{#if inApp}
 								<!-- The iPhone app: a copy in the phone's Files app is there for whoever wants it, never the main way. -->
 								<details class="files">
-									<summary class="btn">More</summary>
+									<summary class="btn action-chip">More</summary>
 									<div>
 										<a class="btn" href="/api/downloads/{d.id}/file?save=1" download>Save a copy to Files</a>
 										{#if d.hasSubtitles}<a class="btn" href="/api/downloads/{d.id}/subtitles?save=1" download>Save its subtitles to Files</a>{/if}
@@ -362,9 +365,9 @@
 								</details>
 							{/if}
 						{:else if d.state === 'failed'}
-							<button type="button" class="btn" onclick={() => retry(d)}>Try again</button>
+							<button type="button" class="btn action-chip" onclick={() => retry(d)}>Try again</button>
 						{/if}
-						<button type="button" class="btn" onclick={() => remove(d)}>Delete</button>
+						<button type="button" class="btn action-chip" onclick={() => remove(d)}>Delete</button>
 					</div>
 				</li>
 			{/each}
@@ -401,11 +404,11 @@
 							{/if}
 						</div>
 						<div class="actions">
-							{#if a.title}<a class="btn btn-primary" href={aheadHref(a)}>Play</a>{/if}
+							{#if a.title}<a class="btn action-chip btn-primary" href={aheadHref(a)}>Play</a>{/if}
 							{#if a.title && aheadAll(a)}
-								<button type="button" class="btn" disabled={keeping.includes(a.share)} onclick={() => keepAhead(a)}>{keeping.includes(a.share) ? 'Keeping…' : 'Keep'}</button>
+								<button type="button" class="btn action-chip" disabled={keeping.includes(a.share)} onclick={() => keepAhead(a)}>{keeping.includes(a.share) ? 'Keeping…' : 'Keep'}</button>
 							{/if}
-							<button type="button" class="btn" disabled={a.busy} onclick={() => removeAhead(a)}>Remove</button>
+							<button type="button" class="btn action-chip" disabled={a.busy} onclick={() => removeAhead(a)}>Remove</button>
 						</div>
 					</li>
 				{/each}

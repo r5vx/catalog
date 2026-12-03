@@ -17,6 +17,8 @@
 		status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
 		version?: string;
 		percent?: number;
+		progressAt?: number;
+		fullDownload?: boolean;
 		message?: string;
 	};
 
@@ -126,7 +128,7 @@
 		untrack(() => {
 			// A rebuild may already be running from before this page was opened.
 			read().then(() => {
-				if (busy || release.status === 'checking') poll();
+				if (busy || release.status === 'checking' || release.status === 'downloading') poll();
 			});
 		});
 	});
@@ -158,18 +160,26 @@
 	}
 
 	async function installNow() {
-		release = { status: 'downloading', percent: 100, version: release.version };
-		await fetch('/api/update?action=install', { method: 'POST' });
+		installing = true;
+		const response = await fetch('/api/update?action=install', { method: 'POST' }).catch(() => null);
+		if (!response?.ok) installing = false;
 	}
+
+	let installing = $state(false);
+	const downloadQuiet = $derived(Boolean(release.progressAt && now - release.progressAt > 5000));
+	const indeterminate = $derived(downloadQuiet || !release.percent || release.percent >= 100);
 
 	const releaseNote = $derived.by(() => {
 		switch (release.status) {
 			case 'checking':
 				return 'Checking…';
 			case 'downloading':
+				if ((release.percent ?? 0) >= 100) return 'Verifying the update…';
+				if (downloadQuiet) return `Waiting for download progress (last reported: ${release.percent ?? 0}%)…`;
+				const target = release.fullDownload ? 'the full update' : release.version ?? 'the update';
 				return (release.percent ?? 0) > 0
-					? `Downloading ${release.version ?? 'the update'} — ${release.percent}%`
-					: `Downloading ${release.version ?? 'the update'}…`;
+					? `Downloading ${target} — ${release.percent}%`
+					: `Downloading ${target}…`;
 			case 'ready':
 				return `Version ${release.version} is ready to install.`;
 			case 'none':
@@ -252,13 +262,13 @@
 
 			{#if downloading}
 				<div class="bar">
-					<div class="fill" class:indeterminate={(release.percent ?? 0) === 0} style="width: {Math.max(4, release.percent ?? 0)}%"></div>
+					<div class="fill" class:indeterminate={indeterminate} style="width: {indeterminate ? 4 : release.percent}%"></div>
 				</div>
 			{/if}
 
 			{#if release.status === 'ready'}
-				<button type="button" class="btn btn-primary" onclick={installNow}>
-					Restart and install
+				<button type="button" class="btn btn-primary" disabled={installing} onclick={installNow}>
+					{installing ? 'Restarting…' : 'Restart and install'}
 				</button>
 			{:else}
 				<button

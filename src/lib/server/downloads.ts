@@ -65,7 +65,7 @@ export const subtitlesOf = (id: number) => join(folderOf(id), 'subtitles.srt');
 
 /** Starts a download (or answers the one already there for the same thing). */
 export function startDownload(ask: DownloadAsk): { id: number; already: boolean } {
-	const known = findDownload(ask.kind, ask.title, ask.season, ask.episode, ask.replayId);
+	const known = findDownload(ask.kind, ask.title, ask.year, ask.season, ask.episode, ask.replayId);
 	if (known) return { id: known.id, already: true };
 	const id = addDownload({ ...ask, hasSubtitles: Boolean(ask.subtitles || ask.wantsCaptions) });
 	mkdirSync(folderOf(id), { recursive: true });

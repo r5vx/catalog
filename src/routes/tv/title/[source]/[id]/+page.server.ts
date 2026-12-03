@@ -42,7 +42,7 @@ export const load: PageServerLoad = async ({ params }) => {
 	// Where it was left: Continue Watching, under its name here or its name in the library.
 	const names = [details.title, entry?.title, details.altTitle].filter(Boolean).map((n) => n!.toLowerCase());
 	const dated = await ambiguousRelease(details.title, type, String(details.year ?? ''));
-	const continuing = continueWatchingList().find((item) => item.type === type && progressMatches(item.title, names, details.year, dated)) ?? null;
+	const continuing = continueWatchingList().find((item) => item.type === type && progressMatches(item.title, names, details.year, dated, item.releaseYear)) ?? null;
 
 	// A show's seasons, for picking an episode before playing. Opens on the season being
 	// watched; an anime season's own entry on the season that came out that year.
@@ -91,4 +91,3 @@ export const load: PageServerLoad = async ({ params }) => {
 			: null
 	};
 };
-

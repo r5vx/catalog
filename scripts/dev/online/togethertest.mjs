@@ -11,7 +11,7 @@ import { compileModule } from 'svelte/compiler';
 const source = readFileSync('src/lib/watchTogether.svelte.ts', 'utf8');
 const plain = ts.transpileModule(source, { compilerOptions: { target: 'esnext', module: 'esnext', verbatimModuleSyntax: true } }).outputText;
 const code = compileModule(plain, { generate: 'server', filename: 'watchTogether.svelte.js' }).js.code
-	.replace(/import .* from ['"]\$lib\/chat.svelte['"];?/, 'const takeChat = () => {}; const chat = { known: false, last: 0 }; const chatRoomCheck = () => {};');
+	.replace(/import .* from ['"]\$lib\/chat.svelte['"];?/, 'const takeChat = () => {}; const chat = { known: false, last: 0 }; const chatRoomCheck = () => {}; const chatRoomNews = () => {};');
 // Inside the project, so the module finds svelte.
 const dir = mkdtempSync(join(process.cwd(), 'node_modules', '.together-'));
 const load = async (who) => {

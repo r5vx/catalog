@@ -12,6 +12,7 @@
 	import { LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK } from '$lib/logo';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
+	import SectionNav from '$lib/SectionNav.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
 	import type { PageData, ActionData } from './$types';
 
@@ -734,6 +735,7 @@
 			<span class="layout-desc faint">Always one click from the library</span>
 		</button>
 	</div>
+	<SectionNav manage />
 </section>
 
 <section>

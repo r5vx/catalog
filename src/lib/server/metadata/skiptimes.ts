@@ -39,6 +39,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const SEASON_KINDS = new Set(['TV', 'ONA']);
 
 const chains = new Map<string, Chain>();
+const findingChain = new Map<string, Promise<Chain | null>>();
 const segmentsCache = new Map<string, { segments: SkipSegment[]; checkedAt: number }>();
 
 const normalize = (text: string) =>
@@ -79,11 +80,22 @@ async function absorb(chain: Chain, anime: KitsuAnime, included?: KitsuMapping[]
 }
 
 /** Null when Kitsu couldn't be asked; an empty chain when it isn't an anime it knows. */
-async function chainFor(title: string): Promise<Chain | null> {
+function chainFor(title: string): Promise<Chain | null> {
 	const key = normalize(title);
 	const cached = chains.get(key);
-	if (cached && Date.now() - cached.checkedAt < DAY) return cached;
+	if (cached && Date.now() - cached.checkedAt < DAY) return Promise.resolve(cached);
+	const pending = findingChain.get(key);
+	if (pending) return pending;
+	const work = findChain(title, key).finally(() => findingChain.delete(key));
+	findingChain.set(key, work);
+	return work;
+}
 
+export async function warmMalEpisodeLookup(title: string): Promise<void> {
+	await chainFor(title);
+}
+
+async function findChain(title: string, key: string): Promise<Chain | null> {
 	const found = await kitsu<{ data: KitsuAnime[]; included?: KitsuMapping[] }>(
 		`/anime?filter[text]=${encodeURIComponent(title)}&include=mappings&page[limit]=8`
 	);

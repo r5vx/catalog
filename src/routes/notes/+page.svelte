@@ -137,7 +137,7 @@
 {#snippet newPage()}
 	<form method="POST" action="?/create">
 		{#if activeTag}<input type="hidden" name="tag" value={activeTag} />{/if}
-		<button type="submit" class="btn btn-primary">+ New page</button>
+		<button type="submit" class="btn action-chip btn-primary">+ New page</button>
 	</form>
 {/snippet}
 

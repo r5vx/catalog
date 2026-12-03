@@ -19,7 +19,8 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 	{
 		title: 'Free with no account',
 		sources: [
-			{ name: 'Tubi', domain: 'tubitv.com', color: '#ff6744', about: 'Free films and shows, on the computer only' },
+			{ name: 'Internet Archive', domain: 'archive.org', color: '#6b7a98', about: 'Reviewed public-domain films' },
+			{ name: 'Tubi', domain: 'tubitv.com', color: '#ff6744', about: 'Free films and shows (non-DRM titles)' },
 			{ name: 'Plex', domain: 'plex.tv', color: '#e5a00d', about: 'Free films and shows' },
 			{ name: 'Pluto TV', domain: 'pluto.tv', color: '#f8cb00', about: 'Free films, shows and live channels' },
 			{ name: 'Xumo Play', domain: 'xumo.com', color: '#598fee', about: 'Free films and shows' }

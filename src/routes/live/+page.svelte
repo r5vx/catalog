@@ -10,7 +10,7 @@
 	 * With every sport showing, each sport gets a few games (on now first) and "See all"; with one
 	 * picked, its games go by On now, Later today, Tomorrow.
 	 */
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import { goto } from '$app/navigation';
 	import LiveStar from '$lib/LiveStar.svelte';
@@ -82,14 +82,53 @@
 	type PlutoLiveGuide = { categories: string[]; channels: PlutoLiveChannel[] };
 
 	let plutoGuide = $state<PlutoLiveGuide | null>(null);
+	let plutoFailed = $state(false);
+	let plutoRequest: AbortController | undefined;
 	let plutoCategory = $state('All');
-	let plutoShown = $state(60);
+	const PLUTO_PAGE_SIZE = 60;
+	let plutoShown = $state(PLUTO_PAGE_SIZE);
+	let plutoGrid = $state<HTMLDivElement>();
+	let plutoMore = $state<HTMLDivElement>();
+
+	function showMorePluto(before = plutoShown) {
+		if (before !== plutoShown || before >= plutoFiltered.length) return;
+		const button = plutoMore?.querySelector('button');
+		const moveFocus = button && document.activeElement === button;
+		plutoShown = Math.min(before + PLUTO_PAGE_SIZE, plutoFiltered.length);
+		if (moveFocus) void tick().then(() => {
+			if (document.activeElement === button || (!button.isConnected && document.activeElement === document.body)) {
+				(plutoGrid?.children[before] as HTMLElement | undefined)?.focus();
+			}
+		});
+	}
+
+	$effect(() => {
+		const sentinel = plutoMore;
+		const before = plutoShown;
+		if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+		const observer = new IntersectionObserver((entries) => {
+			if (entries.some((entry) => entry.isIntersecting)) showMorePluto(before);
+		}, { rootMargin: '0px 0px 480px' });
+		observer.observe(sentinel);
+		return () => observer.disconnect();
+	});
 
 	async function loadPlutoGuide() {
+		if (plutoRequest) return;
+		const request = new AbortController();
+		plutoRequest = request;
+		plutoFailed = false;
 		try {
-			const r = await fetch('/api/live/pluto');
-			if (r.ok) plutoGuide = await r.json();
-		} catch {}
+			const r = await fetch('/api/live/pluto', { signal: request.signal });
+			if (!r.ok) throw new Error();
+			const guide: PlutoLiveGuide = await r.json();
+			if (!guide.channels.length) throw new Error();
+			if (!request.signal.aborted) plutoGuide = guide;
+		} catch {
+			if (!request.signal.aborted) plutoFailed = true;
+		} finally {
+			plutoRequest = undefined;
+		}
 	}
 
 	const plutoFiltered = $derived.by(() => {
@@ -107,14 +146,14 @@
 		});
 	});
 
-	function plutoProgress(start: number, stop: number): number {
-		if (!start || !stop || stop <= start) return 0;
-		return Math.max(0, Math.min(100, Math.round(((Date.now() - start) / (stop - start)) * 100)));
+	function plutoProgress(start: number, stop: number, at: number): number {
+		if (!start || at < start || at >= stop) return 0;
+		return Math.round(((at - start) / (stop - start)) * 100);
 	}
 
-	function plutoLeft(stop: number): string {
-		if (!stop) return '';
-		const mins = Math.max(1, Math.round((stop - Date.now()) / 60_000));
+	function plutoLeft(stop: number, at: number): string {
+		if (stop <= at) return '';
+		const mins = Math.ceil((stop - at) / 60_000);
 		return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m left` : `${mins}m left`;
 	}
 
@@ -239,6 +278,10 @@
 	onMount(() => {
 		fetchReplays().then((list) => (replays = list));
 		void loadPlutoGuide();
+		const refresh = setInterval(() => {
+			if (tab === 'pluto' && !document.hidden) void loadPlutoGuide();
+		}, 120_000);
+		return () => { clearInterval(refresh); plutoRequest?.abort(); };
 	});
 	const savedGameIds = $derived(new Set(guide?.savedGames.map((g) => g.id) ?? []));
 	const savedChannelIds = $derived(new Set(guide?.savedChannels ?? []));
@@ -590,19 +633,19 @@
 	{/if}
 
 	<nav class="tabs" aria-label="Live TV">
-		<button type="button" class:on={tab === 'games'} onclick={() => (tab = 'games')}>
+		<button type="button" class="btn action-chip" class:btn-primary={tab === 'games'} aria-pressed={tab === 'games'} onclick={() => (tab = 'games')}>
 			Schedule{#if guide}<span class="count">{gamesFound.length}</span>{/if}
 		</button>
-		<button type="button" class:on={tab === 'pluto'} onclick={() => (tab = 'pluto')}>
+		<button type="button" class="btn action-chip" class:btn-primary={tab === 'pluto'} aria-pressed={tab === 'pluto'} onclick={() => (tab = 'pluto')}>
 			Free TV (Pluto){#if plutoGuide}<span class="count">{plutoFiltered.length}</span>{/if}
 		</button>
-		<button type="button" class:on={tab === 'channels'} onclick={() => (tab = 'channels')}>
+		<button type="button" class="btn action-chip" class:btn-primary={tab === 'channels'} aria-pressed={tab === 'channels'} onclick={() => (tab = 'channels')}>
 			Channels{#if guide}<span class="count">{channelsFound.length}</span>{/if}
 		</button>
-		<button type="button" class:on={tab === 'replays'} onclick={() => (tab = 'replays')}>
+		<button type="button" class="btn action-chip" class:btn-primary={tab === 'replays'} aria-pressed={tab === 'replays'} onclick={() => (tab = 'replays')}>
 			Replays
 		</button>
-		<button type="button" class:on={tab === 'saved'} onclick={() => (tab = 'saved')}>
+		<button type="button" class="btn action-chip" class:btn-primary={tab === 'saved'} aria-pressed={tab === 'saved'} onclick={() => (tab = 'saved')}>
 			Saved{#if savedCount}<span class="count">{savedCount}</span>{/if}
 		</button>
 	</nav>
@@ -628,16 +671,19 @@
 	{/if}
 
 	{#if tab === 'pluto'}
+		{#if plutoFailed}
+			<p class="faint">Pluto TV’s guide couldn’t refresh. <button type="button" class="btn" onclick={loadPlutoGuide}>Retry</button></p>
+		{/if}
 		{#if !plutoGuide}
-			<p class="faint">Loading Pluto TV channels and what's airing now…</p>
+			{#if !plutoFailed}<p class="faint">Loading Pluto TV channels and what's airing now…</p>{/if}
 		{:else}
 			<div class="pluto-cats" role="group" aria-label="Pluto TV categories">
-				<button type="button" class="chip" class:on={plutoCategory === 'All'} onclick={() => { plutoCategory = 'All'; plutoShown = 60; }}>
+				<button type="button" class="chip" class:on={plutoCategory === 'All'} onclick={() => { plutoCategory = 'All'; plutoShown = PLUTO_PAGE_SIZE; }}>
 					All<span class="count">{plutoGuide.channels.length}</span>
 				</button>
 				{#each plutoGuide.categories as cat (cat)}
 					{@const n = plutoGuide.channels.filter((c) => c.category === cat).length}
-					<button type="button" class="chip" class:on={plutoCategory === cat} onclick={() => { plutoCategory = cat; plutoShown = 60; }}>
+					<button type="button" class="chip" class:on={plutoCategory === cat} onclick={() => { plutoCategory = cat; plutoShown = PLUTO_PAGE_SIZE; }}>
 						{cat}<span class="count">{n}</span>
 					</button>
 				{/each}
@@ -646,10 +692,10 @@
 			{#if !plutoFiltered.length}
 				<p class="faint">No Pluto TV channels match that right now.</p>
 			{:else}
-				<div class="pluto-grid">
-					{#each plutoFiltered.slice(0, plutoShown) as ch (ch.id)}
-						{@const pct = plutoProgress(ch.nowStart, ch.nowStop)}
-						<a class="pluto-card" href={plutoWatchHref(ch)}>
+				<div class="pluto-grid" bind:this={plutoGrid}>
+					{#each plutoFiltered.slice(0, plutoShown) as ch, index (ch.id)}
+						{@const pct = plutoProgress(ch.nowStart, ch.nowStop, now)}
+						<a class="pluto-card" href={plutoWatchHref(ch)} onfocus={() => { if (index >= plutoShown - 8) showMorePluto(); }}>
 							<div class="pluto-thumb" style:--ch-hue={channelHue(ch.name)}>
 								{#if ch.nowThumb}
 									<img class="pluto-thumb-img" src={ch.nowThumb} alt="" loading="lazy" />
@@ -673,11 +719,11 @@
 								<div class="pluto-head-row">
 									<span class="pluto-name">{ch.name}</span>
 									{#if pct > 0}
-										<span class="pluto-left">{plutoLeft(ch.nowStop)}</span>
+										<span class="pluto-left">{plutoLeft(ch.nowStop, now)}</span>
 									{/if}
 								</div>
-								<strong class="pluto-title">{ch.nowTitle || 'Live broadcast'}</strong>
-								{#if ch.nowEpisode}
+								<strong class="pluto-title">{(!ch.nowStop || now < ch.nowStop) && ch.nowTitle || 'Live broadcast'}</strong>
+								{#if ch.nowEpisode && (!ch.nowStop || now < ch.nowStop)}
 									<span class="pluto-ep">{ch.nowEpisode}</span>
 								{/if}
 								{#if ch.nextTitle}
@@ -689,8 +735,8 @@
 				</div>
 
 				{#if plutoFiltered.length > plutoShown}
-					<div class="pluto-more">
-						<button type="button" class="btn" onclick={() => (plutoShown += 60)}>
+					<div class="pluto-more" bind:this={plutoMore}>
+						<button type="button" class="btn" onclick={() => showMorePluto()}>
 							Show more channels ({plutoFiltered.length - plutoShown} left)
 						</button>
 					</div>
@@ -944,41 +990,19 @@
 
 	.tabs button {
 		flex: none;
+		padding: 8px 14px;
 	}
 
 	@media (max-width: 600px) {
-		.tabs {
-			gap: 0;
-		}
-
 		.tabs button {
-			padding: 9px 9px;
+			padding-inline: 9px;
 			gap: 5px;
 		}
 	}
 
-	.tabs button {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		margin-bottom: -1px;
-		padding: 9px 14px;
-		border: none;
-		border-bottom: 2px solid transparent;
-		background: none;
-		color: var(--ink-soft);
-		font: inherit;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.tabs button:hover {
-		color: var(--ink);
-	}
-
-	.tabs button.on {
-		border-bottom-color: var(--accent);
-		color: var(--ink);
+	.tabs button:focus-visible {
+		outline-color: var(--ink);
+		outline-offset: -3px;
 	}
 
 	.count {

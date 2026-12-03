@@ -432,18 +432,18 @@
 		</div>
 		<div class="row">
 			{#if person.me}
-				<button type="button" class="btn btn-primary" onclick={startEditing}>{t('Edit profile')}</button>
+				<button type="button" class="btn action-chip btn-primary" onclick={startEditing}>{t('Edit profile')}</button>
 			{:else}
-				{#if person.watching?.room}<button type="button" class="btn btn-primary" onclick={watchAlong}>{t('Watch along')}</button>{/if}
-				<button type="button" class="btn" onclick={() => openChat({ id: person.id, name: person.name })}>{t('Whisper')}</button>
-				<a class="btn" href="/messages?with={person.id}">{t('Messages')}</a>
+				{#if person.watching?.room}<button type="button" class="btn action-chip btn-primary" onclick={watchAlong}>{t('Watch along')}</button>{/if}
+				<button type="button" class="btn action-chip" onclick={() => openChat({ id: person.id, name: person.name })}>{t('Whisper')}</button>
+				<a class="btn action-chip" href="/messages?with={person.id}">{t('Messages')}</a>
 			{/if}
 			{#if !person.hidden}
-				<a class="btn" href="/friends/{person.id}/library">{person.me ? t('My library as friends see it') : t('View their library')}</a>
+				<a class="btn action-chip" href="/friends/{person.id}/library">{person.me ? t('My library as friends see it') : t('View their library')}</a>
 			{/if}
 			{#if !person.me}
-				<button type="button" class="btn" onclick={startNickname}>{t('Nickname')}</button>
-				<button type="button" class="btn btn-danger" onclick={() => (removing = true)}>{t('Remove friend')}</button>
+				<button type="button" class="btn action-chip" onclick={startNickname}>{t('Nickname')}</button>
+				<button type="button" class="btn action-chip btn-danger" onclick={() => (removing = true)}>{t('Remove friend')}</button>
 			{/if}
 		</div>
 		{#if nicknaming}

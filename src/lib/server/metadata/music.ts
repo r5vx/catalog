@@ -13,6 +13,7 @@
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { hasTmdbKey, tmdbGet, type TmdbItem } from './tmdb';
+import { malEpisodeOf } from './skiptimes';
 
 export type MusicPerson = { name: string; job: string; photo: string | null; sourceId: string | null };
 export type Track = { n: string; title: string; artist: string; length: number | null };
@@ -341,4 +342,22 @@ async function animeThemes(ask: MusicAsk, run: Lookup): Promise<Theme[]> {
 	const answer = await jikan<{ data?: { openings?: string[]; endings?: string[] } }>(`anime/${mal}/themes`);
 	if (!answer) run.failed = true;
 	return [...(answer?.data?.openings ?? []).map((line) => themeFrom(line, 'Opening')), ...(answer?.data?.endings ?? []).map((line) => themeFrom(line, 'Ending'))];
+}
+
+export async function animeEpisodeThemes(title: string, overall: number): Promise<Theme[]> {
+	const location = await malEpisodeOf(title, overall);
+	if (!location) return [];
+	const key = `anime-episode-themes-v1|${location.malId}`;
+	const kept = getOrderCache(key);
+	const cached = kept && Date.now() - kept.at < DAY ? kept.value as Theme[] : null;
+	let themes = cached ?? await fromAnimeThemes('MyAnimeList', location.malId);
+	if (!themes?.length) {
+		const answer = await jikan<{ data?: { openings?: string[]; endings?: string[] } }>(`anime/${location.malId}/themes`);
+		themes = [...(answer?.data?.openings ?? []).map(line => themeFrom(line, 'Opening')), ...(answer?.data?.endings ?? []).map(line => themeFrom(line, 'Ending'))];
+	}
+	if (!cached && themes.length) saveOrderCache(key, themes, Date.now());
+	return themes.filter(theme => !theme.episodes || theme.episodes.split(/[,;]/).some(range => {
+		const bounds = /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(range);
+		return bounds && Number(bounds[1]) <= location.episode && location.episode <= Number(bounds[2] ?? bounds[1]);
+	}));
 }

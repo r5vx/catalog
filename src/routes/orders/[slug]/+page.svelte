@@ -288,7 +288,7 @@
 			Show extras ({extrasCount})
 		</label>
 	{/if}
-	<button type="button" class="btn mine" onclick={toggleMine}>
+	<button type="button" class="btn action-chip mine" onclick={toggleMine}>
 		{added ? 'Remove watch list' : '+ Add to my watch lists'}
 	</button>
 </div>

@@ -4,6 +4,16 @@
 
 	let confirmButton = $state<HTMLButtonElement | null>(null);
 	let inputEl = $state<HTMLInputElement | null>(null);
+	let box = $state<HTMLDivElement | null>(null);
+
+	function restoreFocus(node: HTMLElement) {
+		const previous = node.ownerDocument.activeElement;
+		return {
+			destroy() {
+				if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+			}
+		};
+	}
 
 	$effect(() => {
 		if (!dialog.open) return;
@@ -15,7 +25,19 @@
 
 	function onKey(e: KeyboardEvent) {
 		if (!dialog.open) return;
-		if (e.key === 'Escape') dialog.open.answer(false);
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			dialog.open.answer(false);
+		}
+		if (e.key !== 'Tab' || !box) return;
+		const buttons = box.querySelectorAll('button');
+		const first = inputEl ?? buttons[0];
+		const last = confirmButton;
+		const active = document.activeElement;
+		if (e.shiftKey ? active === first || !box.contains(active) : active === last || !box.contains(active)) {
+			e.preventDefault();
+			(e.shiftKey ? last : first)?.focus();
+		}
 	}
 </script>
 
@@ -25,7 +47,7 @@
 	{@const open = dialog.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="backdrop" onclick={() => open.answer(false)}></div>
-	<div class="box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+	<div class="box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" bind:this={box} use:restoreFocus>
 		<h2 id="confirm-title">{open.title}</h2>
 		{#if open.message}<p class="muted">{open.message}</p>{/if}
 		{#if open.input}

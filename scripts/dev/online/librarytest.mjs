@@ -1,12 +1,15 @@
 // One person's library kept in step between two computers (src/lib/server/librarySync.ts), through
 // two test Catalogs on 5297 (A) and 5301 (B) and the meeting point run locally (cloud/README.md).
 // Both libraries must be empty test ones seeded with librarytest-seed.mjs; never the real library.
-//   node scripts/dev/online/librarytest.mjs <A's library.db> <B's library.db>
+//   node scripts/dev/online/librarytest.mjs <A's library.db> <B's library.db> [A origin] [B origin]
 import { DatabaseSync } from 'node:sqlite';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
-const A = 'http://127.0.0.1:5297', B = 'http://127.0.0.1:5301';
-const [, , fileA, fileB] = process.argv;
+const [, , fileA, fileB, A = 'http://127.0.0.1:5297', B = 'http://127.0.0.1:5301'] = process.argv;
 for (const f of [fileA, fileB]) if (!f || /AppData[\\/]Roaming[\\/]Catalog/i.test(f)) throw new Error('Two test libraries, please');
+if (resolve(dirname(fileA)) === resolve(dirname(fileB))) throw new Error('Use separate directories for the test libraries and their backups');
+for (const url of [A, B]) if (new URL(url).origin !== url || new URL(url).hostname !== '127.0.0.1') throw new Error('Two loopback test Catalog origins, please');
 let failed = 0;
 const check = (name, ok, extra = '') => {
 	if (!ok) failed++;
@@ -24,7 +27,7 @@ const entry = (file, title) => look(file).prepare('SELECT * FROM entries WHERE t
 const count = (file, sql, ...args) => look(file).prepare(sql).get(...args).n;
 
 // Online, and one person on both computers (and Dad on both, by his own code).
-for (const base of [A, B]) check(`${base} joins`, (await ask(base, '/api/online', 'POST', { action: 'connect', join: 'TESTJOIN' })).status === 200);
+for (const [base, name] of [[A, 'Library fixture A'], [B, 'Library fixture B']]) check(`${base} joins`, (await ask(base, '/api/online', 'POST', { action: 'connect', join: 'TESTJOIN', name })).status === 200);
 let code = (await ask(A, '/api/online/c/link/code', 'POST', {})).data?.code;
 check('B joins A with a link code', (await ask(B, '/api/online/c/link/join', 'POST', { code })).status === 200);
 code = (await ask(A, '/api/online/c/link/code', 'POST', {}, TV)).data?.code;
@@ -39,7 +42,8 @@ check('the preview changed nothing', count(fileA, 'SELECT count(*) AS n FROM ent
 
 let r = (await online(A, { action: 'library', on: true })).round;
 check('A sends its 4, the long review left out', r.sent === 4 && r.longNotes === 1 && !r.error, JSON.stringify(r));
-check('A backed up its library first', count(fileA, "SELECT count(*) AS n FROM entries") > 0 && (await import('node:fs')).readdirSync(fileA.replace(/library\.db$/, 'backups')).some((f) => f.startsWith('library-before-library-sync-0-')));
+const backups = join(dirname(fileA), 'backups');
+check('A backed up its library first', count(fileA, "SELECT count(*) AS n FROM entries") > 0 && existsSync(backups) && readdirSync(backups).some((f) => f.startsWith('library-before-library-sync-0-')));
 
 p = (await online(B, { action: 'libraryPreview' })).preview;
 check('B preview: 4 here, 4 there, 1 to add (Breaking Bad), some to update', p?.here === 4 && p.there === 4 && p.add === 1 && p.update >= 1, JSON.stringify(p));
@@ -67,11 +71,16 @@ check('rating changed on B → A', entry(fileA, 'Fight Club')?.rating === 6, Str
 await ask(A, '/api/entries', 'PATCH', { id: entry(fileA, 'Fight Club').id, action: 'set', fields: { status: 'rewatching' } });
 await wait(50);
 await ask(B, '/api/entries', 'PATCH', { id: entry(fileB, 'Fight Club').id, action: 'set', fields: { rating: 4 } });
-await online(A, { action: 'libraryNow' });
 await online(B, { action: 'libraryNow' });
 await online(A, { action: 'libraryNow' });
+await online(B, { action: 'libraryNow' });
 const fa = entry(fileA, 'Fight Club'), fb = entry(fileB, 'Fight Club');
 check('both changed: the later (B) wins on both', fa.rating === 4 && fb.rating === 4 && fa.status === fb.status && fa.status === 'completed', JSON.stringify({ a: [fa.rating, fa.status], b: [fb.rating, fb.status] }));
+const history = await ask(A, '/api/online');
+const hasConflict = (field, local, remote) => history.data?.conflicts?.some(item =>
+	item.title === 'Fight Club' && item.field === field && item.local === local && item.remote === remote && item.winner === 'remote'
+);
+check('history explains the conflicting status and rating', hasConflict('Status', 'rewatching', 'completed') && hasConflict('Rating', '6', '4'));
 
 // Removed on A: still on B, and doesn't come back to A.
 await ask(A, '/api/entries', 'DELETE', { id: entry(fileA, 'Dune').id });
@@ -117,3 +126,4 @@ const diag = (await ask(B, '/api/diagnostics')).data?.librarySync;
 check('diagnostics say how the last round went', Array.isArray(diag?.profiles) && diag.profiles.includes(0) && diag.last?.['0']?.at > 0, JSON.stringify(diag?.profiles));
 
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+process.exitCode = failed ? 1 : 0;

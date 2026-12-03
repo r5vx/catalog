@@ -13,7 +13,7 @@
  * title, then verified by IMDB id or year. A show is matched by normalised slug; its series
  * page has all episodes with video_resources.
  *
- * Desktop app only: the database cache lives there.
+ * The Catalog server keeps the index; connected devices play the plain HLS playlist.
  */
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -219,7 +219,6 @@ function makeCopy(id: string, stream: TubiCopy): FileOption {
 /* ------------------------------------------------ films */
 
 export async function tubiFilm(title: string, year: string, wait = 3000, imdbId?: string): Promise<FileOption[]> {
-	if (typeof process.send !== 'function') return [];
 	try {
 		const listed = await indexWithin(wait);
 		const ids = listed?.films.get(nameKey(title)) ?? [];
@@ -248,7 +247,6 @@ function parseEpisode(title: string): { season: number; episode: number } | null
 
 export async function tubiFiles(show: TmdbShow, wait: number): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
-	if (typeof process.send !== 'function') return out;
 	const work = (async () => {
 		const listed = await indexWithin(wait);
 		const ids = listed?.shows.get(nameKey(show.name)) ?? [];
@@ -337,7 +335,6 @@ export function withTubi(files: FileOption[], tubi: FileOption[]): FileOption[] 
 }
 
 export async function onTubi(title: string, type: string, year: string): Promise<boolean> {
-	if (typeof process.send !== 'function') return false;
 	if (type === 'movie') return (await tubiFilm(title, year, 5 * 60 * 1000)).length > 0;
 	const listed = await indexWithin(5 * 60 * 1000);
 	return (listed?.shows.get(nameKey(title)) ?? []).length > 0;
@@ -345,4 +342,10 @@ export async function onTubi(title: string, type: string, year: string): Promise
 
 export function warmTubi(): void {
 	readIndex();
+}
+
+export async function tubiCatalogCounts() {
+	if (!(await indexWithin(5000))) return undefined;
+	const saved = getOrderCache(INDEX_KEY)?.value as Index | undefined;
+	return saved && { movies: saved.films.length, shows: saved.shows.length };
 }

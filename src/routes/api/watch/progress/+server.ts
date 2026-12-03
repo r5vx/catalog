@@ -1,7 +1,11 @@
 import { json, error, type RequestHandler } from '@sveltejs/kit';
+import { releaseParts, tmdbIdFromCopy } from '$lib/release';
 import { noteWatching, notePaused, freshenProgress } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import { markEpisodes, saveWatchProgress, getWatchProgress, listAllWatchProgress, listAllWatchProgressFull, clearAllWatchProgress, deleteWatchProgress, deleteTitleProgress, hideFromContinueWatching, watchedEpisodesForTitle } from '$lib/server/db/queries';
+
+const safeTmdbId = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+const safeYear = (title: string, value: unknown) => releaseParts(title).year || (/^\d{4}$/.test(String(value ?? '')) ? String(value) : '');
 
 export const GET: RequestHandler = async ({ url }) => {
 	const title = url.searchParams.get('title')?.trim();
@@ -30,6 +34,8 @@ export const GET: RequestHandler = async ({ url }) => {
 };
 
 export const POST: RequestHandler = async ({ request }) => {
+	const profile = new URL(request.url).searchParams.get('profile');
+	if (profile !== null && profile !== String(currentProfile())) return error(409, 'The active profile changed');
 	const body = await request.json();
 	if (body.assignLegacy === true) return error(410, 'Progress assignment has been removed');
 	const { title, type, season, episode, currentTime, duration, subUrl, subDelay, subFileName, posterUrl, shareKey, fid, subRate } = body;
@@ -42,7 +48,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	const ct = currentTime ?? 0;
 	const d = duration ?? 0;
 
-	saveWatchProgress(title, t, s, e, ct, d, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, Number(subRate) || 1, body.subByHand === true);
+	const identity = t === 'movie' || t === 'tv';
+	const tmdbId = identity ? safeTmdbId(body.tmdbId) || tmdbIdFromCopy(String(shareKey ?? ''), t) : 0;
+	const year = identity ? safeYear(String(title), body.year) : '';
+	saveWatchProgress(title, t, s, e, ct, d, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, Number(subRate) || 1, body.subByHand === true, tmdbId, year);
 	// Friends see what's playing (Catalog online, when it's on and sharing is), only while it plays.
 	if (body.paused === true) notePaused(currentProfile());
 	else if (d > 0) noteWatching(currentProfile(), { title: String(title), type: t, season: Number(s) || 0, episode: Number(e) || 0, poster: String(posterUrl ?? '') });
@@ -51,13 +60,13 @@ export const POST: RequestHandler = async ({ request }) => {
 
 /** Mark episodes watched or not, by hand. Body: { title, episodes: [{ season, episode }], watched }. */
 export const PATCH: RequestHandler = async ({ request }) => {
-	const { title, episodes, watched } = await request.json();
+	const { title, episodes, watched, tmdbId, year } = await request.json();
 	const valid =
 		Array.isArray(episodes) &&
 		episodes.length <= 2000 &&
 		episodes.every((e) => Number.isInteger(e?.season) && Number.isInteger(e?.episode));
 	if (!title || !valid) return error(400, 'Missing title or episodes');
-	markEpisodes(String(title), episodes, Boolean(watched));
+	markEpisodes(String(title), episodes, Boolean(watched), safeTmdbId(tmdbId), safeYear(String(title), year));
 	return json({ ok: true });
 };
 

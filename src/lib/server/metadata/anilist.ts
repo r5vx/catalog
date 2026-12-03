@@ -233,6 +233,8 @@ export async function trendingAniList(
 	}
 }
 
+const romajiInFlight = new Map<string, Promise<string | null>>();
+
 /**
  * AniList's other name for a title: the Japanese one in letters, or the English one.
  * Remembered for a month, and not asked while AniList wants Catalog to slow down (so title
@@ -242,7 +244,15 @@ export async function fetchRomajiTitle(title: string): Promise<string | null> {
 	const key = `anilist-romaji|${title.toLowerCase()}`;
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < 30 * 24 * 60 * 60 * 1000) return known.value as string | null;
+	const pending = romajiInFlight.get(key);
+	if (pending) return pending;
 	if (anilistResting()) return null;
+	const work = askRomajiTitle(title, key).finally(() => romajiInFlight.delete(key));
+	romajiInFlight.set(key, work);
+	return work;
+}
+
+async function askRomajiTitle(title: string, key: string): Promise<string | null> {
 	try {
 		const response = await fetch(ENDPOINT, {
 			method: 'POST',

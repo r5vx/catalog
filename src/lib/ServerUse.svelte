@@ -13,6 +13,7 @@
 	 */
 	type Day = { day: string; requests: number; rowsRead: number; rowsWritten: number };
 	type Limits = { requests: number; rowsRead: number; rowsWritten: number };
+	type Installations = { registered: number; last24h: number; last7d: number };
 	type Measure = keyof Limits;
 
 	const CHART_HEIGHT = 150;
@@ -24,6 +25,8 @@
 	];
 
 	let days = $state<Day[]>([]);
+	let features = $state<Record<string, Record<string, number>>>({});
+	let installations = $state<Installations | null>(null);
 	let limits = $state<Limits>({ requests: 100_000, rowsRead: 5_000_000, rowsWritten: 100_000 });
 	let problem = $state('');
 	let loading = $state(true);
@@ -40,12 +43,15 @@
 		problem = answer?.ok ? '' : (answer?.data?.error ?? "The server's use couldn't be read");
 		if (answer?.ok) {
 			days = answer.data?.days ?? [];
+			features = answer.data?.features ?? {};
+			installations = answer.data?.installations ?? null;
 			if (answer.data?.limits) limits = answer.data.limits;
 		}
 	}
 	onMount(load);
 
 	const todayKey = () => new Date().toISOString().slice(0, 10);
+	const featureCounts = $derived(Object.entries(features[todayKey()] ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
 	const today = $derived(days.find((d) => d.day === todayKey()) ?? { day: todayKey(), requests: 0, rowsRead: 0, rowsWritten: 0 });
 	const number = (n: number) => n.toLocaleString();
 	const share = (n: number, of: number) => (of ? Math.min(100, (n / of) * 100) : 0);
@@ -84,6 +90,10 @@
 	{:else if loading && !counted}
 		<p class="muted">Loading…</p>
 	{:else}
+		{#if installations}
+			<p><strong>{number(installations.last24h)}</strong> in the last 24 hours · <strong>{number(installations.last7d)}</strong> in the last 7 days · {number(installations.registered)} registered</p>
+			<p class="muted">Online Catalog installations, not individual people. One person can have several installations.</p>
+		{/if}
 		<div class="meters">
 			{#each MEASURES as m (m.key)}
 				{@const used = today[m.key]}
@@ -148,6 +158,17 @@
 			<button type="button" class="btn" onclick={load} disabled={loading}>Look again</button>
 			{#if counted}<button type="button" class="link" onclick={() => (showTable = !showTable)}>{showTable ? 'Hide the numbers' : 'Show the numbers'}</button>{/if}
 		</div>
+		{#if featureCounts.length}
+			<table>
+				<caption>Requests by feature today (UTC)</caption>
+				<thead><tr><th>Feature</th><th>Requests</th></tr></thead>
+				<tbody>
+					{#each featureCounts as [feature, count] (feature)}
+						<tr><td>{feature}</td><td>{number(count)}</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
 		{#if showTable && counted}
 			<table>
 				<thead><tr><th>Day</th><th>Requests</th><th>Rows read</th><th>Rows written</th></tr></thead>

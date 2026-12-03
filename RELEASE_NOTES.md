@@ -12,6 +12,70 @@ without both.
 
 ## Unreleased
 
+## 4.10.0 — 2026-12-03 — Easier downloads and better playback
+
+### New
+
+- **Player** has a Credits panel with Cast and Music. When a film or episode has scene timestamps, select one to jump there.
+- **Settings** shows movie, show and live channel counts where a source provides a usable index.
+- **Owner settings** shows how many Catalog installations used Online in the last 24 hours and seven days, and breaks down Online server requests by feature.
+- **Online** shows recent library status and rating conflicts and which value was kept.
+- **GitHub releases** have download buttons for Windows, macOS and Linux.
+
+### Improved
+
+- **Home** puts Browse, Settings, Add and My profile in compact shortcuts without pushing Continue Watching down. Browse is highlighted; Add stays secondary on Home and in Library.
+- **Page actions** now use Home’s rounded buttons across Library, Browse, Live TV, Twitch, YouTube, Downloads, title pages, Friends, Watch lists and Notes.
+- **Library** removes the top-right three-dot menu. To hide, show, or reorder section shortcuts, go to Settings → Personalization → Layout.
+- **Library** watched totals link to the library and their categories.
+- **Continue Watching** starts independent episode lookups while Showbox lists its files, without changing playback priority or episode numbering.
+- **Continue Watching** can start a verified Showbox copy while the rest of the episode and source list loads, including an up-next episode that hasn't been played yet.
+- **Player** shows which video sources are still loading and can switch to a sharper copy once the audio language, duration and buffer checks pass. Otherwise it suggests the copy in Files.
+- **Player** keeps Music credits inside the player and can show the opening and ending themes for anime episodes without scene music.
+- **Player** wraps the full stream details and filename in Settings.
+- **Title pages** start checking slow movie links before you press Watch.
+- **Subtitles** look for English dub captions automatically and give more complete movie tracks (including unmarked song lyrics) a better chance of appearing first. The timing matcher scores possible offsets faster after the audio has been analyzed.
+- **Settings → Sources** opens provider websites and labels which totals come from an index or are unavailable.
+- **Free movies** can find more full Internet Archive copies of public-domain films, even when the upload omits a rights label. YouTube discovery is available where configured, and two full movies from FilmRise’s official channel are included.
+- **Official YouTube** adds 161 more full films and 57 TV episodes from FilmRise, Shout! Studios and Kino Lorber. Availability may vary by region.
+- **Internet Archive** adds reviewed full-film copies of His Girl Friday (1940) and Suddenly (1954).
+- **Internet Archive** can now recognize public-domain uploads that append cast or director credits to the exact film title and year.
+- **Live TV → Free TV (Pluto)** shows more channels as you scroll or move focus near the end of the list. The Show more channels button still works.
+- **Online** makes fewer background requests while Catalog is idle or receiving live updates.
+- **Catasong** shows cover art, makes each multiple-choice pick count, and offers a shorter genre list with Video Game Music and curated 2010s Pop and Phonk.
+- **Guess the Anime** shows cover art without season labels, limits Niche to anime with fewer than 10,000 AniList members, and skips recently failed audio when alternatives are available.
+- **Twitch** blocks known ad and tracking requests in its desktop session and remembers whether it should open inside Catalog or in its own window. Ads stitched into the live stream may still pause viewing.
+- **Windows updates** show restart and installer progress and distinguish an unreported download, a full-download retry, and verification. Your Catalog shortcuts can keep their icon while the installer replaces the app.
+
+### Fixed
+
+- **Navigation** highlights Browse, Live TV, Twitch, YouTube and other section links on desktop hover, just like the Library links.
+- **Online** separates **Go offline** (pause without losing your account) from **Delete account** (permanently remove your Online account after typing DELETE; your local library stays). You can still sign in with an existing recovery or link code.
+- **Online** keeps your privacy choices when you turn on auto-join from a Watch Along invitation.
+- **TV** a profile connected to your computer with a code now gets that computer's library and Continue Watching straight away.
+- **TV Library** sends less data when loading the grid. Posters, episode badges, filters and remote menus work as before.
+- **Continue Watching** remembers the release you watched and can recover older links when the saved copy or poster identifies it.
+- **Continue Watching** checks for an exact episode’s Vidfast copy even when the title has no other listed streams. Resume no longer warms a different episode when the saved episode is missing.
+- **Player** falls back to the series cast if episode cast is unavailable and keeps the main window available if the pop-out cannot start.
+- **Player** keeps the correct release and profile when you return to playback. Native iPhone and iPad captions reuse one track when you change subtitles or timing.
+- **Player** makes song titles easier to read in Credits → Music and highlights the current song on desktop, phones and TV.
+- **Player** matches more anime sources to the right episode when services number seasons differently.
+- **Subtitles** look across more anime releases for dub captions and reject AnimeTosho tracks that lack dub audio in the release, are unusually short compared with the translation, or appear to come from a different show.
+- **Live TV** tries the next DaddyLive server instead of skipping it when a channel fails to load.
+- **Live TV** refreshes Pluto's guide while it's open and offers Retry if the guide can't load.
+- **Tubi** looks for non-DRM movies and shows on Catalog servers used by phones and TVs.
+- **Settings** uses lighter source checks so YouTube no longer shows “Not reachable” just because its homepage sends oversized headers.
+- **Browse** restores earlier search queries with Back and Forward, even when the search field has focus, and limits how many Browse pages and spelling suggestions it keeps in memory.
+- **Downloads** keeps different release years separate when films or shows share a title.
+- **Debrid** no longer reuses the previous account's links or saved transfer IDs after you change its key. This also applies to Nyaa and torrent-based add-ons.
+- **Import from another site** reports an interrupted title lookup instead of showing an incomplete list as ready to import.
+- **IMDb imports** leave unrated list entries as Want to watch instead of marking them Watched.
+- **List imports** return an invalid-site message rather than a server error when the request body is null.
+- **Roku** rejects invalid episode numbers instead of opening a different episode, and problem reports correctly identify Roku rather than Fire TV.
+- **Catasong** keeps winning streaks through daylight-saving changes and no longer applies an in-flight guess to the wrong daily round at midnight Eastern.
+- **Confirmation dialogs** keep Tab and Shift+Tab inside the dialog and return focus to the control that opened it.
+- **Desktop** Copy image puts the picture on your clipboard so you can paste it into another app.
+
 ## 4.9.2 — 2026-11-29 — Smoother Fire TV
 
 ### New

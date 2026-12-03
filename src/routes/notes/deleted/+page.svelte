@@ -93,12 +93,12 @@
 	<div class="empty">
 		<h2>Nothing in Recently deleted</h2>
 		<p class="muted">Deleted pages wait here for {data.keepDays} days before they're gone for good.</p>
-		<a href="/notes" class="btn">Back to notes</a>
+		<a href="/notes" class="btn action-chip">Back to notes</a>
 	</div>
 {:else}
 	<div class="intro">
 		<p class="muted small">Pages are deleted for good {data.keepDays} days after you delete them.</p>
-		<button type="button" class="btn btn-danger" onclick={eraseAll}>Delete all for good</button>
+		<button type="button" class="btn action-chip btn-danger" onclick={eraseAll}>Delete all for good</button>
 	</div>
 
 	<ul class="pages">

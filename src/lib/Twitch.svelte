@@ -11,8 +11,15 @@
 	 * in tabs inside Catalog or in its own window, signed in separately for each Catalog profile
 	 * (persist:twitch-<profile>); ads it can spot are covered (android/assets/twitch.js).
 	 */
-	let { profile, thumbs: first = [] }: { profile: number; thumbs?: string[] } = $props();
+	let { profile, thumbs: first = [], compact = false }: { profile: number; thumbs?: string[]; compact?: boolean } = $props();
 	let desktop = $state(false), ready = $state(false), detached = $state(false), problem = $state('');
+	let inside = $state(true);
+	const preference = () => `catalog:twitch-inside:${profile}`;
+
+	function setInside(on: boolean) {
+		inside = on;
+		try { localStorage.setItem(preference(), String(on)); } catch {}
+	}
 	let tabs = $state<{id:number; title:string; loading:boolean}[]>([]);
 	let active = $state(0), sequence = 0;
 	let at = $state<{x:number;y:number} | null>(null), items = $state<MenuItem[]>([]);
@@ -61,7 +68,11 @@
 		return { destroy() { views.delete(id); view.remove(); } };
 	}
 	function open() {
-		if (desktop) return add();
+		if (desktop) {
+			if (inside) add();
+			else window.open('/twitch?window=1', '_blank');
+			return;
+		}
 		const tv = (window as Window & { CatalogTV?: { openTwitch?(id: number): boolean } }).CatalogTV;
 		if (tv?.openTwitch?.(profile)) return;
 		if (/CatalogPhone\/2\b/.test(navigator.userAgent) && tellPhoneApp(`twitch:${profile}`)) return;
@@ -76,6 +87,7 @@
 
 	onMount(() => {
 		desktop = /Electron\//.test(navigator.userAgent);
+		try { inside = localStorage.getItem(preference()) !== 'false'; } catch {}
 		detached = desktop && location.search === '?window=1';
 		if (detached) add();
 		ready = true;
@@ -97,13 +109,17 @@
 		</div>
 		<div class="shade" aria-hidden="true"></div>
 		<div class="middle" data-tv-row>
-			<button type="button" class="open" data-tv-item disabled={!ready} onclick={open}>
+			<button type="button" class={compact ? 'btn action-chip btn-primary launch-chip' : 'open'} data-tv-item disabled={!ready} onclick={open}>
 				<svg class="mark" viewBox="0 0 2400 2800" aria-hidden="true"><polygon fill="#fff" points="2200,1300 1800,1700 1400,1700 1050,2050 1050,1700 600,1700 600,200 2200,200"/><path fill="#9146ff" d="M500 0 0 500v1800h600v500l500-500h400l900-900V0H500zm1700 1300-400 400h-400l-350 350v-350H600V200h1600v1100z"/><path fill="#9146ff" d="M1700 550h200v600h-200zM1150 550h200v600h-200z"/></svg>
 				<span class="open-words">Open Twitch</span>
 				<span class="no-ads"><NoAdsMark />No ads</span>
 			</button>
 			{#if desktop}
-				<button type="button" class="window" data-tv-item onclick={() => window.open('/twitch?window=1', '_blank')}>Open in its own window</button>
+				<label class="window">
+					<input type="checkbox" role="switch" checked={inside} onchange={(event) => setInside(event.currentTarget.checked)} />
+					<span class="track" aria-hidden="true"></span>
+					<span><strong>Open inside Catalog</strong><br />{inside ? 'Opens in Catalog' : 'Opens in its own window'}</span>
+				</label>
 			{/if}
 			<ul class="perks">
 				<li><strong>Chat, follows & menus</strong><span>Twitch's full website, not a cut-down player</span></li>
@@ -161,9 +177,21 @@
 	.open:disabled { opacity:.6; cursor:default; }
 	.mark { width:112px; height:auto; filter:drop-shadow(0 10px 22px rgb(145 70 255 / 45%)); }
 	.open-words { font-size:1.9rem; font-weight:800; letter-spacing:-.01em; }
+	.launch-chip .mark { width:16px; filter:none; }
+	.launch-chip .open-words { font:inherit; }
 	.no-ads, .badge { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:color-mix(in srgb,#9146ff 16%,transparent); color:color-mix(in srgb,#9146ff 75%,var(--ink)); font-size:.85rem; font-weight:700; }
-	.window { padding:10px 18px; border-radius:999px; border:1px solid var(--rule-firm); background:color-mix(in srgb,var(--surface) 80%,transparent); color:var(--ink); font-weight:600; cursor:pointer; backdrop-filter:blur(10px); }
-	.window:hover, .window:focus-visible { border-color:#9146ff; color:#9146ff; outline:none; }
+	.no-ads { gap:8px; margin-top:-4px; padding:6px 14px 6px 10px; background:#7040c8; color:#fff; font-size:.95rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; box-shadow:0 6px 18px -6px #9146ff; }
+	.no-ads :global(svg) { width:26px; height:auto; }
+	.launch-chip .no-ads { margin:0; padding:2px 6px; font-size:.65rem; letter-spacing:0; box-shadow:none; }
+	.launch-chip .no-ads :global(svg) { width:14px; }
+	.launch-chip:disabled { opacity:.6; cursor:default; }
+	.window { position:relative; display:flex; align-items:center; gap:14px; padding:14px 18px; border-radius:16px; border:1px solid var(--rule-firm); background:color-mix(in srgb,var(--surface) 70%,transparent); color:var(--ink); text-align:left; cursor:pointer; backdrop-filter:blur(12px); }
+	.window input { position:absolute; opacity:0; width:1px; height:1px; }
+	.track { position:relative; flex:none; width:44px; height:26px; border-radius:13px; background:var(--rule-firm); }
+	.track::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:white; transition:transform .15s ease; }
+	.window input:checked + .track { background:var(--accent); }
+	.window input:checked + .track::after { transform:translateX(18px); }
+	.window input:focus-visible + .track { outline:2px solid var(--accent); outline-offset:2px; }
 	.perks { display:grid; grid-template-columns:repeat(3,minmax(0,13rem)); gap:10px; margin:8px 0 0; padding:0; list-style:none; }
 	.perks li { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border-radius:14px; border:1px solid color-mix(in srgb,var(--ink) 10%,transparent); background:color-mix(in srgb,var(--surface) 72%,transparent); backdrop-filter:blur(12px); text-align:left; }
 	.perks strong { font-size:.9rem; } .perks span { color:var(--ink-soft); font-size:.8rem; line-height:1.35; }

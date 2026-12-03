@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { videoFromShare } from '../../src/lib/youtubeDevice.ts';
 
 // Run with node --test scripts/dev/roku-check.mjs. Mock upstream responses, not the Roku routes.
 function route(name, mocks = {}) {
@@ -47,6 +48,9 @@ function playback(t, { episodes = [seasonOne, seasonTwo], address = '/api/test/m
 		return new Response('#EXTM3U\n#EXTINF:15,\npiece.ts\n');
 	});
 	const play = route('play', {
+		'$lib/youtubeDevice': { videoFromShare },
+		'$lib/server/online': { reportProblem: () => {} },
+		'$lib/server/reportScreen': { reportScreen: () => ({}) },
 		'$lib/server/db/queries': { getWatchProgress: () => null },
 		'$lib/watch': { pickFile: (files) => files[0] },
 		'$lib/server/settings': { readSettings: () => ({}) },
@@ -67,6 +71,14 @@ test('play the requested episode; never substitute another for an unavailable se
 	fetched.length = 0;
 	assert.match((await play('season=2&episode=2')).error ?? '', /episode/i);
 	assert.ok(!fetched.some(({ url }) => url.pathname === '/api/watch/stream'));
+});
+
+test('reject malformed episode coordinates before resolving playback', async (t) => {
+	const { play, fetched } = playback(t);
+	for (const query of ['episode=invalid', 'episode=-1', 'episode=1.5', 'season=Infinity&episode=1']) {
+		await assert.rejects(play(query), { status: 400, message: 'Invalid episode.' });
+	}
+	assert.equal(fetched.length, 0);
 });
 
 test('direct MKV with a signed URL stays direct and does not use HLS probes', async (t) => {

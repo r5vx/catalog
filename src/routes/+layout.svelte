@@ -40,7 +40,8 @@
 	const onWatch = $derived(page.url.pathname === '/watch');
 	$effect.pre(() => {
 		const url = page.url;
-		untrack(() => followRoute(url));
+		const profile = data.playbackProfile;
+		untrack(() => followRoute(url, profile));
 	});
 	const hostedId = $derived(keptPlayer.current?.id ?? (onWatch ? 0 : null));
 

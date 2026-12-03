@@ -69,13 +69,15 @@ const SEARCH_GENRES: Record<string, string> = {
 
 export const MAIN_GENRES = ['rap', 'rock', 'all'];
 
-/** Every genre for the menu, main three first. */
+const featured = ['rap', 'rock', 'all', 'pop', 'rnb', 'metal', 'country', 'kpop', 'phonk', '2010s', 'games'];
+const curated: Record<string, number[]> = {
+	games: [2239340967, 413935242, 3190994161, 3190991591, 3765726752, 3947010221, 1046366092, 4602681, 67770820, 2192588837, 3627500492, 3905421581],
+	phonk: [1617024092, 1655692952, 1776184957, 1670910022, 1413655312, 2309690385, 1449834282, 1526560062, 1826889007, 1425993232],
+	'2010s': [602092492, 17135111, 16670786, 17135108, 1174602992, 602092412, 14525574, 10496671, 70403437, 12660659, 92734438, 655095912, 112662366, 65759979, 129310248, 99625792, 629899852, 447098092, 100598482, 10271484, 7063920, 119615552, 561856742]
+};
+
 export function genreList(): { key: string; label: string }[] {
-	const searchedLabel = (key: string) => (key.endsWith('s') && /^\d/.test(key) ? key : SEARCH_GENRES[key].replace(/ songs$/, ''));
-	return [
-		...Object.entries(CHART_GENRES).map(([key, g]) => ({ key, label: g.label })),
-		...Object.keys(SEARCH_GENRES).map((key) => ({ key, label: searchedLabel(key) }))
-	];
+	return featured.map(key => ({ key, label: CHART_GENRES[key]?.label ?? ({ games: 'Video Game Music', '2010s': '2010s Pop' }[key] || SEARCH_GENRES[key]) }));
 }
 
 /** A typed-in genre's key: "q:" and the words, lower case. */
@@ -83,7 +85,7 @@ const typedGenre = (key: string) => (key.startsWith('q:') ? key.slice(2) : null)
 
 export function isGenre(key: unknown): key is string {
 	if (typeof key !== 'string') return false;
-	if (key in CHART_GENRES || key in SEARCH_GENRES) return true;
+	if (featured.includes(key)) return true;
 	const typed = typedGenre(key);
 	return typed !== null && /^[a-z0-9 &'+-]{2,30}$/.test(typed) && typed.trim() === typed;
 }
@@ -150,15 +152,21 @@ const WIDE_SIZE = 400;
  * plus the genre's biggest playlists, so it doesn't run out.
  */
 async function poolFor(key: string, wide = false): Promise<Song[]> {
-	const cacheKey = `${wide ? 'catasong-wide1' : 'catasong-pool2'}|${key}`;
+	const fixed = curated[key];
+	const cacheKey = fixed ? `catasong-curated1|${key}` : `${wide ? 'catasong-wide2' : 'catasong-pool2'}|${key}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < POOL_KEEP && (kept.value as Song[]).length) return kept.value as Song[];
 
 	let tracks: DeezerTrack[] = [];
 	const chart = CHART_GENRES[key];
-	if (chart) tracks = (await deezer<{ data: DeezerTrack[] }>(`/chart/${chart.id}/tracks?limit=200`))?.data ?? [];
-	if (!chart || wide) {
-		const words = SEARCH_GENRES[key] ?? typedGenre(key) ?? (chart ? `${chart.label} hits` : key);
+	if (fixed) {
+		for (let start = 0; start < fixed.length; start += 6) {
+			const batch = await Promise.all(fixed.slice(start, start + 6).map(id => deezer<DeezerTrack>(`/track/${id}`)));
+			tracks.push(...batch.filter((track): track is DeezerTrack => Boolean(track?.artist)));
+		}
+	} else if (chart) tracks = (await deezer<{ data: DeezerTrack[] }>(`/chart/${chart.id}/tracks?limit=200`))?.data ?? [];
+	if (!fixed && !chart) {
+		const words = SEARCH_GENRES[key] ?? typedGenre(key) ?? key;
 		const found = await deezer<{ data: { id: number; nb_tracks: number }[] }>(`/search/playlist?q=${encodeURIComponent(words)}&limit=15`);
 		const lists = (found?.data ?? []).filter((p) => p.nb_tracks >= 30 && p.nb_tracks <= 3000).slice(0, wide ? 3 : 2);
 		for (const list of lists) {
@@ -182,7 +190,11 @@ async function poolFor(key: string, wide = false): Promise<Song[]> {
  */
 const RESET_ZONE = 'America/New_York';
 export const today = (when = new Date()) => when.toLocaleDateString('en-CA', { timeZone: RESET_ZONE });
-const yesterday = () => today(new Date(Date.now() - 24 * 60 * 60 * 1000));
+function yesterday(date: string): string {
+	const day = new Date(date);
+	day.setUTCDate(day.getUTCDate() - 1);
+	return day.toISOString().slice(0, 10);
+}
 
 /** A number from text, so a day and genre always pick the same song. */
 function seed(text: string): number {
@@ -197,9 +209,8 @@ function seed(text: string): number {
 const picking = new Map<string, Promise<Song | null>>();
 
 /** Today's song for a genre, picked once and kept. */
-export function songOfTheDay(key: string): Promise<Song | null> {
-	const date = today();
-	const dayKey = `catasong-day1|${date}|${key}`;
+export function songOfTheDay(key: string, date = today()): Promise<Song | null> {
+	const dayKey = `${curated[key] ? 'catasong-day2' : 'catasong-day1'}|${date}|${key}`;
 	const kept = getOrderCache(dayKey);
 	if (kept) return Promise.resolve(kept.value as Song);
 	const already = picking.get(dayKey);
@@ -280,19 +291,19 @@ export function setVolume(value: number) {
 
 /* ------------------------------------------------------------------ guesses */
 
-export type Try = { text: string; verdict: 'wrong' | 'artist' | 'skip' };
+export type Try = { id?: number; text: string; verdict: 'wrong' | 'artist' | 'skip' };
 export type Play = { tries: Try[]; done: boolean; won: boolean };
 type Today = { date: string; plays: Record<string, Play> };
 export type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
 
-function readToday(): Today {
+function readToday(date: string): Today {
 	try {
 		const kept = JSON.parse(readSettings().catasongToday ?? '') as Today;
-		if (kept.date === today()) return kept;
+		if (kept.date === date) return kept;
 	} catch {
 		/* none yet */
 	}
-	return { date: today(), plays: {} };
+	return { date, plays: {} };
 }
 
 function readStats(): Record<string, Stats> {
@@ -317,7 +328,7 @@ const plainTitle = (title: string) =>
 		.trim();
 const plainName = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
 
-export type Guess = { id: number; title: string; artist: string; artistId: number } | null;
+export type Guess = { id: number; title: string; artist: string; artistId: number; cover?: string | null } | null;
 
 export type TodayAnswer = {
 	genre: string;
@@ -331,7 +342,8 @@ export type TodayAnswer = {
 	choices: Guess[];
 };
 
-const asGuess = (song: Song): NonNullable<Guess> => ({ id: song.id, title: song.title, artist: song.artist, artistId: song.artistId });
+const asGuess = (song: Song): NonNullable<Guess> => ({ id: song.id, title: song.title, artist: song.artist, artistId: song.artistId, cover: song.cover });
+const untried = (choices: Guess[], play: Play) => choices.filter(choice => choice && !play.tries.some(try_ => try_.id === choice.id || try_.text === `${choice.title} · ${choice.artist}`));
 
 /**
  * Multiple choice (owner, 2026-11-29, as in Guess the Anime): the song and three others of the
@@ -351,11 +363,11 @@ function choicesFor(song: Song, pool: Song[], seedText: string): Guess[] {
 }
 
 /** Today's four, worked out once and kept for the day (the genre's list can be refreshed meanwhile). */
-async function todayChoices(key: string, song: Song): Promise<Guess[]> {
-	const dayKey = `catasong-choices1|${today()}|${key}`;
+async function todayChoices(key: string, song: Song, date: string): Promise<Guess[]> {
+	const dayKey = `catasong-choices2|${date}|${key}`;
 	const kept = getOrderCache(dayKey)?.value as Guess[] | undefined;
 	if (kept?.length) return kept;
-	const choices = choicesFor(song, await poolFor(key), `${today()}|${key}`);
+	const choices = choicesFor(song, await poolFor(key), `${date}|${key}`);
 	if (choices.length > 1) saveOrderCache(dayKey, choices, Date.now());
 	return choices;
 }
@@ -381,41 +393,47 @@ function msToMidnight(): number {
 
 /** Where today's game of a genre stands; the song itself only once it's over. */
 export async function todayOf(key: string): Promise<TodayAnswer | null> {
-	const song = await songOfTheDay(key);
+	const date = today();
+	const song = await songOfTheDay(key, date);
+	if (date !== today()) return todayOf(key);
 	if (!song) return null;
-	const play = readToday().plays[key] ?? { tries: [], done: false, won: false };
+	const choices = await todayChoices(key, song, date);
+	if (date !== today()) return todayOf(key);
+	const play = readToday(date).plays[key] ?? { tries: [], done: false, won: false };
 	return {
 		genre: key,
 		label: genreLabel(key),
-		date: today(),
+		date,
 		play,
 		stats: readStats()[key] ?? emptyStats,
 		answer: play.done ? song : null,
 		msToNext: msToMidnight(),
-		choices: await todayChoices(key, song)
+		choices: untried(choices, play)
 	};
 }
 
 /** A guess (null skips). Right: the same song (or the same name by the same artist). Yellow: the right artist. */
-export async function guessToday(key: string, guess: Guess): Promise<TodayAnswer | null> {
-	const song = await songOfTheDay(key);
+export async function guessToday(key: string, guess: Guess, multiple = false): Promise<TodayAnswer | null> {
+	const date = today();
+	const song = await songOfTheDay(key, date);
+	if (date !== today()) return todayOf(key);
 	if (!song) return null;
-	const state = readToday();
+	const state = readToday(date);
 	const play = state.plays[key] ?? { tries: [], done: false, won: false };
 	if (!play.done) {
-		judge(song, guess, play);
+		judge(song, guess, play, multiple && guess !== null);
 		state.plays[key] = play;
 		const patch: Record<string, string> = { catasongToday: JSON.stringify(state) };
 		if (play.done) {
 			const all = readStats();
 			const before = all[key] ?? emptyStats;
-			const streak = play.won ? (before.last === yesterday() && before.streak > 0 ? before.streak + 1 : 1) : 0;
+			const streak = play.won ? (before.last === yesterday(date) && before.streak > 0 ? before.streak + 1 : 1) : 0;
 			all[key] = {
 				played: before.played + 1,
 				won: before.won + (play.won ? 1 : 0),
 				streak,
 				best: Math.max(before.best, streak),
-				last: today()
+				last: date
 			};
 			patch.catasongStats = JSON.stringify(all);
 		}
@@ -425,7 +443,8 @@ export async function guessToday(key: string, guess: Guess): Promise<TodayAnswer
 }
 
 /** One guess against a song: right ends the game; wrong, right-artist (yellow) or skipped adds a try. */
-function judge(song: Song, guess: Guess, play: Play) {
+export function judge(song: Song, guess: Guess, play: Play, firstPickOnly = false) {
+	if (guess && play.tries.some(try_ => try_.id === guess.id)) return;
 	const sameArtist = guess !== null && (guess.artistId === song.artistId || plainName(guess.artist) === plainName(song.artist));
 	const right = guess !== null && (guess.id === song.id || (sameArtist && plainTitle(guess.title) === plainTitle(song.title)));
 	if (right) {
@@ -434,9 +453,9 @@ function judge(song: Song, guess: Guess, play: Play) {
 		return;
 	}
 	play.tries.push(
-		guess === null ? { text: 'Skipped', verdict: 'skip' } : { text: `${guess.title} · ${guess.artist}`, verdict: sameArtist ? 'artist' : 'wrong' }
+		guess === null ? { text: 'Skipped', verdict: 'skip' } : { id: guess.id, text: `${guess.title} · ${guess.artist}`, verdict: sameArtist ? 'artist' : 'wrong' }
 	);
-	if (play.tries.length >= STEPS.length) play.done = true;
+	if (firstPickOnly || play.tries.length >= STEPS.length) play.done = true;
 }
 
 /* ------------------------------------------------------------------ Endless */
@@ -469,7 +488,7 @@ function endlessAnswer(token: string, round: EndlessRound): EndlessAnswer {
 		answer: round.play.done ? round.song : null,
 		streak: endlessStreak[round.key] ?? 0,
 		best: endlessBest()[round.key] ?? 0,
-		choices: round.choices
+		choices: untried(round.choices, round.play)
 	};
 }
 
@@ -484,16 +503,16 @@ export async function newEndless(key: string): Promise<EndlessAnswer | null> {
 	while (recent.length > Math.min(60, Math.floor(pool.length / 2))) recent.shift();
 	for (const [old, round] of endlessRounds) if (Date.now() - round.at > 6 * 60 * 60 * 1000) endlessRounds.delete(old);
 	const token = randomBytes(9).toString('base64url');
-	const round: EndlessRound = { key, song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, pool, token) };
+	const round: EndlessRound = { key, song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, fresh.length >= 4 ? fresh : pool, token) };
 	endlessRounds.set(token, round);
 	return endlessAnswer(token, round);
 }
 
-export function guessEndless(token: string, guess: Guess): EndlessAnswer | null {
+export function guessEndless(token: string, guess: Guess, multiple = false): EndlessAnswer | null {
 	const round = endlessRounds.get(token);
 	if (!round) return null;
 	if (!round.play.done) {
-		judge(round.song, guess, round.play);
+		judge(round.song, guess, round.play, multiple && guess !== null);
 		if (round.play.done) {
 			const streak = round.play.won ? (endlessStreak[round.key] ?? 0) + 1 : 0;
 			endlessStreak[round.key] = streak;

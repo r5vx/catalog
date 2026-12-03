@@ -99,8 +99,8 @@
 	let dismissed = $state<Set<string>>(new Set());
 
 	/** Where a Continue Watching card opens: the player at its place, or a sports replay itself. */
-	const resumeHref = (item: { title: string; type: string; season: number; episode: number; href?: string }) =>
-		item.href ?? `/watch?title=${encodeURIComponent(item.title)}&type=${item.type}&auto=1${item.type === 'tv' ? `&resume_s=${item.season}&resume_e=${item.episode}` : ''}`;
+	const resumeHref = (item: { title: string; type: string; season: number; episode: number; href?: string; releaseYear?: string }) =>
+		item.href ?? `/watch?title=${encodeURIComponent(item.title)}&type=${item.type}&auto=1${item.releaseYear ? `&year=${encodeURIComponent(item.releaseYear)}` : ''}${item.type === 'tv' ? `&resume_s=${item.season}&resume_e=${item.episode}` : ''}`;
 	const continueItems = $derived(
 		(data.continueWatching ?? [])
 			.filter((w) => w.title && !dismissed.has(`${w.title}:${w.type}`))
@@ -374,7 +374,7 @@
 			{:else}
 				<h2>{pm ? p('alt:Your library is empty') : 'Your library is empty'}</h2>
 				<p class="muted">{pm ? p('alt:Add the first thing you\'ve watched and it starts here.') : "Add the first thing you've watched and it starts here."}</p>
-				<a href="/entry/new" class="btn btn-primary">{pm ? p('alt:+ Add your first entry') : '+ Add your first entry'}</a>
+				<a href="/entry/new" class="btn action-chip">{pm ? p('alt:+ Add your first entry') : '+ Add your first entry'}</a>
 			{/if}
 		</div>
 	{:else}

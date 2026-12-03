@@ -1,5 +1,4 @@
 <script lang="ts">
-	import MusicCredits from '$lib/MusicCredits.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 
 	/**
@@ -8,16 +7,12 @@
 	 * Anyone already in your library links to their page. On a title you don't
 	 * own, most of the cast won't be — those render as plain faces rather than
 	 * dead links.
-	 *
-	 * With `music` (which title it is), a Music tab sits beside Cast: who did the music, the
-	 * soundtrack's songs, an anime's openings and endings (lib/MusicCredits.svelte).
 	 */
 	let {
 		cast,
 		back = null,
 		heading = 'Cast',
-		note = null,
-		music = null
+		note = null
 	}: {
 		cast: {
 			id?: number | null;
@@ -31,19 +26,10 @@
 		back?: string | null;
 		heading?: string;
 		note?: string | null;
-		music?: { source: string; sourceId?: string; title: string; year: string | number | null; type: 'movie' | 'tv'; anime?: boolean } | null;
 	} = $props();
 
-	let tab = $state<'cast' | 'music'>('cast');
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
-	/** The Music tab was opened once: it stays drawn (and doesn't ask again) after going back to Cast. */
-	let musicSeen = $state(false);
-	const showMusic = $derived(Boolean(music?.title && (music.sourceId || music.source === 'manual')));
-	function pick(which: 'cast' | 'music') {
-		tab = which;
-		if (which === 'music') musicSeen = true;
-	}
 
 	/**
 	 * Our own id where we have one; the provider's where we don't, with their name and photo, so
@@ -71,25 +57,10 @@
 	}
 </script>
 
-{#if cast.length > 0 || showMusic}
+{#if cast.length > 0}
 	<section class="cast">
-		{#if showMusic}
-			<div class="tabs" role="tablist">
-				<button type="button" role="tab" class="label" class:on={tab === 'cast'} aria-selected={tab === 'cast'} onclick={() => pick('cast')}>{heading}</button>
-				<button type="button" role="tab" class="label" class:on={tab === 'music'} aria-selected={tab === 'music'} onclick={() => pick('music')}>Music</button>
-			</div>
-		{:else}
-			<h2 class="label">{heading}</h2>
-		{/if}
-		{#if showMusic && musicSeen && music}
-			<div hidden={tab !== 'music'}>
-				{#key JSON.stringify(music)}
-					<MusicCredits {...music} {back} />
-				{/key}
-			</div>
-		{/if}
-		{#if tab === 'cast' && !cast.length}<p class="faint">No cast listed.</p>{/if}
-		<ul hidden={tab !== 'cast' || !cast.length}>
+		<h2 class="label">{heading}</h2>
+		<ul>
 			{#each cast as person, index (person.id ?? person.name + index)}
 				<li oncontextmenu={(event) => personMenu(event, person)}>
 					{#if person.id || person.sourceId}
@@ -116,37 +87,13 @@
 				</li>
 			{/each}
 		</ul>
-		{#if note && tab === 'cast'}<p class="faint hint">{note}</p>{/if}
+		{#if note}<p class="faint hint">{note}</p>{/if}
 	</section>
 {/if}
 
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
-	.tabs {
-		display: flex;
-		gap: 18px;
-		margin: 0 0 10px;
-	}
-
-	.tabs .label {
-		margin: 0;
-		padding: 0 0 4px;
-		border: 0;
-		border-bottom: 2px solid transparent;
-		background: none;
-		cursor: pointer;
-	}
-
-	.tabs .label.on {
-		color: var(--ink);
-		border-bottom-color: var(--accent);
-	}
-
-	ul[hidden] {
-		display: none;
-	}
-
 	.label {
 		font-family: var(--body);
 		font-size: 0.72rem;

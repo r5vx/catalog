@@ -7,7 +7,9 @@ if (!file || !/library\.db$/.test(file) || /AppData[\\/]Roaming[\\/]Catalog/i.te
 const db = new DatabaseSync(file);
 const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 set.run('setupDone', '1');
-set.run('onlineUrl', 'http://127.0.0.1:8799');
+set.run('onlineUrl', process.env.CATALOG_FIXTURE_WORKER ?? 'http://127.0.0.1:8799');
+set.run('onlineLibraryOff', '[0,1]');
+set.run('onlineRemovals', '0');
 const cat = (slug) => db.prepare('SELECT id FROM categories WHERE slug = ?').get(slug)?.id ?? db.prepare('SELECT id FROM categories LIMIT 1').get().id;
 const add = db.prepare('INSERT INTO entries (category_id, title, year, status, rating, notes, source, source_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
 const row = (slug, title, year, status, rating, notes, source, id, updated) => add.run(cat(slug), title, year, status, rating, notes, source, id, updated, updated);

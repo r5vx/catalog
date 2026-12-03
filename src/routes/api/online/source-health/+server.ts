@@ -1,17 +1,12 @@
 import { json } from '@sveltejs/kit';
 import { requireOwner } from '$lib/server/ownerSession';
 import { savedAddons } from '$lib/server/sources/addons';
-import { SITES } from '$lib/server/reachable';
+import { probeStatus, SITES } from '$lib/server/reachable';
 import type { RequestHandler } from './$types';
 
 async function probe({ id, name, url }: { id: string; name: string; url: string }) {
 	const start = Date.now();
-	let code = 0;
-	try {
-		const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-		code = res.status;
-		await res.body?.cancel();
-	} catch { /* No HTTP response. */ }
+	const code = await probeStatus(url, 5000);
 	const status = !code ? 'Unreachable' : code < 400 ? 'Responding' : [401, 403, 429].includes(code) ? 'Access limited' : code >= 500 ? 'Server error' : 'Endpoint error';
 	return { id, name, status, code, ms: Date.now() - start };
 }
