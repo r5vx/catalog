@@ -15,7 +15,7 @@ import { channelFiles } from './sources/channels';
  * under way is shared — the title page starts it while the page loads, and the button's own
  * request just picks it up.
  */
-import { searchShowbox, bestMatch } from './showbox';
+import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, hurryShowboxSearch, type ShowboxResult } from './showbox';
 import { fetchAlternativeTitles } from './metadata/tmdb';
 import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
@@ -32,6 +32,7 @@ import { malEpisodeOf } from './metadata/skiptimes';
 import { tmdbGet } from './metadata/tmdb';
 import { filmOnlyInCinemas } from './metadata/cinemas';
 import { getOrderCache, saveOrderCache } from './db/queries';
+import { refusedLately, urgently } from './siteRefusals';
 
 const HOUR = 60 * 60 * 1000;
 const underWay = new Map<string, Promise<boolean>>();
@@ -59,15 +60,54 @@ function noted(list: SourceCheck[], name: string, check: Promise<boolean>, skipp
 	return check
 		.catch(() => false)
 		.then((yes) => {
-			entry.state = yes ? 'yes' : skipped() ? 'skipped' : 'no';
+			// A site that answered with Cloudflare's check isn't saying it hasn't got it (siteRefusals.ts).
+			entry.state = yes ? 'yes' : skipped() ? 'skipped' : refusedLately(name) ? 'refused' : 'no';
 			return yes;
 		});
 }
 
+/**
+ * The film page and Febbox link Watch will ask Showbox for, read in the background while the
+ * title page is open (showbox.ts keeps them). While Showbox's site is behind its check each is a
+ * page read in a hidden window, so Watch otherwise spent ~5 s on them after the click.
+ *
+ * Only for the title on screen (its page asks availabilityNow every second), never for a card
+ * that was only hovered: hovering loads the title's page data too, and reading two more pages for
+ * every card the mouse crossed queued a dozen films ahead of the one opened (owner, 2026-12-03).
+ */
+const showboxFound = new Map<string, ShowboxResult>();
+const onScreenAt = new Map<string, number>();
+const readiedAt = new Map<string, number>();
+const onScreen = (key: string) => Date.now() - (onScreenAt.get(key) ?? 0) < 6000;
+
+function readyForWatch(key: string): void {
+	const match = showboxFound.get(key);
+	if (!match || Date.now() - (readiedAt.get(key) ?? 0) < 10 * 60_000) return;
+	readiedAt.set(key, Date.now());
+	void urgently(async () => {
+		const id = match.id || (match.slug ? await resolveSlugId(match.slug, match.type) : 0);
+		if (id) await getFebboxLink(id, match.type);
+	}).catch(() => {});
+}
+
+/** The title on screen: its Showbox search, started maybe by a hover, goes before the others'. */
+const hurriedAt = new Map<string, number>();
+function hurryShowbox(key: string, title: string): void {
+	if (showboxFound.has(key) || Date.now() - (hurriedAt.get(key) ?? 0) < 20_000) return;
+	hurriedAt.set(key, Date.now());
+	hurryShowboxSearch(title);
+}
+
 async function onShowbox(title: string, type: string, year: string): Promise<boolean> {
-	const strict = await ambiguousRelease(title, type, year);
-	const results = await searchShowbox(title);
-	if (results.length && bestMatch(results, title, type, year, strict)) return true;
+	// Side by side: the search no longer waits on TMDB's answer about the title's release.
+	const [strict, results] = await Promise.all([ambiguousRelease(title, type, year), searchShowbox(title)]);
+	const match = results.length ? bestMatch(results, title, type, year, strict) : null;
+	if (match) {
+		const key = availabilityKey(title, type, year);
+		showboxFound.set(key, match);
+		if (onScreen(key)) readyForWatch(key);
+		return true;
+	}
 
 	if (strict) return false;
 	// Its other names, all searched at once (one after another took most of a slow check).
@@ -200,6 +240,14 @@ function firstYes(checks: Promise<boolean>[]): Promise<boolean> {
  */
 const availabilityKey = (title: string, type: string, year: string) => `available9|${title.toLowerCase()}|${type}|${year}`;
 
+/** Forgets what's known about a title's sources, so its page asks every source again (a site's check just passed). */
+export function forgetAvailability(title: string, type: string, year: string) {
+	const key = availabilityKey(title, type, year);
+	saveOrderCache(key, null, 0);
+	saveOrderCache(sourcesKey(key), null, 0);
+	progress.delete(key);
+}
+
 /** How long the Watch button's check waits before saying "not available" for now. */
 const LIMIT = 12_000;
 
@@ -318,6 +366,9 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 export function availabilityNow(title: string, type: string, year: string): { available: boolean | null; sources: SourceCheck[]; inCinemas?: boolean } {
 	const key = availabilityKey(title, type, year);
 	asked(key);
+	onScreenAt.set(key, Date.now());
+	hurryShowbox(key, title);
+	readyForWatch(key);
 	const inCinemas = inCinemasFor(key, title, type, year);
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH && !underWay.has(key)) {
@@ -330,7 +381,7 @@ export function availabilityNow(title: string, type: string, year: string): { av
 	}
 	startCheck(key, title, type, year);
 	const sources = progress.get(key) ?? [];
-	const available = sources.some((s) => s.state === 'yes') ? true : sources.length && sources.every((s) => s.state === 'no') ? false : null;
+	const available = sources.some((s) => s.state === 'yes') ? true : sources.length && sources.every((s) => s.state === 'no' || s.state === 'refused') ? false : null;
 	return { available, sources, inCinemas };
 }
 

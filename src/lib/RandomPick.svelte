@@ -450,7 +450,7 @@
 		border: 0;
 		background: none;
 		cursor: pointer;
-		animation: float 3s ease-in-out infinite;
+		animation: float 3s ease-in-out infinite; animation-play-state: var(--decor-play, running);
 		filter: drop-shadow(0 0 18px color-mix(in srgb, var(--box) 45%, transparent));
 	}
 

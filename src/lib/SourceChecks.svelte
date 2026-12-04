@@ -4,7 +4,26 @@
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 
 	/** Each source being looked through for the Watch button, and how it went. */
-	let { sources, anime = true, series = false }: { sources: SourceCheck[]; anime?: boolean; series?: boolean } = $props();
+	let {
+		sources,
+		anime = true,
+		series = false,
+		title = '',
+		type = '',
+		year = '',
+		onretry
+	}: {
+		sources: SourceCheck[];
+		anime?: boolean;
+		series?: boolean;
+		title?: string;
+		type?: string;
+		year?: string;
+		onretry?: () => void;
+	} = $props();
+
+	/** Sources with a Cloudflare check Catalog can get past (siteRefusals.ts CHECK_PAGES). */
+	const AUTO_SOLVED = ['Showbox'];
 
 	const ANIME_ONLY = new Set(['Aniwave', 'HiAnime', 'AllAnime', 'KickAssAnime']);
 
@@ -12,6 +31,39 @@
 	const applicable = $derived(
 		sources.filter((s) => anime || !ANIME_ONLY.has(s.name) || s.state === 'yes')
 	);
+
+	/*
+	 * Settings → Playback → "Solve Cloudflare checks automatically". Off: nothing solves Showbox's
+	 * check for the person, so on the computer they get a Pass button that shows the check in a
+	 * window (passSiteCheck in main.cjs); a phone or TV is told to pass it on the computer.
+	 */
+	let solver = $state<{ on: boolean; here: boolean } | null>(null);
+	let passing = $state(false);
+	let passFailed = $state(false);
+	const anySolvable = $derived(applicable.some((s) => s.state === 'refused' && AUTO_SOLVED.includes(s.name)));
+	$effect(() => {
+		if (!anySolvable || solver) return;
+		fetch('/api/auto-solve')
+			.then((r) => (r.ok ? r.json() : null))
+			.then((answer) => (solver = answer ?? { on: true, here: false }))
+			.catch(() => (solver = { on: true, here: false }));
+	});
+
+	async function pass(source: string) {
+		if (passing) return;
+		passing = true;
+		passFailed = false;
+		const answer = await fetch('/api/sources/pass', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ source, title, type, year })
+		})
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		passing = false;
+		if (answer?.passed) onretry?.();
+		else passFailed = true;
+	}
 
 	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', '7Movies', 'HiAnime'].includes(s.name);
 	const listing = (s: SourceCheck) => s.state === 'listed' || (series && s.state === 'yes' && !pilotCheck(s));
@@ -22,7 +74,7 @@
 	const visible = $derived(
 		showUnavailable || !found || !allDone
 			? applicable.filter((s) => s.state !== 'skipped')
-			: applicable.filter((s) => s.state === 'yes' || s.state === 'listed')
+			: applicable.filter((s) => s.state === 'yes' || s.state === 'listed' || s.state === 'refused')
 	);
 	const hiddenCount = $derived(
 		found && allDone ? applicable.filter((s) => s.state === 'no').length : 0
@@ -44,6 +96,30 @@
 
 {#if visible.length || hiddenCount > 0}
 	{#if series && found}<p class="scope-note">Sources for this series · availability varies by episode.</p>{/if}
+	{#if applicable.some((s) => s.state === 'refused')}
+		{@const refused = applicable.filter((s) => s.state === 'refused')}
+		{@const solving = refused.filter((s) => AUTO_SOLVED.includes(s.name))}
+		{@const blocks = refused.filter((s) => !AUTO_SOLVED.includes(s.name))}
+		{#if solving.length}
+			{@const names = solving.map((s) => s.name).join(' and ')}
+			{#if !solver || solver.on}
+				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically.</p>
+			{:else if solver.here}
+				<p class="scope-note pass-row">
+					{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check.
+					{#each solving as source (source.name)}
+						<button type="button" class="pass" disabled={passing} onclick={() => pass(source.name)}>{passing ? 'Waiting for the check…' : `Pass ${source.name}'s check`}</button>
+					{/each}
+					{#if passFailed}<span class="pass-failed">Not passed.</span>{/if}
+				</p>
+			{:else}
+				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Pass it on a title page in Catalog on the computer.</p>
+			{/if}
+		{/if}
+		{#if blocks.length}
+			<p class="scope-note">{blocks.map((s) => s.name).join(' and ')} {blocks.length > 1 ? 'are' : 'is'} blocking Catalog's lookups right now.</p>
+		{/if}
+	{/if}
 	<ul class="source-checks" aria-label="Sources">
 		{#each visible as source (source.name)}
 			<li title={source.name === 'YouTube' ? (series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie') : undefined} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} oncontextmenu={(event) => sourceMenu(event, source)}>
@@ -51,10 +127,12 @@
 					<span class="spin" aria-hidden="true"></span>
 				{:else if listing(source)}
 					<span class="dot" aria-hidden="true"></span>
+				{:else if source.state === 'refused'}
+					<span aria-hidden="true">?</span>
 				{:else}
 					<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
 				{/if}
-				{source.name}{series && source.state === 'yes' ? (source.pilotListed === false ? ' · other episodes' : source.pilotListed === true ? ' · S1E1 listed' : pilotCheck(source) ? ' · S1E1' : '') : ''}
+				{source.name}{source.state === 'refused' ? ' · refused' : ''}{series && source.state === 'yes' ? (source.pilotListed === false ? ' · other episodes' : source.pilotListed === true ? ' · S1E1 listed' : pilotCheck(source) ? ' · S1E1' : '') : ''}
 			</li>
 		{/each}
 		{#if hiddenCount > 0}
@@ -71,6 +149,19 @@
 
 <style>
 	.scope-note { margin: 10px 0 0; color: var(--ink-muted); font-size: .85rem; }
+	.pass-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+	.pass {
+		padding: 4px 12px;
+		border: 1px solid var(--warn);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--warn);
+		font-size: .82rem;
+		cursor: pointer;
+	}
+	.pass:hover:not(:disabled) { background: var(--surface); }
+	.pass:disabled { opacity: .7; cursor: default; }
+	.pass-failed { color: var(--ink-faint); }
 	.source-checks {
 		display: flex;
 		flex-wrap: wrap;
@@ -105,6 +196,14 @@
 		border-color: var(--rule);
 		background: transparent;
 		text-decoration: line-through;
+	}
+
+	/* The site answered with Cloudflare's check instead: not known either way. */
+	.source-checks .refused {
+		color: var(--warn);
+		border-color: var(--warn);
+		border-style: dashed;
+		background: transparent;
 	}
 
 	/* Still looking, but another source has it already. */

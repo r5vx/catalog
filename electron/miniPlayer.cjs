@@ -7,8 +7,9 @@
  * whole picture under its buttons, had only play/pause, and its look couldn't be changed. Phones
  * still use it.
  *
- * Nothing reloads in front of you: the mini window opens hidden and gets its video ready while the
- * big one plays on, then takes over at the very spot (and the same on the way back). A playing
+ * Nothing reloads in front of you: the mini window shows the big player's last picture at once and
+ * gets its video ready behind it while the big one plays on, then takes over at the very spot (and
+ * the same on the way back). A playing
  * video can't be moved to another window as it is: tried 2026-11-01 in Electron 38, a moved video
  * starts over from nothing, and the browser's document picture-in-picture opens an empty window.
  */
@@ -78,6 +79,14 @@ function openMini(main, origin, path, icon) {
 	mini.loadURL(origin + path);
 
 	const shown = mini;
+	// Shown as soon as its page is drawn (the big player's last picture, with a spinner), without
+	// taking focus, while the big one plays on until the video here is ready. Kept hidden until
+	// then, nothing seemed to happen for about five seconds (owner, 2026-12-03).
+	mini.once('ready-to-show', () => {
+		if (shown.isDestroyed() || !readying) return;
+		shown.showInactive();
+		keepOnTop(shown);
+	});
 	// A fullscreen game or app on that screen comes to the front when it's clicked: the mini player
 	// goes back above it straight after.
 	mini.on('blur', () => {

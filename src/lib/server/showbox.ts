@@ -1,11 +1,29 @@
 import { febboxListing, FebboxRefused } from './febboxList';
 export { FebboxRefused };
+import { sourceFetch, hurryRead } from './siteRefusals';
 import { electronFetch, electronGetVideoUrl } from './electron-fetch';
 import { withoutQualifier } from './metadata/types';
 import { onFebboxAccountChange } from './settings';
 import { accountsToUse, noteHeldBack, type FebboxAccount } from './febboxAccounts';
 
-const BASE = 'https://showbox.media';
+// (showbox.media sends everything to www. since 2026-12; the search box's POST lost its words
+// on that redirect, so the www. address is asked straight away.)
+const BASE = 'https://www.showbox.media';
+
+/*
+ * While Showbox's site is behind Cloudflare's check, every lookup is one of its pages read in a
+ * hidden window, one at a time (siteRefusals.ts). Answers that don't change are kept so the title
+ * page's check and the Watch that follows don't read the same pages twice: a search for 15
+ * minutes, a film's id and its Febbox share link for a day.
+ */
+const searchKept = new Map<string, { results: ShowboxResult[]; at: number }>();
+const slugKept = new Map<string, number>();
+const linkKept = new Map<string, { link: string; at: number }>();
+const searchAsking = new Map<string, Promise<ShowboxResult[]>>();
+const slugAsking = new Map<string, Promise<number>>();
+const linkAsking = new Map<string, Promise<string | null>>();
+const SEARCH_KEEP = 15 * 60_000;
+const LINK_KEEP = 24 * 60 * 60_000;
 
 let cachedUp: boolean | null = null;
 let cachedAt = 0;
@@ -46,11 +64,11 @@ export interface ShowboxResult {
 
 async function rawSearch(keyword: string): Promise<ShowboxResult[]> {
 	try {
-		const resp = await fetch(`${BASE}/search/autocomplate2`, {
+		// (Through the desktop app's session once the site refuses and its check was passed by hand: siteRefusals.ts.)
+		const resp = await sourceFetch('Showbox', `${BASE}/search/autocomplate2`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: `keyword=${encodeURIComponent(keyword)}`,
-			signal: AbortSignal.timeout(10000)
+			body: `keyword=${encodeURIComponent(keyword)}`
 		});
 
 		if (!resp.ok) return [];
@@ -92,13 +110,12 @@ async function rawSearch(keyword: string): Promise<ShowboxResult[]> {
 
 async function rawSearchPage(keyword: string): Promise<ShowboxResult[]> {
 	try {
-		const resp = await fetch(`${BASE}/search?keyword=${encodeURIComponent(keyword)}`, {
+		const resp = await sourceFetch('Showbox', `${BASE}/search?keyword=${encodeURIComponent(keyword)}`, {
 			headers: {
 				'User-Agent':
 					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 				Accept: 'text/html'
-			},
-			signal: AbortSignal.timeout(10000)
+			}
 		});
 		if (!resp.ok) return [];
 
@@ -138,14 +155,33 @@ async function rawSearchPage(keyword: string): Promise<ShowboxResult[]> {
 }
 
 export async function resolveSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
+	const key = `${type}/${slug}`;
+	const kept = slugKept.get(key);
+	if (kept) return kept;
+	return shared(slugAsking, key, async () => {
+		const id = await askSlugId(slug, type);
+		if (id) slugKept.set(key, id);
+		return id;
+	});
+}
+
+/** A lookup already under way for the same thing (the title page's read-ahead, then Watch) is joined. */
+function shared<T>(asking: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> {
+	const already = asking.get(key);
+	if (already) return already;
+	const work = ask().finally(() => asking.delete(key));
+	asking.set(key, work);
+	return work;
+}
+
+async function askSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
 	try {
-		const resp = await fetch(`${BASE}/${type}/${slug}`, {
+		const resp = await sourceFetch('Showbox', `${BASE}/${type}/${slug}`, {
 			headers: {
 				'User-Agent':
 					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 				Accept: 'text/html'
-			},
-			signal: AbortSignal.timeout(10000)
+			}
 		});
 		if (!resp.ok) return 0;
 
@@ -174,7 +210,24 @@ function searchRelevance(title: string, query: string): number {
 	return 10;
 }
 
+/** The search for a title on screen goes before the background ones (main.cjs readSitePage). */
+export function hurryShowboxSearch(query: string): void {
+	hurryRead(`${BASE}/search?keyword=${encodeURIComponent(withoutQualifier(query))}`);
+}
+
 export async function searchShowbox(query: string): Promise<ShowboxResult[]> {
+	const key = withoutQualifier(query).toLowerCase();
+	const kept = searchKept.get(key);
+	if (kept && Date.now() - kept.at < SEARCH_KEEP) return kept.results.map((r) => ({ ...r }));
+	const results = await shared(searchAsking, key, async () => {
+		const found = await askShowbox(query);
+		if (found.length) searchKept.set(key, { results: found.map((r) => ({ ...r })), at: Date.now() });
+		return found;
+	});
+	return results.map((r) => ({ ...r }));
+}
+
+async function askShowbox(query: string): Promise<ShowboxResult[]> {
 	query = withoutQualifier(query);
 	const seenTitles = new Set<string>();
 	const merged: ShowboxResult[] = [];
@@ -243,8 +296,37 @@ async function getJson(url: string, init: RequestInit = {}, timeoutMs = 10000): 
 
 export async function getFebboxLink(id: number, type: 'movie' | 'tv'): Promise<string | null> {
 	const typeNum = type === 'movie' ? 1 : 2;
-	const data = await getJson(`${BASE}/index/share_link?id=${id}&type=${typeNum}`);
-	return data?.data?.link ?? null;
+	const kept = linkKept.get(`${type}/${id}`);
+	if (kept && Date.now() - kept.at < LINK_KEEP) return kept.link;
+	return shared(linkAsking, `${type}/${id}`, () => askFebboxLink(id, type, typeNum));
+}
+
+async function askFebboxLink(id: number, type: 'movie' | 'tv', typeNum: number): Promise<string | null> {
+	try {
+		const response = await sourceFetch('Showbox', `${BASE}/index/share_link?id=${id}&type=${typeNum}`);
+		if (!response.ok) return null;
+		const text = await response.text();
+		const link = shareLinkIn(text);
+		if (link) linkKept.set(`${type}/${id}`, { link, at: Date.now() });
+		return link;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The Febbox share link in share_link's answer: its JSON, or (read as a page in a window) the
+ * page's text, where the JSON may sit inside the browser's own JSON viewer.
+ */
+function shareLinkIn(text: string): string | null {
+	try {
+		const data = JSON.parse(text) as { data?: { link?: string } };
+		if (data?.data?.link) return data.data.link;
+	} catch {
+		// Not bare JSON: looked for below.
+	}
+	const found = text.match(/https?:\\?\/\\?\/(?:www\.)?febbox\.com\\?\/share\\?\/[A-Za-z0-9_-]+/);
+	return found ? found[0].replace(/\\\//g, '/') : null;
 }
 
 export interface FebboxFile {

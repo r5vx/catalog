@@ -189,8 +189,31 @@
 		upload(file);
 	}
 
+	/**
+	 * A clicked picture onto the clipboard as the picture itself, so it pastes into other apps.
+	 * (Ctrl+C copied nothing: a clicked picture is marked, not selected like text.)
+	 */
+	async function copyImage(img: HTMLImageElement) {
+		try {
+			const canvas = document.createElement('canvas');
+			canvas.width = img.naturalWidth;
+			canvas.height = img.naturalHeight;
+			canvas.getContext('2d')?.drawImage(img, 0, 0);
+			const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
+			if (!blob) throw new Error('no picture');
+			await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+			status = 'Image copied';
+		} catch {
+			status = "Couldn't copy the image";
+		}
+	}
+
 	function onKey(event: KeyboardEvent) {
 		const mod = event.ctrlKey || event.metaKey;
+		if (mod && event.key.toLowerCase() === 'c' && resizingImg && editor?.contains(resizingImg) && !getSelection()?.toString()) {
+			event.preventDefault();
+			void copyImage(resizingImg);
+		}
 		if (mod && event.key.toLowerCase() === 's') {
 			event.preventDefault();
 			save();

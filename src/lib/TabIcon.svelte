@@ -64,6 +64,9 @@
 	{:else if name === 'youtube'}
 		<!-- a play button -->
 		<rect x="2.5" y="5.5" width="19" height="13" rx="4" /><path d="M10 9.2v5.6l4.8-2.8Z" />
+	{:else if name === 'games'}
+		<!-- a game controller -->
+		<path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.7 3.4a2.4 2.4 0 0 1-4.2 1L14.6 15H9.4l-1.9 2.4a2.4 2.4 0 0 1-4.2-1L2.6 13a5 5 0 0 1 4.9-6Z" /><path d="M8 9.5v3M6.5 11h3M15.5 10.5h.01M17.5 12h.01" />
 	{:else if name === 'catasong'}
 		<!-- a music note -->
 		<path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" />

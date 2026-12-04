@@ -8,7 +8,7 @@ import { appleMobile } from './youtubeDevice';
  * asking (for when the page changes).
  */
 /** `skipped`: not asked, or called off, because another source had it. */
-export type SourceCheck = { pilotListed?: boolean; tmdb?: string; name: string; state: 'checking' | 'yes' | 'no' | 'listed' | 'skipped' };
+export type SourceCheck = { pilotListed?: boolean; tmdb?: string; name: string; state: 'checking' | 'yes' | 'no' | 'listed' | 'skipped' | 'refused' };
 
 export function checkWatchable(
 	params: URLSearchParams,

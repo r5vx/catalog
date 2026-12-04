@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import TvRow from './TvRow.svelte';
 	import TvCard from './TvCard.svelte';
 	import { tvFocus } from '$lib/tvNav';
@@ -10,7 +10,18 @@
 	 * and rows of posters under it. The highlighted row slides up to just under the banner.
 	 * `later`: rows that take a moment (what's trending), added under the others when they come.
 	 */
-	let { rows, later = null, empty = 'Nothing here yet.' }: { rows: TileRow[]; later?: Promise<TileRow[]> | null; empty?: string } = $props();
+	let {
+		rows,
+		later = null,
+		empty = 'Nothing here yet.',
+		top
+	}: {
+		rows: TileRow[];
+		later?: Promise<TileRow[]> | null;
+		empty?: string;
+		/** A row above the posters (Browse's Movies / TV Shows / Anime). */
+		top?: Snippet;
+	} = $props();
 
 	const firstTile = $derived(rows.find((row) => row.tiles.length)?.tiles[0] ?? null);
 	let picked = $state<Tile | null>(null);
@@ -44,6 +55,7 @@
 
 	<div class="window">
 		<div class="track" data-tv-track>
+			{#if top}{@render top()}{/if}
 			{#each rows.filter((row) => row.tiles.length) as row, r (row.label)}
 				<TvRow label={row.label}>
 					{#each row.tiles as tile, i (tile.key)}

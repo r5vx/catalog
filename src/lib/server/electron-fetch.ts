@@ -58,6 +58,30 @@ try {
 					});
 					pending.delete(m.id);
 				}
+				if (m.type === 'site-fetch-result') {
+					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
+					pending.delete(m.id);
+				}
+				if (m.type === 'site-page-result') {
+					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
+					pending.delete(m.id);
+				}
+				if (m.type === 'site-auto-solve-result') {
+					pending.get(m.id)!({ passed: Boolean(m.passed) });
+					pending.delete(m.id);
+				}
+				if (m.type === 'site-page-fetch-result') {
+					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
+					pending.delete(m.id);
+				}
+				if (m.type === 'site-clearance-cookies-result') {
+					pending.get(m.id)!({ cookies: (m.cookies as { domain: string; value: string }[]) ?? [] });
+					pending.delete(m.id);
+				}
+				if (m.type === 'site-pass-result') {
+					pending.get(m.id)!({ passed: Boolean(m.passed) });
+					pending.delete(m.id);
+				}
 				if (m.type === 'fetch-febbox-result') {
 					pending.get(m.id)!({
 						status: (m.status as number) ?? 0,
@@ -328,5 +352,128 @@ export function electronSolveTurnstile(url: string, timeout = 60000, autoSolve =
 				resolve({ token: '', provider: 'turnstile', solved: false, error: 'timeout' });
 			}
 		}, timeout + 30000);
+	});
+}
+
+/**
+ * A lookup through the desktop app's browser session for sources (electron/main.cjs `siteFetch`),
+ * which keeps what Cloudflare gave it once the person passed a site's check. Null outside the app.
+ */
+export function electronSiteFetch(
+	url: string,
+	options?: { method?: string; headers?: Record<string, string>; body?: string }
+): Promise<{ status: number; body: string; challenged: boolean; error?: string } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-fetch', id, url, options });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ status: 0, body: '', challenged: false, error: 'timeout' });
+			}
+		}, 25_000);
+	});
+}
+
+/**
+ * Shows a site's own page in a window on the computer for the person there to pass its security
+ * check by hand (electron/main.cjs `passSiteCheck`). Null outside the app.
+ */
+export function electronSitePass(name: string, url: string): Promise<{ passed: boolean } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-pass', id, name, url });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ passed: false });
+			}
+		}, 5 * 60_000 + 10_000);
+	});
+}
+
+/**
+ * A page of a site read in a window nobody sees, in the session holding the person's pass
+ * (electron/main.cjs `readSitePage`): one at a time, a little apart; `urgent` ones (the title on
+ * screen, Watch) go before the rest. Null outside the app.
+ * With `autoSolve`, the window auto-clicks any Cloudflare Turnstile it encounters.
+ */
+export function electronHurrySitePage(url: string): void {
+	if (typeof process.send !== 'function') return;
+	try {
+		process.send({ type: 'site-page-hurry', url });
+	} catch {}
+}
+
+export function electronSitePage(url: string, autoSolve = false, urgent = false): Promise<{ status: number; body: string; challenged: boolean; error?: string } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-page', id, url, autoSolve, urgent });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ status: 0, body: '', challenged: false, error: 'timeout' });
+			}
+		}, autoSolve ? 120_000 : 90_000);
+	});
+}
+
+/**
+ * Loads a page on the site, then fetches an API URL from within that page's JavaScript.
+ * For sites that block direct API navigation but let same-origin XHR through.
+ * Own queue, doesn't block the page-load queue. Desktop app only.
+ */
+export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?: Record<string, string>, method?: string, body?: string, autoSolve?: boolean): Promise<{ status: number; body: string; challenged: boolean; error?: string } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-page-fetch', id, baseUrl, url: apiUrl, headers, method, body, autoSolve });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ status: 0, body: '', challenged: false, error: 'timeout' });
+			}
+		}, 90_000);
+	});
+}
+
+/**
+ * Proactively solves a site's Cloudflare check in the background. Loads the page in a
+ * hidden window, auto-clicks any Turnstile, and waits for clearance. Desktop app only.
+ */
+export function electronClearanceCookies(): Promise<{ cookies: { domain: string; value: string }[] }> {
+	if (typeof process.send !== 'function') return Promise.resolve({ cookies: [] });
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-clearance-cookies', id });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ cookies: [] });
+			}
+		}, 5_000);
+	});
+}
+
+export function electronAutoSolveCheck(name: string, url: string): Promise<{ passed: boolean } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-auto-solve', id, name, url });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ passed: false });
+			}
+		}, 60_000);
 	});
 }

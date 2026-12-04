@@ -145,16 +145,18 @@
 		color: #fff;
 	}
 
-	/* On a phone the buttons get their own row rather than running off the
-	   right edge, and share the width evenly. */
+	/* On a phone the buttons get their own row rather than running off the right edge. Each
+	   keeps its own size: stretched to share the row, Add ended up alone on a line as wide as
+	   the screen next to the small section chips (owner, 2026-12-03). */
 	@media (max-width: 460px) {
 		.header-actions {
 			width: 100%;
 		}
 
-		.header-actions a:not([aria-label='Settings']):not(.who) {
-			flex: 1;
-			justify-content: center;
+		/* Add the same size as the section chips beside it (SectionNav). */
+		.header-actions > a.action-chip {
+			padding: 6px 9px;
+			font-size: 0.86rem;
 		}
 	}
 

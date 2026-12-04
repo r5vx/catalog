@@ -37,6 +37,8 @@ export type TitleDetails = {
 	posterUrl: string | null;
 	backdropUrl: string | null;
 	trailerKey: string | null;
+	/** Every trailer to try, best first: YouTube refuses some inside other sites (TitleTrailer.svelte). */
+	trailerKeys?: string[];
 	runtimeMinutes: number | null;
 	episodesTotal: number | null;
 	seasons: number | null;
@@ -65,6 +67,7 @@ const EMPTY: TitleDetails = {
 	posterUrl: null,
 	backdropUrl: null,
 	trailerKey: null,
+	trailerKeys: [],
 	runtimeMinutes: null,
 	episodesTotal: null,
 	seasons: null,
@@ -103,6 +106,24 @@ export async function fetchDetails(source: string, sourceId: string): Promise<Ti
 	if (details.title) saveOrderCache(key, details, Date.now());
 	else if (kept) return kept.value as TitleDetails;
 	return details;
+}
+
+/**
+ * A title's YouTube trailers, best first: official trailers, other trailers, then teasers. All of
+ * them, not just the first: some channels let their videos play only on approved sites, so
+ * YouTube says "This video is unavailable" inside Catalog (Hope's dubbed trailer, 2026-12-03)
+ * and the page moves on to the next one.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function trailerKeysOf(data: any): string[] {
+	type Vid = { site?: string; type?: string; key?: string; official?: boolean };
+	const vids = ((data.videos?.results ?? []) as Vid[]).filter((v) => v.site === 'YouTube' && v.key);
+	const order = [
+		...vids.filter((v) => v.type === 'Trailer' && v.official),
+		...vids.filter((v) => v.type === 'Trailer' && !v.official),
+		...vids.filter((v) => v.type === 'Teaser')
+	];
+	return [...new Set(order.map((v) => v.key as string))].slice(0, 8);
 }
 
 /**
@@ -343,15 +364,8 @@ async function fromTmdb(sourceId: string): Promise<TitleDetails> {
 		backdropUrl: data.backdrop_path
 			? `https://image.tmdb.org/t/p/w1280${data.backdrop_path}`
 			: null,
-		trailerKey: (() => {
-			type Vid = { site?: string; type?: string; key?: string; official?: boolean };
-			const vids = ((data.videos?.results ?? []) as Vid[]).filter((v) => v.site === 'YouTube' && v.key);
-			const pick =
-				vids.find((v) => v.type === 'Trailer' && v.official) ??
-				vids.find((v) => v.type === 'Trailer') ??
-				vids.find((v) => v.type === 'Teaser');
-			return pick?.key ?? null;
-		})(),
+		trailerKey: trailerKeysOf(data)[0] ?? null,
+		trailerKeys: trailerKeysOf(data),
 		/**
 		 * A film carries `runtime`. A series used to carry `episode_run_time`,
 		 * and for most of them TMDB now returns an empty array there — which is
@@ -485,6 +499,7 @@ async function fromAniList(id: string): Promise<TitleDetails> {
 		posterUrl: media.coverImage?.extraLarge || media.coverImage?.large || null,
 		backdropUrl: media.bannerImage || null,
 		trailerKey: media.trailer?.site === 'youtube' && media.trailer?.id ? String(media.trailer.id) : null,
+		trailerKeys: media.trailer?.site === 'youtube' && media.trailer?.id ? [String(media.trailer.id)] : [],
 		runtimeMinutes: media.duration ?? null,
 		episodesTotal: media.episodes ?? null,
 		seasons: null,

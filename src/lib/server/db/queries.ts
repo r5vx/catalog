@@ -1862,3 +1862,32 @@ export function followedShows(): { id: number; title: string; tmdb: number }[] {
 			.all() as { id: number; title: string; tmdb: number }[]
 	).filter((s) => s.tmdb > 0);
 }
+
+/** TMDB ids of the films in the library (Guess the Movie's "My movies": catasong/movie.ts). */
+export function libraryFilmIds(): number[] {
+	const rows = db.prepare(`SELECT source_id FROM entries WHERE source = 'tmdb' AND source_id LIKE 'movie:%'`).all() as { source_id: string }[];
+	return rows.map((row) => Number(row.source_id.slice('movie:'.length))).filter((id) => Number.isInteger(id) && id > 0);
+}
+
+export type InLibrary = { id: number; status: string; rewatches: number };
+
+/**
+ * Which search results are in the library already (the Add page shows them as such, with "+1
+ * rewatch", instead of Add): by their TMDB or AniList id, else by the same name and year in the
+ * same category (an anime added from AniList found again on TMDB).
+ */
+export function libraryMatches(
+	results: { key: string; source: string; sourceId: string; title: string; year: number | null; categorySlug: string }[]
+): Record<string, InLibrary> {
+	const bySource = db.prepare('SELECT id, status, rewatches FROM entries WHERE source = ? AND source_id = ? LIMIT 1');
+	const byName = db.prepare(
+		`SELECT e.id, e.status, e.rewatches FROM entries e JOIN categories c ON c.id = e.category_id
+		 WHERE e.title = ? COLLATE NOCASE AND (? IS NULL OR e.year IS NULL OR e.year = ?) AND c.slug = ? LIMIT 1`
+	);
+	const found: Record<string, InLibrary> = {};
+	for (const result of results) {
+		const row = (result.sourceId ? bySource.get(result.source, result.sourceId) : undefined) ?? byName.get(result.title, result.year, result.year, result.categorySlug);
+		if (row) found[result.key] = row as InLibrary;
+	}
+	return found;
+}

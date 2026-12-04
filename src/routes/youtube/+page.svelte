@@ -227,7 +227,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 18px;
-		animation: drift var(--speed, 80s) linear infinite;
+		animation: drift var(--speed, 80s) linear infinite; animation-play-state: var(--decor-play, running);
 	}
 
 	.column.down {

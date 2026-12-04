@@ -388,7 +388,12 @@ html.pad .has-more:focus-within .more {
 	opacity: 1;
 }
 
-/* Background decoration can wait until this screen is in front again. */
-html.window-away *, html.window-away *::before, html.window-away *::after {
-	animation-play-state: paused !important;
+/*
+ * Background decoration (drifting poster walls, game backdrops) can wait until this screen is in
+ * front again: those rules end with `animation-play-state: var(--decor-play, running)`.
+ * Everything else keeps moving — spinners and loading bars froze when every animation paused,
+ * which looked like loading had stopped whenever Catalog wasn't the window in front.
+ */
+html.window-away {
+	--decor-play: paused;
 }

@@ -17,7 +17,8 @@
 		text: string | null;
 		tagline?: string | null;
 		heading?: string;
-		trailer?: string | null;
+		/** A trailer, or several to try in turn (YouTube refuses some inside Catalog). */
+		trailer?: string | string[] | null;
 		title?: string;
 		pending?: boolean;
 	} = $props();
@@ -27,10 +28,15 @@
 	/** Roughly where four lines of text ends — worth a toggle beyond that. */
 	const LONG = 340;
 	const long = $derived((text?.length ?? 0) > LONG);
+
+	const trailers = $derived(Array.isArray(trailer) ? trailer : trailer ? [trailer] : []);
+	/** Every trailer was refused by YouTube: the box goes rather than showing its error. */
+	let refusedFor = $state('');
+	const showTrailer = $derived(trailers.length > 0 && refusedFor !== trailers.join(','));
 </script>
 
-{#if text || pending || trailer}
-<div class="overview" class:withTrailer={Boolean(trailer)}>
+{#if text || pending || showTrailer}
+<div class="overview" class:withTrailer={showTrailer}>
 {#if text}
 	<section class="synopsis">
 		<h2 class="label">{heading}</h2>
@@ -49,7 +55,7 @@
 	</section>
 {/if}
 
-{#if trailer}<TitleTrailer videoId={trailer} {title} />{/if}
+{#if showTrailer}<TitleTrailer videoIds={trailers} {title} onrefused={() => (refusedFor = trailers.join(','))} />{/if}
 </div>
 {/if}
 

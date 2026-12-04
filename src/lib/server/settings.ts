@@ -194,9 +194,24 @@ export type Settings = {
 	catasongVolume?: string;
 	/** Catasong Endless: best streak per genre (JSON). */
 	catasongEndlessBest?: string;
-	/** '1': Catasong has a link in the sidebar (pinned from the game: lib/catasong/PinToSidebar.svelte). */
-	catasongPinned?: string;
-	/** '0' turns off the automatic Cloudflare solver for AllAnime (turnstileSolver.cjs); on when unset. */
+	/** Guess the Movie: today's guesses (JSON { date, play }), catasong/movie.ts. */
+	movieToday?: string;
+	/** Guess the Movie: days played and won, the streak, and wins by frame (JSON). */
+	movieStats?: string;
+	/** Guess the Movie Endless: best streak per level (JSON). */
+	movieEndlessBest?: string;
+	/**
+	 * The games' best streaks per profile and board ({"0": {"anisong|easy|choice": 7}}), each profile's
+	 * daily-game state (catasongToday/Stats, movieToday/Stats by profile), and the day every streak was
+	 * reset. gameScores.ts; the five settings above are only read once, by that reset.
+	 */
+	gameBests?: string;
+	gamesByProfile?: string;
+	gamesReset?: string;
+	/**
+	 * '0' turns off the automatic Cloudflare solvers (Showbox: siteRefusals.ts ensureAutoSolve; AllAnime:
+	 * turnstileSolver.cjs); on when unset. Off, Showbox's check is passed by hand (SourceChecks' Pass button).
+	 */
 	autoSolve?: string;
 };
 

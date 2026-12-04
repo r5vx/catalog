@@ -160,7 +160,7 @@
 <style>
 	.stage { position:relative; display:grid; place-items:center; min-height:calc(100vh - 180px); border-radius:18px; overflow:hidden; background:var(--surface); border:1px solid var(--rule); isolation:isolate; }
 	.wall { position:absolute; inset:-30% -20%; z-index:-2; display:flex; gap:18px; justify-content:center; align-items:flex-start; transform:rotate(-12deg); }
-	.column { flex:0 0 clamp(150px,16vw,240px); display:flex; flex-direction:column; gap:18px; animation:drift var(--speed,80s) linear infinite; }
+	.column { flex:0 0 clamp(150px,16vw,240px); display:flex; flex-direction:column; gap:18px; animation:drift var(--speed,80s) linear infinite; animation-play-state: var(--decor-play, running); }
 	.column.down { animation-direction:reverse; margin-top:-60px; }
 	@keyframes drift { from { transform:translateY(0); } to { transform:translateY(calc(-50% - 9px)); } }
 	.tile { position:relative; flex:none; aspect-ratio:16/9; border-radius:12px; overflow:hidden; background:color-mix(in srgb,#9146ff 14%,var(--surface-2)); box-shadow:0 10px 30px -14px rgb(0 0 0 / 60%); }

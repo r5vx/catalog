@@ -258,6 +258,37 @@ async function soundtracks(title: string, year: string, type: 'movie' | 'tv', ru
 	return albums;
 }
 
+/**
+ * A film's songs from its soundtrack album, for the player's Credits → Music when no site lists
+ * them by scene (owner, 2026-12-03: Sing, a film made of songs, said "No music credits found"). No
+ * scene times. Its own album only: "Sing Street" isn't Sing's. The songs album before the score.
+ * Kept 30 days (7 when nothing was found); not kept when MusicBrainz couldn't be reached.
+ */
+export async function filmSoundtrackSongs(title: string, year: string): Promise<{ album: string; tracks: { title: string; artist: string; at: string }[] }> {
+	type Songs = { album: string; tracks: { title: string; artist: string; at: string }[] };
+	const key = `film-soundtrack-songs-v1|${plain(title)}|${year}`;
+	const kept = getOrderCache(key);
+	if (kept && Date.now() - kept.at < ((kept.value as Songs).tracks.length ? 30 : 7) * DAY) return kept.value as Songs;
+	const run: Lookup = { failed: false };
+	const albums = await soundtracks(title, year, 'movie', run);
+	const name = plain(title).replace(/^the /, '');
+	const own = albums.filter((album) => {
+		const rest = plain(album.title).replace(/^the /, '').slice(name.length).trim();
+		return !rest || /\b(?:soundtrack|score|music|motion picture|songs|original|mix|vol)\b/.test(rest);
+	});
+	const album = own.find((one) => !/\bscore\b/i.test(one.title)) ?? own[0];
+	const seen = new Set<string>();
+	const tracks = (album?.tracks ?? [])
+		.filter((track) => {
+			const id = `${plain(track.title)}|${plain(track.artist)}`;
+			return !seen.has(id) && Boolean(seen.add(id));
+		})
+		.map((track) => ({ title: track.title, artist: track.artist, at: '' }));
+	const songs = { album: album?.title ?? '', tracks };
+	if (!run.failed) saveOrderCache(key, songs, Date.now());
+	return songs;
+}
+
 /* ------------------------------------------------------------ an anime's openings and endings (Jikan) */
 
 async function jikan<T>(path: string): Promise<T | null> {

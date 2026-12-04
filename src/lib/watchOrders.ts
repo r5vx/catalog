@@ -35,8 +35,12 @@ const film = (title: string, year: number): OrderItem => ({ title, year, type: '
 const show = (title: string, year: number, season?: number): OrderItem => ({ title, year, type: 'tv', season });
 /** A few minutes long. Optional, and never added to the library as a film. */
 const short = (title: string, year: number): OrderItem => ({ title, year, type: 'movie', kind: 'short', extra: true });
-/** A one-off TV special (Werewolf by Night, the Holiday Special). Optional, like the shorts. */
-const special = (title: string, year: number): OrderItem => ({ title, year, type: 'movie', kind: 'special', extra: true });
+/**
+ * A one-off TV special (Werewolf by Night, the Holiday Special). Shown and counted like a film:
+ * they're 45 minutes or more, and hidden among the extras the owner couldn't find Werewolf by
+ * Night at all (2026-12-03).
+ */
+const special = (title: string, year: number): OrderItem => ({ title, year, type: 'movie', kind: 'special' });
 
 /** Marvel Studios' own films, series and shorts. */
 const MCU: OrderItem[] = [
@@ -114,12 +118,103 @@ const MCU: OrderItem[] = [
 ];
 
 /**
- * Everything Marvel on screen since 2000: the MCU plus Fox's X-Men and Fantastic Four, the
- * Raimi and Webb Spider-Man films, the Spider-Verse, Sony's Spider-Man universe, and the
- * Marvel TV shows (Netflix, ABC, Hulu, Freeform).
+ * Everything Marvel on screen: the MCU plus Fox's X-Men and Fantastic Four, the Raimi and Webb
+ * Spider-Man films, the Spider-Verse, Sony's Spider-Man universe, Blade, Ghost Rider, the
+ * Punisher films, Big Hero 6, the 1970s–90s films and TV films, the animated films, and the
+ * Marvel TV shows, live-action (Netflix, ABC, Hulu, Freeform, FX) and animated. Owner,
+ * 2026-12-03: "shouldn't it be EVERYTHING Marvel?" Works from Marvel's other imprints (Kick-Ass,
+ * Kingsman, Men in Black) aren't Marvel characters and are left out.
  */
+const MARVEL_BEFORE_2000: OrderItem[] = [
+	show('Spider-Man', 1967),
+	show('The Incredible Hulk', 1977),
+	show('The Amazing Spider-Man', 1978),
+	film('Dr. Strange', 1978),
+	film('Captain America', 1979),
+	film('Captain America II: Death Too Soon', 1979),
+	show('Spider-Man and His Amazing Friends', 1981),
+	film('Howard the Duck', 1986),
+	film('The Incredible Hulk Returns', 1988),
+	film('The Punisher', 1989),
+	film('The Trial of the Incredible Hulk', 1989),
+	film('The Death of the Incredible Hulk', 1990),
+	film('Captain America', 1990),
+	show('X-Men: The Animated Series', 1992),
+	film('The Fantastic Four', 1994),
+	show('Iron Man', 1994),
+	show('Fantastic Four', 1994),
+	show('Spider-Man: The Animated Series', 1994),
+	show('The Incredible Hulk', 1996),
+	film('Generation X', 1996),
+	film('Blade', 1998),
+	film('Nick Fury: Agent of S.H.I.E.L.D.', 1998),
+	show('Silver Surfer', 1998),
+	show('Spider-Man Unlimited', 1999)
+];
+
+/** Marvel since 2000 that isn't in the main list below: the other films, animation, and lesser-known shows. */
+const MARVEL_MORE: OrderItem[] = [
+	show('X-Men: Evolution', 2000),
+	show('Mutant X', 2001),
+	film('Blade II', 2002),
+	film('Daredevil', 2003),
+	film('Hulk', 2003),
+	show('Spider-Man: The New Animated Series', 2003),
+	film('The Punisher', 2004),
+	film('Blade: Trinity', 2004),
+	film('Elektra', 2005),
+	film('Man-Thing', 2005),
+	film('Ultimate Avengers', 2006),
+	film('Ultimate Avengers 2', 2006),
+	show('Blade: The Series', 2006),
+	show('Fantastic Four: World\'s Greatest Heroes', 2006),
+	film('Ghost Rider', 2007),
+	film('The Invincible Iron Man', 2007),
+	film('Doctor Strange', 2007),
+	film('Punisher: War Zone', 2008),
+	film('Next Avengers: Heroes of Tomorrow', 2008),
+	show('The Spectacular Spider-Man', 2008),
+	film('Hulk Vs.', 2009),
+	show('Wolverine and the X-Men', 2009),
+	show('The Super Hero Squad Show', 2009),
+	film('Planet Hulk', 2010),
+	show('The Avengers: Earth\'s Mightiest Heroes', 2010),
+	show('Iron Man', 2010),
+	film('Thor: Tales of Asgard', 2011),
+	show('Wolverine', 2011),
+	show('X-Men', 2011),
+	show('Blade', 2011),
+	film('Ghost Rider: Spirit of Vengeance', 2011),
+	show('Ultimate Spider-Man', 2012),
+	film('Iron Man: Rise of Technovore', 2013),
+	film('Iron Man & Hulk: Heroes United', 2013),
+	show('Avengers Assemble', 2013),
+	show('Hulk and the Agents of S.M.A.S.H.', 2013),
+	film('Avengers Confidential: Black Widow & Punisher', 2014),
+	film('Iron Man & Captain America: Heroes United', 2014),
+	film('Big Hero 6', 2014),
+	show('Guardians of the Galaxy', 2015),
+	film('Hulk: Where Monsters Dwell', 2016),
+	show('Legion', 2017),
+	show('The Gifted', 2017),
+	show('Spider-Man', 2017),
+	show('Big Hero 6 The Series', 2017),
+	show('Marvel Future Avengers', 2017),
+	show('Legion', 2017, 2),
+	show('The Gifted', 2017, 2),
+	film('Marvel Rising: Secret Warriors', 2018),
+	show('Legion', 2017, 3),
+	show('M.O.D.O.K.', 2021),
+	show('Hit-Monkey', 2021),
+	show('Spidey and His Amazing Friends', 2021),
+	show('Moon Girl and Devil Dinosaur', 2023),
+	film('Spider-Man: Beyond the Spider-Verse', 2027)
+];
+
 const ULTIMATE_MARVEL: OrderItem[] = [
 	...MCU,
+	...MARVEL_BEFORE_2000,
+	...MARVEL_MORE,
 	film('X-Men', 2000),
 	film('Spider-Man', 2002),
 	film('X2', 2003),

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/*
-	 * Catasong → Guess the Anime: 15 s of an anime opening or ending from the start of the song, played as often as wanted; three guesses to name the anime.
+	 * Games → Anisong (was Guess the Anime): 15 s of an anime opening or ending from the start of the song, played as often as wanted; three guesses to name the anime.
 	 * Everything about the round is on the server (src/lib/server/catasong/anime.ts); this page
 	 * plays the sound it's given (lib/catasong/player.svelte.ts) and sends guesses.
 	 *
@@ -10,8 +10,10 @@
 	import { untrack } from 'svelte';
 	import CoverWall from '$lib/catasong/CoverWall.svelte';
 	import PlayButton from '$lib/catasong/PlayButton.svelte';
-	import PinToSidebar from '$lib/catasong/PinToSidebar.svelte';
 	import SongLinks from '$lib/catasong/SongLinks.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { goto } from '$app/navigation';
+	import { withBack } from '$lib/back';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
@@ -47,7 +49,8 @@
 	const difficulties = $derived(data.levels.filter((option) => option.value !== 'mine'));
 	let difficulty = $state(0);
 	let easyMode = $state(true);
-	let best = $state<Partial<Record<Level, number>>>(untrack(() => ({ ...data.best })));
+	/** Best streak by level and way of answering: {"easy|choice": 7}. */
+	let best = $state<Record<string, number>>(untrack(() => ({ ...data.best })));
 	let posters = $state<string[]>([]);
 
 	let started = $state(false);
@@ -61,10 +64,27 @@
 	let answer = $state<Answer | null>(null);
 	let won = $state(false);
 	let streak = $state(0);
+	/** How the streak's rounds were answered: a round answered the other way starts a new streak. */
+	let streakMode = $state<'choice' | 'typed'>('choice');
 	let score = $state(0);
 
 	let choices = $state<Choice[]>([]);
 	let choicePicked = $state<number | null>(null);
+	/** Answering by picking one of four (one pick), not by typing (three guesses). */
+	const multipleChoice = $derived(easyMode && choices.length > 0);
+	/** The way of answering picked above, for the streak and best shown. */
+	const mode = $derived<'choice' | 'typed'>(easyMode ? 'choice' : 'typed');
+	const shownStreak = $derived(streakMode === mode ? streak : 0);
+	const shownBest = $derived(best[`${level}|${mode}`] ?? 0);
+
+	/** An anime's page, with the way back to the game. */
+	const pageOf = (id: number) => withBack(`/title/anilist/${id}`, '/catasong/anime');
+	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	/** Right-click (or long-press) on a choice once the round is over: open that anime's page. */
+	function openMenu(event: MouseEvent, choice: Choice) {
+		const items: MenuItem[] = [{ label: `Open ${choice.name}`, run: () => goto(pageOf(choice.id)) }];
+		menu = { at: menuAt(event, items.length), items };
+	}
 
 	let names = $state<Name[]>([]);
 	let typed = $state('');
@@ -81,12 +101,16 @@
 		if (list.length) posters = list;
 	}
 
+	// Rounds for every kind of song (and the levels either side) get ready on the computer, so
+	// changing either plays at once.
 	$effect(() => {
 		const forLevel = level;
-		untrack(() => {
-			void fetch(`/api/catasong/anime?do=warm&level=${forLevel}`).catch(() => null);
-			void loadPosters(forLevel);
-		});
+		const forKinds = kinds;
+		untrack(() => void fetch(`/api/catasong/anime?do=warm&level=${forLevel}&kinds=${forKinds}`).catch(() => null));
+	});
+	$effect(() => {
+		const forLevel = level;
+		untrack(() => void loadPosters(forLevel));
 	});
 
 	/* ------------------------------------------------------------ rounds */
@@ -106,6 +130,8 @@
 		if (gone || `${level}|${kinds}` !== askedFor || !('token' in round)) return;
 		queued = { for: askedFor, round };
 		player.prefetch(audioUrl(round.token));
+		// Its posters fetched now too, so the choices show whole the moment Next is pressed.
+		for (const choice of round.choices ?? []) if (choice.cover) new Image().src = choice.cover;
 	}
 
 	/*
@@ -134,6 +160,7 @@
 		typed = '';
 		empty = false;
 		choices = [];
+		menu = null;
 		choicePicked = null;
 		const askedFor = `${level}|${kinds}`;
 		let round: RoundStart | Waiting | { empty: true };
@@ -157,7 +184,8 @@
 		}
 		token = round.token;
 		roundType = round.type;
-		choices = round.choices;
+		// (Left out when the server no longer had the round: a page error in 4.10.0, report #77.)
+		choices = round.choices ?? [];
 		void refreshNames();
 		slowTimer = setTimeout(() => (slow = true), 4000);
 		const loaded = await Promise.race([player.load(audioUrl(round.token)), new Promise<false>((done) => setTimeout(() => done(false), SONG_WAIT))]);
@@ -221,12 +249,13 @@
 	}
 
 	async function noteBest() {
-		if (streak <= (best[level] ?? 0)) return;
-		best = { ...best, [level]: streak };
+		const board = `${level}|${streakMode}`;
+		if (streak <= (best[board] ?? 0)) return;
+		best = { ...best, [board]: streak };
 		await fetch('/api/catasong/anime', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ level, streak })
+			body: JSON.stringify({ level, mode: streakMode, streak })
 		}).catch(() => null);
 	}
 
@@ -243,20 +272,25 @@
 		if (gone || forToken !== token) return;
 		typed = '';
 		highlighted = 0;
+		const answeredAs = multipleChoice ? 'choice' : 'typed';
 		if (result.right && result.answer) {
 			answer = result.answer;
 			won = true;
 			score += GUESSES - wrong.length;
+			if (streakMode !== answeredAs) streak = 0;
+			streakMode = answeredAs;
 			streak++;
 			void noteBest();
 			if (player.buffer && !player.playing) player.play(player.buffer.duration);
 			return;
 		}
 		if (id !== null) wrong = [...wrong, text];
-		if (id === null || wrong.length >= GUESSES) {
+		// Multiple choice has one pick: a wrong one ends the round and the streak, as in Catasong.
+		if (id === null || multipleChoice || wrong.length >= GUESSES) {
 			answer = result.answer ?? (await reveal());
 			won = false;
 			streak = 0;
+			streakMode = answeredAs;
 			if (player.buffer && !player.playing) player.play(player.buffer.duration);
 		} else guessEl?.focus();
 	}
@@ -331,7 +365,7 @@
 </script>
 
 <svelte:head>
-	<title>Guess the Anime</title>
+	<title>Anisong</title>
 </svelte:head>
 
 <svelte:window onkeydown={onPageKey} />
@@ -340,11 +374,10 @@
 	<CoverWall covers={posters} tall />
 
 	<div class="content">
-		<a class="back" href="/catasong">← Catasong</a>
-		<PinToSidebar />
+		<a class="back" href="/games">← Games</a>
 
 		<header class="top">
-			<h1 class="title">Guess the Anime</h1>
+			<h1 class="title">Anisong</h1>
 			<p class="lede">15 seconds of an opening or ending. Three guesses.</p>
 		</header>
 
@@ -354,10 +387,8 @@
 					<span>Difficulty · {difficulties[difficulty].label}</span>
 					<input type="range" min="0" max={difficulties.length - 1} step="1" value={difficulty}
 						disabled={level === 'mine'} aria-valuetext={difficulties[difficulty].label}
-						oninput={(event) => {
-							difficulty = event.currentTarget.valueAsNumber;
-							changeLevel(difficulties[difficulty].value);
-						}} />
+						oninput={(event) => (difficulty = event.currentTarget.valueAsNumber)}
+						onchange={() => changeLevel(difficulties[difficulty].value)} />
 				</label>
 				<button type="button" class="chip" class:active={level === 'mine'} aria-pressed={level === 'mine'}
 					onclick={() => changeLevel(level === 'mine' ? difficulties[difficulty].value : 'mine')}>My anime</button>
@@ -379,9 +410,9 @@
 		<section class="stage">
 			<div class="stage-top">
 				<div class="stats tabular">
-					<span class="stat"><strong>{streak}</strong> streak</span>
+					<span class="stat"><strong>{shownStreak}</strong> streak</span>
 					<span class="stat"><strong>{score}</strong> score</span>
-					{#if best[level]}<span class="stat faint">best {best[level]}</span>{/if}
+					{#if shownBest}<span class="stat faint">best {shownBest}</span>{/if}
 				</div>
 				<VolumeSlider {player} />
 			</div>
@@ -420,20 +451,43 @@
 				{#if easyMode && choices.length && token}
 					<div class="choices">
 						{#each choices as choice (choice.id)}
-							<button
-								type="button"
-								class="choice-btn"
-								class:wrong={wrong.includes(choice.name)}
-								class:right={answer != null && choice.id === answer.id}
-								disabled={answer != null || choicePicked !== null || wrong.includes(choice.name)}
-								onclick={() => pickChoice(choice)}
-							>
-								{#if choice.cover}<img class="choice-art" src={choice.cover} alt="" loading="lazy" />{/if}
-								<span>{choice.name}</span>
-								{#if choice.other}<span class="choice-alt">{choice.other}</span>{/if}
-							</button>
+							{#snippet face()}
+								{#if choice.cover}
+									<span class="choice-glow" aria-hidden="true"></span>
+									<img class="choice-art" src={choice.cover} alt="" width="72" height="102" decoding="async" />
+								{/if}
+								<span class="choice-words">
+									<span class="choice-name">{choice.name}</span>
+									{#if choice.other}<span class="choice-alt">{choice.other}</span>{/if}
+								</span>
+							{/snippet}
+							{#if answer}
+								<!-- The round is over: every choice opens its anime's page (click, or right-click for the menu). -->
+								<a
+									class="choice-btn done"
+									class:has-art={Boolean(choice.cover)}
+									class:wrong={wrong.includes(choice.name)}
+									class:right={choice.id === answer.id}
+									class:faded={choice.id !== answer.id && !wrong.includes(choice.name)}
+									style={choice.cover ? `--art: url(${choice.cover})` : ''}
+									href={pageOf(choice.id)}
+									title="Open {choice.name}"
+									oncontextmenu={(event) => openMenu(event, choice)}
+								>{@render face()}</a>
+							{:else}
+								<button
+									type="button"
+									class="choice-btn"
+									class:has-art={Boolean(choice.cover)}
+									class:wrong={wrong.includes(choice.name)}
+									style={choice.cover ? `--art: url(${choice.cover})` : ''}
+									disabled={choicePicked !== null || wrong.includes(choice.name)}
+									onclick={() => pickChoice(choice)}
+								>{@render face()}</button>
+							{/if}
 						{/each}
 					</div>
+					{#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 				{/if}
 				{#if !answer && token}
 					{#if !easyMode || !choices.length}
@@ -466,14 +520,16 @@
 							<button type="button" class="ghost" onclick={() => send(null, '')}>Give up</button>
 						</div>
 					{/if}
-					<div class="lives" aria-label="{GUESSES - wrong.length} guesses left">
-						{#each Array(GUESSES) as _, i (i)}
-							<span class="life" class:lost={i < wrong.length}></span>
-						{/each}
-					</div>
+					{#if !multipleChoice}
+						<div class="lives" aria-label="{GUESSES - wrong.length} guesses left">
+							{#each Array(GUESSES) as _, i (i)}
+								<span class="life" class:lost={i < wrong.length}></span>
+							{/each}
+						</div>
+					{/if}
 				{/if}
 
-				{#if wrong.length}
+				{#if wrong.length && !multipleChoice}
 					<ol class="tries">
 						{#each wrong as tried, i (i)}
 							<li><span class="slot">{i + 1}</span><span class="text">{tried}</span></li>
@@ -494,7 +550,7 @@
 							</p>
 							<div class="answer-actions">
 								<button type="button" class="next" onclick={nextRound}>Next</button>
-								<a class="open" href="/title/anilist/{answer.id}">Open</a>
+								<a class="open" href={pageOf(answer.id)}>Open</a>
 							</div>
 							{#if answer.song}
 								<div class="answer-links"><SongLinks song={answer.song} artist={answer.artist} extra={answer.artist ? '' : answer.title} /></div>
@@ -510,7 +566,6 @@
 </div>
 
 <style>
-	.choice-art { width: 36px; height: 50px; object-fit: cover; border-radius: 5px; }
 	.page {
 		position: relative;
 		min-height: 100%;
@@ -552,7 +607,7 @@
 		-webkit-background-clip: text;
 		background-clip: text;
 		color: transparent;
-		animation: shimmer 7s ease-in-out infinite;
+		animation: shimmer 7s ease-in-out infinite; animation-play-state: var(--decor-play, running);
 	}
 	@keyframes shimmer {
 		0%,
@@ -974,13 +1029,17 @@
 		grid-template-columns: 1fr 1fr;
 		gap: 10px;
 	}
+	/* A choice: the anime's poster, full size, on a blurred wash of its own colors. */
 	.choice-btn {
+		position: relative;
+		isolation: isolate;
+		overflow: hidden;
 		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 2px;
+		align-items: center;
+		gap: 14px;
+		min-height: 64px;
 		padding: 14px 16px;
-		border-radius: 14px;
+		border-radius: 16px;
 		border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
 		background: color-mix(in srgb, var(--surface) 80%, transparent);
 		backdrop-filter: blur(8px);
@@ -989,11 +1048,61 @@
 		font-size: 0.95rem;
 		text-align: left;
 		cursor: pointer;
-		transition: transform 0.12s ease, border-color 0.2s ease, background 0.2s ease;
+		transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease, opacity 0.3s ease, box-shadow 0.2s ease;
+	}
+	.choice-btn.has-art {
+		padding: 10px 16px 10px 10px;
+	}
+	.choice-glow {
+		position: absolute;
+		inset: -30px;
+		z-index: -1;
+		background: var(--art) center / cover;
+		filter: blur(28px) saturate(1.5);
+		opacity: 0.32;
+		transition: opacity 0.25s ease;
+	}
+	.choice-art {
+		flex: none;
+		width: 72px;
+		height: 102px;
+		object-fit: cover;
+		border-radius: 10px;
+		box-shadow: 0 10px 24px -10px rgb(0 0 0 / 70%);
+		transition: transform 0.2s ease;
+	}
+	.choice-words {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-width: 0;
+	}
+	.choice-name {
+		font-size: 1rem;
+		line-height: 1.25;
+		text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
 	}
 	.choice-btn:hover:not(:disabled) {
-		transform: translateY(-1px);
+		transform: translateY(-2px);
 		border-color: color-mix(in srgb, var(--cs-hot) 60%, transparent);
+		box-shadow: 0 14px 30px -18px var(--cs-hot);
+	}
+	.choice-btn:hover:not(:disabled) .choice-glow {
+		opacity: 0.5;
+	}
+	.choice-btn:hover:not(:disabled) .choice-art {
+		transform: scale(1.04) rotate(-1deg);
+	}
+	a.choice-btn {
+		text-decoration: none;
+	}
+	a.choice-btn:hover {
+		transform: translateY(-2px);
+		border-color: color-mix(in srgb, var(--cs-hot) 60%, transparent);
+		opacity: 1;
+	}
+	.choice-btn.faded {
+		opacity: 0.45;
 	}
 	.choice-btn:active:not(:disabled) {
 		transform: scale(0.97);

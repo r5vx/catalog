@@ -211,7 +211,7 @@ function finish(items: Base[]): ResolvedItem[] {
 		.map((item) => {
 			const entry = bySource.get(`tmdb:${item.sourceId}`) ?? byTitle.get(`${normalizeTitle(item.title)}|${item.year ?? ''}`);
 			let status = statusFor(entry, item.season);
-			if (status === 'none' && item.extra && seenExtras.has(item.sourceId)) status = 'watched';
+			if (status === 'none' && (item.extra || item.kind === 'special') && seenExtras.has(item.sourceId)) status = 'watched';
 			return {
 				...item,
 				entryId: entry?.id ?? null,

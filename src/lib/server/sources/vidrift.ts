@@ -15,6 +15,7 @@
 import type { FileOption } from '../showbox';
 import { trustVideoHost } from '../relayHosts';
 import { noteSourceAnswer } from '../sourceAnswers';
+import { sourceFetch } from '../siteRefusals';
 
 const BASE = 'https://embed.vidrift.net';
 const PLAYER = `${BASE}/embed2/play`;
@@ -68,7 +69,8 @@ const path = (what: What) =>
 
 async function ask<T>(url: string): Promise<T | null> {
 	try {
-		const response = await fetch(url, { headers: VIDRIFT_HEADERS, signal: AbortSignal.timeout(15000) });
+		// (Through the desktop app's session once the site refuses and its check was passed by hand: siteRefusals.ts.)
+		const response = await sourceFetch('7Movies', url, { headers: VIDRIFT_HEADERS, timeout: 15000 });
 		if (!response.ok) return null;
 		return (await response.json()) as T;
 	} catch {
