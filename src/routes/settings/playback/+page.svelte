@@ -189,11 +189,12 @@
 		<div class="head"><h2>Cloudflare checks</h2></div>
 		<label class="toggle">
 			<input type="checkbox" checked={autoSolve} onchange={(e) => saveAutoSolve(e.currentTarget.checked)} />
-			Solve AllAnime's check automatically
+			Solve Cloudflare checks automatically
 		</label>
 		<p class="muted">
-			When on, the check is solved in the background and the source starts playing by itself.
-			When off, a small window opens for you to tick the box.
+			When on, Showbox's Cloudflare check is solved automatically in the background, for phones and TVs too.
+			When off, nothing is solved for you: a title page on this computer shows "Pass Showbox's check",
+			which opens the check for you to pass yourself.
 		</p>
 		{#if autoSolveSaved}<p class="muted">Saved.</p>{/if}
 	</section>

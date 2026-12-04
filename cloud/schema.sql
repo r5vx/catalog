@@ -243,3 +243,13 @@ CREATE TABLE IF NOT EXISTS usage_features (
 	day TEXT PRIMARY KEY,
 	counts TEXT NOT NULL
 );
+
+-- The games' best streaks (Games page leaderboard), per account and board: the game, its level or
+-- genre, and how it was answered ("anisong|easy|choice", "freeze-day"). The worker also makes it itself.
+CREATE TABLE IF NOT EXISTS game_bests (
+	account TEXT NOT NULL,
+	board TEXT NOT NULL,
+	best INTEGER NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (account, board)
+);

@@ -25,7 +25,6 @@
 	import RandomPick from '$lib/RandomPick.svelte';
 	import { p, pRandom } from '$lib/altText';
 	import { titleKey } from '$lib/titleKey';
-	import { opensHiddenCard } from '$lib/hiddenCard';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -109,7 +108,6 @@
 	}
 
 	let searchText = $state(untrack(() => data.q));
-	const hiddenCard = $derived(opensHiddenCard(searchText ?? ''));
 	let searchEl = $state<HTMLInputElement | null>(null);
 	// Not while the box is being typed in: a slower, older search coming back (or the space the
 	// server trims off the end) would take away letters typed since. Same as the library's box.
@@ -500,22 +498,7 @@
 	<p class="msg bad" role="alert">{problem}</p>
 {/if}
 
-{#if hiddenCard}
-	<div class="hidden-wrap">
-	<a class="hidden-card" href="/catasong">
-		<span class="hidden-aura" aria-hidden="true"></span>
-		<span class="hidden-burst" aria-hidden="true"></span>
-		<span class="hidden-body">
-			<span class="hidden-name" aria-label="Catasong">
-				{#each 'Catasong' as letter, i (i)}<span class="hidden-letter" style="--n: {i}" aria-hidden="true">{letter}</span>{/each}
-			</span>
-			<span class="hidden-line">Daily songs · Guess the Anime</span>
-		</span>
-	</a>
-	</div>
-{/if}
-
-{#if data.cat === 'actors' && !hiddenCard}
+{#if data.cat === 'actors'}
 	{#if data.q && data.q.length >= 2}
 		{#if data.people.length === 0}
 			<p class="muted actor-none">No one found for "{data.q}".</p>
@@ -614,7 +597,7 @@
 	</li>
 {/snippet}
 
-{#if data.cat !== 'actors' && !hiddenCard}
+{#if data.cat !== 'actors'}
 	{#if data.q}
 		{#if data.results.length === 0}
 			<p class="empty muted">Nothing found for "{data.q}".</p>
@@ -1356,149 +1339,5 @@
 	.scroll-sentinel {
 		padding: 18px 0;
 		text-align: center;
-	}
-
-	/* The hidden card: a slow turning glow round its edge, and a breathing light behind it. */
-	.hidden-wrap {
-		/* The glow and the burst reach past the card; they're cut at the page's edge, not scrolled to. */
-		overflow-x: clip;
-		overflow-y: visible;
-		padding: 10px 0;
-	}
-	.hidden-card {
-		position: relative;
-		display: block;
-		max-width: 420px;
-		margin: 40px auto;
-		border-radius: 14px;
-		padding: 2px;
-		text-decoration: none;
-		color: var(--ink);
-		isolation: isolate;
-		animation:
-			hidden-appear 0.9s cubic-bezier(0.2, 0.9, 0.25, 1.25) both,
-			hidden-breathe 3.2s ease-in-out 0.9s infinite;
-	}
-	/* Appearing: the card rises out of a blur, a ring bursts outward, the glow blooms, letters drop in. */
-	@keyframes hidden-appear {
-		from {
-			opacity: 0;
-			transform: scale(0.55) translateY(24px);
-			filter: blur(14px);
-		}
-		60% {
-			opacity: 1;
-			filter: blur(0);
-		}
-	}
-	.hidden-burst {
-		position: absolute;
-		inset: 0;
-		z-index: -2;
-		border-radius: 14px;
-		border: 2px solid var(--accent);
-		pointer-events: none;
-		animation: hidden-burst 1.1s ease-out 0.15s both;
-	}
-	@keyframes hidden-burst {
-		from {
-			opacity: 0.9;
-			transform: scale(0.8);
-		}
-		to {
-			opacity: 0;
-			transform: scale(1.7);
-		}
-	}
-	.hidden-letter {
-		display: inline-block;
-		animation: hidden-letter 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
-		animation-delay: calc(0.35s + var(--n) * 0.05s);
-	}
-	@keyframes hidden-letter {
-		from {
-			opacity: 0;
-			transform: translateY(-14px) rotate(-8deg);
-		}
-	}
-	.hidden-aura {
-		position: absolute;
-		inset: -10px;
-		z-index: -1;
-		border-radius: 20px;
-		background: conic-gradient(from var(--hidden-angle, 0deg), var(--accent), var(--star), var(--logo-dot), #8a6bff, var(--accent));
-		filter: blur(22px);
-		opacity: 0.75;
-		animation:
-			hidden-bloom 1.4s ease-out both,
-			hidden-edge 6s linear infinite;
-	}
-	@keyframes hidden-bloom {
-		from {
-			opacity: 0;
-			transform: scale(0.4);
-		}
-		45% {
-			opacity: 1;
-			transform: scale(1.25);
-		}
-	}
-	.hidden-card::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-		border-radius: inherit;
-		background: conic-gradient(from var(--hidden-angle, 0deg), var(--accent), var(--star), #8a6bff, var(--accent));
-		animation: hidden-edge 4s linear infinite;
-	}
-	.hidden-body {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		padding: 28px 26px;
-		border-radius: 12px;
-		background: var(--surface);
-	}
-	.hidden-name {
-		font-family: var(--display);
-		font-size: 1.9rem;
-	}
-	.hidden-line {
-		color: var(--ink-soft);
-	}
-	.hidden-card:hover .hidden-aura,
-	.hidden-card:focus-visible .hidden-aura {
-		opacity: 1;
-		inset: -16px;
-		filter: blur(28px);
-	}
-	@property --hidden-angle {
-		syntax: '<angle>';
-		inherits: false;
-		initial-value: 0deg;
-	}
-	@keyframes hidden-edge {
-		to {
-			--hidden-angle: 360deg;
-		}
-	}
-	@keyframes hidden-breathe {
-		0%,
-		100% {
-			transform: scale(1);
-		}
-		50% {
-			transform: scale(1.025);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.hidden-card,
-		.hidden-aura,
-		.hidden-card::before,
-		.hidden-burst,
-		.hidden-letter {
-			animation: none;
-		}
 	}
 </style>

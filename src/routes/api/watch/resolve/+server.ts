@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit';
+import { refusedLately, urgently } from '$lib/server/siteRefusals';
 import {
 	searchShowbox,
 	getFebboxLink,
@@ -235,7 +236,8 @@ export const GET: RequestHandler = async (event) => {
 	const queued = before && timing?.begin('queue');
 	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => {
 		queued?.();
-		return lookUp(event.url, timing);
+		// Watch (and a Watch button rested on): its Showbox pages go before background checks.
+		return urgently(() => lookUp(event.url, timing));
 	});
 	lookingUp.set(key, mine);
 	try {
@@ -407,7 +409,9 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			const link = matched?.id ? await timed(timing, 'showbox-share', () => getFebboxLink(matched.id, matched.type)) : null;
 			const sk = link && extractShareKey(link);
 			if (!sk) match = null;
-			const missing = hadShowboxHit ? 'no_link' : 'not_found';
+			// Not found because Showbox's site answered with Cloudflare's check (siteRefusals.ts): said
+			// as such, not as "unavailable" (Wednesday, 2026-12-03).
+			const missing = hadShowboxHit ? 'no_link' : refusedLately('Showbox') ? 'refused' : 'not_found';
 			if (!match && fallbackType === 'movie') {
 				// A film Showbox doesn't have: an anime one from Aniwave (Re:Zero's Memory Snow),
 				// any from 7Movies (Thor: Love and Thunder).
@@ -490,7 +494,10 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 				setup
 			};
 			// A provisional or incomplete list must not stand in for the full list on other visits.
-			if (!(episodes as EpisodeList | undefined)?.partial && !standIn && unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
+			// Nor a list made while Showbox's site was refusing: kept, it hid Showbox's copy for half an
+			// hour after the person passed the check (Shrek 2, 2026-12-03).
+			const showboxRefused = !shareKey && refusedLately('Showbox');
+			if (!(episodes as EpisodeList | undefined)?.partial && !standIn && !showboxRefused && unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
 			return result;
 		};
 		if (matchType === 'tv' && episodeData && shareKey) {

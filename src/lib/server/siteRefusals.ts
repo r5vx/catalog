@@ -1,0 +1,237 @@
+/**
+ * Sites that answered with Cloudflare's security check or block page instead of what was asked
+ * ("Just a moment…", "Attention Required!"). That isn't the same as not having the title: on
+ * 2026-12-03 Showbox's site and 7Movies both did it to every lookup, and Wednesday's page said no
+ * source had it. Such a source is shown as refusing rather than as "no" (availability.ts).
+ *
+ * Showbox (managed challenge): solved automatically via CDP — Target.setAutoAttach discovers the
+ * Turnstile iframe, DOM.getDocument(pierce:true) finds the checkbox through shadow DOM, DOM.focus
+ * focuses it, Input.dispatchKeyEvent presses Space (from cloudflare-skip). After solving, each
+ * lookup is the site's page read in a hidden window of that session (main.cjs readSitePage).
+ * Plain requests carrying the cookie are refused: the pass only counts in the browser that
+ * earned it. The pass lasts about 30 minutes; after that the check shows up again.
+ *
+ * 7Movies (firewall block on non-browser requests): lookups are run as fetch() inside a page on
+ * the site (a real same-origin XHR, which Cloudflare lets through). No check to solve.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { electronSitePage, electronSitePass, electronSitePageFetch, electronHurrySitePage, electronAutoSolveCheck } from './electron-fetch';
+import { readSettings } from './settings';
+
+/**
+ * Page reads asked inside `urgently` go before the rest (the title on screen, Watch): hovering
+ * cards starts their checks too, and those were read first (main.cjs readSitePage).
+ */
+const urgentReads = new AsyncLocalStorage<boolean>();
+export function urgently<T>(work: () => Promise<T>): Promise<T> {
+	return urgentReads.run(true, work);
+}
+/** A page already asked for (or about to be) by a background check, now wanted on screen. */
+export function hurryRead(url: string): void {
+	electronHurrySitePage(url);
+}
+
+const REFUSAL_LASTS = 10 * 60_000;
+const refused = new Map<string, number>();
+
+/** True when the response is Cloudflare's check or block page. Reads the body only for those statuses. */
+export async function isCloudflareRefusal(response: Response): Promise<boolean> {
+	if (response.ok || ![403, 429, 503].includes(response.status)) return false;
+	if (response.headers.get('cf-mitigated')) return true;
+	if (!response.headers.get('server')?.toLowerCase().includes('cloudflare')) return false;
+	const text = await response.clone().text().catch(() => '');
+	return /Just a moment|Attention Required|cf-chl|challenge-platform/i.test(text.slice(0, 5000));
+}
+
+/** Notes that a source's site refused just now (see above). */
+export function noteRefusal(source: string): void {
+	refused.set(source, Date.now());
+}
+
+/** Notes a refusal when the response is one; true if it was. */
+export async function checkRefusal(source: string, response: Response): Promise<boolean> {
+	const refusal = await isCloudflareRefusal(response);
+	if (refusal) noteRefusal(source);
+	return refusal;
+}
+
+/** Whether the source's site refused in the last ten minutes. */
+export function refusedLately(source: string): boolean {
+	const at = refused.get(source);
+	return at !== undefined && Date.now() - at < REFUSAL_LASTS;
+}
+
+/** A source answered properly again. */
+export function answeredAgain(source: string): void {
+	refused.delete(source);
+}
+
+/** Showbox: a managed challenge, solved automatically via CDP (DOM.focus + Space on the Turnstile checkbox). */
+export const CHECK_PAGES: Record<string, string> = {
+	Showbox: 'https://www.showbox.media/'
+};
+
+/**
+ * 7Movies: a firewall block on non-browser requests. Lookups go through fetch() inside a page on
+ * the site (the base URL is loaded in a BrowserWindow, then the API URL is fetched from within it
+ * as a same-origin XHR). Showbox can't use this: its WAF blocks in-page XHR the same as direct
+ * requests, so its lookups load each URL directly in a BrowserWindow instead.
+ */
+const FETCH_VIA_PAGE: Record<string, string> = {
+	'7Movies': 'https://embed.vidrift.net/embed2/play'
+};
+
+/** Whether a source's lookups can be routed through the desktop app's browser. */
+function isSessionRoute(source: string): boolean {
+	return Boolean(CHECK_PAGES[source]) || Boolean(FETCH_VIA_PAGE[source]);
+}
+
+/** Sources whose lookups go through the desktop app's session, and since when. */
+const viaSession = new Map<string, number>();
+const SESSION_LASTS = 30 * 60_000;
+
+type Ask = { method?: string; headers?: Record<string, string>; body?: string; timeout?: number };
+
+/** When the session last got the check too (its pass gone or not given): not asked again for a minute. */
+const sessionRefusedAt = new Map<string, number>();
+
+/**
+ * A lookup through the session worked: it's used straight away from now on, and the minute's
+ * hold-off after a refusal ends. (The hold-off wasn't cleared before: a page that came back fine
+ * two seconds after one that got the check still left every lookup for the next minute refused
+ * without asking, so Watch never looked up Shrek 2's film page or Febbox link, 2026-12-03.)
+ */
+function workedAgain(source: string): void {
+	sessionRefusedAt.delete(source);
+	viaSession.set(source, Date.now());
+	answeredAgain(source);
+}
+
+/**
+ * A lookup through the desktop app's browser session. 7Movies uses in-page fetch (a base page is
+ * loaded and the API URL is fetched from within it via JavaScript). Showbox reads each page in a
+ * hidden window of the session that holds the pass.
+ */
+async function throughSession(source: string, url: string, ask: Ask): Promise<Response | null> {
+	const refusedAt = sessionRefusedAt.get(source);
+	if (refusedAt && Date.now() - refusedAt < 60_000) return null;
+
+	const fetchBase = FETCH_VIA_PAGE[source];
+	if (fetchBase) {
+		const answer = await electronSitePageFetch(fetchBase, url, ask.headers, ask.method, ask.body);
+		if (!answer || (!answer.status && answer.error)) return null;
+		if (answer.challenged) {
+			viaSession.delete(source);
+			sessionRefusedAt.set(source, Date.now());
+			noteRefusal(source);
+		} else if (answer.status) {
+			workedAgain(source);
+		}
+		return new Response(answer.body, { status: answer.status >= 200 && answer.status <= 599 ? answer.status : 502 });
+	}
+
+	// Showbox: every lookup is the site's page read in a hidden window of the session holding the
+	// pass. Sending the pass cookie from Catalog's background (plain fetch with cf_clearance) was
+	// tried in the tenth round and always got the check back: Cloudflare ties the pass to the
+	// browser that earned it, so the search worked (page) but the film's page and share link
+	// (sent with the cookie) were refused, and Watch had no Showbox copy (2026-12-03).
+	// A page read is a GET: the autocomplete POST isn't sent this way (the search page covers it).
+	if ((ask.method ?? 'GET').toUpperCase() !== 'GET') return new Response('', { status: 405 });
+
+	const answer = await electronSitePage(url, false, urgentReads.getStore() === true);
+	// Waited too long behind newer reads (main.cjs): no answer, but not a refusal either.
+	if (answer?.error === 'busy') return new Response('', { status: 503 });
+	if (!answer || (!answer.status && answer.error)) return null;
+	if (answer.challenged) {
+		viaSession.delete(source);
+		sessionRefusedAt.set(source, Date.now());
+		noteRefusal(source);
+	} else if (answer.status) {
+		workedAgain(source);
+	}
+	return new Response(answer.body, { status: answer.status >= 200 && answer.status <= 599 ? answer.status : 502 });
+}
+
+/** In-progress auto-solves, so only one runs per source at a time. */
+const autoSolving = new Map<string, Promise<boolean>>();
+/** After a failed auto-solve, don't try again for two minutes. */
+const autoSolveRetryAt = new Map<string, number>();
+
+async function ensureAutoSolve(source: string): Promise<boolean> {
+	const page = CHECK_PAGES[source];
+	if (!page) return false;
+	if (readSettings().autoSolve === '0') return false;
+	const retryAt = autoSolveRetryAt.get(source);
+	if (retryAt && Date.now() < retryAt) return false;
+
+	const running = autoSolving.get(source);
+	if (running) return running;
+
+	const work = (async () => {
+		const result = await electronAutoSolveCheck(source, page);
+		if (result?.passed) {
+			sessionRefusedAt.delete(source);
+			viaSession.set(source, Date.now());
+			answeredAgain(source);
+			return true;
+		}
+		autoSolveRetryAt.set(source, Date.now() + 120_000);
+		return false;
+	})();
+	autoSolving.set(source, work);
+	try { return await work; } finally { autoSolving.delete(source); }
+}
+
+/**
+ * A source's lookup: as a plain request, or, once its site refuses, through the desktop app's
+ * browser session (Showbox: pages read in the session holding the person's pass; 7Movies: fetch
+ * inside one of its pages). When Showbox refuses and auto-solve is on, the check is solved
+ * automatically in the background before reading through the session.
+ */
+export async function sourceFetch(source: string, url: string, ask: Ask = {}): Promise<Response> {
+	const sessionRoute = isSessionRoute(source);
+	const at = sessionRoute ? viaSession.get(source) : undefined;
+	if (at && Date.now() - at < SESSION_LASTS) {
+		const answer = await throughSession(source, url, ask);
+		if (answer) return answer;
+		if (refusedLately(source)) return new Response('', { status: 403 });
+	}
+	const refusedAt = sessionRefusedAt.get(source);
+	if (refusedLately(source) && (!sessionRoute || (refusedAt && Date.now() - refusedAt < 60_000))) return new Response('', { status: 403 });
+	const response = await fetch(url, { method: ask.method, headers: ask.headers, body: ask.body, signal: AbortSignal.timeout(ask.timeout ?? 10_000) });
+	if (response.ok) {
+		answeredAgain(source);
+		return response;
+	}
+	if (!(await isCloudflareRefusal(response))) return response;
+	noteRefusal(source);
+	if (!sessionRoute) return response;
+
+	// Auto-solve: when a CHECK_PAGES source (Showbox) is refused, solve its Cloudflare check
+	// automatically instead of waiting for the person to pass it in a window.
+	if (CHECK_PAGES[source]) {
+		const solved = await ensureAutoSolve(source);
+		if (solved) {
+			const answer = await throughSession(source, url, ask);
+			if (answer) return answer;
+		}
+	}
+
+	return (await throughSession(source, url, ask)) ?? response;
+}
+
+/**
+ * Opens the source's site in a window on the computer for the person to pass its check by hand.
+ * `passed`: they did (lookups read pages through that session from now on); null outside the desktop app.
+ */
+export async function passCheck(source: string): Promise<{ passed: boolean } | null> {
+	const page = CHECK_PAGES[source];
+	if (!page) return { passed: false };
+	const result = await electronSitePass(source, page);
+	if (result?.passed) {
+		sessionRefusedAt.delete(source);
+		viaSession.set(source, Date.now());
+		answeredAgain(source);
+	}
+	return result;
+}

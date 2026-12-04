@@ -14,7 +14,6 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import CoverWall from '$lib/catasong/CoverWall.svelte';
 	import PlayButton from '$lib/catasong/PlayButton.svelte';
-	import PinToSidebar from '$lib/catasong/PinToSidebar.svelte';
 	import Smoke from '$lib/catasong/Smoke.svelte';
 	import SongLinks from '$lib/catasong/SongLinks.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -30,7 +29,8 @@
 	type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
 	type Found = { id: number; title: string; artist: string; artistId: number; cover?: string | null };
 	type Today = { genre: string; label: string; play: { tries: Try[]; done: boolean; won: boolean }; stats: Stats; answer: Song | null; msToNext: number; choices?: Found[] };
-	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; best: number; choices?: Found[] };
+	/** `streak` is in `mode` (how its rounds were answered); `bests` the best each way. */
+	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; mode?: 'choice' | 'typed'; best: number; bests?: Record<'choice' | 'typed', number>; choices?: Found[] };
 
 	const steps = untrack(() => data.steps);
 	const LONGEST = steps[steps.length - 1];
@@ -55,6 +55,10 @@
 	let menuItems = $state<MenuItem[]>([]);
 
 	const endlessMode = $derived(data.mode === 'endless');
+	/** Endless's streak and best for the way of answering picked (a round the other way starts a new streak). */
+	const answerMode = $derived<'choice' | 'typed'>(pickFromFour ? 'choice' : 'typed');
+	const endlessStreak = $derived(endless && (endless.mode ?? 'typed') === answerMode ? endless.streak : 0);
+	const endlessBest = $derived(endless?.bests?.[answerMode] ?? endless?.best ?? 0);
 	const game = $derived(endlessMode ? endless : today);
 	const tries = $derived(game?.play.tries ?? []);
 	const done = $derived(game?.play.done ?? false);
@@ -334,8 +338,7 @@
 	{/if}
 
 	<div class="content">
-		<BackBar />
-		<PinToSidebar />
+		<BackBar href="/games" label="Games" />
 
 		<header class="top">
 			<div>
@@ -348,7 +351,7 @@
 			</div>
 			<a class="other-game" href="/catasong/anime">
 				<span class="other-kicker">Also</span>
-				<span class="other-name">Guess the Anime</span>
+				<span class="other-name">Anisong</span>
 				<span class="other-line">15 s of an opening or ending</span>
 			</a>
 		</header>
@@ -396,7 +399,7 @@
 				</div>
 				<span class="day">
 					{endlessMode ? data.label : `Today · ${data.label}`}
-					{#if endlessMode && endless}<span class="streak tabular">Streak {endless.streak} · Best {endless.best}</span>{/if}
+					{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
 				</span>
 				<VolumeSlider {player} />
 			</div>
@@ -562,7 +565,7 @@
 		-webkit-background-clip: text;
 		background-clip: text;
 		color: transparent;
-		animation: shimmer 7s ease-in-out infinite;
+		animation: shimmer 7s ease-in-out infinite; animation-play-state: var(--decor-play, running);
 	}
 	@keyframes shimmer {
 		0%,
@@ -1212,7 +1215,7 @@
 		color: #fff;
 		background: linear-gradient(135deg, #ff1f3d, #6b0012);
 		box-shadow: 0 0 22px rgb(255 20 50 / 60%);
-		animation: flicker 3.2s linear infinite;
+		animation: flicker 3.2s linear infinite; animation-play-state: var(--decor-play, running);
 	}
 	@keyframes flicker {
 		0%,
@@ -1234,7 +1237,7 @@
 		z-index: 1;
 		pointer-events: none;
 		box-shadow: inset 0 0 calc(90px + var(--level) * 220px) calc(10px + var(--level) * 50px) rgb(200 0 30 / calc(0.35 + var(--level) * 0.45));
-		animation: breathe-red 2.6s ease-in-out infinite;
+		animation: breathe-red 2.6s ease-in-out infinite; animation-play-state: var(--decor-play, running);
 	}
 	@keyframes breathe-red {
 		50% {

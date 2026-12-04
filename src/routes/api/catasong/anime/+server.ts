@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { choicesFor, guess, guessNames, isKinds, isLevel, newRound, noteStreak, postersFor, warm } from '$lib/server/catasong/anime';
+import { isMode } from '$lib/server/gameScores';
 
 const fresh = { headers: { 'Cache-Control': 'no-store' } };
 
@@ -14,7 +15,8 @@ export function GET({ url }) {
 	if (what === 'warm' || what === 'posters') {
 		if (!isLevel(level)) error(400, 'Unknown level.');
 		if (what === 'warm') {
-			warm(level);
+			const kinds = url.searchParams.get('kinds') ?? 'both';
+			warm(level, isKinds(kinds) ? kinds : 'both');
 			return json({ ok: true }, fresh);
 		}
 		return json(postersFor(level), fresh);
@@ -23,7 +25,7 @@ export function GET({ url }) {
 		const kinds = url.searchParams.get('kinds') ?? 'both';
 		if (!isLevel(level) || !isKinds(kinds)) error(400, 'Unknown level.');
 		const round = newRound(level, kinds);
-		return json('token' in round ? { ...round, choices: choicesFor(round.token) } : round, fresh);
+		return json('token' in round ? { ...round, choices: choicesFor(round.token) ?? [] } : round, fresh);
 	}
 	if (what === 'choices') {
 		const token = url.searchParams.get('token');
@@ -35,15 +37,15 @@ export function GET({ url }) {
 	error(400, 'Unknown ask.');
 }
 
-/** { token, id } guesses (id null gives up); { level, streak } notes a streak. */
+/** { token, id } guesses (id null gives up); { level, mode, streak } notes a streak (mode: choice or typed). */
 export async function POST({ request }) {
-	const body = (await request.json().catch(() => ({}))) as { token?: unknown; id?: unknown; level?: unknown; streak?: unknown };
+	const body = (await request.json().catch(() => ({}))) as { token?: unknown; id?: unknown; level?: unknown; streak?: unknown; mode?: unknown };
 	if (typeof body.token === 'string') {
 		const id = typeof body.id === 'number' ? body.id : null;
 		const answer = await guess(body.token, id);
 		if (!answer) error(404, 'That round is over.');
 		return json(answer);
 	}
-	if (isLevel(body.level) && typeof body.streak === 'number') return json(noteStreak(body.level, Math.floor(body.streak)));
+	if (isLevel(body.level) && isMode(body.mode) && typeof body.streak === 'number') return json(noteStreak(body.level, body.mode, Math.floor(body.streak)));
 	error(400, 'Unknown ask.');
 }

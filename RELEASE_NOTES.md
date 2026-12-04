@@ -12,6 +12,53 @@ without both.
 
 ## Unreleased
 
+## 4.10.1 — 2026-12-04 — Games in the sidebar, Freeze Frame and every Marvel title
+
+### New
+
+- **Games** in the sidebar holds all three games: Catasong, Anisong and Freeze Frame.
+- **Freeze Frame** shows six real frames from one film, and each wrong guess or skip shows another. Play the day's film or Endless at Easy, Normal, Hard or My movies. A film from the same series shows yellow.
+- **Games leaderboard** shows your best streak next to your friends'. Each game, level and genre has its own board, with multiple choice and typed answers kept apart.
+
+### Improved
+
+- **Games** every streak starts again from zero, because multiple choice used to be almost impossible to lose. Days played and won are kept. Each profile now has its own streaks, and a round answered the other way starts a new streak.
+- **Sources** with "Solve Cloudflare checks automatically" off (Settings → Playback), Showbox's check is no longer solved for you. A title page on the computer shows "Pass Showbox's check" so you can pass it yourself.
+- **Anisong** (the new name for Guess the Anime)
+  - Switching between Both, Openings and Endings plays straight away; each kind has a song ready ahead of time.
+  - Every difficulty gets its first songs ready in the background, and the slider changes level only when you let go.
+  - Multiple-choice answers show full-size posters.
+  - Anime names no longer show season numbers such as "One Punch Man 3" or "Second Season".
+  - After a round, any of the four choices opens its anime's page. Click it, or right-click for the menu.
+- **Watch lists**
+  - Ultimate Marvel now includes all Marvel films and shows, including Blade, Ghost Rider, Man-Thing, Big Hero 6, the 1970s–90s films, the animated films and the animated series.
+  - Specials such as Werewolf by Night and the Guardians of the Galaxy Holiday Special appear in the list without turning on Show extras.
+- **Player** Credits → Music lists a film's soundtrack songs when no song-by-scene list exists.
+- **Mini player** opens right away showing the current picture while the video gets ready.
+- **Add** search shows what's already in your library, with +1 rewatch (or Mark watched) instead of Add.
+- **Auto-timing** starts with the first line of dialogue, so a film's quiet opening minutes no longer hold it up.
+- **Sources** Showbox's Cloudflare security check is solved automatically in the background. No button to press — it works on phones and TVs too. Title pages also get Showbox's film link ready, so Watch starts right away.
+- **TV** Movies, TV Shows and Anime are one Browse entry in the menu, with the three along the top of its screen.
+
+### Fixed
+
+- **Showbox** searches use its new address.
+- **Showbox** no longer takes a minute or more to load because each lookup was timing out waiting for the auto-solver.
+- **Showbox** after its security check is passed, Watch finds Showbox's copy again for titles you haven't watched before. The title page could show Showbox while the player didn't.
+- **Showbox** the security check window no longer closes by itself before the check is done, which made Pass ask again and again.
+- **Showbox** loads in a few seconds on the title you open, instead of waiting behind every title your mouse passed over on the way.
+- **Notes** pictures can be copied into other apps: right-click a picture → Copy image, or click it and press Ctrl+C.
+- **Title pages** when YouTube won't play a trailer inside Catalog ("This video is unavailable"), the next trailer is shown instead, and the trailer box hides if none will play.
+- **Desktop** loading spinners and bars no longer freeze while Catalog isn't the window in front. Only background decoration pauses.
+- **Title pages** no longer keep re-checking sources over and over for something no source has.
+- **Player** when a second copy is also missing the same part, the player tries the remaining copies instead of going back to the first.
+- **Anisong** no longer stops with a page error when a round prepared long before is played.
+- **Anisong** a wrong multiple-choice pick ends the round and the streak.
+- **Library** on phones, Add is the same size as the section buttons beside it instead of a full-width bar.
+- **Home** Continue Watching cards no longer say "This title is unavailable" for films, and they resume shows at the right episode.
+- **Auto-timing** "Timing subtitles to the video" hides while paused, and no longer comes back after each pause or shows during a quiet opening.
+- **Mini player** returning to the full player from the end credits keeps your place instead of starting over.
+
 ## 4.10.0 — 2026-12-03 — Easier downloads and better playback
 
 ### New

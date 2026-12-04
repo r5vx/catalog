@@ -69,14 +69,22 @@
 	});
 
 	// Every source asked at once; each one's progress shows under the button while it waits.
+	let recheck = $state(0);
 	$effect(() => {
 		// (A film only in cinemas is looked for too; its button warns of cinema recordings.)
 		if (details.unreleased) return;
+		// (Asked again after a site's security check was passed: SourceChecks.)
+		void recheck;
 		const params = new URLSearchParams({ title: details.title ?? '', type: data.watchType });
 		if (data.source === 'tmdb') params.set('tmdb', data.sourceId);
 		if (details.year) params.set('year', String(details.year));
-		if (watchAvailable !== true) watchAvailable = null;
-		watchSources = [];
+		// (Not read as part of this effect: the answer below changed it, which started the check
+		// again, endlessly, for every title no source had: thousands of asks a minute, Wednesday's
+		// page, 2026-12-03.)
+		untrack(() => {
+			if (watchAvailable !== true) watchAvailable = null;
+			watchSources = [];
+		});
 		return checkWatchable(params, (available, sources) => {
 			watchAvailable = available;
 			watchSources = sources;
@@ -204,7 +212,7 @@
 				{#if addError}<p class="add-error">{addError}</p>{/if}
 			</div>
 			{#if details.inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			{#if !details.unreleased}<SourceChecks sources={watchSources} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} />{/if}
+			{#if !details.unreleased}<SourceChecks sources={watchSources} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} onretry={() => recheck++} />{/if}
 		</div>
 	</header>
 
@@ -212,7 +220,7 @@
 		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onseasons={(list) => (playerSeasons = list)} />
 	{/if}
 
-	<Synopsis trailer={details.trailerKey} title={details.title ?? "Title"} text={details.overview} tagline={details.tagline} />
+	<Synopsis trailer={details.trailerKeys?.length ? details.trailerKeys : details.trailerKey} title={details.title ?? "Title"} text={details.overview} tagline={details.tagline} />
 
 	<!-- Everyone is clickable: ours by id, the rest by the provider's. -->
 	<CastRow

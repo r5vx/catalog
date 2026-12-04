@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { animeEpisodeThemes } from '$lib/server/metadata/music';
+import { animeEpisodeThemes, filmSoundtrackSongs } from '$lib/server/metadata/music';
 import { episodeMusic, filmMusic } from '$lib/server/metadata/episodeMusic';
 import type { RequestHandler } from './$types';
 
@@ -9,7 +9,13 @@ export const GET: RequestHandler = async ({ url }) => {
 	const year = url.searchParams.get('year') ?? '';
 	if (!title || !/^\d{4}$/.test(year)) return json({ tracks: [] });
 	try {
-		if (episode === null) return json(await filmMusic(title, year) ?? { tracks: [] });
+		if (episode === null) {
+			const scenes = await filmMusic(title, year).catch(() => null);
+			if (scenes?.tracks.length) return json(scenes);
+			// No scene-by-scene list for it: the songs on its soundtrack album instead.
+			const album = await filmSoundtrackSongs(title, year);
+			return json(album.tracks.length ? album : (scenes ?? { tracks: [] }));
+		}
 		const season = url.searchParams.get('season');
 		const overall = Number(url.searchParams.get('overall'));
 		const scene = await episodeMusic(title, year, Number(episode), url.searchParams.get('date') ?? '',

@@ -92,7 +92,10 @@
 	let watchSources = $state<SourceCheck[]>([]);
 	/** Still only in cinemas: a copy online is likely recorded in one (said by the Watch button). */
 	let inCinemas = $state(false);
+	let recheck = $state(0);
 	$effect(() => {
+		// (Asked again after a site's security check was passed: SourceChecks.)
+		void recheck;
 		const [title, type, year] = checkKey.split('|');
 		const params = new URLSearchParams({ title, type });
 		if (entry.source === 'tmdb' && entry.sourceId) params.set('tmdb', entry.sourceId);
@@ -168,7 +171,7 @@
 	let scoresSettled = $state(false);
 
 	/** A film's release day (owner, 2026-11-16: "the exact date a movie was released"). */
-	let released = $state<{ id: number; day: string | null; trailerKey: string | null } | null>(null);
+	let released = $state<{ id: number; day: string | null; trailers: string[] } | null>(null);
 	$effect(() => {
 		const { id, source, sourceId } = data.entry;
 		if (!sourceId || (source !== 'tmdb' && source !== 'anilist')) return;
@@ -176,7 +179,7 @@
 		fetch(`/api/release-date?${new URLSearchParams({ source, id: sourceId })}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => {
-				if (current && answer) released = { id, day: answer.releaseDate, trailerKey: answer.trailerKey };
+				if (current && answer) released = { id, day: answer.releaseDate, trailers: answer.trailerKeys ?? (answer.trailerKey ? [answer.trailerKey] : []) };
 			})
 			.catch(() => {});
 		return () => (current = false);
@@ -372,7 +375,7 @@
 			<!-- Below your rating, not above it: these come in a moment after the page opens, and above it they
 			     pushed the rating down while you went to click it (owner, 2026-11-16). -->
 			{#if inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} />
+			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} onretry={() => recheck++} />
 			{#if scoresSettled && !looking && !entry.sourceId}
 				<p class="faint hint why-none">Not matched to a title on TMDB, so there are no ratings or details. Pick it under More details → Wrong match?</p>
 			{:else if scoresSettled && !looking && entry.externalRating == null && entry.rating == null && scores?.imdbRating == null && scores?.rtScore == null && scores?.metascore == null}
@@ -396,7 +399,7 @@
 		<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onseasons={(list) => (playerSeasons = { id: entry.id, list })} />
 	{/if}
 
-	<Synopsis trailer={released?.id === entry.id ? released.trailerKey : null} title={entry.title} text={overview} pending={looking} />
+	<Synopsis trailer={released?.id === entry.id ? released.trailers : null} title={entry.title} text={overview} pending={looking} />
 
 	<CastRow
 		{cast}

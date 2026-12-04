@@ -12,5 +12,10 @@ export function safeBack(raw: string | null): string | null {
 	return raw;
 }
 
+/**
+ * `href` with `back` added. An address that already has a query (a Continue Watching card's
+ * /watch?title=…&year=2016) gets `&back=`: with a second `?`, Home's Sing card asked for the year
+ * "2016?back=/new" and the player said the title was unavailable (owner, 2026-12-03).
+ */
 export const withBack = (href: string, back: string) =>
-	`${href}?back=${encodeURIComponent(back)}`;
+	`${href}${href.includes('?') ? '&' : '?'}back=${encodeURIComponent(back)}`;

@@ -27,7 +27,7 @@
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
 	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
-	import { lyricCoverage, lyricCoverageRanks } from '$lib/subtitleAlign';
+	import { lyricCoverage, lyricCoverageRanks, spoken } from '$lib/subtitleAlign';
 	import { subtitleText } from '$lib/subtitleText';
 	import { showNativeCaptions } from '$lib/nativeCaptions';
 	import { bufferedThrough, promoteBufferedVideo } from '$lib/qualityPromotion';
@@ -65,12 +65,15 @@
 	 */
 	const miniMode = startParams.get('mini') === '1';
 	/** Opened hidden, waiting for the big player to hand over (see above). */
-	let miniWaiting = miniMode && startParams.get('handoff') === '1';
+	const openedHidden = miniMode && startParams.get('handoff') === '1';
+	let miniWaiting = $state(openedHidden);
 	/**
-	 * Where the big player was, to the tenth of a second (`place`): the mini player starts right
-	 * there, even in the end credits, where a saved place would start a film over.
+	 * Where the other player was, to the tenth of a second (`place`): the mini player starts right
+	 * there, even in the end credits, where a saved place would start a film over. The big player
+	 * too, when it's opened again on the mini player's video (another copy, or Back to Catalog from
+	 * another page): Sing went back to its start from the credits that way (owner, 2026-12-03).
 	 */
-	let miniStartAt: number | null = miniMode && Number(startParams.get('place')) > 0 ? Number(startParams.get('place')) : null;
+	let miniStartAt: number | null = Number(startParams.get('place')) > 0 ? Number(startParams.get('place')) : null;
 	/** The big player's last picture, shown in the mini player until its video plays. */
 	const MINI_STILL = 'catalog:miniStill';
 	let miniStill = $state('');
@@ -1218,6 +1221,8 @@
 	let creditsTab = $state<'cast' | 'music'>('cast');
 	let creditsChoice: HTMLElement | undefined = $state();
 	let songCredits = $state<{ title: string; artist: string; at: string }[]>([]);
+	/** The soundtrack album the songs come from, when no site lists them by scene. */
+	let songCreditsAlbum = $state('');
 	let songCreditsStatus = $state<'loading' | 'ready' | 'error'>('ready');
 
 	$effect(() => {
@@ -1226,6 +1231,7 @@
 		const year = lastResolveArgs?.year ?? '';
 		const ep = showType === 'tv' ? activeEpisode : null;
 		songCredits = [];
+		songCreditsAlbum = '';
 		songCreditsStatus = 'ready';
 		if (!title || !year || (showType === 'tv' && !ep)) return;
 		const params = new URLSearchParams({ mode: 'scenes', title, year });
@@ -1243,6 +1249,7 @@
 			.then(result => {
 				if (controller.signal.aborted) return;
 				songCredits = result.tracks;
+				songCreditsAlbum = typeof result.album === 'string' ? result.album : '';
 				songCreditsStatus = 'ready';
 			})
 			.catch(() => { if (!controller.signal.aborted) songCreditsStatus = 'error'; });
@@ -1358,8 +1365,9 @@
 		subSync?.retime();
 		clearTimeout(timingSubsTimer);
 		timingSubs = timingHere();
-		timingSaidFor = '';
-		if (timingSubs) timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+		// Up to two minutes of being seen, asked for as it is (see timingNoteShows).
+		timingSaidFor = timingKey();
+		timingNoteLeft = 120_000;
 	}
 	/*
 	 * Fit unless Fill is picked (owner, 2026-11-15: "fill is only good in some scenarios"; it crops
@@ -1904,9 +1912,9 @@
 	 * Paused on purpose. Nothing that reloads the video (a fresh link, a hiccup) starts it again,
 	 * and a paused video isn't "stuck".
 	 */
-	let userPaused = miniWaiting;
+	let userPaused = openedHidden;
 	/** The next load stays paused (a fresh link fetched while paused; a hidden mini player). */
-	let loadPaused = miniWaiting;
+	let loadPaused = openedHidden;
 
 	function togglePlay() {
 		if (!videoEl || oldPicture) return;
@@ -2425,6 +2433,8 @@
 		if (ownTrack) return Boolean(activeFile);
 		return !tvHearingOff;
 	}
+	/** How long the note may still be seen for these subtitles (counted only while it shows). */
+	let timingNoteLeft = TIMING_NOTE_MS;
 	$effect(() => {
 		const canTimeNow = playing || Boolean(streamUrl && isPlaylist(streamUrl)) || downloadMode;
 		const wanted = subtitlesOn && subAutoSync && !signsOnly && subtitleCues.length > 0 && canTimeNow && (!sportsMode || downloadMode);
@@ -2434,18 +2444,44 @@
 			// Read once the effects above have handed the new subtitles over.
 			timingSubsTimer = setTimeout(() => {
 				const key = timingKey();
-				const already = timingSaidFor === key && !timingSubs;
-				timingSubs = wanted && !subSync?.fits && timingHere() && !already;
-				if (timingSubs) {
-					timingSaidFor = key;
-					// Up for 15 s at most: timing goes on out of sight, and "re-timed" says when it moves them.
-					// Two minutes of it through a scene with nobody talking was too long (owner, 2026-11-29).
-					timingSubsTimer = setTimeout(() => (timingSubs = false), TIMING_NOTE_MS);
-				}
+				if (timingSaidFor !== key) {
+					timingNoteLeft = TIMING_NOTE_MS;
+					timingSubs = wanted && !subSync?.fits && timingHere();
+					if (timingSubs) timingSaidFor = key;
+				} else if (!wanted) timingSubs = false;
+				// The same subtitles as before: a pause and play (or a stop to load) neither brings
+				// the note back nor starts its 15 s over (owner, 2026-12-03: paused, it stayed up).
 			}, 0);
 		});
 	});
 	onDestroy(() => clearTimeout(timingSubsTimer));
+
+	/**
+	 * Where the subtitles' first line is said, as they show (their delay added): the note waits
+	 * for it. Through an opening with nobody talking there's nothing to time yet, and the note sat
+	 * there the whole while (owner, 2026-12-03).
+	 */
+	const firstLineAt = $derived.by(() => {
+		const first = spoken(subtitleCues)[0];
+		return first ? first.start + subtitleDelay : 0;
+	});
+	/** The note is seen only while the video plays and the first line is near (see above). */
+	const timingNoteShows = $derived(timingSubs && playing && currentTime >= firstLineAt - 3);
+	$effect(() => {
+		if (!timingNoteShows) return;
+		// Up for 15 s of being seen at most: timing goes on out of sight, and "re-timed" says when it
+		// moves them. Two minutes of it through a scene with nobody talking was too long (2026-11-29).
+		const shownAt = Date.now();
+		const left = timingNoteLeft;
+		const timer = setTimeout(() => {
+			timingNoteLeft = 0;
+			timingSubs = false;
+		}, left);
+		return () => {
+			clearTimeout(timer);
+			timingNoteLeft = Math.max(0, left - (Date.now() - shownAt));
+		};
+	});
 
 	// Another episode: everything heard is for the last one. (Its sound track, if already
 	// known, is started on again; otherwise that happens when its playlist arrives.)
@@ -3440,7 +3476,8 @@
 		// It went on to another episode, or another copy: this page opens that one.
 		const episode = back?.season ? episodes.find((e) => e.season === back.season && e.episode === back.episode) : activeEpisode;
 		if ((episode && episode !== activeEpisode) || (back?.fid && back.fid !== activeFileFid)) {
-			location.href = watchAddress({}, episode ?? activeEpisode, back?.fid || activeFileFid);
+			const place: Record<string, string> = episode && episode !== activeEpisode ? {} : back?.at ? { place: String(Math.floor(back.at * 10) / 10) } : {};
+			location.href = watchAddress(place, episode ?? activeEpisode, back?.fid || activeFileFid);
 			return true;
 		}
 		if (!videoEl) return true;
@@ -3485,7 +3522,7 @@
 				episode: activeEpisode?.episode,
 				fid: activeFileFid,
 				reopen: playOn,
-				path: watchAddress({})
+				path: watchAddress(videoEl?.currentTime ? { place: String(Math.floor(videoEl.currentTime * 10) / 10) } : {})
 			}),
 			keepalive: true
 		}).catch(() => {});
@@ -7683,6 +7720,22 @@
 				if (data.type === Hls.ErrorTypes.NETWORK_ERROR && refused && failedPiece && !prevStreamUrl && !liveMode && switchFromMissingPiece(failedPiece)) return;
 				if (prevStreamUrl) {
 					if (qualityTimer) { clearTimeout(qualityTimer); qualityTimer = null; }
+					// The copy before was left because it was broken too: not gone back to, the copies
+					// not tried yet are. Whalefall on a friend's Catalog (2026-12-02, reports #70/#71):
+					// Vidfast refused piece #13, Movy refused it as well, and the player went back to
+					// Vidfast, over and over, until "The video keeps getting stuck".
+					const before = currentFiles.find((f) => f.fid === prevFileFid);
+					if (refused && before && copiesLeft.has(copyId(before))) {
+						prevStreamUrl = '';
+						changingQuality = false;
+						if (copyInstead()) {
+							void moveToAnotherCopy(`piece #${failedPiece?.sn ?? '?'} missing on this copy's server too`, 'This copy is missing a part too');
+						} else {
+							notePlayerEvent('every copy is missing this part');
+							problem = 'Every copy of this is missing the part at ' + fmt(videoEl?.currentTime ?? 0) + ' on its server right now. Try again later, or skip past it.';
+						}
+						return;
+					}
 					const httpCode = (data as any).response?.code;
 					showQualityToast(`That file could not be played. Try a different one. (${data.details}${httpCode ? ` ${httpCode}` : ''})`);
 					const t = videoEl?.currentTime ?? 0;
@@ -8173,6 +8226,7 @@
 				} else if (data.error === 'not_found') {
 					problem = 'This title is unavailable.';
 				} else if (data.error === 'no_link') problem = 'This title is unavailable.';
+				else if (data.error === 'refused') problem = 'Showbox is asking for a Cloudflare security check, and no other source had it. Pass it from this title’s page in Catalog on the computer.';
 				else if (data.error === 'no_file') problem = 'This title has no video file.';
 				else problem = 'Something went wrong.';
 				loading = false;
@@ -8476,8 +8530,9 @@
 		}
 		clearTimeout(timingSubsTimer);
 		timingSubs = timingHere();
-		timingSaidFor = '';
-		if (timingSubs) timingSubsTimer = setTimeout(() => (timingSubs = false), 120_000);
+		// Up to two minutes of being seen, asked for as it is (see timingNoteShows).
+		timingSaidFor = timingKey();
+		timingNoteLeft = 120_000;
 	}
 
 	/** True when the copy's link came and it's loading, false when it had none; undefined when it didn't try or something else took over. */
@@ -9171,7 +9226,7 @@
 			<div class="video-area">
 				{#if qualityToast}
 						<div style:top={toastTop} class="quality-toast">{qualityToast}</div>
-					{:else if timingSubs}
+					{:else if timingNoteShows}
 						<div style:top={toastTop} class="quality-toast timing-note">Timing subtitles to the video…</div>
 					{:else if timingLive && subtitlesOn}
 						<div style:top={toastTop} class="quality-toast timing-note">Timing captions to the commentary…</div>
@@ -9214,6 +9269,8 @@
 					{/if}
 
 					{#if miniStill}<img class="mini-still" src={miniStill} alt="" />{/if}
+					<!-- Shown at once while it gets the video ready behind this (electron/miniPlayer.cjs). -->
+					{#if miniWaiting}<div class="mini-opening" role="status" aria-label="Opening the mini player"><span class="mini-spinner"></span></div>{/if}
 					{#each [0, 1] as slot (slot)}
 					<!-- svelte-ignore a11y_media_has_caption -->
 					<video
@@ -9958,6 +10015,7 @@
 						{:else if !songCredits.length}
 							<p class="cast-loading" role="status">No music credits found.</p>
 						{:else}
+							{#if songCreditsAlbum}<p class="song-album">From the album {songCreditsAlbum}</p>{/if}
 							<ul class="cast-list">
 								{#each timedSongCredits as song}
 									{@const start = song.start}
@@ -10165,6 +10223,9 @@
 	.player-page.mini .next-ep-overlay { transform: scale(0.75); transform-origin: bottom right; }
 	/* The top edge moves the window (the buttons in it still click). */
 	.mini-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; z-index: 2; pointer-events: none; }
+	.mini-opening { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgba(0, 0, 0, 0.35); pointer-events: none; }
+	.mini-spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.25); border-top-color: #fff; animation: mini-spin 0.8s linear infinite; }
+	@keyframes mini-spin { to { transform: rotate(360deg); } }
 	.mini-top {
 		position: absolute; top: 0; left: 0; right: 0; height: 34px; z-index: 12;
 		display: flex; align-items: center; gap: 4px; padding: 0 6px 0 10px;
@@ -10328,6 +10389,7 @@
 	.song-credit strong { color: #fff; font-weight: 700; }
 	.song-credit.current { background: rgba(255, 105, 180, 0.16); }
 	.song-artist { color: rgba(255, 255, 255, 0.65); }
+	.song-album { font-size: 0.78rem; color: rgba(255, 255, 255, 0.5); padding: 10px 14px 0; margin: 0; }
 	.song-time { flex: none; white-space: nowrap; }
 	:global(html.tv) .credits-tabs .season-tab, :global(html.tv) .song-time { min-height: 42px; font-size: 1rem; }
 	.cast-loading { font-size: 0.8rem; color: rgba(255, 255, 255, 0.4); padding: 16px 14px; margin: 0; }

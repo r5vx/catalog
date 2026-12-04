@@ -9,12 +9,16 @@
  * again for 120 days of that genre. Preview links expire, so they're asked for fresh each time
  * and passed on by /api/catasong/audio (the page never sees which song it is).
  *
- * Today's guesses (setting catasongToday) and each genre's days played, won and streak
- * (catasongStats) are kept on this computer, so a reload or another device keeps the game.
+ * Today's guesses (catasongToday) and each genre's days played, won and streak (catasongStats)
+ * are kept on this computer for each profile (gameScores.ts), so a reload or another device of
+ * the same person keeps the game. Best streaks are kept by way of answering (multiple choice or
+ * typed): a day played the other way starts a new streak.
  */
 import { randomBytes } from 'node:crypto';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { readSettings, updateSettings } from '../settings';
+import { bestOf, currentStreaks, mine, noteBest, setMine, type Mode } from '../gameScores';
+import { currentProfile } from '../profile';
 
 const DEEZER = 'https://api.deezer.com';
 export const STEPS = [0.1, 0.5, 2, 8, 16];
@@ -190,14 +194,14 @@ async function poolFor(key: string, wide = false): Promise<Song[]> {
  */
 const RESET_ZONE = 'America/New_York';
 export const today = (when = new Date()) => when.toLocaleDateString('en-CA', { timeZone: RESET_ZONE });
-function yesterday(date: string): string {
+export function yesterday(date: string): string {
 	const day = new Date(date);
 	day.setUTCDate(day.getUTCDate() - 1);
 	return day.toISOString().slice(0, 10);
 }
 
 /** A number from text, so a day and genre always pick the same song. */
-function seed(text: string): number {
+export function seed(text: string): number {
 	let hash = 0x811c9dc5;
 	for (const letter of text) {
 		hash ^= letter.codePointAt(0)!;
@@ -292,13 +296,20 @@ export function setVolume(value: number) {
 /* ------------------------------------------------------------------ guesses */
 
 export type Try = { id?: number; text: string; verdict: 'wrong' | 'artist' | 'skip' };
-export type Play = { tries: Try[]; done: boolean; won: boolean };
+/** `picked`: a multiple-choice pick was made, so the round counts as multiple choice. */
+export type Play = { tries: Try[]; done: boolean; won: boolean; picked?: boolean };
 type Today = { date: string; plays: Record<string, Play> };
-export type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
+/**
+ * `mode`: how the current streak's days were played; `bests`: the best streak each way (the page
+ * shows the one for how it's being played).
+ */
+export type Stats = { played: number; won: number; streak: number; best: number; last: string | null; mode?: Mode; bests?: Record<Mode, number> };
+
+const modeOf = (play: Play): Mode => (play.picked ? 'choice' : 'typed');
 
 function readToday(date: string): Today {
 	try {
-		const kept = JSON.parse(readSettings().catasongToday ?? '') as Today;
+		const kept = JSON.parse(mine('catasongToday') ?? '') as Today;
 		if (kept.date === date) return kept;
 	} catch {
 		/* none yet */
@@ -308,7 +319,7 @@ function readToday(date: string): Today {
 
 function readStats(): Record<string, Stats> {
 	try {
-		return JSON.parse(readSettings().catasongStats ?? '{}');
+		return JSON.parse(mine('catasongStats') ?? '{}');
 	} catch {
 		return {};
 	}
@@ -383,7 +394,7 @@ function zoneOffset(at: number): number {
 }
 
 /** Until the next midnight in New York (right on the days the clocks change, too). */
-function msToMidnight(): number {
+export function msToMidnight(): number {
 	const now = Date.now();
 	const [y, m, d] = today(new Date(now)).split('-').map(Number);
 	const wall = Date.UTC(y, m - 1, d + 1);
@@ -400,12 +411,14 @@ export async function todayOf(key: string): Promise<TodayAnswer | null> {
 	const choices = await todayChoices(key, song, date);
 	if (date !== today()) return todayOf(key);
 	const play = readToday(date).plays[key] ?? { tries: [], done: false, won: false };
+	const stats = readStats()[key] ?? emptyStats;
+	const bests = { choice: bestOf(`catasong-day|${key}|choice`), typed: bestOf(`catasong-day|${key}|typed`) };
 	return {
 		genre: key,
 		label: genreLabel(key),
 		date,
 		play,
-		stats: readStats()[key] ?? emptyStats,
+		stats: { ...stats, best: bests[stats.mode ?? 'typed'], bests },
 		answer: play.done ? song : null,
 		msToNext: msToMidnight(),
 		choices: untried(choices, play)
@@ -421,23 +434,29 @@ export async function guessToday(key: string, guess: Guess, multiple = false): P
 	const state = readToday(date);
 	const play = state.plays[key] ?? { tries: [], done: false, won: false };
 	if (!play.done) {
+		if (multiple && guess !== null) play.picked = true;
 		judge(song, guess, play, multiple && guess !== null);
 		state.plays[key] = play;
-		const patch: Record<string, string> = { catasongToday: JSON.stringify(state) };
+		const patch: { catasongToday: string; catasongStats?: string } = { catasongToday: JSON.stringify(state) };
 		if (play.done) {
 			const all = readStats();
 			const before = all[key] ?? emptyStats;
-			const streak = play.won ? (before.last === yesterday(date) && before.streak > 0 ? before.streak + 1 : 1) : 0;
+			const mode = modeOf(play);
+			// A streak goes on from yesterday only when it was played the same way.
+			const goesOn = before.last === yesterday(date) && before.streak > 0 && (before.mode ?? mode) === mode;
+			const streak = play.won ? (goesOn ? before.streak + 1 : 1) : 0;
 			all[key] = {
 				played: before.played + 1,
 				won: before.won + (play.won ? 1 : 0),
 				streak,
-				best: Math.max(before.best, streak),
-				last: date
+				best: 0,
+				last: date,
+				mode
 			};
 			patch.catasongStats = JSON.stringify(all);
+			noteBest(`catasong-day|${key}|${mode}`, streak);
 		}
-		updateSettings(patch);
+		setMine(patch);
 	}
 	return todayOf(key);
 }
@@ -463,31 +482,30 @@ export function judge(song: Song, guess: Guess, play: Play, firstPickOnly = fals
 /*
  * Endless: a random song, then another, as long as wanted, from the genre's wide list. Rounds
  * live on the server (the page only has a token); no song again until 60 others of that genre
- * have been played. The streak counts songs got in a row; the best is kept per genre
- * (setting catasongEndlessBest).
+ * have been played. The streak counts songs got in a row, per profile and way of answering; the
+ * best is kept per genre and way (gameScores.ts, boards "catasong|<genre>|<choice|typed>").
  */
-type EndlessRound = { key: string; song: Song; play: Play; at: number; choices: Guess[] };
+type EndlessRound = { key: string; profile: number; song: Song; play: Play; at: number; choices: Guess[] };
 const endlessRounds = new Map<string, EndlessRound>();
 const endlessRecent: Record<string, number[]> = {};
-const endlessStreak: Record<string, number> = {};
 
-export type EndlessAnswer = { token: string; play: Play; answer: Song | null; streak: number; best: number; choices: Guess[] };
-
-function endlessBest(): Record<string, number> {
-	try {
-		return JSON.parse(readSettings().catasongEndlessBest ?? '{}');
-	} catch {
-		return {};
-	}
-}
+/**
+ * `streak` is how many in a row in `mode` (the way the streak was played); `bests` the best each
+ * way. The page shows the streak only while it's being played the same way.
+ */
+export type EndlessAnswer = { token: string; play: Play; answer: Song | null; streak: number; mode: Mode; best: number; bests: Record<Mode, number>; choices: Guess[] };
 
 function endlessAnswer(token: string, round: EndlessRound): EndlessAnswer {
+	const now = currentStreaks.get(`${round.profile}|catasong|${round.key}`) ?? { n: 0, mode: 'typed' as Mode };
+	const bests = { choice: bestOf(`catasong|${round.key}|choice`), typed: bestOf(`catasong|${round.key}|typed`) };
 	return {
 		token,
 		play: round.play,
 		answer: round.play.done ? round.song : null,
-		streak: endlessStreak[round.key] ?? 0,
-		best: endlessBest()[round.key] ?? 0,
+		streak: now.n,
+		mode: now.mode,
+		best: bests[now.mode],
+		bests,
 		choices: untried(round.choices, round.play)
 	};
 }
@@ -503,7 +521,7 @@ export async function newEndless(key: string): Promise<EndlessAnswer | null> {
 	while (recent.length > Math.min(60, Math.floor(pool.length / 2))) recent.shift();
 	for (const [old, round] of endlessRounds) if (Date.now() - round.at > 6 * 60 * 60 * 1000) endlessRounds.delete(old);
 	const token = randomBytes(9).toString('base64url');
-	const round: EndlessRound = { key, song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, fresh.length >= 4 ? fresh : pool, token) };
+	const round: EndlessRound = { key, profile: currentProfile(), song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, fresh.length >= 4 ? fresh : pool, token) };
 	endlessRounds.set(token, round);
 	return endlessAnswer(token, round);
 }
@@ -512,15 +530,15 @@ export function guessEndless(token: string, guess: Guess, multiple = false): End
 	const round = endlessRounds.get(token);
 	if (!round) return null;
 	if (!round.play.done) {
+		if (multiple && guess !== null) round.play.picked = true;
 		judge(round.song, guess, round.play, multiple && guess !== null);
 		if (round.play.done) {
-			const streak = round.play.won ? (endlessStreak[round.key] ?? 0) + 1 : 0;
-			endlessStreak[round.key] = streak;
-			const best = endlessBest();
-			if (streak > (best[round.key] ?? 0)) {
-				best[round.key] = streak;
-				updateSettings({ catasongEndlessBest: JSON.stringify(best) });
-			}
+			const mode = modeOf(round.play);
+			const streakKey = `${round.profile}|catasong|${round.key}`;
+			const before = currentStreaks.get(streakKey);
+			const streak = round.play.won ? (before && before.mode === mode ? before.n : 0) + 1 : 0;
+			currentStreaks.set(streakKey, { n: streak, mode });
+			noteBest(`catasong|${round.key}|${mode}`, streak);
 		}
 	}
 	return endlessAnswer(token, round);

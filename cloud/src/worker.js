@@ -795,6 +795,51 @@ async function answer(request, env, ctx) {
 		return json({ ok: true });
 	}
 
+	/* ---- the games' leaderboard (Games page): each person's best streaks, seen by their friends */
+
+	// This account's best streak on each board ("anisong|easy|choice": 7, "freeze-day": 4). The
+	// whole list comes each time; only boards whose number changed are written.
+	if (is('PUT', '/v1/games')) {
+		const sent = await body(request);
+		const bests = sent.bests && typeof sent.bests === 'object' && !Array.isArray(sent.bests) ? sent.bests : {};
+		await gamesTable(env.DB);
+		const kept = await env.DB.prepare('SELECT board, best FROM game_bests WHERE account = ?').bind(account.id).all();
+		const before = new Map(kept.results.map((r) => [r.board, r.best]));
+		const now = Date.now();
+		const writes = [];
+		for (const [board, value] of Object.entries(bests).slice(0, 300)) {
+			const best = Math.floor(Number(value));
+			if (!GAME_BOARD.test(board) || !Number.isFinite(best) || best < 0 || best > 1_000_000) continue;
+			if (before.get(board) === best) continue;
+			writes.push(
+				env.DB.prepare('INSERT INTO game_bests (account, board, best, at) VALUES (?, ?, ?, ?) ON CONFLICT (account, board) DO UPDATE SET best = excluded.best, at = excluded.at')
+					.bind(account.id, board, best, now)
+			);
+		}
+		if (writes.length) await env.DB.batch(writes);
+		return json({ ok: true, written: writes.length });
+	}
+
+	// This account's bests and its friends' (only friends who have any).
+	if (is('GET', '/v1/games')) {
+		await gamesTable(env.DB);
+		const [people, rows] = await env.DB.batch([
+			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM friends f JOIN accounts a ON a.id = f.b LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE f.a = ?').bind(account.id),
+			env.DB.prepare('SELECT account, board, best FROM game_bests WHERE account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1)').bind(account.id)
+		]);
+		const bests = new Map();
+		for (const r of rows.results) {
+			if (!bests.has(r.account)) bests.set(r.account, {});
+			bests.get(r.account)[r.board] = r.best;
+		}
+		return json({
+			me: { id: account.id, name: account.name, avatar: account.avatar ?? 0, bests: bests.get(account.id) ?? {} },
+			friends: people.results
+				.filter((r) => bests.has(r.id))
+				.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id) }))
+		});
+	}
+
 	// What this account has watched, for "friends who've seen this". Sent in parts of up to 300.
 	if (is('PUT', '/v1/seen')) {
 		const sent = await body(request, 256 * 1024);
@@ -1384,7 +1429,8 @@ const FEATURES = {
 	presence: 'Presence', status: 'Presence', activity: 'Activity', friends: 'Friends',
 	messages: 'Messages', avatar: 'Profiles', banner: 'Profiles', me: 'Profiles',
 	profile: 'Profiles', people: 'Profiles', privacy: 'Profiles', shared: 'Sharing',
-	account: 'Account', link: 'Account', google: 'Account', signout: 'Account', reports: 'Reports', usage: 'Server use'
+	account: 'Account', link: 'Account', google: 'Account', signout: 'Account', reports: 'Reports', usage: 'Server use',
+	games: 'Games'
 };
 const requestFeature = url => FEATURES[(/^\/v1\/([a-z]+)(?:\/|$)/.exec(url.pathname) ?? [])[1]] ?? (url.pathname === '/' ? 'Connection' : 'Other');
 
@@ -1440,6 +1486,20 @@ async function statusTable(db) {
 	if (statusTableMade) return;
 	await db.prepare(STATUS_TABLE).run();
 	statusTableMade = true;
+}
+
+/**
+ * The games' best streaks per account and board (Games page leaderboard). A board is the game, then
+ * its level or genre, then how it was answered: "anisong|easy|choice", "catasong-day|rap|typed",
+ * "freeze|hard", "freeze-day". Made by the worker itself, like the status table.
+ */
+const GAMES_TABLE = 'CREATE TABLE IF NOT EXISTS game_bests (account TEXT NOT NULL, board TEXT NOT NULL, best INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, board))';
+const GAME_BOARD = /^[a-z][a-z-]{0,20}(\|[a-z0-9 &'+-]{1,30}){0,2}$/;
+let gamesTableMade = false;
+async function gamesTable(db) {
+	if (gamesTableMade) return;
+	await db.prepare(GAMES_TABLE).run();
+	gamesTableMade = true;
 }
 
 /**

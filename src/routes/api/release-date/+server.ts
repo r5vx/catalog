@@ -9,8 +9,8 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ url }) => {
 	const source = url.searchParams.get('source') ?? '';
 	const id = url.searchParams.get('id') ?? '';
-	if (!(source === 'tmdb' && /^(movie|tv):\d+$/.test(id)) && !(source === 'anilist' && /^\d+$/.test(id))) return json({ releaseDate: null, trailerKey: null });
+	if (!(source === 'tmdb' && /^(movie|tv):\d+$/.test(id)) && !(source === 'anilist' && /^\d+$/.test(id))) return json({ releaseDate: null, trailerKey: null, trailerKeys: [] });
 	const kept = getOrderCache(`details|${source}|${id}`)?.value as TitleDetails | undefined;
 	const details = kept ?? await fetchDetails(source, id).catch(() => null);
-	return json({ releaseDate: id.startsWith('movie:') ? details?.releaseDate ?? null : null, trailerKey: details?.trailerKey ?? null });
+	return json({ releaseDate: id.startsWith('movie:') ? details?.releaseDate ?? null : null, trailerKey: details?.trailerKey ?? null, trailerKeys: details?.trailerKeys ?? (details?.trailerKey ? [details.trailerKey] : []) });
 };

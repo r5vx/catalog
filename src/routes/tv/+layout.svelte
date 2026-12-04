@@ -26,9 +26,9 @@
 		{ href: '/tv/search', label: 'Search', icon: 'search' },
 		{ href: '/tv', label: 'Library', icon: 'home' },
 		{ href: '/tv/new', label: 'Home', icon: 'calendar' },
-		{ href: '/tv/browse/movies', label: 'Movies', icon: 'movie' },
-		{ href: '/tv/browse/tv', label: 'TV Shows', icon: 'tv' },
-		{ href: '/tv/browse/anime', label: 'Anime', icon: 'anime' },
+		// Movies, TV Shows and Anime are one entry; the three are along the top of its screen
+		// (owner, 2026-12-03: the TV's menu was too long).
+		{ href: '/tv/browse/movies', label: 'Browse', icon: 'movie' },
 		{ href: '/tv/library', label: 'My Library', icon: 'library' },
 		{ href: '/tv/friends', label: 'Friends', icon: 'friends' },
 		{ href: '/tv/live', label: 'Live TV', icon: 'live' },
@@ -41,7 +41,7 @@
 	const picking = $derived(page.url.pathname.startsWith('/tv/profiles'));
 
 	const here = (href: string) =>
-		href === '/tv' ? page.url.pathname === '/tv' : page.url.pathname.startsWith(href);
+		href === '/tv' ? page.url.pathname === '/tv' : page.url.pathname.startsWith(href.startsWith('/tv/browse') ? '/tv/browse' : href);
 
 	/*
 	 * The TV app before 1.2 handles Back itself: back a page, or out of the app when there's none —
@@ -125,10 +125,6 @@
 						<rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 11h18" />
 					{:else if item.icon === 'movie'}
 						<rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 9h18M8 5v4M16 5v4" />
-					{:else if item.icon === 'tv'}
-						<rect x="3" y="6" width="18" height="12" rx="2" /><path d="M8 21h8M9 3l3 3 3-3" />
-					{:else if item.icon === 'anime'}
-						<path d="M12 3.5 14.4 9l5.6.5-4.3 3.7 1.4 5.6L12 15.8 6.9 18.8l1.4-5.6L4 9.5 9.6 9Z" />
 					{:else if item.icon === 'library'}
 						<path d="M5 4v16M10 4v16M15 4.5l4.5 15" />
 					{:else if item.icon === 'friends'}

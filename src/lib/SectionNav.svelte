@@ -9,10 +9,23 @@
 	let { vertical = false, manage = false }: { vertical?: boolean; manage?: boolean } = $props();
 	const links = $derived([
 		['browse', !vertical && page.data.altMode ? p('Browse') : 'Browse'], ['live', 'Live TV'], ['twitch', 'Twitch'], ['youtube', 'YouTube'],
-		...(page.data.catasongPinned ? [['catasong', 'Catasong']] : []),
-		['downloads', 'Downloads'], ['settings', 'Settings']
+		['games', 'Games'], ['downloads', 'Downloads'], ['settings', 'Settings']
 	]);
-	const order = $derived([...new Set([...page.data.sectionOrder, ...links.map(([key]) => key)])]);
+	/**
+	 * The order saved, with Games (added 2026-12-03) where Catasong was when it was pinned, or
+	 * before Downloads, rather than last after Settings.
+	 */
+	const saved = $derived.by(() => {
+		const list: string[] = [...page.data.sectionOrder];
+		if (list.length && !list.includes('games')) {
+			const at = list.includes('catasong') ? list.indexOf('catasong') : list.indexOf('downloads');
+			list.splice(at >= 0 ? at : list.length, 0, 'games');
+		}
+		return list;
+	});
+	const order = $derived([...new Set([...saved, ...links.map(([key]) => key)])]);
+	/** The section of this page (the games themselves are under Games). */
+	const section = $derived(page.url.pathname.split('/')[1] === 'catasong' ? 'games' : page.url.pathname.split('/')[1]);
 	const hidden = $derived<string[]>(page.data.hiddenSections);
 	const visible = $derived(order.filter(key => !hidden.includes(key) && links.some(([id]) => id === key)));
 	const name = (id: string) => links.find(([key]) => key === id)?.[1] ?? id;
@@ -83,10 +96,10 @@
 {:else}
 	<nav class="sections" class:vertical class:has-more={vertical} aria-label="Section shortcuts">
 		{#each visible as key (key)}
-			<a href={'/' + key} class:here={page.url.pathname.split('/')[1] === key}
+			<a href={'/' + key} class:here={section === key}
 				class={vertical ? undefined : 'btn action-chip'}
 				class:side-link={key !== 'browse' && key !== 'settings'}
-				aria-current={page.url.pathname.split('/')[1] === key ? 'page' : undefined}
+				aria-current={section === key ? 'page' : undefined}
 				draggable="true" ondragstart={() => moving = key} ondragend={() => moving = ''}
 				ondragover={e => moving && e.preventDefault()} ondrop={e => { e.preventDefault(); move(moving, key); moving = ''; }}
 				oncontextmenu={e => options(e, key)}>

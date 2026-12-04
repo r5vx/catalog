@@ -18,8 +18,9 @@
 import { randomBytes } from 'node:crypto';
 import { anilistResting, anilistSaidWait } from '../metadata/anilistNodes';
 import { sameShowByName, showRoots } from '../metadata/franchise';
+import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { getOrderCache, saveOrderCache, libraryAnime } from '../db/queries';
-import { readSettings, updateSettings } from '../settings';
+import { bestsUnder, noteBest, type Mode } from '../gameScores';
 
 export type Level = 'easy' | 'medium' | 'hard' | 'niche' | 'mine';
 export type Kinds = 'op' | 'ed' | 'both';
@@ -280,16 +281,21 @@ function saved(level: Level): { pool: Pool; at: number } | undefined {
 	if (!row) return undefined;
 	const found = { pool: row.value as Pool, at: row.at };
 	pools.set(level, found);
+	listsChanged++;
 	return found;
 }
 
 function keep(level: Level, pool: Pool, at: number) {
+	listsChanged++;
 	pools.set(level, { pool, at });
 	saveOrderCache(cacheKey(level), pool, at);
 }
 
-/** Adds AniList pages to a level's list until it's whole; stops (to carry on later) when either site doesn't answer. */
-async function build(level: Level, fresh: boolean) {
+/**
+ * Adds AniList pages to a level's list until it's whole; stops (to carry on later) when either site
+ * doesn't answer. `pages` stops it sooner: just enough of the list for rounds to start.
+ */
+async function build(level: Level, fresh: boolean, pages = Infinity) {
 	if (building.has(level)) return;
 	building.add(level);
 	try {
@@ -298,8 +304,9 @@ async function build(level: Level, fresh: boolean) {
 		let pool: Pool = !fresh && old ? old.pool : { shows: [], themes: [], page: 0, done: false };
 		const at = pool === old?.pool ? old.at : Date.now();
 		const range = PAGES[level];
+		const first = Math.max(pool.page + 1, range.from);
 
-		for (let page = Math.max(pool.page + 1, range.from); page <= range.to; page++) {
+		for (let page = first; page <= range.to && page < first + pages; page++) {
 			const listed = await showsPage(page, undefined, level === 'niche' ? NICHE_MAX : undefined);
 			if (!listed) return;
 			if (!listed.length) break;
@@ -317,6 +324,8 @@ async function build(level: Level, fresh: boolean) {
 			if (!old || pool.page >= old.pool.page || !fresh) keep(level, pool, at);
 			await sleep(2200);
 		}
+		// Stopped early on purpose: the rest comes when the level is played.
+		if (pool.page >= first - 1 + pages && pool.page < range.to) return;
 		keep(level, { ...pool, done: true }, at);
 	} finally {
 		building.delete(level);
@@ -329,19 +338,53 @@ export function progressOf(level: Level): { done: number; of: number } | null {
 	return { done: saved('mine')?.pool.page ?? 0, of: libraryAnime().length };
 }
 
-/** Starts (or carries on) making a level's list before Start is pressed. */
-export function warm(level: Level) {
+const KINDS: Kinds[] = ['both', 'op', 'ed'];
+const DIFFICULTIES: Exclude<Level, 'mine'>[] = ['easy', 'medium', 'hard', 'niche'];
+
+/**
+ * Starts (or carries on) making the level's list, with a round and its song ready for each kind of
+ * song, so Start, and changing between Both, Openings and Endings, play at once. The levels beside
+ * it get a round ready for the kind being played too (owner, 2026-12-03: a friend changed from
+ * Both to Openings and "it had to load all over again").
+ */
+export function warm(level: Level, kinds: Kinds = 'both') {
 	poolFor(level);
-	// And a first round with its song, so Start plays at once.
-	prepare(level, 'both');
+	for (const kind of KINDS) prepare(level, kind);
+	const at = DIFFICULTIES.indexOf(level as Exclude<Level, 'mine'>);
+	for (const near of [DIFFICULTIES[at - 1], DIFFICULTIES[at + 1]]) {
+		if (near && saved(near)?.pool.themes.length) prepare(near, kinds, 1, false);
+	}
+	void startEveryLevel();
 }
 
 /**
  * A round ready for every level whose list is already made, so changing level plays at once too.
- * Lists not made yet are left alone (making them all would run into AniList's limit).
  */
 export function warmMade() {
-	for (const { value } of LEVELS) if (saved(value)?.pool.themes.length) prepare(value, 'both');
+	for (const { value } of LEVELS) if (saved(value)?.pool.themes.length) prepare(value, 'both', 1, false);
+}
+
+let startingLevels: Promise<void> | null = null;
+
+/**
+ * The first AniList page of every difficulty not made yet, one after another, so moving the
+ * slider never waits for a list from nothing. A page is 50 anime, plenty for rounds; the rest of a
+ * list comes when that level is played. Four asks at most, spaced out for AniList's limit.
+ */
+function startEveryLevel(): Promise<void> {
+	startingLevels ??= (async () => {
+		for (const level of DIFFICULTIES) {
+			if (saved(level)?.pool.themes.length) continue;
+			// (Easy is usually making its list already: that one is waited for, not asked twice.)
+			while (building.has(level)) await sleep(500);
+			if (!saved(level)?.pool.themes.length) {
+				await build(level, false, 1);
+				await sleep(2200);
+			}
+			if (saved(level)?.pool.themes.length) prepare(level, 'both', 1, false);
+		}
+	})().finally(() => (startingLevels = null));
+	return startingLevels;
 }
 
 /** Posters for the page's background: the level's shows, else Easy's. */
@@ -355,9 +398,13 @@ export function postersFor(level: Level): string[] {
 	return covers.slice(0, 40);
 }
 
-/** A level's list as it is now (maybe still coming in), starting or carrying on its making. */
-function poolFor(level: Level): Pool | undefined {
+/**
+ * A level's list as it is now (maybe still coming in), starting or carrying on its making.
+ * `grow` false: as it is, for a round made ahead for a level that isn't being played.
+ */
+function poolFor(level: Level, grow = true): Pool | undefined {
 	const kept = saved(level);
+	if (!grow && kept) return kept.pool;
 	const stale = kept && Date.now() - kept.at > (level === 'mine' ? MINE_KEEP : KEEP);
 	// The library's anime list changing shows as a different count (a cheap check; the day-old rule catches swaps).
 	const mineChanged = level === 'mine' && kept && kept.pool.ids !== String(libraryAnime().length);
@@ -419,17 +466,28 @@ function fetchSound(token: string): Promise<{ bytes: ArrayBuffer; type: string }
 	return sound;
 }
 
+/** A round made ahead and never handed out is let go after this, with its song (memory). */
+const READY_LIFE = 20 * 60_000;
+
 /** The rounds kept ready for a level and kind of song, without any whose song didn't come. */
 function readyFor(key: string): string[] {
-	const list = (ready.get(key) ?? []).filter((token) => rounds.has(token) && !missing.has(token));
+	const list = (ready.get(key) ?? []).filter((token) => {
+		const round = rounds.get(token);
+		if (round && Date.now() - round.at > READY_LIFE) {
+			rounds.delete(token);
+			sounds.delete(token);
+			arrived.delete(token);
+		}
+		return rounds.has(token) && !missing.has(token);
+	});
 	ready.set(key, list);
 	return list;
 }
 
-function prepare(level: Level, kinds: Kinds, want = 1) {
+function prepare(level: Level, kinds: Kinds, want = 1, grow = true) {
 	const list = readyFor(`${level}|${kinds}`);
 	while (list.length < want) {
-		const made = makeRound(level, kinds);
+		const made = makeRound(level, kinds, grow);
 		if (!('token' in made)) return;
 		list.push(made.token);
 		void fetchSound(made.token);
@@ -442,6 +500,9 @@ export function newRound(level: Level, kinds: Kinds): RoundAnswer {
 	const early = list.find((token) => arrived.has(token)) ?? list[0];
 	if (early) list.splice(list.indexOf(early), 1);
 	const round = early ? rounds.get(early) : undefined;
+	// Its clock starts now it's played: one made hours ahead was cleared by makeRound's tidy-up
+	// below just after being handed out, and the page got no choices (4.10.0, report #77).
+	if (round) round.at = Date.now();
 	const answer: RoundAnswer = early && round ? { token: early, type: round.theme.type } : makeRound(level, kinds);
 	if ('token' in answer) {
 		void fetchSound(answer.token);
@@ -460,8 +521,8 @@ export async function soundOf(token: string): Promise<{ bytes: ArrayBuffer; type
 	return sound;
 }
 
-function makeRound(level: Level, kinds: Kinds): RoundAnswer {
-	const pool = poolFor(level);
+function makeRound(level: Level, kinds: Kinds, grow = true): RoundAnswer {
+	const pool = poolFor(level, grow);
 	const fits = (pool?.themes ?? []).filter((t) => kinds === 'both' || t.type.toLowerCase() === kinds);
 	const shows = new Set(fits.map((t) => t.show));
 	// "My anime" can start with a few (the rest are still being matched); a level wants a few more.
@@ -553,14 +614,48 @@ function answerOf(round: Round): Answer {
 
 const names = (show: Show) => [show.english, show.romaji].filter((n): n is string => Boolean(n));
 
+/**
+ * The name without its season words: "Season 3", "2nd Season", "Second Season", "Part 2", and
+ * "The Final Season" whole ("Shingeki no Kyojin: The" was left once only "Final Season" went).
+ */
 export function baseAnimeName(title: string) {
-	return title.replace(/\s*[:—–-]?\s+(?:(?:\d+(?:st|nd|rd|th)|final)\s+season|(?:season|part|cour)\s+(?:\d+|[IVX]+))\b.*$/i, '').trim() || title;
+	return title.replace(/\s*[:—–-]?\s+(?:the\s+)?(?:(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|final)\s+season|(?:season|part|cour)\s+(?:\d+|[IVX]+))\b.*$/i, '').trim() || title;
+}
+
+const comparableName = (name: string) => normalizeTitle(withoutQualifier(name));
+
+/** Every show's name without its season words, across the levels' lists; made again when a list grows. */
+let baseNames: { from: number; names: Set<string> } | null = null;
+let listsChanged = 0;
+
+function knownBaseNames(): Set<string> {
+	if (baseNames?.from === listsChanged) return baseNames.names;
+	const found = new Set<string>();
+	for (const show of allShows().values()) for (const name of names(show)) found.add(comparableName(baseAnimeName(name)));
+	baseNames = { from: listsChanged, names: found };
+	return found;
+}
+
+/**
+ * A bare sequel number at the end ("One Punch Man 3", "Mob Psycho 100 III") taken off, but only
+ * when what's left is the show's other name or another show's: so "Mob Psycho 100" and "86" keep
+ * their numbers (owner, 2026-12-03: One Punch Man's other name still said it was the third).
+ */
+function withoutSequelNumber(name: string, otherName: string | null): string {
+	const bare = name.replace(/\s+(?:[2-9]|II|III|IV|V|VI|VII)$/, '').trim();
+	if (bare === name || !bare) return name;
+	const wanted = comparableName(bare);
+	if (otherName && comparableName(baseAnimeName(otherName)) === wanted) return bare;
+	return knownBaseNames().has(wanted) ? bare : name;
 }
 
 function asChoice(show: Show): Choice {
-	const name = baseAnimeName(show.english ?? show.romaji);
-	const romaji = baseAnimeName(show.romaji);
-	return { id: show.id, name, other: name !== romaji ? romaji : null, cover: show.cover };
+	const english = show.english ? withoutSequelNumber(baseAnimeName(show.english), show.romaji) : null;
+	const romaji = withoutSequelNumber(baseAnimeName(show.romaji), show.english);
+	const name = english ?? romaji;
+	// The other name only when it says something different, not the same words spelled another way.
+	const other = comparableName(romaji) !== comparableName(name) ? romaji : null;
+	return { id: show.id, name, other, cover: show.cover };
 }
 
 /**
@@ -601,21 +696,14 @@ export function guessNames(): { id: number; name: string; other: string | null }
 
 /* ------------------------------------------------------------------ best streaks */
 
-export function bestStreaks(): Partial<Record<Level, number>> {
-	try {
-		return JSON.parse(readSettings().catasongAnimeBest ?? '{}');
-	} catch {
-		return {};
-	}
+/** This profile's best streak per level and way of answering: {"easy|choice": 7} (gameScores.ts). */
+export function bestStreaks(): Record<string, number> {
+	return bestsUnder('anisong|');
 }
 
-export function noteStreak(level: Level, streak: number): Partial<Record<Level, number>> {
-	const best = bestStreaks();
-	if (streak > (best[level] ?? 0)) {
-		best[level] = streak;
-		updateSettings({ catasongAnimeBest: JSON.stringify(best) });
-	}
-	return best;
+export function noteStreak(level: Level, mode: Mode, streak: number): Record<string, number> {
+	noteBest(`anisong|${level}|${mode}`, streak);
+	return bestStreaks();
 }
 
 export const isLevel = (value: unknown): value is Level => LEVELS.some((l) => l.value === value);

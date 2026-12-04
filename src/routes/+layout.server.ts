@@ -87,7 +87,6 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
 		sideNav,
 		// Catasong in the sidebar, once pinned from the game itself.
-		catasongPinned: settings.catasongPinned === '1',
 		altMode: settings.altMode === '1',
 		background: backgroundFrom(settings),
 		// Your own logo, or Catalog's (Settings → Personalization → Logo).

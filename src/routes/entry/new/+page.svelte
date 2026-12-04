@@ -8,6 +8,8 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { p } from '$lib/altText';
 	import type { SearchResult } from '$lib/server/metadata/types';
+	import type { InLibrary } from '$lib/server/db/queries';
+	import { STATUSES, WATCHED_STATUSES } from '$lib/constants';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -21,6 +23,14 @@
 	let searched = $state(false);
 	let problem = $state('');
 
+	/**
+	 * key -> the library's entry for a result that's in it already: shown as In your library, with
+	 * "+1 rewatch" (or Mark watched) instead of Add (owner, 2026-12-03: adding from a phone, films
+	 * already in the library still said Add).
+	 */
+	let owned = $state<Record<string, InLibrary>>({});
+	/** key -> what was just done to an owned one ("Rewatch added", "Marked watched"). */
+	let ownedNote = $state<Record<string, string>>({});
 	/** key -> the id of the entry made, so the card can say Added. */
 	let added = $state<Record<string, number>>({});
 	/** key -> a category picked instead of the guessed one. */
@@ -74,6 +84,7 @@
 			const payload = await response.json();
 			if (mine !== sequence) return;
 			results = payload.results ?? [];
+			owned = payload.inLibrary ?? {};
 			problem = '';
 		} catch {
 			if (mine === sequence) {
@@ -109,6 +120,31 @@
 	}
 
 	const addedCount = $derived(Object.keys(added).length);
+
+	const statusLabel = (status: string) => STATUSES.find((s) => s.value === status)?.label ?? status;
+	const watched = (status: string) => (WATCHED_STATUSES as readonly string[]).includes(status);
+
+	/** One more rewatch, or Completed today for one not watched yet. */
+	async function watchedAgain(result: SearchResult) {
+		const entry = owned[result.key];
+		if (!entry) return;
+		const again = watched(entry.status);
+		busy = result.key;
+		try {
+			const response = await fetch('/api/entries', {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ id: entry.id, action: again ? 'rewatch' : 'complete' })
+			});
+			if (!response.ok) throw new Error();
+			owned[result.key] = again ? { ...entry, rewatches: entry.rewatches + 1 } : { ...entry, status: 'completed' };
+			ownedNote[result.key] = again ? 'Rewatch added' : 'Marked watched';
+		} catch {
+			ownedNote[result.key] = 'Couldn’t save that';
+		} finally {
+			busy = null;
+		}
+	}
 </script>
 
 <svelte:head><title>{t('alt:Add to your library')} · {t('alt:Catalog#2')}</title></svelte:head>
@@ -155,12 +191,16 @@
 	<ul class="results">
 		{#each results as result (result.key)}
 			{@const isAdded = added[result.key] !== undefined}
-			<li class="card" class:is-added={isAdded}>
+			{@const mine = isAdded ? undefined : owned[result.key]}
+			<li class="card" class:is-added={isAdded} class:is-owned={Boolean(mine)}>
 				<div class="poster">
 					{#if result.posterUrl}
 						<img src={result.posterUrl} alt="" loading="lazy" />
 					{:else}
 						<span class="no-poster">{result.title}</span>
+					{/if}
+					{#if mine}
+						<span class="owned-tag">In your library</span>
 					{/if}
 					{#if isAdded}
 						<span class="added-mark">
@@ -173,6 +213,15 @@
 					<p class="faint facts tabular">{result.year ?? '—'} · {result.kind}{result.episodesTotal ? ` · ${result.episodesTotal} eps` : ''}</p>
 					{#if isAdded}
 						<a href="/entry/{added[result.key]}" class="btn small-btn">{t('Open')}</a>
+					{:else if mine}
+						<p class="owned-facts">
+							{statusLabel(mine.status)}{mine.rewatches ? ` · rewatched ${mine.rewatches}×` : ''}
+						</p>
+						<button type="button" class="btn btn-primary small-btn" disabled={busy === result.key} onclick={() => watchedAgain(result)}>
+							{busy === result.key ? 'Saving…' : watched(mine.status) ? '+1 rewatch' : 'Mark watched'}
+						</button>
+						<a href="/entry/{mine.id}" class="btn small-btn">{t('Open')}</a>
+						{#if ownedNote[result.key]}<p class="owned-note" role="status">{ownedNote[result.key]}</p>{/if}
 					{:else}
 						<select
 							class="category"
@@ -342,6 +391,35 @@
 
 	.card.is-added {
 		opacity: 0.75;
+	}
+
+	/* Already in the library: marked on the poster, with the accent round the card. */
+	.card.is-owned {
+		border-color: color-mix(in srgb, var(--accent) 55%, var(--rule));
+	}
+
+	.owned-tag {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		padding: 3px 8px;
+		border-radius: 999px;
+		font-size: 0.72rem;
+		font-weight: 600;
+		color: var(--paper);
+		background: var(--accent);
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+	}
+
+	.owned-facts,
+	.owned-note {
+		margin: 0;
+		font-size: 0.78rem;
+		color: var(--ink-soft);
+	}
+
+	.owned-note {
+		color: var(--good);
 	}
 
 	.poster {

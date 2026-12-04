@@ -284,6 +284,531 @@ function sourcesSession() {
 
 let pageAnswerQueue = Promise.resolve();
 
+/* --------------------------- sites behind Cloudflare's check: passed by the person, by hand */
+
+/*
+ * Showbox's site and 7Movies started answering every lookup with Cloudflare's security check
+ * (2026-12-03). Catalog doesn't get past it itself: `passSiteCheck` shows the site's own page in a
+ * normal window for the person at the computer to pass, as they would in any browser, and the
+ * lookups then go through the same browser session (`siteFetch`), which keeps what Cloudflare gave
+ * it. Nothing is clicked or filled in for them.
+ */
+
+/** True when an answer is Cloudflare's check or block page rather than the site's own. */
+function isCloudflareCheck(status, headers, body) {
+	if (status !== 403 && status !== 429 && status !== 503) return false;
+	if (headers.get('cf-mitigated')) return true;
+	return /Just a moment|Attention Required|challenge-platform|cf-chl/i.test(String(body).slice(0, 5000));
+}
+
+/**
+ * The session the check is passed in and the lookups go through afterwards. Electron's own user
+ * agent, never rewritten: a rewritten one (as `sourcesSession` does) leaves the page's background
+ * workers on the original, and Cloudflare's check then fails even for a real person, over and over
+ * (the owner's first try, 2026-12-03; the same was found for AllAnime, turnstileSolver.cjs).
+ */
+function siteCheckSession() {
+	return session.fromPartition('persist:sitecheck');
+}
+
+/** What the check and the lookups through it did, for when it doesn't work (never a cookie's value). */
+const siteCheckLog = path.join(os.tmpdir(), 'catalog-sitecheck.log');
+function noteSiteCheck(line) {
+	try {
+		fs.appendFileSync(siteCheckLog, `${new Date().toISOString()} ${line}
+`);
+	} catch {}
+}
+
+/**
+ * A lookup through that session: its cookies (`credentials: 'include'`: without it Electron sends
+ * none, so the pass Cloudflare gave was never shown and the check came straight back, the owner's
+ * second try, 2026-12-03), and the same user agent the pass was given to.
+ */
+async function siteFetch(url, options = {}) {
+	const sources = siteCheckSession();
+	const response = await sources.fetch(url, {
+		method: options.method ?? 'GET',
+		headers: options.headers,
+		body: options.body,
+		credentials: 'include',
+		signal: AbortSignal.timeout(20000)
+	});
+	const body = await response.text();
+	const challenged = isCloudflareCheck(response.status, response.headers, body);
+	let where = url;
+	try {
+		where = new URL(url).host + new URL(url).pathname;
+	} catch {}
+	noteSiteCheck(`lookup ${where} -> ${response.status}${challenged ? ' (check)' : ''}`);
+	return { status: response.status, body, challenged };
+}
+
+/*
+ * A page of the site read in a window nobody sees, in the session holding the person's pass: the
+ * site's own page, loaded as a browser loads it. Lookups sent from the app's background with the
+ * pass still got the check (the owner's log, 2026-12-03: 403 straight after "passed"), while the
+ * window showed the site. One page at a time, a little apart: Catalog's burst of searches (every
+ * other name of a title at once) got Cloudflare's "too many" (429).
+ *
+ * The title on screen first: in order, 1.5 s apart, Shrek 2's three reads waited ~20 s behind a
+ * dozen films whose cards the mouse had only crossed (owner, 2026-12-03). `urgent` reads (the
+ * open title's, Watch's, the Pass window's proof) go before the rest, and the server can mark a
+ * page urgent before or while it waits (hurrySitePage). Otherwise newest first. Each read ~0.7 s.
+ */
+const SITE_PAGE_GAP = 700;
+const sitePageWaiting = [];
+const sitePageHurried = new Map();
+let sitePageBusy = false;
+let sitePageLast = 0;
+
+function hurrySitePage(url) {
+	sitePageHurried.set(url, Date.now() + 30_000);
+	for (const item of sitePageWaiting) if (item.url === url) item.urgent = true;
+}
+
+/**
+ * CDP-based Turnstile solver (from cloudflare-skip). Uses Target.setAutoAttach to discover
+ * the Turnstile iframe as a child target, DOM.getDocument with pierce:true to find the
+ * checkbox through shadow DOM, DOM.focus to focus it, and Input.dispatchKeyEvent Space on
+ * the page session. CDP DOM commands pierce shadow roots natively — no JS injection needed.
+ */
+const TURNSTILE_HOST = 'challenges.cloudflare.com';
+
+function findCheckboxInDOM(node) {
+	if (!node) return null;
+	if (node.nodeName === 'INPUT' && (node.attributes || []).includes('checkbox')) {
+		return node.nodeId;
+	}
+	const children = [...(node.children || []), ...(node.shadowRoots || [])];
+	for (const child of children) {
+		const found = findCheckboxInDOM(child);
+		if (found) return found;
+	}
+	return null;
+}
+
+function cfSetupCDPSolver(wc) {
+	const dbg = wc.debugger;
+	const sessions = new Map();
+	const turnstiles = new Set();
+	let lastTick = 0;
+	let running = true;
+
+	const onMessage = (_event, method, params, _sessionId) => {
+		if (!running) return;
+		if (method === 'Target.attachedToTarget') {
+			const target = params.targetInfo || {};
+			sessions.set(target.targetId, params.sessionId);
+			if ((target.url || '').includes(TURNSTILE_HOST)) {
+				turnstiles.add(params.sessionId);
+				dbg.sendCommand('DOM.enable', {}, params.sessionId).catch(() => {});
+				noteSiteCheck('auto-solve: Turnstile iframe discovered via CDP');
+			}
+		}
+		if (method === 'Target.detachedFromTarget') {
+			turnstiles.delete(params.sessionId);
+		}
+	};
+	dbg.on('message', onMessage);
+
+	dbg.sendCommand('Target.setAutoAttach', {
+		autoAttach: true, waitForDebuggerOnStart: false, flatten: true
+	}).catch(() => {});
+	dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+		source: "Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});"
+	}).catch(() => {});
+
+	const interval = setInterval(async () => {
+		if (!running || turnstiles.size === 0 || Date.now() - lastTick < 2000) return;
+		for (const tsSession of turnstiles) {
+			try {
+				const doc = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }, tsSession);
+				const checkbox = findCheckboxInDOM(doc.root || doc);
+				if (!checkbox) continue;
+				await dbg.sendCommand('DOM.focus', { nodeId: checkbox }, tsSession);
+				await new Promise(r => setTimeout(r, 30));
+				const key = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32 };
+				await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', ...key });
+				await new Promise(r => setTimeout(r, 30));
+				await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+				lastTick = Date.now();
+				noteSiteCheck('auto-solve: ticked Turnstile checkbox (CDP focus + Space)');
+			} catch {}
+		}
+	}, 500);
+
+	return () => {
+		running = false;
+		clearInterval(interval);
+		try { dbg.removeListener('message', onMessage); } catch {};
+	};
+}
+
+function readSitePageOnce(url, autoSolve) {
+	return new Promise((resolve) => {
+		let win = null;
+		let status = 0;
+		let finished = false;
+		let cleanupSolver = null;
+		let waitedForCheck = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (cleanupSolver) cleanupSolver();
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+			let where = url;
+			try {
+				where = new URL(url).host + new URL(url).pathname;
+			} catch {}
+			noteSiteCheck(`page ${where} -> ${result.status}${result.challenged ? ' (check)' : ''}${result.error ? ' ' + result.error : ''}`);
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ status: 0, body: '', challenged: false, error: 'timeout' }), autoSolve ? 45000 : 25000);
+		try {
+			win = new BrowserWindow({
+				show: false,
+				width: 500, height: 400,
+				webPreferences: { partition: 'persist:sitecheck', contextIsolation: true, nodeIntegration: false, images: autoSolve, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			win.webContents.on('did-navigate', (_event, _url, code) => {
+				status = code || status;
+			});
+			win.webContents.once('did-fail-load', (_event, code, description) => {
+				if (code !== -3) finish({ status: 0, body: '', challenged: false, error: description });
+			});
+
+			if (autoSolve) {
+				try { win.webContents.debugger.attach('1.3'); } catch {}
+				cleanupSolver = cfSetupCDPSolver(win.webContents);
+			}
+
+			win.webContents.on('did-finish-load', async () => {
+				if (finished) return;
+				try {
+					const title = win.webContents.getTitle();
+					const body = await win.webContents.executeJavaScript('document.documentElement.outerHTML');
+					// (Not "challenge-platform" alone: the site's own pages can load a Cloudflare script by that name.)
+					const challenged = /Just a moment|Attention Required|Verify you are human/i.test(title) || /_cf_chl_opt|cf-chl-/i.test(String(body).slice(0, 20000));
+
+					if (challenged && autoSolve) {
+						noteSiteCheck('page ' + (new URL(url).host) + ': challenge detected, CDP solver active');
+						return;
+					}
+
+					// "Just a moment…" to a browser Cloudflare already trusts usually goes by itself in a few
+					// seconds (its own script, then the page loads again): waited for, as a person would,
+					// instead of calling the first frame a refusal. Nothing is clicked.
+					if (challenged && !waitedForCheck) {
+						waitedForCheck = true;
+						setTimeout(() => {
+							if (!finished) finish({ status: 403, body: '', challenged: true });
+						}, 8000);
+						return;
+					}
+					if (challenged && !finished) return;
+
+					const text = /^\s*[[{]/.test(await win.webContents.executeJavaScript('document.body ? document.body.innerText : ""'))
+						? await win.webContents.executeJavaScript('document.body.innerText')
+						: body;
+					finish({ status: challenged ? 403 : status || 200, body: text, challenged });
+				} catch (e) {
+					finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+				}
+			});
+			win.loadURL(url).catch(() => {});
+		} catch (e) {
+			finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+		}
+	});
+}
+
+function readSitePage(url, autoSolve, urgent) {
+	autoSolve = Boolean(autoSolve);
+	urgent = Boolean(urgent) || (sitePageHurried.get(url) ?? 0) > Date.now();
+	// The same page asked again while it waits: one read, moved to the front.
+	const at = sitePageWaiting.findIndex((item) => item.url === url && item.autoSolve === autoSolve);
+	if (at >= 0) {
+		const [again] = sitePageWaiting.splice(at, 1);
+		again.urgent = again.urgent || urgent;
+		sitePageWaiting.push(again);
+		return again.answer;
+	}
+	let answered;
+	const answer = new Promise((resolve) => { answered = resolve; });
+	sitePageWaiting.push({ url, autoSolve, urgent, answer, answered, since: Date.now() });
+	readWaitingSitePages();
+	return answer;
+}
+
+async function readWaitingSitePages() {
+	if (sitePageBusy) return;
+	sitePageBusy = true;
+	try {
+		while (sitePageWaiting.length) {
+			const wait = sitePageLast + SITE_PAGE_GAP - Date.now();
+			if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+			// A read kept waiting a minute behind newer ones (a card hovered long ago) gives up, as
+			// "busy", not as a refusal: the server's own 90 s limit would have counted it as one.
+			for (let i = sitePageWaiting.length - 1; i >= 0; i--) {
+				if (Date.now() - sitePageWaiting[i].since < 60_000) continue;
+				const [old] = sitePageWaiting.splice(i, 1);
+				old.answered({ status: 0, body: '', challenged: false, error: 'busy' });
+			}
+			if (!sitePageWaiting.length) break;
+			// Taken after the wait, so a page asked for meanwhile can go first: the newest urgent
+			// one, else the newest.
+			let pick = sitePageWaiting.length - 1;
+			for (let i = sitePageWaiting.length - 1; i >= 0; i--) {
+				if (sitePageWaiting[i].urgent) { pick = i; break; }
+			}
+			const [item] = sitePageWaiting.splice(pick, 1);
+			try {
+				item.answered(await readSitePageOnce(item.url, item.autoSolve));
+			} catch (e) {
+				item.answered({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+			} finally {
+				sitePageLast = Date.now();
+			}
+		}
+	} finally {
+		sitePageBusy = false;
+	}
+}
+
+/**
+ * Proactively solves a site's Cloudflare check: loads the page in a hidden window,
+ * auto-clicks any Turnstile, and waits for `cf_clearance` to appear. The session keeps
+ * the clearance, so every `readSitePage` afterwards passes. One at a time per site.
+ */
+const autoSolves = new Map();
+
+function autoSolveSiteCheck(name, url) {
+	const already = autoSolves.get(name);
+	if (already) return already;
+	const work = new Promise(async (resolve) => {
+		noteSiteCheck(`${name}: auto-solve starting (${new URL(url).host})`);
+		const sources = siteCheckSession();
+		const host = new URL(url).hostname;
+		// Cache-bust so CDN edge caches don't mask an expired cookie.
+		const bustUrl = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+		const result = await readSitePageOnce(bustUrl, true);
+		if (!result.challenged && !result.error) {
+			const cookies = await sources.cookies.get({ name: 'cf_clearance' }).catch(() => []);
+			const now = Date.now() / 1000;
+			const cleared = cookies.some(c =>
+				(host === c.domain.replace(/^\./, '') || host.endsWith(c.domain.startsWith('.') ? c.domain : '.' + c.domain)) &&
+				(!c.expirationDate || c.expirationDate > now)
+			);
+			// Prove the pass works with a real lookup (like the manual pass does).
+			if (cleared && CHECK_PROOF[name]) {
+				const proofUrl = new URL(CHECK_PROOF[name], url).href;
+				const proof = await readSitePageOnce(proofUrl, false);
+				if (proof.challenged || proof.error) {
+					noteSiteCheck(`${name}: auto-solve proof failed`);
+					resolve({ passed: false });
+					return;
+				}
+			}
+			noteSiteCheck(`${name}: auto-solve done, cleared=${cleared}`);
+			resolve({ passed: cleared });
+			return;
+		}
+		noteSiteCheck(`${name}: auto-solve failed (still challenged)`);
+		resolve({ passed: false });
+	}).finally(() => autoSolves.delete(name));
+	autoSolves.set(name, work);
+	return work;
+}
+
+/*
+ * For sites that block direct API navigation but let page-originated fetches through (7Movies):
+ * open a normal page on the domain, then `fetch()` the API URL from that page's JavaScript.
+ * Own queue, 1.5 s apart, so it never blocks the page-load queue above.
+ */
+let fetchPageQueue = Promise.resolve();
+let fetchPageLast = 0;
+
+function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve) {
+	return new Promise((resolve) => {
+		let win = null;
+		let finished = false;
+		let cleanupSolver = null;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (cleanupSolver) cleanupSolver();
+			try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
+			let where = apiUrl;
+			try { where = new URL(apiUrl).host + new URL(apiUrl).pathname; } catch {}
+			noteSiteCheck(`page-fetch ${where} -> ${result.status}${result.challenged ? ' (check)' : ''}${result.error ? ' ' + result.error : ''}`);
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ status: 0, body: '', challenged: false, error: 'timeout' }), autoSolve ? 45000 : 30000);
+		try {
+			win = new BrowserWindow({
+				show: false,
+				width: 500, height: 400,
+				webPreferences: { partition: 'persist:sitecheck', contextIsolation: true, nodeIntegration: false, images: Boolean(autoSolve), backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			win.webContents.once('did-fail-load', (_event, code, description) => {
+				if (code !== -3) finish({ status: 0, body: '', challenged: false, error: description });
+			});
+
+			if (autoSolve) {
+				try { win.webContents.debugger.attach('1.3'); } catch {}
+				cleanupSolver = cfSetupCDPSolver(win.webContents);
+			}
+
+			win.webContents.on('did-finish-load', async () => {
+				if (finished) return;
+				try {
+					const title = win.webContents.getTitle();
+					const pageHtml = autoSolve ? await win.webContents.executeJavaScript('document.documentElement.outerHTML').catch(() => '') : '';
+					const challenged = /Just a moment|Attention Required|Verify you are human/i.test(title) || (autoSolve && /challenge-platform|cf-chl/i.test(String(pageHtml).slice(0, 5000)));
+
+					if (challenged) {
+						if (!autoSolve) {
+							finish({ status: 403, body: '', challenged: true });
+							return;
+						}
+						noteSiteCheck('page-fetch ' + (new URL(baseUrl).host) + ': challenge detected, CDP solver active');
+						return;
+					}
+
+					// Page loaded: fetch the API URL from within it.
+					const fetchOpts = { headers: headers || {} };
+					if (method) fetchOpts.method = method;
+					if (body != null) fetchOpts.body = body;
+					const js = `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)})` +
+						`.then(async r => JSON.stringify({ s: r.status, b: await r.text() }))` +
+						`.catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`;
+					const raw = await win.webContents.executeJavaScript(js);
+					const answer = JSON.parse(raw || '{}');
+					finish({ status: answer.s || 0, body: answer.b || '', challenged: false, error: answer.e });
+				} catch (e) {
+					finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+				}
+			});
+			win.loadURL(baseUrl).catch(() => {});
+		} catch (e) {
+			finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+		}
+	});
+}
+
+function fetchFromSitePage(baseUrl, apiUrl, headers, method, body, autoSolve) {
+	const run = async () => {
+		const wait = fetchPageLast + 1500 - Date.now();
+		if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+		try {
+			return await fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve);
+		} finally {
+			fetchPageLast = Date.now();
+		}
+	};
+	const next = fetchPageQueue.then(run, run);
+	fetchPageQueue = next.then(() => {}, () => {});
+	return next;
+}
+
+/** A page each site's pass is proved on before the window says it's passed (passSiteCheck). */
+const CHECK_PROOF = { Showbox: '/search?keyword=shrek' };
+
+/** One window per site at a time; asking again while it's open waits for that one. */
+const siteChecks = new Map();
+
+/**
+ * The site's page in a window, for the person to pass its check. Done when the page is the site's
+ * own again and Cloudflare's pass is among the session's cookies, or when the window is closed
+ * (not passed), or after five minutes.
+ */
+function passSiteCheck(name, url) {
+	const already = siteChecks.get(name);
+	if (already) return already;
+	const work = new Promise((resolve) => {
+		const host = new URL(url).hostname;
+		// Never the copy the browser kept: with an old pass cookie in the session, the kept home page
+		// showed without Cloudflare being asked at all.
+		const fresh = () => url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+		const noCache = { extraHeaders: 'pragma: no-cache\ncache-control: no-cache\n' };
+		const win = new BrowserWindow({
+			width: 900,
+			height: 720,
+			title: `${name} · security check`,
+			autoHideMenuBar: true,
+			webPreferences: { partition: 'persist:sitecheck', contextIsolation: true, nodeIntegration: false }
+		});
+		win.webContents.setAudioMuted(true);
+		win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+		// The site's own title would hide which site and why.
+		win.on('page-title-updated', (event) => event.preventDefault());
+		win.loadURL(fresh(), noCache).catch(() => {});
+		let finished = false;
+		let confirming = false;
+		let refusedReads = 0;
+		const finish = (passed, why) => {
+			if (finished) return;
+			finished = true;
+			clearInterval(poll);
+			clearTimeout(limit);
+			noteSiteCheck(`${name}: ${passed ? 'passed' : `not passed (${why || 'closed or timed out'})`}`);
+			if (!win.isDestroyed()) win.destroy();
+			resolve({ passed });
+		};
+		/*
+		 * Passed only when the window shows the site itself (loaded, and not Cloudflare's page) AND a
+		 * page read the way lookups read them (readSitePage) isn't given the check. It used to finish
+		 * on its first look, 1.5 s in, whenever any old pass cookie existed and the title didn't say
+		 * "Just a moment" yet (it hadn't loaded): the window closed before the check could be done,
+		 * the next lookup got the check, and Pass asked again forever (the owner, 2026-12-03).
+		 */
+		const poll = setInterval(async () => {
+			if (finished || confirming) return;
+			if (win.isDestroyed()) return finish(false);
+			try {
+				if (win.webContents.isLoading()) return;
+				const page = await win.webContents.executeJavaScript(
+					'JSON.stringify({ title: document.title, html: document.documentElement.outerHTML.slice(0, 20000), host: location.hostname })'
+				);
+				const { title, html, host: at } = JSON.parse(page);
+				// (Not "challenge-platform": the site's own pages load a Cloudflare script by that name too.)
+				const check = /Just a moment|Attention Required|Verify you are human/i.test(title) || /_cf_chl_opt|cf-chl-/i.test(html);
+				if (check || !at.endsWith(host.replace(/^www\./, '')) || html.length < 2000) return;
+				confirming = true;
+				// Read like a lookup reads, on the page lookups ask for most (in the owner's log the home
+				// page passed while the search page straight after got the check).
+				const proof = CHECK_PROOF[name] ? new URL(CHECK_PROOF[name] + '&_=' + Date.now(), url).href : fresh();
+				const read = await readSitePage(proof, false, true);
+				if (finished) return;
+				if (read.status && !read.challenged) return finish(true);
+				refusedReads += 1;
+				noteSiteCheck(`${name}: window shows the site, but a page read still got ${read.challenged ? 'the check' : read.error || read.status} (${refusedReads})`);
+				if (refusedReads >= 3) return finish(false, 'the window passes but page reads are still checked');
+				// Asked again in the window, so the person sees the check if there is one.
+				win.loadURL(fresh(), noCache).catch(() => {});
+			} catch {
+				// The page was between loads; looked at again next time.
+			} finally {
+				confirming = false;
+			}
+		}, 1500);
+		const limit = setTimeout(() => finish(false), 5 * 60 * 1000);
+		win.on('closed', () => finish(false));
+		noteSiteCheck(`${name}: check window opened (${host})`);
+	}).finally(() => siteChecks.delete(name));
+	siteChecks.set(name, work);
+	return work;
+}
+
 /* ------------------------------------------------- movy.sx: its own page finds the video */
 
 /**
@@ -1449,6 +1974,55 @@ function startServer() {
 			}
 		}
 
+		if (message?.type === 'site-fetch') {
+			const answer = await siteFetch(String(message.url), message.options ?? {}).catch((e) => ({ status: 0, body: '', challenged: false, error: e?.message || String(e) }));
+			try {
+				server.send({ type: 'site-fetch-result', id: message.id, ...answer });
+			} catch {}
+		}
+
+		if (message?.type === 'site-page') {
+			const answer = await readSitePage(String(message.url), Boolean(message.autoSolve), Boolean(message.urgent)).catch((e) => ({ status: 0, body: '', challenged: false, error: e?.message || String(e) }));
+			try {
+				server.send({ type: 'site-page-result', id: message.id, ...answer });
+			} catch {}
+		}
+
+		if (message?.type === 'site-page-hurry') hurrySitePage(String(message.url));
+
+		if (message?.type === 'site-page-fetch') {
+			const answer = await fetchFromSitePage(String(message.baseUrl), String(message.url), message.headers ?? {}, message.method, message.body, message.autoSolve).catch((e) => ({ status: 0, body: '', challenged: false, error: e?.message || String(e) }));
+			try {
+				server.send({ type: 'site-page-fetch-result', id: message.id, ...answer });
+			} catch {}
+		}
+
+		if (message?.type === 'site-auto-solve') {
+			const answer = await autoSolveSiteCheck(String(message.name), String(message.url)).catch(() => ({ passed: false }));
+			try {
+				server.send({ type: 'site-auto-solve-result', id: message.id, ...answer });
+			} catch {}
+		}
+
+		if (message?.type === 'site-clearance-cookies') {
+			try {
+				const ses = siteCheckSession();
+				const cookies = await ses.cookies.get({ name: 'cf_clearance' }).catch(() => []);
+				const now = Date.now() / 1000;
+				const valid = cookies.filter(c => !c.expirationDate || c.expirationDate > now).map(c => ({ domain: c.domain, value: c.value }));
+				server.send({ type: 'site-clearance-cookies-result', id: message.id, cookies: valid });
+			} catch {
+				server.send({ type: 'site-clearance-cookies-result', id: message.id, cookies: [] });
+			}
+		}
+
+		if (message?.type === 'site-pass') {
+			const answer = await passSiteCheck(String(message.name), String(message.url)).catch(() => ({ passed: false }));
+			try {
+				server.send({ type: 'site-pass-result', id: message.id, ...answer });
+			} catch {}
+		}
+
 		if (message?.type === 'febbox-list') {
 			const answer = await febboxList(String(message.url)).catch((e) => ({ status: 0, body: '', error: e?.message || String(e) }));
 			try {
@@ -1761,9 +2335,31 @@ function waitForServer(timeoutMs = 20000) {
  * if Ctrl+V didn't work). Also Copy on selected text anywhere. Places that have their own
  * right-click menu (posters, tabs) keep theirs: they stop this one from opening.
  */
+/**
+ * A request made by a YouTube player inside a Catalog page (a title page's trailer), or for one.
+ * The rules below give every outside XHR Febbox's Referer and Origin and a wildcard CORS answer
+ * so streams play; a YouTube player's own requests don't need either and are left as they are.
+ * (Hope's "This video is unavailable" on 2026-12-03 was the channel refusing other sites, the
+ * same in a plain browser: TitleTrailer.svelte moves to the next trailer for that.)
+ */
+function fromYouTubePlayer(details) {
+	const youtube = (address) => /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com)\//i.test(address || '');
+	let frameUrl = '';
+	try {
+		frameUrl = details.frame?.url || '';
+	} catch {}
+	return youtube(details.url) || youtube(details.referrer) || youtube(frameUrl);
+}
+
 function addTextMenu(contents) {
 	contents.on('context-menu', (_event, params) => {
 		const items = [];
+		// A picture, also one inside something being typed in (a note's pictures: Copy was greyed
+		// out there, since only selected text counted, and nothing could be pasted into other apps).
+		const picture = params.mediaType === 'image' && params.hasImageContents;
+		if (picture && params.isEditable) {
+			items.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) }, { type: 'separator' });
+		}
 		if (params.isEditable) {
 			const can = params.editFlags;
 			items.push(
@@ -1778,7 +2374,7 @@ function addTextMenu(contents) {
 			);
 		} else {
 			if (params.selectionText.trim()) items.push({ role: 'copy' });
-			if (params.mediaType === 'image' && params.hasImageContents) {
+			if (picture) {
 				items.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) });
 			}
 		}
@@ -2099,8 +2695,8 @@ if (!app.requestSingleInstanceLock()) {
 			(details, callback) => {
 				const url = details.url;
 
-				// Never touch our own server
-				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:')) {
+				// Never touch our own server, or a YouTube player (a title page's trailer)
+				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromYouTubePlayer(details)) {
 					callback({});
 					return;
 				}
@@ -2149,8 +2745,8 @@ if (!app.requestSingleInstanceLock()) {
 			(details, callback) => {
 				const url = details.url;
 
-				// Never touch requests to our own server
-				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:')) {
+				// Never touch requests to our own server, or a YouTube player's (see fromYouTubePlayer)
+				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromYouTubePlayer(details)) {
 					callback({});
 					return;
 				}

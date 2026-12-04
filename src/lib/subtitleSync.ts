@@ -25,6 +25,8 @@ const FIRST_ANSWER = 270; // seconds of sound a first answer needs (three 3-minu
 // Seconds heard before subtitles go on. (An opening song leaves little to go by: Frieren S1E13's
 // first answer came with nine minutes heard. Ten minutes of sound is about 2% of a 1080p episode.)
 const HEARD_AHEAD = 600;
+// Seconds before the subtitles' first line that hearing starts, when that's later than where the video is.
+const LEAD_IN = 60;
 /*
  * Hearing is most of the wait (Re:Zero S3E2, 2026-11-02: 4½ minutes of sound arrived in 0.5 s and
  * took 3.7 s to hear; each 2 minutes more, 1.7 s; the whole episode 20 s). The model hears one
@@ -541,6 +543,18 @@ export class SubtitleSync {
 	}
 
 	/**
+	 * Where hearing the sound track starts: where the video is, or a minute before the first line
+	 * of the subtitles when that's later. A film's opening minutes with nobody talking were heard
+	 * first, and the timing waited on them (owner, 2026-12-03: "it should search for the first
+	 * piece of dialogue and just start auto timing there"). The minute leaves room for subtitles
+	 * that are early or late by that much.
+	 */
+	private hearingStart(now: number): number {
+		const firstLine = spokenLines(this.cues())[0]?.start;
+		return firstLine !== undefined && firstLine - LEAD_IN > now ? firstLine - LEAD_IN : now;
+	}
+
+	/**
 	 * Fetches and hears the whole sound track in `language` (from the video's main playlist),
 	 * from where the video is to the end, then the start. False if it can't be read (the caller
 	 * listens instead). `keepAs`: the Showbox file it is, to keep what's heard for next time.
@@ -567,34 +581,43 @@ export class SubtitleSync {
 				this.track = '';
 				return false;
 			}
-			// Groups of pieces, from the one playing now to the end, then the start. The first is as
-			// long as a first answer needs, fetched in one go (Showbox's pieces are 6½ s, so it took
-			// two rounds of twenty), so the timing's ready a few seconds sooner.
+			// Groups of pieces, from where hearing starts (`startPoint`) to the end, then the start.
+			// The first is as long as a first answer needs, fetched in one go (Showbox's pieces are
+			// 6½ s, so it took two rounds of twenty), so the timing's ready a few seconds sooner.
+			// Which group comes next is worked out each time, so a jump in the video, or subtitles
+			// put on meanwhile, moves the hearing there.
 			const count = track.pieces.length;
-			const startAt = options.from ?? this.video.currentTime;
-			const here = Math.max(0, track.pieces.findIndex((p) => p.at + p.length > startAt));
-			let enough = here + 1;
-			while (enough < count && track.pieces[enough].at - track.pieces[here].at < FIRST_ANSWER) enough++;
-			const groups: [number, number][] = [[here, enough]];
-			for (let i = enough; i < count; i += PIECES_AT_ONCE) groups.push([i, Math.min(count, i + PIECES_AT_ONCE)]);
-			for (let i = 0; i < here; i += PIECES_AT_ONCE) groups.push([i, Math.min(here, i + PIECES_AT_ONCE)]);
+			const pieces = track.pieces;
+			const done = pieces.map((p) => this.keptCovers(p.at, p.at + p.length));
+			const fixedStart = options.from;
+			const startPoint = () => this.hearingStart(fixedStart ?? this.video.currentTime);
+			const pieceAt = (time: number) => Math.max(0, pieces.findIndex((p) => p.at + p.length > time));
+			const nextGroup = (first: boolean): [number, number] | null => {
+				let start = done.indexOf(false, pieceAt(startPoint()));
+				if (start < 0) start = done.indexOf(false);
+				if (start < 0) return null;
+				let end = start + 1;
+				const longest = first ? Infinity : PIECES_AT_ONCE;
+				while (end < count && !done[end] && end - start < longest && (!first || pieces[end].at - pieces[start].at < FIRST_ANSWER)) end++;
+				return [start, end];
+			};
 
 			let previousEnd = -1;
-			let heard = 0;
-			for (const [first, end] of groups) {
-				const lastOne = track.pieces[end - 1];
-				// Heard already (kept from an earlier watch): nothing to fetch.
-				if (this.keptCovers(track.pieces[first].at, lastOne.at + lastOne.length)) {
-					previousEnd = -1;
-					heard += lastOne.at + lastOne.length - track.pieces[first].at;
-					continue;
-				}
+			// Heard already (kept from an earlier watch): nothing to fetch for those.
+			let heard = pieces.reduce((sum, p, i) => sum + (done[i] ? p.length : 0), 0);
+			let fetched = 0;
+			while (done.includes(false)) {
 				// With subtitles off, only the first ten minutes or so (wholeTrack).
 				while (!this.canFetch(heard === 0) || (heard >= HEARD_AHEAD && !this.wholeTrack)) {
 					await new Promise((r) => setTimeout(r, 1000));
 					if (stop.signal.aborted) return true;
 				}
-				const group = track.pieces.slice(first, end);
+				const next = nextGroup(fetched === 0);
+				if (!next) break;
+				const [first, end] = next;
+				for (let i = first; i < end; i++) done[i] = true;
+				fetched++;
+				const group = pieces.slice(first, end);
 				const last = group[group.length - 1];
 				this.fetchingSound = true;
 				const { at, samples } = await soundBetween(track, group[0].at, last.at + last.length, RATE, stop.signal).finally(() => (this.fetchingSound = false));
@@ -605,7 +628,7 @@ export class SubtitleSync {
 				this.worker.postMessage({ kind: 'fit' });
 				previousEnd = at + seconds;
 				heard += seconds;
-				if (keepAs && options.keepAsItGoes && end !== groups[groups.length - 1][1]) await this.keepHeard(keepAs, language, true);
+				if (keepAs && options.keepAsItGoes && done.includes(false)) await this.keepHeard(keepAs, language, true);
 			}
 			if (keepAs && !stop.signal.aborted) await this.keepHeard(keepAs, language);
 			return true;

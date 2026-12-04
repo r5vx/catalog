@@ -55,7 +55,7 @@
 		display: flex;
 		gap: 14px;
 		width: max-content;
-		animation: drift linear infinite;
+		animation: drift linear infinite; animation-play-state: var(--decor-play, running);
 	}
 	img {
 		width: 150px;
