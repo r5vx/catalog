@@ -309,7 +309,7 @@
 				</div>
 				<p class="faint hint">Catalog restarts to install it then — or, once an update has waited 6 hours, whenever nothing has played for half an hour.</p>
 				{#if night.needsPermission}
-					<p class="faint hint">Catalog is installed for all users here, so Windows asks before each install and it can't install by itself. Moving it to just this account fixes that. The library, profiles, TVs and settings stay as they are; Windows asks for permission once, and Catalog opens again by itself.</p>
+					<p class="faint hint">Windows may ask for permission during a manual update. Approve its prompt to continue. You can move an all-users installation to your account to enable automatic updates without that prompt.</p>
 					{#if move.status === 'downloading'}
 						<p class="faint hint">Getting the installer…</p>
 					{:else if move.status === 'closing'}

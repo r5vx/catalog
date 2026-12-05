@@ -1,8 +1,41 @@
 <script lang="ts">
 	import WatchProgress from './WatchProgress.svelte';
+	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
+	import { discordLocal } from '$lib/discordPresence.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+
+	const discord = $derived.by(() => {
+		const local = discordLocal.override;
+		return local && local.profile === page.data.playbackProfile ? local.preference : page.data.discordPresence;
+	});
+	let savingDiscord = $state(false);
+	let discordSaveFailed = $state(false);
+	async function saveDiscord(preference: { enabled: boolean; hideTitle: boolean }) {
+		const profile = page.data.playbackProfile;
+		if (savingDiscord) return;
+		savingDiscord = true;
+		discordSaveFailed = false;
+		if (!preference.enabled || preference.hideTitle) discordLocal.override = { profile, preference: {
+			enabled: preference.enabled && Boolean(discord?.enabled), hideTitle: preference.hideTitle || Boolean(discord?.hideTitle)
+		} };
+		try {
+			const response = await fetch('/api/desktop/discord', {
+				method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ profile, ...preference })
+			});
+			if (!response.ok) throw new Error();
+			discordLocal.override = { profile, preference };
+			await invalidateAll();
+			discordLocal.override = null;
+		} catch {
+			discordSaveFailed = true;
+		} finally {
+			savingDiscord = false;
+		}
+	}
 
 	type Stop = {
 		at: string;
@@ -170,6 +203,22 @@
 <svelte:head><title>Playback · Catalog</title></svelte:head>
 
 <div class="sections">
+	{#if discord}
+		<section>
+			<div class="head"><h2>Discord Rich Presence</h2></div>
+			<p class="muted">Share what you’re watching or playing with the Discord desktop app. This setting is for this profile.</p>
+			<label class="toggle">
+				<input type="checkbox" checked={discord.enabled} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: event.currentTarget.checked, hideTitle: discord?.hideTitle ?? false })} />
+				<span>Share activity on Discord</span>
+			</label>
+			<label class="toggle">
+				<input type="checkbox" checked={discord.hideTitle} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: event.currentTarget.checked })} />
+				<span>Hide title and artwork</span>
+			</label>
+			{#if discordSaveFailed}<p class="muted" role="status">Couldn’t save Discord settings. Try again.</p>{/if}
+		</section>
+	{/if}
+
 	<section>
 		<div class="head"><h2>Audio language</h2></div>
 		<p class="muted">

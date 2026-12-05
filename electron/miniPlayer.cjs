@@ -43,7 +43,7 @@ function ask(win, code, ms, fallback) {
  * Opens the mini player on `path` (a /watch address) beside `main`, which is minimized.
  * `origin` is Catalog's own address, `icon` its window icon.
  */
-function openMini(main, origin, path, icon) {
+function openMini(main, origin, path, icon, preload) {
 	if (!main || main.isDestroyed()) return;
 	if (mini && !mini.isDestroyed()) {
 		if (!readying) mini.focus();
@@ -71,6 +71,7 @@ function openMini(main, origin, path, icon) {
 		webPreferences: {
 			nodeIntegration: false,
 			contextIsolation: true,
+			preload,
 			backgroundThrottling: false
 		}
 	});
@@ -193,4 +194,6 @@ function keepOnTop(win) {
 	win.setAlwaysOnTop(true, 'screen-saver');
 }
 
-module.exports = { openMini, closeMini };
+const isMiniContents = (contents) => mini && !mini.isDestroyed() && mini.webContents === contents;
+
+module.exports = { openMini, closeMini, isMiniContents };

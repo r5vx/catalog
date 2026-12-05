@@ -4,7 +4,7 @@
  * - Every clip fades in over 12 ms and out at its end, so even 0.1 s is a soft blip, not a click
  *   (owner, 2026-11-26: 0.1 s was "really loud and sharp in my ear").
  * - The volume is its own control (default 40 %), kept on the computer (setting catasongVolume).
- * - An analyser sits after the volume, so the page can draw the sound as it plays.
+ * - An analyser reads the clip before volume control, so quiet listening doesn't hide the bars.
  * - A song is fetched and decoded as soon as its round or day is known, before Play is pressed
  *   (an AudioContext can decode while it's still waiting for a press to make sound).
  * - Stop really stops: `playing` goes false at once, and what's drawn follows it.
@@ -20,6 +20,7 @@ export class SongPlayer {
 
 	context: AudioContext | null = null;
 	analyser: AnalyserNode | null = null;
+	private levelSamples = new Uint8Array(256);
 	buffer: AudioBuffer | null = null;
 	/** Where the music starts in the file: its first sound, not the silence before it. */
 	songStart = 0;
@@ -44,9 +45,9 @@ export class SongPlayer {
 			this.master = this.context.createGain();
 			this.master.gain.value = this.volume;
 			this.analyser = this.context.createAnalyser();
-			this.analyser.fftSize = 256;
-			this.analyser.smoothingTimeConstant = 0.75;
-			this.master.connect(this.analyser).connect(this.context.destination);
+			this.analyser.fftSize = 2048;
+			this.analyser.smoothingTimeConstant = 0.45;
+			this.analyser.connect(this.master).connect(this.context.destination);
 		}
 		return this.context;
 	}
@@ -125,7 +126,7 @@ export class SongPlayer {
 		const source = context.createBufferSource();
 		const envelope = context.createGain();
 		source.buffer = this.buffer;
-		source.connect(envelope).connect(this.master);
+		source.connect(envelope).connect(this.analyser!);
 		const now = context.currentTime + 0.01;
 		const rise = Math.min(0.012, length / 4);
 		const fall = Math.min(0.08, length / 3);
@@ -180,7 +181,7 @@ export class SongPlayer {
 	/** How loud it is right now, 0–1 (for things that pulse with the music). */
 	level(): number {
 		if (!this.analyser || !this.playing) return 0;
-		const data = new Uint8Array(this.analyser.fftSize);
+		const data = this.levelSamples;
 		this.analyser.getByteTimeDomainData(data);
 		let sum = 0;
 		for (const value of data) sum += ((value - 128) / 128) ** 2;

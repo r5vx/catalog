@@ -9,8 +9,7 @@
  * with no Film Grab page isn't used. A sample of its gallery is ranked from subtler to stronger
  * clues, leaving out the first and last few (title cards and credits).
  *
- * Films are TMDB's most rated (discover by vote count, no documentaries or TV films): Easy is the
- * top 200, Normal the next 600, Hard the 1,600 after that; My movies is the library's films.
+ * Endless difficulty uses TMDB vote counts for both frame sources; My movies is the library.
  * The day's film (the same on every computer, picked from Easy and Normal by the date) resets at
  * midnight New York time, as Catasong's songs do. Endless is a new film each time, with a streak.
  *
@@ -24,11 +23,11 @@ import { tmdbGet } from '../metadata/tmdb';
 import { bestOf, bestsUnder, currentStreaks, mine, noteBest, setMine } from '../gameScores';
 import { currentProfile } from '../profile';
 import { msToMidnight, seed, today, yesterday } from './daily';
-import { filmSearch, revealTitle, type Candidate, type Collection } from './filmSearch';
+import { filmSearch, movieSearchPages, revealTitle, type Candidate, type Collection } from './filmSearch';
 import { filmCredits, filmHints, type Credits, type FilmCredits } from './filmHints';
-import { judgeFilm, type Guess, type Play } from './filmPlay';
+import { judgeFilm, sameFilmCut, type FilmIdentity, type Guess, type Play } from './filmPlay';
 import { cycleKey, readCycle, savePick } from './history';
-import { frameSignature, rankFrames, sampleFrames } from './frameOrder';
+import { frameDetail, frameSignature, rankFrames, readableOpening, sampleFrames, usableDetail } from './frameOrder';
 import { capsGallery, capsMatches, capsRequest, isCapsFrame, loadCapsIndex, SCREENCAPS_CREDIT, type Gallery } from './screencaps';
 
 export const FRAMES = 6;
@@ -39,10 +38,10 @@ const filmKey = (id: number) => `movie-game-film4|${id}`;
 const DAY = 24 * 60 * 60 * 1000;
 
 export const LEVELS = [
-	{ value: 'easy', label: 'Easy', pages: [1, 10] },
-	{ value: 'normal', label: 'Normal', pages: [11, 40] },
-	{ value: 'hard', label: 'Hard', pages: [41, 120] },
-	{ value: 'mine', label: 'My movies', pages: [0, 0] }
+	{ value: 'easy', label: 'Easy', pageCount: 10, minVotes: 5000, maxVotes: undefined },
+	{ value: 'normal', label: 'Normal', pageCount: 30, minVotes: 2000, maxVotes: 4999 },
+	{ value: 'hard', label: 'Hard', pageCount: 80, minVotes: 1, maxVotes: 1999 },
+	{ value: 'mine', label: 'My movies', pageCount: 0, minVotes: 0, maxVotes: undefined }
 ] as const;
 export type Level = (typeof LEVELS)[number]['value'];
 export const isLevel = (value: unknown): value is Level => LEVELS.some((level) => level.value === value);
@@ -52,8 +51,9 @@ export const isLevel = (value: unknown): value is Level => LEVELS.some((level) =
 type Listed = { id: number; title: string; release_date?: string; poster_path?: string | null };
 
 /** One page of the most rated films (20), kept a month. */
-async function listPage(page: number): Promise<Listed[] | null> {
-	const key = `movie-game-page1|${page}`;
+async function listPage(page: number, level?: Exclude<Level, 'mine'>): Promise<Listed[] | null> {
+	const range = level && LEVELS.find((one) => one.value === level);
+	const key = range ? `movie-game-votes1|${level}|${page}` : `movie-game-page1|${page}`;
 	const kept = getOrderCache(key);
 	if (kept && Date.now() - kept.at < 30 * DAY) return kept.value as Listed[];
 	const answer = await tmdbGet<{ results?: Listed[] }>('/discover/movie', {
@@ -61,7 +61,8 @@ async function listPage(page: number): Promise<Listed[] | null> {
 		include_adult: 'false',
 		include_video: 'false',
 		without_genres: '99,10770',
-		'vote_count.gte': '300',
+		'vote_count.gte': String(range ? Math.max(range.minVotes, 300) : 300),
+		...(range && range.maxVotes !== undefined ? { 'vote_count.lte': String(range.maxVotes) } : {}),
 		page: String(page)
 	});
 	if (!answer?.results) return null;
@@ -134,9 +135,10 @@ function filmGrabIndex(): Promise<Record<string, number[]>> {
 	return indexWork;
 }
 
-/** Starts making Film Grab's index in the background (the game's page asks for it). */
+/** Starts refreshing both picture indexes before a player asks for an Endless round. */
 export function warmIndex() {
 	void filmGrabIndex().catch(() => {});
+	void capsIndex().catch(() => {});
 }
 
 let capsIndexWork: Promise<Gallery[]> | null = null;
@@ -192,7 +194,7 @@ async function filmGrabFrames(title: string, year: number | null, otherTitle?: s
  * background and the next round's look-ahead), with no second try; on a friend's computer most
  * frames came up as a broken picture (2026-12-04).
  */
-type Picture = { type: string; bytes: Uint8Array<ArrayBuffer> };
+type Picture = { type: string; bytes: Uint8Array<ArrayBuffer>; detail: number };
 /** The pictures kept, oldest first (60 frames is about 15 MB). */
 const pictures = new Map<string, Picture>();
 const KEEP_PICTURES = 60;
@@ -214,13 +216,13 @@ async function askPicture(address: string): Promise<Picture | null> {
 			const length = Number(response.headers.get('content-length'));
 			const validCaps = !isCapsFrame(address) || (type.startsWith('image/jpeg') &&
 				bytes[0] === 0xff && bytes[1] === 0xd8 && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9);
-			if (validCaps && bytes.length > 2000 && (!length || bytes.length === length)) return { type, bytes };
+			if (validCaps && bytes.length && (!length || bytes.length === length)) return { type, bytes, detail: frameDetail(bytes) };
 		} catch {}
 	}
 	return null;
 }
 
-/** A frame's picture: kept, or downloaded now (null when Film Grab won't give it). */
+/** A frame's picture: kept, or downloaded now (null when the source won't give it). */
 export function framePicture(address: string): Promise<Picture | null> {
 	const kept = pictures.get(address);
 	if (kept) {
@@ -247,9 +249,15 @@ export function framePicture(address: string): Promise<Picture | null> {
 	return work;
 }
 
-/** Downloads all of a film's frames; true when every one came. */
+/** Downloads all of a film's frames; true when every one is usable. */
+export const isUsablePicture = (picture: Picture | null) => usableDetail(picture?.detail ?? 0);
+
+async function frameDetails(frames: string[]) {
+	return new Map(await Promise.all(frames.map(async (address) => [address, await framePicture(address)] as const)));
+}
+
 async function framesArrive(film: Film): Promise<boolean> {
-	return (await Promise.all(film.frames.map(framePicture))).every(Boolean);
+	return [...(await frameDetails(film.frames)).values()].every(isUsablePicture);
 }
 
 async function thumbSignature(address: string) {
@@ -273,7 +281,29 @@ async function pickFrames(all: string[], backdrop: string | null) {
 		}))),
 		backdrop ? thumbSignature(BACKDROP_SIZE + backdrop) : null
 	]);
-	return { frames: rankFrames(signatures, cover, FRAMES), complete: signatures.every(({ signature }) => signature !== null) && (!backdrop || cover !== null) };
+	const ranked = rankFrames(signatures, cover, FRAMES);
+	const selected = new Set(ranked);
+	const backups = [...candidates, ...sampleFrames(all, FRAMES, 24)].filter((address) => {
+		if (selected.has(address)) return false;
+		selected.add(address);
+		return true;
+	});
+	const frames = ranked;
+	const checked = await frameDetails(frames);
+	const okay = frames.map((address) => isUsablePicture(checked.get(address) ?? null));
+	const missing = okay.flatMap((good, i) => good ? [] : [i]);
+	while (missing.length && backups.length) {
+		const batch = backups.splice(0, missing.length);
+		const pictures = await frameDetails(batch);
+		for (const [address, picture] of pictures) {
+			checked.set(address, picture);
+			if (isUsablePicture(picture)) frames[missing.shift()!] = address;
+		}
+	}
+	return {
+		frames: readableOpening(frames.filter((_, i) => !missing.includes(i)), (address) => checked.get(address)?.detail ?? 0),
+		complete: signatures.every(({ signature }) => signature !== null) && (!backdrop || cover !== null)
+	};
 }
 
 type Details = Credits & {
@@ -290,22 +320,32 @@ type Details = Credits & {
 	release_dates?: { results?: { iso_3166_1: string; release_dates?: { certification?: string }[] }[] };
 };
 
-const creditsKey = (id: number) => `movie-game-credits1|${id}`;
-const creditsInFlight = new Map<number, Promise<FilmCredits | null>>();
+type FilmMetadata = FilmCredits & FilmIdentity;
+const creditsKey = (id: number) => `movie-game-credits2|${id}`;
+const creditsInFlight = new Map<number, Promise<FilmMetadata | null>>();
 
-function cachedCredits(id: number): FilmCredits | null {
+function cachedCredits(id: number): FilmMetadata | null {
 	const cached = getOrderCache(creditsKey(id));
-	return cached && Date.now() - cached.at < 30 * DAY ? cached.value as FilmCredits : null;
+	return cached && Date.now() - cached.at < 30 * DAY ? cached.value as FilmMetadata : null;
 }
 
-function creditsOf(id: number): Promise<FilmCredits | null> {
+function filmMetadata(details: Details): FilmMetadata {
+	return {
+		...filmCredits(details, details.belongs_to_collection?.id ?? null),
+		title: details.title,
+		year: Number(details.release_date?.slice(0, 4)) || null,
+		castIds: (details.credits?.cast ?? []).flatMap(({ id }) => id && id > 0 ? [id] : [])
+	};
+}
+
+function creditsOf(id: number): Promise<FilmMetadata | null> {
 	const cached = cachedCredits(id);
 	if (cached) return Promise.resolve(cached);
 	const pending = creditsInFlight.get(id);
 	if (pending) return pending;
 	const work = tmdbGet<Details>(`/movie/${id}`, { append_to_response: 'credits' }).then((details) => {
 		if (!details?.credits) return null;
-		const credits = filmCredits(details, details.belongs_to_collection?.id ?? null);
+		const credits = filmMetadata(details);
 		saveOrderCache(creditsKey(id), credits, Date.now());
 		return credits;
 	}).finally(() => creditsInFlight.delete(id));
@@ -337,12 +377,12 @@ const working = new Map<number, Promise<Film | null>>();
 /** A film with its six frames (kept a month); the same six each time (see pickFrames). */
 type OpenGallery = NonNullable<Awaited<ReturnType<typeof capsGallery>>>;
 
-export function filmOf(id: number, gallery?: OpenGallery, expand = false): Promise<Film | null> {
+export function filmOf(id: number, gallery?: OpenGallery, expand = false, refresh = false, capsOnly = false): Promise<Film | null> {
 	const key = filmKey(id);
 	const extraKey = `movie-game-screencaps-film1|${id}`;
 	for (const cacheKey of gallery || expand ? [key, extraKey] : [key]) {
 		const kept = getOrderCache(cacheKey);
-		if (kept && Date.now() - kept.at < 30 * DAY && playable(kept.value as Film)) return Promise.resolve(kept.value as Film);
+		if (!refresh && kept && Date.now() - kept.at < 30 * DAY && playable(kept.value as Film)) return Promise.resolve(kept.value as Film);
 	}
 	const already = !expand && !gallery ? working.get(id) : null;
 	if (already) return already;
@@ -350,18 +390,21 @@ export function filmOf(id: number, gallery?: OpenGallery, expand = false): Promi
 		const details = await tmdbGet<Details>(`/movie/${id}`, { append_to_response: 'credits,keywords,release_dates,alternative_titles' });
 		if (!details?.title) return null;
 		const credits = filmCredits(details, details.belongs_to_collection?.id ?? null);
-		if (details.credits) saveOrderCache(creditsKey(id), credits, Date.now());
+		if (details.credits) saveOrderCache(creditsKey(id), filmMetadata(details), Date.now());
 		const year = details.release_date ? Number(details.release_date.slice(0, 4)) || null : null;
 		const explicit = mayBeExplicit(details);
 		const names = [details.title, details.original_title ?? '', ...(details.alternative_titles?.titles ?? []).map(({ title }) => title)].filter(Boolean);
 		let unavailable = false;
-		let all = explicit ? [] : await filmGrabFrames(details.title, year, details.original_title !== details.title ? details.original_title : undefined).catch(() => {
+		const all = explicit || capsOnly ? [] : await filmGrabFrames(details.title, year, details.original_title !== details.title ? details.original_title : undefined).catch(() => {
 			unavailable = true;
 			return [];
 		});
-		if (!explicit && all.length < FRAMES && (gallery || expand)) {
-			const use = async (opened: OpenGallery | null) => opened && capsMatches(opened, names, year) ? opened.frames() : [];
-			all = await use(gallery ?? null);
+		const backdrop = details.backdrop_path ?? null;
+		let selection = await pickFrames(all, backdrop);
+		if (!explicit && selection.frames.length < FRAMES && (gallery || expand)) {
+			const use = async (opened: OpenGallery | null) => opened && capsMatches(opened, names, year)
+				? pickFrames(await opened.frames(), backdrop) : selection;
+			selection = await use(gallery ?? null);
 			if (!gallery && year) {
 				const index = await capsIndex();
 				if (!index.length) unavailable = true;
@@ -371,13 +414,13 @@ export function filmOf(id: number, gallery?: OpenGallery, expand = false): Promi
 						unavailable = true;
 						return null;
 					});
-					all = await use(opened);
-					if (all.length >= FRAMES) break;
+					selection = await use(opened);
+					if (selection.frames.length >= FRAMES) break;
 				}
 			}
 		}
-		if (unavailable && all.length < FRAMES) return null;
-		const { frames, complete } = await pickFrames(all, details.backdrop_path ?? null);
+		const { frames, complete } = selection;
+		if (unavailable && frames.length < FRAMES) return null;
 		const film: Film = {
 			id: details.id,
 			title: details.title,
@@ -414,10 +457,10 @@ const seenCount = (play: Play) => (play.done ? FRAMES : Math.min(FRAMES, play.tr
  * The page's addresses for them: through Catalog (/api/games/movie/frame), never Film Grab's own,
  * whose file names can say the film ("Captain_Fantastic_009.jpg"), and only those seen so far.
  */
-const seenFrames = (round: string, play: Play, filmId: number) =>
+const seenFrames = (round: string, play: Play, film: Film) =>
 	// (The day's addresses carry a mark of the film, which doesn't say which: the same address for
 	// another film's frame showed the one the browser had kept.)
-	Array.from({ length: seenCount(play) }, (_, n) => `/api/games/movie/frame?round=${encodeURIComponent(round)}&n=${n}${round === 'today' ? `&v=${seed(`${today()}|${filmId}`).toString(36)}` : ''}`);
+	Array.from({ length: seenCount(play) }, (_, n) => `/api/games/movie/frame?round=${encodeURIComponent(round)}&n=${n}${round === 'today' ? `&v=${seed(`${today()}|${film.id}|${film.frames[n]}`).toString(36)}` : ''}`);
 
 /** Film Grab's address for a frame the round has shown ("today" for the day's film), or null. */
 export async function frameAddress(round: string, n: number): Promise<string | null> {
@@ -452,17 +495,21 @@ async function judge(film: Film, guess: Guess, play: Play) {
 		const guessed = await creditsOf(id);
 		const collection = guessed ? guessed.collection : (getOrderCache(filmKey(id))?.value as Film | undefined)?.collection;
 		const hints = filmHints(film.directorIds && film.studioIds ? roundCredits(film) : cachedCredits(film.id) ?? roundCredits(film), guessed);
-		return { series: Boolean(collection && collection === film.collection), hints };
+		const answer = guessed && hints.includes('director') ? await creditsOf(film.id) : null;
+		return {
+			series: Boolean(collection && collection === film.collection), hints,
+			sameCut: Boolean(answer && guessed && sameFilmCut(answer, guessed))
+		};
 	});
 }
 
 /** Films for the guess box. */
 export function searchFilms(query: string) {
 	const known = getOrderCache('movie-game-filmgrab-index1')?.value as Record<string, number[]> | undefined;
-	return filmSearch(query, async (text) => {
-		const answer = await tmdbGet<{ results?: Candidate[] }>('/search/movie', { query: text, include_adult: 'false' });
-		return answer ? answer.results ?? [] : null;
-	}, {
+	return filmSearch(query, (text, primary) => movieSearchPages(
+		(page) => tmdbGet<{ results?: Candidate[]; total_pages?: number }>('/search/movie', { query: text, include_adult: 'false', page: String(page) }),
+		primary ? 5 : 1
+	), {
 		lookup: async (text) => {
 			const answer = await tmdbGet<{ results?: Collection[] }>('/search/collection', { query: text, include_adult: 'false' });
 			return answer ? answer.results ?? [] : null;
@@ -481,7 +528,7 @@ export function searchFilms(query: string) {
 			const key = `movie-game-collection2|${id}`;
 			const kept = getOrderCache(key);
 			if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as Candidate[];
-			const answer = await tmdbGet<{ parts?: (Candidate & { adult?: boolean })[] }>(`/collection/${id}`);
+			const answer = await tmdbGet<{ parts?: Candidate[] }>(`/collection/${id}`);
 			if (!answer) return null;
 			const films = (answer.parts ?? []).filter((part) => !part.adult);
 			saveOrderCache(key, films, Date.now());
@@ -505,22 +552,36 @@ function readJson<T>(text: string | undefined, fallback: T): T {
 }
 
 const picking = new Map<string, Promise<Film | null>>();
+let checkedDaily: { date: string; film: Film } | undefined;
+
+async function verifyDaily(film: Film): Promise<Film | null> {
+	const pictures = await Promise.all(film.frames.map(framePicture));
+	if (pictures.every(isUsablePicture)) return film;
+	const caps = isCapsFrame(film.frames[0]);
+	const refreshed = await filmOf(film.id, undefined, caps, true, caps);
+	const pinned = new Set(film.frames.filter((_, i) => isUsablePicture(pictures[i])));
+	const spares = refreshed?.frames.filter((address) => !pinned.has(address)) ?? [];
+	const frames = film.frames.map((address, i) => isUsablePicture(pictures[i]) ? address : spares.shift() ?? '');
+	return frames.every(Boolean) ? { ...film, frames } : null;
+}
 
 /** The day's film, picked once and kept; never one of the last 300 days'. */
 function filmOfTheDay(date: string): Promise<Film | null> {
+	if (checkedDaily?.date === date) return Promise.resolve(checkedDaily.film);
 	const dayKey = `movie-game-day3|${date}`;
 	const kept = getOrderCache(dayKey)?.value as Film | number | undefined;
-	if (typeof kept === 'object' && kept) return Promise.resolve(kept);
-	if (kept) {
-		const legacy = getOrderCache(`movie-game-film3|${kept}`)?.value as Film | undefined;
-		return (playable(legacy ?? null) ? Promise.resolve(legacy as Film) : filmOf(kept)).then((film) => {
-			if (playable(film)) saveOrderCache(dayKey, film, Date.now());
-			return film;
-		});
-	}
 	const already = picking.get(dayKey);
 	if (already) return already;
 	const work = (async () => {
+		if (kept) {
+			const legacy = typeof kept === 'object' ? kept : getOrderCache(`movie-game-film3|${kept}`)?.value as Film | undefined;
+			const film = playable(legacy ?? null) ? await verifyDaily(legacy!) :
+				typeof kept === 'number' ? await filmOf(kept, undefined, false, true) : null;
+			if (!playable(film)) return null;
+			if (film !== kept) saveOrderCache(dayKey, film, Date.now());
+			checkedDaily = { date, film };
+			return film;
+		}
 		const recentKey = 'movie-game-recent1';
 		const recent = (getOrderCache(recentKey)?.value as number[] | undefined) ?? [];
 		// The date picks a page of Easy or Normal, then a film on it; one without six frames is passed over.
@@ -530,9 +591,10 @@ function filmOfTheDay(date: string): Promise<Film | null> {
 			const ids = (await onFilmGrab(await listPage(page) ?? [])).filter((id) => !recent.includes(id));
 			if (!ids.length) continue;
 			const film = await filmOf(ids[seed(`${date}|film|${attempt}`) % ids.length]);
-			if (!playable(film)) continue;
+			if (!playable(film) || !(await framesArrive(film))) continue;
 			saveOrderCache(dayKey, film, Date.now());
 			saveOrderCache(recentKey, [...recent, film.id].slice(-300), Date.now());
+			checkedDaily = { date, film };
 			return film;
 		}
 		return null;
@@ -567,7 +629,7 @@ export async function todayOf(): Promise<Round | null> {
 	const saved = readJson<{ date: string; film?: number; play: Play } | null>(mine('movieToday'), null);
 	const play = saved?.date === date && saved.film === film.id ? saved.play : { tries: [], done: false, won: false };
 	const stats = { ...emptyStats(), ...readJson<Partial<Stats>>(mine('movieStats'), {}), best: bestOf('freeze-day') };
-	return { token: null, frames: seenFrames('today', play, film.id), play, answer: play.done ? await answerOf(film) : null, streak: stats.streak, best: stats.best, stats, msToNext: msToMidnight() };
+	return { token: null, frames: seenFrames('today', play, film), play, answer: play.done ? await answerOf(film) : null, streak: stats.streak, best: stats.best, stats, msToNext: msToMidnight() };
 }
 
 export async function guessToday(guess: Guess): Promise<Round | null> {
@@ -601,7 +663,7 @@ type Pick = { film: Film; reset: boolean };
 const searching = { waiting: true } as const;
 type Search = Pick | typeof searching | null;
 type CandidateGroup = { page: number } | { gallery: Gallery } | { id: number };
-type Scan = { groups: Generator<CandidateGroup>; ids: number[]; tried: Set<string>; unavailable: boolean; reset: boolean; lastPick?: Pick };
+type Scan = { groups: AsyncGenerator<CandidateGroup>; ids: number[]; tried: Set<string>; unavailable: boolean; reset: boolean; lastPick?: Pick };
 const scans = new Map<string, Scan>();
 const ahead = new Map<string, Promise<Search>>();
 
@@ -609,20 +671,23 @@ const ahead = new Map<string, Promise<Search>>();
 const endlessBest = (): Partial<Record<Level, number>> => bestsUnder('freeze|');
 const streakKey = (round: EndlessRound) => `${round.profile}|freeze|${round.level}`;
 
-async function galleryId(gallery: Gallery): Promise<number | null> {
-	const key = `movie-game-caps-id1|${gallery.url}`;
+type GalleryFilm = { id: number; votes: number };
+
+async function galleryFilm(gallery: Gallery): Promise<GalleryFilm | null> {
+	const key = `movie-game-caps-film2|${gallery.url}`;
 	const cached = getOrderCache(key);
-	if (cached && Date.now() - cached.at < 30 * DAY) return cached.value as number | null;
+	if (cached && Date.now() - cached.at < 30 * DAY) return cached.value as GalleryFilm | null;
 	const answer = await tmdbGet<{ results?: Candidate[] }>('/search/movie', {
 		query: gallery.name, year: String(gallery.year), include_adult: 'false'
 	});
 	if (!answer?.results) throw new Error('TMDB gallery lookup failed');
-	const id = answer.results
-		.filter((film) => capsMatches({ title: gallery.name, year: gallery.year }, [film.title, film.original_title ?? ''], Number(film.release_date?.slice(0, 4))))
+	const match = answer.results
+		.filter((film) => !film.adult && capsMatches({ title: gallery.name, year: gallery.year }, [film.title, film.original_title ?? ''], Number(film.release_date?.slice(0, 4))))
 		.sort((a, b) => Number(b.release_date?.startsWith(String(gallery.year))) - Number(a.release_date?.startsWith(String(gallery.year))) ||
-			(b.vote_count ?? 0) - (a.vote_count ?? 0))[0]?.id ?? null;
-	saveOrderCache(key, id, Date.now());
-	return id;
+			(b.vote_count ?? 0) - (a.vote_count ?? 0))[0];
+	const film = match ? { id: match.id, votes: match.vote_count ?? 0 } : null;
+	saveOrderCache(key, film, Date.now());
+	return film;
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -633,37 +698,45 @@ function shuffle<T>(items: T[]): T[] {
 	return items;
 }
 
-async function startScan(level: Level, reset: boolean): Promise<Scan> {
-	const [first, last] = LEVELS.find(({ value }) => value === level)!.pages;
-	const pages = level === 'mine' ? [] : shuffle(Array.from({ length: last - first + 1 }, (_, i) => first + i));
+function startScan(level: Level, reset: boolean): Scan {
+	const { pageCount } = LEVELS.find(({ value }) => value === level)!;
+	const pages = shuffle(Array.from({ length: pageCount }, (_, i) => 1 + i));
 	const library = level === 'mine' ? shuffle(libraryFilmIds()) : [];
-	const galleries = level === 'hard' ? shuffle([...await capsIndex()]) : [];
-	const unavailable = level === 'hard' && !galleries.length;
-	function* groups(): Generator<CandidateGroup> {
+	let galleries: Gallery[] | undefined;
+	const extra = level !== 'mine' ? capsIndex().catch(() => []).then((index) => {
+		galleries = shuffle([...index]);
+		if (!index.length) scan.unavailable = true;
+	}) : null;
+	async function* groups(): AsyncGenerator<CandidateGroup> {
 		for (const id of library) yield { id };
-		for (let i = 0; i < Math.max(pages.length, galleries.length); i++) {
-			if (i < galleries.length) yield { gallery: galleries[i] };
-			if (i < pages.length) yield { page: pages[i] };
+		let page = 0;
+		let gallery = 0;
+		while (page < pages.length || (extra && (!galleries || gallery < galleries.length))) {
+			if (page < pages.length) yield { page: pages[page++] };
+			else if (!galleries) await extra;
+			if (galleries && gallery < galleries.length) yield { gallery: galleries[gallery++] };
 		}
 	}
-	return { groups: groups(), ids: [], tried: new Set(), unavailable, reset };
+	const scan: Scan = { groups: groups(), ids: [], tried: new Set(), unavailable: false, reset };
+	return scan;
 }
 
 async function findFilm(level: Level, key: string): Promise<Search> {
 	const cycle = readCycle(key);
-	let scan = scans.get(key) ?? await startScan(level, false);
+	let scan = scans.get(key) ?? startScan(level, false);
 	scans.set(key, scan);
 	let seen = new Set(scan.reset ? [] : cycle.seen);
 	let missingPictures = 0;
+	const range = LEVELS.find(({ value }) => value === level)!;
 	const started = Date.now();
-	for (let attempts = 0; attempts < 20 && Date.now() - started < 5000;) {
+	for (let attempts = 0, inspected = 0; attempts < 20 && inspected < 150 && Date.now() - started < 5000; inspected++) {
 		const nextId = scan.ids.pop();
-		const next = nextId === undefined ? scan.groups.next() : { done: false as const, value: { id: nextId } as CandidateGroup };
+		const next = nextId === undefined ? await scan.groups.next() : { done: false as const, value: { id: nextId } as CandidateGroup };
 		if (next.done) {
 			scans.delete(key);
 			if (scan.reset && !scan.unavailable && scan.lastPick) return scan.lastPick;
 			if (scan.unavailable || scan.reset || !cycle.seen.length) return null;
-			scan = await startScan(level, true);
+			scan = startScan(level, true);
 			scans.set(key, scan);
 			seen = new Set();
 			continue;
@@ -672,7 +745,7 @@ async function findFilm(level: Level, key: string): Promise<Search> {
 		try {
 			if ('page' in candidate) {
 				attempts++;
-				const page = await listPage(candidate.page);
+				const page = await listPage(candidate.page, level === 'mine' ? undefined : level);
 				if (!page) scan.unavailable = true;
 				else {
 					scan.ids = shuffle((await onFilmGrab(page)).filter((id) => !seen.has(id) && !scan.tried.has(String(id))));
@@ -681,8 +754,10 @@ async function findFilm(level: Level, key: string): Promise<Search> {
 				continue;
 			}
 			const gallery = 'gallery' in candidate ? candidate.gallery : undefined;
-			if (gallery && !getOrderCache(`movie-game-caps-id1|${gallery.url}`)) attempts++;
-			const id = 'id' in candidate ? candidate.id : await galleryId(candidate.gallery);
+			if (gallery && !getOrderCache(`movie-game-caps-film2|${gallery.url}`)) attempts++;
+			const matched = gallery ? await galleryFilm(gallery) : null;
+			const id = 'id' in candidate ? candidate.id : matched &&
+				matched.votes >= range.minVotes && (range.maxVotes === undefined || matched.votes <= range.maxVotes) ? matched.id : null;
 			if (!id || seen.has(id)) continue;
 			const item = gallery ? gallery.url : String(id);
 			if (scan.tried.has(item)) continue;
@@ -690,7 +765,10 @@ async function findFilm(level: Level, key: string): Promise<Search> {
 			attempts++;
 			const opened = gallery ? await capsGallery(gallery, true) : undefined;
 			if (gallery && !opened) continue;
-			const film = await filmOf(id, opened ?? undefined, level === 'mine');
+			let film = await filmOf(id, opened ?? undefined, level === 'mine');
+			if (playable(film) && !(await framesArrive(film))) {
+				film = await filmOf(id, opened ?? undefined, level === 'mine', true);
+			}
 			if (!film) scan.unavailable = true;
 			if (!playable(film)) continue;
 			if (!(await framesArrive(film))) {
@@ -722,7 +800,7 @@ export function warm(level: Level) {
 async function endlessRound(token: string, round: EndlessRound): Promise<Round> {
 	return {
 		token,
-		frames: seenFrames(token, round.play, round.film.id),
+		frames: seenFrames(token, round.play, round.film),
 		frameCredit: isCapsFrame(round.film.frames[0]) ? SCREENCAPS_CREDIT : undefined,
 		play: round.play,
 		answer: round.play.done ? await answerOf(round.film) : null,
@@ -736,11 +814,22 @@ export async function newRound(level: Level): Promise<Round | typeof searching |
 	const key = cycleKey(profile, 'freeze', level);
 	warm(level);
 	const ready = ahead.get(key);
-	const pick = await ready;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const pick = await Promise.race([
+		ready,
+		new Promise<typeof searching>((resolve) => { timer = setTimeout(() => resolve(searching), 1_250); })
+	]).finally(() => clearTimeout(timer));
 	if (!pick || 'waiting' in pick) return pick ?? null;
-	if (ahead.get(key) !== ready) return newRound(level);
-	const { film, reset } = pick;
+	const pictures = await frameDetails(pick.film.frames);
+	const readyFrames = [...pictures.values()].every(isUsablePicture);
+	if (ahead.get(key) !== ready) return searching;
+	const { reset } = pick;
+	const film = { ...pick.film, frames: readableOpening(pick.film.frames, (address) => pictures.get(address)?.detail ?? 0) };
 	ahead.delete(key);
+	if (!readyFrames) {
+		warm(level);
+		return searching;
+	}
 	savePick(key, readCycle(key), film.id, reset);
 	if (reset) scans.delete(key);
 	warm(level);
@@ -766,13 +855,41 @@ export async function guessRound(token: string, guess: Guess): Promise<Round | n
 /** Endless: the best streak per level (for the page's first look). */
 export const bestStreaks = endlessBest;
 
-/** A few frames of well-known films (never today's), for the Games page. */
-export async function framesForShow(count = 6): Promise<string[]> {
-	const todayPick = getOrderCache(`movie-game-day3|${today()}`)?.value as Film | number | undefined;
+let previews: { key: string; frames: Promise<string[]> } | undefined;
+
+/** A few frames of well-known films (never a pinned Daily), for the Games page. */
+export function framesForShow() {
+	const date = today();
+	const todayPick = getOrderCache(`movie-game-day3|${date}`)?.value as Film | number | undefined;
 	const todayId = typeof todayPick === 'number' ? todayPick : todayPick?.id;
-	const pages = await Promise.all([1, 2].map(listPage));
+	const key = `${date}|${todayId ?? ''}`;
+	if (previews?.key === key) return previews;
+	const cacheKey = 'freeze-previews1';
+	const saved = getOrderCache(cacheKey)?.value as { key: string; addresses: string[] } | undefined;
+	const frames = (saved?.key === key ? Promise.resolve(saved.addresses) : pickPreviews(todayId)).catch(() => []).then((addresses) => {
+		if (saved?.key !== key && addresses.length && previews?.frames === frames) saveOrderCache(cacheKey, { key, addresses }, Date.now());
+		if (!addresses.length && previews?.frames === frames) previews = undefined;
+		return addresses;
+	});
+	return previews = { key, frames };
+}
+
+export function previewManifest() {
+	const { key, frames } = framesForShow();
+	return {
+		key,
+		addresses: frames.then((addresses) => addresses.map((address, n) =>
+			`/api/games/movie/previews?n=${n}&v=${seed(`${key}|${address}`).toString(36)}`)),
+		frames
+	};
+}
+
+async function pickPreviews(todayId?: number) {
+	const pages = await Promise.all([1, 2].map((page) => listPage(page)));
 	const ids = (await onFilmGrab(pages.flatMap((page) => page ?? []))).filter((id) => id !== todayId);
-	const picked = ids.sort(() => Math.random() - 0.5).slice(0, count);
+	const picked = shuffle(ids).slice(0, 3);
 	const films = await Promise.all(picked.map((id) => filmOf(id).catch(() => null)));
-	return films.filter(playable).map((film) => film.frames[FRAMES - 1]);
+	const addresses = films.filter(playable).map((film) => film.frames[FRAMES - 1]);
+	const usable = await Promise.all(addresses.map(async (address) => isUsablePicture(await framePicture(address))));
+	return addresses.filter((_, i) => usable[i]);
 }

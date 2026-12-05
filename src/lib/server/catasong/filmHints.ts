@@ -1,5 +1,5 @@
 export type Credits = {
-	credits?: { crew?: { id?: number; job?: string; name?: string }[] };
+	credits?: { crew?: { id?: number; job?: string; name?: string }[]; cast?: { id?: number }[] };
 	production_companies?: { id?: number }[];
 };
 

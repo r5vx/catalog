@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { mixWeekly } from '$lib/mixWeekly';
+	import { largeHomeBackdrop } from '$lib/homeBackdrop';
 	import BackBar from '$lib/BackBar.svelte';
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import { playHref } from '$lib/tv/tiles';
@@ -66,6 +67,7 @@
 
 	/** The week's biggest releases with a wide picture, taken in turn from each list. */
 	let hero = $state<(Item & { tag: string })[]>([]);
+	let heroBackdrops = $state<Record<string, string | undefined>>({});
 	let shown = $state(0);
 	let pending = $state(4);
 	let hovered = $state(false);
@@ -105,6 +107,12 @@
 			hero = mixWeekly(buckets, 8);
 			pending -= 1;
 		}));
+		return () => (gone = true);
+	});
+	$effect(() => {
+		heroBackdrops = {};
+		let gone = false;
+		void data.heroBackdrops.then((backdrops) => { if (!gone) heroBackdrops = backdrops; });
 		return () => (gone = true);
 	});
 	$effect(() => {
@@ -161,7 +169,16 @@
 	onfocusin={() => (focused = true)} onfocusout={(event) => { focused = event.currentTarget.contains(event.relatedTarget as Node | null); }}>
 	<div class="backdrops" aria-hidden="true">
 		{#each hero as item, i (item.key)}
-			<img src={item.backdrop} alt="" class:on={i === shown} loading={i < 2 ? 'eager' : 'lazy'} />
+			{#if item.backdrop}
+				{@const backdrop = heroBackdrops[item.key] ?? item.backdrop}
+				{@const large = largeHomeBackdrop(backdrop)}
+				<picture class:on={i === shown}>
+					{#if large}
+						<source media="(min-width: 1500px), (min-resolution: 1.5dppx)" srcset={large} />
+					{/if}
+					<img src={backdrop} alt="" loading={i < 2 ? 'eager' : 'lazy'} />
+				</picture>
+			{/if}
 		{/each}
 	</div>
 	<div class="hero-shade" aria-hidden="true"></div>
@@ -361,50 +378,39 @@
 	.hero.empty { min-height: 180px; }
 	.failure { color: var(--ink-soft); }
 	.failure button { font: inherit; color: inherit; text-decoration: underline; cursor: pointer; background: none; border: 0; padding: 0 4px; }
-	/* ------------------------------------------------------------ the hero: the week's biggest, drifting */
+	/* ------------------------------------------------------------ the hero */
 	.hero {
 		position: relative;
 		min-height: clamp(300px, 46vh, 520px);
 		border-radius: 18px;
 		overflow: hidden;
-		background: var(--sunk);
+		background: #151719;
 		isolation: isolate;
 		display: flex;
 		align-items: flex-end;
 	}
 
-	.backdrops img {
+	.backdrops picture {
 		position: absolute;
 		inset: 0;
+		opacity: 0;
+		transition: opacity 1.4s ease;
+	}
+	.backdrops picture.on { opacity: 1; }
+	.backdrops img {
+		display: block;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		opacity: 0;
-		transform: scale(1.02);
-		transition: opacity 1.4s ease;
-	}
-
-	/* The one showing fades in and slowly closes in (8 s, then the next). */
-	.backdrops img.on {
-		opacity: 1;
-		animation: close-in 9s ease-out forwards;
-	}
-
-	@keyframes close-in {
-		from {
-			transform: scale(1.02) translate(0, 0);
-		}
-		to {
-			transform: scale(1.12) translate(1.5%, 1%);
-		}
+		object-position: 66% 28%;
 	}
 
 	.hero-shade {
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(to top, rgb(0 0 0 / 82%) 0%, rgb(0 0 0 / 35%) 45%, transparent 75%),
-			linear-gradient(to right, rgb(0 0 0 / 55%), transparent 60%);
+			linear-gradient(to top, rgb(0 0 0 / 86%), transparent 76%),
+			linear-gradient(to right, rgb(0 0 0 / 62%), transparent 72%);
 	}
 
 	.hero-words {
@@ -781,6 +787,7 @@
 		.hero {
 			border-radius: 12px;
 		}
+		.backdrops img { object-position: 55% 28%; }
 
 		.update {
 			grid-template-columns: 1fr;
@@ -788,8 +795,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.backdrops img { transition: none; }
-		.backdrops img.on,
+		.backdrops picture { transition: none; }
 		.featured {
 			animation: none;
 		}

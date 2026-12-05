@@ -1,4 +1,6 @@
 <script lang="ts">
+	import '$lib/arcade-game.css';
+	import GameSwitcher from '$lib/GameSwitcher.svelte';
 	/*
 	 * Freeze Frame (Games → guess the movie): six frames from one film. The first is seen, and
 	 * each miss or skip shows the next; six tries. Another film of the same series shows yellow.
@@ -33,6 +35,7 @@
 	/** Which of the frames seen is on screen. */
 	let shown = $state(0);
 	let sending = $state(false);
+	let showLeader = $state(false);
 
 	let typed = $state('');
 	let suggestions = $state<Film[]>([]);
@@ -53,9 +56,6 @@
 	);
 	let roundRequest = 0;
 	onDestroy(() => { roundRequest++; });
-
-	/** Endless: the next round, asked for while this one is played, so Next is instant. */
-	let started = $state(false);
 
 	const play = $derived(round?.play ?? { tries: [], done: false, won: false });
 	const frame = $derived(round?.frames[shown] ?? null);
@@ -125,41 +125,49 @@
 		const next = await getJson<Round | { empty: true }>('/api/games/movie?do=today');
 		if (request !== roundRequest) return;
 		take(next);
+		showLeader = Boolean(round && !play.done && !play.tries.length);
 		loading = false;
 	}
 
-	async function nextRound() {
+	async function nextRound(focus = false) {
+		if (loading) return;
+		showLeader = false;
 		const request = ++roundRequest;
 		const forLevel = level;
-		started = true;
 		loading = true;
+		problem = '';
 		sending = false;
 		clearSearch();
 		let next: Round | { empty: true } | { waiting: true } | null;
+		const signal = AbortSignal.timeout(30_000);
 		do {
-			next = await getJson<Round | { empty: true } | { waiting: true }>(`/api/games/movie?do=round&level=${forLevel}`);
+			next = await getJson<Round | { empty: true } | { waiting: true }>(`/api/games/movie?do=round&level=${forLevel}`, { signal });
 			if (request !== roundRequest) return;
 			if (next && 'waiting' in next) await new Promise((resolve) => setTimeout(resolve, 1000));
-		} while (request === roundRequest && next && 'waiting' in next);
+		} while (!signal.aborted && request === roundRequest && next && 'waiting' in next);
 		if (request !== roundRequest) return;
-		if (!next || !('waiting' in next)) take(next);
+		if (signal.aborted) problem = 'Still looking for a film. Try again.';
+		else {
+			take(next && !('waiting' in next) ? next : null);
+			showLeader = Boolean(next && !('waiting' in next) && !('empty' in next) && !next.play.done);
+		}
 		loading = false;
-		if (round) queueMicrotask(() => guessEl?.focus());
+		if (round && focus) queueMicrotask(() => guessEl?.focus());
 	}
 
 	function changeLevel(next: Level) {
 		if (next === level) return;
 		level = next;
 		void fetch(`/api/games/movie?do=warm&level=${next}`);
-		if (started) void nextRound();
+		loading = false;
+		void nextRound();
 	}
 
 	function changeMode(next: 'daily' | 'endless') {
 		if ((next === 'endless') === endless) return;
-		void goto(next === 'endless' ? '?m=endless' : '?', { replaceState: true, noScroll: true });
+		void goto(next === 'daily' ? '?m=daily' : '?m=endless', { replaceState: true, noScroll: true });
 	}
 
-	// The day's game straight away; Endless once Start is pressed.
 	$effect(() => {
 		const mode = data.mode;
 		untrack(() => {
@@ -169,13 +177,14 @@
 			clearSearch();
 			round = null;
 			empty = false;
-			started = false;
 			if (mode === 'daily') void loadToday();
+			else void nextRound();
 		});
 	});
 
 	async function send(guess: Film | null) {
 		if (!round || play.done || sending) return;
+		showLeader = false;
 		sending = true;
 		const request = roundRequest;
 		clearSearch();
@@ -231,7 +240,10 @@
 		if (!round || event.target instanceof HTMLInputElement) return;
 		if (event.key === 'ArrowLeft') shown = Math.max(0, shown - 1);
 		else if (event.key === 'ArrowRight') shown = Math.min(round.frames.length - 1, shown + 1);
-		else if (event.key === 'Enter' && endless && play.done) void nextRound();
+		else if (event.key === 'Enter' && endless && play.done && !(event.target instanceof Element && event.target.closest('button, a, summary'))) {
+			event.preventDefault();
+			void nextRound(true);
+		}
 	}
 
 	/** What the frame button says about that try. */
@@ -263,7 +275,7 @@
 		return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 	});
 
-	const pageOf = (id: number) => withBack(`/title/tmdb/movie:${id}`, endless ? '/games/movie?m=endless' : '/games/movie');
+	const pageOf = (id: number) => withBack(`/title/tmdb/movie:${id}`, endless ? '/games/movie' : '/games/movie?m=daily');
 	const verdictText = $derived(play.won ? (play.tries.length ? `Got it on frame ${play.tries.length + 1}` : 'First frame') : 'The film was');
 	const mostByFrame = $derived(Math.max(1, ...(round?.stats?.byFrame ?? [])));
 </script>
@@ -272,17 +284,14 @@
 	<title>Freeze Frame</title>
 </svelte:head>
 
-<svelte:window onkeydown={onPageKey} />
+<svelte:window onkeydown={(event) => { showLeader = false; onPageKey(event); }} onpointerdown={() => (showLeader = false)} />
 
-<div class="page">
-	{#if frame}<div class="ambient" style:background-image="url('{frame}')" aria-hidden="true"></div>{/if}
-
+<div class="page arcade-game">
 	<div class="content">
-		<a class="back" href="/games">← Games</a>
+		<GameSwitcher current="freeze" />
 
 		<header class="top">
-			<h1 class="title">Freeze Frame</h1>
-			<p class="lede">Six frames from one film. Each miss shows another.</p>
+			<h1 class="title"><span>Freeze Frame</span></h1>
 		</header>
 
 		<div class="pickers">
@@ -312,21 +321,32 @@
 				</div>
 			{/if}
 
-			{#if endless && !started}
+			{#if empty || (!round && problem && !loading)}
 				<div class="intro">
-					<button type="button" class="start" onclick={nextRound}>Start</button>
-				</div>
-			{:else if empty}
-				<div class="intro">
-					<p class="note">No film ready right now.</p>
-					{#if endless}<button type="button" class="start" disabled={loading} onclick={nextRound}>Try again</button>{/if}
+					{#if !problem}<p class="note">No film ready right now.</p>{/if}
+					<button type="button" class="start" disabled={loading} onclick={() => endless ? nextRound() : loadToday()}>Try again</button>
 				</div>
 			{:else if !round}
-				<div class="screen loading-screen" aria-busy="true"><span class="spinner"></span></div>
+				<div class="arcade-desk">
+					<div class="arcade-panel arcade-media">
+						<div class="screen loading-screen" aria-busy="true"><span class="spinner"></span></div>
+					</div>
+				</div>
 			{:else}
+				<div class="arcade-desk">
+				<div class="arcade-panel arcade-media">
 				<div class="screen">
 					{#key frameSrc}
-						{#if frameSrc && !frameBroken}<img class="frame" src={frameSrc} alt="Frame {shown + 1} of the film" onerror={frameError} />{/if}
+						{#if frameSrc && !frameBroken}
+							<img class="frame" src={frameSrc} width="320" height="180" alt="Frame {shown + 1} of the film" onload={(event) => event.currentTarget.classList.add('projected')} onerror={frameError} />
+							<div class="projector-light" aria-hidden="true"></div>
+							<div class="light-leak" aria-hidden="true"></div>
+							{#if showLeader}
+								<div class="leader" aria-hidden="true" onanimationend={(event) => { if (event.target === event.currentTarget) showLeader = false; }}>
+									<span>3</span><span>2</span><span>1</span>
+								</div>
+							{/if}
+						{/if}
 					{/key}
 					{#if frameFailed}
 						<div class="frame-failed">
@@ -334,7 +354,6 @@
 							<button type="button" class="retry" onclick={retryFrame}>Retry</button>
 						</div>
 					{:else if loading || frameBroken}<span class="spinner over"></span>{/if}
-					<span class="frame-count tabular">{shown + 1} / {data.frames}</span>
 				</div>
 
 				<div class="frame-buttons" role="group" aria-label="Frames">
@@ -347,20 +366,25 @@
 							disabled={look === 'locked'}
 							aria-label="Frame {i + 1}"
 							aria-pressed={i === shown}
-							onclick={() => (shown = i)}>{i + 1}</button>
+							onclick={() => (shown = i)}>{String(i + 1).padStart(2, '0')}</button>
 					{/each}
 				</div>
+				<p class="credit">Frames from {round.frameCredit ?? 'Film Grab'} · Films from TMDB</p>
+				</div>
 
+				<div class="arcade-panel arcade-console">
 				{#if !play.done}
 					<div class="guess-row">
 						<div class="guess">
+							<label class="arcade-field" for="film-guess">Film title</label>
 							<input
+								id="film-guess"
 								bind:this={guessEl}
 								bind:value={typed}
 								oninput={onInput}
 								onkeydown={onGuessKey}
 								type="text"
-								placeholder="Which film is this?"
+								placeholder="Search for a movie"
 								aria-label="Your guess"
 								autocomplete="off"
 								spellcheck="false"
@@ -382,13 +406,20 @@
 								<p role="status">{searchStatus}</p>
 							{/if}
 						</div>
+						<button type="button" class="arcade-submit" disabled={sending || !suggestions[highlighted]} onclick={() => send(suggestions[highlighted])}>
+							Submit guess
+							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16v9H4zM4 11l-1-4 16-4 1 4zM7 6l3 3m3-5 3 4M4 14h16"/></svg>
+						</button>
 						<button type="button" class="ghost" disabled={sending} onclick={() => send(null)}>
-							{play.tries.length === data.frames - 1 ? 'Give up' : 'Skip'}
+							{play.tries.length === data.frames - 1 ? 'Give up' : 'Reveal next frame'}
+							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><circle cx="11" cy="7" r="1.4"/><circle cx="7" cy="13" r="1.4"/><circle cx="15" cy="13" r="1.4"/><path d="M11 19h10"/></svg>
 						</button>
 					</div>
 				{/if}
 
-				{#if play.tries.length}
+				{#if play.tries.some((attempt) => attempt.verdict !== 'skip')}
+					<details class="attempts" open={!play.done}>
+					<summary>Guesses</summary>
 					<ol class="tries">
 						{#each play.tries as tried, i (i)}
 							<li class={tried.verdict} class:related={Boolean(tried.hints?.length)}>
@@ -405,6 +436,7 @@
 							</li>
 						{/each}
 					</ol>
+					</details>
 				{/if}
 
 				{#if round.answer}
@@ -417,7 +449,7 @@
 							<p class="facts">{[round.answer.collection, round.answer.year, round.answer.director ? `Directed by ${round.answer.director}` : ''].filter(Boolean).join(' · ')}</p>
 							<div class="answer-actions">
 								{#if endless}
-									<button type="button" class="next" onclick={nextRound}>Next</button>
+									<button type="button" class="next" disabled={loading} onclick={() => nextRound(true)}>{loading ? 'Finding a film…' : 'Next'}</button>
 								{:else}
 									<button type="button" class="next" onclick={() => changeMode('endless')}>Play Endless</button>
 								{/if}
@@ -428,7 +460,8 @@
 					</div>
 
 					{#if !endless && round.stats?.played}
-						<div class="history">
+						<details class="history">
+							<summary>Daily stats</summary>
 							<div class="history-top tabular">
 								<span><strong>{round.stats.played}</strong> played</span>
 								<span><strong>{Math.round((round.stats.won / round.stats.played) * 100)}%</strong> won</span>
@@ -441,86 +474,74 @@
 									</li>
 								{/each}
 							</ol>
-						</div>
+						</details>
 					{/if}
 				{/if}
+				</div>
+				</div>
 			{/if}
 
 			{#if problem}<p class="note bad" role="alert">{problem}</p>{/if}
 		</section>
-
-		<p class="credit">Frames from {round?.frameCredit ?? 'Film Grab'}. Films from TMDB.</p>
 	</div>
 </div>
 
 <style>
 	.page {
-		--ff-hot: #ffb547;
-		--ff-deep: #ff5e3a;
+		--paper: #151413;
+		--surface: #211e1a;
+		--surface-2: #2c2620;
+		--ink: #f6ece3;
+		--ink-soft: #cbc0b1;
+		--ink-faint: #bfb1a0;
+		--rule: #473b30;
+		--rule-firm: #66523d;
+		--ff-hot: #ffbe81;
+		--ff-deep: #da854e;
+		--ff-title: Georgia, serif;
+		--arcade-tone: var(--ff-hot);
+		--arcade-tone-ink: #231913;
+		--arcade-well: #181511;
+		--arcade-radius: 5px;
+		--arcade-slot: 2px;
 		position: relative;
 		min-height: 100%;
 		isolation: isolate;
 	}
-	/* The frame on screen, blurred and faint behind everything. */
-	.ambient {
-		position: fixed;
-		inset: -60px;
-		z-index: -1;
-		background-size: cover;
-		background-position: center;
-		filter: blur(60px) saturate(1.4);
-		opacity: 0.28;
-		transition: background-image 0.6s ease;
-		pointer-events: none;
-	}
 	.content {
 		position: relative;
-		max-width: 860px;
+		max-width: 1200px;
 		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
 		gap: 18px;
 		padding-bottom: 40px;
 	}
-	.back {
-		align-self: flex-start;
-		font-size: 0.85rem;
-		color: var(--ink-soft);
-		text-decoration: none;
-		padding: 6px 12px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--surface) 65%, transparent);
-		backdrop-filter: blur(8px);
-	}
-	.back:hover {
-		color: var(--ink);
-	}
 	.title {
 		margin: 0;
-		font-family: var(--display);
+		font-family: var(--ff-title);
+		font-weight: 400;
 		font-size: clamp(2.4rem, 6.5vw, 3.6rem);
 		line-height: 1.12;
 		padding-bottom: 0.12em;
 		letter-spacing: -0.02em;
-		background: linear-gradient(100deg, var(--ff-hot), #fff 45%, var(--ff-hot) 60%, var(--ff-deep));
-		background-size: 250% 100%;
-		-webkit-background-clip: text;
+		color: #ffe0b4;
+	}
+	.title span {
+		display: inline-block;
+		background: linear-gradient(112deg, #d4a773 24%, #ffe3b9 44%, #fff5df 51%, #f8c386 59%, #d4a773 76%);
+		background-size: 220% 100%;
+		background-position: 90% 50%;
 		background-clip: text;
 		color: transparent;
-		animation: shimmer 7s ease-in-out infinite; animation-play-state: var(--decor-play, running);
+		filter: drop-shadow(0 2px 0 #693d24) drop-shadow(0 0 10px #ffc07f38);
+		animation: marquee-sweep 9s ease-in-out infinite;
 	}
-	@keyframes shimmer {
-		0%,
-		100% {
-			background-position: 100% 0;
-		}
-		50% {
-			background-position: 0 0;
-		}
-	}
-	.lede {
-		margin: 8px 0 0;
-		color: var(--ink-soft);
+	@keyframes marquee-sweep {
+		0%, 13% { background-position: 95% 50%; }
+		32%, 100% { background-position: 5% 50%; }
+		17%, 24% { transform: translateY(.4px); }
+		0%, 20%, 28%, 100% { transform: none; }
 	}
 	.pickers {
 		display: flex;
@@ -555,6 +576,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
+		padding: clamp(10px, 2.5vw, 22px);
+		border: 1px solid var(--rule);
+		border-top: 3px solid var(--ff-hot);
+		border-radius: 6px;
+		background: var(--surface);
 	}
 	.stats {
 		display: flex;
@@ -599,7 +625,7 @@
 	.screen {
 		position: relative;
 		aspect-ratio: 16 / 9;
-		border-radius: 14px;
+		border-radius: 3px;
 		overflow: hidden;
 		background: #000;
 		box-shadow:
@@ -613,13 +639,56 @@
 		height: 100%;
 		/* Each film's own shape, letterboxed (Film Grab's frames are 2.39:1, 1.85:1, 4:3…). */
 		object-fit: contain;
-		animation: develop 0.45s ease both;
 	}
-	@keyframes develop {
-		from {
-			opacity: 0;
-			filter: brightness(1.6) blur(6px);
-		}
+	.projector-light, .light-leak {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		opacity: 0;
+	}
+	.frame.projected + .projector-light {
+		opacity: .25;
+		background: radial-gradient(ellipse at 42% 44%, #ffdb9a10 20%, transparent 60%, #080502a6),
+			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='110' height='110'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.87' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' opacity='.13' filter='url(%23g)' d='M0 0h110v110H0z'/%3E%3C/svg%3E");
+		animation: projector-flicker 3.8s ease-in-out infinite;
+	}
+	.light-leak {
+		background: linear-gradient(108deg, #ffb56966, transparent 42%);
+	}
+	.frame.projected ~ .light-leak { animation: light-leak .36s ease-out both; }
+	@keyframes light-leak { from { opacity: .8; } to { opacity: 0; } }
+	@keyframes projector-flicker {
+		0%, 100% { opacity: .25; }
+		21%, 68% { opacity: .31; }
+		27%, 72% { opacity: .18; }
+	}
+	.leader {
+		position: absolute;
+		inset: 10px 10px auto auto;
+		width: 36px;
+		aspect-ratio: 1;
+		visibility: hidden;
+		border: 1px solid #ffe5b49c;
+		border-radius: 50%;
+		background: radial-gradient(circle, #24201bd9 54%, #8a6f52a8 57%, #24201bd9 61%);
+		color: #ffe5b4;
+		font: 600 1rem var(--arcade-mono);
+		pointer-events: none;
+	}
+	.frame.projected ~ .leader { visibility: visible; animation: light-leak 1.05s steps(1, end) both; }
+	.leader span { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; }
+	.frame.projected ~ .leader span { animation: count .35s steps(1, end); }
+	.leader span:nth-child(2) { animation-delay: .35s !important; }
+	.leader span:nth-child(3) { animation-delay: .7s !important; }
+	@keyframes count { from { opacity: 1; } to { opacity: 0; } }
+	.projection-icon {
+		width: 1rem;
+		height: 1rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 	/* A frame that didn't load after two more tries. */
 	.frame-failed {
@@ -633,16 +702,6 @@
 	}
 	.frame-failed p {
 		margin: 0;
-	}
-	.frame-count {
-		position: absolute;
-		right: 12px;
-		bottom: 10px;
-		font-size: 0.78rem;
-		padding: 3px 9px;
-		border-radius: 999px;
-		color: #fff;
-		background: rgb(0 0 0 / 0.55);
 	}
 	.loading-screen {
 		display: grid;
@@ -717,6 +776,45 @@
 		outline-offset: 2px;
 	}
 
+	.stage:has(.arcade-desk) { padding: 0; border: 0; background: none; }
+	.page .content { max-width: 1440px; }
+	.arcade-desk { grid-template-columns: minmax(0, 1fr) minmax(250px, 29%); gap: clamp(14px, 2vw, 26px); }
+	.arcade-media { border-top: 2px solid var(--ff-hot); padding: 8px; }
+	.arcade-console { grid-template-columns: minmax(0, 1fr); }
+	.arcade-console:has(.answer) .attempts { order: 1; }
+	.attempts summary, .history summary { cursor: pointer; color: var(--ink-soft); font-size: .85rem; }
+	.attempts[open] summary, .history[open] summary { margin-bottom: 10px; }
+	@media (max-width: 690px), (min-width: 901px) and (max-width: 1000px) {
+		.arcade-desk { grid-template-columns: minmax(0, 1fr); }
+	}
+	.screen::before, .screen::after {
+		content: '';
+		position: absolute;
+		z-index: 1;
+		width: 18px;
+		height: 18px;
+		border: 1px solid var(--ff-hot);
+		pointer-events: none;
+	}
+	.screen::before { top: 10px; left: 10px; border-width: 1px 0 0 1px; }
+	.screen::after { bottom: 10px; right: 10px; border-width: 0 1px 1px 0; }
+	.arcade-media .frame-buttons {
+		display: grid;
+		grid-template-columns: repeat(6, 1fr);
+		border: 0;
+		background:
+			repeating-linear-gradient(90deg, transparent 0 3px, #715b4880 3px 8px, transparent 8px 14px) left top / 100% 3px no-repeat,
+			repeating-linear-gradient(90deg, transparent 0 3px, #715b4880 3px 8px, transparent 8px 14px) left bottom / 100% 3px no-repeat,
+			#151210;
+	}
+	.arcade-media .frame-btn { width: auto; border-radius: var(--arcade-slot); font-family: var(--arcade-mono); }
+	.arcade-media .frame-btn.current { background: var(--ff-hot); color: var(--arcade-tone-ink); border-color: var(--ff-hot); outline: none; }
+	.arcade-media .frame-count { right: 23px; bottom: 13px; color: var(--ff-hot); font: 700 .72rem var(--arcade-mono); letter-spacing: .12em; }
+
+	.frame-buttons {
+		padding-block: 6px;
+		border-block: 2px dotted var(--rule-firm);
+	}
 	.guess-row {
 		display: flex;
 		gap: 8px;
@@ -909,6 +1007,7 @@
 	}
 	.answer-actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 		align-items: center;
 		margin-top: 8px;
@@ -980,12 +1079,12 @@
 		color: var(--ink-soft);
 	}
 	.note.bad {
-		color: var(--bad, #e5484d);
+		color: #e5484d;
 	}
 	.credit {
+		margin: 5px 0 0 2px;
 		font-size: 0.78rem;
 		color: var(--ink-faint);
-		text-align: center;
 	}
 	@media (max-width: 560px) {
 		.frame-btn {
@@ -1000,9 +1099,7 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.title,
-		.frame {
-			animation: none;
-		}
+		.title span, .frame.projected + .projector-light { animation: none; }
+		.light-leak, .leader { display: none; }
 	}
 </style>

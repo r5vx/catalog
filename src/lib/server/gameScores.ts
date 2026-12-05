@@ -27,7 +27,7 @@ export type Mode = 'choice' | 'typed';
 export const isMode = (value: unknown): value is Mode => value === 'choice' || value === 'typed';
 
 type Bests = Record<string, number>;
-type MineName = 'catasongToday' | 'catasongStats' | 'movieToday' | 'movieStats';
+type MineName = 'catasongToday' | 'catasongStats' | 'movieToday' | 'movieStats' | 'animeToday';
 
 function readJson<T>(text: string | undefined, fallback: T): T {
 	try {
@@ -144,7 +144,7 @@ export function noteBest(board: string, streak: number): number {
 /* ------------------------------------------------------------------ to friends */
 
 /** Typed-in Catasong genres ("q:…") stay on this computer: nobody else has the same one. */
-const shareable = (board: string) => !board.includes('|q:') && board.length <= 60;
+const shareable = (board: string) => board !== 'freeze|mine' && !board.includes('|q:') && board.length <= 60;
 
 const waiting = new Map<number, ReturnType<typeof setTimeout>>();
 /** What was last sent for each profile, so the same bests aren't sent twice. */

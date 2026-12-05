@@ -190,6 +190,11 @@
 		flex-direction: column;
 		gap: 10px;
 		align-items: center;
+		padding: 24px;
+		border: 1px solid var(--rule);
+		border-radius: 14px;
+		background: var(--surface);
+		box-shadow: var(--shadow);
 	}
 
 	.padlock {
@@ -236,18 +241,21 @@
 	/* --------------------------------------------------------- the tools */
 
 	.tools {
-		margin-top: 40px;
-		padding-top: 20px;
-		border-top: 1px solid var(--rule);
+		margin-top: 22px;
+		padding: 12px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		background: var(--surface);
 		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		align-items: flex-start;
+		flex-wrap: wrap;
+		gap: 8px;
+		align-items: center;
 	}
 
 	.locked-row {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: 12px;
 		width: 100%;

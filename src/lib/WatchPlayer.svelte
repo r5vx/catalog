@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { appleMobile, catalogDesktop, videoFromShare, youtubePage } from '$lib/youtubeDevice';
+	import { discordPlayback, type DiscordActivity } from '$lib/discordPresence.svelte';
 	import { youtubeCaptionId, youtubeCaptionOptions } from '$lib/youtubeCaptionOptions';
 	import { releaseParts } from '$lib/release';
 	import MoreButton from '$lib/MoreButton.svelte';
@@ -2881,7 +2882,7 @@
 	let stopOpen: { since: number; seen: Record<string, unknown>; waiting: PieceWait | null } | null = null;
 	let stopTimer: ReturnType<typeof setTimeout> | undefined;
 	let streamHasFrame = false;
-	let streamHasPlayed = false;
+	let streamHasPlayed = $state(false);
 	let streamSeekLoading = false;
 
 	/*
@@ -4535,6 +4536,41 @@
 	}
 
 	/* --------------------------------------------------------------- watch progress */
+
+	let discordLast: DiscordActivity | null = null;
+	$effect(() => {
+		if (!page.data.discordPresence || !desktopClient) return;
+		const playingProfile = page.data.playbackProfile === playbackProfile;
+		const show = playingProfile && !away && !inMini && !miniWaiting && !loadingEpisode &&
+			videoEl && streamUrl && streamHasPlayed && !videoEl.ended;
+		let activity: DiscordActivity | null = null;
+		if (show) {
+			const ep = !liveMode && !replayMode && showType === 'tv' ? activeEpisode : null;
+			const title = liveMode ? liveNow.name : downloaded?.title || videoTitle.replace(/ S\d+E\d+$/, '');
+			const length = fullLength();
+			const at = currentTime;
+			const paused = !playing;
+			const eligible = !paused && !liveMode && Number.isFinite(length) && length > at;
+			const now = Date.now();
+			activity = {
+				kind: liveMode ? 'live' : 'video',
+				title,
+				paused,
+				episode: ep ? `S${ep.season} E${ep.episode}${nameOf(ep) ? ` · ${nameOf(ep)}` : ''}`
+					: downloaded?.kind === 'episode' ? `S${downloaded.season} E${downloaded.episode}` : undefined,
+				poster: downloaded?.poster || (replayMode ? replayPoster : watchPosterUrl),
+				...(eligible ? { start: now - at * 1000 / playbackRate, end: now + (length - at) * 1000 / playbackRate } : {})
+			};
+		}
+		if (discordLast && activity && discordLast.kind === activity.kind && discordLast.title === activity.title &&
+			discordLast.episode === activity.episode && discordLast.poster === activity.poster && discordLast.paused === activity.paused &&
+			(discordLast.end === activity.end || (Math.abs((discordLast.start ?? 0) - (activity.start ?? 0)) < 2000 &&
+				Math.abs((discordLast.end ?? 0) - (activity.end ?? 0)) < 2000))) return;
+		if (discordLast || activity) discordPlayback.activity = discordLast = activity;
+	});
+	onDestroy(() => {
+		if (discordLast) discordPlayback.activity = null;
+	});
 
 	function buildProgressBody(): string | null {
 		if (page.data.playbackProfile !== playbackProfile) return null;
@@ -9440,7 +9476,11 @@
 							// Paused, nothing else updates the bar after a jump (it waits for playback).
 							if (videoEl && !seeking && !switchingEpisode) currentTime = videoEl.currentTime;
 						}}
-						onended={() => { if (videoSlot === slot) episodeEnded(); }}
+						onended={() => {
+							if (videoSlot !== slot) return;
+							streamHasPlayed = false;
+							episodeEnded();
+						}}
 					>
 						Your browser doesn't support video playback.
 					</video>

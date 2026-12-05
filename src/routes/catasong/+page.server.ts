@@ -2,7 +2,7 @@ import { genreLabel, genreList, isGenre, MAIN_GENRES, STEPS, volume, warmMain } 
 
 export function load({ url }) {
 	const asked = url.searchParams.get('g');
-	const genre = isGenre(asked) ? asked : 'rap';
+	const genre = isGenre(asked) ? asked : MAIN_GENRES[0];
 	// ?m=endless: random songs one after another instead of the day's song.
 	const mode = url.searchParams.get('m') === 'endless' ? 'endless' : 'daily';
 	warmMain();

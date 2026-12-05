@@ -213,6 +213,7 @@ export type Settings = {
 	 */
 	gameBests?: string;
 	gamesByProfile?: string;
+	discordPresenceByProfile?: string;
 	gamesReset?: string;
 	/**
 	 * '0' turns off the automatic Cloudflare solvers (Showbox: siteRefusals.ts ensureAutoSolve; AllAnime:

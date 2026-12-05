@@ -11,7 +11,7 @@
 	 * in tabs inside Catalog or in its own window, signed in separately for each Catalog profile
 	 * (persist:twitch-<profile>); ads it can spot are covered (android/assets/twitch.js).
 	 */
-	let { profile, thumbs: first = [], compact = false }: { profile: number; thumbs?: string[]; compact?: boolean } = $props();
+	let { profile, thumbs: first = [] }: { profile: number; thumbs?: string[] } = $props();
 	let desktop = $state(false), ready = $state(false), detached = $state(false), problem = $state('');
 	let inside = $state(true);
 	const preference = () => `catalog:twitch-inside:${profile}`;
@@ -109,7 +109,7 @@
 		</div>
 		<div class="shade" aria-hidden="true"></div>
 		<div class="middle" data-tv-row>
-			<button type="button" class={compact ? 'btn action-chip btn-primary launch-chip' : 'open'} data-tv-item disabled={!ready} onclick={open}>
+			<button type="button" class="open" data-tv-item disabled={!ready} onclick={open}>
 				<svg class="mark" viewBox="0 0 2400 2800" aria-hidden="true"><polygon fill="#fff" points="2200,1300 1800,1700 1400,1700 1050,2050 1050,1700 600,1700 600,200 2200,200"/><path fill="#9146ff" d="M500 0 0 500v1800h600v500l500-500h400l900-900V0H500zm1700 1300-400 400h-400l-350 350v-350H600V200h1600v1100z"/><path fill="#9146ff" d="M1700 550h200v600h-200zM1150 550h200v600h-200z"/></svg>
 				<span class="open-words">Open Twitch</span>
 				<span class="no-ads"><NoAdsMark />No ads</span>
@@ -177,14 +177,9 @@
 	.open:disabled { opacity:.6; cursor:default; }
 	.mark { width:112px; height:auto; filter:drop-shadow(0 10px 22px rgb(145 70 255 / 45%)); }
 	.open-words { font-size:1.9rem; font-weight:800; letter-spacing:-.01em; }
-	.launch-chip .mark { width:16px; filter:none; }
-	.launch-chip .open-words { font:inherit; }
 	.no-ads, .badge { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:color-mix(in srgb,#9146ff 16%,transparent); color:color-mix(in srgb,#9146ff 75%,var(--ink)); font-size:.85rem; font-weight:700; }
 	.no-ads { gap:8px; margin-top:-4px; padding:6px 14px 6px 10px; background:#7040c8; color:#fff; font-size:.95rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; box-shadow:0 6px 18px -6px #9146ff; }
 	.no-ads :global(svg) { width:26px; height:auto; }
-	.launch-chip .no-ads { margin:0; padding:2px 6px; font-size:.65rem; letter-spacing:0; box-shadow:none; }
-	.launch-chip .no-ads :global(svg) { width:14px; }
-	.launch-chip:disabled { opacity:.6; cursor:default; }
 	.window { position:relative; display:flex; align-items:center; gap:14px; padding:14px 18px; border-radius:16px; border:1px solid var(--rule-firm); background:color-mix(in srgb,var(--surface) 70%,transparent); color:var(--ink); text-align:left; cursor:pointer; backdrop-filter:blur(12px); }
 	.window input { position:absolute; opacity:0; width:1px; height:1px; }
 	.track { position:relative; flex:none; width:44px; height:26px; border-radius:13px; background:var(--rule-firm); }

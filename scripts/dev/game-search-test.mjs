@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gameLookup } from '../../src/lib/gameLookup.ts';
-import { filmSearch, revealTitle } from '../../src/lib/server/catasong/filmSearch.ts';
+import { filmSearch, movieSearchPages, revealTitle } from '../../src/lib/server/catasong/filmSearch.ts';
 import { filmCredits, filmHints } from '../../src/lib/server/catasong/filmHints.ts';
 import { cycleChoices, recordPick } from '../../src/lib/server/catasong/cycle.ts';
-import { judgeFilm } from '../../src/lib/server/catasong/filmPlay.ts';
+import { judgeFilm, sameFilmCut } from '../../src/lib/server/catasong/filmPlay.ts';
 import { rankAnimeNames, rankSongMatches, searchWords } from '../../src/lib/gameSearch.ts';
 import { encode } from 'jpeg-js';
-import { frameSignature, rankFrames, sampleFrames } from '../../src/lib/server/catasong/frameOrder.ts';
+import { frameSignature, rankFrames, readableOpening, sampleFrames, usableFrame } from '../../src/lib/server/catasong/frameOrder.ts';
 import { capsGallery, capsMatches, loadCapsIndex } from '../../src/lib/server/catasong/screencaps.ts';
-import { recentHighScores } from '../../src/lib/gameHighScores.ts';
+import { recentHighScores, streakUnit } from '../../src/lib/gameHighScores.ts';
+import { gamesCache, scoresCache } from '../../src/lib/gamesCache.ts';
+
+assert.equal(`1 ${streakUnit(true)}`, '1 day streak');
+assert.equal(`5 ${streakUnit(true)}`, '5 day streak');
+assert.equal(`1 ${streakUnit(false)}`, '1 in a row');
 
 const feedLevels = [{ value: 'hard', label: 'Hard' }];
-const feedGenres = [{ key: 'rap', label: 'Rap' }];
+const feedGenres = [{ key: 'rap', label: 'Rap' }, { key: 'pop', label: 'Pop' }];
 const boards = ['freeze|hard', 'catasong-day|rap|typed', 'anisong|hard|choice', 'freeze-day', 'catasong|rap|choice', 'freeze|old'];
 const friend = { id: 'ann', name: 'Ann', avatar: 0,
 	bests: Object.fromEntries(boards.map((key, i) => [key, i + 1])),
@@ -25,7 +30,7 @@ const feed = recentHighScores([
 assert.deepEqual(feed.map((item) => item.board), [
 	{ game: 'catasong', daily: false, genre: 'rap', mode: 'choice' },
 	{ game: 'freeze', daily: true },
-	{ game: 'anisong', level: 'hard', mode: 'choice' },
+	{ game: 'anisong', daily: false, level: 'hard', mode: 'choice' },
 	{ game: 'catasong', daily: true, genre: 'rap', mode: 'typed' },
 	{ game: 'freeze', daily: false, level: 'hard' }
 ]);
@@ -33,8 +38,41 @@ assert.equal(feed[3].settings, 'Daily · Rap · Type it');
 assert.equal(feed[3].score, 2);
 assert.equal(feed[3].at, 2);
 assert.equal(feed[3].friend.name, 'Ann');
-assert.equal(recentHighScores([friend, { ...friend, id: 'second' }], feedLevels, feedLevels, feedGenres).length, 5);
-console.log('Leaderboard: recent friend records, exact board settings, old-server fallback and five-score limit passed.');
+const popKey = 'catasong-day|pop|choice';
+const popDaily = recentHighScores([{ ...friend, bests: { [popKey]: 3 }, bestAt: { [popKey]: 8 } }], feedLevels, feedLevels, feedGenres);
+assert.deepEqual(popDaily[0].board, { game: 'catasong', daily: true, genre: 'pop', mode: 'choice' });
+assert.equal(popDaily[0].settings, 'Daily · Pop · Multiple choice');
+assert.equal(popDaily[0].score, 3);
+const animeDaily = recentHighScores([{ ...friend, bests: { 'anisong-day|easy|choice': 2 }, bestAt: { 'anisong-day|easy|choice': 7 } }], [{ value: 'easy', label: 'Easy' }], feedLevels, feedGenres);
+assert.deepEqual(animeDaily[0].board, { game: 'anisong', daily: true, level: 'easy', mode: 'choice' });
+assert.equal(animeDaily[0].game, 'Guess the Anime');
+const expandedFeed = recentHighScores([friend, { ...friend, id: 'second' }], feedLevels, feedLevels, feedGenres);
+assert.equal(expandedFeed.length, 10);
+assert.deepEqual(expandedFeed.slice(0, 4).map(({ friend, score }) => [friend.id, score]), [['ann', 5], ['second', 5], ['ann', 4], ['second', 4]]);
+assert.deepEqual(recentHighScores([
+	{ ...friend, bests: { 'freeze|mine': 12 }, bestAt: { 'freeze|mine': 100 } }
+], feedLevels, [...feedLevels, { value: 'mine', label: 'My movies' }], feedGenres), []);
+console.log('Leaderboard: expanded friend records, friend rotation, exact board settings and old-server fallback passed.');
+
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const persisted = new Map();
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+	getItem: (key) => persisted.get(key) ?? null,
+	setItem: (key, value) => persisted.set(key, value)
+} });
+try {
+	const previous = { online: true, me: null, friends: [friend], mine: {}, error: '' };
+	scoresCache.write('profile-one', previous);
+	scoresCache.write('profile-one', { ...previous, friends: [], error: 'unavailable' });
+	assert.deepEqual(scoresCache.read('profile-one'), previous);
+	assert.equal(scoresCache.read('profile-two'), null);
+	assert.deepEqual(gamesCache('scores', Array.isArray).read('profile-one'), null);
+	assert.deepEqual(gamesCache('scores', (value) => Boolean(value.online)).read('profile-one'), previous);
+} finally {
+	if (localStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor);
+	else delete globalThis.localStorage;
+}
+console.log('Games cache: a failed refresh keeps the previous scores, isolated by profile and restored from storage.');
 
 const answerCredits = filmCredits({
 	credits: { crew: [{ id: 7, job: 'Director' }, { id: 11, job: 'Director' }, { id: 9, job: 'Producer' }] },
@@ -75,6 +113,18 @@ assert.deepEqual(await Promise.all([
 ]), [true, false]);
 assert.equal(lastTry.tries.length, 6);
 console.log('Freeze Frame: stale wrong/repeated guesses never score a finished round twice.');
+const japaneseCut = { title: 'King Kong vs. Godzilla', year: 1962, directorIds: [18598], castIds: [18612, 18613] };
+const usCut = { title: 'King Kong vs Godzilla', year: 1963, directorIds: [1863430, 18598], castIds: [1480890, 18612, 18613] };
+assert.equal(sameFilmCut(japaneseCut, usCut), true);
+assert.equal(sameFilmCut(japaneseCut, { ...usCut, year: 1976 }), false);
+assert.equal(sameFilmCut(japaneseCut, { ...usCut, directorIds: [1863430] }), false);
+assert.equal(sameFilmCut(japaneseCut, { ...usCut, castIds: [18612, 18612] }), false);
+const cutPlay = emptyPlay();
+const alternate = () => judgeFilm(1680, movieGuess(686487), cutPlay, 6,
+	async () => ({ series: false, hints: ['director'], sameCut: sameFilmCut(japaneseCut, usCut) }));
+assert.deepEqual(await Promise.all([alternate(), alternate()]), [true, false]);
+assert.deepEqual(cutPlay, { tries: [], done: true, won: true });
+console.log('Freeze Frame: the alternate cut wins once; unrelated remakes do not match.');
 
 const wholePool = Array.from({ length: 175 }, (_, id) => id + 1);
 let cycle = { seen: [] };
@@ -107,8 +157,34 @@ assert.deepEqual(rankFrames([
 ], promo, 3), ['scenery', 'portrait', 'promo']);
 assert.deepEqual(rankFrames([{ address: 'missing', signature: null }, { address: 'known', signature: scenery }], null, 2), ['known', 'missing']);
 console.log('Freeze Frame: gallery edges trimmed; scenery opens, portrait and backdrop-like clues follow; missing thumbnails fall back.');
+const luminanceFixture = (luma) => encode({ width: 64, height: 48, data: Uint8Array.from(
+	{ length: 64 * 48 * 4 }, (_, i) => i % 4 === 3 ? 255 : luma(Math.floor(i / 4) % 64, Math.floor(i / 256))
+) }, 95).data;
+assert.equal(usableFrame(jpg([0, 0, 0])), false);
+assert.equal(usableFrame(jpg([248, 248, 248])), false);
+assert.equal(usableFrame(jpg([70, 70, 70])), false);
+assert.equal(usableFrame(luminanceFixture((x, y) => y === 23 && x < 28 ? 255 : 0)), false);
+assert.equal(usableFrame(luminanceFixture((x, y) => y < 8 || y >= 40 ? 0 : 248)), false);
+assert.equal(usableFrame(luminanceFixture((x, y) => y < 8 || y >= 40 ? 0 : 24 + x + (x * 13 + y * 11) % 17)), true);
+assert.equal(usableFrame(luminanceFixture((x) => 24 + x)), false);
+assert.equal(usableFrame(luminanceFixture((x) => x < 20 ? 210 : 28)), false);
+assert.deepEqual(readableOpening([1.2, 3, 7, 9], (detail) => detail), [3, 1.2, 7, 9]);
+console.log('Freeze Frame: smooth and single-axis clues are rejected; a detailed but subtle clue opens.');
+console.log('Freeze Frame: blank, blown-out, flat and sparse bright-on-black JPEGs are rejected; a dim, letterboxed scene passes.');
 
 const film = (id, title, year = 1977, vote_count = 100) => ({ id, title, release_date: `${year}-01-01`, vote_count });
+const crossover = film(1680, 'King Kong vs. Godzilla', 1962, 1);
+const godzillaFilms = Array.from({ length: 20 }, (_, i) => film(900 + i, `Godzilla ${i}`));
+const godzillaResults = await filmSearch('godzilla', (text, primary) => movieSearchPages(async (page) =>
+	text !== 'godzilla' ? { results: [] } : page === 1 ? { results: godzillaFilms, total_pages: 3 } :
+		page === 2 ? { results: [crossover] } : null, primary ? 5 : 1), {
+	lookup: async () => [{ id: 834, name: 'Godzilla Collection' }],
+	members: async () => [...godzillaFilms, film(929, 'Invasion of Astro-Monster')]
+});
+assert.equal(godzillaResults.length, 22);
+assert(godzillaResults.some(({ id }) => id === crossover.id));
+assert(godzillaResults.some(({ id }) => id === 929));
+console.log('Freeze Frame: Godzilla search includes later-page crossovers and collection members past the old result cap.');
 const distracting = Array.from({ length: 10 }, (_, i) => film(100 + i, `Documentary on interstellar wars ${i}`));
 const franchise = [film(11, 'Star Wars', 1977, 5), film(1891, 'The Empire Strikes Back', 1980, 14000),
 	{ ...film(1892, 'Return of the Jedi', 1983, 12000), original_title: 'Star Wars: Return of the Jedi' }];
@@ -137,6 +213,16 @@ assert.equal(releasedAvengers[0].id, avengers.id);
 assert.ok(!releasedAvengers.some(({ id }) => id === 98 || id === 97));
 assert.equal((await filmSearch('The Avengers', async (query) => query === 'Avengers' ? [avengers] : []))[0].id, avengers.id);
 assert.equal((await filmSearch('samouraï', async () => [film(1, 'Le Samouraï', 1967), film(2, 'Samouraï Returns', 2020)]))[0].id, 1);
+const suspectFilms = [
+	film(1657426, 'Ghost of TsimFuckis', 2006, 1), film(102, 'Ghost Placeholder', 2020, 0),
+	{ ...film(103, 'Ghost Adult'), adult: true }, film(-2, 'Ghost Invalid'),
+	{ ...film(104, 'Ghost Unrated'), vote_count: undefined }
+];
+const ghost = film(251, 'Ghost', 1990);
+assert.deepEqual((await filmSearch('ghost', async () => [...suspectFilms, ghost], {
+	lookup: async () => [{ id: 1, name: 'Ghost Collection' }], members: async () => suspectFilms
+}, () => true)).map(({ id }) => id), [ghost.id]);
+console.log('Freeze Frame: adult, zero-vote, malformed and profane suggestions are filtered from direct and collection results.');
 
 const raiders = film(85, 'Raiders of the Lost Ark', 1981, 10000);
 const temple = film(87, 'Indiana Jones and the Temple of Doom', 1984, 8000);

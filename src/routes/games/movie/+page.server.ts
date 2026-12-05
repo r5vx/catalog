@@ -1,10 +1,9 @@
 import { bestStreaks, FRAMES, LEVELS, warm, warmIndex } from '$lib/server/catasong/movie';
 
 export function load({ url }) {
-	// ?m=endless: a new film each time instead of the day's.
-	const mode = url.searchParams.get('m') === 'endless' ? 'endless' : 'daily';
-	// Easy's next film is looked for before Start is pressed.
+	const mode = url.searchParams.get('m') === 'daily' ? 'daily' : 'endless';
 	warmIndex();
 	warm('easy');
+	warm('hard');
 	return { mode, frames: FRAMES, levels: LEVELS.map(({ value, label }) => ({ value, label })), best: bestStreaks() };
 }

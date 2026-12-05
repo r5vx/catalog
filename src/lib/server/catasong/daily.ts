@@ -74,9 +74,9 @@ const SEARCH_GENRES: Record<string, string> = {
 	'2010s': '2010s hits'
 };
 
-export const MAIN_GENRES = ['rap', 'rock', 'all'];
+export const MAIN_GENRES = ['all', 'rap', 'rock', 'pop'];
 
-const featured = ['rap', 'rock', 'all', 'pop', 'rnb', 'metal', 'country', 'kpop', 'phonk', '2010s', 'games'];
+const featured = [...MAIN_GENRES, 'rnb', 'metal', 'country', 'kpop', 'phonk', '2010s', 'games'];
 const curated: Record<string, number[]> = {
 	games: [2239340967, 413935242, 3190994161, 3190991591, 3765726752, 3947010221, 1046366092, 4602681, 67770820, 2192588837, 3627500492, 3905421581],
 	phonk: [1617024092, 1655692952, 1776184957, 1670910022, 1413655312, 2309690385, 1449834282, 1526560062, 1826889007, 1425993232],

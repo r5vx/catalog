@@ -1,6 +1,7 @@
 import { readSettings } from '$lib/server/settings';
 import { listCategories, countsByCategory, sharedCatalogCount, continueWatchingList, listProfiles } from '$lib/server/db/queries';
 import { currentProfile, onThisComputer } from '$lib/server/profile';
+import { discordAvailable, discordPreference } from '$lib/server/discordPresence';
 import { countNotes } from '$lib/server/db/notes';
 import { DEFAULT_ACCENT, isHexColour } from '$lib/accent';
 import { backgroundFrom } from '$lib/background';
@@ -67,6 +68,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 
 	return {
 		playbackProfile: currentProfile(),
+		discordPresence: !cookies.get('catalog_tv_preview') && discordAvailable(request, getClientAddress) ? discordPreference() : null,
 		onlineMe,
 		// The status beside My profile (online, away, dnd, invisible).
 		onlineStatus: online ? statusOf(currentProfile()) : 'online',

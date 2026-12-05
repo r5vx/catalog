@@ -12,6 +12,7 @@
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import ChatOverlay from '$lib/ChatOverlay.svelte';
 	import { keptPlayer, followRoute } from '$lib/keptPlayer.svelte';
+	import { discordLocal, discordPlayback, gameActivity, reportDiscord } from '$lib/discordPresence.svelte';
 	import { navigating, page } from '$app/state';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { rememberBeforeSettings } from '$lib/nav';
@@ -19,6 +20,7 @@
 	import { isTv, startTv } from '$lib/tv';
 	import { startGamepad } from '$lib/gamepad';
 	import { startPhoneApp } from '$lib/phoneApp';
+	import { preloadFramePreviews } from '$lib/framePreviews.svelte';
 	import { reportPageErrors, sendProblemReport, watchSlowPages } from '$lib/problemReport';
 	import { noteTvReopened } from '$lib/tvPlayback';
 	import { inkFor, DEFAULT_ACCENT } from '$lib/accent';
@@ -44,6 +46,18 @@
 		untrack(() => followRoute(url, profile));
 	});
 	const hostedId = $derived(keptPlayer.current?.id ?? (onWatch ? 0 : null));
+	$effect(() => {
+		const saved = data.discordPresence;
+		const profile = data.playbackProfile;
+		if (!saved) {
+			reportDiscord({ profile, enabled: false, hideTitle: true, activity: null });
+			return;
+		}
+		const local = discordLocal.override;
+		const preference = local?.profile === profile ? local.preference : saved;
+		const activity = preference.enabled ? (onWatch ? discordPlayback.activity : gameActivity(page.url.pathname)) : null;
+		reportDiscord({ ...preference, profile, activity });
+	});
 
 	// The sidebar, when turned on: not over the player, the TV's own layout, or the pages before
 	// signing in.
@@ -111,6 +125,9 @@
 	});
 	// In the iPhone app, YouTube links open the app's own YouTube (src/lib/phoneApp.ts).
 	onMount(startPhoneApp);
+	$effect(() => {
+		if (!/^\/(login|welcome)(\/|$)/.test(page.url.pathname)) preloadFramePreviews();
+	});
 	// Errors on any page, on any screen, go to the owner as problem reports (src/lib/problemReport.ts).
 	onMount(reportPageErrors);
 	// The Fire TV app reopened the page after Android stopped it: told to the owner (tvPlayback.ts).

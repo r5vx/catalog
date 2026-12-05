@@ -809,7 +809,7 @@ async function answer(request, env, ctx) {
 		const writes = [];
 		for (const [board, value] of Object.entries(bests).slice(0, 300)) {
 			const best = Math.floor(Number(value));
-			if (!GAME_BOARD.test(board) || !Number.isFinite(best) || best < 0 || best > 1_000_000) continue;
+			if (board === 'freeze|mine' || !GAME_BOARD.test(board) || !Number.isFinite(best) || best < 0 || best > 1_000_000) continue;
 			if (before.get(board) === best) continue;
 			writes.push(
 				env.DB.prepare(`INSERT INTO game_bests (account, board, best, at) VALUES (?, ?, ?, ?)
@@ -828,7 +828,7 @@ async function answer(request, env, ctx) {
 		await gamesTable(env.DB);
 		const [people, rows] = await env.DB.batch([
 			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM friends f JOIN accounts a ON a.id = f.b LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE f.a = ?').bind(account.id),
-			env.DB.prepare('SELECT account, board, best, at FROM game_bests WHERE account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1)').bind(account.id)
+			env.DB.prepare("SELECT account, board, best, at FROM game_bests WHERE board != 'freeze|mine' AND (account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1))").bind(account.id)
 		]);
 		const bests = new Map();
 		const bestAt = new Map();

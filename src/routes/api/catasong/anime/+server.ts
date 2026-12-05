@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { choicesFor, guess, guessNames, isKinds, isLevel, newRound, noteStreak, postersFor, warm } from '$lib/server/catasong/anime';
+import { choicesFor, dailyRound, guess, guessDaily, guessNames, isDailyRound, isKinds, isLevel, newRound, noteStreak, postersFor, warm } from '$lib/server/catasong/anime';
 import { isMode } from '$lib/server/gameScores';
 
 const fresh = { headers: { 'Cache-Control': 'no-store' } };
@@ -10,6 +10,7 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
  */
 export function GET({ url }) {
 	const what = url.searchParams.get('do');
+	if (what === 'daily') return json(dailyRound(url.searchParams.get('mode') === 'typed' ? 'typed' : 'choice'), fresh);
 	if (what === 'names') {
 		const names = guessNames();
 		if (!names.length) error(503, 'The anime search index is not ready.');
@@ -46,6 +47,12 @@ export async function POST({ request }) {
 	const body = (await request.json().catch(() => ({}))) as { token?: unknown; id?: unknown; level?: unknown; streak?: unknown; mode?: unknown };
 	if (typeof body.token === 'string') {
 		const id = typeof body.id === 'number' ? body.id : null;
+		if (isDailyRound(body.token)) {
+			if (!isMode(body.mode)) error(400, 'Unknown answer mode.');
+			const play = await guessDaily(body.token, id, body.mode);
+			if (!play) error(409, 'That guess is not available.');
+			return json(play, fresh);
+		}
 		const answer = await guess(body.token, id);
 		if (!answer) error(404, 'That round is over.');
 		return json(answer);

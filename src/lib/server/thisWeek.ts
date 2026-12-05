@@ -15,6 +15,8 @@ import { tmdbGet } from './metadata/tmdb';
 import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
 import { watchRegion } from './metadata/providers';
 import { currentProfile, MAIN_PROFILE } from './profile';
+import { normalizeTitle } from './metadata/types';
+import { pickHomeBackdrop, type TmdbBackdrop } from '$lib/homeBackdrop';
 
 const HOUR = 60 * 60 * 1000;
 const IMAGE = 'https://image.tmdb.org/t/p/';
@@ -72,6 +74,7 @@ type TmdbListItem = {
 	id: number;
 	title?: string;
 	name?: string;
+	original_name?: string;
 	release_date?: string;
 	first_air_date?: string;
 	poster_path?: string | null;
@@ -81,6 +84,27 @@ type TmdbListItem = {
 	original_language?: string;
 	genre_ids?: number[];
 };
+
+export function homeBackdropFor(item: Pick<WeekItem, 'key' | 'title' | 'year' | 'backdrop'>) {
+	const [source, kind, id] = item.key.split(':');
+	const lookup = source === 'anilist' ? `anilist:${kind}` : `${source}:${kind}:${id}`;
+	return kept(`home-backdrop-v1|${lookup}|${item.backdrop}`, 24, async () => {
+		let path: string;
+		if (source === 'anilist') {
+			const query = { query: item.title, ...(item.year ? { first_air_date_year: String(item.year) } : {}) };
+			const result = await tmdbGet<{ results: TmdbListItem[] }>('/search/tv', query);
+			const wanted = normalizeTitle(item.title);
+			const match = result?.results.find((show) => [show.name, show.original_name]
+				.some((name) => name && normalizeTitle(name) === wanted));
+			if (!match) return null;
+			path = `/tv/${match.id}`;
+		} else if (source === 'tmdb' && (kind === 'movie' || kind === 'tv') && /^\d+$/.test(id)) {
+			path = `/${kind}/${id}`;
+		} else return null;
+		const result = await tmdbGet<{ backdrops: TmdbBackdrop[] }>(`${path}/images`);
+		return result ? { url: pickHomeBackdrop(result.backdrops, item.backdrop) } : null;
+	});
+}
 
 function fromTmdb(kind: 'movie' | 'tv', r: TmdbListItem, what: string): WeekItem {
 	const date = (kind === 'movie' ? r.release_date : r.first_air_date) ?? '';

@@ -5,8 +5,9 @@
  * file starts the server quietly in the background, waits for it to answer,
  * and shows the window — so from your side it opens like any other program.
  */
-const { app, BrowserWindow, shell, Menu, session, components, nativeImage } = require('electron');
-const { openMini, closeMini } = require('./miniPlayer.cjs');
+const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain } = require('electron');
+const { openMini, closeMini, isMiniContents } = require('./miniPlayer.cjs');
+const { DISCORD_CLIENT_ID, createPresence } = require('./discordPresence.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
@@ -20,6 +21,35 @@ const http = require('node:http');
 const dgram = require('node:dgram');
 const os = require('node:os');
 const { moveToThisAccount } = require('./moveInstall.cjs');
+const { destinationFor, moveData, readLocation } = require('./dataLocation.cjs');
+
+const controlDir = app.getPath('userData');
+const ownsInstance = app.requestSingleInstanceLock();
+let dataFolder = controlDir;
+const canMoveData = process.platform === 'win32' && app.isPackaged && !process.env.CATALOG_DB;
+if (ownsInstance && canMoveData) {
+	try {
+		dataFolder = readLocation(controlDir);
+		if (dataFolder !== controlDir && !fs.statSync(path.join(dataFolder, 'library.db')).isFile()) {
+			throw new Error('The library could not be found.');
+		}
+	} catch {
+		dialog.showErrorBox('Catalog data is unavailable', 'Reconnect the drive containing your Catalog library and open Catalog again. No new library was created.');
+		app.exit(1);
+	}
+	if (process.argv.includes('--catalog-move-data')) {
+		try {
+			const pending = path.join(controlDir, 'data-move.json');
+			const parent = JSON.parse(fs.readFileSync(pending, 'utf8'));
+			fs.unlinkSync(pending);
+			dataFolder = moveData(controlDir, dataFolder, parent, path.dirname(process.execPath));
+		} catch (error) {
+			dialog.showErrorBox('Catalog data was not moved', error.message);
+		}
+	}
+	app.setPath('userData', dataFolder);
+	app.setPath('sessionData', dataFolder);
+}
 
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,PlatformHEVCEncoderSupport');
 app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks');
@@ -54,6 +84,43 @@ try {
 
 const PORT = Number(process.env.CATALOG_PORT || 4173);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+const discordPresence = createPresence();
+const discordPreload = DISCORD_CLIENT_ID ? path.join(__dirname, 'discordPreload.cjs') : undefined;
+
+if (DISCORD_CLIENT_ID) {
+	const reports = new Map();
+	const watched = new WeakSet();
+	let mainProfile;
+	const mainContents = () => window && !window.isDestroyed() ? window.webContents : null;
+	const publish = () => {
+		const active = [...reports.entries()].filter(([, report]) => report.profile === mainProfile);
+		const main = active.find(([sender]) => sender === mainContents())?.[1];
+		const mini = active.find(([sender]) => isMiniContents(sender))?.[1];
+		const activity = main?.enabled ? mini?.activity ?? main.activity : null;
+		discordPresence.update(activity && { ...activity, hideTitle: main.hideTitle });
+	};
+	ipcMain.on('catalog-discord-presence', ({ sender, senderFrame }, report) => {
+		const main = sender === mainContents();
+		if ((!main && !isMiniContents(sender)) || senderFrame !== sender.mainFrame ||
+			!senderFrame?.url.startsWith(ORIGIN + '/') || !Number.isInteger(report?.profile)) return;
+		if (!watched.has(sender)) {
+			watched.add(sender);
+			const clear = () => { reports.delete(sender); publish(); };
+			sender.once('destroyed', clear);
+			sender.on('render-process-gone', clear);
+			sender.on('did-start-navigation', ({ isSameDocument, isMainFrame }) => {
+				if (isMainFrame && !isSameDocument) clear();
+			});
+		}
+		if (main && mainProfile !== report.profile) {
+			discordPresence.update(null);
+			mainProfile = report.profile;
+		}
+		const enabled = report.enabled === true;
+		reports.set(sender, { profile: report.profile, enabled, hideTitle: report.hideTitle === true, activity: enabled ? report.activity : null });
+		publish();
+	});
+}
 
 /** A Febbox page (by its real host: "febbox.com" anywhere in an address used to count). */
 function isFebbox(url) {
@@ -122,6 +189,8 @@ function openTwitchWindow(parent) {
 
 let server = null;
 let window = null;
+let choosingData = false;
+let movingData = false;
 
 /** Settles with `fallback` if `promise` hasn't settled within `ms` — page scripts in hidden windows can hang forever. */
 const withTimeout = (promise, ms, fallback) =>
@@ -1477,6 +1546,7 @@ function startServer() {
 			// Lets the Settings page offer the "check for updates" button, and
 			// tells it where the project (and the updater script) lives.
 			CATALOG_DESKTOP: '1',
+			CATALOG_DISCORD_PRESENCE: DISCORD_CLIENT_ID ? '1' : '',
 			CATALOG_WIDEVINE: widevineReady ? '1' : '',
 			CATALOG_PROJECT: projectRoot(),
 			CATALOG_GRAPHICS_OFF: gpuOff ? '1' : '',
@@ -1488,6 +1558,8 @@ function startServer() {
 			CATALOG_VERSION: app.getVersion(),
 			// Installed for all users: Windows asks before each install, so it can't happen by itself.
 			CATALOG_INSTALL_NEEDS_PERMISSION: process.platform === 'win32' && app.isPackaged && !canWriteAppFolder() ? '1' : '',
+			CATALOG_MOVE_DATA: canMoveData ? '1' : '',
+			...(dataFolder !== controlDir ? { CATALOG_DB: path.join(dataFolder, 'library.db') } : {}),
 			// The server picks its own stable location for library.db, the same
 			// one `npm run dev` uses — so there's only ever one library.
 			ELECTRON_RUN_AS_NODE: '1'
@@ -1497,6 +1569,34 @@ function startServer() {
 	});
 
 	server.on('message', async (message) => {
+		if (message?.type === 'choose-data-folder' && canMoveData && window && !choosingData && !restartingForUpdate && !quitting) {
+			choosingData = true;
+			try {
+				const result = await dialog.showOpenDialog(window, { title: 'Choose a drive or folder for Catalog data', properties: ['openDirectory'] });
+				if (result.canceled || !result.filePaths[0] || quitting) return;
+				const parent = result.filePaths[0];
+				const target = destinationFor(parent, fs.realpathSync(dataFolder), fs.realpathSync(controlDir), path.dirname(process.execPath));
+				if (fs.existsSync(target)) throw new Error('Choose a location that does not already contain a Catalog folder.');
+				const confirm = await dialog.showMessageBox(window, {
+					type: 'question', buttons: ['Restart and copy', 'Cancel'], cancelId: 1, defaultId: 1,
+					message: 'Move Catalog data?', detail: `New folder: ${target}\nCatalog will close during the copy. The original files will be kept.`
+				});
+				if (confirm.response !== 0 || quitting || restartingForUpdate) return;
+				movingData = true;
+				if (!(await drainServer())) throw new Error('Catalog did not close its library. Nothing was moved.');
+				fs.writeFileSync(path.join(controlDir, 'data-move.json'), JSON.stringify(parent), { flush: true });
+				if (updater) updater.autoInstallOnAppQuit = false;
+				app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== '--catalog-move-data'), '--catalog-move-data'] });
+				app.quit();
+			} catch (error) {
+				if (movingData && !quitting && server && (server.exitCode !== null || server.signalCode !== null)) startServer();
+				dialog.showErrorBox('Catalog data was not moved', error.message);
+			} finally {
+				choosingData = false;
+				movingData = false;
+			}
+		}
+
 		// The updater can't overwrite Catalog.exe while it's running, so the
 		// Settings page asks us to step aside once it has launched the helper.
 		if (message?.type === 'quit-for-update') {
@@ -1518,7 +1618,7 @@ function startServer() {
 
 		// The mini player (miniPlayer.cjs): opened from the player, and back again.
 		if (message?.type === 'mini-open') {
-			openMini(window, ORIGIN, String(message.path ?? ''), iconPath());
+			openMini(window, ORIGIN, String(message.path ?? ''), iconPath(), discordPreload);
 		}
 		if (message?.type === 'mini-back') closeMini(message);
 
@@ -1602,14 +1702,11 @@ function startServer() {
 				return;
 			}
 			if (message.auto) updateLog(`installing ${readyVersion} at night`);
-			if (!readyVersion || restartingForUpdate) return;
+			if (!readyVersion || restartingForUpdate || choosingData || quitting) return;
 			restartingForUpdate = true;
-			// Installed without Windows' installer window wherever no permission prompt is needed
-			// (Catalog installed for this account): Catalog's own Updating window shows instead,
-			// from when it closes until the new version opens (owner, 2026-12-04: the installer's
-			// grey look took over halfway). Where Windows must ask, its installer still shows.
-			const quietly = canWriteAppFolder() && (Boolean(message.auto) || process.platform === 'win32');
-			if (quietly && !message.auto) showUpdatingWindow(readyVersion);
+			const windows = process.platform === 'win32';
+			const needsPermission = windows && !canWriteAppFolder();
+			const quietly = windows || Boolean(message.auto);
 			if (window && !message.auto && !quietly) {
 				const popup = new BrowserWindow({
 					parent: window, modal: true, width: 430, height: 235, resizable: false,
@@ -1619,16 +1716,24 @@ function startServer() {
 				const html = `<!doctype html><meta charset="utf-8"><title>Updating Catalog</title>
 					<body style="background:#18141c;color:white;font:15px system-ui;padding:20px 28px">
 					<h2>Restarting to update Catalog</h2><progress style="width:100%;accent-color:#ed83be"></progress>
-					<p>Keep the installer open. Select Finish when it is ready to reopen Catalog.</p>
-					<p>Restart time depends on your computer.</p>`;
+					<p>Catalog will reopen when the update is finished.</p>`;
 				void popup.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
 			}
 			// Remembered, so the next start can tell whether it took (see reportFailedUpdate).
 			refreshShortcutIcons();
 			rememberUpdateAttempt();
 			try { session.defaultSession.flushStorageData(); } catch {}
-			updateLog(`installing ${readyVersion ?? '?'} over ${app.getVersion()}${quietly ? (message.auto ? '' : ', with Catalog\'s Updating window') : ', with the installer window'}`);
-			setTimeout(() => autoUpdater().quitAndInstall(quietly, true), message.auto ? 0 : 1800);
+			updateLog(`installing ${readyVersion} over ${app.getVersion()}${needsPermission ? ', Windows permission required' : ''}`);
+			if (windows && !(await drainServer())) {
+				updateLog('installation canceled: the library server did not close');
+				restartingForUpdate = false;
+				try { fs.unlinkSync(attemptFile()); } catch {}
+				if (!message.auto && window && !window.isDestroyed()) dialog.showErrorBox('Catalog was not updated', 'The library did not close in time. Try again when nothing is playing.');
+				return;
+			}
+			if (windows && !message.auto && !quitting) showUpdatingWindow(readyVersion, needsPermission);
+			if (windows) autoUpdater().installDirectory = path.dirname(process.execPath);
+			autoUpdater().quitAndInstall(quietly, true);
 		}
 
 		if (message?.type === 'get-video-url') {
@@ -2089,7 +2194,7 @@ function startServer() {
 	const startedAt = Date.now();
 	const child = server;
 	child.once('exit', (code) => {
-		if (quitting || server !== child) return;
+		if (quitting || movingData || restartingForUpdate || server !== child) return;
 		if (Date.now() - startedAt < 15000 && serverRestarts < 5) {
 			serverRestarts += 1;
 			console.warn(`[server] stopped early (code ${code}); starting it again`);
@@ -2103,6 +2208,32 @@ function startServer() {
 let serverRestarts = 0;
 /** Set once Catalog starts closing, so a server stopping on purpose isn't restarted. */
 let quitting = false;
+
+function drainServer() {
+	const child = server;
+	if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			resolve(true);
+		};
+		child.once('exit', done);
+		const timer = setTimeout(() => {
+			resolve(false);
+			// The close request may still be draining. Bring the server back if we aborted.
+			child.once('exit', () => {
+				if (!quitting && server === child) startServer();
+			});
+		}, 35_000);
+		child.send({ type: 'desktop-shutdown' }, (error) => {
+			if (error && child.connected) {
+				clearTimeout(timer);
+				child.removeListener('exit', done);
+				resolve(false);
+			}
+		});
+	});
+}
 
 /**
  * Renders one of our own pages to a PDF.
@@ -2185,7 +2316,7 @@ function updateLog(line) {
  * an update until the new version's window opens. Run from a copy outside the install folder,
  * which the update replaces, with the app's icon beside it.
  */
-function showUpdatingWindow(version) {
+function showUpdatingWindow(version, needsPermission) {
 	if (process.platform !== 'win32') return;
 	try {
 		const folder = path.join(os.tmpdir(), 'catalog-updating');
@@ -2195,10 +2326,13 @@ function showUpdatingWindow(version) {
 		const icon = path.join(folder, 'icon.png');
 		const image = nativeImage.createFromPath(iconPath());
 		if (!image.isEmpty()) fs.writeFileSync(icon, image.resize({ width: 96, height: 96, quality: 'best' }).toPNG());
-		const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
+		const args = ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
 			'-InstallDir', path.dirname(process.execPath), '-OldPid', String(process.pid), '-Version', String(version ?? '')];
 		if (!image.isEmpty()) args.push('-Icon', icon);
-		spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+		if (needsPermission) args.push('-NeedsPermission');
+		const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });
+		child.on('error', (error) => updateLog(`Updating window didn't open: ${error.message}`));
+		child.unref();
 	} catch (error) {
 		updateLog(`Updating window didn't open: ${error?.message ?? error}`);
 	}
@@ -2258,7 +2392,7 @@ function autoUpdater() {
 	updater.autoDownload = true;
 	// Installed on closing, quietly — except where the folder needs Windows' permission, where a
 	// quiet install can't work: there it's only the Update button, with the installer showing.
-	updater.autoInstallOnAppQuit = canWriteAppFolder();
+	updater.autoInstallOnAppQuit = process.platform !== 'win32' && canWriteAppFolder();
 	let downloadVersion = null;
 	let fullDownload = false;
 	let progressBucket = -1;
@@ -2325,6 +2459,10 @@ function autoUpdater() {
 		send({ status: 'ready', version: info?.version });
 	});
 	updater.on('error', (error) => {
+		if (restartingForUpdate && !quitting) {
+			restartingForUpdate = false;
+			if (server?.exitCode !== null) startServer();
+		}
 		if (checking && retries < 2) {
 			retries++;
 			updateLog(`check failed (${String(error?.message || error).split('\n')[0]}); trying again in 15 s`);
@@ -2438,6 +2576,7 @@ function createWindow() {
 			nodeIntegration: false,
 			contextIsolation: true,
 			webviewTag: true,
+			preload: discordPreload,
 			backgroundThrottling: true
 		}
 	});
@@ -2687,7 +2826,7 @@ async function watchSignIn(childWindow, startAt = '') {
 }
 
 // One window only — launching again focuses the one already open.
-if (!app.requestSingleInstanceLock()) {
+if (!ownsInstance) {
 	app.quit();
 } else {
 	app.on('second-instance', () => {
@@ -3107,7 +3246,16 @@ if (!app.requestSingleInstanceLock()) {
 		if (pending) startHelper(pending.staged);
 	}
 
-	app.on('before-quit', () => {
+	let discordStopped = !DISCORD_CLIENT_ID;
+	app.on('before-quit', (event) => {
+		if (!discordStopped) {
+			event.preventDefault();
+			if (!quitting) {
+				quitting = true;
+				void discordPresence.stop().finally(() => { discordStopped = true; app.quit(); });
+			}
+			return;
+		}
 		quitting = true;
 		// What pages remember (each show's audio and subtitles, volume): onto the disk now.
 		try { session.defaultSession.flushStorageData(); } catch {}
@@ -3119,10 +3267,10 @@ if (!app.requestSingleInstanceLock()) {
 		// On a Mac, a downloaded update is swapped in now, for next time (as on Windows).
 		if (macUpdater?.isReady() && macUpdater.install({ restart: false })) rememberUpdateAttempt();
 		stopTvDiscovery();
-		stopServer();
+		if (!movingData && !restartingForUpdate) stopServer();
 	});
 	app.on('quit', () => {
-		stopServer();
+		if (!movingData && !restartingForUpdate) stopServer();
 		applyPendingUpdate();
 	});
 	// A crash or a force-close of the main process would otherwise orphan it.

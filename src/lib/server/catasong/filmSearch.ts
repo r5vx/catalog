@@ -1,4 +1,4 @@
-import { GAME_SEARCH_LIMIT, searchWords, titleRank } from '../../gameSearch.ts';
+import { searchWords, titleRank } from '../../gameSearch.ts';
 
 export type Candidate = {
 	id: number;
@@ -7,6 +7,7 @@ export type Candidate = {
 	release_date?: string;
 	poster_path?: string | null;
 	vote_count?: number;
+	adult?: boolean;
 	genre_ids?: number[];
 	video?: boolean;
 	runtime?: number;
@@ -42,6 +43,11 @@ type Collections = {
 
 const titleScore = (needle: string, film: Candidate) => Math.max(titleRank(needle, filmWords(film.title)), titleRank(needle, filmWords(film.original_title ?? '')));
 const votes = (film: Candidate) => film.vote_count ?? 0;
+const crudeTitle = /fuck|\b(?:shit(?:head|face)?|motherfucker|cunt)\b/i;
+const eligible = (film: Candidate, today: string) => Number.isSafeInteger(film.id) && film.id > 0 &&
+	!film.adult && Number.isFinite(film.vote_count) && votes(film) > 0 &&
+	typeof film.title === 'string' && /\p{L}|\p{N}/u.test(film.title) && !crudeTitle.test(film.title.normalize('NFKC')) &&
+	Boolean(film.release_date && /^\d{4}-\d{2}-\d{2}$/.test(film.release_date) && film.release_date <= today);
 const smallFormat = (film: Candidate) => Boolean(film.video || film.genre_ids?.some((id) => id === 99 || id === 10770) ||
 	(film.runtime && film.runtime < 40));
 
@@ -92,7 +98,17 @@ export function revealTitle(title: string, collection: string | null, aliases: {
 		titleRank(series, searchWords(alias.title)) >= 2 && titleRank(canonical, searchWords(alias.title)) >= 2)?.title ?? title;
 }
 
-export async function filmSearch(query: string, lookup: (query: string) => Promise<Candidate[] | null>,
+type MoviePage = { results?: Candidate[]; total_pages?: number };
+
+export async function movieSearchPages(lookup: (page: number) => Promise<MoviePage | null>, limit: number): Promise<Candidate[] | null> {
+	const first = await lookup(1);
+	if (!first) return null;
+	const count = Math.max(0, Math.min(limit, first.total_pages ?? 1) - 1);
+	const extra = await Promise.all(Array.from({ length: count }, (_, i) => lookup(i + 2)));
+	return [first, ...extra].flatMap((page) => page?.results ?? []);
+}
+
+export async function filmSearch(query: string, lookup: (query: string, primary?: boolean) => Promise<Candidate[] | null>,
 	collections?: Collections, hasFrames?: (film: Candidate) => boolean) {
 	const text = query.trim().slice(0, 150);
 	if (text.length < 2) return [];
@@ -101,9 +117,9 @@ export async function filmSearch(query: string, lookup: (query: string) => Promi
 	const needle = filmWords(title);
 	if (!needle) return [];
 	const today = new Date().toISOString().slice(0, 10);
-	const released = (film: Candidate) => Boolean(film.title && film.release_date && /^\d{4}-\d{2}-\d{2}$/.test(film.release_date) && film.release_date <= today);
+	const released = (film: Candidate) => eligible(film, today);
 	const score = (film: Candidate) => titleScore(needle, film);
-	const primaryWork = lookup(title);
+	const primaryWork = lookup(title, true);
 	const franchiseWork = collections ? collectionFilms(title, needle, collections,
 		primaryWork.then((films) => (films ?? []).some((film) => released(film) && score(film) >= 3 && !smallFormat(film) && votes(film) >= 50))) : null;
 	const [primary, literal] = await Promise.all([primaryWork, year && !year[0].includes('(') ? lookup(text) : null]);
@@ -114,7 +130,7 @@ export async function filmSearch(query: string, lookup: (query: string) => Promi
 		...(!direct ? [needle, needle.replaceAll(' ', '·'), needle.replaceAll(' ', '')] : [])
 	])].filter((value) => value && value.toLowerCase() !== title.toLowerCase());
 	const all = new Map<number, Candidate>();
-	const [extra, franchise] = await Promise.all([Promise.all(variants.map(lookup)), franchiseWork]);
+	const [extra, franchise] = await Promise.all([Promise.all(variants.map((variant) => lookup(variant))), franchiseWork]);
 	if (!franchise?.some(({ film }) => released(film) && score(film) === 4 && votes(film) >= 50) &&
 		![results, ...extra].some((batch) => batch?.some((film) => released(film) && score(film) === 4 && votes(film) >= 50))) {
 		const alternate = needle === searchWords(title) ? 'the ' + title : title.replace(/^\S+\s+/, '');
@@ -146,7 +162,7 @@ export async function filmSearch(query: string, lookup: (query: string) => Promi
 			Number(Boolean(year && b.film.release_date?.startsWith(year[1]))) -
 			Number(Boolean(year && a.film.release_date?.startsWith(year[1]))) ||
 			b.rank - a.rank)
-		.slice(0, GAME_SEARCH_LIMIT).map(({ film }) => ({
+		.map(({ film }) => ({
 			id: film.id,
 			title: film.title,
 			year: Number(film.release_date?.slice(0, 4)) || null,
