@@ -5,24 +5,26 @@
 	 * A film a day for everyone, or Endless with a streak. Everything about the round is on the
 	 * server (src/lib/server/catasong/movie.ts): this page only gets the frames it may show.
 	 */
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { withBack } from '$lib/back';
+	import { gameLookup } from '$lib/gameLookup';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
 	type Level = (typeof data.levels)[number]['value'];
-	type Try = { id?: number; text: string; verdict: 'wrong' | 'series' | 'skip' };
+	type Try = { id?: number; text: string; verdict: 'wrong' | 'series' | 'skip'; hints?: ('director' | 'studio')[] };
 	type Play = { tries: Try[]; done: boolean; won: boolean };
-	type Answer = { id: number; title: string; year: number | null; poster: string | null; director: string | null };
+	type Answer = { id: number; title: string; year: number | null; poster: string | null; director: string | null; collection?: string | null };
 	type Stats = { played: number; won: number; streak: number; best: number; last: string | null; byFrame: number[] };
-	type Round = { token: string | null; frames: string[]; play: Play; answer: Answer | null; streak: number; best: number; stats?: Stats; msToNext?: number };
+	type Round = { token: string | null; frames: string[]; frameCredit?: string; play: Play; answer: Answer | null; streak: number; best: number; stats?: Stats; msToNext?: number };
 	type Film = { id: number; title: string; year: number | null; poster: string | null };
 
 	const endless = $derived(data.mode === 'endless');
 	let level = $state<Level>('easy');
 	let best = $state<Partial<Record<Level, number>>>(untrack(() => ({ ...data.best })));
+	let streaks = $state<Partial<Record<Level, number>>>({});
 
 	let round = $state<Round | null>(null);
 	let loading = $state(false);
@@ -36,15 +38,55 @@
 	let suggestions = $state<Film[]>([]);
 	let highlighted = $state(0);
 	let guessEl = $state<HTMLInputElement | null>(null);
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	let searchSeq = 0;
+	let searchStatus = $state('');
+	const lookup = gameLookup(
+		(query, signal) => getJson<Film[]>(`/api/games/movie?do=search&q=${encodeURIComponent(query)}`, { signal }),
+		(found) => {
+			// Films already guessed wrong this round are left out: nobody guesses the same film twice.
+			const guessed = new Set(play.tries.map((tried) => tried.id));
+			suggestions = (found ?? []).filter((film) => !guessed.has(film.id));
+			if (!found) searchStatus = 'Movie search unavailable. Check TMDB in Settings.';
+			else if (suggestions.length) searchStatus = '';
+			else searchStatus = found.length ? 'Already guessed.' : 'No matching films.';
+		},
+		200
+	);
+	let roundRequest = 0;
+	onDestroy(() => { roundRequest++; });
 
 	/** Endless: the next round, asked for while this one is played, so Next is instant. */
-	let ahead: { level: Level; round: Promise<Round | null> } | null = null;
 	let started = $state(false);
 
 	const play = $derived(round?.play ?? { tries: [], done: false, won: false });
 	const frame = $derived(round?.frames[shown] ?? null);
+
+	/**
+	 * A frame picture that didn't load is asked for again twice (1 s, then 2 s later), then a
+	 * Retry button shows instead of a broken picture. Kept per frame address.
+	 */
+	let retry = $state({ frame: '', tries: 0, broken: false, failed: false });
+	const ours = $derived(retry.frame === frame);
+	const frameSrc = $derived(frame && ours && retry.tries ? `${frame}&try=${retry.tries}` : frame);
+	const frameBroken = $derived(ours && retry.broken);
+	const frameFailed = $derived(ours && retry.failed);
+
+	function frameError() {
+		if (!frame) return;
+		const which = frame;
+		const tries = ours ? retry.tries : 0;
+		if (tries >= 2) {
+			retry = { frame: which, tries, broken: true, failed: true };
+			return;
+		}
+		retry = { frame: which, tries, broken: true, failed: false };
+		setTimeout(() => {
+			if (frame === which) retry = { frame: which, tries: tries + 1, broken: false, failed: false };
+		}, 1000 * (tries + 1));
+	}
+
+	function retryFrame() {
+		if (frame) retry = { frame, tries: (ours ? retry.tries : 0) + 1, broken: false, failed: false };
+	}
 
 	async function getJson<T>(url: string, init?: RequestInit): Promise<T | null> {
 		try {
@@ -71,47 +113,43 @@
 		round = next;
 		shown = next.frames.length - 1;
 		if (next.msToNext) nextAt = Date.now() + next.msToNext;
-		if (endless && next.best > (best[level] ?? 0)) best[level] = next.best;
+		if (endless) {
+			streaks[level] = next.streak;
+			if (next.best > (best[level] ?? 0)) best[level] = next.best;
+		}
 	}
 
 	async function loadToday() {
+		const request = ++roundRequest;
 		loading = true;
-		take(await getJson<Round | { empty: true }>('/api/games/movie?do=today'));
+		const next = await getJson<Round | { empty: true }>('/api/games/movie?do=today');
+		if (request !== roundRequest) return;
+		take(next);
 		loading = false;
-	}
-
-	/** The next round's first frame fetched by the browser too, so it shows at once. */
-	function preload(next: Promise<Round | null>) {
-		void next.then((r) => {
-			if (r?.frames[0]) new Image().src = r.frames[0];
-		});
-	}
-
-	function askRound(forLevel: Level): Promise<Round | null> {
-		return getJson<Round | { empty: true }>(`/api/games/movie?do=round&level=${forLevel}`).then((r) => (r && !('empty' in r) ? r : null));
 	}
 
 	async function nextRound() {
+		const request = ++roundRequest;
+		const forLevel = level;
 		started = true;
 		loading = true;
-		typed = '';
-		suggestions = [];
-		const ready = ahead?.level === level ? ahead.round : null;
-		ahead = null;
-		const next = (await ready) ?? (await getJson<Round | { empty: true }>(`/api/games/movie?do=round&level=${level}`));
-		take(next);
+		sending = false;
+		clearSearch();
+		let next: Round | { empty: true } | { waiting: true } | null;
+		do {
+			next = await getJson<Round | { empty: true } | { waiting: true }>(`/api/games/movie?do=round&level=${forLevel}`);
+			if (request !== roundRequest) return;
+			if (next && 'waiting' in next) await new Promise((resolve) => setTimeout(resolve, 1000));
+		} while (request === roundRequest && next && 'waiting' in next);
+		if (request !== roundRequest) return;
+		if (!next || !('waiting' in next)) take(next);
 		loading = false;
-		if (round) {
-			ahead = { level, round: askRound(level) };
-			preload(ahead.round);
-			queueMicrotask(() => guessEl?.focus());
-		}
+		if (round) queueMicrotask(() => guessEl?.focus());
 	}
 
 	function changeLevel(next: Level) {
 		if (next === level) return;
 		level = next;
-		ahead = null;
 		void fetch(`/api/games/movie?do=warm&level=${next}`);
 		if (started) void nextRound();
 	}
@@ -125,6 +163,10 @@
 	$effect(() => {
 		const mode = data.mode;
 		untrack(() => {
+			roundRequest++;
+			loading = false;
+			sending = false;
+			clearSearch();
 			round = null;
 			empty = false;
 			started = false;
@@ -135,10 +177,11 @@
 	async function send(guess: Film | null) {
 		if (!round || play.done || sending) return;
 		sending = true;
-		typed = '';
-		suggestions = [];
+		const request = roundRequest;
+		clearSearch();
 		const body = JSON.stringify({ token: round.token ?? undefined, guess: guess ? { id: guess.id, title: guess.title, year: guess.year } : null });
 		const next = await getJson<Round | { empty: true }>('/api/games/movie', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+		if (request !== roundRequest) return;
 		sending = false;
 		if (!next) {
 			problem = endless ? 'That round is over. Press Next for another.' : 'Couldn’t send that guess.';
@@ -148,19 +191,21 @@
 		if (!play.done) queueMicrotask(() => guessEl?.focus());
 	}
 
-	function onInput() {
+	function clearSuggestions() {
+		lookup.cancel();
 		highlighted = 0;
-		clearTimeout(searchTimer);
-		const query = typed.trim();
-		if (query.length < 2) {
-			suggestions = [];
-			return;
-		}
-		const mine = ++searchSeq;
-		searchTimer = setTimeout(async () => {
-			const found = await getJson<Film[]>(`/api/games/movie?do=search&q=${encodeURIComponent(query)}`);
-			if (mine === searchSeq) suggestions = found ?? [];
-		}, 200);
+		suggestions = [];
+		searchStatus = '';
+	}
+
+	function clearSearch() {
+		typed = '';
+		clearSuggestions();
+	}
+
+	function onInput(event: Event & { currentTarget: HTMLInputElement }) {
+		clearSuggestions();
+		lookup.search(event.currentTarget.value);
 	}
 
 	function onGuessKey(event: KeyboardEvent) {
@@ -173,8 +218,13 @@
 		} else if (event.key === 'Enter' && suggestions[highlighted]) {
 			event.preventDefault();
 			void send(suggestions[highlighted]);
-		} else if (event.key === 'Escape') suggestions = [];
+		} else if (event.key === 'Escape') clearSuggestions();
 	}
+
+	$effect(() => () => {
+		lookup.cancel();
+		roundRequest++;
+	});
 
 	/** Left and right go through the frames seen (not while typing a guess). */
 	function onPageKey(event: KeyboardEvent) {
@@ -190,7 +240,7 @@
 		if (play.won && i === play.tries.length) return 'right';
 		// The try made while frame i was the newest.
 		const tried = play.tries[i];
-		if (tried) return tried.verdict;
+		if (tried) return tried.hints?.length ? 'series' : tried.verdict;
 		return i < round.frames.length ? 'open' : 'locked';
 	}
 
@@ -252,7 +302,7 @@
 		<section class="stage">
 			{#if endless}
 				<div class="stats tabular">
-					<span class="stat"><strong>{round?.streak ?? 0}</strong> streak</span>
+					<span class="stat"><strong>{streaks[level] ?? 0}</strong> streak</span>
 					{#if best[level]}<span class="stat faint">best {best[level]}</span>{/if}
 				</div>
 			{:else if !endless && round?.stats?.played}
@@ -267,15 +317,23 @@
 					<button type="button" class="start" onclick={nextRound}>Start</button>
 				</div>
 			{:else if empty}
-				<p class="note">{level === 'mine' && endless ? 'None of the films in your library have six frames on TMDB.' : 'No film right now. TMDB may be down.'}</p>
+				<div class="intro">
+					<p class="note">No film ready right now.</p>
+					{#if endless}<button type="button" class="start" disabled={loading} onclick={nextRound}>Try again</button>{/if}
+				</div>
 			{:else if !round}
 				<div class="screen loading-screen" aria-busy="true"><span class="spinner"></span></div>
 			{:else}
 				<div class="screen">
-					{#key frame}
-						{#if frame}<img class="frame" src={frame} alt="Frame {shown + 1} of the film" />{/if}
+					{#key frameSrc}
+						{#if frameSrc && !frameBroken}<img class="frame" src={frameSrc} alt="Frame {shown + 1} of the film" onerror={frameError} />{/if}
 					{/key}
-					{#if loading}<span class="spinner over"></span>{/if}
+					{#if frameFailed}
+						<div class="frame-failed">
+							<p>This frame didn’t load.</p>
+							<button type="button" class="retry" onclick={retryFrame}>Retry</button>
+						</div>
+					{:else if loading || frameBroken}<span class="spinner over"></span>{/if}
 					<span class="frame-count tabular">{shown + 1} / {data.frames}</span>
 				</div>
 
@@ -320,6 +378,8 @@
 										</li>
 									{/each}
 								</ul>
+							{:else if searchStatus}
+								<p role="status">{searchStatus}</p>
 							{/if}
 						</div>
 						<button type="button" class="ghost" disabled={sending} onclick={() => send(null)}>
@@ -331,10 +391,17 @@
 				{#if play.tries.length}
 					<ol class="tries">
 						{#each play.tries as tried, i (i)}
-							<li class={tried.verdict}>
+							<li class={tried.verdict} class:related={Boolean(tried.hints?.length)}>
 								<span class="slot">{i + 1}</span>
 								<span class="text">{tried.text}</span>
-								{#if tried.verdict === 'series'}<span class="hint">Same series</span>{/if}
+								{#if tried.verdict === 'series' || tried.hints?.length}
+									<span class="hints">
+										{#if tried.verdict === 'series'}<span>Same series</span>{/if}
+										{#each tried.hints ?? [] as hint}
+											<span>{hint === 'director' ? 'Same director' : 'Same studio'}</span>
+										{/each}
+									</span>
+								{/if}
 							</li>
 						{/each}
 					</ol>
@@ -347,14 +414,14 @@
 						<div class="answer-words">
 							<p class="verdict">{verdictText}</p>
 							<h2>{round.answer.title}</h2>
-							<p class="facts">{[round.answer.year, round.answer.director ? `Directed by ${round.answer.director}` : ''].filter(Boolean).join(' · ')}</p>
+							<p class="facts">{[round.answer.collection, round.answer.year, round.answer.director ? `Directed by ${round.answer.director}` : ''].filter(Boolean).join(' · ')}</p>
 							<div class="answer-actions">
 								{#if endless}
 									<button type="button" class="next" onclick={nextRound}>Next</button>
 								{:else}
 									<button type="button" class="next" onclick={() => changeMode('endless')}>Play Endless</button>
 								{/if}
-								<a class="open" href={pageOf(round.answer.id)}>Open</a>
+								<a class="open-title" href={pageOf(round.answer.id)}>Open</a>
 							</div>
 							{#if !endless && nextAt}<p class="reset tabular">Next film in {nextText} <span>· midnight ET</span></p>{/if}
 						</div>
@@ -382,7 +449,7 @@
 			{#if problem}<p class="note bad" role="alert">{problem}</p>{/if}
 		</section>
 
-		<p class="credit">Frames from Film Grab. Films from TMDB.</p>
+		<p class="credit">Frames from {round?.frameCredit ?? 'Film Grab'}. Films from TMDB.</p>
 	</div>
 </div>
 
@@ -508,7 +575,8 @@
 		min-height: 240px;
 	}
 	.start,
-	.next {
+	.next,
+	.retry {
 		font: inherit;
 		font-weight: 700;
 		border: 0;
@@ -522,7 +590,8 @@
 		font-size: 1.2rem;
 		padding: 16px 48px;
 	}
-	.next {
+	.next,
+	.retry {
 		padding: 9px 26px;
 	}
 
@@ -551,6 +620,19 @@
 			opacity: 0;
 			filter: brightness(1.6) blur(6px);
 		}
+	}
+	/* A frame that didn't load after two more tries. */
+	.frame-failed {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 12px;
+		color: #fff;
+	}
+	.frame-failed p {
+		margin: 0;
 	}
 	.frame-count {
 		position: absolute;
@@ -601,6 +683,12 @@
 		color: var(--ink);
 		cursor: pointer;
 		transition: transform 0.12s ease;
+		/* The number sits dead centre whatever the button's width. */
+		display: grid;
+		place-items: center;
+		padding: 0;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
 	}
 	.frame-btn:not(:disabled):hover {
 		transform: translateY(-2px);
@@ -733,7 +821,8 @@
 		background: color-mix(in srgb, var(--surface) 75%, transparent);
 		border-left: 4px solid #e5484d;
 	}
-	.tries li.series {
+	.tries li.series,
+	.tries li.related {
 		border-left-color: #f5c542;
 	}
 	.tries li.skip {
@@ -747,8 +836,15 @@
 	}
 	.text {
 		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
-	.hint {
+	.hints {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: end;
+		gap: 2px 8px;
+		max-width: 50%;
 		font-size: 0.8rem;
 		color: #f5c542;
 	}
@@ -817,7 +913,7 @@
 		align-items: center;
 		margin-top: 8px;
 	}
-	.open {
+	.open-title {
 		padding: 9px 20px;
 		border-radius: 999px;
 		color: var(--ink);

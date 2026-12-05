@@ -15,6 +15,14 @@ function placeList() as Object
 end function
 
 sub init()
+    bindLook({
+        lookLabel1: { color: "ink", font: "LargeBold" }
+        where: { color: "soft", font: "MediumBold" }
+        places: { color: "soft", font: "Medium", focusedFont: "MediumBold" }
+        status: { color: "soft", font: "Small" }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+        found: { color: "soft", font: "Small" }
+    })
     m.places = m.top.findNode("places")
     m.where = m.top.findNode("where")
     m.status = m.top.findNode("status")

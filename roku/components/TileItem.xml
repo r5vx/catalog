@@ -14,6 +14,7 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/TileItem.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Group id="body">
             <Poster id="back" uri="pkg:/images/card.9.png" blendColor="0x1F2724FF" />

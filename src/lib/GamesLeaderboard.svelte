@@ -6,11 +6,11 @@
 	 * gameScores.ts's: "anisong|easy|choice", "catasong|rap|typed", "catasong-day|rap|choice",
 	 * "freeze|hard", "freeze-day". Friends' bests come from the meeting point (worker /v1/games).
 	 */
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
+	import { recentHighScores, type Player } from './gameHighScores';
 
 	type Option = { value: string; label: string };
-	type Player = { id: string; name: string; avatar: number; bests: Record<string, number>; me?: boolean };
 	type Answer = { online: boolean; me: Player | null; friends: Player[]; mine: Record<string, number>; error: string };
 
 	let {
@@ -87,12 +87,51 @@
 
 	const unit = $derived(daily && game !== 'anisong' ? 'days' : 'in a row');
 	const hasModes = $derived(game !== 'freeze');
+	const highScores = $derived(recentHighScores(answer?.friends ?? [], anisongLevels, freezeLevels, genreOptions));
+	const scoreDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	let controls: HTMLDivElement;
+
+	async function showBoard(board: (typeof highScores)[number]['board']) {
+		game = board.game;
+		daily = board.game !== 'anisong' && board.daily;
+		if (board.game === 'anisong') {
+			anisongLevel = board.level;
+			answerMode = board.mode;
+		} else if (board.game === 'catasong') {
+			genre = board.genre;
+			answerMode = board.mode;
+		} else if (!board.daily) {
+			freezeLevel = board.level;
+		}
+		await tick();
+		controls.focus();
+	}
 </script>
 
 <section class="leaderboard" aria-labelledby="leaderboard-title">
 	<h2 id="leaderboard-title">Leaderboard</h2>
 
-	<div class="controls">
+	{#if highScores.length}
+		<h3 id="friend-scores-title">Recent friend high scores</h3>
+		<ul class="high-scores" aria-labelledby="friend-scores-title">
+			{#each highScores as item (`${item.friend.id}|${item.key}`)}
+				<li>
+					<button type="button" onclick={() => showBoard(item.board)}>
+						<span class="score-summary">
+							<strong>{item.friend.name}</strong> · {item.game}
+							<span class="score-settings">{item.settings}</span>
+						</span>
+						<span class="score-value tabular">
+							<strong>{item.score}</strong> <span class="unit">{item.board.game !== 'anisong' && item.board.daily ? 'days' : 'in a row'}</span>
+							<time datetime={new Date(item.at).toISOString()}>{scoreDate.format(item.at)}</time>
+						</span>
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	<div class="controls" role="group" aria-label="Leaderboard settings" tabindex="-1" bind:this={controls}>
 		<div class="seg" role="group" aria-label="Game">
 			<button type="button" class:active={game === 'anisong'} onclick={() => (game = 'anisong')}>Anisong</button>
 			<button type="button" class:active={game === 'catasong'} onclick={() => (game = 'catasong')}>Catasong</button>
@@ -164,6 +203,42 @@
 		margin: 0 0 14px;
 		font-family: var(--display);
 		font-size: 1.4rem;
+	}
+	h3 {
+		margin: 0 0 6px;
+		font-size: 0.9rem;
+	}
+	.high-scores {
+		list-style: none;
+		margin: 0 0 16px;
+		padding: 0;
+	}
+	.high-scores button {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px 16px;
+		flex-wrap: wrap;
+		width: 100%;
+		padding: 6px 10px;
+		border: 0;
+		border-radius: 8px;
+		background: none;
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.high-scores button:hover {
+		background: var(--surface-2);
+	}
+	.score-settings,
+	.high-scores time {
+		display: block;
+		color: var(--ink-faint);
+		font-size: 0.8rem;
+	}
+	.score-value {
+		margin-left: auto;
+		text-align: right;
 	}
 	.controls {
 		display: flex;

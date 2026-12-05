@@ -1,4 +1,14 @@
 sub init()
+    bindLook({
+        noteText: { font: "SmallBold" }
+        lookPoster1: { blendColor: "ink" }
+        skipLabel: { color: "paper", font: "MediumBold" }
+        menuPanel: { color: "panel" }
+        menuTitle: { color: "ink", font: "MediumBold" }
+        menuList: { color: "ink", font: "Small", focusedFont: "SmallBold" }
+        menuHint: { color: "soft", font: "Smallest" }
+        message: { font: "Medium" }
+    })
     m.video = m.top.findNode("video")
     ' Secure (https) video addresses, as Showbox's are: checked against the Roku's own list of
     ' certificates.

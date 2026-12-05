@@ -11,9 +11,10 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/ShelfScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Poster id="art" translation="[794, 0]" width="972" height="480" loadDisplayMode="scaleToZoom" opacity="0.55" />
-        <Poster uri="pkg:/images/banner_shade.png" width="1766" height="480" />
+        <Poster id="shade" uri="pkg:/images/banner_shade.png" width="1766" height="480" />
         <Label id="name" translation="[20, 70]" width="900" wrap="true" maxLines="2" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
         <Label id="meta" translation="[20, 0]" width="900" font="font:SmallSystemFont" color="0xA3B0A8FF" />
         <Label id="about" translation="[20, 0]" width="880" wrap="true" maxLines="3" lineSpacing="4" font="font:SmallSystemFont" color="0xE7EDE9FF" />

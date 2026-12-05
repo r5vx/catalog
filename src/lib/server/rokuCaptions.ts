@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { keptLines, srtBlocks } from '$lib/subtitleAds';
-import { delayAt, fitDelays, spoken, type DelayPlan, type TimedCue } from '$lib/subtitleAlign';
+import { cueTiming, fitDelays, speechOf, spoken, type DelayPlan, type TimedCue } from '$lib/subtitleAlign';
 import { readSpeech, speechIsPartial, type SpeechKey } from './heardSpeech';
 
 /**
@@ -100,7 +101,7 @@ export type Timing =
 	| { state: 'unavailable' } // nothing to time from (a copy the computer can't hear)
 	| { state: 'off' };
 
-/** Fits cost about a second each over a film: the last answers are kept (copy + captions + how much heard). */
+/** Fits cost about a second each over a film: keep answers for the actual speech and cues. */
 const fits = new Map<string, DelayPlan | null>();
 
 /**
@@ -110,12 +111,9 @@ const fits = new Map<string, DelayPlan | null>();
 export function planFor(key: SpeechKey, language: string, captions: string, cues: Cue[]): { plan: DelayPlan | null; heard: boolean; partial: boolean } {
 	const bytes = readSpeech(key, language);
 	if (!bytes) return { plan: null, heard: false, partial: false };
-	let heard = 0;
-	for (const b of bytes) if (b !== 255) heard++;
-	const id = `${key}|${language}|${captions}|${heard}`;
+	const id = createHash('sha256').update(bytes).update(JSON.stringify([key, language, captions, cues])).digest('hex');
 	if (!fits.has(id)) {
-		const speech = new Float32Array(bytes.length);
-		for (let i = 0; i < bytes.length; i++) speech[i] = bytes[i] === 255 ? NaN : bytes[i] / 254;
+		const speech = speechOf(bytes);
 		const timed: TimedCue[] = cues.map((c) => ({ start: c.s, end: c.e, text: c.t }));
 		fits.set(id, fitDelays(speech, spoken(timed)));
 		if (fits.size > 40) fits.delete(fits.keys().next().value!);
@@ -126,9 +124,8 @@ export function planFor(key: SpeechKey, language: string, captions: string, cues
 /** The cues moved by a plan: each shown at its time × the plan's speed + that part's delay (as the player does). */
 export function timedBy(cues: Cue[], plan: DelayPlan & { fits: true }): Cue[] {
 	return cues.map((c) => {
-		const s = c.s * plan.rate;
-		const delay = delayAt(plan.steps, s);
-		return { s: round(s + delay), e: round(c.e * plan.rate + delay), t: c.t };
+		const { rate, delay } = cueTiming(plan, c.s) ?? { rate: 1, delay: 0 };
+		return { s: round(c.s * rate + delay), e: round(c.e * rate + delay), t: c.t };
 	});
 }
 

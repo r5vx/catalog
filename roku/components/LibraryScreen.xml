@@ -10,6 +10,7 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/LibraryScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <MarkupGrid id="chips" translation="[20, 64]" itemComponentName="TileItem" numColumns="4" numRows="1" itemSize="[260, 64]" itemSpacing="[18, 0]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
         <Label id="status" translation="[0, 510]" width="1612" horizAlign="center" font="font:MediumSystemFont" color="0x75837BFF" text="Loading…" />

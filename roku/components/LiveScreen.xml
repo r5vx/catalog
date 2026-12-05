@@ -11,6 +11,7 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/LiveScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <!-- Grids wrap round by default (down on the last row went back to the first, forever, and never
              reached the games); floatingFocus stops at the edge, so down goes on to the games. -->

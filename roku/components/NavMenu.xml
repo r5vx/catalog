@@ -9,8 +9,11 @@
         <field id="who" type="string" onChange="build" />
         <field id="whoColor" type="string" onChange="build" />
         <field id="chosen" type="string" alwaysNotify="true" />
+        <field id="look" type="assocarray" onChange="build" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/NavMenu.brs" />
+    <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <!-- Under the backing, over the whole screen: the backing fades out into it with no edge. -->
         <Rectangle id="dim" width="1920" height="1080" color="0x00000073" visible="false" />

@@ -10,7 +10,11 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
  */
 export function GET({ url }) {
 	const what = url.searchParams.get('do');
-	if (what === 'names') return json(guessNames(), fresh);
+	if (what === 'names') {
+		const names = guessNames();
+		if (!names.length) error(503, 'The anime search index is not ready.');
+		return json(names, fresh);
+	}
 	const level = url.searchParams.get('level');
 	if (what === 'warm' || what === 'posters') {
 		if (!isLevel(level)) error(400, 'Unknown level.');

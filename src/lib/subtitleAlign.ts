@@ -10,6 +10,12 @@
 
 export const FRAME = 0.032; // seconds per slice (512 samples at 16 kHz)
 
+export function speechOf(bytes: Uint8Array): Float32Array {
+	const speech = new Float32Array(bytes.length);
+	for (let i = 0; i < bytes.length; i++) speech[i] = bytes[i] === 255 ? NaN : bytes[i] / 254;
+	return speech;
+}
+
 /** `sung`: set on every line when the subtitles are mostly songs (a musical): see `spoken`. */
 export type TimedCue = { start: number; end: number; text?: string; sung?: boolean };
 
@@ -200,7 +206,8 @@ export type DelayStep = { from: number; delay: number };
  * fit it at all (another episode, another show, another cut). `clear` is the share of stretches
  * that gave a clear answer (0–1): how well they fit, to choose between several files.
  */
-export type DelayPlan = { steps: DelayStep[]; fits: true; clear: number; rate: number } | { steps: []; fits: false };
+export type TimingRange = { from: number; to: number };
+export type DelayPlan = { steps: DelayStep[]; fits: true; clear: number; rate: number; coverage?: TimingRange[] } | { steps: []; fits: false };
 
 const WINDOW = 180; // seconds of video looked at for each stretch
 const STRIDE = 30; // a new stretch every this many seconds
@@ -224,9 +231,18 @@ const NEAR = 20; // how far each stretch may differ from that (a longer or short
  * to 5.7 s) are followed, and files for another episode or another show find no clear stretch.
  */
 export function fitDelays(speech: Float32Array, cues: TimedCue[], joins: number[] = []): DelayPlan | null {
+	const plan = fitAvailable(speech, cues, joins);
+	return plan?.fits ? { ...plan, coverage: heardRanges(speech) } : plan;
+}
+
+function fitAvailable(speech: Float32Array, cues: TimedCue[], joins: number[]): DelayPlan | null {
 	if (joins.length) return fitParts(speech, cues, joins);
 	const plan = fitAtRate(speech, cues, 1);
-	if (plan?.fits && plan.clear >= 0.5) return plan;
+	if (plan?.fits && plan.clear >= 0.5) {
+		if (plan.clear === 1) return plan;
+		const expanded = fitAtRate(speech, cues, 1, true);
+		return expanded?.fits ? expanded : plan;
+	}
 	// A musical (`spoken` kept its sung lines): only a clear answer at normal speed counts, and
 	// anything less is "can't tell", never "doesn't fit". Measured on Hamilton, 2026-11-13: two
 	// subtitle files fitted clearly (0.1 s and −0.9 s, right both times), while a third with the
@@ -246,7 +262,12 @@ export function fitDelays(speech: Float32Array, cues: TimedCue[], joins: number[
 		const toBeat = best?.fits ? best.clear + 0.1 : 0.3;
 		if (tried?.fits && tried.clear > toBeat) best = tried;
 	}
-	return best;
+	if (best?.fits) {
+		if (best.clear === 1) return best;
+		const expanded = fitAtRate(speech, cues, best.rate, true);
+		return expanded?.fits ? expanded : best;
+	}
+	return fitAtRate(speech, cues, 1, true) ?? best;
 }
 
 
@@ -269,14 +290,14 @@ function fitParts(speech: Float32Array, cues: TimedCue[], joins: number[]): Dela
 	const plans: (DelayPlan | null)[] = parts.map(() => null);
 	let found = -1;
 	for (let i = 0; i < parts.length && found < 0; i++) {
-		plans[i] = fitDelays(speech, parts[i]);
+		plans[i] = fitAvailable(speech, parts[i], []);
 		if (plans[i]?.fits) {
 			found = i;
 			rate = (plans[i] as DelayPlan & { fits: true }).rate;
 		}
 	}
 	if (found < 0) return plans.some((p) => p && !p.fits) ? { steps: [], fits: false } : null;
-	for (let i = found + 1; i < parts.length; i++) plans[i] = fitAtRate(speech, parts[i], rate);
+	for (let i = found + 1; i < parts.length; i++) plans[i] = fitAtRate(speech, parts[i], rate, true);
 	// (Parts before the first that fits were tried at every speed above: a "doesn't fit" there counts too.)
 	if (plans.some((p) => p && !p.fits)) return { steps: [], fits: false };
 
@@ -300,6 +321,7 @@ function fitParts(speech: Float32Array, cues: TimedCue[], joins: number[]): Dela
 		const change = here > before ? quietestBetween(speech, before, here) : (before + here) / 2;
 		steps = steps.filter((s) => s.from < change);
 		const startDelay = delayAt(plan.steps, change);
+		if (!steps.length) steps.push({ from: 0, delay: startDelay });
 		if (Math.abs(startDelay - steps[steps.length - 1].delay) >= 0.1) steps.push({ from: change, delay: startDelay });
 		for (const step of plan.steps) {
 			if (step.from <= change || Math.abs(step.delay - steps[steps.length - 1].delay) < 0.1) continue;
@@ -313,7 +335,7 @@ function fitParts(speech: Float32Array, cues: TimedCue[], joins: number[]): Dela
 const RATES = [25 / 23.976, 23.976 / 25, 25 / 24, 24 / 25, 24 / 23.976, 23.976 / 24];
 
 /** fitDelays for the subtitles played `rate` times slower (each time multiplied by it). */
-function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number): DelayPlan | null {
+function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number, expand = false): DelayPlan | null {
 	if (rate !== 1) cues = cues.map((c) => ({ start: c.start * rate, end: c.end * rate }));
 	if (cues.length < 20) return null;
 	let first = 0;
@@ -326,11 +348,20 @@ function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number): DelayP
 	// a fluke, so the next two best are tried too when the first leaves most stretches unclear.
 	let points: { t: number; delay: number }[] = [];
 	let tried = 0;
+	let center = 0;
 	for (const overall of topShifts(speech, cues, first, last, -FAR, FAR, 3)) {
 		const found = stretches(speech, cues, first, last, overall);
-		if (found.points.length > points.length) points = found.points;
-		tried = found.tried;
+		if (found.points.length > points.length || !tried) {
+			points = found.points;
+			tried = found.tried;
+			center = overall;
+		}
 		if (points.length / tried >= 0.5) break;
+	}
+	if (expand) {
+		const expanded = stretches(speech, cues, first, last, center, true);
+		points = expanded.points;
+		tried = expanded.tried;
 	}
 	// "Doesn't fit" only once a good part of the video has been heard (a dozen stretches).
 	if (tried >= 12 && points.length / tried < 0.2) return agreement(speech, cues, first, last, rate) ?? { steps: [], fits: false };
@@ -359,17 +390,29 @@ function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number): DelayP
 		if (apart > 1) return true;
 		return Math.abs(p.delay - before.delay) <= 1 || Math.abs(p.delay - after.delay) <= 1;
 	});
+	const supported = kept.filter((p, i) => {
+		if (Math.abs(p.delay - center) <= NEAR) return true;
+		return kept.some((q, j) => j !== i && Math.abs(p.t - q.t) >= 59 && Math.abs(p.t - q.t) <= WINDOW &&
+			Math.abs(p.delay - q.delay) <= 1);
+	});
+	if (!supported.length) return agreement(speech, cues, first, last, rate);
 
-	const steps: DelayStep[] = [{ from: 0, delay: round(kept[0].delay) }];
-	for (let i = 1; i < kept.length; i++) {
+	const steps: DelayStep[] = [{ from: 0, delay: round(supported[0].delay) }];
+	for (let i = 1; i < supported.length; i++) {
 		const previous = steps[steps.length - 1].delay;
-		const delay = round(kept[i].delay);
+		const delay = round(supported[i].delay);
 		// (Wobbles of a few tenths are the measuring, not the subtitles: nobody sees them.)
 		if (Math.abs(delay - previous) < 0.4) continue;
+		if (Math.abs(delay - previous) > NEAR) {
+			const left = supported.slice(0, i).filter((p) => Math.abs(p.delay - previous) <= 1);
+			const right = supported.slice(i).filter((p) => Math.abs(p.delay - delay) <= 1);
+			if (!left.some((p) => supported[i - 1].t - p.t >= 59 && supported[i - 1].t - p.t <= WINDOW) ||
+				!right.some((p) => p.t - supported[i].t >= 59 && p.t - supported[i].t <= WINDOW)) continue;
+		}
 		const from =
 			Math.abs(delay - previous) >= 1
-				? quietestBetween(speech, kept[i - 1].t, kept[i].t)
-				: (kept[i - 1].t + kept[i].t) / 2;
+				? cutBetween(speech, cues, supported[i - 1].t, supported[i].t, previous, delay)
+				: (supported[i - 1].t + supported[i].t) / 2;
 		steps.push({ from, delay });
 	}
 	return { steps, fits: true, clear: points.length / tried, rate };
@@ -418,7 +461,7 @@ function hasLines(cues: TimedCue[], a: number, b: number, delay: number, slack: 
 }
 
 /** Each 3-minute stretch with a minute or more heard (and lines to go by), looked at within 20 s of `overall`. */
-function stretches(speech: Float32Array, cues: TimedCue[], first: number, last: number, overall: number) {
+function stretches(speech: Float32Array, cues: TimedCue[], first: number, last: number, overall: number, expand = false) {
 	const span = Math.round(WINDOW / FRAME);
 	const stride = Math.round(STRIDE / FRAME);
 	const enough = Math.round(60 / FRAME);
@@ -430,7 +473,11 @@ function stretches(speech: Float32Array, cues: TimedCue[], first: number, last: 
 		for (let i = a; i < b; i++) if (!Number.isNaN(speech[i])) heard++;
 		if (heard < enough || !hasLines(cues, a, b, overall, NEAR)) continue;
 		tried++;
-		const fit = quickShift(speech, cues, a, b, overall - NEAR, overall + NEAR);
+		let fit = quickShift(speech, cues, a, b, overall - NEAR, overall + NEAR);
+		if (expand && (!confident(fit) || Math.abs(fit.shift - overall) > NEAR - 2)) {
+			const wide = quickShift(speech, cues, a, b, -FAR, FAR);
+			if (confident(wide) && (!confident(fit) || wide.score > fit.score + 0.05)) fit = wide;
+		}
 		if (confident(fit)) points.push({ t: ((a + b) / 2) * FRAME, delay: fit.shift });
 		if (b === last) break;
 	}
@@ -447,6 +494,68 @@ export function delayAt(steps: DelayStep[], t: number): number {
 	return delay;
 }
 
+export function timingAt(plan: DelayPlan | null, t: number): { rate: number; delay: number } | null {
+	if (!plan?.fits || (plan.coverage && !plan.coverage.some(({ from, to }) => t >= from && t < to))) return null;
+	return { rate: plan.rate, delay: delayAt(plan.steps, t) };
+}
+
+export function subtitleClockRate(auto: boolean, byHand: boolean, rate: number): number {
+	return auto && !byHand ? rate : 1;
+}
+
+export function savedSubtitleTiming(place: { subDelay?: number; subRate?: number; subByHand?: boolean }, sameCopy: boolean) {
+	const byHand = Boolean(sameCopy && place.subByHand);
+	return { byHand, delay: sameCopy ? place.subDelay ?? 0 : 0, rate: sameCopy && !byHand ? Number(place.subRate) || 1 : 1 };
+}
+
+/** Map a cue with the plan's video-time steps, including the gap/overlap at an edit. */
+export function cueTiming(plan: DelayPlan | null, start: number): { rate: number; delay: number } | null {
+	if (!plan?.fits) return null;
+	const scaled = start * plan.rate;
+	let delay = plan.steps[0]?.delay ?? 0;
+	for (let i = 1; i < plan.steps.length; i++) {
+		const step = plan.steps[i];
+		if (scaled < step.from - (delay + step.delay) / 2) break;
+		delay = step.delay;
+	}
+	return timingAt(plan, scaled + delay) ? { rate: plan.rate, delay } : null;
+}
+
+function heardRanges(speech: Float32Array): TimingRange[] {
+	const ranges: TimingRange[] = [];
+	for (let i = 0; i < speech.length; i++) {
+		if (Number.isNaN(speech[i])) continue;
+		const from = i * FRAME;
+		while (i + 1 < speech.length && !Number.isNaN(speech[i + 1])) i++;
+		const to = (i + 1) * FRAME;
+		const previous = ranges.at(-1);
+		if (previous && from - previous.to < 1) previous.to = to;
+		else ranges.push({ from, to });
+	}
+	return ranges;
+}
+
+function cutBetween(speech: Float32Array, cues: TimedCue[], from: number, to: number, before: number, after: number): number {
+	const first = Math.round(from / FRAME);
+	const count = Math.max(1, Math.round(to / FRAME) - first);
+	const left = subtitleGrid(cues, first * FRAME - before, count);
+	const right = subtitleGrid(cues, first * FRAME - after, count);
+	const quiet = quietestBetween(speech, from, to);
+	let at = from;
+	let best = 0;
+	let sum = 0;
+	for (let i = 0; i < count; i++) {
+		const p = speech[first + i];
+		if (Number.isFinite(p)) sum += (p > 0.5 ? 1 : -1) * (left[i] - right[i]);
+		const t = (first + i + 1) * FRAME;
+		if (sum > best || (sum === best && Math.abs(t - quiet) < Math.abs(at - quiet))) {
+			best = sum;
+			at = t;
+		}
+	}
+	return at;
+}
+
 function round(seconds: number): number {
 	return Math.round(seconds * 10) / 10;
 }
@@ -459,7 +568,7 @@ function quietestBetween(speech: Float32Array, from: number, to: number): number
 	let bestLength = 0;
 	let runStart = -1;
 	for (let i = a; i <= b; i++) {
-		const quiet = i < b && !(speech[i] > 0.5);
+		const quiet = i < b && speech[i] <= 0.5;
 		if (quiet && runStart < 0) runStart = i;
 		if (!quiet && runStart >= 0) {
 			if (i - runStart > bestLength) {

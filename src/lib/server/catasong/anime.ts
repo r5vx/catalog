@@ -21,6 +21,9 @@ import { sameShowByName, showRoots } from '../metadata/franchise';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { getOrderCache, saveOrderCache, libraryAnime } from '../db/queries';
 import { bestsUnder, noteBest, type Mode } from '../gameScores';
+import { currentProfile } from '../profile';
+import { cycleChoices, type Cycle } from './cycle';
+import { cycleKey, readCycle, savePick } from './history';
 
 export type Level = 'easy' | 'medium' | 'hard' | 'niche' | 'mine';
 export type Kinds = 'op' | 'ed' | 'both';
@@ -417,7 +420,6 @@ function poolFor(level: Level, grow = true): Pool | undefined {
 
 type Round = { theme: Theme; show: Show; level: Level; at: number };
 const rounds = new Map<string, Round>();
-const recent: Record<string, number[]> = {};
 const ROUND_LIFE = 6 * 60 * 60 * 1000;
 
 export type RoundAnswer =
@@ -485,10 +487,17 @@ function readyFor(key: string): string[] {
 }
 
 function prepare(level: Level, kinds: Kinds, want = 1, grow = true) {
-	const list = readyFor(`${level}|${kinds}`);
+	const key = cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`);
+	const list = readyFor(key);
+	const plan = themePlan(level, kinds, grow);
+	if (!('choices' in plan)) return;
+	const eligible = new Set(plan.choices.map((theme) => theme.show));
+	for (let i = list.length - 1; i >= 0; i--) if (!eligible.has(rounds.get(list[i])!.show.id)) list.splice(i, 1);
 	while (list.length < want) {
-		const made = makeRound(level, kinds, grow);
-		if (!('token' in made)) return;
+		const reserved = new Set(list.map((token) => rounds.get(token)!.show.id));
+		const choices = plan.choices.filter((theme) => !reserved.has(theme.show));
+		if (!choices.length) return;
+		const made = makeRound(level, plan.pool, choices);
 		list.push(made.token);
 		void fetchSound(made.token);
 	}
@@ -496,18 +505,22 @@ function prepare(level: Level, kinds: Kinds, want = 1, grow = true) {
 
 /** A round: one made ahead if there is one (its song already here if possible), and more are made. */
 export function newRound(level: Level, kinds: Kinds): RoundAnswer {
-	const list = readyFor(`${level}|${kinds}`);
+	const key = cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`);
+	const plan = themePlan(level, kinds);
+	if (!('choices' in plan)) return plan;
+	const eligible = new Set(plan.choices.map((theme) => theme.show));
+	const list = readyFor(key).filter((token) => eligible.has(rounds.get(token)!.show.id));
+	ready.set(key, list);
 	const early = list.find((token) => arrived.has(token)) ?? list[0];
 	if (early) list.splice(list.indexOf(early), 1);
 	const round = early ? rounds.get(early) : undefined;
 	// Its clock starts now it's played: one made hours ahead was cleared by makeRound's tidy-up
 	// below just after being handed out, and the page got no choices (4.10.0, report #77).
 	if (round) round.at = Date.now();
-	const answer: RoundAnswer = early && round ? { token: early, type: round.theme.type } : makeRound(level, kinds);
-	if ('token' in answer) {
-		void fetchSound(answer.token);
-		prepare(level, kinds, READY_PLAYING);
-	}
+	const answer = early && round ? { token: early, type: round.theme.type } : makeRound(level, plan.pool, plan.choices);
+	savePick(key, plan.cycle, rounds.get(answer.token)!.show.id, plan.reset);
+	void fetchSound(answer.token);
+	prepare(level, kinds, READY_PLAYING);
 	return answer;
 }
 
@@ -521,26 +534,26 @@ export async function soundOf(token: string): Promise<{ bytes: ArrayBuffer; type
 	return sound;
 }
 
-function makeRound(level: Level, kinds: Kinds, grow = true): RoundAnswer {
+function themePlan(level: Level, kinds: Kinds, grow = true): Exclude<RoundAnswer, { token: string }> | { choices: Theme[]; reset: boolean; cycle: Cycle; pool: Pool } {
 	const pool = poolFor(level, grow);
 	const fits = (pool?.themes ?? []).filter((t) => kinds === 'both' || t.type.toLowerCase() === kinds);
 	const shows = new Set(fits.map((t) => t.show));
 	// "My anime" can start with a few (the rest are still being matched); a level wants a few more.
 	if (shows.size < (level === 'mine' ? 4 : 8)) {
-		if (!pool?.done || building.has(level)) return { waiting: true, have: shows.size, progress: progressOf(level) };
-		if (shows.size === 0) return { empty: true };
+		if (!pool?.done || building.has(level)) return { waiting: true as const, have: shows.size, progress: progressOf(level) };
+		if (shows.size === 0) return { empty: true as const };
 	}
-
-	// No show twice within the last half of the level (or 30 rounds), so a season's songs don't bunch up.
-	const last = (recent[level] ??= []);
+	const cycle = readCycle(cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`));
+	const { choices, reset } = cycleChoices(fits, (t) => t.show, cycle, Boolean(pool?.done && !building.has(level)));
 	for (const [audio, at] of failedAudio) if (Date.now() - at > 5 * 60_000) failedAudio.delete(audio);
-	const usable = fits.filter(t => Date.now() - (failedAudio.get(t.audio) ?? 0) > 5 * 60_000);
-	const fresh = usable.filter((t) => !last.includes(t.show));
-	const choices = fresh.length ? fresh : usable.length ? usable : fits;
+	const usable = choices.filter(t => !failedAudio.has(t.audio));
+	if (!usable.length) return { waiting: true as const, have: shows.size, progress: progressOf(level) };
+	return { choices: usable, reset, cycle, pool: pool! };
+}
+
+function makeRound(level: Level, pool: Pool, choices: Theme[]): { token: string; type: 'OP' | 'ED' } {
 	const theme = choices[Math.floor(Math.random() * choices.length)];
-	const show = pool!.shows.find((s) => s.id === theme.show)!;
-	last.push(theme.show);
-	while (last.length > Math.min(30, Math.floor(shows.size / 2))) last.shift();
+	const show = pool.shows.find((s) => s.id === theme.show)!;
 
 	for (const [token, round] of rounds) {
 		if (Date.now() - round.at > ROUND_LIFE) {

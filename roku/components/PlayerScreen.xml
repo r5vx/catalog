@@ -14,6 +14,7 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/PlayerScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Rectangle width="1920" height="1080" color="0x000000FF" />
         <Video id="video" width="1920" height="1080" enableUI="true" notificationInterval="1" />
@@ -29,12 +30,12 @@
             <Label id="noteText" height="64" translation="[0, 48]" vertAlign="center" font="font:SmallBoldSystemFont" color="0xFFFFFFFF" />
         </Group>
         <Group id="skip" translation="[1490, 880]" visible="false">
-            <Poster uri="pkg:/images/pill.9.png" width="330" height="84" blendColor="0xE7EDE9FF" />
+            <Poster id="lookPoster1" uri="pkg:/images/pill.9.png" width="330" height="84" blendColor="0xE7EDE9FF" />
             <Label id="skipLabel" width="330" height="84" horizAlign="center" vertAlign="center" font="font:MediumBoldSystemFont" color="0x111614FF" />
         </Group>
         <!-- The player's menu, down the right over the video. -->
         <Group id="menu" visible="false">
-            <Rectangle translation="[1160, 0]" width="760" height="1080" color="0x0E1211EE" />
+            <Rectangle id="menuPanel" translation="[1160, 0]" width="760" height="1080" color="0x0E1211EE" />
             <Label id="menuTitle" translation="[1210, 70]" width="660" font="font:MediumBoldSystemFont" color="0xE7EDE9FF" />
             <LabelList
                 id="menuList"

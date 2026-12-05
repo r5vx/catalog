@@ -1,4 +1,15 @@
 sub init()
+    bindLook({
+        shade: { blendColor: "paper" }
+        name: { color: "ink", font: "LargeBold" }
+        facts: { color: "soft", font: "Small" }
+        barBack: { color: "rule" }
+        bar: { color: "accent" }
+        left: { color: "soft", font: "Small" }
+        about: { color: "ink", font: "Small" }
+        status: { color: "faint", font: "Small" }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+    })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")
     m.info = m.top.findNode("info")
@@ -20,6 +31,13 @@ sub init()
     m.seasonData = invalid
     m.more = []
     m.inList = false
+    artLook()
+    m.global.observeFieldScoped("look", "artLook")
+end sub
+
+sub artLook()
+    m.art.opacity = [0.8, 0.6, 0.32][lookPalette().bannerFade]
+    build()
 end sub
 
 sub onFocus()
@@ -171,9 +189,11 @@ sub build()
             end for
             addRow(content, "seasons", "", chips, sizes, heights, labels, [220, 64], 100)
         end if
-        if m.seasonData.episodes.Count() > 0 then addRow(content, "episodes", "Episodes", m.seasonData.episodes, sizes, heights, labels, [400, 330], 410)
+        episodeSize = posterDimensions(400, 330)
+        if m.seasonData.episodes.Count() > 0 then addRow(content, "episodes", "Episodes", m.seasonData.episodes, sizes, heights, labels, episodeSize, episodeSize[1] + 80)
     end if
-    if m.more.Count() > 0 then addRow(content, "more", "More like this", m.more, sizes, heights, labels, [180, 270], 350)
+    moreSize = posterDimensions(180, 270)
+    if m.more.Count() > 0 then addRow(content, "more", "More like this", m.more, sizes, heights, labels, moreSize, moreSize[1] + 80)
 
     m.rows.rowItemSize = sizes
     m.rows.rowHeights = heights

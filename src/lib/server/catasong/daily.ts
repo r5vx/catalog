@@ -19,6 +19,9 @@ import { getOrderCache, saveOrderCache } from '../db/queries';
 import { readSettings, updateSettings } from '../settings';
 import { bestOf, currentStreaks, mine, noteBest, setMine, type Mode } from '../gameScores';
 import { currentProfile } from '../profile';
+import { rankSongMatches } from '../../gameSearch';
+import { cycleChoices } from './cycle';
+import { cycleKey, readCycle, savePick } from './history';
 
 const DEEZER = 'https://api.deezer.com';
 export const STEPS = [0.1, 0.5, 2, 8, 16];
@@ -250,18 +253,13 @@ export async function previewOf(key: string): Promise<string | null> {
 }
 
 /** Songs for the guess box. */
-export async function searchSongs(query: string): Promise<{ id: number; title: string; artist: string; artistId: number }[]> {
-	if (query.trim().length < 2) return [];
-	const found = await deezer<{ data: DeezerTrack[] }>(`/search?q=${encodeURIComponent(query.trim())}&limit=15`);
-	// Deezer lists one song more than once (and the same name on an album and a single): once each.
-	const seen = new Set<string>();
-	return (found?.data ?? [])
-		.filter((t) => {
-			const key = `${plainTitle(t.title)}|${t.artist.id}`;
-			return !seen.has(key) && seen.add(key);
-		})
-		.slice(0, 8)
-		.map((t) => ({ id: t.id, title: t.title, artist: t.artist.name, artistId: t.artist.id }));
+export async function searchSongs(query: string) {
+	const text = query.trim().slice(0, 150);
+	if (text.length < 2) return [];
+	const found = await deezer<{ data: DeezerTrack[] }>(`/search?q=${encodeURIComponent(text)}&limit=50`);
+	if (!Array.isArray(found?.data)) return null;
+	const tracks = found.data.map((t) => ({ id: t.id, title: t.title, artist: t.artist.name, artistId: t.artist.id }));
+	return rankSongMatches(tracks, text, plainTitle);
 }
 
 /** Album covers for the page's background: the genre's, never today's song's own (it'd give it away). */
@@ -481,13 +479,12 @@ export function judge(song: Song, guess: Guess, play: Play, firstPickOnly = fals
 
 /*
  * Endless: a random song, then another, as long as wanted, from the genre's wide list. Rounds
- * live on the server (the page only has a token); no song again until 60 others of that genre
- * have been played. The streak counts songs got in a row, per profile and way of answering; the
+ * live on the server (the page only has a token); a profile goes through the whole genre pool
+ * before a song can come up again. The streak counts songs got in a row, per profile and way of answering; the
  * best is kept per genre and way (gameScores.ts, boards "catasong|<genre>|<choice|typed>").
  */
 type EndlessRound = { key: string; profile: number; song: Song; play: Play; at: number; choices: Guess[] };
 const endlessRounds = new Map<string, EndlessRound>();
-const endlessRecent: Record<string, number[]> = {};
 
 /**
  * `streak` is how many in a row in `mode` (the way the streak was played); `bests` the best each
@@ -513,15 +510,15 @@ function endlessAnswer(token: string, round: EndlessRound): EndlessAnswer {
 export async function newEndless(key: string): Promise<EndlessAnswer | null> {
 	const pool = await poolFor(key, true);
 	if (!pool.length) return null;
-	const recent = (endlessRecent[key] ??= []);
-	const fresh = pool.filter((s) => !recent.includes(s.id));
-	const choices = fresh.length ? fresh : pool;
+	const profile = currentProfile();
+	const historyKey = cycleKey(profile, 'catasong', key);
+	const cycle = readCycle(historyKey);
+	const { choices, reset } = cycleChoices(pool, (song) => song.id, cycle);
 	const song = choices[Math.floor(Math.random() * choices.length)];
-	recent.push(song.id);
-	while (recent.length > Math.min(60, Math.floor(pool.length / 2))) recent.shift();
+	savePick(historyKey, cycle, song.id, reset);
 	for (const [old, round] of endlessRounds) if (Date.now() - round.at > 6 * 60 * 60 * 1000) endlessRounds.delete(old);
 	const token = randomBytes(9).toString('base64url');
-	const round: EndlessRound = { key, profile: currentProfile(), song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, fresh.length >= 4 ? fresh : pool, token) };
+	const round: EndlessRound = { key, profile, song, play: { tries: [], done: false, won: false }, at: Date.now(), choices: choicesFor(song, choices.length >= 4 ? choices : pool, token) };
 	endlessRounds.set(token, round);
 	return endlessAnswer(token, round);
 }

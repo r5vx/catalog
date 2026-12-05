@@ -2,15 +2,19 @@
 	/**
 	 * Settings → TV: puts Catalog on a Roku from here (src/lib/server/rokuInstall.ts). Finds the
 	 * Rokus on the Wi-Fi, says which have developer mode on, and installs with the password set
-	 * when it was turned on (used once, never kept).
+	 * when it was turned on. Ticked, the password is remembered on this computer and the Roku app
+	 * then updates by itself whenever it opens with an older version.
 	 */
-	type Roku = { address: string; name: string; model: string; developerMode: boolean };
+	type Roku = { address: string; name: string; model: string; developerMode: boolean; serial: string; remembered?: boolean; refused?: boolean };
+	type LastUpdate = { name: string; at: number; ok: boolean; message: string } | null;
 
 	let rokus = $state<Roku[] | null>(null);
 	let looking = $state(false);
 	let typed = $state('');
 	let picked = $state('');
 	let password = $state('');
+	let remember = $state(true);
+	let lastUpdate = $state<LastUpdate>(null);
 	let installing = $state(false);
 	let answer = $state<{ ok: boolean; message: string } | null>(null);
 
@@ -21,7 +25,9 @@
 		answer = null;
 		try {
 			const r = await fetch(address ? `/api/roku-install?address=${encodeURIComponent(address)}` : '/api/roku-install');
-			const found = r.ok ? ((await r.json()) as { rokus: Roku[] }).rokus : [];
+			const said = r.ok ? ((await r.json()) as { rokus: Roku[]; lastUpdate: LastUpdate }) : { rokus: [], lastUpdate: null };
+			const found = said.rokus;
+			lastUpdate = said.lastUpdate;
 			// One typed in joins the ones found.
 			rokus = address ? [...(rokus ?? []).filter((x) => x.address !== address), ...found] : found;
 			if (!rokus.some((x) => x.address === picked)) picked = rokus.find((x) => x.developerMode)?.address ?? rokus[0]?.address ?? '';
@@ -38,14 +44,25 @@
 			const r = await fetch('/api/roku-install', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ address: chosen.address, password })
+				body: JSON.stringify({ address: chosen.address, password, remember })
 			});
-			answer = r.ok ? await r.json() : { ok: false, message: (await r.json().catch(() => null))?.message ?? "Couldn't install." };
+			const said = r.ok ? await r.json() : { ok: false, message: (await r.json().catch(() => null))?.message ?? "Couldn't install." };
+			answer = { ok: said.ok, message: said.message };
+			if (said.roku && rokus) rokus = rokus.map((x) => (x.address === said.roku.address ? said.roku : x));
 			if (answer?.ok) password = '';
 		} finally {
 			installing = false;
 		}
 	}
+
+	async function forget() {
+		if (!chosen?.serial) return;
+		await fetch(`/api/roku-install?serial=${encodeURIComponent(chosen.serial)}`, { method: 'DELETE' });
+		const serial = chosen.serial;
+		if (rokus) rokus = rokus.map((x) => (x.serial === serial ? { ...x, remembered: false, refused: false } : x));
+	}
+
+	const when = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 </script>
 
 <div class="roku">
@@ -89,11 +106,32 @@
 	{/if}
 
 	{#if chosen?.developerMode}
+		{@const kept = chosen.remembered && !chosen.refused}
 		<form class="install" onsubmit={(e) => { e.preventDefault(); install(); }}>
-			<input type="password" autocomplete="off" placeholder="The Roku's developer password" bind:value={password} aria-label="The Roku's developer password" />
-			<button type="submit" class="btn btn-primary" disabled={installing || !password}>{installing ? 'Installing…' : `Install on ${chosen.name}`}</button>
+			{#if !kept}
+				<input type="password" autocomplete="off" placeholder="The Roku's developer password" bind:value={password} aria-label="The Roku's developer password" />
+			{/if}
+			<button type="submit" class="btn btn-primary" disabled={installing || (!kept && !password)}>{installing ? 'Installing…' : `Install on ${chosen.name}`}</button>
 		</form>
-		<p class="faint small">The password is the one set when developer mode was turned on. Catalog doesn't keep it.</p>
+		{#if kept}
+			<p class="faint small">
+				Password remembered. {chosen.name} updates to the newest Catalog app by itself when it opens Catalog.
+				<button type="button" class="link" onclick={forget}>Forget password</button>
+			</p>
+		{:else}
+			{#if chosen.refused}
+				<p class="msg bad">The remembered password stopped working. Type it again.</p>
+			{/if}
+			<label class="remember small">
+				<input type="checkbox" bind:checked={remember} />
+				Remember it, so this Roku updates by itself
+			</label>
+			<p class="faint small">The password is the one set when developer mode was turned on.</p>
+		{/if}
+	{/if}
+
+	{#if lastUpdate}
+		<p class="faint small">Last automatic update: {lastUpdate.name} at {when(lastUpdate.at)}. {lastUpdate.message}</p>
 	{/if}
 
 	{#if answer}
@@ -182,5 +220,26 @@
 
 	button {
 		align-self: flex-start;
+	}
+
+	.remember {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		cursor: pointer;
+	}
+
+	.remember input {
+		width: auto;
+	}
+
+	.link {
+		background: none;
+		border: 0;
+		padding: 0;
+		color: var(--accent);
+		cursor: pointer;
+		font: inherit;
+		text-decoration: underline;
 	}
 </style>

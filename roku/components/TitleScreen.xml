@@ -12,9 +12,10 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/TitleScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Poster id="art" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0.6" />
-        <Poster uri="pkg:/images/title_shade.png" width="1920" height="1080" />
+        <Poster id="shade" uri="pkg:/images/title_shade.png" width="1920" height="1080" />
         <Label id="name" translation="[96, 90]" width="1100" wrap="true" maxLines="2" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
         <Group id="info">
             <Label id="facts" translation="[96, 0]" width="1100" font="font:SmallSystemFont" color="0xA3B0A8FF" />

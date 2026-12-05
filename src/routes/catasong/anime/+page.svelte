@@ -14,6 +14,7 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { goto } from '$app/navigation';
 	import { withBack } from '$lib/back';
+	import { rankAnimeNames, searchWords } from '$lib/gameSearch';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
@@ -87,6 +88,7 @@
 	}
 
 	let names = $state<Name[]>([]);
+	let namesUnavailable = $state(false);
 	let typed = $state('');
 	let highlighted = $state(0);
 	let guessEl = $state<HTMLInputElement | null>(null);
@@ -116,22 +118,10 @@
 	/* ------------------------------------------------------------ rounds */
 
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
-	/** The next round, asked for while this one plays: { for: "level|kinds", round }. */
-	let queued: { for: string; round: RoundStart } | null = null;
 
 	async function askRound(): Promise<RoundStart | Waiting | { empty: true }> {
 		const response = await fetch(`/api/catasong/anime?do=round&level=${level}&kinds=${kinds}`).catch(() => null);
 		return response?.ok ? response.json() : { waiting: true, have: 0, progress: null };
-	}
-
-	async function queueNext() {
-		const askedFor = `${level}|${kinds}`;
-		const round = await askRound();
-		if (gone || `${level}|${kinds}` !== askedFor || !('token' in round)) return;
-		queued = { for: askedFor, round };
-		player.prefetch(audioUrl(round.token));
-		// Its posters fetched now too, so the choices show whole the moment Next is pressed.
-		for (const choice of round.choices ?? []) if (choice.cover) new Image().src = choice.cover;
 	}
 
 	/*
@@ -163,14 +153,7 @@
 		menu = null;
 		choicePicked = null;
 		const askedFor = `${level}|${kinds}`;
-		let round: RoundStart | Waiting | { empty: true };
-		if (queued && queued.for === askedFor) {
-			round = queued.round;
-			queued = null;
-		} else {
-			queued = null;
-			round = await askRound();
-		}
+		const round = await askRound();
 		if (gone || request !== roundRequest || `${level}|${kinds}` !== askedFor) return;
 		if ('waiting' in round) {
 			waiting = round;
@@ -205,7 +188,6 @@
 		missed = 0;
 		player.play(answer ? player.buffer.duration : SNIPPET);
 		if ((!easyMode || !choices.length) && !answer) guessEl?.focus();
-		void queueNext();
 	}
 
 	async function pickChoice(choice: Choice) {
@@ -220,8 +202,14 @@
 	}
 
 	async function refreshNames() {
-		const response = await fetch('/api/catasong/anime?do=names').catch(() => null);
-		if (response?.ok) names = await response.json();
+		try {
+			const response = await fetch('/api/catasong/anime?do=names');
+			if (!response.ok) throw new Error('Anime search unavailable');
+			names = await response.json();
+			namesUnavailable = false;
+		} catch {
+			namesUnavailable = !names.length;
+		}
 	}
 
 	function start() {
@@ -259,20 +247,30 @@
 		}).catch(() => null);
 	}
 
+	let guessing: string | null = null;
 	async function send(id: number | null, text: string) {
-		if (!token || answer) return;
+		if (!token || answer || guessing === token) return;
 		const forToken = token;
+		const answeredAs = multipleChoice ? 'choice' : 'typed';
+		guessing = forToken;
+		try {
+			await sendGuess(forToken, id, text, answeredAs);
+		} finally {
+			if (guessing === forToken) guessing = null;
+		}
+	}
+
+	async function sendGuess(forToken: string, id: number | null, text: string, answeredAs: 'choice' | 'typed') {
 		const response = await fetch('/api/catasong/anime', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ token, id })
+			body: JSON.stringify({ token: forToken, id })
 		}).catch(() => null);
 		if (!response?.ok) return;
 		const result = (await response.json()) as { right: boolean; answer?: Answer };
 		if (gone || forToken !== token) return;
 		typed = '';
 		highlighted = 0;
-		const answeredAs = multipleChoice ? 'choice' : 'typed';
 		if (result.right && result.answer) {
 			answer = result.answer;
 			won = true;
@@ -286,8 +284,10 @@
 		}
 		if (id !== null) wrong = [...wrong, text];
 		// Multiple choice has one pick: a wrong one ends the round and the streak, as in Catasong.
-		if (id === null || multipleChoice || wrong.length >= GUESSES) {
-			answer = result.answer ?? (await reveal());
+		if (id === null || answeredAs === 'choice' || wrong.length >= GUESSES) {
+			const revealed = result.answer ?? (await reveal(forToken));
+			if (gone || forToken !== token) return;
+			answer = revealed;
 			won = false;
 			streak = 0;
 			streakMode = answeredAs;
@@ -295,42 +295,22 @@
 		} else guessEl?.focus();
 	}
 
-	async function reveal(): Promise<Answer | null> {
+	async function reveal(forToken: string): Promise<Answer | null> {
 		const response = await fetch('/api/catasong/anime', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ token, id: null })
+			body: JSON.stringify({ token: forToken, id: null })
 		}).catch(() => null);
 		return response?.ok ? (((await response.json()) as { answer?: Answer }).answer ?? null) : null;
 	}
 
 	/* ------------------------------------------------------------ the guess box */
 
-	const plain = (text: string) =>
-		text
-			.toLowerCase()
-			.normalize('NFKD')
-			.replace(/[^\p{L}\p{N}]+/gu, ' ')
-			.trim();
-
-	const suggestions = $derived.by(() => {
-		const query = plain(typed);
-		if (query.length < 2) return [];
-		const words = query.split(' ');
-		const scored: { name: Name; score: number }[] = [];
-		for (const name of names) {
-			const a = plain(name.name);
-			const b = name.other ? plain(name.other) : '';
-			const hit = (text: string) => words.every((word) => text.includes(word));
-			if (!hit(a) && !hit(b)) continue;
-			const score = a.startsWith(query) || b.startsWith(query) ? 0 : 1;
-			scored.push({ name, score: score * 1000 + a.length });
-		}
-		return scored.sort((x, y) => x.score - y.score).slice(0, 8).map((s) => s.name);
-	});
+	const nameIndex = $derived(names.map((entry) => ({ entry, title: searchWords(entry.name), alias: searchWords(entry.other ?? '') })));
+	const suggestions = $derived(rankAnimeNames(nameIndex, typed));
 
 	function onGuessKey(event: KeyboardEvent) {
-		if (event.key === 'ArrowDown') {
+		if (event.key === 'ArrowDown' && suggestions.length) {
 			event.preventDefault();
 			highlighted = Math.min(highlighted + 1, suggestions.length - 1);
 		} else if (event.key === 'ArrowUp') {
@@ -340,6 +320,9 @@
 			event.preventDefault();
 			const pick = suggestions[highlighted];
 			if (pick) void send(pick.id, pick.name);
+		}
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			requestAnimationFrame(() => guessEl?.parentElement?.querySelector('.highlighted')?.scrollIntoView({ block: 'nearest' }));
 		}
 	}
 
@@ -515,6 +498,8 @@
 											</li>
 										{/each}
 									</ul>
+								{:else if namesUnavailable && typed.trim().length >= 2}
+									<div class="suggestions" role="status">Anime search unavailable. <button type="button" onclick={refreshNames}>Retry</button></div>
 								{/if}
 							</div>
 							<button type="button" class="ghost" onclick={() => send(null, '')}>Give up</button>
@@ -849,6 +834,8 @@
 		z-index: 5;
 		margin: 0;
 		padding: 6px;
+		max-height: min(45vh, 28rem);
+		overflow-y: auto;
 		list-style: none;
 		background: var(--surface);
 		border: 1px solid var(--rule-firm);

@@ -9,7 +9,11 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
  */
 export async function GET({ url }) {
 	const what = url.searchParams.get('do');
-	if (what === 'search') return json(await searchFilms(url.searchParams.get('q') ?? ''), fresh);
+	if (what === 'search') {
+		const films = await searchFilms(url.searchParams.get('q') ?? '');
+		if (!films) error(503, 'Movie search is unavailable.');
+		return json(films, fresh);
+	}
 	if (what === 'today') return json((await todayOf()) ?? { empty: true }, fresh);
 	const level = url.searchParams.get('level');
 	if (!isLevel(level)) error(400, 'Unknown level.');
@@ -24,7 +28,7 @@ export async function GET({ url }) {
 function readGuess(raw: unknown): Guess {
 	if (raw === null || raw === undefined) return null;
 	const g = raw as Record<string, unknown>;
-	if (typeof g.id !== 'number' || typeof g.title !== 'string') error(400, 'Unknown guess.');
+	if (typeof g.id !== 'number' || !Number.isSafeInteger(g.id) || g.id <= 0 || typeof g.title !== 'string') error(400, 'Unknown guess.');
 	return { id: g.id, title: g.title, year: typeof g.year === 'number' ? g.year : null };
 }
 

@@ -4,6 +4,7 @@
 <component name="MainScene" extends="Scene">
     <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Rectangle id="background" width="1920" height="1080" color="0x111614FF" />
         <Group id="menuScreen" translation="[154, 0]" />

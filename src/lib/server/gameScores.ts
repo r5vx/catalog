@@ -21,6 +21,7 @@
 import { readSettings, updateSettings } from './settings';
 import { currentProfile } from './profile';
 import { cloud, onlineConnected } from './online';
+import type { Player } from '../gameHighScores';
 
 export type Mode = 'choice' | 'typed';
 export const isMode = (value: unknown): value is Mode => value === 'choice' || value === 'typed';
@@ -170,8 +171,6 @@ export async function sendBests(profile: number): Promise<void> {
 	const answer = await cloud('/v1/games', { method: 'PUT', profile, body: { bests } });
 	if (answer.ok) sent.set(profile, text);
 }
-
-export type Player = { id: string; name: string; avatar: number; bests: Bests; me?: boolean };
 
 /**
  * The leaderboard: this profile's own bests (always, from this computer) and each friend's from

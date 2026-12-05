@@ -436,6 +436,10 @@ export function getOrderCache(key: string): { value: unknown; at: number } | und
 	return row ? { value: JSON.parse(row.value), at: row.at } : undefined;
 }
 
+export function forgetOrderCache(key: string): void {
+	db.prepare('DELETE FROM watch_order_cache WHERE key = ?').run(key);
+}
+
 export function saveOrderCache(key: string, value: unknown, at: number): void {
 	db.prepare(
 		'INSERT INTO watch_order_cache (key, value, saved_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at'

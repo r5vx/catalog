@@ -165,6 +165,12 @@ export type Settings = {
 	onlineStatus?: string;
 	/** This computer's key for Fire TVs' developer connection (fireTvInstall.ts). Never leaves the computer. */
 	fireTvKey?: string;
+	/**
+	 * Each Roku's developer password, by its serial number (JSON: serial → { password, name, address,
+	 * refused }). Kept so Catalog can update the Roku app by itself (rokuInstall.ts updateRokuIfOld).
+	 * Never leaves the computer.
+	 */
+	rokuPasswords?: string;
 	/** Fire TVs seen opening Catalog, and their names once installed on (JSON: address → { seen, name }). */
 	fireTvKnown?: string;
 	/** '1': taken offline for now. The computer's place and key are kept, so it's the same people when it comes back. */

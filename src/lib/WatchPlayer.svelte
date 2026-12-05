@@ -27,8 +27,9 @@
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
 	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
-	import { lyricCoverage, lyricCoverageRanks, spoken } from '$lib/subtitleAlign';
+	import { lyricCoverage, lyricCoverageRanks, savedSubtitleTiming, spoken, subtitleClockRate } from '$lib/subtitleAlign';
 	import { subtitleText } from '$lib/subtitleText';
+	import { MAX_VOLUME, createPlayerGain } from '$lib/playerGain';
 	import { showNativeCaptions } from '$lib/nativeCaptions';
 	import { bufferedThrough, promoteBufferedVideo } from '$lib/qualityPromotion';
 	import { findAndKeepSkips, skipKeyOf, type Found } from '$lib/skipFinder';
@@ -1214,7 +1215,7 @@
 	let uploadedSubText = '';
 	let episodeNames = $state<Record<number, string>>({});
 
-	interface CastMember { id: number; name: string; character: string; photo: string | null; }
+	interface CastMember { id: number; name: string; character: string; photo: string | null; age?: number }
 	let castMembers = $state<CastMember[]>([]);
 	let castOpen = $state(false);
 	let loadingCast = $state(false);
@@ -1343,8 +1344,12 @@
 	 * subtitles on this copy, kept with the saved place (owner, 2026-11-16: it put it back). Reset
 	 * and Retime hand it back to auto-timing; other subtitles, an episode or a copy start afresh.
 	 */
-	let subDelayByHand = false;
+	let subDelayByHand = $state(false);
 	function moveDelayByHand(by: number) {
+		if (!subDelayByHand && subAutoSync && subtitleRate !== 1) {
+			const at = videoEl?.currentTime ?? 0;
+			subtitleDelay = at - subTimeAt(at);
+		}
 		subDelayByHand = true;
 		subtitleDelay = Math.round((subtitleDelay + by) * 10) / 10;
 	}
@@ -1356,13 +1361,21 @@
 	}
 	/** Retime (captions menu): auto-timing starts over on the subtitles showing, from 0 s. */
 	function retimeSubs() {
+		const hint = subSync?.listeningTiming;
 		showCaptions = false;
 		subtitleDelay = 0;
+		subtitleRate = 1;
 		subDelayByHand = false;
 		syncedOnce = false;
 		// A sound track that couldn't be fetched before is tried again.
 		soundTrackFailed = '';
 		subSync?.retime();
+		// The words are heard again too. Before, the player kept asking for the answer it already had
+		// (every 10 s for up to 10 minutes after the subtitles went on) and put it back seconds after
+		// Retime: The Hunger Games stayed out of time however often it was pressed (owner, 2026-12-04).
+		wordAsked = '';
+		wordRound++;
+		if (subtitlesOn && subAutoSync && activeSubUrl) void askWordTiming(activeSubUrl, true, hint);
 		clearTimeout(timingSubsTimer);
 		timingSubs = timingHere();
 		// Up to two minutes of being seen, asked for as it is (see timingNoteShows).
@@ -1495,11 +1508,11 @@
 	let heldRanges = $state<{ start: number; end: number }[]>([]);
 	/** For the stats: how much of it the computer has, and how many pieces it's downloading now. */
 	let heldCount = $state({ held: 0, total: 0, going: 0 });
-	let gainNode: GainNode | undefined = $state();
+	let gainNode: ReturnType<typeof createPlayerGain> | undefined = $state.raw();
 	let audioCtx: AudioContext | undefined;
 	let audioSource: MediaElementAudioSourceNode | undefined;
 	/** This video's sound can't go through the page's audio (another site's file without CORS): it would be silent there. */
-	let soundBlocked = false;
+	let soundBlocked = $state(false);
 	let playbackRate = $state(1);
 	let isFullscreen = $state(false);
 
@@ -1701,7 +1714,8 @@
 	 */
 	let subtitleRate = $state(1);
 	/** Subtitle time showing at video time `t`. */
-	const subTimeAt = (t: number) => (t - subtitleDelay) / (subAutoSync ? subtitleRate : 1);
+	const effectiveSubtitleRate = $derived(subtitleClockRate(subAutoSync, subDelayByHand, subtitleRate));
+	const subTimeAt = (t: number) => (t - subtitleDelay) / effectiveSubtitleRate;
 	/*
 	 * The time captions go by: each picture's own time as it's shown (requestVideoFrameCallback).
 	 * `currentTime` only moves when the browser says so, every 0.27 s (measured), so captions came
@@ -1813,6 +1827,21 @@
 		skipSegments.find((s) => s.type === 'credits' && s.end >= duration - 20 && !storyDuring(s))?.start ?? null
 	);
 	const advanceAt = $derived(creditsStart !== null ? Math.min(duration, creditsStart + 10) : duration);
+
+	/**
+	 * Whether `at` is past the story: into the closing credits where they're known, else the last
+	 * twentieth. A film's credits run 5 to 10 minutes or more, so "95%" came well into them, or
+	 * before they started: The Hunger Games ended in its credits still kept as Now playing, with
+	 * no "Rate it" (owner, 2026-12-04). Used for the end of anything: completed, Up next, the place
+	 * saved, the rating, and whether the player is kept on leaving.
+	 */
+	function pastStory(at: number, length = fullLength()): boolean {
+		if (!length || !isFinite(length)) return false;
+		// (Credits found in the first half are someone's mistake.)
+		if (creditsStart !== null && creditsStart > length * 0.5) return at >= creditsStart;
+		return at >= length * 0.95;
+	}
+	const storyOver = $derived(duration > 0 && pastStory(currentTime, duration));
 	const countdown = $derived(
 		isTv() && autoplayNext && nextEp && advanceAt - currentTime <= 30 ? Math.max(0, Math.ceil(advanceAt - currentTime)) : null
 	);
@@ -2217,17 +2246,15 @@
 
 	/*
 	 * English talking: the computer also times the subtitles by their words (Whisper hears a few
-	 * stretches and finds each line's first words: src/lib/wordTiming.ts), which replaces the
-	 * listening's timing when it comes. Under a film's constant score the listening can be a couple
-	 * of seconds out (Ice Age: The Meltdown, 2026-11-04); the words aren't. Meanwhile a small shift
-	 * from the listening waits for it. Kept per copy and subtitle file, so a second watch has it at
-	 * once. TVs ask too: the computer does the hearing.
+	 * stretches and finds each line's first words: src/lib/wordTiming.ts). The listening's fit
+	 * applies while this runs; the words can refine it where they have evidence. Kept per copy
+	 * and subtitle file, so a second watch has it at once. TVs ask too: the computer does the hearing.
 	 */
 	let wordAsked = '';
 	let wordRound = 0;
 	let pendingWordRound: number | null = null;
-	type WordReply = { state: string; answer?: { plan?: Parameters<SubtitleSync['useWordTiming']>[0] | null; finished?: boolean } | null };
-	const wordRequests = new Map<string, Promise<WordReply | null>>();
+	type WordAnswer = { plan?: Parameters<SubtitleSync['useWordTiming']>[0]; finished?: boolean; done?: boolean };
+	type WordReply = { state: string; answer?: WordAnswer | null };
 	const wordEpisodeKey = () => JSON.stringify([lastResolveArgs?.title ?? videoTitle.replace(/ S\d+E\d+$/, ''), lastResolveArgs?.year, showType, episodeKey(activeEpisode)]);
 	let wordEpisode = '';
 	let wordSync: SubtitleSync | null = null;
@@ -2243,16 +2270,17 @@
 		}
 		untrack(() => void askWordTiming(sub));
 	});
-	async function askWordTiming(sub: string) {
+	/** `again`: Retime: the computer hears the words afresh, and the listening's timing goes on meanwhile. */
+	async function askWordTiming(sub: string, again = false, timingHint = subSync?.listeningTiming) {
 		const episode = wordEpisodeKey();
 		if (wordEpisode !== episode) {
-			wordRequests.clear();
 			wordEpisode = episode;
 			wordAsked = '';
 			wordRound++;
 		}
 		const sync = subSync;
-		const language = hlsInstance?.audioTracks[hlsActiveAudio]?.lang ?? '';
+		const selectedAudio = hlsInstance?.audioTracks[hlsActiveAudio];
+		const language = selectedAudio?.lang ?? '';
 		const english = /^en/i.test(language) || (!language && !isAnime);
 		const copy = activeFile ? (activeFile.source ? shareOf(activeFile) : String(activeFile.fid)) : '';
 		if (!sync || !english || !copy || !streamUrl || !isPlaylist(streamUrl) || liveMode || replayMode || sub.startsWith('upload:')) {
@@ -2264,31 +2292,28 @@
 		}
 		const audio = hlsActiveAudio;
 		const key = JSON.stringify([copy, sub, audio, language]);
-		if (wordAsked === key && wordSync === sync) return;
+		if (!again && wordAsked === key && wordSync === sync) return;
 		wordAsked = key;
 		wordSync = sync;
 		const round = ++wordRound;
 		pendingWordRound = round;
 		const current = () => subSync === sync && activeSubUrl === sub && hlsActiveAudio === audio && wordRound === round && wordEpisodeKey() === episode && subtitlesOn && subAutoSync && (activeFile ? (activeFile.source ? shareOf(activeFile) : String(activeFile.fid)) : '') === copy;
 		try {
-			let request = wordRequests.get(key);
-			if (!request) {
-				request = fetch('/api/watch/word-timing', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					signal: AbortSignal.timeout(12_000),
-					body: JSON.stringify({ copy, sub, master: streamUrl, audio, language, duration })
-				})
-					.then((r): Promise<WordReply | null> | null => (r.ok ? r.json() : null))
-					.catch(() => null);
-				wordRequests.set(key, request);
-			}
-			const asked = await request;
-			if ((!asked || asked.state === 'none') && wordRequests.get(key) === request) wordRequests.delete(key);
+			const asked = await fetch('/api/watch/word-timing', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				signal: AbortSignal.timeout(12_000),
+				body: JSON.stringify({ copy, sub, master: streamUrl, audio, language, duration, again, hint: timingHint, rendition: selectedAudio?.url })
+			})
+				.then((r): Promise<WordReply | null> | null => (r.ok ? r.json() : null))
+				.catch(() => null);
 			if (!asked || asked.state === 'none' || !current()) return;
-			if (asked.answer?.plan) sync.useWordTiming(asked.answer.plan);
-			if (asked.answer?.finished) return;
-			if (!asked.answer?.plan) sync.waitForWords();
+			const accept = (answer?: WordAnswer | null) => {
+				const done = Boolean(answer?.done || answer?.finished);
+				if (answer?.plan || done) sync.useWordTiming(answer?.plan ?? null);
+				return done;
+			};
+			if (accept(asked.answer)) return;
 			const query = `copy=${encodeURIComponent(copy)}&sub=${encodeURIComponent(sub)}&language=${encodeURIComponent(language)}&audio=${audio}`;
 			for (let i = 0; i < 64; i++) {
 				await new Promise((r) => setTimeout(r, i < 6 ? 2000 : 10_000));
@@ -2298,15 +2323,10 @@
 					.then((d) => d?.answer)
 					.catch(() => null);
 				if (!current()) return;
-				if (answer) wordRequests.set(key, Promise.resolve({ state: asked.state, answer }));
-				if (answer?.plan) sync.useWordTiming(answer.plan);
-				if (answer?.finished) return;
+				if (accept(answer)) return;
 			}
 		} finally {
-			if (pendingWordRound === round) {
-				pendingWordRound = null;
-				if (current()) sync.waitForWords(0);
-			}
+			if (pendingWordRound === round) pendingWordRound = null;
 		}
 	}
 
@@ -2510,12 +2530,12 @@
 	});
 
 	function ensureGain() {
-		if (gainNode || !videoEl) return;
+		if (gainNode || !videoEl || videoEl.readyState < 1) return;
 		audioCtx = new AudioContext();
 		audioSource = audioCtx.createMediaElementSource(videoEl);
-		gainNode = audioCtx.createGain();
-		audioSource.connect(gainNode);
-		gainNode.connect(audioCtx.destination);
+		gainNode = createPlayerGain(audioCtx, audioSource, audioCtx.destination);
+		gainNode.set(volume);
+		videoEl.volume = 1;
 		audioCtx.onstatechange = keepSoundGoing;
 	}
 
@@ -2543,21 +2563,15 @@
 		};
 	});
 
-	/** Up to 400%: a quiet copy can be made really loud (plain gain, nothing holding loud parts back). */
-	const MAX_VOLUME = 4;
-
-	function applyVolume(v: number) {
+	function applyVolume(v: number, unmute = true) {
 		if (!videoEl) return;
-		if (v > 1 && !soundBlocked) {
-			ensureGain();
-			if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+		if (v > 1 && !soundBlocked) ensureGain();
+		if (gainNode) {
+			gainNode.set(soundBlocked ? Math.min(v, 1) : v);
 			videoEl.volume = 1;
-			if (gainNode) gainNode.gain.value = v;
-		} else {
-			videoEl.volume = Math.min(v, 1);
-			if (gainNode) gainNode.gain.value = 1;
-		}
-		if (v > 0) videoEl.muted = false;
+			if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+		} else videoEl.volume = Math.min(v, 1);
+		if (unmute && v > 0) videoEl.muted = false;
 	}
 
 	/*
@@ -2570,7 +2584,7 @@
 	function setVol(e: Event) {
 		if (!videoEl) return;
 		const input = e.target as HTMLInputElement;
-		const v = Math.round(volumeOf(+input.value) * 100) / 100;
+		const v = Math.round((soundBlocked ? +input.value : volumeOf(+input.value)) * 100) / 100;
 		volume = v;
 		applyVolume(v);
 		keepVolume(v);
@@ -2625,7 +2639,7 @@
 	/** Arrow keys: 10% at a time up to 100%, then 25%. */
 	function stepVolume(up: boolean) {
 		const step = up ? (volume >= 1 ? 0.25 : 0.1) : volume > 1 ? 0.25 : 0.1;
-		const next = Math.round(Math.min(MAX_VOLUME, Math.max(0, volume + (up ? step : -step))) * 100) / 100;
+		const next = Math.round(Math.min(soundBlocked ? 1 : MAX_VOLUME, Math.max(0, volume + (up ? step : -step))) * 100) / 100;
 		volume = next;
 		applyVolume(next);
 		keepVolume(next);
@@ -2687,8 +2701,8 @@
 			if (!pendingBoost) return;
 			const v = pendingBoost;
 			pendingBoost = 0;
-			volume = v;
-			applyVolume(v);
+			volume = soundBlocked ? Math.min(v, 1) : v;
+			applyVolume(volume);
 		});
 	});
 
@@ -4552,11 +4566,14 @@
 		const e = showType === 'tv' && activeEpisode ? activeEpisode.episode : 0;
 		return JSON.stringify({
 			title: baseTitle, type: showType, season: s, episode: e,
-			currentTime: ct, duration: dur,
+			// Into its closing credits: saved as the end, so it counts as watched everywhere
+			// (Continue Watching, the next episode, a fresh start next time) rather than as one
+			// left in the credits, which "95%" missed when they're long.
+			currentTime: pastStory(ct, dur) ? dur : ct, duration: dur,
 			subUrl: subtitlesOn && !/^(upload|youtube-asr):/.test(activeSubUrl) ? activeSubUrl : '',
 			subDelay: subtitleDelay,
 			// (Auto-timing's speed goes with its delay: one without the other is way out later in.)
-			subRate: subAutoSync ? subtitleRate : 1,
+			subRate: effectiveSubtitleRate,
 			subByHand: subDelayByHand,
 			subFileName: subtitlesOn ? activeSubFileName : '',
 			posterUrl: watchPosterUrl,
@@ -4639,13 +4656,21 @@
 	function askForRating() {
 		if (ratingAsked || tvMode || miniMode || !libraryEntryId || libraryEntryRating !== null || !videoEl) return;
 		const length = fullLength();
-		if (!length || !isFinite(length) || videoEl.currentTime / length < 0.9) return;
+		if (!length || !isFinite(length)) return;
+		// Into the closing credits where they're known; else 90% of it.
+		const watched = creditsStart !== null && creditsStart > length * 0.5 ? videoEl.currentTime >= creditsStart : videoEl.currentTime / length >= 0.9;
+		if (!watched) return;
 		if (showType === 'tv' && nextEpisode()) return;
 		rateWanted = true;
 	}
 
-	/** Leaving the player: "Rate it" on the page that comes next, if it was watched. */
-	function offerRatingOnLeaving() {
+	/**
+	 * Leaving the player: "Rate it" on the page that comes next, if it was watched. A film left in
+	 * its credits is marked completed first, which adds it to the library when it isn't there yet:
+	 * The Hunger Games was added a moment after it was left (2026-12-04), too late to be offered.
+	 */
+	async function offerRatingOnLeaving() {
+		if (showType === 'movie' && storyOver) await filmFinished();
 		askForRating();
 		if (!rateWanted || ratingAsked || !libraryEntryId || libraryEntryRating !== null) return;
 		ratingAsked = true;
@@ -4674,7 +4699,7 @@
 	function upNextBody(): string | null {
 		if (showType !== 'tv' || !videoEl || switchingEpisode || loadingEpisode) return null;
 		const length = fullLength();
-		if (!length || !isFinite(length) || videoEl.currentTime / length < 0.95) return null;
+		if (!pastStory(videoEl.currentTime, length)) return null;
 		const next = nextEpisode();
 		if (!next) return null;
 		return JSON.stringify({
@@ -4715,7 +4740,7 @@
 			const resp = await fetch(`/api/watch/progress?title=${encodeURIComponent(baseTitle)}&type=${showType}&season=${s}&episode=${e}`);
 			if (!resp.ok) return { at: 0 };
 			const data = await resp.json();
-			if (handedOver !== null) return { at: handedOver, subUrl: data?.subUrl, subFileName: data?.subFileName, subDelay: data?.subDelay, subRate: data?.subRate, fid: data?.fid };
+			if (handedOver !== null) return { at: handedOver, subUrl: data?.subUrl, subFileName: data?.subFileName, subDelay: data?.subDelay, subRate: data?.subRate, subByHand: Boolean(data?.subByHand), fid: data?.fid };
 			if (!data) return { at: 0 };
 			let at = 0;
 			const pct = data.duration > 0 ? data.currentTime / data.duration : 0;
@@ -4754,29 +4779,33 @@
 		if (activeFile?.burnedIn || captionsOffForShow()) return;
 		// Whether English audio is a dub depends on this being anime (asked as it opened).
 		await animeKnown;
+		const sameCopy = !place.fid || !activeFile || place.fid === activeFile.fid;
+		const timing = savedSubtitleTiming(place, sameCopy);
 		if (hearingDub() && forDub && place.subUrl?.startsWith('https://animetosho.net/')) {
-			await fetchSubtitles({ fileName: place.subFileName ?? '', language: 'English', delay: place.subDelay ?? 0 });
+			await fetchSubtitles({ fileName: place.subFileName ?? '', language: 'English', delay: timing.delay });
+			if (timing.byHand) {
+				subDelayByHand = true;
+				subtitleDelay = timing.delay;
+			}
 			return;
 		}
 		if (place.subUrl && (!hearingDub() || (forDub && !/\b(japanese|jpn)\b/i.test(place.subFileName ?? '')))) {
 			const sub = { id: '0', url: place.subUrl, lang: 'eng', language: 'English', fileName: place.subFileName || '' };
 			// Their delay and speed only on the copy they were saved on: another copy (a sharper one
 			// started instead, 2026-11-09) is timed afresh by auto-timing.
-			const sameCopy = !place.fid || !activeFile || place.fid === activeFile.fid;
 			// Kept for the show too, so its next episode opens with them on however it's opened.
 			loadSub(sub).then(async (ok) => {
 				if (ok && !keptShowSubs()) keepShowSubs(sub);
 				// Their speed with their delay, once they're in (new subtitles start auto-timing over at
 				// speed 1). One episode came back at −49 s and speed 1 instead of 0.959: 90 s out.
-				const rate = Number(place.subRate) || 1;
-				if (ok && sameCopy && subAutoSync && rate !== 1 && !subSync?.fits) {
+				if (ok && subAutoSync && timing.rate !== 1 && !subSync?.fits) {
 					await tick();
-					subtitleRate = rate;
+					if (!subDelayByHand && !subSync?.fits) subtitleRate = timing.rate;
 				}
 			});
-			if (place.subDelay && sameCopy) subtitleDelay = place.subDelay;
+			if (timing.byHand || timing.delay) subtitleDelay = timing.delay;
 			// Timed by hand last time: still theirs.
-			subDelayByHand = Boolean(place.subByHand && place.subDelay && sameCopy);
+			subDelayByHand = timing.byHand;
 		}
 	}
 
@@ -5616,7 +5645,7 @@
 			autosyncFinished();
 			noteCaughtUp();
 		}
-		if (duration > 0 && (currentTime >= duration * 0.95 || (creditsStart !== null && currentTime >= creditsStart))) filmFinished();
+		if (storyOver) filmFinished();
 		flushQualityPrefetch();
 		prefetchNextEpisode();
 		autoSkipCheck();
@@ -6250,11 +6279,19 @@
 	 * and only when most of it (70%) has actually played, so skipping to the end doesn't count.
 	 */
 	let filmMarked = '';
-	async function filmFinished() {
+	/** The marking under way (adding it to the library takes a moment), for offerRatingOnLeaving. */
+	let filmMarking: Promise<void> | null = null;
+	function filmFinished(): Promise<void> {
 		if (showType === 'movie' && duration > 600 && currentTime >= duration * 0.95) finishedDownload();
-		if (!autosync || showType !== 'movie' || duration < 600 || filmMarked === videoTitle) return;
-		if (playedSeconds < duration * 0.7) return;
+		if (!autosync || showType !== 'movie' || duration < 600) return Promise.resolve();
+		if (filmMarked === videoTitle) return filmMarking ?? Promise.resolve();
+		if (playedSeconds < duration * 0.7) return Promise.resolve();
 		filmMarked = videoTitle;
+		filmMarking = markFilmFinished();
+		return filmMarking;
+	}
+
+	async function markFilmFinished() {
 		// Watched before: one more time through, counted (Ice Age showed "Watched 1x" after the
 		// owner's second time, 2026-11-04: a film already Completed was just left as it was).
 		if (libraryEntryId && (libraryEntryStatus === 'completed' || libraryEntryStatus === 'rewatching')) {
@@ -7158,7 +7195,7 @@
 	/** The subtitles showing, as SRT, at the times they show in this video. */
 	function subtitlesAsShown(): string | null {
 		if (!subtitlesOn || !subtitleCues.length) return null;
-		return srtOf(subtitleCues, subAutoSync ? subtitleRate : 1, subtitleDelay);
+		return srtOf(subtitleCues, effectiveSubtitleRate, subtitleDelay);
 	}
 
 	/** Cues as SRT, `rate` and `delay` applied (top-of-screen lines marked so). */
@@ -7396,6 +7433,7 @@
 		}
 		if (!videoEl || !streamUrl) return;
 		void streamNonce;
+		const mediaEvents = new AbortController();
 		const promoted = prepared?.video === videoEl && prepared.url === streamUrl ? prepared : null;
 		prepared = null;
 		clearTimeout(jumpLoadTimer);
@@ -7798,27 +7836,38 @@
 			hlsAudioTracks = audioTracks().map((t, i) => ({ id: i, name: t.name || t.lang || `Track ${i + 1}`, url: '' }));
 			hlsActiveAudio = nativeAudioTracks().findIndex((t) => t.enabled);
 		} else {
-			// Another site's file is asked for with CORS, so its sound can go through the page's audio
-			// (auto-timing listens there, and volume past 100% is made there). Without it the browser
-			// hands the page silence, and silence is all that plays: Dungeon Meshi E8's Showbox file,
-			// a plain MP4, had no sound at all (2026-10-23). A site that refuses CORS is asked again
-			// without it, and its sound is left out of the page's audio (`soundBlocked`).
+			// Try the CDN directly first. If it won't share its audio, retry this file through Catalog.
 			const url = streamUrl;
+			const video = videoEl;
 			const crossSite = new URL(url, location.href).origin !== location.origin;
-			if (crossSite) videoEl.crossOrigin = 'anonymous';
-			videoEl.src = url;
-			if (canPlayLoaded(stayPaused)) videoEl.play().catch(() => {});
+			const source = loadingCopy ? untrack(() => shareOf(loadingCopy)) : '';
+			const relay = crossSite && source && loadingCopy && !isPlaylist(url)
+				? `/api/watch/stream?media=1&share_key=${encodeURIComponent(source)}&fid=${loadingCopy.fid}` : '';
+			const current = () => videoEl === video && streamUrl === url;
+			const playPlain = (address: string) => {
+				video.src = address;
+				if (canPlayLoaded(stayPaused)) video.play().catch(() => {});
+			};
+			if (crossSite) video.crossOrigin = 'anonymous';
 			hlsAudioTracks = [];
 			if (crossSite) {
-				videoEl.addEventListener('error', () => {
-					if (!videoEl || videoEl.src !== url || videoEl.readyState > 0) return;
+				const nativeFallback = () => {
+					if (!current() || video.readyState > 0 || gainNode) return;
 					soundBlocked = true;
-					videoEl.removeAttribute('crossorigin');
-					videoEl.src = url;
-					if (canPlayLoaded(stayPaused)) videoEl.play().catch(() => {});
-				}, { once: true });
+					if (volume > 1) volume = 1;
+					video.removeAttribute('crossorigin');
+					playPlain(url);
+				};
+				video.addEventListener('error', () => {
+					if (!current() || video.src !== new URL(url, location.href).href || video.readyState > 0) return;
+					if (!relay) return nativeFallback();
+					notePlayerEvent('direct media refused; retrying through Catalog for audio');
+					video.addEventListener('error', nativeFallback, { once: true, signal: mediaEvents.signal });
+					playPlain(relay);
+				}, { once: true, signal: mediaEvents.signal });
 			}
-			videoEl.addEventListener('loadedmetadata', () => {
+			video.addEventListener('loadedmetadata', () => {
+				if (!current()) return;
 				hlsAudioTracks = audioTracks().map((t, i) => ({ id: i, name: t.name || t.lang || `Track ${i + 1}`, url: '' }));
 				hlsActiveAudio = nativeAudioTracks().findIndex((t) => t.enabled);
 				applyPreferredAudio();
@@ -7834,13 +7883,15 @@
 				} else {
 					loadAndResumeProgress();
 				}
-			}, { once: true });
+			}, { once: true, signal: mediaEvents.signal });
+			playPlain(url);
 		}
 
 		watchForStall();
 		startProgressSaving();
 		window.addEventListener('beforeunload', handleBeforeUnload);
 		return () => {
+			mediaEvents.abort();
 			if (firstFrame !== undefined) frameVideo.cancelVideoFrameCallback(firstFrame);
 		};
 	});
@@ -7888,7 +7939,7 @@
 			(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 		if (!isIOS) return;
 		if (!subtitlesOn || subtitleCues.length === 0) return;
-		const rate = subAutoSync ? subtitleRate : 1;
+		const rate = effectiveSubtitleRate;
 		const cues = subtitleCues.map(c => {
 			const cue = new VTTCue(c.start * rate + subtitleDelay, c.end * rate + subtitleDelay, plainSubText(c.text));
 			if (c.top) cue.line = 0;
@@ -8909,7 +8960,8 @@
 	$effect(() => {
 		const kept = keptPlayer.current;
 		if (!kept) return;
-		kept.keepable = !tvMode && !miniMode && !liveMode && !useIframe && !needsLogin && Boolean(streamUrl || loading || resolving);
+		// (Not once it's into its closing credits: leaving then ends it, with no Now playing.)
+		kept.keepable = !tvMode && !miniMode && !liveMode && !useIframe && !needsLogin && !storyOver && Boolean(streamUrl || loading || resolving);
 		kept.title = videoTitle.replace(/ S\d+E\d+$/, '');
 		kept.poster = watchPosterUrl;
 		kept.season = showType === 'tv' ? (activeEpisode?.season ?? 0) : 0;
@@ -9281,6 +9333,9 @@
 						aria-hidden={slot !== videoSlot}
 						class:buffering={loadingEpisode || changingQuality}
 						class:old-picture={oldPicture}
+						onloadedmetadata={() => {
+							if (videoSlot === slot && volume > 1 && !pendingBoost && !soundBlocked) applyVolume(volume, false);
+						}}
 						ontimeupdate={() => { if (videoSlot === slot) onTimeUpdate(); }}
 						ondurationchange={() => {
 							if (videoSlot !== slot) return;
@@ -9324,7 +9379,7 @@
 						onvolumechange={() => {
 							if (videoSlot !== slot) return;
 							if (videoEl) {
-								if (!gainNode || gainNode.gain.value <= 1) volume = videoEl.volume;
+								if (!gainNode && !pendingBoost && volume <= 1) volume = videoEl.volume;
 								muted = videoEl.muted;
 							}
 						}}
@@ -9657,7 +9712,7 @@
 									{/if}
 								</button>
 								<div class="vol-slider">
-									<input type="range" min="0" max="1" step="0.005" value={muted ? 0 : sliderOf(volume)} oninput={setVol} ondblclick={resetVol} onpointerdown={volDragStart} title={volTip.showing ? undefined : `Volume ${Math.round(volume * 100)}% (double-click for 100%)`} />
+									<input type="range" min="0" max="1" step="0.005" value={muted ? 0 : soundBlocked ? Math.min(volume, 1) : sliderOf(volume)} oninput={setVol} ondblclick={resetVol} onpointerdown={volDragStart} title={soundBlocked ? 'This source does not support volume boost' : volTip.showing ? undefined : `Volume ${Math.round(volume * 100)}% (double-click for 100%)`} />
 								</div>
 								<span class="vol-tip" class:showing={volTip.showing} style:left="{volTip.x}px" aria-hidden="true">{muted ? 0 : Math.round(volume * 100)}%</span>
 							</div>
@@ -10049,7 +10104,10 @@
 											{/if}
 										</div>
 										<div class="cast-info">
-											<span class="cast-name">{member.name}</span>
+											<span class="cast-top">
+												<span class="cast-name">{member.name}</span>
+												{#if member.age !== undefined}<span class="cast-age" title="{member.name} was {member.age} when it came out">age {member.age}</span>{/if}
+											</span>
 											<span class="cast-char">{member.character}</span>
 										</div>
 									</a>
@@ -10400,6 +10458,9 @@
 	.cast-fallback { font-size: 0.9rem; color: rgba(255, 255, 255, 0.25); }
 	.cast-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 	.cast-name { font-size: 0.88rem; font-weight: 600; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	/* The name, with the age they were when it came out at the far end. */
+	.cast-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+	.cast-age { margin-left: auto; flex-shrink: 0; font-size: 0.72rem; color: rgba(255, 255, 255, 0.4); font-variant-numeric: tabular-nums; }
 	.cast-char { font-size: 0.76rem; color: rgba(255, 255, 255, 0.4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.cast-sidebar { border-right: none; border-left: 1px solid rgba(255, 255, 255, 0.06); }
 	.cast-link { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; width: 100%; }

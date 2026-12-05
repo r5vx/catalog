@@ -117,7 +117,6 @@
 	});
 
 	let typing: ReturnType<typeof setTimeout>;
-	const activeShelf = $derived(data.shelves[0] ?? null);
 	function onSearch() {
 		clearTimeout(typing);
 		typing = setTimeout(() => setParam('q', searchText), 150);
@@ -367,8 +366,10 @@
 		at = saved.at;
 		shelfMode = saved.shelfMode;
 		ended = saved.ended;
+		const content = data.content;
+		await content.catch(() => {});
 		await tick();
-		window.scrollTo(0, saved.scroll);
+		if (data.content === content && here === saved.href) window.scrollTo(0, saved.scroll);
 	});
 </script>
 
@@ -498,19 +499,19 @@
 	<p class="msg bad" role="alert">{problem}</p>
 {/if}
 
-{#if data.cat === 'actors'}
+{#snippet browsePeople(content: Extract<Awaited<PageData['content']>, { kind: 'people' }>)}
 	{#if data.q && data.q.length >= 2}
-		{#if data.people.length === 0}
+		{#if content.people.length === 0}
 			<p class="muted actor-none">No one found for "{data.q}".</p>
 		{:else}
 			<p class="results-meta faint small tabular">
-				{data.people.length} {data.people.length === 1 ? 'person' : 'people'} for "{data.q}"
+				{content.people.length} {content.people.length === 1 ? 'person' : 'people'} for "{data.q}"
 			</p>
 		{/if}
 	{/if}
 
 	<ul class="actor-list">
-		{#each data.people as person (person.key)}
+		{#each content.people as person (person.key)}
 			<li>
 				<a href="{person.href}{person.href.includes('?') ? '&' : '?'}back={encodeURIComponent(here)}">
 					{#if person.photo}
@@ -534,11 +535,11 @@
 		{/each}
 	</ul>
 
-	{#if !data.q && data.trending.length > 0}
+	{#if !data.q && content.trending.length > 0}
 		<section class="trending">
 			<h2 class="trending-label">{pm ? p('alt:Trending this week') : 'Trending this week'}</h2>
 			<ul class="trend-grid">
-				{#each data.trending as person (person.id)}
+				{#each content.trending as person (person.id)}
 					<li>
 						<a href="/person/tmdb:{person.id}?back={encodeURIComponent(here)}">
 							<div class="trend-photo">
@@ -554,7 +555,7 @@
 			</ul>
 		</section>
 	{/if}
-{/if}
+{/snippet}
 
 {#snippet card(result: SearchResult)}
 	<li class="card has-more" class:mine={have(result)} oncontextmenu={(e) => onCardContext(e, result)}>
@@ -597,23 +598,24 @@
 	</li>
 {/snippet}
 
-{#if data.cat !== 'actors'}
+{#snippet browseTitles(content: Extract<Awaited<PageData['content']>, { kind: 'titles' }>)}
+	{@const activeShelf = content.shelves[0]}
 	{#if data.q}
-		{#if data.results.length === 0}
+		{#if content.results.length === 0}
 			<p class="empty muted">Nothing found for "{data.q}".</p>
-		{:else if data.results.length}
+		{:else}
 			<p class="results-meta faint small tabular">
-				{data.results.length} {data.results.length === 1 ? 'result' : 'results'} for "{data.q}"
+				{content.results.length} {content.results.length === 1 ? 'result' : 'results'} for "{data.q}"
 			</p>
 			<ul class="grid">
-				{#each data.results as result (result.key)}
+				{#each content.results as result (result.key)}
 					{@render card(result)}
 				{/each}
 			</ul>
 		{/if}
-	{:else if data.shelves.length === 0}
+	{:else if !activeShelf}
 		<p class="empty muted">Nothing to show. Check your connection, or search for a title.</p>
-	{:else if activeShelf}
+	{:else}
 		<section class="shelf">
 			<h2>{pm ? p(activeShelf.label) : activeShelf.label}</h2>
 			<ul class="grid">
@@ -635,7 +637,19 @@
 			{/if}
 		</section>
 	{/if}
-{/if}
+{/snippet}
+
+{#await data.content}
+	<p class="empty muted" role="status">Loading…</p>
+{:then content}
+	{#if content.kind === 'people'}
+		{@render browsePeople(content)}
+	{:else}
+		{@render browseTitles(content)}
+	{/if}
+{:catch}
+	<p class="empty muted" role="status">Couldn't load Browse.</p>
+{/await}
 
 {#if showBackToTop}
 	<button type="button" class="back-to-top" onclick={scrollToTop}>↑ Back to top</button>

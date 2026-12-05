@@ -49,12 +49,16 @@
 <div class="games">
 	{#each games as game (game.href)}
 		<a class="game" href={game.href} style="--hot: {game.hot}; --deep: {game.deep}">
-			<span class="wash" aria-hidden="true" style={game.pictures[0] ? `background-image: url('${game.pictures[0]}')` : ''}></span>
-			<span class="pictures {game.shape}" aria-hidden="true">
-				{#each game.pictures.slice(0, game.shape === 'wide' ? 3 : 5) as src, i (i)}
-					<img {src} alt="" style="--i: {i}" loading="lazy" />
-				{/each}
-			</span>
+			{#await game.pictures}
+				<span class="pictures {game.shape}" aria-hidden="true"></span>
+			{:then pictures}
+				<span class="wash" aria-hidden="true" style={pictures[0] ? `background-image: url('${pictures[0]}')` : ''}></span>
+				<span class="pictures {game.shape}" aria-hidden="true">
+					{#each pictures.slice(0, game.shape === 'wide' ? 3 : 5) as src, i (i)}
+						<img {src} alt="" style="--i: {i}" loading="lazy" />
+					{/each}
+				</span>
+			{/await}
 			<span class="words">
 				<span class="name">{game.name}</span>
 				<span class="line">{game.line}</span>
