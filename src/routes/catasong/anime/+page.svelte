@@ -1,14 +1,17 @@
 <script lang="ts">
+	import '$lib/arcade-game.css';
+	import GameSwitcher from '$lib/GameSwitcher.svelte';
+	import BroadcastCity from '$lib/catasong/BroadcastCity.svelte';
+	import { ANIME_GAME_NAME } from '$lib/gameNames';
 	/*
-	 * Games → Anisong (was Guess the Anime): 15 s of an anime opening or ending from the start of the song, played as often as wanted; three guesses to name the anime.
+	 * Guess the Anime: 15 s of an anime opening or ending, played as often as wanted.
 	 * Everything about the round is on the server (src/lib/server/catasong/anime.ts); this page
 	 * plays the sound it's given (lib/catasong/player.svelte.ts) and sends guesses.
 	 *
 	 * While a round is played, the next one is already asked for and its song fetched, so Next
-	 * starts at once. Anime posters drift behind the page.
+	 * starts at once.
 	 */
 	import { untrack } from 'svelte';
-	import CoverWall from '$lib/catasong/CoverWall.svelte';
 	import PlayButton from '$lib/catasong/PlayButton.svelte';
 	import SongLinks from '$lib/catasong/SongLinks.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -36,7 +39,8 @@
 		song: string | null;
 		artist: string | null;
 	};
-	type RoundStart = { token: string; type: 'OP' | 'ED'; choices: Choice[] };
+	type Daily = { mode?: 'choice' | 'typed'; wrong: string[]; won: boolean; answer: Answer | null; streak: number; best: number };
+	type RoundStart = { token: string; type: 'OP' | 'ED'; choices: Choice[]; daily?: Daily };
 	type Waiting = { waiting: true; have: number; progress: { done: number; of: number } | null };
 
 	const SNIPPET = 15;
@@ -52,11 +56,12 @@
 	let easyMode = $state(true);
 	/** Best streak by level and way of answering: {"easy|choice": 7}. */
 	let best = $state<Record<string, number>>(untrack(() => ({ ...data.best })));
-	let posters = $state<string[]>([]);
 
-	let started = $state(false);
+	let daily = $state(true);
+	let dailyPlay = $state<Daily | null>(null);
+	let opened = false;
+	let pulse = $state(0);
 	let token = $state<string | null>(null);
-	let roundType = $state<'OP' | 'ED' | null>(null);
 	let waiting = $state<Waiting | null>(null);
 	let empty = $state(false);
 	let roundRequest = 0;
@@ -77,6 +82,8 @@
 	const mode = $derived<'choice' | 'typed'>(easyMode ? 'choice' : 'typed');
 	const shownStreak = $derived(streakMode === mode ? streak : 0);
 	const shownBest = $derived(best[`${level}|${mode}`] ?? 0);
+	const displayStreak = $derived(daily ? dailyPlay?.streak ?? 0 : shownStreak);
+	const displayBest = $derived(daily ? dailyPlay?.best ?? 0 : shownBest);
 
 	/** An anime's page, with the way back to the game. */
 	const pageOf = (id: number) => withBack(`/title/anilist/${id}`, '/catasong/anime');
@@ -95,13 +102,7 @@
 
 	const audioUrl = (forToken: string) => `/api/catasong/anime/audio/${forToken}`;
 
-	/* ------------------------------------------------------------ background and warm-up */
-
-	async function loadPosters(forLevel: Level) {
-		const response = await fetch(`/api/catasong/anime?do=posters&level=${forLevel}`).catch(() => null);
-		const list = response?.ok ? ((await response.json()) as string[]) : [];
-		if (list.length) posters = list;
-	}
+	/* ------------------------------------------------------------ warm-up */
 
 	// Rounds for every kind of song (and the levels either side) get ready on the computer, so
 	// changing either plays at once.
@@ -110,17 +111,13 @@
 		const forKinds = kinds;
 		untrack(() => void fetch(`/api/catasong/anime?do=warm&level=${forLevel}&kinds=${forKinds}`).catch(() => null));
 	});
-	$effect(() => {
-		const forLevel = level;
-		untrack(() => void loadPosters(forLevel));
-	});
 
 	/* ------------------------------------------------------------ rounds */
 
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async function askRound(): Promise<RoundStart | Waiting | { empty: true }> {
-		const response = await fetch(`/api/catasong/anime?do=round&level=${level}&kinds=${kinds}`).catch(() => null);
+		const response = await fetch(daily ? `/api/catasong/anime?do=daily&mode=${mode}` : `/api/catasong/anime?do=round&level=${level}&kinds=${kinds}`).catch(() => null);
 		return response?.ok ? response.json() : { waiting: true, have: 0, progress: null };
 	}
 
@@ -136,7 +133,7 @@
 	/** The page was left: nothing still coming may start a round or a song. */
 	let gone = false;
 
-	async function nextRound() {
+	async function nextRound(autoplay = true) {
 		if (gone) return;
 		const request = ++roundRequest;
 		clearTimeout(pollTimer);
@@ -166,9 +163,12 @@
 			return;
 		}
 		token = round.token;
-		roundType = round.type;
 		// (Left out when the server no longer had the round: a page error in 4.10.0, report #77.)
 		choices = round.choices ?? [];
+		if (round.daily) {
+			applyDaily(round.daily);
+			if (!choices.length) easyMode = false;
+		}
 		void refreshNames();
 		slowTimer = setTimeout(() => (slow = true), 4000);
 		const loaded = await Promise.race([player.load(audioUrl(round.token)), new Promise<false>((done) => setTimeout(() => done(false), SONG_WAIT))]);
@@ -176,8 +176,8 @@
 		clearTimeout(slowTimer);
 		slow = false;
 		if (!loaded || !player.buffer) {
-			if (++missed < 3) {
-				void nextRound();
+			if (!daily && ++missed < 3) {
+				void nextRound(autoplay);
 				return;
 			}
 			missed = 0;
@@ -186,8 +186,7 @@
 			return;
 		}
 		missed = 0;
-		player.play(answer ? player.buffer.duration : SNIPPET);
-		if ((!easyMode || !choices.length) && !answer) guessEl?.focus();
+		if (autoplay && player.context?.state === 'running') player.play(answer ? player.buffer.duration : SNIPPET);
 	}
 
 	async function pickChoice(choice: Choice) {
@@ -212,22 +211,40 @@
 		}
 	}
 
-	function start() {
-		started = true;
-		void nextRound();
+	$effect(() => {
+		if (!opened) {
+			opened = true;
+			untrack(() => void nextRound(false));
+		}
+	});
+
+	function selectDaily(value: boolean) {
+		if (daily === value) return;
+		daily = value;
+		dailyPlay = null;
+		waiting = null;
+		void nextRound(false);
+	}
+
+	function applyDaily(play: Daily) {
+		dailyPlay = play;
+		wrong = play.wrong;
+		won = play.won;
+		answer = play.answer;
+		if (play.mode) easyMode = play.mode === 'choice';
 	}
 
 	function changeLevel(to: Level) {
 		if (to === level) return;
 		streak = 0;
 		level = to;
-		if (started) void nextRound();
+		void nextRound();
 	}
 
 	function changeKinds(to: Kinds) {
 		if (to === kinds) return;
 		kinds = to;
-		if (started && !answer) void nextRound();
+		if (!answer) void nextRound();
 	}
 
 	function pressPlay() {
@@ -264,13 +281,19 @@
 		const response = await fetch('/api/catasong/anime', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ token: forToken, id })
+			body: JSON.stringify({ token: forToken, id, mode: answeredAs })
 		}).catch(() => null);
 		if (!response?.ok) return;
-		const result = (await response.json()) as { right: boolean; answer?: Answer };
+		const result = (await response.json()) as { right: boolean; answer?: Answer } | Daily;
 		if (gone || forToken !== token) return;
 		typed = '';
 		highlighted = 0;
+		if ('wrong' in result) {
+			applyDaily(result);
+			if (result.answer && player.buffer && !player.playing) player.play(player.buffer.duration);
+			else guessEl?.focus();
+			return;
+		}
 		if (result.right && result.answer) {
 			answer = result.answer;
 			won = true;
@@ -327,7 +350,7 @@
 	}
 
 	function onPageKey(event: KeyboardEvent) {
-		if (event.key === 'Enter' && answer && document.activeElement?.tagName !== 'INPUT') {
+		if (event.key === 'Enter' && !daily && answer && (document.activeElement === document.body || document.activeElement === null)) {
 			event.preventDefault();
 			void nextRound();
 		}
@@ -348,23 +371,25 @@
 </script>
 
 <svelte:head>
-	<title>Anisong</title>
+	<title>{ANIME_GAME_NAME}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onPageKey} />
 
-<div class="page" style="--cs-hot: #ff7ad9; --cs-deep: #6a5bff">
-	<CoverWall covers={posters} tall />
-
+<div class="page arcade-game broadcast">
 	<div class="content">
-		<a class="back" href="/games">← Games</a>
+		<GameSwitcher current="anisong" />
 
 		<header class="top">
-			<h1 class="title">Anisong</h1>
-			<p class="lede">15 seconds of an opening or ending. Three guesses.</p>
+			<h1 class="title"><span data-text={ANIME_GAME_NAME}>{ANIME_GAME_NAME}</span></h1>
 		</header>
 
 		<div class="pickers">
+			<div class="seg" role="group" aria-label="Mode">
+				<button type="button" class:active={daily} onclick={() => selectDaily(true)}>Daily</button>
+				<button type="button" class:active={!daily} onclick={() => selectDaily(false)}>Endless</button>
+			</div>
+			{#if !daily}
 			<div class="choice-row">
 				<label class="difficulty" style:--glow={`${2 + difficulty * 4}px`}>
 					<span>Difficulty · {difficulties[difficulty].label}</span>
@@ -376,35 +401,34 @@
 				<button type="button" class="chip" class:active={level === 'mine'} aria-pressed={level === 'mine'}
 					onclick={() => changeLevel(level === 'mine' ? difficulties[difficulty].value : 'mine')}>My anime</button>
 			</div>
+			{/if}
 			<div class="choice-row">
 				<div class="seg" role="group" aria-label="How you answer">
-					<button type="button" class:active={easyMode} onclick={() => (easyMode = true)}>Multiple choice</button>
-					<button type="button" class:active={!easyMode} onclick={() => (easyMode = false)}>Type it</button>
+					<button type="button" class:active={easyMode} disabled={daily && (!!dailyPlay?.mode || (!!token && !choices.length))} onclick={() => { easyMode = true; if (daily) void nextRound(false); }}>Multiple choice</button>
+					<button type="button" class:active={!easyMode} disabled={daily && Boolean(dailyPlay?.mode)} onclick={() => { easyMode = false; if (daily) void nextRound(false); }}>Type it</button>
 				</div>
+				{#if !daily}
 				<div class="seg" role="group" aria-label="Songs">
 					<button type="button" class:active={kinds === 'both'} onclick={() => changeKinds('both')}>Both</button>
 					<button type="button" class:active={kinds === 'op'} onclick={() => changeKinds('op')}>Openings</button>
 					<button type="button" class:active={kinds === 'ed'} onclick={() => changeKinds('ed')}>Endings</button>
 				</div>
+				{/if}
 
 			</div>
 		</div>
 
-		<section class="stage">
+		<section class="stage music-glow" style:--pulse={player.playing ? pulse : 0}>
 			<div class="stage-top">
 				<div class="stats tabular">
-					<span class="stat"><strong>{shownStreak}</strong> streak</span>
-					<span class="stat"><strong>{score}</strong> score</span>
-					{#if shownBest}<span class="stat faint">best {shownBest}</span>{/if}
+					<span class="stat"><strong>{displayStreak}</strong> {daily ? 'day streak' : 'streak'}</span>
+					{#if !daily}<span class="stat"><strong>{score}</strong> score</span>{/if}
+					{#if displayBest}<span class="stat faint">best {displayBest}</span>{/if}
 				</div>
 				<VolumeSlider {player} />
 			</div>
 
-			{#if !started}
-				<div class="intro">
-					<button type="button" class="start" onclick={start}>Start</button>
-				</div>
-			{:else if waiting}
+			{#if waiting}
 				<div class="intro">
 					<p class="waiting-line">{waitingLine}</p>
 					{#if waiting.progress && waiting.progress.of}
@@ -416,28 +440,33 @@
 			{:else if empty}
 				<p class="note">{level === 'mine' ? 'No songs for the anime in your library yet.' : 'No songs for this level right now.'}</p>
 			{:else}
+				<div class="arcade-desk">
+				<div class="arcade-panel arcade-media">
 				<div class="player-row">
+					<BroadcastCity />
 					<PlayButton
 						{player}
-						label={!token || player.loading ? '…' : player.playing ? 'Stop' : answer ? 'Hear it all' : 'Play again'}
-						sub={player.loading || !token ? 'Loading the song' : player.failed ? "Didn't load" : roundType === 'ED' ? 'An ending' : 'An opening'}
+						label={!token || player.loading ? '…' : player.playing ? 'Stop' : answer ? 'Hear it all' : 'Play clip'}
+						sub={player.loading || !token ? 'Loading the song' : player.failed ? "Didn't load" : ''}
 						disabled={!token || player.loading}
 						onclick={pressPlay}
 					/>
-					<div class="viz"><Visualizer {player} /></div>
+					<div class="viz"><Visualizer {player} onlevel={(level) => (pulse = level)} /></div>
 				</div>
 
 				{#if player.failed || (slow && player.loading)}
-					<button type="button" class="ghost" onclick={nextRound}>Another song</button>
+					<button type="button" class="ghost" onclick={() => nextRound()}>{daily ? 'Retry audio' : 'Another song'}</button>
 				{/if}
+				</div>
 
+				<div class="arcade-panel arcade-console">
 				{#if easyMode && choices.length && token}
-					<div class="choices">
+					<div class="choices" class:revealed={Boolean(answer)}>
 						{#each choices as choice (choice.id)}
 							{#snippet face()}
 								{#if choice.cover}
 									<span class="choice-glow" aria-hidden="true"></span>
-									<img class="choice-art" src={choice.cover} alt="" width="72" height="102" decoding="async" />
+									<img class="choice-art" src={choice.cover} alt="" width="76" height="108" decoding="async" />
 								{/if}
 								<span class="choice-words">
 									<span class="choice-name">{choice.name}</span>
@@ -448,7 +477,6 @@
 								<!-- The round is over: every choice opens its anime's page (click, or right-click for the menu). -->
 								<a
 									class="choice-btn done"
-									class:has-art={Boolean(choice.cover)}
 									class:wrong={wrong.includes(choice.name)}
 									class:right={choice.id === answer.id}
 									class:faded={choice.id !== answer.id && !wrong.includes(choice.name)}
@@ -461,7 +489,6 @@
 								<button
 									type="button"
 									class="choice-btn"
-									class:has-art={Boolean(choice.cover)}
 									class:wrong={wrong.includes(choice.name)}
 									style={choice.cover ? `--art: url(${choice.cover})` : ''}
 									disabled={choicePicked !== null || wrong.includes(choice.name)}
@@ -476,13 +503,15 @@
 					{#if !easyMode || !choices.length}
 						<div class="guess-row">
 							<div class="guess">
+								<label class="arcade-field" for="anime-guess">Anime title</label>
 								<input
+									id="anime-guess"
 									bind:this={guessEl}
 									bind:value={typed}
 									oninput={() => (highlighted = 0)}
 									onkeydown={onGuessKey}
 									type="text"
-									placeholder={roundType === 'ED' ? 'Which anime is this ending from?' : 'Which anime is this opening from?'}
+									placeholder="Search for an anime"
 									aria-label="Your guess"
 									autocomplete="off"
 									spellcheck="false"
@@ -502,6 +531,7 @@
 									<div class="suggestions" role="status">Anime search unavailable. <button type="button" onclick={refreshNames}>Retry</button></div>
 								{/if}
 							</div>
+							<button type="button" class="arcade-submit" disabled={!suggestions[highlighted]} onclick={() => { const pick = suggestions[highlighted]; if (pick) void send(pick.id, pick.name); }}>Submit guess <span>↵</span></button>
 							<button type="button" class="ghost" onclick={() => send(null, '')}>Give up</button>
 						</div>
 					{/if}
@@ -534,7 +564,7 @@
 								{answer.theme}{answer.song ? ` · ${answer.song}` : ''}{answer.artist ? ` · ${answer.artist}` : ''}{answer.year ? ` · ${answer.year}` : ''}
 							</p>
 							<div class="answer-actions">
-								<button type="button" class="next" onclick={nextRound}>Next</button>
+								{#if !daily}<button type="button" class="next" onclick={() => nextRound()}>Next</button>{/if}
 								<a class="open" href={pageOf(answer.id)}>Open</a>
 							</div>
 							{#if answer.song}
@@ -543,15 +573,34 @@
 						</div>
 					</div>
 				{/if}
+				</div>
+				</div>
 			{/if}
 		</section>
 
-		<p class="credit">Songs from AnimeThemes.</p>
+		<p class="credit">Songs from AnimeThemes</p>
 	</div>
 </div>
 
 <style>
 	.page {
+		--paper: #101027;
+		--surface: #191a33;
+		--surface-2: #222644;
+		--sunk: #101127;
+		--ink: #e3f7fc;
+		--ink-soft: #b2c8db;
+		--ink-faint: #a6b7cc;
+		--rule: #415477;
+		--rule-firm: #506286;
+		--cs-hot: #87ebff;
+		--cs-deep: #7554b8;
+		--broadcast-font: "Arial Narrow", "Roboto Condensed", Impact, ui-monospace, monospace;
+		--arcade-tone: var(--cs-hot);
+		--arcade-tone-ink: #0d2336;
+		--arcade-well: #101127;
+		--arcade-radius: 6px;
+		--arcade-slot: 2px;
 		position: relative;
 		min-height: 100%;
 		isolation: isolate;
@@ -559,53 +608,56 @@
 	.content {
 		position: relative;
 		z-index: 1;
-		max-width: 760px;
+		max-width: var(--arcade-content-width);
 		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
 		gap: 18px;
 		padding-bottom: 40px;
 	}
-	.back {
-		align-self: flex-start;
-		font-size: 0.85rem;
-		color: var(--ink-soft);
-		text-decoration: none;
-		padding: 6px 12px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--surface) 65%, transparent);
-		backdrop-filter: blur(8px);
-	}
-	.back:hover {
-		color: var(--ink);
-	}
 	.title {
 		margin: 0;
-		font-family: var(--display);
-		font-size: clamp(2.4rem, 6.5vw, 3.6rem);
+		font-family: var(--broadcast-font);
+		font-size: clamp(2rem, 6.5vw, 3.6rem);
 		line-height: 1.12;
 		/* Room for g, y and p: text cut out of a gradient is clipped at its line box. */
 		padding-bottom: 0.12em;
 		letter-spacing: -0.02em;
-		background: linear-gradient(100deg, var(--cs-hot), #fff 45%, var(--cs-hot) 60%, var(--cs-deep));
-		background-size: 250% 100%;
-		-webkit-background-clip: text;
-		background-clip: text;
-		color: transparent;
-		animation: shimmer 7s ease-in-out infinite; animation-play-state: var(--decor-play, running);
+		color: var(--ink);
+		text-transform: uppercase;
 	}
-	@keyframes shimmer {
-		0%,
-		100% {
-			background-position: 100% 0;
-		}
-		50% {
-			background-position: 0 0;
-		}
+	.title span {
+		position: relative;
+		display: inline-block;
+		color: #edf7ff;
+		text-shadow: -.063em .017em #ed4169, .063em -.017em #2cd5e8, 0 3px 9px #79c7ff65;
 	}
-	.lede {
-		margin: 8px 0 0;
-		color: var(--ink-soft);
+	.title span::before, .title span::after {
+		content: attr(data-text) / '';
+		position: absolute;
+		inset: 0;
+		color: #edf7ff;
+		text-shadow: -.11em 0 #fa3f71, .11em 0 #31eaff;
+		opacity: 0;
+		pointer-events: none;
+		animation: broadcast-glitch 6.8s steps(1, end) infinite;
+		animation-play-state: var(--decor-play, running);
+	}
+	.title span::after {
+		background: repeating-linear-gradient(transparent 0 2px, #10102794 2px 3px);
+		animation-name: broadcast-scan;
+	}
+	@keyframes broadcast-glitch {
+		0%, 32.6%, 33.9%, 100% { opacity: 0; }
+		32%, 85% { opacity: .92; transform: translateX(-.20em); clip-path: inset(27% -.35em 59%); }
+		33%, 85.6% { opacity: .83; transform: translateX(.17em); clip-path: inset(55% -.35em 28%); }
+		33.5%, 86.1% { opacity: .75; transform: translateX(-.1em); clip-path: inset(41% -.35em 50%); }
+		86.6% { opacity: 0; }
+	}
+	@keyframes broadcast-scan {
+		0%, 34%, 86.6%, 100% { opacity: 0; }
+		32%, 85% { opacity: .7; clip-path: inset(22% -.3em 53%); }
+		33%, 85.6% { opacity: .5; clip-path: inset(48% -.3em 21%); }
 	}
 	.pickers {
 		display: flex;
@@ -684,8 +736,8 @@
 		flex-direction: column;
 		gap: 16px;
 		padding: 22px;
-		border-radius: 20px;
-		background: color-mix(in srgb, var(--surface) 78%, transparent);
+		border-radius: 6px;
+		background: var(--surface);
 		backdrop-filter: blur(18px) saturate(1.2);
 		border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
 		box-shadow:
@@ -717,28 +769,6 @@
 		align-items: center;
 		gap: 14px;
 		padding: 34px 0;
-	}
-	.start {
-		padding: 16px 54px;
-		font-size: 1.2rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		border: none;
-		border-radius: 999px;
-		color: #fff;
-		background: linear-gradient(135deg, var(--cs-hot), var(--cs-deep));
-		box-shadow: 0 16px 40px -14px var(--cs-hot);
-		cursor: pointer;
-		transition: transform 0.15s ease;
-		animation: pulse 2.4s ease-in-out infinite;
-	}
-	.start:hover {
-		transform: scale(1.05);
-	}
-	@keyframes pulse {
-		50% {
-			box-shadow: 0 16px 60px -8px var(--cs-hot);
-		}
 	}
 	.waiting-line {
 		margin: 0;
@@ -777,11 +807,30 @@
 		display: flex;
 		align-items: center;
 		gap: 22px;
-		padding: 6px 0 2px 5px;
+		padding: clamp(10px, 3vw, 20px);
+		border: 1px solid var(--rule-firm);
+		border-radius: 5px;
+		background: repeating-linear-gradient(0deg, transparent 0 3px, rgb(0 0 0 / 10%) 3px 4px), var(--surface);
 	}
-	.viz {
-		flex: 1;
-		min-width: 0;
+	.stage:has(.arcade-desk) { padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; }
+	.arcade-media .player-row::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: repeating-linear-gradient(0deg, transparent 0 3px, rgb(0 0 0 / 16%) 3px 4px);
+		pointer-events: none;
+		border-radius: inherit;
+	}
+	.broadcast .arcade-media .player-row {
+		aspect-ratio: 2 / 1;
+	}
+	.broadcast .arcade-media .player-row .viz {
+		inset: auto 0 0;
+		z-index: 1;
+		padding: 4px 12px 9px;
+		background: linear-gradient(transparent, rgb(9 13 30 / 88%));
+		pointer-events: none;
+		--visualizer-height: clamp(34px, 6vw, 65px);
 	}
 	.guess-row {
 		display: flex;
@@ -947,6 +996,9 @@
 	}
 	.answer img {
 		flex: none;
+		width: min(100px, 30%);
+		height: auto;
+		aspect-ratio: 100 / 142;
 		border-radius: 10px;
 		object-fit: cover;
 		box-shadow: 0 16px 34px -12px rgb(0 0 0 / 70%);
@@ -1013,20 +1065,21 @@
 	}
 	.choices {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: 10px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
 	}
-	/* A choice: the anime's poster, full size, on a blurred wash of its own colors. */
 	.choice-btn {
 		position: relative;
 		isolation: isolate;
 		overflow: hidden;
 		display: flex;
-		align-items: center;
-		gap: 14px;
-		min-height: 64px;
-		padding: 14px 16px;
-		border-radius: 16px;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 7px;
+		min-width: 0;
+		min-height: 54px;
+		padding: 7px;
+		border-radius: 8px;
 		border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
 		background: color-mix(in srgb, var(--surface) 80%, transparent);
 		backdrop-filter: blur(8px);
@@ -1036,9 +1089,6 @@
 		text-align: left;
 		cursor: pointer;
 		transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease, opacity 0.3s ease, box-shadow 0.2s ease;
-	}
-	.choice-btn.has-art {
-		padding: 10px 16px 10px 10px;
 	}
 	.choice-glow {
 		position: absolute;
@@ -1051,13 +1101,16 @@
 	}
 	.choice-art {
 		flex: none;
-		width: 72px;
-		height: 102px;
+		width: 100%;
+		height: clamp(96px, 10vw, 138px);
 		object-fit: cover;
 		border-radius: 10px;
 		box-shadow: 0 10px 24px -10px rgb(0 0 0 / 70%);
 		transition: transform 0.2s ease;
 	}
+	.revealed .choice-btn { flex-direction: row; align-items: center; }
+	.revealed .choice-art { width: 32px; height: 44px; }
+	.revealed .choice-name { font-size: .82rem; }
 	.choice-words {
 		display: flex;
 		flex-direction: column;
@@ -1065,7 +1118,8 @@
 		min-width: 0;
 	}
 	.choice-name {
-		font-size: 1rem;
+		overflow-wrap: anywhere;
+		font-size: .91rem;
 		line-height: 1.25;
 		text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
 	}
@@ -1124,10 +1178,7 @@
 		color: var(--ink-faint);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.title,
-		.start {
-			animation: none;
-		}
+		.title span::before, .title span::after { animation: none; }
 	}
 	@media (max-width: 560px) {
 		.player-row {
@@ -1136,9 +1187,6 @@
 		.guess-row {
 			flex-direction: column;
 			align-items: stretch;
-		}
-		.choices {
-			grid-template-columns: 1fr;
 		}
 	}
 </style>

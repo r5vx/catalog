@@ -6,24 +6,52 @@
 	 */
 	import type { PageData } from './$types';
 	import GamesLeaderboard from '$lib/GamesLeaderboard.svelte';
+	import { ANIME_GAME_NAME } from '$lib/gameNames';
+	import { framePreviews, rememberFramePreviews } from '$lib/framePreviews.svelte';
+	import { isTv } from '$lib/tv';
+	import { onMount } from 'svelte';
+	import { artCache } from '$lib/gamesCache';
 
 	let { data }: { data: PageData } = $props();
+	let tv = $state(false);
+	let covers = $state<string[]>([]);
+	let posters = $state<string[]>([]);
+	onMount(() => { tv = isTv(); });
+	$effect(() => {
+		const freshCovers = data.covers;
+		const freshPosters = data.posters;
+		let active = true;
+		covers = artCache.read('catasong') ?? [];
+		posters = freshPosters.length ? freshPosters : artCache.read('anime') ?? [];
+		artCache.write('anime', freshPosters);
+		void freshCovers.then((images) => {
+			if (!active || !images.length) return;
+			artCache.write('catasong', images);
+			covers = images;
+		});
+		return () => { active = false; };
+	});
+	const cachedFrames = $derived(framePreviews(data.frameKey));
+	$effect(() => {
+		const { frameKey, frames } = data;
+		void frames.then((addresses) => rememberFramePreviews({ key: frameKey, addresses }));
+	});
 
 	const games = $derived([
 		{
 			href: '/catasong',
 			name: 'Catasong',
-			line: 'A song a day in each genre. Name it from a split second.',
-			pictures: data.covers,
+			line: 'Guess today’s song in All, Rap, Rock, or Pop from a split second.',
+			pictures: covers,
 			shape: 'square',
 			hot: '#3fb8e6',
 			deep: '#8a6bff'
 		},
 		{
 			href: '/catasong/anime',
-			name: 'Anisong',
+			name: ANIME_GAME_NAME,
 			line: '15 seconds of an anime opening or ending. Which show is it?',
-			pictures: data.posters,
+			pictures: posters.length ? posters : data.posters,
 			shape: 'tall',
 			hot: '#ff7ad9',
 			deep: '#6a5bff'
@@ -32,7 +60,7 @@
 			href: '/games/movie',
 			name: 'Freeze Frame',
 			line: 'Six frames from one film. Each miss shows another.',
-			pictures: data.frames,
+			pictures: cachedFrames,
 			shape: 'wide',
 			hot: '#ffb547',
 			deep: '#ff5e3a'
@@ -45,20 +73,20 @@
 </svelte:head>
 
 <h1>Games</h1>
+{#if tv}<a class="btn action-chip" href="/tv">Back to TV Home</a>{/if}
 
 <div class="games">
 	{#each games as game (game.href)}
 		<a class="game" href={game.href} style="--hot: {game.hot}; --deep: {game.deep}">
-			{#await game.pictures}
-				<span class="pictures {game.shape}" aria-hidden="true"></span>
-			{:then pictures}
+			{#snippet artwork(pictures: string[])}
 				<span class="wash" aria-hidden="true" style={pictures[0] ? `background-image: url('${pictures[0]}')` : ''}></span>
 				<span class="pictures {game.shape}" aria-hidden="true">
 					{#each pictures.slice(0, game.shape === 'wide' ? 3 : 5) as src, i (i)}
-						<img {src} alt="" style="--i: {i}" loading="lazy" />
+						<img {src} alt="" style="--i: {i}" loading={game.shape === 'wide' ? 'eager' : 'lazy'} />
 					{/each}
 				</span>
-			{/await}
+			{/snippet}
+			{@render artwork(game.pictures)}
 			<span class="words">
 				<span class="name">{game.name}</span>
 				<span class="line">{game.line}</span>
@@ -67,7 +95,9 @@
 	{/each}
 </div>
 
-<GamesLeaderboard {...data.leaderboard} />
+{#key data.leaderboard.profile}
+	<GamesLeaderboard {...data.leaderboard} />
+{/key}
 
 <style>
 	h1 {
@@ -165,7 +195,8 @@
 	.name {
 		font-family: var(--display);
 		font-size: 1.6rem;
-		line-height: 1.1;
+		line-height: 1.22;
+		padding-bottom: .07em;
 		background: linear-gradient(100deg, var(--hot), var(--ink) 55%, var(--deep));
 		-webkit-background-clip: text;
 		background-clip: text;

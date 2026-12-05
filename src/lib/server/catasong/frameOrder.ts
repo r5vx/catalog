@@ -2,6 +2,58 @@ import { decode } from 'jpeg-js';
 
 const SIZE = 16;
 
+export function frameDetail(bytes: Uint8Array): number {
+	try {
+		const { data, width, height } = decode(bytes, { useTArray: true, maxResolutionInMP: 9, maxMemoryUsageInMB: 96 });
+		const samples = 96;
+		const grid = new Uint8Array(samples * samples);
+		const tones = new Uint32Array(256);
+		for (let y = 0; y < samples; y++) for (let x = 0; x < samples; x++) {
+			const i = (Math.floor((y + .5) * height / samples) * width + Math.floor((x + .5) * width / samples)) * 4;
+			grid[y * samples + x] = Math.round(.2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2]);
+		}
+		const darkRow = (y: number) => grid.subarray(y * samples, (y + 1) * samples).every((tone) => tone <= 12);
+		let top = 0, bottom = samples;
+		while (top < samples / 4 && darkRow(top)) top++;
+		while (bottom > samples * 3 / 4 && darkRow(bottom - 1)) bottom--;
+		for (const tone of grid.subarray(top * samples, bottom * samples)) tones[tone]++;
+		const percentile = (p: number) => {
+			let count = 0;
+			for (let i = 0; i < tones.length; i++) {
+				count += tones[i];
+				if (count >= (bottom - top) * samples * p) return i;
+			}
+			return 255;
+		};
+		const low = percentile(.06);
+		const high = percentile(.94);
+		if (high <= 18 || low >= 237 || high - low < 12) return 0;
+		let horizontal = 0, vertical = 0, count = 0;
+		for (let y = top + 1; y < bottom - 1; y++) for (let x = 1; x < samples - 1; x++) {
+			const i = y * samples + x;
+			const center = grid[i] * 2;
+			horizontal += Math.min(32, Math.abs(center - grid[i - 1] - grid[i + 1]));
+			vertical += Math.min(32, Math.abs(center - grid[i - samples] - grid[i + samples]));
+			count++;
+		}
+		const contrast = percentile(.85) - percentile(.15);
+		return (Math.min(horizontal, vertical) / count) * Math.min(1, contrast / 36);
+	} catch {
+		return 0;
+	}
+}
+
+export const usableDetail = (detail: number) => detail >= 1.15;
+export const usableFrame = (bytes: Uint8Array) => usableDetail(frameDetail(bytes));
+
+export function readableOpening<T>(frames: T[], detail: (frame: T) => number): T[] {
+	if (frames.length < 2) return frames;
+	const floor = Math.max(2.25, Math.max(...frames.map(detail)) * .25);
+	const index = frames.findIndex((frame) => detail(frame) >= floor);
+	const pick = index < 0 ? frames.reduce((best, frame, i) => detail(frame) > detail(frames[best]) ? i : best, 0) : index;
+	return pick > 0 ? [frames[pick], ...frames.slice(0, pick), ...frames.slice(pick + 1)] : frames;
+}
+
 export function frameSignature(bytes: Uint8Array): number[] | null {
 	try {
 		const { data, width, height } = decode(bytes, { useTArray: true, maxResolutionInMP: 2, maxMemoryUsageInMB: 32 });

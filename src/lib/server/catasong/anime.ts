@@ -20,10 +20,11 @@ import { anilistResting, anilistSaidWait } from '../metadata/anilistNodes';
 import { sameShowByName, showRoots } from '../metadata/franchise';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { getOrderCache, saveOrderCache, libraryAnime } from '../db/queries';
-import { bestsUnder, noteBest, type Mode } from '../gameScores';
+import { bestOf, bestsUnder, mine, noteBest, setMine, type Mode } from '../gameScores';
 import { currentProfile } from '../profile';
 import { cycleChoices, type Cycle } from './cycle';
 import { cycleKey, readCycle, savePick } from './history';
+import { seed, today, yesterday } from './daily';
 
 export type Level = 'easy' | 'medium' | 'hard' | 'niche' | 'mine';
 export type Kinds = 'op' | 'ed' | 'both';
@@ -418,7 +419,7 @@ function poolFor(level: Level, grow = true): Pool | undefined {
 
 /* ------------------------------------------------------------------ rounds */
 
-type Round = { theme: Theme; show: Show; level: Level; at: number };
+type Round = { theme: Theme; show: Show; level: Level; at: number; daily?: { date: string; profile: number; choices: Choice[] } };
 const rounds = new Map<string, Round>();
 const ROUND_LIFE = 6 * 60 * 60 * 1000;
 
@@ -572,6 +573,7 @@ function makeRound(level: Level, pool: Pool, choices: Theme[]): { token: string;
 export function choicesFor(token: string): Choice[] | undefined {
 	const round = rounds.get(token);
 	if (!round) return undefined;
+	if (round.daily) return round.daily.choices;
 	const right = asChoice(round.show);
 	const pool = [...(saved(round.level)?.pool.shows ?? [])].filter(s => s.id !== round.show.id && !names(s).some(a => names(round.show).some(b => sameShowByName(a, b))));
 	for (let i = pool.length - 1; i > 0; i--) {
@@ -721,3 +723,92 @@ export function noteStreak(level: Level, mode: Mode, streak: number): Record<str
 
 export const isLevel = (value: unknown): value is Level => LEVELS.some((l) => l.value === value);
 export const isKinds = (value: unknown): value is Kinds => value === 'op' || value === 'ed' || value === 'both';
+
+type DailyPick = { show: Show; theme: Theme; choices: Choice[] };
+type DailyPlay = { date: string; wrong: { id: number; name: string }[]; mode?: Mode; done: boolean; won: boolean; streak: number };
+const dailyTokens = new Map<number, string>();
+const dailyGuesses = new Set<number>();
+
+function savedDaily(): DailyPlay | undefined {
+	try { return JSON.parse(mine('animeToday') ?? 'null') ?? undefined; } catch { return undefined; }
+}
+
+function dailyState(round: Round, play: DailyPlay | undefined, mode: Mode) {
+	const current = play?.date === round.daily!.date ? play : undefined;
+	return {
+		mode: current?.mode,
+		wrong: current?.wrong.map((item) => item.name) ?? [],
+		won: current?.won ?? false,
+		answer: current?.done ? answerOf(round) : null,
+		streak: current?.done
+			? (current.mode === mode ? current.streak : 0)
+			: current?.streak ?? (play?.won && play.date === yesterday(round.daily!.date) && play.mode === mode ? play.streak : 0),
+		best: bestOf(`anisong-day|easy|${mode}`)
+	};
+}
+
+export function dailyRound(mode: Mode) {
+	const date = today();
+	const profile = currentProfile();
+	let token = dailyTokens.get(profile);
+	let round = token ? rounds.get(token) : undefined;
+	if (!round || round.daily?.date !== date) {
+		const key = 'anisong-daily1';
+		const pinned = getOrderCache(key)?.value as { date: string; pick: DailyPick } | undefined;
+		let pick = pinned?.date === date ? pinned.pick : undefined;
+		if (!pick) {
+			const pool = poolFor('easy');
+			const eligible = (pool?.themes ?? []).filter((theme) => pool?.shows.some((show) => show.id === theme.show));
+			if (!pool || !eligible.length) return { waiting: true, have: 0, progress: progressOf('easy') };
+			const ordered = eligible.sort((a, b) => a.show - b.show || a.audio.localeCompare(b.audio));
+			const theme = ordered[seed(date) % ordered.length];
+			const made = makeRound('easy', pool, [theme]);
+			const choices = choicesFor(made.token) ?? [];
+			pick = { theme, show: rounds.get(made.token)!.show, choices };
+			rounds.delete(made.token);
+			saveOrderCache(key, { date, pick }, Date.now());
+		}
+		if (token) { rounds.delete(token); sounds.delete(token); arrived.delete(token); missing.delete(token); }
+		token = randomBytes(9).toString('base64url');
+		round = { theme: pick.theme, show: pick.show, level: 'easy', at: Date.now(), daily: { date, profile, choices: pick.choices } };
+		rounds.set(token, round);
+		dailyTokens.set(profile, token);
+	}
+	round.at = Date.now();
+	const play = savedDaily();
+	const answeredAs = play?.date === date ? play.mode ?? mode : mode;
+	return { token, type: round.theme.type, choices: round.daily!.choices, daily: dailyState(round, play, answeredAs) };
+}
+
+export function isDailyRound(token: string): boolean {
+	return Boolean(rounds.get(token)?.daily);
+}
+
+export async function guessDaily(token: string, id: number | null, mode: Mode) {
+	const round = rounds.get(token);
+	const profile = currentProfile();
+	if (!round?.daily || round.daily.profile !== profile || round.daily.date !== today() || dailyGuesses.has(profile)) return;
+	const previous = savedDaily();
+	const existing = previous?.date === round.daily.date ? previous : undefined;
+	if (existing?.done) return dailyState(round, existing, existing.mode ?? mode);
+	const answeredAs = existing?.mode ?? mode;
+	if (mode !== answeredAs || (mode === 'choice' && !round.daily.choices.length)) return;
+	const candidate = id === null ? undefined : mode === 'choice' ? round.daily.choices.find((choice) => choice.id === id) : allShows().get(id);
+	if (id !== null && (!candidate || existing?.wrong.some((item) => item.id === id))) return;
+	dailyGuesses.add(profile);
+	try {
+		const result = await guess(token, id);
+		if (!result || round.daily.date !== today()) return;
+		const wrong = existing?.wrong ?? [];
+		if (!result.right && candidate && id !== null) wrong.push({ id, name: 'name' in candidate ? candidate.name : asChoice(candidate).name });
+		const done = result.right || id === null || mode === 'choice' || wrong.length >= 3;
+		const carried = existing?.streak ?? (previous?.won && previous.date === yesterday(round.daily.date) && previous.mode === mode ? previous.streak : 0);
+		const streak = done ? (result.right ? carried + 1 : 0) : carried;
+		const play = { date: round.daily.date, mode, wrong, done, won: result.right, streak };
+		setMine({ animeToday: JSON.stringify(play) });
+		if (result.right) noteBest(`anisong-day|easy|${mode}`, streak);
+		return dailyState(round, play, mode);
+	} finally {
+		dailyGuesses.delete(profile);
+	}
+}

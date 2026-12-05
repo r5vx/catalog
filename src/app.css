@@ -168,6 +168,16 @@ body {
 	-webkit-font-smoothing: antialiased;
 }
 
+html:has(.arcade-game) {
+	--arcade-canvas: #151413;
+	scrollbar-gutter: stable;
+	scrollbar-color: color-mix(in srgb, var(--arcade-canvas) 65%, white) var(--arcade-canvas);
+	background-color: var(--arcade-canvas);
+}
+html:has(.airwaves) { --arcade-canvas: #101c17; }
+html:has(.broadcast) { --arcade-canvas: #101027; }
+html:has(.arcade-game) body { background-color: var(--arcade-canvas); }
+
 h1,
 h2,
 h3 {

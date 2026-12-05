@@ -7,7 +7,9 @@
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
 	import NotesTabs from '$lib/NotesTabs.svelte';
+	import TabIcon from '$lib/TabIcon.svelte';
 	import { askText } from '$lib/confirm.svelte';
+	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -19,6 +21,19 @@
 
 	let query = $state('');
 	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
+	const viewKey = 'catalog:notesView';
+	let notesView = $state<'tiles' | 'list'>('tiles');
+
+	onMount(() => {
+		try {
+			if (localStorage.getItem(viewKey) === 'list') notesView = 'list';
+		} catch {}
+	});
+
+	function setView(view: typeof notesView) {
+		notesView = view;
+		try { localStorage.setItem(viewKey, view); } catch {}
+	}
 
 	const inTag = $derived(activeTag ? data.notes.filter((note) => note.tagIds.includes(activeTag)) : data.notes);
 
@@ -137,13 +152,18 @@
 {#snippet newPage()}
 	<form method="POST" action="?/create">
 		{#if activeTag}<input type="hidden" name="tag" value={activeTag} />{/if}
-		<button type="submit" class="btn action-chip btn-primary">+ New page</button>
+		<button type="submit" class="btn action-chip btn-primary"><TabIcon name="add" /> New page</button>
 	</form>
 {/snippet}
 
+<div class="notes-heading">
+	<span class="notes-icon"><TabIcon name="notes" /></span>
+	<h2>{pm ? p('alt:Notes') : 'Notes'}</h2>
+</div>
+
 {#if data.notes.length === 0}
 	<div class="empty">
-		<h2>No pages yet</h2>
+		<h3>No pages yet</h3>
 		<p class="muted">Anything you want to keep that isn't a movie.</p>
 		{@render newPage()}
 	</div>
@@ -160,6 +180,10 @@
 			<option value="created">Date created</option>
 			<option value="title">Name A–Z</option>
 		</select>
+		<div class="view-picker" role="group" aria-label="Notes view">
+			<button type="button" aria-pressed={notesView === 'tiles'} onclick={() => setView('tiles')}>Tiles</button>
+			<button type="button" aria-pressed={notesView === 'list'} onclick={() => setView('list')}>List</button>
+		</div>
 		{@render newPage()}
 	</div>
 	<p class="muted count tabular">
@@ -169,29 +193,28 @@
 	{#if problem}<p class="msg bad" role="alert">{problem}</p>{/if}
 
 	{#if shown.length === 0}
-		<p class="muted no-match">
+		<p class="muted empty">
 			{words.length ? `No notes match “${query.trim()}”.` : 'No pages have this tag yet. Right-click a page to tag it.'}
 		</p>
 	{:else}
-		<ul class="pages">
+		<ul class="pages" class:list={notesView === 'list'}>
 			{#each shown as note (note.id)}
 				{@const hit = words.length && !note.locked ? snippet(note.text) : null}
 				<li class="has-more" oncontextmenu={(e) => openMenu(e, note)}>
-					<a href="/notes/{note.id}" class:locked={note.locked}>
-						<span class="top">
-							<span class="name">
-								{#if note.pinned}<span class="pin" title="Pinned" aria-label="Pinned">📌</span>{/if}
-								{#if note.locked}<span class="padlock" aria-label="Locked">🔒</span>{/if}
-								{note.title}
+					<a href="/notes/{note.id}" class:locked={note.locked} class:pinned={note.pinned}>
+						<span class="name">
+							{#if note.pinned}<span class="pin" title="Pinned" aria-label="Pinned">📌</span>{/if}
+							{#if note.locked}<span class="padlock" aria-label="Locked">🔒</span>{/if}
+							{note.title}
+						</span>
+						{#if note.tagIds.length}
+							<span class="tags">
 								{#each note.tagIds as tagId (tagId)}
 									<span class="tag-chip">{tagName(tagId)}</span>
 								{/each}
 							</span>
-							<span class="when faint tabular">
-								{data.sort === 'created' ? `Created ${when(note.createdAt)}` : `Edited ${when(note.updatedAt)}`}
-							</span>
-						</span>
-						<span class="preview faint">
+						{/if}
+						<span class="preview">
 							{#if note.locked}
 								Locked
 							{:else if hit}
@@ -200,8 +223,11 @@
 								{note.text.slice(0, 300) || 'Empty'}
 							{/if}
 						</span>
+						<span class="when muted tabular">
+							{data.sort === 'created' ? `Created ${when(note.createdAt)}` : `Edited ${when(note.updatedAt)}`}
+						</span>
 					</a>
-					<MoreButton variant="inline" onopen={(e) => openMenu(e, note)} />
+					<MoreButton label="Options for {note.title}" top={13} onopen={(e) => openMenu(e, note)} />
 				</li>
 			{/each}
 		</ul>
@@ -229,6 +255,29 @@
 {/if}
 
 <style>
+	.notes-heading {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin: 20px 0 16px;
+	}
+
+	.notes-heading h2 {
+		font-size: 2rem;
+		line-height: 1.12;
+	}
+
+	.notes-icon {
+		display: grid;
+		place-items: center;
+		width: 38px;
+		height: 38px;
+		border: 1px solid var(--rule);
+		border-radius: 10px;
+		background: var(--accent-bg);
+		color: var(--ink);
+	}
+
 	.padlock {
 		font-size: 0.8em;
 		margin-right: 3px;
@@ -241,7 +290,11 @@
 	.toolbar {
 		display: flex;
 		gap: 10px;
-		margin-bottom: 10px;
+		margin-bottom: 12px;
+		padding: 10px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		background: var(--surface);
 	}
 
 	.toolbar input {
@@ -254,22 +307,45 @@
 		min-width: 140px;
 	}
 
+	.view-picker {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: var(--sunk);
+	}
+	.view-picker button {
+		padding: 5px 9px;
+		border: 1px solid transparent;
+		border-radius: inherit;
+		background: transparent;
+		color: var(--ink-soft);
+		font: 600 .82rem var(--body);
+		cursor: pointer;
+	}
+	.view-picker button:hover { color: var(--ink); }
+	.view-picker button[aria-pressed='true'] {
+		border-color: var(--rule);
+		background: var(--surface);
+		color: var(--ink);
+	}
+
 	.pin {
 		font-size: 0.8em;
 		margin-right: 3px;
 	}
 
 	.tag-chip {
-		display: inline-block;
-		margin-left: 6px;
-		padding: 1px 8px;
+		padding: 2px 8px;
 		border-radius: 100px;
 		background: var(--surface-2);
 		color: var(--ink-soft);
 		font-size: 0.72rem;
 		font-weight: 600;
-		vertical-align: 2px;
 	}
+	.tags { display: flex; flex-wrap: wrap; gap: 5px; }
 
 	.ctx-backdrop {
 		position: fixed;
@@ -353,10 +429,6 @@
 		}
 	}
 
-	.no-match {
-		padding: 24px 4px;
-	}
-
 	mark {
 		background: var(--accent-bg);
 		color: inherit;
@@ -366,23 +438,22 @@
 
 	.count {
 		font-size: 0.82rem;
-		margin: 0 0 8px;
+		margin: 0 0 12px 2px;
 	}
 
 	.pages {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: flex;
-		flex-direction: column;
-		border-top: 1px solid var(--rule);
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
+		gap: 12px;
 	}
 
 	.pages li {
 		display: flex;
-		align-items: center;
-		gap: 4px;
-		border-bottom: 1px solid var(--rule);
+		position: relative;
+		min-width: 0;
 	}
 
 	.pages a {
@@ -390,25 +461,26 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 3px;
-		padding: 14px 4px;
+		gap: 7px;
+		padding: 16px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		background: var(--surface);
+		box-shadow: var(--shadow);
 	}
 
-	/* Title left, date right — a plain flex row, so nothing can reorder it. */
-	.top {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 16px;
+	.pages a.pinned {
+		border-top-color: var(--accent);
+		background: linear-gradient(var(--accent-bg), var(--surface) 78px);
 	}
 
 	.pages a:hover {
-		background: var(--surface);
+		border-color: var(--accent);
 	}
 
 	.name {
-		font-weight: 600;
-		font-size: 1rem;
+		font: 600 1.14rem/1.3 var(--display);
+		padding-right: 24px;
 		overflow-wrap: anywhere;
 	}
 
@@ -416,13 +488,37 @@
 		font-size: 0.78rem;
 		white-space: nowrap;
 		flex-shrink: 0;
+		margin-top: auto;
+		padding-top: 6px;
+		border-top: 1px solid var(--rule);
 	}
 
 	.preview {
 		font-size: 0.85rem;
+		color: var(--ink-soft);
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+	}
+
+	.pages.list { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+	.pages.list a { padding: 10px 38px 10px 14px; }
+	.list .name { padding-right: 0; }
+	.list .when { margin: 0; padding: 0; border: 0; }
+	@media (min-width: 700px) {
+		.pages.list a {
+			display: grid;
+			grid-template-columns: minmax(120px, 1fr) minmax(0, 1.7fr) max-content;
+			align-items: center;
+			column-gap: 18px;
+		}
+		.list .name { grid-column: 1; }
+		.list .tags { grid-area: 2 / 1; }
+		.list .preview { grid-area: 1 / 2 / span 2; }
+		.list .when { grid-area: 1 / 3 / span 2; }
 	}
 
 	.empty {
@@ -432,11 +528,12 @@
 		gap: 10px;
 		text-align: center;
 		padding: 72px 20px;
-		border: 1px dashed var(--rule-firm);
-		border-radius: var(--radius);
+		border: 1px solid var(--rule);
+		border-radius: 16px;
+		background: var(--surface);
+		box-shadow: var(--shadow);
 	}
 
-	.empty h2 {
-		font-size: 1.3rem;
-	}
+	.empty h3 { font-size: 1.4rem; }
+	.empty p { margin: 0 0 4px; }
 </style>

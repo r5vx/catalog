@@ -1,21 +1,18 @@
 <script lang="ts">
+	import '$lib/arcade-game.css';
+	import GameSwitcher from '$lib/GameSwitcher.svelte';
+	import TitleFire from '$lib/catasong/TitleFire.svelte';
+	import TitleNeon from '$lib/catasong/TitleNeon.svelte';
 	/*
 	 * Catasong: a song a day for each genre. Heard for 0.1 s, then 0.5, 2, 8 and 16 s after each
 	 * miss or skip. Red: wrong. Yellow: right artist, wrong song. The day's song, the guesses and
 	 * the streaks are all on the server (src/lib/server/catasong/daily.ts); this page plays the
 	 * sound it's given (lib/catasong/player.svelte.ts) and sends guesses.
-	 *
-	 * Looks: the genre's album covers drift behind the page, in the genre's two colors
-	 * (--cs-hot, --cs-deep). Phonk turns on bloodlust: everything goes red and the edges of the
-	 * screen pulse with the music.
 	 */
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import BackBar from '$lib/BackBar.svelte';
 	import { gameLookup } from '$lib/gameLookup';
-	import CoverWall from '$lib/catasong/CoverWall.svelte';
 	import PlayButton from '$lib/catasong/PlayButton.svelte';
-	import Smoke from '$lib/catasong/Smoke.svelte';
 	import SongLinks from '$lib/catasong/SongLinks.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
@@ -34,7 +31,6 @@
 	type Endless = { token: string; play: { tries: Try[]; done: boolean; won: boolean }; answer: Song | null; streak: number; mode?: 'choice' | 'typed'; best: number; bests?: Record<'choice' | 'typed', number>; choices?: Found[] };
 
 	const steps = untrack(() => data.steps);
-	const LONGEST = steps[steps.length - 1];
 
 	const player = new SongPlayer();
 	player.volume = untrack(() => data.volume);
@@ -46,11 +42,9 @@
 	let loading = $state(true);
 	/** Multiple choice: four songs to pick from instead of typing (as in Guess the Anime). */
 	let pickFromFour = $state(false);
-	let covers = $state<string[]>([]);
 	let showGenres = $state(false);
 	let typedGenre = $state('');
 	let genreMissing = $state(false);
-	let shake = $state(0);
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
@@ -64,12 +58,13 @@
 	const done = $derived(game?.play.done ?? false);
 	const step = $derived(Math.min(tries.length, steps.length - 1));
 	const isMain = $derived(data.main.includes(data.genre));
-	const bloodlust = $derived(data.genre === 'phonk');
+	const phonk = $derived(data.genre === 'phonk');
+	let pulse = $state(0);
 
 	/* ------------------------------------------------------------ colors per genre */
 
 	const COLORS: Record<string, [string, string]> = {
-		rap: ['#f5b83d', '#8a4bff'],
+		rap: ['#b581ff', '#6440df'],
 		rock: ['#ff5a3c', '#7a1fa2'],
 		all: ['#e994c2', '#3fb8e6'],
 		phonk: ['#ff1f3d', '#6b0012'],
@@ -127,11 +122,6 @@
 				: fetch(`/api/catasong?do=today&genre=${encodeURIComponent(genre)}`)
 						.then((r) => (r.ok ? r.json() : null))
 						.catch(() => null);
-		void fetch(`/api/catasong?do=covers&genre=${encodeURIComponent(genre)}`)
-			.then((r) => r.ok ? r.json() : null)
-			.then((value) => {
-				if (request === gameRequest && value) covers = value;
-			}).catch(() => {});
 		const answer = await asking;
 		if (request !== gameRequest || genre !== data.genre || mode !== data.mode) return;
 		loading = false;
@@ -211,12 +201,10 @@
 				body: JSON.stringify(endlessMode && endless ? { token: endless.token, guess, multiple } : { genre: data.genre, guess, multiple })
 			}).then((r) => r.ok ? r.json() : null).catch(() => null);
 			if (!answer || 'empty' in answer || request !== gameRequest) return;
-			const before = tries.length;
 			if (endlessMode) endless = answer;
 			else today = answer;
 			typed = '';
 			clearSuggestions();
-			if (answer.play.tries.length > before && answer.play.tries.at(-1)?.verdict !== 'skip') shake++;
 			if (!player.ready) await player.load(audioUrl());
 			if (request === gameRequest) player.play(answer.play.done ? 30 : steps[Math.min(answer.play.tries.length, steps.length - 1)]);
 		} finally {
@@ -282,21 +270,14 @@
 	/* ------------------------------------------------------------ what moves with the music */
 
 	let elapsed = $state(0);
-	let level = $state(0);
 	$effect(() => {
 		if (!player.playing) {
 			elapsed = 0;
-			level = 0;
 			return;
 		}
-		// The loop runs outside the effect (untracked): it writes elapsed and level, which an
-		// effect mustn't also read, or Svelte stops updating the page.
 		let frame = 0;
-		let smooth = 0;
 		const tick = () => {
 			elapsed = player.elapsed();
-			smooth += (player.level() - smooth) * 0.35;
-			level = smooth;
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
@@ -334,41 +315,34 @@
 		}
 	}
 
-	const mark = (seconds: number) => `${Math.min(100, (seconds / LONGEST) * 100)}%`;
+	const clipLength = $derived(done ? 30 : steps[step]);
+	const progress = $derived(Math.min(100, elapsed / clipLength * 100));
 	const verdictWord = { wrong: 'Wrong', artist: 'Right artist', skip: 'Skipped' } as const;
 </script>
 
 <svelte:head>
-	<title>{bloodlust ? 'Phonkdle' : 'Catasong'}</title>
+	<title>Catasong</title>
 </svelte:head>
 
 <svelte:window onkeydown={onPageKey} />
 
-<div class="page" class:bloodlust style="--cs-hot: {colors[0]}; --cs-deep: {colors[1]}; --level: {level}">
-	<CoverWall {covers} />
-	{#if bloodlust}
-		<Smoke {player} />
-		{#key data.genre}<div class="flash" aria-hidden="true"></div>{/key}
-		<div class="vignette" aria-hidden="true"></div>
-	{/if}
+<div class="page arcade-game airwaves" style="--genre-hot: {colors[0]}; --genre-deep: {colors[1]}" style:--pulse={player.playing ? pulse : 0}>
 
 	<div class="content">
-		<BackBar href="/games" label="Games" />
+		<GameSwitcher current="catasong" />
 
 		<header class="top">
 			<div>
 				<h1 class="title">
-					<span class="title-text">{bloodlust ? 'Phonkdle' : 'Catasong'}</span>
-					{#if bloodlust}<span class="mode">Bloodlust</span>{/if}
+					{#if phonk}
+						<span class="title-mark"><TitleFire /><span class="title-text">Phonkdle</span></span>
+					{:else}
+						<TitleNeon --neon={colors[0]} />
+					{/if}
+					{#if phonk}<span class="bloodlust-tag" data-text="Bloodlust">Bloodlust</span>{/if}
 				</h1>
-				<p class="lede">A new song every day in each genre.</p>
 				{#if resetAt && !endlessMode}<p class="reset tabular">New songs in {nextText} <span>· midnight ET</span></p>{/if}
 			</div>
-			<a class="other-game" href="/catasong/anime">
-				<span class="other-kicker">Also</span>
-				<span class="other-name">Anisong</span>
-				<span class="other-line">15 s of an opening or ending</span>
-			</a>
 		</header>
 
 		<div class="genres">
@@ -402,7 +376,7 @@
 			</div>
 		{/if}
 
-		<section class="stage" class:waiting={loading} class:shake={shake > 0 && bloodlust} data-shake={shake}>
+		<section class="stage music-glow" class:waiting={loading}>
 			<div class="stage-top">
 				<div class="modes" role="group" aria-label="Mode">
 					<button type="button" class:active={!endlessMode} onclick={() => pickMode('daily')}>Daily</button>
@@ -412,50 +386,48 @@
 					<button type="button" class:active={pickFromFour} onclick={() => (pickFromFour = true)}>Multiple choice</button>
 					<button type="button" class:active={!pickFromFour} onclick={() => (pickFromFour = false)}>Type it</button>
 				</div>
-				<span class="day">
-					{endlessMode ? data.label : `Today · ${data.label}`}
-					{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
-				</span>
-				<VolumeSlider {player} />
+				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
+				<div class="volume"><VolumeSlider {player} /></div>
 			</div>
 
 			{#if empty && !loading}
 				<p class="note">No {data.label.toLowerCase()} songs could be found right now.</p>
 			{:else}
+				{#snippet attempts()}
 				<ol class="tries">
-					{#each steps as seconds, i (i)}
-						{@const tried = loading ? undefined : tries[i]}
-						<li class={tried?.verdict ?? (!loading && i === tries.length && !done ? 'next' : '')} style="--i: {i}">
-							<span class="slot tabular">{seconds}s</span>
-							{#if tried}
-								<span class="text">{tried.text}</span>
-								<span class="tag">{verdictWord[tried.verdict]}</span>
-							{:else if !loading && i === tries.length && !done}
-								<span class="text faint">Your guess</span>
-							{/if}
+					{#each tries as tried, i (i)}
+						<li class={tried.verdict} style="--i: {i}">
+							<span class="slot tabular">{steps[i]}s</span>
+							<span class="text">{tried.text}</span>
+							{#if tried.verdict !== 'skip'}<span class="tag">{verdictWord[tried.verdict]}</span>{/if}
 						</li>
 					{/each}
 				</ol>
+				{/snippet}
 
-				<div class="bar" aria-hidden="true">
-					<span class="open" style="width: {done ? '100%' : mark(steps[step])}"></span>
-					{#each steps.slice(0, -1) as seconds (seconds)}
-						<span class="tick" style="left: {mark(seconds)}"></span>
-					{/each}
-					{#if player.playing}<span class="fill" style="width: {mark(elapsed)}"></span>{/if}
-				</div>
+				<div class="arcade-desk">
+				<div class="arcade-panel arcade-media">
 
 				<div class="player-row">
 					<PlayButton
 						{player}
-						label={loading ? '…' : done ? (player.playing ? 'Stop' : 'Hear it') : player.playing ? 'Stop' : `${steps[step]}s`}
-						sub={loading ? 'Picking the song' : player.loading ? 'Loading the song' : player.failed ? "Didn't load. Press to try again." : player.playing ? 'Press to stop' : done ? '30 s preview' : 'Press to hear'}
+						label={loading ? '…' : player.playing ? 'Stop' : done ? 'Hear it' : 'Play clip'}
+						sub={loading ? 'Picking the song' : player.loading ? 'Loading the song' : player.failed ? "Didn't load. Press to try again." : ''}
 						disabled={loading || !game}
 						onclick={() => pressPlay(done ? 30 : steps[step])}
 					/>
-					<div class="viz"><Visualizer {player} /></div>
+					<div class="viz">{#key data.genre}<Visualizer {player} centered onlevel={(level) => (pulse = level)} />{/key}</div>
+				</div>
+				<div class="bar" role="progressbar" aria-label="Clip playback" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}>
+					{#if player.playing}<span class="fill" style="width: {progress}%"></span>{/if}
+				</div>
+					<ol class="arcade-ladder" aria-label="Clip lengths">
+						{#each steps as seconds, i (seconds)}<li class:active={step === i} aria-current={step === i ? 'step' : undefined}>{seconds}s</li>{/each}
+					</ol>
+					{#if !loading && tries.length}{@render attempts()}{/if}
 				</div>
 
+				<div class="arcade-panel arcade-console">
 				{#if !done && !loading && game && pickFromFour && game.choices?.length}
 					<div class="choices">
 						{#each game.choices as song (song.id)}
@@ -466,7 +438,7 @@
 							</button>
 						{/each}
 					</div>
-					<p class="choice-rule">A wrong pick ends the round. Skip to hear more before you choose.</p>
+					<p class="choice-rule">One guess per round.</p>
 					<div class="choice-skip">
 						<button type="button" class="skip" onclick={() => send(null)}>
 							{step + 1 < steps.length ? `Skip +${+(steps[step + 1] - steps[step]).toFixed(1)}s` : 'Give up'}
@@ -475,7 +447,9 @@
 				{:else if !done && !loading && game}
 					<div class="guess-row">
 						<div class="guess">
+							<label class="arcade-field" for="song-guess">Song or artist</label>
 							<input
+								id="song-guess"
 								bind:value={typed}
 								oninput={onType}
 								onkeydown={onGuessKey}
@@ -500,8 +474,10 @@
 								<div class="suggestions" role="status">Song search unavailable. Try again.</div>
 							{/if}
 						</div>
+						<button type="button" class="arcade-submit" disabled={!found[highlighted]} onclick={() => send(found[highlighted])}>Submit guess <span>↵</span></button>
 						<button type="button" class="skip" onclick={() => send(null)}>
 							{step + 1 < steps.length ? `Skip +${+(steps[step + 1] - steps[step]).toFixed(1)}s` : 'Give up'}
+							<span>→</span>
 						</button>
 					</div>
 				{:else if done && game?.answer}
@@ -528,15 +504,39 @@
 					</div>
 					<p class="next">Next {today.label.toLowerCase()} song in {nextText}</p>
 				{/if}
+				</div>
+				</div>
 			{/if}
 		</section>
 
 		{#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
-		<p class="credit">Songs from Deezer.</p>
+		<p class="credit">Songs from Deezer</p>
 	</div>
 </div>
 
 <style>
+	.airwaves {
+		--paper: #101c17;
+		--surface: color-mix(in srgb, var(--cs-hot) 8%, var(--paper));
+		--surface-2: color-mix(in srgb, var(--cs-hot) 13%, var(--paper));
+		--sunk: color-mix(in srgb, var(--paper) 70%, black);
+		--ink: #f2f5f4;
+		--ink-soft: #becac6;
+		--ink-faint: #a8b7b2;
+		--rule: color-mix(in srgb, var(--cs-hot) 28%, var(--paper));
+		--rule-firm: color-mix(in srgb, var(--cs-hot) 40%, var(--paper));
+		--airwaves-signal: #61efa5;
+		--airwaves-font: system-ui, sans-serif;
+		--cs-hot: var(--genre-hot, var(--airwaves-signal));
+		--cs-deep: var(--genre-deep, #319869);
+		--arcade-tone: var(--cs-hot);
+		--accent: var(--cs-hot);
+		--accent-ink: var(--arcade-tone-ink);
+		--arcade-tone-ink: #101212;
+		--arcade-well: color-mix(in srgb, var(--cs-hot) 4%, #101817);
+		--arcade-radius: 22px;
+		--arcade-slot: 999px;
+	}
 	.choice-art { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
 	.choice-rule { font-size: .85rem; }
 	.page {
@@ -547,7 +547,7 @@
 	.content {
 		position: relative;
 		z-index: 1;
-		max-width: 760px;
+		max-width: var(--arcade-content-width);
 		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
@@ -556,13 +556,6 @@
 	}
 
 	/* ---------------------------------------------------------- header */
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 16px;
-		justify-content: space-between;
-		align-items: flex-end;
-	}
 	.title {
 		margin: 0;
 		display: flex;
@@ -599,46 +592,6 @@
 		color: var(--ink-soft);
 	}
 	.reset span {
-		color: var(--ink-faint);
-	}
-	.lede {
-		margin: 8px 0 0;
-		color: var(--ink-soft);
-	}
-	.other-game {
-		position: relative;
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 12px 18px;
-		border-radius: 14px;
-		color: var(--ink);
-		text-decoration: none;
-		background:
-			linear-gradient(var(--surface), var(--surface)) padding-box,
-			linear-gradient(135deg, #8a6bff, #ff7ad9, #3fb8e6) border-box;
-		border: 1.5px solid transparent;
-		box-shadow: 0 10px 30px -18px #8a6bff;
-		transition:
-			transform 0.15s ease,
-			box-shadow 0.2s ease;
-	}
-	.other-game:hover {
-		transform: translateY(-2px);
-		box-shadow: 0 16px 36px -14px #8a6bff;
-	}
-	.other-kicker {
-		font-size: 0.68rem;
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		color: var(--ink-faint);
-	}
-	.other-name {
-		font-family: var(--display);
-		font-size: 1.2rem;
-	}
-	.other-line {
-		font-size: 0.8rem;
 		color: var(--ink-faint);
 	}
 
@@ -768,7 +721,6 @@
 	.stage-top {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: center;
 		gap: 10px;
 	}
@@ -864,12 +816,46 @@
 	.next-song:hover {
 		transform: translateY(-2px) scale(1.03);
 	}
-	.day {
-		font-size: 0.75rem;
-		letter-spacing: 0.14em;
+	.bloodlust-tag {
+		position: relative;
+		padding: 5px 12px;
+		border-radius: 6px;
+		font-family: var(--body);
+		font-size: .8rem;
+		font-weight: 800;
+		letter-spacing: .3em;
 		text-transform: uppercase;
-		color: var(--cs-hot);
-		font-weight: 700;
+		color: #fff;
+		background: linear-gradient(135deg, #ff1f3d, #6b0012);
+		box-shadow: 0 0 22px rgb(255 20 50 / 60%);
+	}
+	.title-mark { position: relative; isolation: isolate; }
+	.bloodlust-tag::before, .bloodlust-tag::after {
+		content: attr(data-text) / '';
+		position: absolute;
+		inset: 0;
+		padding: inherit;
+		border-radius: inherit;
+		pointer-events: none;
+		background: inherit;
+		color: #6dfaff;
+		opacity: 0;
+		animation: badge-glitch 8.7s steps(1, end) infinite;
+	}
+	.bloodlust-tag::after { color: #ff9fb5; animation-duration: 11.3s; animation-delay: -3.7s; }
+	@keyframes badge-glitch {
+		0%, 45%, 49%, 86%, 89%, 100% { opacity: 0; }
+		46%, 87% { opacity: .9; transform: translateX(-4px); clip-path: inset(20% 0 52%); }
+		47%, 88% { opacity: .9; transform: translateX(4px); clip-path: inset(57% 0 17%); }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.bloodlust-tag::before, .bloodlust-tag::after { animation: none; }
+	}
+	.volume { margin-inline-start: auto; }
+	.arcade-media .tries { margin-top: 12px; }
+	@media (min-width: 1001px) {
+		.arcade-media .tries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.tries .text { min-width: 0; overflow-wrap: anywhere; }
 	}
 	.note {
 		margin: 0;
@@ -926,14 +912,6 @@
 		padding: 3px 8px;
 		border-radius: 999px;
 	}
-	.tries li.next {
-		border-color: color-mix(in srgb, var(--cs-hot) 55%, transparent);
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--cs-hot) 14%, transparent);
-	}
-	.tries li.next .slot {
-		color: #fff;
-		background: linear-gradient(135deg, var(--cs-hot), var(--cs-deep));
-	}
 	.tries li.wrong,
 	.tries li.artist,
 	.tries li.skip {
@@ -966,10 +944,6 @@
 		background: #f2b51e;
 		color: #241a00;
 	}
-	.tries li.skip .tag {
-		background: color-mix(in srgb, var(--ink) 14%, transparent);
-		color: var(--ink-soft);
-	}
 	.tries li.skip .text {
 		color: var(--ink-faint);
 	}
@@ -981,25 +955,32 @@
 		background: color-mix(in srgb, var(--ink) 8%, transparent);
 		overflow: hidden;
 	}
-	.bar .open {
-		position: absolute;
-		inset: 0 auto 0 0;
-		background: color-mix(in srgb, var(--cs-hot) 22%, transparent);
-		transition: width 0.4s cubic-bezier(0.2, 0.9, 0.3, 1);
-	}
-	.tick {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		width: 2px;
-		background: color-mix(in srgb, var(--paper) 70%, transparent);
-	}
 	.fill {
 		position: absolute;
 		inset: 0 auto 0 0;
 		background: linear-gradient(90deg, var(--cs-deep), var(--cs-hot));
 		box-shadow: 0 0 12px var(--cs-hot);
 	}
+	.airwaves .title-text {
+		color: var(--ink);
+		background: none;
+		animation: none;
+		font-family: var(--airwaves-font);
+		font-style: italic;
+	}
+	.airwaves .stage {
+		background: none;
+		border: 0;
+		padding: 0;
+		box-shadow: none;
+		backdrop-filter: none;
+	}
+	.airwaves .player-row {
+		background: radial-gradient(ellipse at center, color-mix(in srgb, var(--cs-hot) 18%, var(--arcade-well)), var(--arcade-well) 70%);
+	}
+	.airwaves .bar { height: 9px; margin: 10px 0 0; background: color-mix(in srgb, var(--cs-hot) 27%, var(--arcade-well)); }
+	.airwaves .bar .fill { background: var(--cs-hot); min-width: 3px; }
+	.airwaves .title-text { font-weight: 900; letter-spacing: -.07em; }
 
 	.player-row {
 		display: flex;
@@ -1098,8 +1079,9 @@
 	.answer {
 		position: relative;
 		display: flex;
-		gap: 18px;
-		align-items: center;
+		flex-wrap: wrap;
+		gap: 12px;
+		align-items: flex-start;
 		padding: 16px;
 		border-radius: 16px;
 		overflow: hidden;
@@ -1121,12 +1103,16 @@
 	}
 	.answer img {
 		flex: none;
+		width: 64px;
+		height: 64px;
 		border-radius: 10px;
 		object-fit: cover;
 		box-shadow: 0 16px 34px -12px rgb(0 0 0 / 70%);
 	}
 	.answer-words {
+		flex: 1 1 8rem;
 		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.answer-links {
 		margin-top: 10px;
@@ -1193,156 +1179,6 @@
 		color: var(--ink-faint);
 	}
 
-	/* ---------------------------------------------------------- bloodlust (Phonk) */
-	.bloodlust {
-		--accent: #ff1f3d;
-	}
-	.bloodlust .title-text {
-		background: linear-gradient(100deg, #ff1f3d, #ff9aa6 45%, #ff1f3d 60%, #7a0016);
-		background-size: 250% 100%;
-		-webkit-background-clip: text;
-		background-clip: text;
-		filter: drop-shadow(0 0 calc(10px + var(--level) * 30px) rgb(255 20 50 / 70%));
-		animation:
-			shimmer 3s ease-in-out infinite,
-			jitter 2.4s steps(1) infinite;
-	}
-	@keyframes jitter {
-		0%,
-		92%,
-		100% {
-			transform: none;
-		}
-		93% {
-			transform: translate(2px, -1px) skewX(-6deg);
-		}
-		95% {
-			transform: translate(-3px, 1px) skewX(5deg);
-		}
-		97% {
-			transform: translate(1px, 0);
-		}
-	}
-	.mode {
-		padding: 5px 12px;
-		border-radius: 6px;
-		font-family: var(--body);
-		font-size: 0.8rem;
-		font-weight: 800;
-		letter-spacing: 0.3em;
-		text-transform: uppercase;
-		color: #fff;
-		background: linear-gradient(135deg, #ff1f3d, #6b0012);
-		box-shadow: 0 0 22px rgb(255 20 50 / 60%);
-		animation: flicker 3.2s linear infinite; animation-play-state: var(--decor-play, running);
-	}
-	@keyframes flicker {
-		0%,
-		18%,
-		22%,
-		60%,
-		64%,
-		100% {
-			opacity: 1;
-		}
-		20%,
-		62% {
-			opacity: 0.35;
-		}
-	}
-	.vignette {
-		position: fixed;
-		inset: 0;
-		z-index: 1;
-		pointer-events: none;
-		box-shadow: inset 0 0 calc(90px + var(--level) * 220px) calc(10px + var(--level) * 50px) rgb(200 0 30 / calc(0.35 + var(--level) * 0.45));
-		animation: breathe-red 2.6s ease-in-out infinite; animation-play-state: var(--decor-play, running);
-	}
-	@keyframes breathe-red {
-		50% {
-			opacity: 0.7;
-		}
-	}
-	.flash {
-		position: fixed;
-		inset: 0;
-		z-index: 2;
-		pointer-events: none;
-		background: radial-gradient(circle, rgb(255 30 60 / 55%), rgb(120 0 20 / 75%));
-		animation: flash 0.7s ease-out forwards;
-	}
-	@keyframes flash {
-		from {
-			opacity: 1;
-		}
-		to {
-			opacity: 0;
-		}
-	}
-	.bloodlust .content {
-		animation: quake 0.45s ease-out;
-	}
-	.bloodlust .stage {
-		border-color: rgb(255 31 61 / 35%);
-		box-shadow:
-			0 0 calc(30px + var(--level) * 60px) -10px rgb(255 20 50 / 55%),
-			inset 0 1px 0 rgb(255 255 255 / 6%);
-	}
-	.stage.shake {
-		animation: quake 0.4s ease-out;
-	}
-	.stage.shake[data-shake$='1'],
-	.stage.shake[data-shake$='3'],
-	.stage.shake[data-shake$='5'],
-	.stage.shake[data-shake$='7'],
-	.stage.shake[data-shake$='9'] {
-		animation-name: quake-again;
-	}
-	@keyframes quake {
-		0%,
-		100% {
-			transform: none;
-		}
-		20% {
-			transform: translate(-6px, 2px) rotate(-0.4deg);
-		}
-		40% {
-			transform: translate(5px, -2px) rotate(0.4deg);
-		}
-		60% {
-			transform: translate(-3px, 1px);
-		}
-		80% {
-			transform: translate(2px, 0);
-		}
-	}
-	@keyframes quake-again {
-		0%,
-		100% {
-			transform: none;
-		}
-		20% {
-			transform: translate(6px, -2px) rotate(0.4deg);
-		}
-		40% {
-			transform: translate(-5px, 2px) rotate(-0.4deg);
-		}
-		60% {
-			transform: translate(3px, -1px);
-		}
-		80% {
-			transform: translate(-2px, 0);
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.title-text,
-		.mode,
-		.vignette,
-		.bloodlust .content,
-		.stage.shake {
-			animation: none !important;
-		}
-	}
 	@media (max-width: 560px) {
 		.player-row {
 			gap: 14px;

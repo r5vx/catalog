@@ -32,6 +32,7 @@
 		{ href: '/tv/library', label: 'My Library', icon: 'library' },
 		{ href: '/tv/friends', label: 'Friends', icon: 'friends' },
 		{ href: '/tv/live', label: 'Live TV', icon: 'live' },
+		{ href: '/games', label: 'Games', icon: 'games' },
 		{ href: '/tv/twitch', label: 'Twitch', icon: 'twitch' },
 		{ href: '/tv/youtube', label: 'YouTube', icon: 'youtube' },
 		{ href: '/tv/settings', label: 'Settings', icon: 'settings' }
@@ -135,6 +136,8 @@
 						<rect x="3" y="8" width="18" height="12" rx="2" /><path d="M8 3l4 5 4-5" />
 					{:else if item.icon === 'twitch'}
 						<path d="M4 3h17v12l-5 4h-5l-4 3v-3H4z M11 7v6 M16 7v6" />
+					{:else if item.icon === 'games'}
+						<path d="M7 7h10c2 0 3 1 3.5 3l1 5c.5 3-2 4-4 2l-2-2h-7l-2 2c-2 2-4.5 1-4-2l1-5C4 8 5 7 7 7Z M7.5 10v4m-2-2h4m6.5-1h.1m2 2h.1" />
 					{:else if item.icon === 'youtube'}
 						<!-- A play button. -->
 						<rect x="2.5" y="5.5" width="19" height="13" rx="4" /><path d="M10 9.2v5.6l4.8-2.8Z" />

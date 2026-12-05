@@ -12,6 +12,19 @@ async function moduleFrom(source, dependencies) {
 	return import(`data:text/javascript;base64,${Buffer.from(compiled + `\n// ${serial++}`).toString('base64')}`);
 }
 const load = (path, dependencies) => moduleFrom(readFileSync(path, 'utf8'), dependencies);
+const { largeHomeBackdrop, pickHomeBackdrop } = await load('src/lib/homeBackdrop.ts', {});
+assert.equal(largeHomeBackdrop('https://image.tmdb.org/t/p/w1280/frame.jpg'), 'https://image.tmdb.org/t/p/original/frame.jpg');
+assert.equal(largeHomeBackdrop('https://image.tmdb.org/t/p/w342/poster.jpg'), undefined);
+assert.equal(largeHomeBackdrop('https://s4.anilist.co/file/anilistcdn/media/anime/banner/example.jpg'), undefined);
+const image = (file, width, height, vote, language = null) =>
+	({ file_path: `/${file}.jpg`, width, height, vote_average: vote, vote_count: 2, iso_639_1: language });
+const backdrops = [image('strip', 1900, 400, 9), image('logo', 1920, 1080, 9, 'en'),
+	image('wide', 1920, 1080, 8), image('low', 1920, 1080, 7), image('small', 800, 450, 9)];
+assert.equal(pickHomeBackdrop(backdrops, 'https://image.tmdb.org/t/p/w1280/strip.jpg'), 'https://image.tmdb.org/t/p/w1280/wide.jpg');
+assert.equal(pickHomeBackdrop(backdrops, 'https://image.tmdb.org/t/p/w1280/low.jpg'), null);
+assert.equal(pickHomeBackdrop([backdrops[0]], null), null);
+console.log('PASS Home backdrop ranking: retains suitable originals; rejects strips and small images; prefers high-rated textless alternatives');
+console.log('PASS Home backdrop sizes: higher-resolution TMDB option; no poster or AniList URL rewriting');
 const db = new DatabaseSync(':memory:');
 db.exec(`CREATE TABLE watch_progress(profile INTEGER, title TEXT, type TEXT, current_time REAL);
 	INSERT INTO watch_progress VALUES (0, ' ÉLÉPHANT ', 'movie', 1), (0, 'Unplayed', 'movie', 0),
@@ -47,11 +60,20 @@ console.log('PASS progress: played films only, Unicode title matching, profile i
 let cache = new Map(), planned = [], followed = [], requested = [], discover = [], replies = new Map();
 const now = Date.now();
 const week = await load('src/lib/server/thisWeek.ts', {
+	pickHomeBackdrop, normalizeTitle: (name) => name.toLowerCase(),
 	getOrderCache: (key) => cache.get(key), saveOrderCache: (key, value, at) => cache.set(key, { value, at }),
 	followedShows: () => followed, tvLibrary: () => planned, watchRegion: () => 'US', currentProfile: () => profile, MAIN_PROFILE: 0,
 	anilistResting: () => false, anilistSaidWait: () => {},
 	tmdbGet: async (path) => { requested.push(path); return path === '/discover/movie' ? { results: discover } : replies.get(path) ?? null; }
 });
+replies.set('/search/tv', { results: [{ id: 1, name: 'Apothecary' }, { id: 220542, name: 'The Apothecary Diaries' }] });
+replies.set('/tv/220542/images', { backdrops });
+const apothecary = { key: 'anilist:161645:2', title: 'The Apothecary Diaries', year: 2023, backdrop: 'https://example.org/strip.jpg' };
+assert.equal((await week.homeBackdropFor(apothecary)).url, 'https://image.tmdb.org/t/p/w1280/wide.jpg');
+assert.equal((await week.homeBackdropFor({ ...apothecary, key: 'anilist:161645:3' })).url, 'https://image.tmdb.org/t/p/w1280/wide.jpg');
+assert.deepEqual(requested, ['/search/tv', '/tv/220542/images']);
+cache.clear(); requested = []; replies.clear();
+console.log('PASS Home artwork lookup: matches the anime title, fetches TMDB images, and reuses the result across episodes');
 const window = week.weekWindow();
 const date = (offset) => { const d = new Date(window.today + 'T12:00:00'); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10); };
 const dates = (offset, country = 'US') => ({ results: [{ iso_3166_1: country, release_dates: [{ type: 4, release_date: date(offset) }] }] });

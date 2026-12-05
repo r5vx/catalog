@@ -12,6 +12,50 @@ without both.
 
 ## Unreleased
 
+## 4.11.1 — 2026-12-05 — New game looks, Discord activity and a choice of drive
+
+### New
+
+- **Games**
+  - Freeze Frame has a Projection Room look, Catasong an Airwaves console and Guess the Anime a Midnight Broadcast look. All three fit phone screens and open from the Fire TV Games menu.
+  - Guess the Anime has a Daily with its own streak leaderboard.
+  - Each game links to the other two from a row that stays in the same place.
+- **Discord activity** (computer) turn it on in Settings → Playback to show what you're watching, Live TV or the game you're playing. Titles and artwork can be hidden.
+- **Windows storage** choose where to install Catalog in Setup, and move your Catalog data and caches to another drive in Settings → Library → Your files. The original files stay until the new copy is checked.
+- **Notes** switch between tiles and full-width list rows. The view is remembered on each device.
+
+### Improved
+
+- **Catasong**
+  - Opens on All, with Pop beside All, Rap and Rock in the Daily lineup.
+  - A neon sign in each genre's color that pulses with the beat. Rap is violet.
+  - A glow sweeps around the console with the music, and the clip progress bar is clearer.
+- **Guess the Anime**
+  - An animated pixel-art night city, larger posters, compact answers and livelier audio bars.
+  - Opens in Daily, ready to play without a Start button.
+- **Phonkdle** flames and rising embers beside the title, with the Bloodlust badge.
+- **Freeze Frame**
+  - A larger picture, a film-strip frame picker, cinema-style buttons and collapsible guess history.
+  - Opens in Easy Endless, ready to play. Previews start loading when Catalog opens.
+  - Endless levels use the same popularity bands for both frame sources, and Hard starts sooner.
+  - Search shows more matching titles, including franchise crossovers.
+  - My movies keeps your own best and is no longer a leaderboard.
+- **Games leaderboard** shows the last scores and artwork straight away while new ones load. Friend records show avatars and name styles, start with two rows and have Show more.
+- **Home** banners fill the frame without the slow zoom, with sharper artwork and a gentler crop.
+- **Notes** a card grid with clearer previews, tags and dates, and a refreshed editor.
+- **YouTube and Twitch** the large launch buttons with logos are back.
+
+### Fixed
+
+- **Freeze Frame**
+  - Endless keeps going after quick skips while the next film is still loading.
+  - Blank, soft or near-uniform frames are replaced before a round is shown.
+  - Suggestions leave out unrated, adult and crude titles.
+  - Alternate cuts of the same film count as correct; unrelated remakes don't.
+  - Keeps its own amber colors whatever Catalog's theme.
+- **Games** card titles no longer clip the bottoms of letters, and switching Catasong genres no longer shifts the page.
+- **Windows updates** manual updates use Catalog's progress window and a silent installer. Windows may still ask to approve a protected install. This takes effect when updating *from* this version.
+
 ## 4.11.0 — 2026-12-05 — Smarter game search, louder dialogue and Roku looks
 
 ### New

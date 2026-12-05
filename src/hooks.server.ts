@@ -30,6 +30,20 @@ import { startYouTubeForPhones } from '$lib/server/youtubePhone';
 import { noteFireTv } from '$lib/server/fireTvInstall';
 import { tellDesktopIcon } from '$lib/server/appIcon';
 import { checkNyaaWishes } from '$lib/server/sources/nyaa';
+import { db } from '$lib/server/db';
+
+if (process.env.CATALOG_DESKTOP === '1' && process.send) {
+	let draining = false;
+	process.on('message', (message) => {
+		if (draining || (message as { type?: string } | null)?.type !== 'desktop-shutdown') return;
+		draining = true;
+		process.once('sveltekit:shutdown', () => {
+			db.close();
+			process.exit(0);
+		});
+		process.emit('SIGTERM', 'SIGTERM');
+	});
+}
 
 // Before anything asks another site for something: a time limit for every outside request,
 // and a note of the slow ones (on /api/diagnostics).

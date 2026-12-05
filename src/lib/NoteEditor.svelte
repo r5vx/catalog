@@ -464,23 +464,24 @@
 	.wrap {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: 0;
 	}
 
 	.title {
 		font-family: var(--display);
-		font-size: clamp(1.5rem, 4vw, 2rem);
+		font-size: clamp(1.55rem, 4vw, 2.5rem);
 		font-weight: 600;
-		background: none;
-		border: none;
-		padding: 0;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: 14px 14px 0 0;
+		padding: 14px clamp(14px, 3vw, 28px);
 		width: 100%;
 		color: var(--ink);
 	}
 
 	.title:focus {
-		outline: none;
-		box-shadow: none;
+		outline: 1px solid var(--accent);
+		outline-offset: -2px;
 	}
 
 	.toolbar {
@@ -488,10 +489,9 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 3px;
-		padding: 6px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-sm);
+		padding: 6px clamp(8px, 2vw, 16px);
+		background: var(--surface-2);
+		border-inline: 1px solid var(--rule);
 		position: sticky;
 		top: 0;
 		z-index: 2;
@@ -548,10 +548,11 @@
 
 	.page {
 		min-height: 55vh;
-		padding: 20px 22px;
+		padding: clamp(16px, 3vw, 30px);
 		background: var(--surface);
 		border: 1px solid var(--rule);
-		border-radius: var(--radius);
+		border-radius: 0 0 14px 14px;
+		box-shadow: var(--shadow);
 		line-height: 1.7;
 		overflow-wrap: anywhere;
 	}
@@ -640,7 +641,7 @@
 
 	.hint {
 		font-size: 0.78rem;
-		margin: 0;
+		margin: 12px 2px 0;
 	}
 
 	/* A phone has no keyboard shortcuts to tell about. */

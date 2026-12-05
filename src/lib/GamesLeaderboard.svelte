@@ -8,18 +8,21 @@
 	 */
 	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
-	import { recentHighScores, type Player } from './gameHighScores';
+	import StyledName from './StyledName.svelte';
+	import { ANIME_GAME_NAME } from './gameNames';
+	import { recentHighScores, streakUnit, type Player } from './gameHighScores';
+	import { scoresCache, type LeaderboardAnswer } from './gamesCache';
 
 	type Option = { value: string; label: string };
-	type Answer = { online: boolean; me: Player | null; friends: Player[]; mine: Record<string, number>; error: string };
 
 	let {
 		anisongLevels,
 		genres,
 		freezeLevels,
 		mine,
-		myName
-	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string } = $props();
+		myName,
+		profile
+	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string; profile: number } = $props();
 
 	let game = $state<'anisong' | 'catasong' | 'freeze'>('anisong');
 	let answerMode = $state<'choice' | 'typed'>('choice');
@@ -28,21 +31,30 @@
 	let freezeLevel = $state('easy');
 	let genre = $state('rap');
 
-	let answer = $state<Answer | null>(null);
+	let answer = $state<LeaderboardAnswer | null>(null);
 	let loading = $state(true);
 
 	onMount(() => {
-		fetch('/api/games/leaderboard')
+		const scope = String(profile);
+		answer = scoresCache.read(scope);
+		loading = answer === null;
+		const request = new AbortController();
+		fetch('/api/games/leaderboard', { signal: request.signal })
 			.then((r) => (r.ok ? r.json() : null))
-			.then((data: Answer | null) => (answer = data))
+			.then((data: LeaderboardAnswer | null) => {
+				if (request.signal.aborted || !data || (data.error && answer)) return;
+				scoresCache.write(scope, data);
+				answer = data;
+			})
 			.catch(() => null)
-			.finally(() => (loading = false));
+			.finally(() => { if (!request.signal.aborted) loading = false; });
+		return () => request.abort();
 	});
 
 	/** The board on show. */
 	const board = $derived(
 		game === 'anisong'
-			? `anisong|${anisongLevel}|${answerMode}`
+			? `${daily ? 'anisong-day|easy' : `anisong|${anisongLevel}`}|${answerMode}`
 			: game === 'catasong'
 				? `${daily ? 'catasong-day' : 'catasong'}|${genre}|${answerMode}`
 				: daily
@@ -51,7 +63,7 @@
 	);
 
 	/** The person's own bests: from this computer, which is always up to date. */
-	const own = $derived(answer?.mine ?? mine);
+	const own = $derived(mine);
 	const me = $derived<Player>({ id: answer?.me?.id ?? '', name: answer?.me?.name ?? myName, avatar: answer?.me?.avatar ?? 0, bests: own, me: true });
 
 	/** Everyone with a streak on this board, best first; the person themself always. Ties share a place. */
@@ -85,15 +97,18 @@
 		return list;
 	});
 
-	const unit = $derived(daily && game !== 'anisong' ? 'days' : 'in a row');
 	const hasModes = $derived(game !== 'freeze');
 	const highScores = $derived(recentHighScores(answer?.friends ?? [], anisongLevels, freezeLevels, genreOptions));
+	let feedWidth = $state(0);
+	let feedRows = $state(2);
+	const feedColumns = $derived(Math.max(1, Math.min(5, Math.floor((feedWidth + 10) / 164))));
+	const feedSlots = $derived(feedRows * feedColumns);
 	const scoreDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 	let controls: HTMLDivElement;
 
 	async function showBoard(board: (typeof highScores)[number]['board']) {
 		game = board.game;
-		daily = board.game !== 'anisong' && board.daily;
+		daily = board.daily;
 		if (board.game === 'anisong') {
 			anisongLevel = board.level;
 			answerMode = board.mode;
@@ -111,45 +126,71 @@
 <section class="leaderboard" aria-labelledby="leaderboard-title">
 	<h2 id="leaderboard-title">Leaderboard</h2>
 
-	{#if highScores.length}
 		<h3 id="friend-scores-title">Recent friend high scores</h3>
-		<ul class="high-scores" aria-labelledby="friend-scores-title">
-			{#each highScores as item (`${item.friend.id}|${item.key}`)}
-				<li>
+		<ul class="high-scores" aria-labelledby="friend-scores-title" aria-busy={loading} style:--columns={feedColumns} bind:clientWidth={feedWidth}>
+			{#each highScores.slice(0, feedSlots) as item (`${item.friend.id}|${item.key}`)}
+				<li data-game={item.board.game}>
 					<button type="button" onclick={() => showBoard(item.board)}>
+						<svg class="score-art" width="78" height="78" viewBox="0 0 80 80" fill="none" aria-hidden="true">
+							{#if item.board.game === 'freeze'}
+								<rect x="9" y="16" width="62" height="48" rx="6" />
+								<path d="M18 16v48m44-48v48M9 28h9m-9 12h9m-9 12h9m44-24h9m-9 12h9m-9 12h9M24 52l11-15 9 9 6-6 6 12" />
+								<circle cx="49" cy="32" r="4" />
+							{:else if item.board.game === 'anisong'}
+								<rect x="9" y="20" width="62" height="39" rx="6" />
+								<path d="m29 20 11-10 11 10M27 66h26M16 51l12-7v-8h9v15h8v-8h10v4h8" />
+								<circle cx="53" cy="33" r="4" />
+							{:else}
+								<circle cx="40" cy="40" r="30" />
+								<circle cx="40" cy="40" r="12" />
+								<circle cx="40" cy="40" r="2" />
+								<path d="M40 17a23 23 0 0 1 23 23M40 63a23 23 0 0 1-23-23" />
+							{/if}
+						</svg>
+						<span class="score-person">
+							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={40} />
+							<strong><StyledName name={item.friend.name} look={item.friend.nameStyle} /></strong>
+						</span>
 						<span class="score-summary">
-							<strong>{item.friend.name}</strong> · {item.game}
+							<strong>{item.game}</strong>
 							<span class="score-settings">{item.settings}</span>
 						</span>
 						<span class="score-value tabular">
-							<strong>{item.score}</strong> <span class="unit">{item.board.game !== 'anisong' && item.board.daily ? 'days' : 'in a row'}</span>
-							<time datetime={new Date(item.at).toISOString()}>{scoreDate.format(item.at)}</time>
+							<strong>{item.score}</strong> <span class="unit">{streakUnit(item.board.daily)}</span>
 						</span>
+						<time datetime={new Date(item.at).toISOString()}>{scoreDate.format(item.at)}</time>
 					</button>
 				</li>
 			{/each}
+			{#each Array(Math.max(0, (feedRows === 2 ? feedSlots : Math.min(feedSlots, highScores.length)) - highScores.length)) as _, i (i)}
+				<li class="empty-card" aria-hidden="true"></li>
+			{/each}
 		</ul>
-	{/if}
+		<div class="feed-footer">
+			{#if highScores.length > feedSlots}
+				<button type="button" class="btn action-chip feed-more" onclick={() => (feedRows += 2)}>Show more</button>
+			{:else if !loading && !highScores.length}
+				<span>No recent friend records.</span>
+			{/if}
+		</div>
 
 	<div class="controls" role="group" aria-label="Leaderboard settings" tabindex="-1" bind:this={controls}>
 		<div class="seg" role="group" aria-label="Game">
-			<button type="button" class:active={game === 'anisong'} onclick={() => (game = 'anisong')}>Anisong</button>
+			<button type="button" class:active={game === 'anisong'} onclick={() => (game = 'anisong')}>{ANIME_GAME_NAME}</button>
 			<button type="button" class:active={game === 'catasong'} onclick={() => (game = 'catasong')}>Catasong</button>
 			<button type="button" class:active={game === 'freeze'} onclick={() => (game = 'freeze')}>Freeze Frame</button>
 		</div>
-		{#if game !== 'anisong'}
-			<div class="seg" role="group" aria-label="Daily or Endless">
-				<button type="button" class:active={!daily} onclick={() => (daily = false)}>Endless</button>
-				<button type="button" class:active={daily} onclick={() => (daily = true)}>Daily</button>
-			</div>
-		{/if}
+		<div class="seg" role="group" aria-label="Daily or Endless">
+			<button type="button" class:active={!daily} onclick={() => (daily = false)}>Endless</button>
+			<button type="button" class:active={daily} onclick={() => (daily = true)}>Daily</button>
+		</div>
 		{#if hasModes}
 			<div class="seg" role="group" aria-label="How you answer">
 				<button type="button" class:active={answerMode === 'choice'} onclick={() => (answerMode = 'choice')}>Multiple choice</button>
 				<button type="button" class:active={answerMode === 'typed'} onclick={() => (answerMode = 'typed')}>Type it</button>
 			</div>
 		{/if}
-		{#if game === 'anisong'}
+		{#if game === 'anisong' && !daily}
 			<div class="seg" role="group" aria-label="Level">
 				{#each anisongLevels as option (option.value)}
 					<button type="button" class:active={anisongLevel === option.value} onclick={() => (anisongLevel = option.value)}>{option.label}</button>
@@ -161,7 +202,7 @@
 					<option value={option.key}>{option.label}</option>
 				{/each}
 			</select>
-		{:else if !daily}
+		{:else if game === 'freeze' && !daily}
 			<div class="seg" role="group" aria-label="Level">
 				{#each freezeLevels as option (option.value)}
 					<button type="button" class:active={freezeLevel === option.value} onclick={() => (freezeLevel = option.value)}>{option.label}</button>
@@ -170,15 +211,19 @@
 		{/if}
 	</div>
 
-	<ol class="rows">
+	<ol class="rows" aria-busy={loading}>
 		{#each rows as row (row.person.id || 'me')}
 			<li class:me={row.person.me}>
 				<span class="place tabular">{row.best ? row.place : '–'}</span>
 				<Avatar id={row.person.id} name={row.person.name} rev={row.person.avatar} size={30} />
-				<span class="who">{row.person.name}{#if row.person.me}<span class="you">You</span>{/if}</span>
-				<span class="best tabular">{#if row.best}<strong>{row.best}</strong> <span class="unit">{unit}</span>{:else}<span class="unit">No streak yet</span>{/if}</span>
+				<span class="who"><StyledName name={row.person.name} look={row.person.nameStyle} />{#if row.person.me}<span class="you">You</span>{/if}</span>
+				<span class="best tabular">{#if row.best}<strong>{row.best}</strong> <span class="unit">{streakUnit(daily)}</span>{:else}<span class="unit">No streak yet</span>{/if}</span>
 			</li>
 		{/each}
+		{#if loading}
+			<li class="empty-row" aria-hidden="true"></li>
+			<li class="empty-row" aria-hidden="true"></li>
+		{/if}
 	</ol>
 
 	{#if !loading && answer && !answer.online}
@@ -209,36 +254,64 @@
 		font-size: 0.9rem;
 	}
 	.high-scores {
+		display: grid;
+		grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+		grid-auto-rows: 174px;
+		gap: 10px;
 		list-style: none;
 		margin: 0 0 16px;
 		padding: 0;
 	}
+	.high-scores li { min-width: 0; }
+	.empty-card, .empty-row {
+		border-radius: 12px;
+		background: var(--surface-2);
+	}
+	.high-scores[aria-busy='true'] .empty-card, .empty-row {
+		background: linear-gradient(var(--rule), var(--rule)) 13px 15px / 44% 12px no-repeat,
+			linear-gradient(var(--rule), var(--rule)) 13px 40px / 66% 9px no-repeat, var(--surface-2);
+	}
+	.feed-footer { min-height: 44px; font-size: .86rem; color: var(--ink-faint); }
 	.high-scores button {
-		display: flex;
-		justify-content: space-between;
-		gap: 8px 16px;
-		flex-wrap: wrap;
+		position: relative;
+		isolation: isolate;
+		overflow: hidden;
+		display: grid;
+		grid-template-rows: auto 1fr auto auto;
+		gap: 6px;
 		width: 100%;
-		padding: 6px 10px;
-		border: 0;
-		border-radius: 8px;
-		background: none;
-		color: var(--ink);
+		height: 100%;
+		padding: 10px;
+		border: 1px solid color-mix(in srgb, var(--game-color) 36%, var(--game-paper));
+		border-radius: 12px;
+		background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--game-color) 22%, var(--game-paper)), var(--game-paper) 70%);
+		color: #f8f5ff;
 		text-align: left;
+		line-height: 1.3;
 		cursor: pointer;
 	}
 	.high-scores button:hover {
-		background: var(--surface-2);
+		border-color: var(--game-color);
 	}
+	.high-scores li[data-game='anisong'] { --game-color: #98e9ff; --game-paper: #16192e; }
+	.high-scores li[data-game='catasong'] { --game-color: #87e9b0; --game-paper: #12251e; }
+	.high-scores li[data-game='freeze'] { --game-color: #ffc38d; --game-paper: #261b1a; }
+	.score-art { position: absolute; top: -4px; right: -6px; z-index: -1; stroke: var(--game-color); stroke-width: 2.5; opacity: .24; }
+	.score-person { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+	.score-person strong { min-width: 0; filter: drop-shadow(0 1px 2px #000c); line-height: 1.15; }
 	.score-settings,
 	.high-scores time {
 		display: block;
-		color: var(--ink-faint);
+		color: #c7c3d0;
 		font-size: 0.8rem;
 	}
+	.high-scores time { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 	.score-value {
-		margin-left: auto;
-		text-align: right;
+		color: var(--game-color);
+	}
+	.score-value strong { font-size: 1.6rem; line-height: 1; }
+	.score-value .unit {
+		color: inherit;
 	}
 	.controls {
 		display: flex;
@@ -288,7 +361,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+		min-height: 146px;
 	}
+	.empty-row { height: 46px; }
 	.rows li {
 		display: flex;
 		align-items: center;

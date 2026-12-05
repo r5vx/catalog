@@ -13,6 +13,7 @@ param(
 	[int]$OldPid = 0,
 	[string]$Version = '',
 	[string]$Icon = '',
+	[switch]$NeedsPermission,
 	# Draws the window into this picture and stops, without showing it (for checking the look).
 	[string]$Snapshot = '',
 	# For testing: the window off the screen, and each thing it says written to this file.
@@ -140,7 +141,7 @@ $timer.Add_Tick({
 		$percent = [Math]::Round($share * 100)
 		$status.Text = if ($percent -ge 99) { 'Opening Catalog' } else { "Installing  $percent%" }
 	} else {
-		$status.Text = 'Installing'
+		$status.Text = if ($NeedsPermission) { 'Approve the Windows prompt if shown' } else { 'Installing' }
 	}
 })
 

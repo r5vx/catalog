@@ -1,6 +1,9 @@
+import type { NameStyle } from './nameStyle';
+import { ANIME_GAME_NAME } from './gameNames.ts';
+
 type Mode = 'choice' | 'typed';
 type Board =
-	| { game: 'anisong'; level: string; mode: Mode }
+	| { game: 'anisong'; daily: boolean; level: string; mode: Mode }
 	| { game: 'catasong'; daily: boolean; genre: string; mode: Mode }
 	| { game: 'freeze'; daily: true }
 	| { game: 'freeze'; daily: false; level: string };
@@ -9,10 +12,15 @@ export type Player = {
 	id: string;
 	name: string;
 	avatar: number;
+	nameStyle?: NameStyle | null;
 	bests: Record<string, number>;
 	bestAt?: Record<string, number>;
 	me?: boolean;
 };
+
+export function streakUnit(daily: boolean): string {
+	return daily ? 'day streak' : 'in a row';
+}
 
 type Level = { value: string; label: string };
 
@@ -20,14 +28,15 @@ function describeBoard(key: string, anisong: Level[], freeze: Level[], genres: {
 	const [game, setting, mode, ...extra] = key.split('|');
 	const answer = mode === 'choice' ? 'Multiple choice' : 'Type it';
 	if (key === 'freeze-day') return { board: { game: 'freeze', daily: true } as const, game: 'Freeze Frame', settings: 'Daily' };
-	if (game === 'freeze' && mode === undefined) {
+	if (game === 'freeze' && setting !== 'mine' && mode === undefined) {
 		const level = freeze.find((option) => option.value === setting);
 		if (level) return { board: { game, daily: false, level: setting } as const, game: 'Freeze Frame', settings: `Endless · ${level.label}` };
 	}
 	if (extra.length || (mode !== 'choice' && mode !== 'typed')) return null;
-	if (game === 'anisong') {
+	if (game === 'anisong' || (game === 'anisong-day' && setting === 'easy')) {
 		const level = anisong.find((option) => option.value === setting);
-		if (level) return { board: { game, level: setting, mode } as const, game: 'Anisong', settings: `${level.label} · ${answer}` };
+		const daily = game === 'anisong-day';
+		if (level) return { board: { game: 'anisong', daily, level: setting, mode } as const, game: ANIME_GAME_NAME, settings: `${daily ? 'Daily' : level.label} · ${answer}` };
 	}
 	if (game === 'catasong' || game === 'catasong-day') {
 		const genre = genres.find((option) => option.key === setting);
@@ -40,12 +49,18 @@ function describeBoard(key: string, anisong: Level[], freeze: Level[], genres: {
 }
 
 export function recentHighScores(friends: Player[], anisong: Level[], freeze: Level[], genres: { key: string; label: string }[]) {
-	return friends.flatMap((friend) => Object.entries(friend.bestAt ?? {}).flatMap(([key, at]) => {
+	const records = friends.flatMap((friend) => Object.entries(friend.bestAt ?? {}).flatMap(([key, at]) => {
 		const score = friend.bests[key];
 		if (!Number.isFinite(score) || score <= 0 || !Number.isFinite(at) || at <= 0 || at > 8.64e15) return [];
 		const description = describeBoard(key, anisong, freeze, genres);
 		if (!description) return [];
 		const board: Board = description.board;
 		return [{ friend, key, score, at, ...description, board }];
-	})).sort((a, b) => b.at - a.at || a.friend.name.localeCompare(b.friend.name) || a.key.localeCompare(b.key)).slice(0, 5);
+	})).sort((a, b) => b.at - a.at || a.friend.name.localeCompare(b.friend.name) || a.key.localeCompare(b.key));
+	const seen = new Map<string, number>();
+	return records.map((record) => {
+		const turn = seen.get(record.friend.id) ?? 0;
+		seen.set(record.friend.id, turn + 1);
+		return { turn, record };
+	}).sort((a, b) => a.turn - b.turn).map(({ record }) => record);
 }

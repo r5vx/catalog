@@ -6,10 +6,15 @@ import { dbPath, dataDir } from '$lib/server/db';
 import { updateSettings } from '$lib/server/settings';
 import { LIMITS, SHARES, storageReport, keepWithinLimit, tellAppItsShare, clearKept } from '$lib/server/storage';
 import { DOWNLOAD_LIMITS_GB, downloadsAheadLimitGb } from '$lib/server/episodeDownloads';
+import { onThisComputer } from '$lib/server/profile';
+import type { RequestEvent } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
 /** Settings → Library: the library itself (export, sharing, its files) and the space kept beside it (Storage.svelte). */
-export const load: PageServerLoad = async () => ({
+const canMoveData = (event: RequestEvent) => process.env.CATALOG_MOVE_DATA === '1' &&
+	Boolean(process.connected && process.send) && onThisComputer(event.request.headers, event.getClientAddress());
+
+export const load: PageServerLoad = async (event) => ({
 	// The export picker offers the same categories the library has.
 	categories: listCategories(),
 	// Only the desktop app can render a PDF; a browser gets the print page.
@@ -18,6 +23,7 @@ export const load: PageServerLoad = async () => ({
 	missing: missingCount(),
 	dbPath,
 	dataDir,
+	canMoveData: canMoveData(event),
 
 	// Storage: what's kept to load faster, and the episodes downloaded ahead.
 	report: storageReport(),
@@ -29,6 +35,12 @@ export const load: PageServerLoad = async () => ({
 
 /** Storage's forms. */
 export const actions: Actions = {
+	moveData: async (event) => {
+		if (!canMoveData(event)) return fail(403, { error: 'Open Catalog on the Windows computer to move its files.' });
+		process.send?.({ type: 'choose-data-folder' });
+		return { choosingData: true };
+	},
+
 	limit: async ({ request }) => {
 		const mb = Number((await request.formData()).get('mb'));
 		if (!LIMITS.some((l) => l.mb === mb)) return fail(400, { error: 'Pick one of the sizes.' });

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { enhance } from '$app/forms';
 	import { STATUSES, SORTS } from '$lib/constants';
 	import Storage from './Storage.svelte';
 	import type { PageData, ActionData } from './$types';
@@ -211,6 +212,12 @@
 			<dt>Folder</dt>
 			<dd><code>{data.dataDir}</code></dd>
 		</dl>
+		{#if data.canMoveData}
+			<form method="POST" action="?/moveData" use:enhance>
+				<button type="submit" class="btn">Move Catalog data</button>
+			</form>
+			<p class="faint">Catalog restarts to copy and verify your library, downloads and caches. The original files are kept.</p>
+		{/if}
 	</section>
 </div>
 
