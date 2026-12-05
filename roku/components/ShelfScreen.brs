@@ -1,4 +1,12 @@
 sub init()
+    bindLook({
+        shade: { blendColor: "paper" }
+        name: { color: "ink", font: "LargeBold" }
+        meta: { color: "soft", font: "Small" }
+        about: { color: "ink", font: "Small" }
+        status: { color: "faint", font: "Medium" }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+    })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")
     m.meta = m.top.findNode("meta")
@@ -11,6 +19,16 @@ sub init()
     m.warm.observeField("fire", "warmUp")
     m.top.observeField("focusedChild", "onFocus")
     m.tiles = []
+    artLook()
+    m.global.observeFieldScoped("look", "artLook")
+end sub
+
+sub artLook()
+    m.art.opacity = [0.8, 0.55, 0.3][lookPalette().bannerFade]
+    size = posterDimensions(200, 300)
+    m.rows.rowItemSize = [size]
+    m.rows.itemSize = [1740, size[1] + 100]
+    showBanner(focusedTile())
 end sub
 
 sub onFocus()

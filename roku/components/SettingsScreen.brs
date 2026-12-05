@@ -1,8 +1,14 @@
 sub init()
+    bindLook({
+        heading: { color: "ink", font: "LargeBold" }
+        options: { color: "ink", font: "Medium", focusedFont: "MediumBold" }
+        about: { color: "faint", font: "Small" }
+    })
     m.options = m.top.findNode("options")
     m.about = m.top.findNode("about")
     m.options.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
+    m.looking = false
 end sub
 
 sub onFocus()
@@ -30,8 +36,23 @@ sub show()
         { label: "Caption look: " + look, act: "captionBox" },
         { label: "Skip intros, recaps and credits by itself: " + onOff(m.global.autoSkip), act: "autoSkip" },
         { label: "Play the next episode by itself: " + onOff(m.global.autoplay), act: "autoplay" },
+        { label: "Look", act: "look" },
         { label: "Change computer", act: "computer" }
     ]
+    m.top.findNode("heading").text = "Settings"
+    if m.looking then
+        m.top.findNode("heading").text = "Look"
+        prefs = m.global.lookPrefs
+        choices = lookChoices()
+        m.lines = [{ label: "Same as the computer: " + onOff(prefs.computer), act: "computerLook" }]
+        if not prefs.computer then
+            m.lines.Push({ label: "Background: " + choices.background[prefs.background], act: "background" })
+            m.lines.Push({ label: "Accent colour: " + choices.accent[prefs.accent], act: "accent" })
+        end if
+        m.lines.Push({ label: "Text size: " + choices.textSize[prefs.textSize], act: "textSize" })
+        m.lines.Push({ label: "Poster size: " + choices.posterSize[prefs.posterSize], act: "posterSize" })
+        m.lines.Push({ label: "Banner fade: " + choices.bannerFade[prefs.bannerFade], act: "bannerFade" })
+    end if
     lines = []
     for each line in m.lines
         lines.Push(line.label)
@@ -43,9 +64,18 @@ sub show()
     end for
     at = m.options.itemFocused
     m.options.content = content
-    if at > 0 then m.options.jumpToItem = at
+    if m.jumpTo <> invalid then at = m.jumpTo
+    m.jumpTo = invalid
+    if at >= 0 and at < m.lines.Count() then m.options.jumpToItem = at
     m.about.text = "Catalog on " + m.global.server + Chr(10) + "While watching, Down opens the player's menu: captions, their timing and size, the source and the sound."
     if m.global.rokuOutdated then m.about.text = m.about.text + Chr(10) + "A newer version of this app is ready. " + m.global.rokuAppHow
+    if m.looking then
+        m.about.text = "Press OK to change a choice. These settings are saved on this Roku."
+        if m.global.lookPrefs.computer then
+            m.about.text = "Uses the computer's theme and accent. Text size, poster size and banner fade are saved on this Roku."
+            if m.global.desktopLook.Count() = 0 then m.about.text = "The computer hasn't supplied its look. This Roku's own background and accent are used for now."
+        end if
+    end if
 end sub
 
 sub toggle(name as String)
@@ -56,8 +86,27 @@ sub toggle(name as String)
 end sub
 
 sub onPick()
-    act = m.lines[m.options.itemSelected].act
-    if act = "profiles" then
+    at = m.options.itemSelected
+    if at < 0 or at >= m.lines.Count() then return
+    act = m.lines[at].act
+    if m.looking then
+        prefs = m.global.lookPrefs
+        if act = "computerLook" then
+            prefs.computer = not prefs.computer
+        else
+            choices = lookChoices()
+            prefs[act] = (prefs[act] + 1) mod choices[act].Count()
+        end if
+        m.global.lookPrefs = prefs
+        keepSetting("look", FormatJson(prefs))
+        applyLookPrefs(prefs)
+        show()
+    else if act = "look" then
+        m.settingsAt = at
+        m.looking = true
+        m.jumpTo = 0
+        show()
+    else if act = "profiles" then
         m.top.action = { go: "profiles" }
     else if act = "size" then
         order = ["small", "medium", "large", "huge"]
@@ -78,3 +127,13 @@ sub onPick()
         m.top.action = { go: "connect" }
     end if
 end sub
+
+function onKeyEvent(key as String, press as Boolean) as Boolean
+    if press and key = "back" and m.looking then
+        m.looking = false
+        m.jumpTo = m.settingsAt
+        show()
+        return true
+    end if
+    return false
+end function

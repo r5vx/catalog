@@ -1,4 +1,7 @@
 sub init()
+    bindLook({
+        status: { color: "faint", font: "Medium" }
+    })
     m.chips = m.top.findNode("chips")
     m.grid = m.top.findNode("grid")
     m.status = m.top.findNode("status")
@@ -8,6 +11,14 @@ sub init()
     m.filters = [["", "All"], ["watching", "Watching"], ["planned", "Want to watch"], ["completed", "Watched"]]
     m.status_ = ""
     m.tiles = []
+    gridLook()
+    m.global.observeFieldScoped("look", "gridLook")
+end sub
+
+sub gridLook()
+    size = posterDimensions(232, 332)
+    m.grid.itemSize = size
+    m.grid.numColumns = Int(1710 / (size[0] + 10))
 end sub
 
 sub onFocus()

@@ -21,7 +21,11 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
  */
 export async function GET({ url }) {
 	const what = url.searchParams.get('do');
-	if (what === 'search') return json(await searchSongs(url.searchParams.get('q') ?? ''), fresh);
+	if (what === 'search') {
+		const songs = await searchSongs(url.searchParams.get('q') ?? '');
+		if (!songs) error(503, 'Song search is unavailable.');
+		return json(songs, fresh);
+	}
 	if (what === 'genre') return json({ key: keyForTyped(url.searchParams.get('q') ?? '') }, fresh);
 	const genre = url.searchParams.get('genre');
 	if (!isGenre(genre)) error(400, 'Unknown genre.');

@@ -7,10 +7,10 @@
 ' the Roku (registry).
 
 sub init()
-    m.top.backgroundColor = "0x111614FF"
     m.top.backgroundURI = ""
     m.global.addFields({ server: "", token: "", profile: 0, profileName: "", profileColor: "", captions: true, autoSkip: true, autoplay: true, autoTiming: true, captionBox: false, captionSize: "medium", rokuOutdated: false, rokuAppHow: "" })
     saved = CreateObject("roRegistrySection", "catalog")
+    initLook(saved)
     if saved.Exists("server") then m.global.server = saved.Read("server")
     if saved.Exists("token") then m.global.token = saved.Read("token")
     if saved.Exists("profile") then m.global.profile = saved.Read("profile").ToInt()
@@ -24,12 +24,21 @@ sub init()
     m.checkedVersion = false
     m.menuScreenGroup = m.top.findNode("menuScreen")
     m.nav = m.top.findNode("nav")
+    m.global.observeFieldScoped("look", "onSceneLook")
+    onSceneLook()
     m.nav.observeField("chosen", "onMenu")
     m.screens = m.top.findNode("screens")
     m.stack = []
     m.menuScreen = invalid
     m.place = ""
     push("connect", {})
+end sub
+
+sub onSceneLook()
+    palette = lookPalette()
+    m.top.backgroundColor = palette.paper
+    m.top.findNode("background").color = palette.paper
+    m.nav.look = palette
 end sub
 
 ' The screen component for each place.
@@ -79,7 +88,20 @@ end sub
 ' it's installed again from the computer).
 sub onHello(event as Object)
     answer = event.getData()
-    if not answer.ok or answer.data.rokuApp = invalid then return
+    if not answer.ok then return
+    readDesktopLook(answer.data.look)
+    ' The computer is installing the newer app on this Roku (its developer password is remembered
+    ' there): this app closes and the new one opens by itself.
+    if answer.data.updating <> invalid then
+        if answer.data.updating then
+            dialog = CreateObject("roSGNode", "StandardMessageDialog")
+            dialog.title = "Updating Catalog"
+            dialog.message = ["A newer version of this app is being installed from the computer. Catalog reopens by itself in a moment."]
+            m.top.dialog = dialog
+            return
+        end if
+    end if
+    if answer.data.rokuApp = invalid then return
     if answer.data.rokuApp <= appVersion() then return
     m.global.rokuOutdated = true
     ' The steps come from the computer, so their words can change without a new Roku app.
@@ -156,6 +178,8 @@ sub onAction(event as Object)
     if go = "back" then
         if m.stack.Count() > 0 then pop()
     else if go = "connect" then
+        m.checkedVersion = false
+        readDesktopLook(invalid)
         clearStack()
         push("connect", action)
     else if go = "replace" then

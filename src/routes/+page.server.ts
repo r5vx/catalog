@@ -60,14 +60,15 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 
 	const categories = listCategories();
 	const activeCategory = categories.find((c) => c.slug === cat);
+	const continueWatching = cat === 'watching' ? await continueWatchingWithPosters() : [];
 
 	// On a phone, someone other than the library's owner: their own list, as the TV shows them.
 	if (currentProfile() !== MAIN_PROFILE) {
-		return { ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching: await continueWatchingWithPosters(), friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null };
+		return { ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching, friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null };
 	}
 
 	// Caught-up shows carry their next episode's air date (their card's countdown).
-	const entries = withNextAir(listEntries({
+	const entries = cat === 'friends' ? [] : withNextAir(listEntries({
 		search: q,
 		categoryId: activeCategory?.id ?? null,
 		status,
@@ -95,7 +96,7 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		filters: { q, cat, status, sort: sort.value, tags: tagIds, yearFrom, yearTo },
 		/** The view to remember for next time, once this page is shown (null: nothing new). */
 		rememberView: remember,
-		continueWatching: await continueWatchingWithPosters(),
+		continueWatching,
 		friendCount: sharedCatalogCount(),
 		ownedKeys: [...existingSourceKeys()],
 		ownedMap: existingSourceKeysWithIds(),

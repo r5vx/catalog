@@ -14,8 +14,8 @@
  *
  * Changing the delay by hand stops it for these subtitles: you know better.
  */
-import { delayAt, spoken, type DelayPlan, type TimedCue } from './subtitleAlign';
-import { readSoundTrack, soundBetween, soundTrackIn } from './soundTrack';
+import { speechOf, spoken, timingAt, type DelayPlan, type TimedCue } from './subtitleAlign';
+import { readSoundTrack, soundBetween, soundCovers, SoundPieceError, soundTrackIn } from './soundTrack';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
 
 const RATE = 16000; // what the speech model listens at
@@ -47,16 +47,10 @@ export type SpeechKey = number | string;
 const speechQuery = (key: SpeechKey, language: string) =>
 	`${typeof key === 'number' ? `fid=${key}` : `copy=${encodeURIComponent(key)}`}&lang=${encodeURIComponent(language)}`;
 
-/** Kept talking (one byte a slice, 255 = not heard) as the worker takes it. */
-function speechOf(bytes: Uint8Array): Float32Array {
-	const speech = new Float32Array(bytes.length);
-	for (let i = 0; i < bytes.length; i++) speech[i] = bytes[i] === 255 ? NaN : bytes[i] / 254;
-	return speech;
-}
-
 export class SubtitleSync {
 	private worker: Worker;
 	private plan: DelayPlan | null = null;
+	private listeningPlan: DelayPlan | null = null;
 	private lastSet: number | null = null;
 	private heldByHand = false;
 	/**
@@ -74,8 +68,6 @@ export class SubtitleSync {
 	private fittedWith = 0;
 	/** Timing from the words themselves (wordTiming.ts), when the computer has it: wins over the listening. */
 	private wordPlan: DelayPlan | null = null;
-	/** Until then (ms clock), a small shift from the listening waits for the words instead of moving the subtitles first. */
-	private waitForWordsUntil = 0;
 	/** Seconds heard when a plan first said they don't fit (null: none has since one did). */
 	private mismatchFrom: number | null = null;
 	private applying: ReturnType<typeof setInterval> | undefined;
@@ -123,6 +115,10 @@ export class SubtitleSync {
 		return Boolean(this.plan?.fits);
 	}
 
+	get listeningTiming(): (DelayPlan & { fits: true }) | null {
+		return this.listeningPlan?.fits ? this.listeningPlan : null;
+	}
+
 	constructor(
 		private readonly video: HTMLVideoElement,
 		private readonly cues: () => TimedCue[],
@@ -142,21 +138,21 @@ export class SubtitleSync {
 				return;
 			}
 			if (event.data.kind !== 'plan' || event.data.round !== this.round) return;
-			// Timed by the words already: the listening's answer is only noted.
-			if (this.wordPlan) {
-				this.last = { ...this.last, listening: event.data.plan };
-				return;
-			}
 			// Fitting over a good part of the video already: a later "doesn't fit" (a long noisy
 			// part heard — a friend's Hurt Locker at 1:50, 2026-10-25, put the subtitles back out
 			// of time and said they didn't match) keeps the timing that fitted.
 			const heardNow = Number(event.data.heard) || 0;
 			if (event.data.plan?.fits) this.fittedWith = heardNow;
-			else if (event.data.plan && this.plan?.fits && this.fittedWith >= 900) {
+			else if (event.data.plan && this.listeningPlan?.fits && this.fittedWith >= 900) {
 				this.last = { ...this.last, heard: Math.round(heardNow), keptFit: true };
 				return;
 			}
-			this.plan = event.data.plan;
+			this.listeningPlan = event.data.plan;
+			if (this.wordPlan) {
+				this.last = { ...this.last, listening: this.listeningPlan };
+				return;
+			}
+			this.plan = this.listeningPlan;
 			this.last = { plan: this.plan, heard: Math.round(event.data.heard) };
 			this.onFits?.(this.fits);
 			// "Don't match" only once it still doesn't after three more minutes heard (or most of
@@ -169,11 +165,7 @@ export class SubtitleSync {
 			}
 			// No longer fitting, after it moved them: put back where they were. (Venom 2's cinema-copy
 			// subtitles fit at −22 s for the first minutes, then not at all — and the −22 s stayed.)
-			if (this.plan && !this.plan.fits && this.lastSet !== null && !this.heldByHand && !this.byHand() && this.before !== null) {
-				this.lastSet = null;
-				this.onDelay?.(this.before, true);
-				this.onRate?.(1);
-			}
+			if (!this.plan?.fits) this.restoreUntimed();
 			if (this.plan && !this.plan.fits && !this.told) {
 				const heard = Number(event.data.heard) || 0;
 				this.mismatchFrom ??= heard;
@@ -246,8 +238,8 @@ export class SubtitleSync {
 
 	private useCues(cues: TimedCue[], plan: DelayPlan | null, joins: number[] = []): void {
 		this.plan = plan;
+		this.listeningPlan = plan;
 		this.wordPlan = null;
-		this.waitForWordsUntil = 0;
 		this.fittedWith = 0;
 		this.onRate?.(plan?.fits ? plan.rate : 1);
 		this.lastSet = null;
@@ -366,33 +358,39 @@ export class SubtitleSync {
 	 * False when it has none for these subtitles (Reset then goes to 0).
 	 */
 	backToTiming(): boolean {
-		if (!this.plan?.fits || !this.onDelay) return false;
 		this.heldByHand = false;
-		const wanted = delayAt(this.plan.steps, this.video.currentTime);
+		const timing = timingAt(this.plan, this.video.currentTime) ?? timingAt(this.listeningPlan, this.video.currentTime);
+		if (!timing || !this.onDelay) {
+			this.before = this.lastSet = null;
+			this.onRate?.(1);
+			return false;
+		}
+		const wanted = timing.delay;
+		this.before ??= 0;
 		this.lastSet = wanted;
+		this.onRate?.(timing.rate);
 		this.onDelay(wanted);
 		return true;
 	}
 
-	/**
-	 * The computer is timing these subtitles by their words (wordTiming.ts): a shift of under 5 s
-	 * from the listening waits for that answer (90 s at most) rather than moving them first and
-	 * back after (Ice Age: The Meltdown: the listening said −2 s, the words 0). Bigger ones (another
-	 * cut, a longer opening) can't be the listening's guess and go at once.
-	 */
-	waitForWords(ms = 90_000): void {
-		this.waitForWordsUntil = Date.now() + ms;
-	}
-
 	/** The timing from the words themselves: replaces the listening's for these subtitles. */
-	useWordTiming(plan: DelayPlan & { fits: true }): void {
+	useWordTiming(plan: (DelayPlan & { fits: true }) | null): void {
+		if (!plan && !this.wordPlan) return;
 		this.wordPlan = plan;
 		this.mismatchReady = false;
-		this.plan = plan;
+		this.plan = plan ?? this.listeningPlan;
 		this.mismatchFrom = null;
-		this.last = { ...this.last, plan, words: true };
-		this.onFits?.(true);
+		this.last = { ...this.last, plan: this.plan, words: Boolean(plan) };
+		this.onFits?.(this.fits);
+		if (!this.plan?.fits) this.restoreUntimed();
 		this.apply();
+	}
+
+	private restoreUntimed(): void {
+		if (this.heldByHand || this.byHand()) return;
+		if (this.before !== null) this.onDelay?.(this.before, true);
+		this.before = this.lastSet = null;
+		this.onRate?.(1);
 	}
 
 	/** Sets the delay for the part of the video playing now, from the plan. */
@@ -403,7 +401,6 @@ export class SubtitleSync {
 			this.onMismatch?.();
 		}
 		if (!this.plan?.fits || !this.onDelay) return;
-		if (!this.wordPlan && Date.now() < this.waitForWordsUntil && this.plan.steps.every((s) => Math.abs(s.delay) < 5)) return;
 		const current = this.delay();
 		// Moved by hand since it last moved them: left alone from now on.
 		if (this.lastSet !== null && Math.abs(current - this.lastSet) > 0.05) {
@@ -411,12 +408,17 @@ export class SubtitleSync {
 			this.last = { ...this.last, held: true };
 			return;
 		}
-		this.onRate?.(this.plan.rate);
-		const wanted = delayAt(this.plan.steps, this.video.currentTime);
-		if (Math.abs(wanted - current) < 0.1) return;
+		const timing = timingAt(this.plan, this.video.currentTime) ?? timingAt(this.listeningPlan, this.video.currentTime);
+		if (!timing) {
+			this.restoreUntimed();
+			return;
+		}
+		this.onRate?.(timing.rate);
+		const wanted = timing.delay;
 		// The delay before it first moved them, to go back to if they stop fitting.
 		if (this.lastSet === null) this.before = current;
 		this.lastSet = wanted;
+		if (Math.abs(wanted - current) < 0.05) return;
 		this.onDelay(wanted);
 	}
 	/** The delay before auto-timing first moved these subtitles (null: it hasn't). */
@@ -589,20 +591,26 @@ export class SubtitleSync {
 			const count = track.pieces.length;
 			const pieces = track.pieces;
 			const done = pieces.map((p) => this.keptCovers(p.at, p.at + p.length));
+			const deferred = new Set<number>();
+			let revisiting = false;
+			let groupLimit = Infinity;
 			const fixedStart = options.from;
 			const startPoint = () => this.hearingStart(fixedStart ?? this.video.currentTime);
 			const pieceAt = (time: number) => Math.max(0, pieces.findIndex((p) => p.at + p.length > time));
 			const nextGroup = (first: boolean): [number, number] | null => {
-				let start = done.indexOf(false, pieceAt(startPoint()));
-				if (start < 0) start = done.indexOf(false);
+				const pending = (covered: boolean, i: number) => !covered && !deferred.has(i);
+				const here = pieceAt(startPoint());
+				let start = done.findIndex((covered, i) => i >= here && pending(covered, i));
+				if (start < 0) start = done.findIndex(pending);
 				if (start < 0) return null;
 				let end = start + 1;
-				const longest = first ? Infinity : PIECES_AT_ONCE;
-				while (end < count && !done[end] && end - start < longest && (!first || pieces[end].at - pieces[start].at < FIRST_ANSWER)) end++;
+				const longest = Math.min(groupLimit, revisiting ? 1 : first ? Infinity : PIECES_AT_ONCE);
+				while (end < count && pending(done[end], end) && end - start < longest && (!first || pieces[end].at - pieces[start].at < FIRST_ANSWER)) end++;
 				return [start, end];
 			};
 
 			let previousEnd = -1;
+			let failedInARow = 0;
 			// Heard already (kept from an earlier watch): nothing to fetch for those.
 			let heard = pieces.reduce((sum, p, i) => sum + (done[i] ? p.length : 0), 0);
 			let fetched = 0;
@@ -613,25 +621,51 @@ export class SubtitleSync {
 					if (stop.signal.aborted) return true;
 				}
 				const next = nextGroup(fetched === 0);
-				if (!next) break;
+				if (!next) {
+					if (revisiting || !deferred.size) break;
+					revisiting = true;
+					deferred.clear();
+					continue;
+				}
 				const [first, end] = next;
-				for (let i = first; i < end; i++) done[i] = true;
 				fetched++;
 				const group = pieces.slice(first, end);
 				const last = group[group.length - 1];
 				this.fetchingSound = true;
-				const { at, samples } = await soundBetween(track, group[0].at, last.at + last.length, RATE, stop.signal).finally(() => (this.fetchingSound = false));
+				let sound;
+				try {
+					sound = await soundBetween(track, group[0].at, last.at + last.length, RATE, stop.signal);
+					if (!soundCovers(sound, RATE)) throw new Error('Decoded sound does not cover the playlist pieces');
+				} catch (error) {
+					if (stop.signal.aborted) return true;
+					const bad = error instanceof SoundPieceError ? pieces.findIndex((p) => p.at === error.at) : -1;
+					if (bad >= first && bad < end) deferred.add(bad);
+					else if (end - first > 1) {
+						groupLimit = Math.floor((end - first) / 2);
+						continue;
+					} else deferred.add(first);
+					if (++failedInARow >= 3) break;
+					continue;
+				} finally {
+					this.fetchingSound = false;
+				}
 				if (stop.signal.aborted) return true;
+				failedInARow = 0;
+				groupLimit = Infinity;
+				const { at, samples } = sound;
 				const seconds = samples.length / RATE;
 				await this.hearSound(at, samples, Math.abs(at - previousEnd) > 0.1);
 				if (stop.signal.aborted) return true;
+				for (let i = first; i < end; i++) done[i] = true;
 				this.worker.postMessage({ kind: 'fit' });
 				previousEnd = at + seconds;
 				heard += seconds;
 				if (keepAs && options.keepAsItGoes && done.includes(false)) await this.keepHeard(keepAs, language, true);
 			}
-			if (keepAs && !stop.signal.aborted) await this.keepHeard(keepAs, language);
-			return true;
+			if (keepAs && !stop.signal.aborted) await this.keepHeard(keepAs, language, done.includes(false));
+			if (heard > 0 || stop.signal.aborted) return true;
+			this.track = '';
+			return false;
 		} catch {
 			if (stop.signal.aborted) return true;
 			this.track = '';
@@ -657,7 +691,7 @@ export class SubtitleSync {
 	/** Its AAC sound track, when there is one: pieces are kept as plain AAC (aacFrames.ts). */
 	private appendTrack: AacTrack | null = null;
 	/** `adts`: plain AAC, decoded on its own; else the piece as it came, decoded after the format piece. */
-	private appendQueue: { at: number; length: number; data: Uint8Array; adts: boolean }[] = [];
+	private appendQueue: { at: number; length: number; data: Uint8Array; adts: boolean; alone?: boolean }[] = [];
 	private appendTimer: ReturnType<typeof setTimeout> | undefined;
 	private appendBusy = false;
 	private appendEnd = -1;
@@ -718,16 +752,17 @@ export class SubtitleSync {
 	private async decodeAppended(): Promise<void> {
 		if (this.appendBusy || !this.appendInit || !this.appendQueue.length) return;
 		this.appendBusy = true;
+		const generation = this.heardFor;
 		try {
 			// The earliest pieces that follow on from each other (a jump leaves a gap).
 			this.appendQueue.sort((a, b) => a.at - b.at);
 			// (Up to 40 MB at once: pieces with the picture in them can be 25 MB each.)
 			let count = 1;
 			let bytesSoFar = this.appendQueue[0].data.length;
-			while (count < Math.min(10, this.appendQueue.length)) {
+			while (!this.appendQueue[0].alone && count < Math.min(10, this.appendQueue.length)) {
 				const before = this.appendQueue[count - 1];
 				if (Math.abs(this.appendQueue[count].at - (before.at + before.length)) > 0.5) break;
-				if (this.appendQueue[count].adts !== before.adts) break;
+				if (this.appendQueue[count].alone || this.appendQueue[count].adts !== before.adts) break;
 				bytesSoFar += this.appendQueue[count].data.length;
 				if (bytesSoFar > 40_000_000) break;
 				count++;
@@ -741,8 +776,13 @@ export class SubtitleSync {
 				bytes.set(p, offset);
 				offset += p.length;
 			}
-			const sound = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(bytes.buffer);
-			if (this.track !== 'appended') return;
+			const sound = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(bytes.buffer).catch(() => null);
+			if (this.track !== 'appended' || generation !== this.heardFor) return;
+			const expected = batch.reduce((n, p) => n + p.length, 0);
+			if (!sound || !soundCovers({ expected, samples: sound.getChannelData(0) }, RATE)) {
+				if (batch.length > 1) this.appendQueue.unshift(...batch.map((p) => ({ ...p, alone: true })));
+				return;
+			}
 			const samples = new Float32Array(sound.length);
 			for (let c = 0; c < sound.numberOfChannels; c++) {
 				const channel = sound.getChannelData(c);
@@ -750,7 +790,7 @@ export class SubtitleSync {
 			}
 			const at = batch[0].at;
 			await this.hearSound(at, samples, Math.abs(at - this.appendEnd) > 0.3);
-			if (this.track !== 'appended') return;
+			if (this.track !== 'appended' || generation !== this.heardFor) return;
 			this.worker.postMessage({ kind: 'fit' });
 			this.appendEnd = at + sound.duration;
 			this.keepSoon();

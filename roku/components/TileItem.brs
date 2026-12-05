@@ -1,9 +1,13 @@
-' Colors, as Catalog's dark theme (src/app.css).
-function colors() as Object
-    return { ink: "0xE7EDE9FF", soft: "0xA3B0A8FF", faint: "0x75837BFF", paper: "0x111614FF", surface: "0x1F2724FF", accent: "0xE994C2FF" }
-end function
-
 sub init()
+    bindLook({
+        artLabel: { font: "LargeBold" }
+        sub: { font: "Smallest" }
+        dot: { color: "accent" }
+        note: { font: "SmallestBold" }
+        bar: { color: "accent" }
+        ring: { blendColor: "ink" }
+        under: { color: "ink", font: "Smallest" }
+    })
     m.body = m.top.findNode("body")
     m.back = m.top.findNode("back")
     m.picture = m.top.findNode("picture")
@@ -23,6 +27,7 @@ sub init()
     m.logoB = m.top.findNode("logoB")
     m.artLabel = m.top.findNode("artLabel")
     m.focused = false
+    m.global.observeFieldScoped("look", "layout")
 end sub
 
 function kind() as String
@@ -52,7 +57,7 @@ sub layout()
     width = m.top.width - pad * 2
     height = m.top.height - pad * 2
     if width <= 0 or height <= 0 then return
-    c = colors()
+    c = lookPalette()
     k = kind()
     hasPicture = item.hdPosterUrl <> invalid and item.hdPosterUrl <> ""
     m.picture.visible = false
@@ -71,10 +76,11 @@ sub layout()
     m.logoA.visible = false
     m.logoB.visible = false
     m.artLabel.visible = false
-    m.back.blendColor = c.surface
+    m.back.blendColor = c.card
     m.name.horizAlign = "left"
     m.name.vertAlign = "top"
     m.name.color = c.ink
+    m.name.font = lookFont("SmallBold", c.textSize)
     m.body.scaleRotateCenter = [width / 2, height / 2]
     m.body.translation = [pad, pad]
     boxHeight = height
@@ -114,7 +120,7 @@ sub layout()
         boxHeight = width
         m.back.blendColor = text(item.color)
         m.name.visible = true
-        m.name.font = "font:LargeBoldSystemFont"
+        m.name.font = lookFont("LargeBold", c.textSize)
         m.name.text = UCase(Left(item.title, 1))
         m.name.color = c.paper
         m.name.horizAlign = "center"
@@ -179,7 +185,7 @@ sub layout()
             ' Pink takes dark text, as on the Fire TV.
             if item.noteNew = true then
                 m.noteBack.blendColor = c.accent
-                m.note.color = "0x141414FF"
+                m.note.color = c.accentInk
             end if
         end if
     end if
@@ -215,23 +221,20 @@ sub showFocus()
     item = m.top.itemContent
     if item = invalid then return
     focused = m.top.focusPercent > 0.5 and (m.top.gridHasFocus or (m.top.rowListHasFocus and m.top.rowFocusPercent > 0.5))
-    c = colors()
+    c = lookPalette()
     k = kind()
     if k = "chip" or k = "button" then
         if focused then
             m.back.blendColor = c.ink
             m.name.color = c.paper
-        ' Solid colors: a picture's tint ignores see-through (white at 10% came out plain white,
-        ' with light words on it: Live TV's chips couldn't be read, 2026-11-08). These are what the
-        ' see-through ones looked like over the dark background.
         else if item.selected = true then
-            m.back.blendColor = "0x3C2F37FF"
-            m.name.color = c.accent
+            m.back.blendColor = c.accent
+            m.name.color = c.accentInk
         else if k = "button" and item.primary = true then
-            m.back.blendColor = "0x3F4542FF"
+            m.back.blendColor = c.rule
             m.name.color = c.ink
         else
-            m.back.blendColor = "0x283029FF"
+            m.back.blendColor = c.card
             m.name.color = c.soft
         end if
         return

@@ -38,6 +38,8 @@ function places() as Object
 end function
 
 sub build()
+    if m.items = invalid then return
+    c = lookPalette()
     m.items.removeChildrenIndex(m.items.getChildCount(), 0)
     ' Each row's own name and icon, kept here: findNode searches the whole menu, not just one row,
     ' so it always found the first row's, and the other names never hid when the menu narrowed.
@@ -58,15 +60,15 @@ sub build()
             face = row.createChild("Rectangle")
             face.width = 48
             face.height = 48
-            face.color = "0xE994C2FF"
+            face.color = c.accent
             if m.top.whoColor <> "" then face.color = m.top.whoColor
             initial = row.createChild("Label")
             initial.width = 48
             initial.height = 48
             initial.horizAlign = "center"
             initial.vertAlign = "center"
-            initial.font = "font:MediumBoldSystemFont"
-            initial.color = "0x1A1A1AFF"
+            initial.font = lookFont("MediumBold", c.textSize)
+            initial.color = c.accentInk
             name = one.label
             if name = "" then name = "Me"
             initial.text = UCase(Left(name, 1))
@@ -81,7 +83,7 @@ sub build()
         label.text = one.label
         if one.icon = "" and one.label = "" then label.text = "Who's watching"
         label.translation = [76, 4]
-        label.font = "font:MediumBoldSystemFont"
+        label.font = lookFont("MediumBold", c.textSize)
         m.labels.Push(label)
         m.icons.Push(icon)
         y = y + 92
@@ -91,6 +93,10 @@ end sub
 
 ' Open or narrow; the place you're on in the accent color; the highlighted one white.
 sub paint()
+    c = lookPalette()
+    m.backing.blendColor = c.paper
+    m.logoDot.blendColor = c.accent
+    m.logoWord.blendColor = c.ink
     open = m.top.open
     if open then
         m.backing.uri = "pkg:/images/nav_open.png"
@@ -109,11 +115,11 @@ sub paint()
         label = m.labels[i]
         icon = m.icons[i]
         highlighted = open and i = m.at
-        color = "0xA3B0A8FF"
-        if list[i].place = m.top.current then color = "0xE994C2FF"
-        if highlighted then color = "0x111614FF"
+        color = c.soft
+        if list[i].place = m.top.current then color = c.accent
+        if highlighted then color = c.paper
         back.visible = highlighted
-        back.blendColor = "0xE7EDE9FF"
+        back.blendColor = c.ink
         if label <> invalid then
             label.visible = open
             label.color = color

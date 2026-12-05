@@ -12,6 +12,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import BackBar from '$lib/BackBar.svelte';
+	import { gameLookup } from '$lib/gameLookup';
 	import CoverWall from '$lib/catasong/CoverWall.svelte';
 	import PlayButton from '$lib/catasong/PlayButton.svelte';
 	import Smoke from '$lib/catasong/Smoke.svelte';
@@ -41,7 +42,6 @@
 	let today = $state<Today | null>(null);
 	/** Endless: the round being played, and the next one (asked for and its song fetched meanwhile). */
 	let endless = $state<Endless | null>(null);
-	let queued: { genre: string; round: Endless } | null = null;
 	let empty = $state(false);
 	let loading = $state(true);
 	/** Multiple choice: four songs to pick from instead of typing (as in Guess the Anime). */
@@ -110,34 +110,30 @@
 		return answer && !('empty' in answer) ? answer : null;
 	}
 
-	/** Asks for the next Endless song while this one is played, and fetches its sound. */
-	async function queueEndless(genre: string) {
-		const round = await askEndless(genre);
-		if (!round || genre !== data.genre || !endlessMode) return;
-		queued = { genre, round };
-		player.prefetch(`/api/catasong/audio?token=${round.token}`);
-	}
-
+	let gameRequest = 0;
+	let sending = false;
 	async function loadGame(genre: string, mode: string) {
+		const request = ++gameRequest;
 		loading = true;
+		sending = false;
+		typed = '';
+		clearSuggestions();
 		empty = false;
 		showGenres = false;
 		player.clear();
 		const asking =
 			mode === 'endless'
-				? queued?.genre === genre
-					? Promise.resolve(queued.round)
-					: askEndless(genre)
+				? askEndless(genre)
 				: fetch(`/api/catasong?do=today&genre=${encodeURIComponent(genre)}`)
 						.then((r) => (r.ok ? r.json() : null))
 						.catch(() => null);
-		queued = null;
-		const [answer, coverAnswer] = await Promise.all([
-			asking,
-			fetch(`/api/catasong?do=covers&genre=${encodeURIComponent(genre)}`).catch(() => null)
-		]);
-		if (genre !== data.genre || mode !== data.mode) return;
-		if (coverAnswer?.ok) covers = await coverAnswer.json();
+		void fetch(`/api/catasong?do=covers&genre=${encodeURIComponent(genre)}`)
+			.then((r) => r.ok ? r.json() : null)
+			.then((value) => {
+				if (request === gameRequest && value) covers = value;
+			}).catch(() => {});
+		const answer = await asking;
+		if (request !== gameRequest || genre !== data.genre || mode !== data.mode) return;
 		loading = false;
 		if (!answer || 'empty' in answer) {
 			if (mode === 'endless') endless = null;
@@ -147,7 +143,6 @@
 		}
 		if (mode === 'endless') {
 			endless = answer;
-			void queueEndless(genre);
 		} else {
 			today = answer;
 			resetAt = Date.now() + answer.msToNext;
@@ -171,7 +166,7 @@
 		player.play(seconds);
 	}
 
-	/** Endless: on to the next song (already fetched, so it plays at once). */
+	/** Endless: load and play the next song. */
 	async function nextSong() {
 		const loaded = await loadGame(data.genre, data.mode);
 		if (loaded && endless) player.play(steps[0]);
@@ -205,23 +200,28 @@
 	}
 
 	async function send(guess: Found | null, multiple = false) {
-		if (!game || done) return;
-		const response = await fetch('/api/catasong', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(endlessMode && endless ? { token: endless.token, guess, multiple } : { genre: data.genre, guess, multiple })
-		}).catch(() => null);
-		if (!response?.ok) return;
-		const answer = await response.json();
-		if ('empty' in answer) return;
-		const before = tries.length;
-		if (endlessMode) endless = answer;
-		else today = answer;
-		typed = '';
-		found = [];
-		if (answer.play.tries.length > before && answer.play.tries.at(-1)?.verdict !== 'skip') shake++;
-		if (!player.ready) await player.load(audioUrl());
-		player.play(answer.play.done ? 30 : steps[Math.min(answer.play.tries.length, steps.length - 1)]);
+		if (!game || done || loading || sending) return;
+		const request = gameRequest;
+		sending = true;
+		clearSuggestions();
+		try {
+			const answer = await fetch('/api/catasong', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(endlessMode && endless ? { token: endless.token, guess, multiple } : { genre: data.genre, guess, multiple })
+			}).then((r) => r.ok ? r.json() : null).catch(() => null);
+			if (!answer || 'empty' in answer || request !== gameRequest) return;
+			const before = tries.length;
+			if (endlessMode) endless = answer;
+			else today = answer;
+			typed = '';
+			clearSuggestions();
+			if (answer.play.tries.length > before && answer.play.tries.at(-1)?.verdict !== 'skip') shake++;
+			if (!player.ready) await player.load(audioUrl());
+			if (request === gameRequest) player.play(answer.play.done ? 30 : steps[Math.min(answer.play.tries.length, steps.length - 1)]);
+		} finally {
+			if (request === gameRequest) sending = false;
+		}
 	}
 
 	/* ------------------------------------------------------------ the guess box */
@@ -229,24 +229,34 @@
 	let typed = $state('');
 	let found = $state<Found[]>([]);
 	let highlighted = $state(0);
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+	let searchUnavailable = $state(false);
+	const lookup = gameLookup(
+		(query, signal) => fetch(`/api/catasong?do=search&q=${encodeURIComponent(query)}`, { signal })
+			.then((r): Promise<Found[]> => {
+				if (!r.ok) throw new Error('Song search unavailable');
+				return r.json();
+			}),
+		(results) => {
+			found = results ?? [];
+			searchUnavailable = results === null;
+		},
+		250
+	);
 
-	function onType() {
+	function clearSuggestions() {
+		lookup.cancel();
 		highlighted = 0;
-		clearTimeout(searchTimer);
-		const query = typed;
-		if (query.trim().length < 2) {
-			found = [];
-			return;
-		}
-		searchTimer = setTimeout(async () => {
-			const response = await fetch(`/api/catasong?do=search&q=${encodeURIComponent(query)}`).catch(() => null);
-			if (response?.ok && typed === query) found = await response.json();
-		}, 250);
+		found = [];
+		searchUnavailable = false;
+	}
+
+	function onType(event: Event & { currentTarget: HTMLInputElement }) {
+		clearSuggestions();
+		lookup.search(event.currentTarget.value);
 	}
 
 	function onGuessKey(event: KeyboardEvent) {
-		if (event.key === 'ArrowDown') {
+		if (event.key === 'ArrowDown' && found.length) {
 			event.preventDefault();
 			highlighted = Math.min(highlighted + 1, found.length - 1);
 		} else if (event.key === 'ArrowUp') {
@@ -256,7 +266,11 @@
 			event.preventDefault();
 			if (found[highlighted]) void send(found[highlighted]);
 		} else if (event.key === 'Escape') {
-			found = [];
+			clearSuggestions();
+		}
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			const guess = (event.currentTarget as HTMLElement).parentElement;
+			requestAnimationFrame(() => guess?.querySelector('.highlighted')?.scrollIntoView({ block: 'nearest' }));
 		}
 	}
 
@@ -308,7 +322,8 @@
 	const nextText = $derived(`${Math.floor(nextIn / 3_600_000)}h ${two(Math.floor((nextIn % 3_600_000) / 60_000))}m ${two(Math.floor((nextIn % 60_000) / 1000))}s`);
 
 	$effect(() => () => {
-		clearTimeout(searchTimer);
+		gameRequest++;
+		lookup.cancel();
 		player.close();
 	});
 
@@ -481,6 +496,8 @@
 										</li>
 									{/each}
 								</ul>
+							{:else if searchUnavailable}
+								<div class="suggestions" role="status">Song search unavailable. Try again.</div>
 							{/if}
 						</div>
 						<button type="button" class="skip" onclick={() => send(null)}>
@@ -1048,6 +1065,8 @@
 		z-index: 5;
 		margin: 0;
 		padding: 6px;
+		max-height: min(45vh, 28rem);
+		overflow-y: auto;
 		list-style: none;
 		background: var(--surface);
 		border: 1px solid var(--rule-firm);

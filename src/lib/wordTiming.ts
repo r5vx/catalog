@@ -9,7 +9,7 @@
  * the files already had it (±0.2 s at 3 and 20 minutes). Matching words doesn't care about music.
  * English talking only (Whisper's English model); anime in Japanese keeps the listening.
  */
-import type { DelayPlan } from './subtitleAlign';
+import { cueTiming, delayAt, type DelayPlan } from './subtitleAlign';
 import { keptLines, srtBlocks } from './subtitleAds';
 
 export type Cue = { start: number; end: number; text: string };
@@ -86,25 +86,30 @@ export function stretchesToHear(cues: Cue[], duration: number, parts = 8, span =
  * Each subtitle starting near what was heard whose first three words were heard in a row, within
  * 20 s of it: [when the subtitle starts, how far off it is]. `heard` is on the video's clock.
  */
-export function matchWords(cues: Cue[], heard: HeardWord[], from: number, to: number): Point[] {
+export function matchWords(cues: Cue[], heard: HeardWord[], from: number, to: number, hint?: DelayPlan | null): Point[] {
 	const said = heard.map((h) => ({ w: words(h.w)[0] ?? '', at: h.at })).filter((h) => h.w);
 	const points: Point[] = [];
 	for (const cue of cues) {
-		if (cue.start < from - 20 || cue.start > to + 20) continue;
+		const timing = cueTiming(hint ?? null, cue.start);
+		const expected = timing ? cue.start * timing.rate + timing.delay : cue.start;
+		if (expected < from - 20 || expected > to + 20) continue;
 		const own = words(cue.text);
 		if (own.length < 3) continue;
 		// Said close together (no pause after the first word): Whisper puts a first word followed by a
 		// pause early ("I'm … trying to make a living": "I'm" a second before the line), so those don't count.
-		const found = said.findIndex(
-			(h, i) =>
-				i + 2 < said.length &&
+		let found = -1;
+		for (let i = 0; i + 2 < said.length; i++) {
+			const h = said[i];
+			if (
 				h.w === own[0] &&
 				said[i + 1].w === own[1] &&
 				said[i + 2].w === own[2] &&
-				Math.abs(h.at - cue.start) < 20 &&
+				Math.abs(h.at - expected) < 20 &&
 				said[i + 1].at - h.at < 0.5 &&
-				said[i + 2].at - h.at < 0.9
-		);
+				said[i + 2].at - h.at < 0.9 &&
+				(found < 0 || Math.abs(h.at - expected) < Math.abs(said[found].at - expected))
+			) found = i;
+		}
 		if (found >= 0) points.push({ t: cue.start, off: said[found].at - cue.start });
 	}
 	return points;
@@ -123,18 +128,48 @@ const RATES = [25 / 23.976, 23.976 / 25, 25 / 24, 24 / 25, 24 / 23.976, 23.976 /
  * subtitles made for another speed are followed too (rate). Whisper's word times are sometimes
  * seconds out (a word put on the wrong side of a pause), so the line is the median of pairs'
  * slopes (Theil–Sen) and needs most matches within half a second of it. Null with too little to go by.
+ * `duration`: the video's length, when known (see mayChangeSpeed).
  */
-export function planFromMatches(points: Point[]): (DelayPlan & { fits: true; matches: number; agree: number }) | null {
-	const line = straightPlan(points);
+export function planFromMatches(points: Point[], duration?: number): (DelayPlan & { fits: true; matches: number; agree: number }) | null {
+	const line = straightPlan(points, mayChangeSpeed(points, duration));
 	const stretched = planByStretch(points);
-	// The straight line unless following each stretch fits clearly more lines (it bends to fit
-	// anything a little, so a near tie stays straight).
-	if (stretched && (!line || stretched.agree >= line.agree + Math.max(3, points.length * 0.1))) return stretched;
+	// Prefer a straight line unless a cut explains substantially more matches and their residuals.
+	if (stretched && (!line || (stretched.agree >= line.agree + Math.max(3, points.length * 0.1) &&
+		meanResidual(points, line) - meanResidual(points, stretched) >= 0.15))) return stretched;
 	return line;
 }
 
-/** One delay for the whole video (at a steady speed): planFromMatches says why. */
-function straightPlan(points: Point[]): (DelayPlan & { fits: true; matches: number; agree: number }) | null {
+function meanResidual(points: Point[], plan: DelayPlan & { fits: true }): number {
+	return points.reduce((sum, p) => sum + Math.min(2, Math.abs(p.off -
+		(delayAt(plan.steps, p.t + p.off) + p.t * (plan.rate - 1)))), 0) / points.length;
+}
+
+/** The stretches heard that lines were matched in (lines of one stretch lie within a minute of each other). */
+function stretchesMatched(points: Point[]): number {
+	const times = points.map((p) => p.t).sort((a, b) => a - b);
+	let count = times.length ? 1 : 0;
+	for (let i = 1; i < times.length; i++) if (times[i] - times[i - 1] >= 60) count++;
+	return count;
+}
+
+/**
+ * Whether the matched lines may show the subtitles running at another speed: only when they come
+ * from three stretches or more, spread over at least 40% of the video (15 minutes when its length
+ * isn't known). A speed is a straight line carried on to the very end, so one measured on a small
+ * part of a film is mostly made up. The Hunger Games (2026-12-04): every match came from 13 and 20
+ * minutes in; a few tenths of a second between those two gave "0.1% slow", carried over 2 h 22 m
+ * that put its subtitles 1.5 s early 40 minutes in and 7 s by the end, where one steady −1.7 s
+ * was right all the way through.
+ */
+function mayChangeSpeed(points: Point[], duration?: number): boolean {
+	if (stretchesMatched(points) < 3) return false;
+	const times = points.map((p) => p.t);
+	const spread = Math.max(...times) - Math.min(...times);
+	return spread >= (duration && duration > 0 ? duration * 0.4 : 15 * 60);
+}
+
+/** One delay for the whole video (at a steady speed, when `drift` allows one): planFromMatches says why. */
+function straightPlan(points: Point[], drift: boolean): (DelayPlan & { fits: true; matches: number; agree: number }) | null {
 	if (points.length < 8) return null;
 	const slopes: number[] = [];
 	for (let i = 0; i < points.length; i++) {
@@ -151,15 +186,27 @@ function straightPlan(points: Point[]): (DelayPlan & { fits: true; matches: numb
 		return { slope, delay, agree: residuals.filter((d) => d <= 0.5).length, residual: median(residuals) };
 	};
 	// Prefer normal speed when indistinguishable; accept drift only when it fits the actual lines better.
-	const models = [0, ...RATES.map((r) => r - 1).filter((s) => Math.abs(s - measured) < 0.003), measured].map(score);
+	const models = (drift ? [0, ...RATES.map((r) => r - 1).filter((s) => Math.abs(s - measured) < 0.003), measured] : [0]).map(score);
 	const most = Math.max(...models.map((m) => m.agree));
 	const best = models.filter((m) => m.agree === most);
 	const residual = Math.min(...best.map((m) => m.residual));
 	const { slope, delay, agree } = best.find((m) => m.residual <= residual + 0.03)!;
 	if (agree < 8 || agree <= points.length / 2) return null;
 	// Only the ones that agree, for the delay itself.
-	const exact = median(points.filter((p) => Math.abs(p.off - (delay + slope * p.t)) <= 0.5).map((p) => p.off - slope * p.t));
-	return { steps: [{ from: 0, delay: Math.round(exact * 10) / 10 }], fits: true, clear: agree / points.length, rate: 1 + slope, matches: points.length, agree };
+	const agreeing = points.filter((p) => Math.abs(p.off - (delay + slope * p.t)) <= 0.5);
+	const exact = median(agreeing.map((p) => p.off - slope * p.t));
+	return { steps: [{ from: 0, delay: Math.round(exact * 10) / 10 }], coverage: wordCoverage(agreeing), fits: true, clear: agree / points.length, rate: 1 + slope, matches: points.length, agree };
+}
+
+function wordCoverage(points: Point[]) {
+	const ranges: { from: number; to: number }[] = [];
+	for (const at of points.map((p) => p.t + p.off).sort((a, b) => a - b)) {
+		const from = Math.max(0, at - 15);
+		const previous = ranges.at(-1);
+		if (previous && from <= previous.to) previous.to = at + 15;
+		else ranges.push({ from, to: at + 15 });
+	}
+	return ranges;
 }
 
 /**
@@ -168,8 +215,8 @@ function straightPlan(points: Point[]): (DelayPlan & { fits: true; matches: numb
  * (owner, 2026-11-26) were 2.5 s out at the start and 10 s by the end, in uneven steps (−3 at 7
  * minutes, −4.4 at 14, −6.8 at 20, −8 at 25, −10 at 37): one delay left every line a second or
  * more out somewhere, or none was believed ("too few words matched") and the listening's guess
- * was used. Here each stretch heard keeps its own delay (what most of its lines agree on), and
- * between two stretches it moves from one to the next a little at a time.
+ * was used. Treat a change as an edit only between independently supported stable offsets;
+ * never invent a ramp or step from a lone stretch.
  */
 function planByStretch(points: Point[]): (DelayPlan & { fits: true; matches: number; agree: number }) | null {
 	if (points.length < 8) return null;
@@ -181,35 +228,55 @@ function planByStretch(points: Point[]): (DelayPlan & { fits: true; matches: num
 		if (group && p.t - group.at(-1)!.t < 60) group.push(p);
 		else groups.push([p]);
 	}
-	const anchors: { at: number; delay: number }[] = [];
+	const anchors: { first: number; last: number; delay: number }[] = [];
 	for (const group of groups) {
 		if (group.length < 3) continue;
 		const middle = median(group.map((p) => p.off));
 		const agreeing = group.filter((p) => Math.abs(p.off - middle) <= 0.5);
 		if (agreeing.length < 3 || agreeing.length * 2 <= group.length) continue;
 		const delay = median(agreeing.map((p) => p.off));
-		anchors.push({ at: median(agreeing.map((p) => p.t)) + delay, delay });
+		const times = agreeing.map((p) => p.t + p.off);
+		anchors.push({ first: Math.min(...times), last: Math.max(...times), delay });
 	}
-	if (anchors.length < 3) return null;
-	const delayAtVideo = (t: number) => {
-		if (t <= anchors[0].at) return anchors[0].delay;
-		for (let i = 1; i < anchors.length; i++) {
-			const a = anchors[i - 1];
-			const b = anchors[i];
-			if (t <= b.at) return a.delay + ((b.delay - a.delay) * (t - a.at)) / (b.at - a.at);
+	if (anchors.length < 4) return null;
+	const plateaus: { start: number; end: number; delay: number }[] = [];
+	for (let start = 0; start + 1 < anchors.length;) {
+		let end = start + 1;
+		if (Math.abs(anchors[start].delay - anchors[end].delay) > 0.5) {
+			start++;
+			continue;
 		}
-		return anchors[anchors.length - 1].delay;
-	};
-	const agree = points.filter((p) => Math.abs(p.off - delayAtVideo(p.t + p.off)) <= 0.5).length;
+		let low = Math.min(anchors[start].delay, anchors[end].delay);
+		let high = Math.max(anchors[start].delay, anchors[end].delay);
+		while (end + 1 < anchors.length) {
+			const next = anchors[end + 1].delay;
+			if (Math.max(high, next) - Math.min(low, next) > 0.5) break;
+			low = Math.min(low, next);
+			high = Math.max(high, next);
+			end++;
+		}
+		const delay = Math.round(median(anchors.slice(start, end + 1).map((p) => p.delay)) * 10) / 10;
+		plateaus.push({ start, end, delay });
+		start = end + 1;
+	}
+	if (plateaus.length < 2) return null;
+	const steps = [{ from: 0, delay: plateaus[0].delay }];
+	for (let i = 1; i < plateaus.length; i++) {
+		const a = plateaus[i - 1], b = plateaus[i];
+		if (a.end + 1 !== b.start || Math.abs(a.delay - b.delay) < 1) return null;
+		const left = anchors.slice(a.start, a.end + 1);
+		const right = anchors.slice(b.start, b.end + 1);
+		const values = [...left, ...right].map((p) => p.delay);
+		const shared = median(values);
+		const meanError = (group: typeof anchors, delay: number) =>
+			group.reduce((sum, p) => sum + Math.abs(p.delay - delay), 0) / group.length;
+		const gain = (meanError(left, shared) + meanError(right, shared) -
+			meanError(left, a.delay) - meanError(right, b.delay)) / 2;
+		if (gain < 0.35) return null;
+		steps.push({ from: Math.round((anchors[a.end].last + anchors[b.start].first) / 2), delay: b.delay });
+	}
+	const agreeing = points.filter((p) => Math.abs(p.off - delayAt(steps, p.t + p.off)) <= 0.5);
+	const agree = agreeing.length;
 	if (agree < 8 || agree <= points.length / 2) return null;
-	const tenth = (d: number) => Math.round(d * 10) / 10;
-	const steps = [{ from: 0, delay: tenth(anchors[0].delay) }];
-	for (let i = 1; i < anchors.length; i++) {
-		// Every 10 s between two stretches, where it has moved a tenth or more.
-		for (let t = anchors[i - 1].at + 10; t < anchors[i].at + 10; t += 10) {
-			const delay = tenth(delayAtVideo(Math.min(t, anchors[i].at)));
-			if (Math.abs(delay - steps[steps.length - 1].delay) >= 0.1) steps.push({ from: Math.round(t), delay });
-		}
-	}
-	return { steps, fits: true, clear: agree / points.length, rate: 1, matches: points.length, agree };
+	return { steps, coverage: wordCoverage(agreeing), fits: true, clear: agree / points.length, rate: 1, matches: points.length, agree };
 }

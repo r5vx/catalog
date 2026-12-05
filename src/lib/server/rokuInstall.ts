@@ -4,6 +4,8 @@ import { networkInterfaces } from 'node:os';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { readSettings, updateSettings } from './settings';
+import { ROKU_APP_VERSION } from '$lib/rokuApp';
 
 /*
  * Putting Catalog on a Roku from Settings → TV, instead of the Roku's own developer page in a
@@ -17,7 +19,18 @@ import { dirname, join } from 'node:path';
  * Installing again replaces the old copy and keeps what it saved (the computer it found).
  */
 
-export type FoundRoku = { address: string; name: string; model: string; developerMode: boolean };
+export type FoundRoku = {
+	address: string;
+	name: string;
+	model: string;
+	developerMode: boolean;
+	/** The Roku's serial number: how its remembered password is found when its address changes. */
+	serial: string;
+	/** Its developer password is remembered on this computer. */
+	remembered?: boolean;
+	/** The remembered password was turned down the last time it was used. */
+	refused?: boolean;
+};
 
 const SSDP = { host: '239.255.255.250', port: 1900 };
 const SEARCH_MS = 2500;
@@ -58,7 +71,8 @@ export async function rokuInfo(address: string, wait = 3000): Promise<FoundRoku 
 			address,
 			name: tag(xml, 'user-device-name') || tag(xml, 'friendly-device-name') || tag(xml, 'default-device-name') || 'Roku',
 			model: tag(xml, 'friendly-model-name') || tag(xml, 'model-name'),
-			developerMode: tag(xml, 'developer-enabled') === 'true'
+			developerMode: tag(xml, 'developer-enabled') === 'true',
+			serial: tag(xml, 'serial-number') || tag(xml, 'device-id')
 		};
 	} catch {
 		return null;
@@ -114,7 +128,7 @@ export async function findRokus(): Promise<FoundRoku[]> {
 	await Promise.all((mine.length ? mine : ['0.0.0.0']).map((from) => askFrom(from, found)));
 	let rokus = (await Promise.all([...found].map(rokuInfo))).filter((r): r is FoundRoku => r !== null);
 	if (!rokus.length) rokus = await scanFor(mine);
-	return rokus.sort((a, b) => a.name.localeCompare(b.name));
+	return rokus.map(withRemembered).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Every address on this computer's home networks (the /24 around each) asked for a Roku's device-info. */
@@ -283,4 +297,107 @@ export async function installOnRoku(address: string, password: string): Promise<
 	} catch (error) {
 		return { ok: false, message: whyUnreachable(error) };
 	}
+}
+
+/* ---------- The remembered developer password, and updating the Roku app by itself ---------- */
+
+type RememberedRoku = { password: string; name: string; address: string; refused?: boolean };
+type Remembered = Record<string, RememberedRoku>;
+
+function remembered(): Remembered {
+	try {
+		return JSON.parse(readSettings().rokuPasswords ?? '{}') as Remembered;
+	} catch {
+		return {};
+	}
+}
+
+const saveRemembered = (all: Remembered) => updateSettings({ rokuPasswords: Object.keys(all).length ? JSON.stringify(all) : '' });
+
+/** A found Roku with whether its password is remembered (never the password itself). */
+export function withRemembered(roku: FoundRoku): FoundRoku {
+	const kept = roku.serial ? remembered()[roku.serial] : undefined;
+	return { ...roku, remembered: Boolean(kept), refused: Boolean(kept?.refused) };
+}
+
+/** The remembered password for this Roku, or '' (refused ones too: the person chose Install again). */
+export function rememberedPassword(roku: FoundRoku): string {
+	return (roku.serial && remembered()[roku.serial]?.password) || '';
+}
+
+export function rememberRokuPassword(roku: FoundRoku, password: string): void {
+	if (!roku.serial) return;
+	saveRemembered({ ...remembered(), [roku.serial]: { password, name: roku.name, address: roku.address } });
+}
+
+export function forgetRokuPassword(serial: string): void {
+	const all = remembered();
+	delete all[serial];
+	saveRemembered(all);
+}
+
+/** Marks a remembered password as turned down, so it isn't tried again until it's typed in again. */
+function markRefused(serial: string): void {
+	const all = remembered();
+	if (all[serial]) saveRemembered({ ...all, [serial]: { ...all[serial], refused: true } });
+}
+
+/** The version of the developer app on the Roku (1.1.3 is 10103), from its app list; null when it has none. */
+export async function rokuDevVersion(address: string, wait = 2000): Promise<number | null> {
+	try {
+		const r = await fetch(`http://${address}:8060/query/apps`, { signal: AbortSignal.timeout(wait) });
+		if (!r.ok) return null;
+		const line = /<app[^>]*\bid="dev"[^>]*>/i.exec(await r.text())?.[0];
+		const version = line && /\bversion="(\d+)\.(\d+)\.(\d+)"/.exec(line);
+		return version ? Number(version[1]) * 10000 + Number(version[2]) * 100 + Number(version[3]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** When each Roku was last checked (by address), so an app that keeps reopening isn't reinstalled in a loop. */
+const lastCheck = new Map<string, number>();
+const CHECK_GAP = 10 * 60_000;
+/**
+ * Rokus being updated right now (address → until when). The Roku app asks hello twice as it opens
+ * (connect screen, then the menu): both must hear "updating", or the second offers the update by hand.
+ */
+const updatingNow = new Map<string, number>();
+
+/** The last automatic update, for Settings → TV and phones (kept until Catalog closes). */
+export let lastRokuUpdate: { name: string; at: number; ok: boolean; message: string } | null = null;
+
+/**
+ * The Roku app just opened (its /api/roku/hello) from `address`. When that Roku has an older Catalog
+ * app than this computer's and its developer password is remembered, the newer one is installed a
+ * moment later (the Roku closes the old app and opens the new one). True when that's about to happen,
+ * so hello can tell the Roku instead of offering the update.
+ */
+export async function updateRokuIfOld(address: string): Promise<boolean> {
+	const clean = address.replace(/^::ffff:/, '');
+	if (!isHomeAddress(clean) && !(testPort && clean === '127.0.0.1')) return false;
+	if ((updatingNow.get(clean) ?? 0) > Date.now()) return true;
+	if (!Object.keys(remembered()).length) return false;
+	if (Date.now() - (lastCheck.get(clean) ?? 0) < CHECK_GAP) return false;
+	lastCheck.set(clean, Date.now());
+	const info = await rokuInfo(clean, 1500);
+	if (!info?.developerMode || !info.serial) return false;
+	const kept = remembered()[info.serial];
+	if (!kept || kept.refused) return false;
+	const version = await rokuDevVersion(clean, 1500);
+	if (version === null || version >= ROKU_APP_VERSION) return false;
+	updatingNow.set(clean, Date.now() + 3 * 60_000);
+	// After hello has answered, so the Roku hears it first.
+	setTimeout(async () => {
+		const answer = await installOnRoku(clean, kept.password).catch((e) => ({ ok: false, message: String(e) }));
+		updatingNow.delete(clean);
+		if (!answer.ok && /didn't accept that password/.test(answer.message)) markRefused(info.serial);
+		else if (kept.address !== clean || kept.name !== info.name) {
+			const all = remembered();
+			if (all[info.serial]) saveRemembered({ ...all, [info.serial]: { ...all[info.serial], address: clean, name: info.name } });
+		}
+		lastRokuUpdate = { name: info.name, at: Date.now(), ok: answer.ok, message: answer.message };
+		console.log(`[roku] updated ${info.name} (${clean}) from ${version} to ${ROKU_APP_VERSION}: ${answer.message}`);
+	}, 2500);
+	return true;
 }

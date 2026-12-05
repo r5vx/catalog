@@ -1,4 +1,8 @@
 sub init()
+    bindLook({
+        heading: { color: "ink", font: "MediumBold" }
+        status: { color: "faint", font: "Medium" }
+    })
     m.chips = m.top.findNode("chips")
     m.grid = m.top.findNode("grid")
     m.heading = m.top.findNode("heading")

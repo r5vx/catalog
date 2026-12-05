@@ -17,7 +17,7 @@ function withinTime<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 const VALID_SORTS = ['vote_count', 'vote_average', 'popularity', 'release_date_desc', 'release_date_asc'];
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = ({ url }) => {
 	const q = (url.searchParams.get('q') ?? '').trim();
 	const cat = url.searchParams.get('cat') ?? '';
 	const isActors = cat === 'actors';
@@ -36,53 +36,43 @@ export const load: PageServerLoad = async ({ url }) => {
 	const filters: BrowseFilters | undefined =
 		(yearFrom || yearTo || sort || genre) ? { yearFrom, yearTo, sort, genre } : undefined;
 
-	if (isActors) {
-		const [localPeople, tmdbPeople] = q.length >= 2
-			? await Promise.all([
-				Promise.resolve(searchPeople(q)),
-				hasTmdbKey() ? withinTime(searchPeopleTmdb(q, 30), 10_000, []) : Promise.resolve([])
-			])
-			: [[], []];
-		const seenNames = new Set(localPeople.map((p) => p.name.toLowerCase()));
-		const people = [
-			...localPeople.map((p) => ({
-				key: `lib:${p.id}`,
-				href: `/person/${p.id}`,
+	return {
+		q, cat: isActors ? 'actors' : category, mode, yearFrom: yearFrom ?? null, yearTo: yearTo ?? null,
+		sort: sort ?? null, genre: genre ?? null, owned: existingSourceKeysWithIds(),
+		posters: libraryPosters(), tmdbEnabled: hasTmdbKey(),
+		content: isActors ? peopleFor(q) : titlesFor(q, category, mode, region, filters)
+	};
+};
+
+async function peopleFor(q: string) {
+	const localPeople = q.length >= 2 ? searchPeople(q) : [];
+	const tmdbPeople = q.length >= 2 && hasTmdbKey() ? await withinTime(searchPeopleTmdb(q, 30), 10_000, []) : [];
+	const seenNames = new Set(localPeople.map((p) => p.name.toLowerCase()));
+	const people = [
+		...localPeople.map((p) => ({
+			key: `lib:${p.id}`,
+			href: `/person/${p.id}`,
+			name: p.name,
+			photo: p.photo,
+			subtitle: `${p.count} ${p.count === 1 ? 'title' : 'titles'} in library${p.sample ? ` · ${p.sample}` : ''}`,
+			inLibrary: true
+		})),
+		...tmdbPeople
+			.filter((p) => !seenNames.has(p.name.toLowerCase()))
+			.map((p) => ({
+				key: p.sourceId,
+				href: `/person/${p.sourceId}?name=${encodeURIComponent(p.name)}${p.photo ? `&photo=${encodeURIComponent(p.photo)}` : ''}`,
 				name: p.name,
 				photo: p.photo,
-				subtitle: `${p.count} ${p.count === 1 ? 'title' : 'titles'} in library${p.sample ? ` · ${p.sample}` : ''}`,
-				inLibrary: true
-			})),
-			...tmdbPeople
-				.filter((p) => !seenNames.has(p.name.toLowerCase()))
-				.map((p) => ({
-					key: p.sourceId,
-					href: `/person/${p.sourceId}?name=${encodeURIComponent(p.name)}${p.photo ? `&photo=${encodeURIComponent(p.photo)}` : ''}`,
-					name: p.name,
-					photo: p.photo,
-					subtitle: [p.department, p.knownFor].filter(Boolean).join(' · '),
-					inLibrary: false
-				}))
-		];
-		const trending = !q && hasTmdbKey() ? await withinTime(trendingPeopleTmdb(), 15_000, []) : [];
-		return {
-			q,
-			cat: 'actors',
-			mode,
-			yearFrom: yearFrom ?? null,
-			yearTo: yearTo ?? null,
-			sort: sort ?? null,
-			genre: genre ?? null,
-			results: [],
-			shelves: [],
-			owned: existingSourceKeysWithIds(),
-			posters: libraryPosters(),
-			tmdbEnabled: hasTmdbKey(),
-			people,
-			trending
-		};
-	}
+				subtitle: [p.department, p.knownFor].filter(Boolean).join(' · '),
+				inLibrary: false
+			}))
+	];
+	const trending = !q && hasTmdbKey() ? await withinTime(trendingPeopleTmdb(), 15_000, []) : [];
+	return { kind: 'people' as const, people, trending };
+}
 
+async function titlesFor(q: string, category: string, mode: BrowseMode, region: string, filters?: BrowseFilters) {
 	const { title, year } = parseTitle(q);
 
 	const found = q ? await withinTime(searchAll(title, { year, limit: 60, fuzzy: true }), 15_000, []) : [];
@@ -98,20 +88,5 @@ export const load: PageServerLoad = async ({ url }) => {
 	]);
 	const shelves = [...tmdbShelves, ...fromAddons];
 
-	return {
-		q,
-		cat: category,
-		mode,
-		yearFrom: yearFrom ?? null,
-		yearTo: yearTo ?? null,
-		sort: sort ?? null,
-		genre: genre ?? null,
-		results,
-		shelves,
-		owned: existingSourceKeysWithIds(),
-		posters: libraryPosters(),
-		tmdbEnabled: hasTmdbKey(),
-		people: [],
-		trending: []
-	};
-};
+	return { kind: 'titles' as const, results, shelves };
+}

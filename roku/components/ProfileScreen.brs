@@ -1,4 +1,7 @@
 sub init()
+    bindLook({
+        lookLabel1: { color: "ink", font: "LargeBold" }
+    })
     m.people = m.top.findNode("people")
     m.people.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
@@ -14,7 +17,7 @@ end sub
 
 ' "#e994c2" (as Catalog keeps it) → "0xE994C2FF" (as the Roku draws it).
 function rokuColor(color as String) as String
-    if Left(color, 1) <> "#" or Len(color) <> 7 then return "0xE994C2FF"
+    if Left(color, 1) <> "#" or Len(color) <> 7 then return lookPalette().accent
     return "0x" + UCase(Mid(color, 2)) + "FF"
 end function
 
@@ -34,7 +37,7 @@ sub onProfiles(event as Object)
     ' Add profile, at the end (Catalog keeps eight at most).
     m.canAdd = m.list.Count() < 8
     if m.canAdd then
-        item = contentItem({ kind: "profile", color: "0x2A3330FF", under: "Add profile", progress: 0.0 })
+        item = contentItem({ kind: "profile", color: lookPalette().rule, under: "Add profile", progress: 0.0 })
         item.title = "+"
         content.appendChild(item)
     end if

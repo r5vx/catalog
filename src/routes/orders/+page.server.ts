@@ -4,7 +4,7 @@ import { resolveOrder, warmFranchiseSuggestions, counts, isFinished } from '$lib
 import { titleProgress } from '$lib/orderProgress';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = () => {
 	const mine = myWatchOrders();
 	warmFranchiseSuggestions();
 
@@ -31,16 +31,6 @@ export const load: PageServerLoad = async () => {
 	return {
 		...libraryHeaderData(),
 		mine,
-		// Saved answers come back in a moment, so normally the page waits and shows up complete.
-		// Only a first look-up (nothing saved yet) is streamed in behind a loading line.
-		franchises: (await readyWithin(lookingUp, 1500)) ?? lookingUp
+		franchises: lookingUp
 	};
 };
-
-/** The answer if it arrives in time, otherwise undefined (the promise carries on). */
-function readyWithin<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-	return Promise.race([
-		promise.catch(() => undefined),
-		new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))
-	]);
-}

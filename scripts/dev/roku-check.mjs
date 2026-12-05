@@ -5,8 +5,7 @@ import ts from 'typescript';
 import { videoFromShare } from '../../src/lib/youtubeDevice.ts';
 
 // Run with node --test scripts/dev/roku-check.mjs. Mock upstream responses, not the Roku routes.
-function route(name, mocks = {}) {
-	const file = new URL(`../../src/routes/api/roku/${name}/+server.ts`, import.meta.url);
+function loadTs(file, mocks = {}) {
 	const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
 		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
 	});
@@ -20,8 +19,53 @@ function route(name, mocks = {}) {
 		throw new Error(`Missing test dependency: ${id}`);
 	};
 	new Function('exports', 'require', outputText)(exports, load);
-	return exports.GET;
+	return exports;
 }
+
+function route(name, mocks = {}) {
+	return loadTs(new URL(`../../src/routes/api/roku/${name}/+server.ts`, import.meta.url), mocks).GET;
+}
+
+test('hello sends only the resolved public look and preserves Roku update states', async () => {
+	const { rokuLook } = loadTs(new URL('../../src/lib/rokuLook.ts', import.meta.url), {
+		'./accent': await import('../../src/lib/accent.ts'),
+		'./customTheme': await import('../../src/lib/customTheme.ts')
+	});
+	const { ROKU_APP_VERSION } = await import('../../src/lib/rokuApp.ts');
+	let installing = true;
+	const settings = { theme: 'custom', accentColor: ' #121212 ', customTheme: '{"paper":"#ABCDE1","ink":"invalid"}', pinHash: 'not-public' };
+	const hello = route('hello', {
+		'node:os': { hostname: () => 'test-pc' },
+		'$lib/server/settings': { readSettings: () => settings },
+		'$lib/rokuApp': { ROKU_APP_VERSION },
+		'$lib/rokuLook': { rokuLook },
+		'$lib/server/rokuInstall': { updateRokuIfOld: async (address) => {
+			assert.equal(address, '192.168.0.42');
+			return installing;
+		} }
+	});
+	const event = { getClientAddress: () => '192.168.0.42' };
+	const pending = await (await hello(event)).json();
+	assert.equal(pending.updating, true);
+	assert.equal(pending.rokuApp, undefined);
+	assert.equal(pending.pin, true);
+	assert.doesNotMatch(JSON.stringify(pending), /not-public/);
+	assert.equal(pending.look.paper, '#abcde1');
+	assert.equal(pending.look.ink, '#e7ede9');
+	assert.equal(pending.look.accent, '#121212');
+	assert.equal(pending.look.accentInk, '#ffffff');
+	installing = false;
+	settings.theme = 'light';
+	settings.accentColor = 'invalid';
+	const ready = await (await hello(event)).json();
+	assert.equal(ready.updating, undefined);
+	assert.equal(ready.rokuApp, ROKU_APP_VERSION);
+	assert.match(ready.rokuAppHow, /Remember it/);
+	assert.equal(ready.look.theme, 'light');
+	assert.equal(ready.look.paper, '#f1f3f1');
+	assert.equal(ready.look.accent, rokuLook({}).accent);
+	assert.equal(rokuLook({ theme: 'black' }).paper, '#000000');
+});
 
 const base = 'http://catalog.test';
 const cookie = 'catalog_profile=2; catalog_auth=synthetic-token';

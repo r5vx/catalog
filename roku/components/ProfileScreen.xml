@@ -10,8 +10,9 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/ProfileScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
-        <Label text="Who's watching?" translation="[0, 250]" width="1920" horizAlign="center" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
+        <Label id="lookLabel1" text="Who's watching?" translation="[0, 250]" width="1920" horizAlign="center" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
         <MarkupGrid id="people" translation="[0, 420]" itemComponentName="TileItem" numColumns="6" numRows="1" itemSize="[220, 300]" itemSpacing="[50, 0]" drawFocusFeedback="false" />
     </children>
 </component>

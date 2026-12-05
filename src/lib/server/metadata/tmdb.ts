@@ -950,6 +950,53 @@ export interface CastMember {
 	name: string;
 	character: string;
 	photo: string | null;
+	/** How old they were when it came out (withAges); missing when their birthday isn't known. */
+	age?: number;
+}
+
+/** A person's birthday and day of death on TMDB ('' when it doesn't know), kept half a year. */
+async function bornOf(id: number): Promise<{ born: string; died: string } | null> {
+	const key = `tmdb-born1|${id}`;
+	const kept = getOrderCache(key);
+	if (kept && Date.now() - kept.at < 180 * 24 * 60 * 60 * 1000) return kept.value as { born: string; died: string };
+	const person = await tmdbGet<{ birthday?: string | null; deathday?: string | null }>(`/person/${id}`);
+	if (!person) return null;
+	const value = { born: person.birthday ?? '', died: person.deathday ?? '' };
+	saveOrderCache(key, value, Date.now());
+	return value;
+}
+
+const isDay = (text: string | undefined | null): text is string => Boolean(text && /^\d{4}-\d{2}-\d{2}$/.test(text));
+
+/** Whole years from one YYYY-MM-DD day to another. */
+function yearsBetween(from: string, to: string): number {
+	const [fy, fm, fd] = from.split('-').map(Number);
+	const [ty, tm, td] = to.split('-').map(Number);
+	return ty - fy - (tm < fm || (tm === fm && td < fd) ? 1 : 0);
+}
+
+/**
+ * Each cast member's age on `date` (the film's release, the episode's first showing), from their
+ * birthday. Nobody's given one for a day after they died (old footage). Birthdays are asked six at
+ * a time and kept; any not known within 4 seconds are left out this time and there the next.
+ */
+export async function withAges(cast: CastMember[], date: string | undefined): Promise<CastMember[]> {
+	if (!isDay(date) || !cast.length) return cast;
+	const ages = new Map<number, number>();
+	let next = 0;
+	const work = Promise.all(
+		Array.from({ length: Math.min(6, cast.length) }, async () => {
+			while (next < cast.length) {
+				const member = cast[next++];
+				const born = await bornOf(member.id).catch(() => null);
+				if (!born || !isDay(born.born) || (isDay(born.died) && born.died < date)) continue;
+				const age = yearsBetween(born.born, date);
+				if (age >= 0 && age < 120) ages.set(member.id, age);
+			}
+		})
+	);
+	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, 4000))]);
+	return cast.map((member) => (ages.has(member.id) ? { ...member, age: ages.get(member.id) } : member));
 }
 
 export async function fetchCast(
@@ -967,15 +1014,14 @@ export async function fetchCast(
 			if (!id) return [];
 		}
 
-		const creditsUrl = new URL(`${BASE}/${type}/${id}/credits`);
-		const creditsResp = await fetch(creditsUrl, authorize(creditsUrl, key));
-		if (!creditsResp.ok) return [];
+		// The title with its credits: a film's release day gives each actor's age then.
+		const found = await tmdbGet<{
+			release_date?: string;
+			credits?: { cast?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[] };
+		}>(`/${type}/${id}`, { append_to_response: 'credits' });
+		if (!found) return [];
 
-		const credits = (await creditsResp.json()) as {
-			cast?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[];
-		};
-
-		return (credits.cast ?? [])
+		const cast = (found.credits?.cast ?? [])
 			.sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
 			.slice(0, 30)
 			.map((c) => ({
@@ -984,6 +1030,8 @@ export async function fetchCast(
 				character: c.character,
 				photo: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
 			}));
+		// (A whole show's cast has no one day: ages go with an episode's, fetchEpisodeCast.)
+		return type === 'movie' ? withAges(cast, found.release_date) : cast;
 	} catch {
 		return [];
 	}
@@ -1034,7 +1082,7 @@ export async function fetchEpisodeCast(
 		const seen = new Set<number>();
 		const unique = all.filter(c => { if (seen.has(c.id)) return false; seen.add(c.id); return true; });
 
-		return unique
+		const cast = unique
 			.sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
 			.slice(0, 30)
 			.map((c) => ({
@@ -1043,6 +1091,7 @@ export async function fetchEpisodeCast(
 				character: c.character + (c.isGuest ? ' (Guest)' : ''),
 				photo: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
 			}));
+		return withAges(cast, credits?.air_date);
 	} catch {
 		return [];
 	}

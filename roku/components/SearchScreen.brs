@@ -1,4 +1,8 @@
 sub init()
+    bindLook({
+        lookLabel1: { color: "ink", font: "LargeBold" }
+        status: { color: "soft", font: "Small" }
+    })
     m.keyboard = m.top.findNode("keyboard")
     m.results = m.top.findNode("results")
     m.status = m.top.findNode("status")
@@ -8,6 +12,14 @@ sub init()
     m.results.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
     m.asked = ""
+    gridLook()
+    m.global.observeFieldScoped("look", "gridLook")
+end sub
+
+sub gridLook()
+    size = posterDimensions(220, 315)
+    m.results.itemSize = size
+    m.results.numColumns = Int(1100 / size[0])
 end sub
 
 sub onFocus()

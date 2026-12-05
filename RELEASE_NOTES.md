@@ -12,6 +12,45 @@ without both.
 
 ## Unreleased
 
+## 4.11.0 — 2026-12-05 — Smarter game search, louder dialogue and Roku looks
+
+### New
+
+- **Player** the Cast tab shows how old each actor was when the film or episode came out.
+- **Roku** Catalog can remember a Roku's developer password, and the Roku then updates to the newest Catalog app by itself when it opens Catalog. Tick "Remember it" when installing from Settings → TV and phones.
+- **Roku** Settings → Look lets you change the background, accent colour, text and poster sizes, and banner fade. Choose Same as the computer to use its theme and accent, including custom theme colours.
+- **Freeze Frame** wrong guesses can show Same director and Same studio alongside Same series.
+- **Games** recent friend high scores appear at the top of the leaderboard. Select a score to open its exact game and settings.
+
+### Improved
+
+- **Navigation** Games, Friends, library tabs, Watch list and Browse open without waiting for artwork or unrelated lookups.
+- **Updates** stay in Catalog's own look until the new version opens, with a real progress bar, instead of switching to the Windows installer halfway.
+- **Player** a film or episode now ends where its closing credits start, when they're known, instead of at 95%. Leaving in the credits marks it watched, offers "Rate it" (even for a film added to your library as it ended), and no longer leaves it under Now playing.
+- **Freeze Frame** films you've already guessed this round no longer show up in the guess box.
+- **Catasong** the round and audio can load without waiting for the background album covers.
+- **Catasong and Anisong** guess searches show up to 12 suggestions, with close title matches first. Unavailable search is separate from no matches.
+
+### Fixed
+
+- **Endless games** Freeze Frame keeps the current streak when loading the next round and counts each win once. Freeze Frame, Catasong and Anisong go through each profile’s available pool before repeating.
+- **Subtitles** auto-timing can follow larger jumps between different edits when it has enough dialogue on both sides. It no longer guesses a speed change from just a few minutes of a film or carries a fit into stretches it hasn't heard. Failed or short audio pieces are skipped and retried instead of counted as heard.
+- **Subtitles** Retime replaces an in-progress word-timing job so an older answer can't undo it. Timing by hand keeps a fixed offset, independent of auto-timing's speed, and remembers a manual 0 s when you resume.
+- **Subtitles** auto-timing applies a confident fit as soon as it covers the part you're watching, without waiting for the separate word check. A later fit can still improve it.
+- **Roku** captions use the updated timing when the listening changes and switch offsets at the right point in the video.
+- **Freeze Frame** the frame numbers under the picture are centered in their buttons again.
+- **Freeze Frame** frames no longer show as a broken picture. A round's six frames are downloaded before it starts, and a frame that still doesn't load is tried again, then offers Retry.
+- **Freeze Frame** title search ranks close matches first, handles punctuation and release years, and distinguishes an unavailable search from no matches. Same-series hints no longer wait for Film Grab.
+- **Freeze Frame** new rounds start with subtler shots and save more obvious clues for later, even on Easy. The frames are still real shots from the film, not posters or promotional images.
+- **Freeze Frame** franchise searches can find films whose titles leave out the series name. The answer shows the collection and uses a matching alternate title from TMDB when available.
+- **Freeze Frame** finds titles with or without a leading article, such as “Avengers” for “The Avengers”.
+- **Freeze Frame** recognizes short collection searches like “Bond” and “007”, including “007 Spectre”, and puts the series first in the answer details.
+- **Freeze Frame** keeps matching series films in search, puts widely seen films ahead of obscure tie-ins, and leaves unreleased titles out.
+- **Freeze Frame** Hard draws from Movie Screencaps as well as Film Grab, bringing in films outside the most-voted lists. My movies can also use the extra frame source.
+- **Player volume** 100% leaves the audio unchanged. Higher settings bring up dialogue more without letting loud peaks clip. When a direct movie or episode file won't let the browser access its audio, Catalog retries through its own server so volume boost can still work.
+- **Catasong and Anisong** repeated guess inputs no longer submit overlapping guesses. Clearing or dismissing the Catasong guess box discards older results, and Anisong search matches accented names even when typed without accents.
+- **Updates** installing an update no longer shows a "JavaScript error occurred in the main process" box as Catalog closes.
+
 ## 4.10.1 — 2026-12-04 — Games in the sidebar, Freeze Frame and every Marvel title
 
 ### New

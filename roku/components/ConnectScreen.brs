@@ -1,4 +1,10 @@
 sub init()
+    bindLook({
+        lookLabel1: { color: "ink", font: "LargeBold" }
+        status: { color: "soft", font: "Medium" }
+        choices: { color: "ink", font: "Medium", focusedFont: "MediumBold" }
+        hint: { color: "faint", font: "Small" }
+    })
     m.status = m.top.findNode("status")
     m.choices = m.top.findNode("choices")
     m.choices.observeField("itemSelected", "onChoice")
@@ -77,6 +83,7 @@ sub onHello(event as Object)
         return
     end if
     m.needsPin = answer.data.pin = true
+    readDesktopLook(answer.data.look)
     if not m.needsPin then m.global.token = ""
     ' Whether the PIN sign-in kept from before still works (asked for who's watching).
     m.profilesAsk = api("/api/roku/profiles", {}, "onProfiles")

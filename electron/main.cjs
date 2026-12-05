@@ -5,7 +5,7 @@
  * file starts the server quietly in the background, waits for it to answer,
  * and shows the window — so from your side it opens like any other program.
  */
-const { app, BrowserWindow, shell, Menu, session, components } = require('electron');
+const { app, BrowserWindow, shell, Menu, session, components, nativeImage } = require('electron');
 const { openMini, closeMini } = require('./miniPlayer.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
@@ -13,7 +13,7 @@ const { captureYouTube } = require('./youtubeHelper.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
 const { captureLive } = require('./liveCapture.cjs');
 const { solveTurnstile, closeTurnstile } = require('./turnstileSolver.cjs');
-const { fork } = require('node:child_process');
+const { fork, spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -197,13 +197,25 @@ function startTvDiscovery() {
 		});
 		tvDiscovery.on('error', (error) => {
 			console.warn('[tv] discovery off:', error.message);
-			tvDiscovery?.close();
-			tvDiscovery = null;
+			stopTvDiscovery();
 		});
 		tvDiscovery.bind(TV_DISCOVERY_PORT);
 	} catch (error) {
 		console.warn('[tv] discovery off:', error.message);
 	}
+}
+
+/**
+ * Closes the TV finder. Safe to call more than once: quitting to install an update runs the quit
+ * steps twice, and closing an already closed socket threw "ERR_SOCKET_DGRAM_NOT_RUNNING" as a
+ * JavaScript error box (owner, 2026-12-04).
+ */
+function stopTvDiscovery() {
+	const socket = tvDiscovery;
+	tvDiscovery = null;
+	try {
+		socket?.close();
+	} catch {}
 }
 
 /*
@@ -1592,7 +1604,13 @@ function startServer() {
 			if (message.auto) updateLog(`installing ${readyVersion} at night`);
 			if (!readyVersion || restartingForUpdate) return;
 			restartingForUpdate = true;
-			if (window && !message.auto) {
+			// Installed without Windows' installer window wherever no permission prompt is needed
+			// (Catalog installed for this account): Catalog's own Updating window shows instead,
+			// from when it closes until the new version opens (owner, 2026-12-04: the installer's
+			// grey look took over halfway). Where Windows must ask, its installer still shows.
+			const quietly = canWriteAppFolder() && (Boolean(message.auto) || process.platform === 'win32');
+			if (quietly && !message.auto) showUpdatingWindow(readyVersion);
+			if (window && !message.auto && !quietly) {
 				const popup = new BrowserWindow({
 					parent: window, modal: true, width: 430, height: 235, resizable: false,
 					closable: false, autoHideMenuBar: true, title: 'Updating Catalog', icon: iconPath(),
@@ -1606,12 +1624,10 @@ function startServer() {
 				void popup.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
 			}
 			// Remembered, so the next start can tell whether it took (see reportFailedUpdate).
-			// Manual updates show the installer after Catalog quits. Only unattended updates are silent.
-			const quietly = Boolean(message.auto && canWriteAppFolder());
 			refreshShortcutIcons();
 			rememberUpdateAttempt();
 			try { session.defaultSession.flushStorageData(); } catch {}
-			updateLog(`installing ${readyVersion ?? '?'} over ${app.getVersion()}${quietly ? '' : ', with the installer window'}`);
+			updateLog(`installing ${readyVersion ?? '?'} over ${app.getVersion()}${quietly ? (message.auto ? '' : ', with Catalog\'s Updating window') : ', with the installer window'}`);
 			setTimeout(() => autoUpdater().quitAndInstall(quietly, true), message.auto ? 0 : 1800);
 		}
 
@@ -2164,6 +2180,30 @@ function updateLog(line) {
 }
 
 /** Whether Catalog can write to its own folder without asking Windows' permission. */
+/**
+ * Catalog's own Updating window (electron/updating.ps1), shown from when Catalog closes to install
+ * an update until the new version's window opens. Run from a copy outside the install folder,
+ * which the update replaces, with the app's icon beside it.
+ */
+function showUpdatingWindow(version) {
+	if (process.platform !== 'win32') return;
+	try {
+		const folder = path.join(os.tmpdir(), 'catalog-updating');
+		fs.mkdirSync(folder, { recursive: true });
+		const script = path.join(folder, 'updating.ps1');
+		fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'updating.ps1')));
+		const icon = path.join(folder, 'icon.png');
+		const image = nativeImage.createFromPath(iconPath());
+		if (!image.isEmpty()) fs.writeFileSync(icon, image.resize({ width: 96, height: 96, quality: 'best' }).toPNG());
+		const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
+			'-InstallDir', path.dirname(process.execPath), '-OldPid', String(process.pid), '-Version', String(version ?? '')];
+		if (!image.isEmpty()) args.push('-Icon', icon);
+		spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+	} catch (error) {
+		updateLog(`Updating window didn't open: ${error?.message ?? error}`);
+	}
+}
+
 function canWriteAppFolder() {
 	try {
 		// On Linux, Catalog runs from inside its AppImage (a read-only folder); an update replaces
@@ -2701,12 +2741,9 @@ if (!app.requestSingleInstanceLock()) {
 					return;
 				}
 
-				// Febbox: strip frame restrictions on subframes only
-				if (url.includes('febbox.com')) {
-					if (details.resourceType !== 'subFrame') {
-						callback({});
-						return;
-					}
+				// Febbox: strip frame restrictions on subframes only; native media still needs CORS.
+				const febbox = isFebbox(url);
+				if (febbox && details.resourceType === 'subFrame') {
 					const headers = { ...details.responseHeaders };
 					delete headers['x-frame-options'];
 					delete headers['X-Frame-Options'];
@@ -2717,9 +2754,9 @@ if (!app.requestSingleInstanceLock()) {
 				}
 
 				// External CDN (shegu.net, etc.): add CORS for media/XHR
-				if (details.resourceType === 'media' ||
+				if (details.resourceType === 'media' || (!febbox && (
 					details.resourceType === 'xmlhttprequest' ||
-					details.resourceType === 'other') {
+					details.resourceType === 'other'))) {
 					const headers = { ...details.responseHeaders };
 					// Replaced, not added beside the server's own (often "Access-Control-Allow-Origin"):
 					// two of them read as "*, *", which fails a CORS media request (2026-10-23).
@@ -3081,7 +3118,7 @@ if (!app.requestSingleInstanceLock()) {
 		}
 		// On a Mac, a downloaded update is swapped in now, for next time (as on Windows).
 		if (macUpdater?.isReady() && macUpdater.install({ restart: false })) rememberUpdateAttempt();
-		tvDiscovery?.close();
+		stopTvDiscovery();
 		stopServer();
 	});
 	app.on('quit', () => {

@@ -27,8 +27,10 @@ export async function readSoundTrack(playlistUrl: string, signal?: AbortSignal):
 	for (const line of playlist.split('\n').map((l) => l.trim())) {
 		if (line.startsWith('#EXTINF:')) length = parseFloat(line.slice(8));
 		else if (line && !line.startsWith('#')) {
+			if (!Number.isFinite(length) || length <= 0) return null;
 			pieces.push({ url: new URL(line, playlistUrl).href, at, length });
 			at += length;
+			length = 0;
 		}
 	}
 	return pieces.length ? { init: init ? new URL(init, playlistUrl).href : null, pieces, duration: at } : null;
@@ -37,8 +39,50 @@ export async function readSoundTrack(playlistUrl: string, signal?: AbortSignal):
 const initCache = new Map<string, Uint8Array<ArrayBuffer>>();
 
 /**
+ * One piece of the sound track, or an error. Three tries (1 s, then 3 s apart), and only a real
+ * answer counts: a refusal or an error page used to be decoded as if it were sound, so what was
+ * "heard" there was nothing, or noise in the wrong place, and still counted as heard. The Hunger
+ * Games' word timing (2026-12-04) kept only 2 of its 10 stretches, and timed the whole film from
+ * those two.
+ */
+async function pieceBytes(url: string, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+	let problem = '';
+	for (let attempt = 0; attempt < 3; attempt++) {
+		if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 1000 : 3000));
+		if (signal?.aborted) break;
+		try {
+			const response = await fetch(url, { signal });
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			// An error page or message, not sound ("<" or "{" first). The address type isn't asked:
+			// some sites send their pieces dressed as pictures or pages.
+			const first = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart();
+			const page = /^<(?:[!?]|[a-z][\w:-]*(?:\s|\/?>))|^(?:\{\s*["}]|\[\s*[{"])/i.test(first);
+			if (response.ok && bytes.length && !page) return bytes;
+			problem = `answered ${response.status}${page ? ' with a page' : ''}`;
+		} catch (error) {
+			if (signal?.aborted) break;
+			problem = String(error);
+		}
+	}
+	throw new Error(signal?.aborted ? 'stopped' : `a sound piece didn't load (${problem})`);
+}
+
+export class SoundPieceError extends Error {
+	constructor(readonly at: number, cause: unknown) {
+		super(String(cause), { cause });
+	}
+}
+
+export function soundCovers(sound: { expected: number; samples: Float32Array }, rate: number): boolean {
+	return sound.expected > 0 && sound.samples.length > 0 &&
+		Math.abs(sound.samples.length / rate - sound.expected) <= Math.max(0.12, sound.expected * 0.02);
+}
+
+/**
  * The sound from `from` to `to` seconds (whole pieces, so it may start a little earlier: `at`
- * says where), decoded by the browser at `rate` samples a second and made mono.
+ * says where), decoded by the browser at `rate` samples a second and made mono. `expected` is
+ * how long the pieces say they are, to tell sound that decoded short. Throws when a piece won't
+ * load (pieceBytes) rather than giving sound that isn't there.
  */
 export async function soundBetween(
 	track: SoundTrack,
@@ -46,25 +90,37 @@ export async function soundBetween(
 	to: number,
 	rate: number,
 	signal?: AbortSignal
-): Promise<{ at: number; samples: Float32Array }> {
+): Promise<{ at: number; samples: Float32Array; expected: number }> {
 	const pieces = track.pieces.filter((p) => p.at + p.length > from && p.at < to);
-	if (!pieces.length) return { at: from, samples: new Float32Array(0) };
+	if (!pieces.length) return { at: from, samples: new Float32Array(0), expected: 0 };
 	// Ten at a time: fifty at once ran Windows out of connection room (ERR_NO_BUFFER_SPACE),
 	// and six made a whole episode take a minute.
 	const parts: Uint8Array<ArrayBuffer>[] = new Array(pieces.length);
 	let next = 0;
-	await Promise.all(
-		Array.from({ length: Math.min(10, pieces.length) }, async () => {
-			while (next < pieces.length) {
-				const i = next++;
-				parts[i] = new Uint8Array(await (await fetch(pieces[i].url, { signal })).arrayBuffer());
-			}
-		})
-	);
+	const group = new AbortController();
+	const groupSignal = signal ? AbortSignal.any([signal, group.signal]) : group.signal;
+	try {
+		await Promise.all(
+			Array.from({ length: Math.min(10, pieces.length) }, async () => {
+				while (next < pieces.length && !groupSignal.aborted) {
+					const i = next++;
+					try {
+						parts[i] = await pieceBytes(pieces[i].url, groupSignal);
+					} catch (error) {
+						throw new SoundPieceError(pieces[i].at, error);
+					}
+				}
+			})
+		);
+		groupSignal.throwIfAborted();
+	} catch (error) {
+		group.abort();
+		throw error;
+	}
 	if (track.init) {
 		let init = initCache.get(track.init);
 		if (!init) {
-			init = new Uint8Array(await (await fetch(track.init, { signal })).arrayBuffer());
+			init = await pieceBytes(track.init, signal);
 			initCache.set(track.init, init);
 		}
 		// Fragmented MP4 sound is rewrapped as plain AAC frames first (aacFrames.ts). Catalog's
@@ -90,7 +146,7 @@ export async function soundBetween(
 		const channel = sound.getChannelData(c);
 		for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / sound.numberOfChannels;
 	}
-	return { at: pieces[0].at, samples: mono };
+	return { at: pieces[0].at, samples: mono, expected: pieces.reduce((sum, p) => sum + p.length, 0) };
 }
 
 /**
@@ -98,7 +154,7 @@ export async function soundBetween(
  * one where there's a choice: it's a quarter of the size of 5.1. Never a Dolby (AC-3/E-AC-3)
  * one: the browser can't decode those itself (Delicious in Dungeon's playlist has both kinds).
  */
-export async function soundTrackIn(masterUrl: string, language: string, signal?: AbortSignal): Promise<string | null> {
+export async function soundTrackIn(masterUrl: string, language: string, signal?: AbortSignal, rendition?: string): Promise<string | null> {
 	masterUrl = whole(masterUrl);
 	const resp = await fetch(masterUrl, { signal });
 	if (!resp.ok) return null;
@@ -114,6 +170,8 @@ export async function soundTrackIn(masterUrl: string, language: string, signal?:
 		const attr = (name: string) => m[1].match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? '';
 		return { lang: attr('LANGUAGE'), uri: attr('URI'), channels: attr('CHANNELS'), group: attr('GROUP-ID'), isDefault: /DEFAULT=YES/.test(m[1]) };
 	}).filter((t) => t.uri && !dolby.has(t.group) && !/ec-?3|ac-?3/i.test(t.group));
+	const selected = rendition && tracks.find((t) => new URL(t.uri, masterUrl).href === rendition);
+	if (selected) return rendition;
 	const same = tracks.filter((t) => (language ? t.lang === language : t.isDefault));
 	const pick = same.find((t) => t.channels === '2') ?? same[0] ?? tracks.find((t) => t.isDefault) ?? tracks[0];
 	return pick ? new URL(pick.uri, masterUrl).href : null;

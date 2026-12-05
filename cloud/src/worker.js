@@ -812,7 +812,10 @@ async function answer(request, env, ctx) {
 			if (!GAME_BOARD.test(board) || !Number.isFinite(best) || best < 0 || best > 1_000_000) continue;
 			if (before.get(board) === best) continue;
 			writes.push(
-				env.DB.prepare('INSERT INTO game_bests (account, board, best, at) VALUES (?, ?, ?, ?) ON CONFLICT (account, board) DO UPDATE SET best = excluded.best, at = excluded.at')
+				env.DB.prepare(`INSERT INTO game_bests (account, board, best, at) VALUES (?, ?, ?, ?)
+					ON CONFLICT (account, board) DO UPDATE SET best = excluded.best,
+					at = CASE WHEN excluded.best > game_bests.best THEN excluded.at ELSE 0 END
+					WHERE game_bests.best != excluded.best`)
 					.bind(account.id, board, best, now)
 			);
 		}
@@ -825,18 +828,23 @@ async function answer(request, env, ctx) {
 		await gamesTable(env.DB);
 		const [people, rows] = await env.DB.batch([
 			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM friends f JOIN accounts a ON a.id = f.b LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE f.a = ?').bind(account.id),
-			env.DB.prepare('SELECT account, board, best FROM game_bests WHERE account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1)').bind(account.id)
+			env.DB.prepare('SELECT account, board, best, at FROM game_bests WHERE account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1)').bind(account.id)
 		]);
 		const bests = new Map();
+		const bestAt = new Map();
 		for (const r of rows.results) {
 			if (!bests.has(r.account)) bests.set(r.account, {});
 			bests.get(r.account)[r.board] = r.best;
+			if (r.account !== account.id && r.best > 0 && r.at > 0) {
+				if (!bestAt.has(r.account)) bestAt.set(r.account, {});
+				bestAt.get(r.account)[r.board] = r.at;
+			}
 		}
 		return json({
 			me: { id: account.id, name: account.name, avatar: account.avatar ?? 0, bests: bests.get(account.id) ?? {} },
 			friends: people.results
 				.filter((r) => bests.has(r.id))
-				.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id) }))
+				.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id), bestAt: bestAt.get(r.id) ?? {} }))
 		});
 	}
 

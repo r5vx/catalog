@@ -25,9 +25,10 @@ const oldAlign = execFileSync('git', ['show', 'HEAD:src/lib/subtitleAlign.ts'], 
 const moduleUrl = script => 'data:text/javascript,' + encodeURIComponent(ts.transpileModule(script,
 	{ compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
 const ads = moduleUrl(get('src/lib/subtitleAds.ts'));
+const align = moduleUrl(get('src/lib/subtitleAlign.ts'));
 const [old, current, words] = await Promise.all([
-	import(moduleUrl(oldAlign)), import(moduleUrl(get('src/lib/subtitleAlign.ts'))),
-	import(moduleUrl(get('src/lib/wordTiming.ts').replace("from './subtitleAds'", `from ${JSON.stringify(ads)}`)))
+	import(moduleUrl(oldAlign)), import(align),
+	import(moduleUrl(get('src/lib/wordTiming.ts').replace("from './subtitleAds'", `from ${JSON.stringify(ads)}`).replace("from './subtitleAlign'", `from ${JSON.stringify(align)}`)))
 ]);
 const raw = readFileSync(sound);
 const audio = new Float32Array(raw.buffer, raw.byteOffset, raw.length / 4);
@@ -62,5 +63,5 @@ if (flags.includes('--words')) {
 		const result = await hear(audio.subarray(begin * 16000, (begin + 30) * 16000), { return_timestamps: 'word' });
 		points.push(...words.matchWords(cues, result.chunks.filter(c => c.timestamp[0] != null).map(c => ({ w: c.text, at: begin + c.timestamp[0] })), begin, begin + 30));
 	}
-	console.log(JSON.stringify({ whisperModelMs: load, whisperAndMatchMs: ms() - at, matches: points.length, fit: words.planFromMatches(points) }));
+	console.log(JSON.stringify({ whisperModelMs: load, whisperAndMatchMs: ms() - at, matches: points.length, fit: words.planFromMatches(points, audio.length / 16000) }));
 }

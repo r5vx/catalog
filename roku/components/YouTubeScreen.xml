@@ -13,8 +13,9 @@
     </interface>
     <script type="text/brightscript" uri="pkg:/components/YouTubeScreen.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />
+    <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
-        <Label text="YouTube" translation="[20, 64]" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
+        <Label id="lookLabel1" text="YouTube" translation="[20, 64]" font="font:LargeBoldSystemFont" color="0xE7EDE9FF" />
         <Label id="where" translation="[310, 76]" width="1400" font="font:MediumBoldSystemFont" color="0xA3B0A8FF" />
         <LabelList
             id="places"
