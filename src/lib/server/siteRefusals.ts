@@ -183,6 +183,17 @@ async function ensureAutoSolve(source: string): Promise<boolean> {
 }
 
 /**
+ * Pre-solves Showbox's Cloudflare check in the background on startup (and refreshes before its
+ * ~30-minute pass expires) so opening a movie doesn't hit a Cloudflare refusal banner first.
+ */
+export async function warmShowboxSession(): Promise<boolean> {
+	if (!process.send || readSettings().autoSolve === '0') return false;
+	const at = viaSession.get('Showbox');
+	if (at && Date.now() - at < 22 * 60_000) return true;
+	return ensureAutoSolve('Showbox').catch(() => false);
+}
+
+/**
  * A source's lookup: as a plain request, or, once its site refuses, through the desktop app's
  * browser session (Showbox: pages read in the session holding the person's pass; 7Movies: fetch
  * inside one of its pages). When Showbox refuses and auto-solve is on, the check is solved
@@ -193,6 +204,15 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 	const at = sessionRoute ? viaSession.get(source) : undefined;
 	if (at && Date.now() - at < SESSION_LASTS) {
 		const answer = await throughSession(source, url, ask);
+		if (answer && !refusedLately(source)) return answer;
+		// Pass expired mid-session: auto-solve once and retry through the session before refusing.
+		if (CHECK_PAGES[source] && readSettings().autoSolve !== '0') {
+			const solved = await ensureAutoSolve(source);
+			if (solved) {
+				const retry = await throughSession(source, url, ask);
+				if (retry) return retry;
+			}
+		}
 		if (answer) return answer;
 		if (refusedLately(source)) return new Response('', { status: 403 });
 	}
@@ -204,11 +224,13 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 		return response;
 	}
 	if (!(await isCloudflareRefusal(response))) return response;
-	noteRefusal(source);
-	if (!sessionRoute) return response;
+	if (!sessionRoute) {
+		noteRefusal(source);
+		return response;
+	}
 
 	// Auto-solve: when a CHECK_PAGES source (Showbox) is refused, solve its Cloudflare check
-	// automatically instead of waiting for the person to pass it in a window.
+	// automatically BEFORE marking refused so the UI doesn't flash a refusal while it solves.
 	if (CHECK_PAGES[source]) {
 		const solved = await ensureAutoSolve(source);
 		if (solved) {
@@ -217,6 +239,7 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 		}
 	}
 
+	noteRefusal(source);
 	return (await throughSession(source, url, ask)) ?? response;
 }
 

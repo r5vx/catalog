@@ -145,6 +145,11 @@
 		}
 	}
 
+	/* TopNav already shows the brand, sections, profile and + Add when the sidebar is off. */
+	:global(.has-top-nav) .title-row {
+		display: none;
+	}
+
 	.header-actions {
 		display: flex;
 		flex-wrap: wrap;

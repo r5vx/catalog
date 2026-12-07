@@ -85,13 +85,17 @@
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 38px;
+		gap: 18px;
 	}
 
 	section {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
 	}
 
 	.head {
@@ -118,16 +122,33 @@
 
 	.sizes li {
 		display: grid;
-		grid-template-columns: 150px 1fr auto;
-		gap: 12px;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: 16px;
+		row-gap: 2px;
 		align-items: baseline;
-		padding: 8px 0;
+		padding: 10px 0;
 		border-bottom: 1px solid var(--rule);
 		font-size: 0.92rem;
 	}
 
-	.sizes .faint {
+	.sizes li > span:first-child {
+		grid-column: 1;
+		grid-row: 1;
+		font-weight: 500;
+	}
+
+	.sizes li > .faint {
+		grid-column: 1;
+		grid-row: 2;
 		font-size: 0.82rem;
+	}
+
+	.sizes li > b {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		align-self: center;
+		white-space: nowrap;
+		text-align: right;
 	}
 
 	.of {
@@ -138,6 +159,10 @@
 	.sizes .total {
 		border-bottom: none;
 		font-weight: 600;
+	}
+
+	.sizes .total > b {
+		grid-row: 1;
 	}
 
 	.limit {

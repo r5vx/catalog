@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '$lib/arcade-game.css';
 	import GameSwitcher from '$lib/GameSwitcher.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	/*
 	 * Freeze Frame (Games → guess the movie): six frames from one film. The first is seen, and
 	 * each miss or skip shows the next; six tries. Another film of the same series shows yellow.
@@ -313,11 +314,15 @@
 				<div class="stats tabular">
 					<span class="stat"><strong>{streaks[level] ?? 0}</strong> streak</span>
 					{#if best[level]}<span class="stat faint">best {best[level]}</span>{/if}
+					<FriendTopScore board={`freeze|${level}`} />
 				</div>
-			{:else if !endless && round?.stats?.played}
+			{:else}
 				<div class="stats tabular">
-					<span class="stat"><strong>{round.stats.streak}</strong> day streak</span>
-					<span class="stat faint">best {round.stats.best}</span>
+					{#if round?.stats?.played}
+						<span class="stat"><strong>{round.stats.streak}</strong> day streak</span>
+						<span class="stat faint">best {round.stats.best}</span>
+					{/if}
+					<FriendTopScore board="freeze-day" />
 				</div>
 			{/if}
 

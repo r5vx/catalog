@@ -24,7 +24,18 @@ const { moveToThisAccount } = require('./moveInstall.cjs');
 const { destinationFor, moveData, readLocation } = require('./dataLocation.cjs');
 
 const controlDir = app.getPath('userData');
-const ownsInstance = app.requestSingleInstanceLock();
+const movingOnStart = process.argv.includes('--catalog-move-data');
+// When relaunching to move data, the previous instance may still be finishing shutdown and
+// releasing Chromium's single-instance lock; wait briefly before giving up.
+let ownsInstance = app.requestSingleInstanceLock();
+if (!ownsInstance && movingOnStart) {
+	const deadline = Date.now() + 10_000;
+	const wait = new Int32Array(new SharedArrayBuffer(4));
+	while (!ownsInstance && Date.now() < deadline) {
+		Atomics.wait(wait, 0, 0, 250);
+		ownsInstance = app.requestSingleInstanceLock();
+	}
+}
 let dataFolder = controlDir;
 const canMoveData = process.platform === 'win32' && app.isPackaged && !process.env.CATALOG_DB;
 if (ownsInstance && canMoveData) {
@@ -37,7 +48,7 @@ if (ownsInstance && canMoveData) {
 		dialog.showErrorBox('Catalog data is unavailable', 'Reconnect the drive containing your Catalog library and open Catalog again. No new library was created.');
 		app.exit(1);
 	}
-	if (process.argv.includes('--catalog-move-data')) {
+	if (movingOnStart) {
 		try {
 			const pending = path.join(controlDir, 'data-move.json');
 			const parent = JSON.parse(fs.readFileSync(pending, 'utf8'));
@@ -950,7 +961,7 @@ function passSiteCheck(name, url) {
  * Two at once at most (two TVs starting different things); the rest wait their turn.
  */
 const MOVY_OWN = /(^|\.)(movy\.sx|wecollege\.net)$/;
-const MOVY_AT_ONCE = 2;
+const MOVY_AT_ONCE = 4;
 /** Its servers that only have dubbed copies (the last five in its menu). */
 const MOVY_DUBS = new Set(['munich', 'berlin', 'paris', 'delhi', 'cancun']);
 /** Its dub servers by language: a profile with an audio language set asks only these (audioLanguage.ts). */
@@ -996,9 +1007,9 @@ function findOnMovyNow(pageUrl, onStop, dub) {
 			} catch {}
 			resolve(result);
 		};
-		// Its servers are tried one after another: an obscure film was found by the 12th, 21 s in,
-		// and getting through all the original-audio ones takes about 30 s.
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 50000);
+		// Its servers are tried one after another: most working titles appear within 5–21 s;
+		// cap at 24 s so missing/niche titles fail fast instead of stalling for 50 s.
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 24000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			movySession();
@@ -1108,7 +1119,7 @@ function findOnVidfastNow(pageUrl, onStop) {
 			} catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 30000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			vidfastSession();
@@ -1147,13 +1158,28 @@ function findOnVidfastNow(pageUrl, onStop) {
 /* ------------------------------------------------- Rive (rivestream.st): tries servers in order, plays first working one */
 
 const RIVE_OWN = /(^|\.)(rivestream\.(st|app|pro|cz)|mothership\.rivestream\.st)$/;
+const RIVE_BLOCKED_HOSTS = /(^|\.)(gstatic\.com|rezesubs\.com|google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|cloudflareinsights\.com|sentry\.io|image\.tmdb\.org)$/;
 let riveSessionReady = false;
+let riveWarmWin = null;
+let riveWarmBusy = false;
 
 function riveSession() {
 	const rive = session.fromPartition('persist:rive');
 	if (riveSessionReady) return rive;
 	riveSessionReady = true;
 	rive.setUserAgent(rive.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	rive.webRequest.onBeforeRequest((details, callback) => {
+		let host = '';
+		try {
+			host = new URL(details.url).hostname;
+		} catch {}
+		const own = RIVE_OWN.test(host);
+		const skip =
+			['image', 'font', 'stylesheet', 'media', 'ping', 'cspReport', 'websocket'].includes(details.resourceType) ||
+			(details.resourceType === 'subFrame' && !own) ||
+			RIVE_BLOCKED_HOSTS.test(host);
+		callback({ cancel: skip });
+	});
 	rive.setPermissionRequestHandler((_contents, _permission, done) => done(false));
 	// Its mothership API needs CORS headers for the page's fetch calls.
 	rive.webRequest.onHeadersReceived({ urls: ['*://mothership.rivestream.st/*'] }, (details, cb) => {
@@ -1169,48 +1195,113 @@ function riveSession() {
 	return rive;
 }
 
+function createRiveWindow() {
+	riveSession();
+	const win = new BrowserWindow({
+		show: false,
+		webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+	});
+	win.webContents.setAudioMuted(true);
+	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	win.webContents.on('will-navigate', (event, url) => {
+		if (url === 'about:blank') return;
+		try {
+			if (!RIVE_OWN.test(new URL(url).hostname)) event.preventDefault();
+		} catch {
+			event.preventDefault();
+		}
+	});
+	const dbg = win.webContents.debugger;
+	dbg.attach('1.3');
+	dbg.sendCommand('Network.enable').catch(() => {});
+	return win;
+}
+
+/** Pre-warms a hidden Rive renderer + Next.js bundle cache on startup so lookups skip cold boot. */
+function warmRiveWindow() {
+	if (quitting || riveWarmWin || riveWarmBusy) return;
+	try {
+		riveWarmBusy = true;
+		riveWarmWin = createRiveWindow();
+		riveWarmWin.on('closed', () => { riveWarmWin = null; riveWarmBusy = false; });
+		const done = () => {
+			if (!riveWarmBusy) return;
+			riveWarmBusy = false;
+			try {
+				if (riveWarmWin && !riveWarmWin.isDestroyed()) riveWarmWin.loadURL('about:blank').catch(() => {});
+			} catch {}
+		};
+		const t = setTimeout(done, 8000);
+		riveWarmWin.webContents.once('did-finish-load', () => { clearTimeout(t); done(); });
+		riveWarmWin.loadURL('https://rivestream.st/').catch(() => { clearTimeout(t); done(); });
+	} catch {
+		riveWarmBusy = false;
+	}
+}
+
+app.whenReady().then(() => {
+	setTimeout(() => warmRiveWindow(), 5_000);
+});
+
+app.on('before-quit', () => {
+	try { if (riveWarmWin && !riveWarmWin.isDestroyed()) riveWarmWin.destroy(); } catch {}
+	riveWarmWin = null;
+});
+
 function findOnRiveNow(pageUrl, onStop) {
 	return new Promise((resolve) => {
 		let win = null;
+		let reused = false;
 		let finished = false;
+		let onMessage = null;
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
 			clearTimeout(timer);
 			try {
-				if (win && !win.isDestroyed()) win.destroy();
-			} catch {}
+				if (win && !win.isDestroyed()) {
+					if (onMessage) win.webContents.debugger.removeListener('message', onMessage);
+					if (reused) {
+						riveWarmBusy = false;
+						win.loadURL('about:blank').catch(() => {});
+					} else {
+						win.destroy();
+					}
+				} else if (reused) {
+					riveWarmWin = null;
+					riveWarmBusy = false;
+				}
+			} catch {
+				if (reused) riveWarmBusy = false;
+			}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 45000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
-			riveSession();
-			win = new BrowserWindow({
-				show: false,
-				webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
-			});
-			win.webContents.setAudioMuted(true);
-			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-			win.webContents.on('will-navigate', (event, url) => {
-				try {
-					if (!RIVE_OWN.test(new URL(url).hostname)) event.preventDefault();
-				} catch {
-					event.preventDefault();
+			if (!riveWarmBusy) {
+				if (!riveWarmWin || riveWarmWin.isDestroyed()) {
+					riveWarmWin = createRiveWindow();
+					riveWarmWin.on('closed', () => { riveWarmWin = null; riveWarmBusy = false; });
 				}
-			});
-			const dbg = win.webContents.debugger;
-			dbg.attach('1.3');
-			dbg.sendCommand('Network.enable').catch(() => {});
-			dbg.on('message', (_event, method, params) => {
+				win = riveWarmWin;
+				riveWarmBusy = true;
+				reused = true;
+			} else {
+				win = createRiveWindow();
+			}
+			onMessage = (_event, method, params) => {
 				if (method !== 'Network.responseReceived') return;
 				const { url, status, mimeType } = params.response;
+				if (status !== 200 || !url) return;
 				let host = '';
 				try {
 					host = new URL(url).hostname;
 				} catch {}
-				if (status === 200 && /mpegurl/i.test(mimeType) && !RIVE_OWN.test(host)) finish({ url });
-			});
+				if (RIVE_OWN.test(host)) return;
+				if (/mpegurl/i.test(mimeType) || /\.m3u8(\?|$)|\/m3u8\?url=/i.test(url)) finish({ url });
+			};
+			win.webContents.debugger.on('message', onMessage);
 			win.loadURL(pageUrl).catch(() => {});
 		} catch (e) {
 			finish({ url: '', error: e.message });

@@ -175,7 +175,7 @@ function warmFilmLinks(title: string, year: string, tmdb: number): void {
 		if (!sourceHasNot('7Movies', what)) void vidriftStream(`vidrift:movie:${id}:0:0:avc`).catch(() => {});
 		if (!sourceHasNot('Movy', what)) void movyStream(`movy:movie:${id}:0:0`, false, { start: wanted, keep: wanted }).catch(() => {});
 		if (!sourceHasNot('Vidfast', what)) void vidfastStream(`vidfast:movie:${id}:0:0`).catch(() => {});
-		void riveStream(`rive:movie:${id}:0:0`).catch(() => {});
+		if (!sourceHasNot('Rive', what)) void riveStream(`rive:movie:${id}:0:0`).catch(() => {});
 	}).catch(() => {});
 }
 
@@ -210,6 +210,8 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 			if (!copy.shareKey) continue;
 			if (copy.source === '7Movies') vidriftStream(copy.shareKey).catch(() => null);
 			else if (copy.source === 'Movy') movyStream(copy.shareKey, false, { start: stillWanted, keep: stillWanted }).catch(() => null);
+			else if (copy.source === 'Vidfast') vidfastStream(copy.shareKey).catch(() => null);
+			else if (copy.source === 'Rive') riveStream(copy.shareKey).catch(() => null);
 		}
 		// 7Movies' copy the player will pick: its first minutes fetched onto this computer now, so
 		// Play starts on pieces already here (its server is slow over ones nobody has asked for yet).

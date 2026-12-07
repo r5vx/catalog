@@ -1,7 +1,7 @@
 import { filmHit } from '../release';
 import { ambiguousRelease } from './seriesIdentity';
 import { publisherMatches } from './sources/official';
-import { archiveMovies } from './sources/archive';
+import { archiveMovies, archiveSeriesFiles, hasArchiveSeries } from './sources/archive';
 import { discoveredFilmCopies } from './sources/freeFilms';
 import { cachedListing } from './sources/videoListing';
 import { channelFiles } from './sources/channels';
@@ -330,7 +330,9 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 				noted(list, 'Internet Archive', reviewed ? Promise.resolve(true) : discovered.then(copies => copies.some(copy => copy.source === 'Internet Archive'))),
 				...(process.env.YOUTUBE_API_KEY ? [noted(list, 'YouTube (free)', discovered.then(copies => copies.some(copy => copy.source === 'YouTube (free)')))] : [])
 			];
-		})() : []),
+		})() : type === 'tv' ? [
+			noted(list, 'Internet Archive', hasArchiveSeries(title, year) ? Promise.resolve(true) : archiveSeriesFiles(title, year, 6000).then((m) => m.size > 0).catch(() => false))
+		] : []),
 		noted(list, '7Movies', on7Movies(title, type, year)),
 		noted(list, 'Aniwave', onAniwave(title, type, year)),
 		noted(list, 'HiAnime', onHianime(title, type, year)),
@@ -445,7 +447,6 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime';
 	if (animeOnly && !anime) return 'skip';
 	if ((source === 'HiAnime' || source === 'KickAssAnime') && kind === 'movie') return 'skip';
-	if (source === 'Internet Archive' && kind !== 'movie') return 'skip';
 	// Tubi and Xumo answer from their whole list, which takes minutes to make the first time: a
 	// "no" said before it's ready would be wrong, so the scan asks again later.
 	if (source === 'Tubi' && !(await tubiCatalogCounts())) return 'not ready';
@@ -472,6 +473,9 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'Plex': return onPlex(title, kind, year, show);
 			case 'Pluto TV': return onPluto(title, kind, year, show);
 			case 'Internet Archive':
+				if (kind === 'tv') {
+					return hasArchiveSeries(title, year) || (await archiveSeriesFiles(title, year, 8000)).size > 0;
+				}
 				return archiveMovies(title, year).length > 0 ||
 					(await discoveredFilmCopies(id, title, year)).some((copy) => copy.source === 'Internet Archive');
 			case 'YouTube': {

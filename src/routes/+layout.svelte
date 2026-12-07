@@ -9,6 +9,7 @@
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
 	import RatePrompt from '$lib/RatePrompt.svelte';
 	import SideNav from '$lib/SideNav.svelte';
+	import TopNav from '$lib/TopNav.svelte';
 	import WatchPlayer from '$lib/WatchPlayer.svelte';
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import ChatOverlay from '$lib/ChatOverlay.svelte';
@@ -17,6 +18,8 @@
 	import { navigating, page } from '$app/state';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { rememberBeforeSettings } from '$lib/nav';
+	import { preloadLive } from '$lib/live';
+	import { preloadSettings } from '$lib/settingsCache';
 	import { onMount, untrack } from 'svelte';
 	import { isTv, startTv } from '$lib/tv';
 	import { startGamepad } from '$lib/gamepad';
@@ -57,7 +60,7 @@
 		}
 		const local = discordLocal.override;
 		const preference = local?.profile === profile ? local.preference : saved;
-		const activity = preference.enabled ? (onWatch ? discordPlayback.activity : gameActivity(page.url.pathname)) : null;
+		const activity = preference.enabled ? (onWatch ? discordPlayback.activity : preference.hideGames ? null : gameActivity(page.url.pathname)) : null;
 		reportDiscord({ ...preference, profile, activity });
 	});
 
@@ -163,6 +166,15 @@
 		}).catch(() => {});
 	});
 
+	onMount(() => {
+		const t1 = setTimeout(() => void preloadLive(), 800);
+		const t2 = setTimeout(() => void preloadSettings(false), 400);
+		return () => {
+			clearTimeout(t1);
+			clearTimeout(t2);
+		};
+	});
+
 	// Opening Settings from anywhere: remember the page and scroll position to go back to.
 	// Pages slow to come up on a TV, reported with how long the computer itself took (problemReport.ts).
 	const slowPages = watchSlowPages();
@@ -229,8 +241,12 @@
 		style:transform-origin={backgroundFit ? `${backgroundFit.x}% ${backgroundFit.y}%` : null}
 	></div>
 {/if}
-{#if sideNav}<div style={accentCss}><SideNav /></div>{/if}
-<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} style={accentCss}>
+{#if sideNav}
+	<div style={accentCss}><SideNav /></div>
+{:else if !onWatch && !/^\/tv(\/|$)/.test(page.url.pathname)}
+	<div style={accentCss}><TopNav wide={!!data?.wideLayout} /></div>
+{/if}
+<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:has-top-nav={!sideNav && !onWatch && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
 	<!-- Shows a click was heard while the next page loads; hidden for quick ones. -->
 	{#if navigating.to}
 		<div class="nav-progress" aria-hidden="true"></div>

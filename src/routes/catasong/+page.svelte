@@ -17,6 +17,7 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
 	import type { PageData } from './$types';
 
@@ -182,7 +183,22 @@
 
 	function pickMode(mode: string) {
 		if (mode === data.mode) return;
+		if (mode === 'daily') pickFromFour = false;
 		void goto(hrefFor(data.genre, mode), { replaceState: true, noScroll: true, keepFocus: true });
+	}
+
+	function chooseAnswerMode(toChoice: boolean) {
+		if (pickFromFour === toChoice) return;
+		if (!toChoice && endlessMode && !done && sawChoicesFor === roundKey) {
+			if (endlessStreak >= 3 && !window.confirm(`Switching to Type it will end your current streak of ${endlessStreak} and start a new song. Switch anyway?`)) {
+				return;
+			}
+			pickFromFour = false;
+			sawChoicesFor = null;
+			void nextSong();
+			return;
+		}
+		pickFromFour = toChoice;
 	}
 
 	async function pickTyped(event: SubmitEvent) {
@@ -393,10 +409,11 @@
 					<button type="button" class:active={endlessMode} onclick={() => pickMode('endless')}>Endless</button>
 				</div>
 				<div class="modes" role="group" aria-label="How you answer">
-					<button type="button" class:active={pickFromFour} onclick={() => (pickFromFour = true)}>Multiple choice</button>
-					<button type="button" class:active={!pickFromFour} disabled={!done && sawChoicesFor === roundKey} title={!done && sawChoicesFor === roundKey ? 'The choices were shown for this song' : undefined} onclick={() => (pickFromFour = false)}>Type it</button>
+					<button type="button" class:active={pickFromFour} onclick={() => chooseAnswerMode(true)}>Multiple choice</button>
+					<button type="button" class:active={!pickFromFour} disabled={!endlessMode && !done && sawChoicesFor === roundKey} title={!endlessMode && !done && sawChoicesFor === roundKey ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
 				</div>
 				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
+				<FriendTopScore board={`${endlessMode ? 'catasong' : 'catasong-day'}|${data.genre}|${pickFromFour ? 'choice' : 'typed'}`} />
 				<div class="volume"><VolumeSlider {player} /></div>
 			</div>
 

@@ -12,6 +12,7 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
+import { noteSourceAnswer } from '../sourceAnswers';
 
 const SITE = 'https://rivestream.st';
 const MINUTE = 60 * 1000;
@@ -42,6 +43,7 @@ const pageFor = (what: What) =>
 const known = new Map<string, { at: number; url: string | null }>();
 const asking = new Map<string, Promise<string | null>>();
 const POSITIVE = 5 * MINUTE;
+const NEGATIVE = 30 * MINUTE;
 
 export function confirmedRive(what: What): FileOption[] {
 	const kept = known.get(riveShareKey(what));
@@ -54,7 +56,7 @@ export function riveStream(shareKey: string, fresh = false): Promise<string | nu
 	const kept = known.get(shareKey);
 	if (kept && !fresh) {
 		const age = Date.now() - kept.at;
-		if (kept.url ? age < POSITIVE : age < MINUTE) return Promise.resolve(kept.url);
+		if (kept.url ? age < POSITIVE : age < NEGATIVE) return Promise.resolve(kept.url);
 	}
 	const under = asking.get(shareKey);
 	if (under) return under;
@@ -63,9 +65,13 @@ export function riveStream(shareKey: string, fresh = false): Promise<string | nu
 			if (url) {
 				trustVideoHost(url, 'rive');
 				known.set(shareKey, { at: Date.now(), url });
+				noteSourceAnswer('Rive', what, true);
 				return url;
 			}
-			if (error !== 'cancelled') known.set(shareKey, { at: Date.now(), url: null });
+			if (error !== 'cancelled') {
+				known.set(shareKey, { at: Date.now(), url: null });
+				noteSourceAnswer('Rive', what, false);
+			}
 			return null;
 		})
 		.finally(() => asking.delete(shareKey));

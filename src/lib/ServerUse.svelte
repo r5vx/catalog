@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { settingsCache } from '$lib/settingsCache';
 
 	/**
 	 * Settings → Online, owner only: how much the meeting point (Cloudflare) is used each day,
@@ -24,18 +25,19 @@
 		{ key: 'rowsWritten', label: 'Rows written' }
 	];
 
-	let days = $state<Day[]>([]);
-	let features = $state<Record<string, Record<string, number>>>({});
-	let installations = $state<Installations | null>(null);
-	let limits = $state<Limits>({ requests: 100_000, rowsRead: 5_000_000, rowsWritten: 100_000 });
+	const cached = settingsCache.serverUse;
+	let days = $state<Day[]>((cached?.days as Day[]) ?? []);
+	let features = $state<Record<string, Record<string, number>>>(cached?.features ?? {});
+	let installations = $state<Installations | null>((cached?.installations as Installations | null) ?? null);
+	let limits = $state<Limits>((cached?.limits as Limits | null) ?? { requests: 100_000, rowsRead: 5_000_000, rowsWritten: 100_000 });
 	let problem = $state('');
-	let loading = $state(true);
+	let loading = $state(!cached);
 	let measure = $state<Measure>('requests');
 	let hovered = $state<number | null>(null);
 	let showTable = $state(false);
 
 	async function load() {
-		loading = true;
+		if (!days.length) loading = true;
 		const answer = await fetch('/api/online/usage')
 			.then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => null) }))
 			.catch(() => null);
@@ -46,6 +48,7 @@
 			features = answer.data?.features ?? {};
 			installations = answer.data?.installations ?? null;
 			if (answer.data?.limits) limits = answer.data.limits;
+			settingsCache.serverUse = { days, features, installations, limits };
 		}
 	}
 	onMount(load);

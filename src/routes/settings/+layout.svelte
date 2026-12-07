@@ -5,10 +5,51 @@
 	import type { Snippet } from 'svelte';
 	import { p } from '$lib/altText';
 	import { pressedSection } from '$lib/codeBox.svelte';
+	import { preloadSettings } from '$lib/settingsCache';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { LayoutData } from './$types';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
 	const pm = $derived(page.data.altMode);
+	$effect(() => {
+		void preloadSettings(Boolean(data.owner));
+	});
+
+	const SUBTABS: Record<string, { label: string; tab: string }[]> = {
+		'/settings/library': [
+			{ label: 'Backup & Export', tab: 'backup' },
+			{ label: 'Storage & Cache', tab: 'storage' },
+			{ label: 'Files & Maintenance', tab: 'files' }
+		],
+		'/settings/playback': [
+			{ label: 'General', tab: 'general' },
+			{ label: 'Watch progress', tab: 'progress' },
+			{ label: 'Stall log', tab: 'stops' }
+		],
+		'/settings/devices': [
+			{ label: 'Watch on TV', tab: 'tv' },
+			{ label: 'Phones', tab: 'phones' },
+			{ label: 'PIN lock', tab: 'pin' }
+		],
+		'/settings/owner': [
+			{ label: 'Problem reports', tab: 'reports' },
+			{ label: 'Inventory', tab: 'inventory' },
+			{ label: 'Sources', tab: 'sources' },
+			{ label: 'Server use', tab: 'server' }
+		]
+	};
+
+	let sectionMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	function openSectionMenu(event: MouseEvent, section: Section) {
+		const subs = SUBTABS[section.href] ?? [];
+		const items: MenuItem[] = [
+			{ label: `Open ${section.label}`, run: () => goto(section.href) },
+			...(subs.length ? ['-' as const, ...subs.map((s) => ({ label: s.label, run: () => goto(`${section.href}?tab=${s.tab}`) }))] : []),
+			'-',
+			{ label: 'Copy link', run: () => void navigator.clipboard?.writeText(`${location.origin}${section.href}`).catch(() => {}) }
+		];
+		sectionMenu = { at: menuAt(event, items.length), items };
+	}
 
 	type Section = {
 		href: string;
@@ -238,8 +279,10 @@
 				<li>
 					<a
 						href={section.href}
+						data-sveltekit-preload-data="hover"
 						data-sveltekit-noscroll={menuBeside ? '' : 'off'}
 						onclick={() => pressedSection(section.href)}
+						oncontextmenu={(e) => openSectionMenu(e, section)}
 						class:active={page.url.pathname.startsWith(section.href)}
 						aria-current={page.url.pathname.startsWith(section.href) ? 'page' : undefined}
 					>
@@ -271,6 +314,7 @@
 		{@render children()}
 	</div>
 </div>
+{#if sectionMenu}<ContextMenu at={sectionMenu.at} items={sectionMenu.items} close={() => (sectionMenu = null)} />{/if}
 
 <style>
 	header {
@@ -428,12 +472,47 @@
 
 	.panel {
 		min-width: 0;
-		max-width: 62ch;
+		max-width: 72ch;
+	}
+
+	/* Prominent tab bars across Library, Playback, TV & phones, and Owner. */
+	.panel :global(.tabs) {
+		width: 100%;
+		padding: 6px;
+		gap: 6px;
+		margin-bottom: 20px;
+		border: 1px solid var(--rule);
+		border-bottom: 2px solid color-mix(in srgb, var(--accent) 28%, var(--rule));
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+
+	.panel :global(.tabs button) {
+		padding: 9px 16px;
+		font-size: 0.94rem;
+		font-weight: 500;
+		color: var(--ink-soft);
+		border: 1px solid transparent;
+		border-radius: var(--radius-sm);
+		transition: background 0.14s, color 0.14s, border-color 0.14s;
+	}
+
+	.panel :global(.tabs button:hover) {
+		color: var(--ink);
+		background: color-mix(in srgb, var(--ink) 6%, transparent);
+	}
+
+	.panel :global(.tabs button.active) {
+		background: var(--accent-bg);
+		color: var(--accent);
+		font-weight: 600;
+		border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+		box-shadow: 0 1px 0 var(--accent);
 	}
 
 	/*
-	 * Wide layout (Settings → Personalization → Layout): the page uses the whole width. Sections
-	 * flow into two columns once there's room for both; text lines stay short enough to read.
+	 * Wide layout (Settings → Personalization → Layout): full-width 2-column masonry flow so
+	 * short cards pack tightly above the next card with zero row-stretch blank holes.
 	 */
 	.panel.wide {
 		max-width: none;
@@ -444,26 +523,32 @@
 		max-width: 80ch;
 	}
 
-	@container (min-width: 980px) {
+	@container (min-width: 900px) {
 		.panel.wide :global(.sections) {
 			display: block;
 			columns: 2;
-			column-gap: 56px;
+			column-gap: 20px;
 		}
 
-		.panel.wide :global(.sections > section) {
+		.panel.wide :global(.sections > section),
+		.panel.wide :global(.sections > .card) {
+			display: flex;
+			flex-direction: column;
 			break-inside: avoid;
-			margin-bottom: 38px;
+			margin-bottom: 18px;
+			min-width: 0;
+			width: 100%;
 		}
 
 		/*
-		 * A section much longer than the rest (Updates' What's new, Playback's stop log) runs across
-		 * both columns under the short ones; alone in a column it left the other one empty.
+		 * Full-width headings and long sections (Updates' What's new, Playback's stop log,
+		 * Personalization group labels) span both columns cleanly.
 		 */
-		.panel.wide :global(.sections > section.wide-full) {
+		.panel.wide :global(.sections > section.wide-full),
+		.panel.wide :global(.sections > .wide-full),
+		.panel.wide :global(.sections > .group-label) {
 			column-span: all;
-			/* (The columns above drop their last section's bottom margin.) */
-			padding-top: 24px;
+			break-after: avoid;
 		}
 	}
 

@@ -372,9 +372,28 @@ export async function freshScores(games: LiveGame[]): Promise<void> {
 
 /**
  * What Live TV last had in this window, shown at once when it opens again, then refreshed (it
- * showed "Loading" for seconds each time). Replays are asked for as soon as Live TV opens.
+ * showed "Loading" for seconds each time). Preloaded in the background shortly after Catalog starts.
  */
-export const liveKept: { guide: unknown; replays: LiveReplay[] | null } = { guide: null, replays: null };
+export const liveKept: { guide: unknown; pluto: unknown; replays: LiveReplay[] | null } = { guide: null, pluto: null, replays: null };
+
+let livePreloading: Promise<void> | null = null;
+export function preloadLive(): Promise<void> {
+	if (livePreloading) return livePreloading;
+	livePreloading = Promise.all([
+		fetch('/api/live/guide')
+			.then((r) => (r.ok ? r.json() : null))
+			.then((fresh) => { if (fresh) liveKept.guide = fresh; })
+			.catch(() => {}),
+		fetch('/api/live/pluto')
+			.then((r) => (r.ok ? r.json() : null))
+			.then((fresh) => { if (fresh?.channels?.length) liveKept.pluto = fresh; })
+			.catch(() => {}),
+		fetchReplays().catch(() => {})
+	])
+		.then(() => undefined)
+		.finally(() => { livePreloading = null; });
+	return livePreloading;
+}
 
 /** A replay pointed at (hovered, highlighted on a TV): its video looked up ahead, so it starts sooner. */
 const warmed = new Set<string>();

@@ -1,11 +1,33 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { STATUSES, SORTS } from '$lib/constants';
 	import Storage from './Storage.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	const TABS = [
+		{ id: 'backup', label: 'Backup & Export' },
+		{ id: 'storage', label: 'Storage & Cache' },
+		{ id: 'files', label: 'Files & Maintenance' }
+	] as const;
+	type Tab = (typeof TABS)[number]['id'];
+	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'backup') as Tab;
+	let tab = $state<Tab>(untrack(urlTab));
+	$effect(() => {
+		const next = page.url.searchParams.get('tab');
+		if (next && TABS.some((t) => t.id === next)) tab = next as Tab;
+	});
+	function pickTab(id: Tab) {
+		tab = id;
+		if (typeof window !== 'undefined') {
+			const url = new URL(window.location.href);
+			url.searchParams.set('tab', id);
+			window.history.replaceState(window.history.state, '', url);
+		}
+	}
 
 	let exportCat = $state('');
 	let exportStatus = $state('');
@@ -96,8 +118,23 @@
 
 <svelte:head><title>Library · Catalog</title></svelte:head>
 
+<nav class="tabs" aria-label="Library">
+	{#each TABS as t (t.id)}
+		<button
+			type="button"
+			data-tab-link
+			class:active={tab === t.id}
+			aria-current={tab === t.id ? 'page' : undefined}
+			onclick={() => pickTab(t.id)}
+		>
+			{t.label}
+		</button>
+	{/each}
+</nav>
+
+{#if tab === 'backup'}
 <div class="sections">
-	<section>
+	<section class="card">
 		<div class="head"><h2>Export</h2></div>
 
 		<div class="picks">
@@ -146,7 +183,56 @@
 		</div>
 	</section>
 
-	<section>
+	<section class="card">
+		<div class="head"><h2>Share with someone</h2></div>
+
+		<p class="muted">
+			A copy of your list for someone else's Catalog. Your ratings and reviews only if you tick them.
+		</p>
+
+		<label class="field">
+			<span>Your name, if you want it on there</span>
+			<input type="text" bind:value={shareName} placeholder="Optional" maxlength="40" />
+		</label>
+
+		<label class="toggle">
+			<input type="checkbox" bind:checked={shareRatings} />
+			Include my ratings
+		</label>
+
+		<label class="toggle">
+			<input type="checkbox" bind:checked={shareNotes} />
+			Include my reviews
+		</label>
+
+		<div class="export-actions">
+			<a class="btn btn-primary" href={shareHref} download>Make a share file</a>
+			<a class="btn" href="/shared">Open someone else's</a>
+		</div>
+	</section>
+</div>
+{:else if tab === 'storage'}
+<!-- Storage: what's kept to load faster, and the episodes downloaded ahead (was its own page until 2026-11-14). -->
+<div class="part"><Storage {data} {form} /></div>
+{:else}
+<div class="sections">
+	<section class="card">
+		<div class="head"><h2>Your files</h2></div>
+		<dl class="paths">
+			<dt>Library</dt>
+			<dd><code>{data.dbPath}</code></dd>
+			<dt>Folder</dt>
+			<dd><code>{data.dataDir}</code></dd>
+		</dl>
+		{#if data.canMoveData}
+			<form method="POST" action="?/moveData" use:enhance>
+				<button type="submit" class="btn">Move Catalog data</button>
+			</form>
+			<p class="faint">Catalog restarts to copy and verify your library, downloads and caches. The original files are kept.</p>
+		{/if}
+	</section>
+
+	<section class="card">
 		<div class="head"><h2>Missing information</h2></div>
 
 		<p class="muted">
@@ -175,71 +261,66 @@
 			</div>
 		{/if}
 	</section>
-
-	<section>
-		<div class="head"><h2>Share with someone</h2></div>
-
-		<p class="muted">
-			A copy of your list for someone else's Catalog. Your ratings and reviews only if you tick them.
-		</p>
-
-		<label class="field">
-			<span>Your name, if you want it on there</span>
-			<input type="text" bind:value={shareName} placeholder="Optional" maxlength="40" />
-		</label>
-
-		<label class="toggle">
-			<input type="checkbox" bind:checked={shareRatings} />
-			Include my ratings
-		</label>
-
-		<label class="toggle">
-			<input type="checkbox" bind:checked={shareNotes} />
-			Include my reviews
-		</label>
-
-		<div class="export-actions">
-			<a class="btn btn-primary" href={shareHref} download>Make a share file</a>
-			<a class="btn" href="/shared">Open someone else's</a>
-		</div>
-	</section>
-
-	<section>
-		<div class="head"><h2>Your files</h2></div>
-		<dl class="paths">
-			<dt>Library</dt>
-			<dd><code>{data.dbPath}</code></dd>
-			<dt>Folder</dt>
-			<dd><code>{data.dataDir}</code></dd>
-		</dl>
-		{#if data.canMoveData}
-			<form method="POST" action="?/moveData" use:enhance>
-				<button type="submit" class="btn">Move Catalog data</button>
-			</form>
-			<p class="faint">Catalog restarts to copy and verify your library, downloads and caches. The original files are kept.</p>
-		{/if}
-	</section>
 </div>
-
-<!-- Storage: what's kept to load faster, and the episodes downloaded ahead (was its own page until 2026-11-14). -->
-<div class="part"><Storage {data} {form} /></div>
+{/if}
 
 <style>
+	.tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		padding: 4px;
+		margin-bottom: 1.5rem;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		width: fit-content;
+		max-width: 100%;
+	}
+
+	.tabs button {
+		display: inline-flex;
+		align-items: center;
+		padding: 7px 14px;
+		border: 0;
+		background: none;
+		border-radius: var(--radius-sm);
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.92rem;
+		cursor: pointer;
+	}
+
+	.tabs button:hover {
+		color: var(--ink);
+	}
+
+	.tabs button.active {
+		background: var(--accent-bg);
+		color: var(--accent);
+	}
+
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 38px;
+		gap: 18px;
 	}
 
-	/* Storage, under the library's own sections: the same space as between any two. */
 	.part {
-		margin-top: 38px;
+		margin-top: 0;
 	}
 
 	section {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
+	}
+
+	.card {
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
 	}
 
 	.head {

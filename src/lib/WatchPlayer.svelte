@@ -996,7 +996,7 @@
 		return answer && Date.now() - answer.at < 30 * 60 * 1000 ? answer.found : undefined;
 	}
 	const knownEmpty = (f: FileOption) => recentLink(f) === false;
-	const playingCopy = (f: FileOption) => !!streamUrl && !oldPicture && !loadingEpisode && !problem && activeFileFid === f.fid;
+	const playingCopy = (f: FileOption) => !!streamUrl && !oldPicture && !loadingEpisode && !problem && (activeFile ? copyId(activeFile) === copyId(f) : activeFileFid === f.fid);
 	const needsLookup = (f: FileOption) => !playingCopy(f) && (f.source === '7Movies' || f.source === 'Movy') && recentLink(f) === undefined;
 
 	const drmConfigs = new Map<string, { licenseUrl: string }>();
@@ -9131,7 +9131,7 @@
 		{#if showFilePicker}
 			<div class="popup popup-files" use:fitOnScreen>
 				{#if listedFiles.length}<p class="popup-label">Files</p>{/if}
-				{#each listedFiles as f (f.fid)}
+				{#each listedFiles as f (copyId(f))}
 					{#if iphone && videoFromShare(f.shareKey) && !embedEligible(f)}
 						<a class="popup-item" href={youtubePage(videoFromShare(f.shareKey)!)} rel="external" onclick={() => videoEl?.pause()}>{sourceLabel(f)} · Open in YouTube</a>
 					{:else if needsHandoff(f)}<span class="popup-item">{sourceLabel(f)} · Desktop only</span>

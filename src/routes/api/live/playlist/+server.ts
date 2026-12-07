@@ -304,23 +304,11 @@ async function plutoPlaylist(channelId: string): Promise<Answer> {
 		resp = await get(link.url, link.headers);
 	}
 	if (!resp?.ok) return { status: 502, text: 'Pluto TV channel did not answer' };
-	let base = link.url;
-	let text = await resp.text();
-	if (text.includes('#EXT-X-STREAM-INF')) {
-		const lines = text.split('\n');
-		let best = { address: '', bandwidth: -1 };
-		for (let i = 0; i < lines.length; i++) {
-			if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
-			const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] ?? 0);
-			const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
-			if (address && bandwidth > best.bandwidth) best = { address, bandwidth };
-		}
-		if (best.address) {
-			base = new URL(best.address, link.url).href;
-			const variant = await get(base, link.headers);
-			if (variant?.ok) text = await variant.text();
-		}
-	}
+	// Keep the master manifest intact (do NOT flatten to a single video-only variant):
+	// Pluto TV delivers audio in separate #EXT-X-MEDIA:TYPE=AUDIO playlists and needs HLS.js
+	// to poll the same stitcher variant URL continuously so playback stays synced and never stalls.
+	const base = resp.url || link.url;
+	const text = await resp.text();
 	const relayed = (address: string) => {
 		const full = new URL(address, base);
 		trustLiveHost(full, link!.headers);

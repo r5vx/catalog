@@ -76,10 +76,29 @@ function sorted(body: string): Change[] {
 			current = part;
 		} else if (top) {
 			// "- **Player**" alone names a part of the app; its changes are indented under it.
+			// Also handle inline "- **Player:** text" or "- **Player** text" by extracting `area`
+			// so the topic never runs into the description as plain text.
 			const area = top[1].match(/^\*\*([^*]+)\*\*:?\s*$/);
+			const inline = !area ? top[1].match(/^\*\*([^*:]+):?\*\*:?\s+(.+)$/) : null;
 			part = null;
-			current = area ? { kind, area: area[1].trim(), items: [] } : { kind, area: null, items: [plain(top[1])] };
-			changes.push(current);
+			if (area) {
+				current = { kind, area: area[1].trim(), items: [] };
+				changes.push(current);
+			} else if (inline) {
+				const areaName = inline[1].trim();
+				const itemText = plain(inline[2]);
+				const prev = changes[changes.length - 1];
+				if (prev && prev.kind === kind && prev.area === areaName) {
+					prev.items.push(itemText);
+					current = prev;
+				} else {
+					current = { kind, area: areaName, items: [itemText] };
+					changes.push(current);
+				}
+			} else {
+				current = { kind, area: null, items: [plain(top[1])] };
+				changes.push(current);
+			}
 		} else if (under && current?.area) {
 			current.items.push(plain(under[1]));
 		} else if (line.trim() && current) {

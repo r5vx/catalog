@@ -40,9 +40,32 @@ function digest(file) {
 	}
 }
 
+const SKIP_NAMES = new Set([
+	'data-location.json',
+	'data-move.json',
+	'data-location.next',
+	'SingletonLock',
+	'SingletonCookie',
+	'SingletonSocket',
+	'LOCK',
+	'lockfile',
+	'library.db-wal',
+	'library.db-shm',
+	// Rebuildable Chromium caches that can stay locked briefly during relaunch.
+	'Cache',
+	'Code Cache',
+	'GPUCache',
+	'DawnGraphiteCache',
+	'DawnWebGPUCache',
+	'GrShaderCache',
+	'GraphiteDawnCache',
+	'ShaderCache',
+	'Crashpad'
+]);
+
 function copyVerified(source, target) {
 	for (const name of fs.readdirSync(source)) {
-		if (['data-location.json', 'data-move.json', 'data-location.next', 'SingletonLock', 'SingletonCookie', 'SingletonSocket'].includes(name)) continue;
+		if (SKIP_NAMES.has(name) || name.endsWith('.tmp') || name.endsWith('.lock') || name.endsWith('-wal') || name.endsWith('-shm')) continue;
 		const from = path.join(source, name);
 		const to = path.join(target, name);
 		const stat = fs.lstatSync(from);
@@ -58,16 +81,51 @@ function copyVerified(source, target) {
 	}
 }
 
+function libraryCounts(dbFile) {
+	const db = new DatabaseSync(dbFile, { readOnly: true });
+	try {
+		if (db.prepare('PRAGMA quick_check').all().some((row) => row.quick_check !== 'ok')) {
+			throw new Error('The copied library did not pass verification.');
+		}
+		const count = (table) => {
+			try {
+				return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0);
+			} catch {
+				return 0;
+			}
+		};
+		return { entries: count('entries'), settings: count('settings'), categories: count('categories') };
+	} finally {
+		db.close();
+	}
+}
+
+function checkpointDb(dbFile) {
+	if (!fs.existsSync(dbFile)) return;
+	const db = new DatabaseSync(dbFile);
+	try {
+		db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+	} finally {
+		db.close();
+	}
+}
+
 function moveData(controlDir, source, parent, installDir) {
 	const target = destinationFor(parent, fs.realpathSync(source), fs.realpathSync(controlDir), installDir);
+	const sourceDb = path.join(source, 'library.db');
+	if (!fs.existsSync(sourceDb)) {
+		throw new Error('Your Catalog library was not found in the current folder. Nothing was moved.');
+	}
+	// Flush SQLite WAL into library.db (and inventory.db if present) before copying so no recent writes are lost.
+	checkpointDb(sourceDb);
+	try { checkpointDb(path.join(source, 'inventory', 'inventory.db')); } catch {}
+	const before = libraryCounts(sourceDb);
 	fs.mkdirSync(target);
 	try {
 		copyVerified(source, target);
-		const db = new DatabaseSync(path.join(target, 'library.db'), { readOnly: true });
-		try {
-			if (db.prepare('PRAGMA quick_check').all().some((row) => row.quick_check !== 'ok')) throw new Error('The copied library did not pass verification.');
-		} finally {
-			db.close();
+		const after = libraryCounts(path.join(target, 'library.db'));
+		if (after.entries !== before.entries || after.settings !== before.settings || after.categories !== before.categories) {
+			throw new Error('The copied library did not match the original library.');
 		}
 		const next = path.join(controlDir, 'data-location.next');
 		fs.writeFileSync(next, JSON.stringify(target), { flush: true });

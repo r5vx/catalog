@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { settingsCache } from '$lib/settingsCache';
 
 	/*
 	 * Problem reports Catalogs sent by themselves (stops to load, errors, subtitles that didn't
@@ -10,9 +11,9 @@
 
 	let { onCount }: { onCount?: (unreviewed: number) => void } = $props();
 
-	let reports = $state<Report[]>([]);
+	let reports = $state<Report[]>((settingsCache.ownerReports?.reports as Report[]) ?? []);
 	let problem = $state('');
-	let lookedAt = $state(0);
+	let lookedAt = $state(settingsCache.ownerReports?.lookedAt ?? 0);
 	let looking = $state(false);
 	let open = $state<number | null>(null);
 	let openBody = $state('');
@@ -20,15 +21,18 @@
 	const kindName: Record<string, string> = { stop: 'Stopped to load', subtitles: "Subtitles didn't match", error: 'Error' };
 	const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-	async function load() {
-		looking = true;
+	async function load(silent = false) {
+		if (!silent) looking = true;
 		const answer = await fetch('/api/online/reports')
 			.then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => null) }))
 			.catch(() => null);
 		looking = false;
 		problem = answer?.ok ? '' : (answer?.data?.error ?? "The reports couldn't be read");
-		reports = answer?.ok ? (answer.data.reports ?? []) : [];
-		if (answer?.ok) lookedAt = Date.now();
+		if (answer?.ok) {
+			reports = answer.data.reports ?? [];
+			lookedAt = Date.now();
+			settingsCache.ownerReports = { reports, lookedAt };
+		}
 	}
 
 	async function toggle(report: Report) {
@@ -67,13 +71,13 @@
 	const done = $derived(reports.filter((r) => r.reviewed));
 	$effect(() => onCount?.(waiting.length));
 
-	onMount(() => void load());
+	onMount(() => void load(Boolean(settingsCache.ownerReports)));
 </script>
 
 <section class="reports">
 	<h2>Problem reports</h2>
 	<div class="bar">
-		<button type="button" class="btn" onclick={load} disabled={looking}>{looking ? 'Looking…' : 'Look again'}</button>
+		<button type="button" class="btn" onclick={() => void load(false)} disabled={looking}>{looking ? 'Looking…' : 'Look again'}</button>
 		{#if waiting.length}<button type="button" class="btn" onclick={() => markReviewed(waiting, true)}>Mark all reviewed</button>{/if}
 		{#if lookedAt && !looking}<span class="faint small">Looked at {new Date(lookedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>{/if}
 	</div>

@@ -54,7 +54,7 @@ const PACE: Record<string, { at: number; gap: number }> = {
 	'Xumo Play': { at: 3, gap: 150 },
 	Plex: { at: 2, gap: 400 },
 	'Pluto TV': { at: 2, gap: 400 },
-	'Internet Archive': { at: 1, gap: 1000 },
+	'Internet Archive': { at: 2, gap: 400 },
 	YouTube: { at: 2, gap: 200 },
 	Aniwave: { at: 1, gap: 1500 },
 	HiAnime: { at: 1, gap: 2500 },
@@ -62,7 +62,7 @@ const PACE: Record<string, { at: number; gap: number }> = {
 };
 const ANIME_ONLY = new Set(['Aniwave', 'HiAnime', 'KickAssAnime']);
 const SERIES_ONLY = new Set(['HiAnime', 'KickAssAnime']);
-const FILMS_ONLY = new Set(['Internet Archive']);
+const FILMS_ONLY = new Set<string>();
 const RECHECK_DAYS = 30;
 export const SCOPES = { top: 200_000, all: 1e12 } as const;
 export type Scope = keyof typeof SCOPES;
@@ -77,6 +77,9 @@ function db(): DatabaseSync {
 	opened.exec(`
 		PRAGMA journal_mode = WAL;
 		PRAGMA synchronous = NORMAL;
+		PRAGMA busy_timeout = 10000;
+		PRAGMA cache_size = -32000;
+		PRAGMA temp_store = MEMORY;
 		CREATE TABLE IF NOT EXISTS titles (
 			kind TEXT NOT NULL, id INTEGER NOT NULL,
 			original_title TEXT, popularity REAL, adult INTEGER, video INTEGER,
@@ -85,12 +88,15 @@ function db(): DatabaseSync {
 			PRIMARY KEY (kind, id)
 		) WITHOUT ROWID;
 		CREATE INDEX IF NOT EXISTS titles_rank ON titles(rank);
+		CREATE INDEX IF NOT EXISTS titles_ready ON titles(rank) WHERE details = 'ok';
+		CREATE INDEX IF NOT EXISTS titles_need_details ON titles(rank) WHERE details IS NULL;
 		CREATE TABLE IF NOT EXISTS presence (
 			source TEXT NOT NULL, kind TEXT NOT NULL, id INTEGER NOT NULL,
 			state TEXT NOT NULL, first_yes TEXT, last_yes TEXT, checked_at TEXT NOT NULL,
 			PRIMARY KEY (source, kind, id)
 		) WITHOUT ROWID;
 		CREATE INDEX IF NOT EXISTS presence_yes ON presence(state, source);
+		CREATE INDEX IF NOT EXISTS presence_state_kind_id ON presence(state, kind, id);
 		CREATE TABLE IF NOT EXISTS changes (source TEXT NOT NULL, kind TEXT NOT NULL, id INTEGER NOT NULL, day TEXT NOT NULL, state TEXT NOT NULL);
 		CREATE INDEX IF NOT EXISTS changes_by_day ON changes(source, day);
 		CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, source TEXT NOT NULL, has INTEGER NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY (day, source));
@@ -281,20 +287,39 @@ async function ask<T>(body: Record<string, unknown>, timeout = 400_000): Promise
 
 type Title = { kind: 'movie' | 'tv'; id: number; title: string; date: string; anime: number; imdb: string | null; rank: number };
 
+type KeepStmts = {
+	getPresence: ReturnType<DatabaseSync['prepare']>;
+	upsertPresence: ReturnType<DatabaseSync['prepare']>;
+	insertChange: ReturnType<DatabaseSync['prepare']>;
+	updateDetails: ReturnType<DatabaseSync['prepare']>;
+};
+let cachedStmts: KeepStmts | null = null;
+function stmts(): KeepStmts {
+	if (cachedStmts) return cachedStmts;
+	const conn = db();
+	cachedStmts = {
+		getPresence: conn.prepare('SELECT state, first_yes, last_yes FROM presence WHERE source = ? AND kind = ? AND id = ?'),
+		upsertPresence: conn.prepare(`INSERT INTO presence (source, kind, id, state, first_yes, last_yes, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(source, kind, id) DO UPDATE SET state = excluded.state, first_yes = excluded.first_yes, last_yes = excluded.last_yes, checked_at = excluded.checked_at`),
+		insertChange: conn.prepare('INSERT INTO changes (source, kind, id, day, state) VALUES (?, ?, ?, ?, ?)'),
+		updateDetails: conn.prepare('UPDATE titles SET title = ?, date = ?, votes = ?, anime = ?, imdb = ?, details = ?, details_at = ? WHERE kind = ? AND id = ?')
+	};
+	return cachedStmts;
+}
+
 function keep(source: string, t: { kind: string; id: number }, answer: 'yes' | 'no' | 'listed' | 'skip') {
 	const day = today();
-	const before = db().prepare('SELECT state, first_yes, last_yes FROM presence WHERE source = ? AND kind = ? AND id = ?').get(source, t.kind, t.id) as
+	const s = stmts();
+	const before = s.getPresence.get(source, t.kind, t.id) as
 		| { state: string; first_yes: string | null; last_yes: string | null }
 		| undefined;
 	const yes = answer === 'yes';
-	db().prepare(`INSERT INTO presence (source, kind, id, state, first_yes, last_yes, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(source, kind, id) DO UPDATE SET state = excluded.state, first_yes = excluded.first_yes, last_yes = excluded.last_yes, checked_at = excluded.checked_at`)
-		.run(source, t.kind, t.id, answer, before?.first_yes ?? (yes ? day : null), yes ? day : (before?.last_yes ?? null), new Date().toISOString());
+	s.upsertPresence.run(source, t.kind, t.id, answer, before?.first_yes ?? (yes ? day : null), yes ? day : (before?.last_yes ?? null), new Date().toISOString());
 	// A flip between has and hasn't (for Catalog: a copy-protected one it can't play is a "no"); a
 	// first "no" isn't one (not known already counts as no).
 	const now = yes ? 'yes' : 'no';
 	const was = before?.state === 'yes' ? 'yes' : before?.state === 'no' || before?.state === 'listed' ? 'no' : null;
-	if (answer !== 'skip' && (was ? was !== now : yes)) db().prepare('INSERT INTO changes (source, kind, id, day, state) VALUES (?, ?, ?, ?, ?)').run(source, t.kind, t.id, day, now);
+	if (answer !== 'skip' && (was ? was !== now : yes)) s.insertChange.run(source, t.kind, t.id, day, now);
 }
 
 function snapshotToday() {
@@ -380,8 +405,7 @@ async function lane(name: string) {
 		try {
 			if (name === 'details') {
 				const d = await ask<{ title?: string; date?: string; votes?: number; anime?: boolean; imdb?: string; missing?: boolean }>({ do: 'details', kind: t.kind, id: t.id });
-				db().prepare('UPDATE titles SET title = ?, date = ?, votes = ?, anime = ?, imdb = ?, details = ?, details_at = ? WHERE kind = ? AND id = ?')
-					.run(d.title ?? '', d.date ?? '', d.votes ?? 0, d.anime ? 1 : 0, d.imdb ?? '', d.missing ? 'missing' : 'ok', new Date().toISOString(), t.kind, t.id);
+				stmts().updateDetails.run(d.title ?? '', d.date ?? '', d.votes ?? 0, d.anime ? 1 : 0, d.imdb ?? '', d.missing ? 'missing' : 'ok', new Date().toISOString(), t.kind, t.id);
 				stat.asked++;
 				streak = 0;
 				return;

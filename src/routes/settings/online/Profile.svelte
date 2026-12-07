@@ -4,6 +4,7 @@
 	import Avatar from '$lib/Avatar.svelte';
 	import PictureCropDialog from '$lib/PictureCropDialog.svelte';
 	import { squarePicture, type Fit } from '$lib/pictureFit';
+	import { settingsCache } from '$lib/settingsCache';
 
 	/**
 	 * Settings → Online's name and picture (its own page, Profile, until 2026-11-14): what friends see, for the profile using this page
@@ -12,11 +13,12 @@
 	 */
 	type Account = { id: string; name: string; google: boolean; email: string | null; avatar: number };
 
-	let loaded = $state(false);
-	let connected = $state(false);
-	let account = $state<Account | null>(null);
-	let name = $state('');
-	let problem = $state('');
+	const cachedOnline = settingsCache.onlineStatus as { connected?: boolean; account?: Account | null; problem?: string } | null;
+	let loaded = $state(Boolean(cachedOnline));
+	let connected = $state(Boolean(cachedOnline?.connected));
+	let account = $state<Account | null>(cachedOnline?.account ?? null);
+	let name = $state(cachedOnline?.account?.name ?? '');
+	let problem = $state(cachedOnline?.problem ?? '');
 	let saved = $state('');
 	let busy = $state(false);
 	let fileBox = $state<HTMLInputElement | null>(null);
@@ -25,6 +27,7 @@
 		const status = await fetch('/api/online')
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
+		if (status) settingsCache.onlineStatus = status;
 		connected = Boolean(status?.connected);
 		account = status?.account ?? null;
 		if (account && !name) name = account.name;

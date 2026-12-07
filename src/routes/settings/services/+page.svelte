@@ -487,13 +487,23 @@
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 38px;
+		gap: 18px;
 	}
 
 	section {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		min-width: 0;
+	}
+
+	section :global(code) {
+		overflow-wrap: anywhere;
+		word-break: break-word;
 	}
 
 	.head {

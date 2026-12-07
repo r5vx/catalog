@@ -417,6 +417,12 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 	function open(url = WEBSITE, activate = true, last = false) {
 		const view = new WebContentsView({ webPreferences: WEB_PREFERENCES });
 		view.setBackgroundColor('#0f0f0f');
+		// Give the view real initial bounds even while detached/preloaded so YouTube's home grid
+		// does not initialize with a 0x0 viewport and render an empty feed.
+		if (!host.isDestroyed()) {
+			const [w, h] = host.getContentSize();
+			if (w > 0 && h > STRIP) view.setBounds({ x: 0, y: STRIP, width: w, height: h - STRIP });
+		}
 		const page = view.webContents;
 		const tab = { id: nextId++, view, page, title: 'YouTube', icon: '', audible: false, loading: true, controls: null };
 		tab.controls = setUpPage(page, () => (host.isDestroyed() ? null : host), goBackToCatalog, api);
@@ -561,6 +567,20 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			group.attached = true;
 			layout();
 			pace();
+			// Nudge YouTube's responsive home grid after attaching (and reload once if preloaded blank).
+			const active = group.active;
+			if (active && !active.page.isDestroyed()) {
+				active.page.executeJavaScript(`(() => {
+					window.dispatchEvent(new Event('resize'));
+					setTimeout(() => {
+						if (location.pathname === '/' && document.querySelector('ytd-rich-grid-renderer') && !document.querySelector('ytd-rich-grid-renderer ytd-rich-item-renderer')) {
+							window.dispatchEvent(new Event('resize'));
+							const activeChip = document.querySelector('yt-chip-cloud-chip-renderer[selected], yt-chip-cloud-chip-renderer');
+							if (activeChip) activeChip.click();
+						}
+					}, 450);
+				})()`).catch(() => {});
+			}
 		},
 		/** Taken off the window (inside Catalog: back to Catalog's own page). */
 		detach() {

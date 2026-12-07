@@ -4,7 +4,7 @@
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ThisWeekDot from '$lib/ThisWeekDot.svelte';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { p } from '$lib/altText';
 	import type { Category } from '$lib/server/db/types';
 
@@ -170,6 +170,21 @@
 
 	let menu = $state<{ x: number; y: number; tab: string | null } | null>(null);
 
+	async function setStart(startPage: 'new' | 'library') {
+		menu = null;
+		const fd = new FormData();
+		fd.set('startPage', startPage);
+		await fetch('/settings/personalization?/saveStart', { method: 'POST', body: fd }).catch(() => {});
+		await invalidateAll();
+	}
+
+	async function disableSidebar() {
+		menu = null;
+		const fd = new FormData();
+		await fetch('/settings/personalization?/saveSideNav', { method: 'POST', body: fd }).catch(() => {});
+		await invalidateAll();
+	}
+
 	function openMenu(e: MouseEvent, tab: string | null) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -191,7 +206,7 @@
 			ondragover={(e) => onDragOver(e, tab.key)}
 			ondrop={onDrop}
 			ondragend={onDragEnd}
-			oncontextmenu={tab.key === 'all' ? undefined : (e) => openMenu(e, tab.key)}
+			oncontextmenu={(e) => openMenu(e, tab.key)}
 		>
 			{#if tab.key !== 'all' || vertical}<TabIcon name={tab.key} />{/if}
 			{tab.label}
@@ -219,7 +234,19 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
-		{#if tab}
+		{#if tab === 'new' || tab === 'all'}
+			<button type="button" onclick={() => setStart(tab === 'new' ? 'new' : 'library')}>
+				Set {tab === 'new' ? 'Home' : 'Library'} as start page
+			</button>
+			{#if tab === 'new'}
+				<button type="button" onclick={() => setHidden([...hidden, tab])}>Hide “{nameOf(tab)}”</button>
+			{/if}
+			{#if vertical}
+				<hr />
+				<button type="button" onclick={disableSidebar}>Switch to top bar</button>
+			{/if}
+			<button type="button" onclick={() => { menu = null; goto('/settings/personalization'); }}>Personalization settings</button>
+		{:else if tab}
 			<button type="button" onclick={() => setHidden([...hidden, tab])}>Hide “{nameOf(tab)}”</button>
 		{:else if hidden.length === 0}
 			{#if order.length === 0}<span class="ctx-note">Right-click a tab to hide it, or drag it to move it.</span>{/if}

@@ -10,7 +10,7 @@ export type DiscordActivity = {
 	end?: number;
 };
 
-type Preference = { enabled: boolean; hideTitle: boolean };
+type Preference = { enabled: boolean; hideTitle: boolean; hideGames?: boolean };
 type Report = Preference & { profile: number; activity: DiscordActivity | null };
 
 export const discordPlayback = $state<{ activity: DiscordActivity | null }>({ activity: null });

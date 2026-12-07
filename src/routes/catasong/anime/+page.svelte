@@ -20,6 +20,7 @@
 	import { rankAnimeNames, searchWords } from '$lib/gameSearch';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
 	import type { PageData } from './$types';
 
@@ -53,7 +54,7 @@
 	let kinds = $state<Kinds>('both');
 	const difficulties = $derived(data.levels.filter((option) => option.value !== 'mine'));
 	let difficulty = $state(0);
-	let easyMode = $state(true);
+	let easyMode = $state(false);
 	/** Best streak by level and way of answering: {"easy|choice": 7}. */
 	let best = $state<Record<string, number>>(untrack(() => ({ ...data.best })));
 
@@ -300,7 +301,23 @@
 		daily = value;
 		dailyPlay = null;
 		waiting = null;
+		if (value) easyMode = false;
 		void nextRound(false);
+	}
+
+	function chooseAnswerMode(toChoice: boolean) {
+		if (easyMode === toChoice) return;
+		if (!toChoice && !daily && !answer && token !== null && sawChoicesFor === token) {
+			if (shownStreak >= 3 && !window.confirm(`Switching to Type it will end your current streak of ${shownStreak} and start a new song. Switch anyway?`)) {
+				return;
+			}
+			endStreak();
+			easyMode = false;
+			void nextRound();
+			return;
+		}
+		easyMode = toChoice;
+		if (daily) void nextRound(false);
 	}
 
 	function applyDaily(play: Daily) {
@@ -481,8 +498,8 @@
 			{/if}
 			<div class="choice-row">
 				<div class="seg" role="group" aria-label="How you answer">
-					<button type="button" class:active={easyMode} disabled={daily && (!!dailyPlay?.mode || (!!token && !choices.length))} onclick={() => { easyMode = true; if (daily) void nextRound(false); }}>Multiple choice</button>
-					<button type="button" class:active={!easyMode} disabled={(daily && Boolean(dailyPlay?.mode)) || (!answer && token !== null && sawChoicesFor === token)} title={!answer && token !== null && sawChoicesFor === token ? 'The choices were shown for this song' : undefined} onclick={() => { easyMode = false; if (daily) void nextRound(false); }}>Type it</button>
+					<button type="button" class:active={easyMode} disabled={daily && (!!dailyPlay?.mode || (!!token && !choices.length))} onclick={() => chooseAnswerMode(true)}>Multiple choice</button>
+					<button type="button" class:active={!easyMode} disabled={daily && (Boolean(dailyPlay?.mode) || (!answer && token !== null && sawChoicesFor === token))} title={daily && !answer && token !== null && sawChoicesFor === token ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
 				</div>
 				{#if !daily}
 				<div class="seg" role="group" aria-label="Songs">
@@ -501,6 +518,7 @@
 					<span class="stat"><strong>{displayStreak}</strong> {daily ? 'day streak' : 'streak'}</span>
 					{#if !daily && !multipleChoice}<span class="stat" title="3 for the first guess, 2 for the second, 1 for the third"><strong>{score}</strong> score</span>{/if}
 					{#if displayBest}<span class="stat faint">best {displayBest}</span>{/if}
+					<FriendTopScore board={`${daily ? 'anisong-day|easy' : `anisong|${level}`}|${mode}`} />
 				</div>
 				<VolumeSlider {player} />
 			</div>
@@ -830,15 +848,24 @@
 	}
 	.stats {
 		display: flex;
-		gap: 16px;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 14px;
 		font-size: 0.85rem;
 		color: var(--ink-faint);
+	}
+	.stat {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 4px;
+		line-height: 1.2;
 	}
 	.stat strong {
 		font-family: var(--display);
 		font-size: 1.25rem;
+		line-height: 1;
 		color: var(--ink);
-		margin-right: 3px;
+		margin-right: 0;
 	}
 	.intro {
 		display: flex;

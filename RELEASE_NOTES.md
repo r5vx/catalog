@@ -12,64 +12,101 @@ without both.
 
 ## Unreleased
 
+## 4.13.0 — 2026-12-07 — Top bar navigation, redesigned settings, faster source lookups and in-game friend bests
+
+### New
+
+- **Navigation:** with the sidebar off, a top bar now shows on every page with all your sections, + Add and your profile.
+- **Navigation:** right-click Home or All in the sidebar or top bar to set your start page, switch layouts or open Personalization.
+- **Games:** Catasong, Guess the Anime and Freeze Frame show your top friend's score for the mode you're playing, beside your own.
+- **Discord:** a new option in Settings → Playback hides your activity while you play Catalog's games.
+- **Right-click menus:** right-click the chat button to hide it, or a Settings menu item to jump to any of its tabs or copy its link.
+- **Internet Archive:** many more films, shows and anime are found there, including Spider-Man (1967) and The Amazing Spider-Man (1977).
+
+### Improved
+
+- **Settings**
+  - Opens and switches tabs instantly, with no "Loading…" flash.
+  - Every page has a cleaner look: bordered cards, sliding switches and clearer tab bars.
+  - Wide layout packs cards into two columns without gaps.
+- **Personalization**
+  - Color is at the top, and sections are grouped more clearly.
+  - Start page picks save straight away, Layout cards are roomier and font menus preview each font.
+- **Sidebar:** dragging a section shows the same placement bar as Library tabs.
+- **Home:** banner pictures fill the full width with no dark wall or heavy blur.
+- **Search:** a year in the search (like "spiderman 1967") now finds that year's title first.
+- **Games:** Daily mode starts on Type it, and Endless always lets you switch back to Type it.
+- **Sources:** Vidfast, Rive and Movy are looked up at the same time and answer much faster.
+- **Live TV:** opens straight away, with channels, scores and replays loaded in the background.
+- **Showbox:** its security check is passed in the background, so opening a title no longer waits on it.
+
+### Fixed
+
+- **What's new:** topic names in older notes no longer run into the text.
+- **Player:** Sources on multi-part Internet Archive episodes no longer crashes the player.
+- **Pluto TV:** channels have sound again, no longer stall after 20 seconds and are no longer far behind live.
+- **YouTube:** the home feed no longer opens blank.
+- **Linux:** Catalog shows its own icon (or your chosen app icon) instead of a blank one.
+- **Moving data to another drive:** can no longer lose settings or library entries.
+
 ## 4.12.0 — 2026-12-07 — Settings search, more live sports and a quicker Guess the Anime
 
 ### New
 
-- **Settings** has a search box: type a word to find any setting, and pick a result to jump straight to it.
-- **Settings** the menu is just the page names, without a description under each.
-- **Live TV** two more live sports sources (cdnlivetv and TheTVApp) add channels DaddyLive doesn't have. When multiple sources carry the same game, their channels are merged so you can swap between them.
-- **Sources** Rive added as another source for films and shows — more copies to pick from.
-- **Online** a new computer joins your account with only the code from your other computer: no join code and no second account. Keeping the library in step is offered straight away.
-- **Browse** Filter → Show 18+ adds ecchi and other 18+ anime to Browse. Off unless turned on; search always finds them.
-- **Guess the Anime** has a secret in Endless, once per streak.
-- **Personalization** pick the fonts for headings and text, the text size, how round corners are, and the poster size.
-- **Personalization** four more themes: Midnight, Forest, Grape and Sepia.
-- **Personalization** a Less movement switch turns off animations and sliding.
-- **Home** right-click a section's heading to hide it, or choose the sections in Personalization.
-- **Library** right-click a card at the top to hide it, or choose the cards in Personalization.
-- **Anime films** are in their show's Specials tab, on the computer and the TV. Browse lists them there instead of beside the show (Browse → Filter to turn that off); search still finds each one.
+- **Settings:** has a search box: type a word to find any setting, and pick a result to jump straight to it.
+- **Settings:** the menu is just the page names, without a description under each.
+- **Live TV:** two more live sports sources (cdnlivetv and TheTVApp) add channels DaddyLive doesn't have. When multiple sources carry the same game, their channels are merged so you can swap between them.
+- **Sources:** Rive added as another source for films and shows — more copies to pick from.
+- **Online:** a new computer joins your account with only the code from your other computer: no join code and no second account. Keeping the library in step is offered straight away.
+- **Browse:** Filter → Show 18+ adds ecchi and other 18+ anime to Browse. Off unless turned on; search always finds them.
+- **Guess the Anime:** has a secret in Endless, once per streak.
+- **Personalization:** pick the fonts for headings and text, the text size, how round corners are, and the poster size.
+- **Personalization:** four more themes: Midnight, Forest, Grape and Sepia.
+- **Personalization:** a Less movement switch turns off animations and sliding.
+- **Home:** right-click a section's heading to hide it, or choose the sections in Personalization.
+- **Library:** right-click a card at the top to hide it, or choose the cards in Personalization.
+- **Anime films:** are in their show's Specials tab, on the computer and the TV. Browse lists them there instead of beside the show (Browse → Filter to turn that off); search still finds each one.
 
 ### Improved
 
-- **Updates** Catalog says it’s updating, and that it will open again by itself in about 15 seconds, before it closes to install.
-- **Guess the Anime** the day’s song is downloaded once, when Games opens, and kept, so Daily plays at once every time that day. Songs played lately start at once too.
-- **Showbox** on busy evenings, the part of the video it’s waiting for comes in several pieces at once, so starts, jumps and stops to load are quicker. TVs get it through the computer.
-- **Mini player** opens much faster on Showbox: it starts from what the big player just loaded, at the same quality.
+- **Updates:** Catalog says it’s updating, and that it will open again by itself in about 15 seconds, before it closes to install.
+- **Guess the Anime:** the day’s song is downloaded once, when Games opens, and kept, so Daily plays at once every time that day. Songs played lately start at once too.
+- **Showbox:** on busy evenings, the part of the video it’s waiting for comes in several pieces at once, so starts, jumps and stops to load are quicker. TVs get it through the computer.
+- **Mini player:** opens much faster on Showbox: it starts from what the big player just loaded, at the same quality.
 - **Guess the Anime**
   - The next song is ready the moment you press Next.
   - A song that’s slow to come is asked for again and waited for, instead of skipping through new songs and saying it didn’t load.
   - Easy starts with the 200 best-known anime instead of 150, and reaches further the longer the streak: 450 by a streak of 200.
   - Every season of a show counts as one anime, so a show doesn’t come back in the same streak.
   - The score shows only when typing: 3 points for the first guess, 2 for the second, 1 for the third.
-- **Home** banners show most of the picture instead of zooming into its middle, with no blur beside it.
-- **Library** hiding a tab in the sidebar no longer hides its card at the top.
-- **Browse** anime's Trending now starts with what's trending this week, ahead of long-running shows like Detective Conan.
-- **Daily games** Guess the Anime goes through all of the 200 best-known anime before any comes back, then adds the next 50 at a time.
-- **Daily games** Catasong and Freeze Frame never repeat a day's answer either, starting from the best known.
-- **Episodes** a show's Specials tab is now Specials and Movies, with its films and specials in one row.
-- **Episodes** when two series share a name, like Doraemon (1979) and Doraemon (2005), each lists only the films from its own years.
-- **Downloads** with nothing downloaded, suggests what you're watching and your Want to watch, each with its own Download.
-- **Settings** the Sources list includes Rive, AnimeTosho, Kitsunekko, cdnlivetv and TheTVApp, and no longer shows title counts.
+- **Home:** banners show most of the picture instead of zooming into its middle, with no blur beside it.
+- **Library:** hiding a tab in the sidebar no longer hides its card at the top.
+- **Browse:** anime's Trending now starts with what's trending this week, ahead of long-running shows like Detective Conan.
+- **Daily games:** Guess the Anime goes through all of the 200 best-known anime before any comes back, then adds the next 50 at a time.
+- **Daily games:** Catasong and Freeze Frame never repeat a day's answer either, starting from the best known.
+- **Episodes:** a show's Specials tab is now Specials and Movies, with its films and specials in one row.
+- **Episodes:** when two series share a name, like Doraemon (1979) and Doraemon (2005), each lists only the films from its own years.
+- **Downloads:** with nothing downloaded, suggests what you're watching and your Want to watch, each with its own Download.
+- **Settings:** the Sources list includes Rive, AnimeTosho, Kitsunekko, cdnlivetv and TheTVApp, and no longer shows title counts.
 
 ### Fixed
 
-- **Sources** Pluto TV, Plex and Tubi no longer offer a different film with the same name when they don’t list a year.
-- **Tubi** films Tubi lists with a label in the name, like “(Dubbed)” or “(In Color)”, are found again.
-- **Player** a 4K file in HDR or Dolby Vision no longer comes before a plain 1080p file. Its picture could tear up.
-- **Watching along** a TV following someone no longer skips intros by itself only to be pulled back, and no longer jumps ahead to catch up while it’s still loading.
-- **Guess the Anime and Catasong** once the four choices have been shown for a song, it can’t be switched to typing for that song.
-- **Guess the Anime** the night city no longer starts over with each new song.
-- **Episodes** the Specials tab on a show's page opens again, on the computer and the TV.
-- **Episodes** specials show their own names, and no longer borrow pictures and lengths from season 1.
-- **Updates** closing Catalog to install an update no longer shows a "JavaScript error occurred in the main process" box.
-- **Player** an HDR or Dolby Vision copy whose picture stops while the sound plays switches to a plain copy.
-- **Player** a video that reloads by itself mid-episode carries on where it was instead of starting over.
-- **Browse** no longer stops with a page error when the same title comes up twice.
-- **Player** a Showbox file called 1080p that only plays at 720p is passed over for another 1080p file, and remembered for a week.
-- **Game controllers** a stick resting slightly off center no longer skips the video back by itself, and devices that aren't standard controllers are ignored.
-- **More like this** no longer suggests unrelated anime only because both came from comics or manga, or anything ecchi beside a title that isn’t. An anime whose suggestions came while AniList was busy gets AniList’s own an hour later instead of a month.
-- **Showbox** when Showbox’s security check blocks a title, Catalog retries automatically up to three times instead of stopping with a message you can’t act on.
+- **Sources:** Pluto TV, Plex and Tubi no longer offer a different film with the same name when they don’t list a year.
+- **Tubi:** films Tubi lists with a label in the name, like “(Dubbed)” or “(In Color)”, are found again.
+- **Player:** a 4K file in HDR or Dolby Vision no longer comes before a plain 1080p file. Its picture could tear up.
+- **Watching along:** a TV following someone no longer skips intros by itself only to be pulled back, and no longer jumps ahead to catch up while it’s still loading.
+- **Guess the Anime and Catasong:** once the four choices have been shown for a song, it can’t be switched to typing for that song.
+- **Guess the Anime:** the night city no longer starts over with each new song.
+- **Episodes:** the Specials tab on a show's page opens again, on the computer and the TV.
+- **Episodes:** specials show their own names, and no longer borrow pictures and lengths from season 1.
+- **Updates:** closing Catalog to install an update no longer shows a "JavaScript error occurred in the main process" box.
+- **Player:** an HDR or Dolby Vision copy whose picture stops while the sound plays switches to a plain copy.
+- **Player:** a video that reloads by itself mid-episode carries on where it was instead of starting over.
+- **Browse:** no longer stops with a page error when the same title comes up twice.
+- **Player:** a Showbox file called 1080p that only plays at 720p is passed over for another 1080p file, and remembered for a week.
+- **Game controllers:** a stick resting slightly off center no longer skips the video back by itself, and devices that aren't standard controllers are ignored.
+- **More like this:** no longer suggests unrelated anime only because both came from comics or manga, or anything ecchi beside a title that isn’t. An anime whose suggestions came while AniList was busy gets AniList’s own an hour later instead of a month.
+- **Showbox:** when Showbox’s security check blocks a title, Catalog retries automatically up to three times instead of stopping with a message you can’t act on.
 
 ## 4.11.1 — 2026-12-05 — New game looks, Discord activity and a choice of drive
 
@@ -79,9 +116,9 @@ without both.
   - Freeze Frame has a Projection Room look, Catasong an Airwaves console and Guess the Anime a Midnight Broadcast look. All three fit phone screens and open from the Fire TV Games menu.
   - Guess the Anime has a Daily with its own streak leaderboard.
   - Each game links to the other two from a row that stays in the same place.
-- **Discord activity** (computer) turn it on in Settings → Playback to show what you're watching, Live TV or the game you're playing. Titles and artwork can be hidden.
-- **Windows storage** choose where to install Catalog in Setup, and move your Catalog data and caches to another drive in Settings → Library → Your files. The original files stay until the new copy is checked.
-- **Notes** switch between tiles and full-width list rows. The view is remembered on each device.
+- **Discord activity:** (computer) turn it on in Settings → Playback to show what you're watching, Live TV or the game you're playing. Titles and artwork can be hidden.
+- **Windows storage:** choose where to install Catalog in Setup, and move your Catalog data and caches to another drive in Settings → Library → Your files. The original files stay until the new copy is checked.
+- **Notes:** switch between tiles and full-width list rows. The view is remembered on each device.
 
 ### Improved
 
@@ -92,17 +129,17 @@ without both.
 - **Guess the Anime**
   - An animated pixel-art night city, larger posters, compact answers and livelier audio bars.
   - Opens in Daily, ready to play without a Start button.
-- **Phonkdle** flames and rising embers beside the title, with the Bloodlust badge.
+- **Phonkdle:** flames and rising embers beside the title, with the Bloodlust badge.
 - **Freeze Frame**
   - A larger picture, a film-strip frame picker, cinema-style buttons and collapsible guess history.
   - Opens in Easy Endless, ready to play. Previews start loading when Catalog opens.
   - Endless levels use the same popularity bands for both frame sources, and Hard starts sooner.
   - Search shows more matching titles, including franchise crossovers.
   - My movies keeps your own best and is no longer a leaderboard.
-- **Games leaderboard** shows the last scores and artwork straight away while new ones load. Friend records show avatars and name styles, start with two rows and have Show more.
-- **Home** banners fill the frame without the slow zoom, with sharper artwork and a gentler crop.
-- **Notes** a card grid with clearer previews, tags and dates, and a refreshed editor.
-- **YouTube and Twitch** the large launch buttons with logos are back.
+- **Games leaderboard:** shows the last scores and artwork straight away while new ones load. Friend records show avatars and name styles, start with two rows and have Show more.
+- **Home:** banners fill the frame without the slow zoom, with sharper artwork and a gentler crop.
+- **Notes:** a card grid with clearer previews, tags and dates, and a refreshed editor.
+- **YouTube and Twitch:** the large launch buttons with logos are back.
 
 ### Fixed
 
@@ -112,61 +149,61 @@ without both.
   - Suggestions leave out unrated, adult and crude titles.
   - Alternate cuts of the same film count as correct; unrelated remakes don't.
   - Keeps its own amber colors whatever Catalog's theme.
-- **Games** card titles no longer clip the bottoms of letters, and switching Catasong genres no longer shifts the page.
-- **Windows updates** manual updates use Catalog's progress window and a silent installer. Windows may still ask to approve a protected install. This takes effect when updating *from* this version.
+- **Games:** card titles no longer clip the bottoms of letters, and switching Catasong genres no longer shifts the page.
+- **Windows updates:** manual updates use Catalog's progress window and a silent installer. Windows may still ask to approve a protected install. This takes effect when updating *from* this version.
 
 ## 4.11.0 — 2026-12-05 — Smarter game search, louder dialogue and Roku looks
 
 ### New
 
-- **Player** the Cast tab shows how old each actor was when the film or episode came out.
-- **Roku** Catalog can remember a Roku's developer password, and the Roku then updates to the newest Catalog app by itself when it opens Catalog. Tick "Remember it" when installing from Settings → TV and phones.
-- **Roku** Settings → Look lets you change the background, accent colour, text and poster sizes, and banner fade. Choose Same as the computer to use its theme and accent, including custom theme colours.
-- **Freeze Frame** wrong guesses can show Same director and Same studio alongside Same series.
-- **Games** recent friend high scores appear at the top of the leaderboard. Select a score to open its exact game and settings.
+- **Player:** the Cast tab shows how old each actor was when the film or episode came out.
+- **Roku:** Catalog can remember a Roku's developer password, and the Roku then updates to the newest Catalog app by itself when it opens Catalog. Tick "Remember it" when installing from Settings → TV and phones.
+- **Roku:** Settings → Look lets you change the background, accent colour, text and poster sizes, and banner fade. Choose Same as the computer to use its theme and accent, including custom theme colours.
+- **Freeze Frame:** wrong guesses can show Same director and Same studio alongside Same series.
+- **Games:** recent friend high scores appear at the top of the leaderboard. Select a score to open its exact game and settings.
 
 ### Improved
 
-- **Navigation** Games, Friends, library tabs, Watch list and Browse open without waiting for artwork or unrelated lookups.
-- **Updates** stay in Catalog's own look until the new version opens, with a real progress bar, instead of switching to the Windows installer halfway.
-- **Player** a film or episode now ends where its closing credits start, when they're known, instead of at 95%. Leaving in the credits marks it watched, offers "Rate it" (even for a film added to your library as it ended), and no longer leaves it under Now playing.
-- **Freeze Frame** films you've already guessed this round no longer show up in the guess box.
-- **Catasong** the round and audio can load without waiting for the background album covers.
-- **Catasong and Anisong** guess searches show up to 12 suggestions, with close title matches first. Unavailable search is separate from no matches.
+- **Navigation:** Games, Friends, library tabs, Watch list and Browse open without waiting for artwork or unrelated lookups.
+- **Updates:** stay in Catalog's own look until the new version opens, with a real progress bar, instead of switching to the Windows installer halfway.
+- **Player:** a film or episode now ends where its closing credits start, when they're known, instead of at 95%. Leaving in the credits marks it watched, offers "Rate it" (even for a film added to your library as it ended), and no longer leaves it under Now playing.
+- **Freeze Frame:** films you've already guessed this round no longer show up in the guess box.
+- **Catasong:** the round and audio can load without waiting for the background album covers.
+- **Catasong and Anisong:** guess searches show up to 12 suggestions, with close title matches first. Unavailable search is separate from no matches.
 
 ### Fixed
 
-- **Endless games** Freeze Frame keeps the current streak when loading the next round and counts each win once. Freeze Frame, Catasong and Anisong go through each profile’s available pool before repeating.
-- **Subtitles** auto-timing can follow larger jumps between different edits when it has enough dialogue on both sides. It no longer guesses a speed change from just a few minutes of a film or carries a fit into stretches it hasn't heard. Failed or short audio pieces are skipped and retried instead of counted as heard.
-- **Subtitles** Retime replaces an in-progress word-timing job so an older answer can't undo it. Timing by hand keeps a fixed offset, independent of auto-timing's speed, and remembers a manual 0 s when you resume.
-- **Subtitles** auto-timing applies a confident fit as soon as it covers the part you're watching, without waiting for the separate word check. A later fit can still improve it.
-- **Roku** captions use the updated timing when the listening changes and switch offsets at the right point in the video.
-- **Freeze Frame** the frame numbers under the picture are centered in their buttons again.
-- **Freeze Frame** frames no longer show as a broken picture. A round's six frames are downloaded before it starts, and a frame that still doesn't load is tried again, then offers Retry.
-- **Freeze Frame** title search ranks close matches first, handles punctuation and release years, and distinguishes an unavailable search from no matches. Same-series hints no longer wait for Film Grab.
-- **Freeze Frame** new rounds start with subtler shots and save more obvious clues for later, even on Easy. The frames are still real shots from the film, not posters or promotional images.
-- **Freeze Frame** franchise searches can find films whose titles leave out the series name. The answer shows the collection and uses a matching alternate title from TMDB when available.
-- **Freeze Frame** finds titles with or without a leading article, such as “Avengers” for “The Avengers”.
-- **Freeze Frame** recognizes short collection searches like “Bond” and “007”, including “007 Spectre”, and puts the series first in the answer details.
-- **Freeze Frame** keeps matching series films in search, puts widely seen films ahead of obscure tie-ins, and leaves unreleased titles out.
-- **Freeze Frame** Hard draws from Movie Screencaps as well as Film Grab, bringing in films outside the most-voted lists. My movies can also use the extra frame source.
-- **Player volume** 100% leaves the audio unchanged. Higher settings bring up dialogue more without letting loud peaks clip. When a direct movie or episode file won't let the browser access its audio, Catalog retries through its own server so volume boost can still work.
-- **Catasong and Anisong** repeated guess inputs no longer submit overlapping guesses. Clearing or dismissing the Catasong guess box discards older results, and Anisong search matches accented names even when typed without accents.
-- **Updates** installing an update no longer shows a "JavaScript error occurred in the main process" box as Catalog closes.
+- **Endless games:** Freeze Frame keeps the current streak when loading the next round and counts each win once. Freeze Frame, Catasong and Anisong go through each profile’s available pool before repeating.
+- **Subtitles:** auto-timing can follow larger jumps between different edits when it has enough dialogue on both sides. It no longer guesses a speed change from just a few minutes of a film or carries a fit into stretches it hasn't heard. Failed or short audio pieces are skipped and retried instead of counted as heard.
+- **Subtitles:** Retime replaces an in-progress word-timing job so an older answer can't undo it. Timing by hand keeps a fixed offset, independent of auto-timing's speed, and remembers a manual 0 s when you resume.
+- **Subtitles:** auto-timing applies a confident fit as soon as it covers the part you're watching, without waiting for the separate word check. A later fit can still improve it.
+- **Roku:** captions use the updated timing when the listening changes and switch offsets at the right point in the video.
+- **Freeze Frame:** the frame numbers under the picture are centered in their buttons again.
+- **Freeze Frame:** frames no longer show as a broken picture. A round's six frames are downloaded before it starts, and a frame that still doesn't load is tried again, then offers Retry.
+- **Freeze Frame:** title search ranks close matches first, handles punctuation and release years, and distinguishes an unavailable search from no matches. Same-series hints no longer wait for Film Grab.
+- **Freeze Frame:** new rounds start with subtler shots and save more obvious clues for later, even on Easy. The frames are still real shots from the film, not posters or promotional images.
+- **Freeze Frame:** franchise searches can find films whose titles leave out the series name. The answer shows the collection and uses a matching alternate title from TMDB when available.
+- **Freeze Frame:** finds titles with or without a leading article, such as “Avengers” for “The Avengers”.
+- **Freeze Frame:** recognizes short collection searches like “Bond” and “007”, including “007 Spectre”, and puts the series first in the answer details.
+- **Freeze Frame:** keeps matching series films in search, puts widely seen films ahead of obscure tie-ins, and leaves unreleased titles out.
+- **Freeze Frame:** Hard draws from Movie Screencaps as well as Film Grab, bringing in films outside the most-voted lists. My movies can also use the extra frame source.
+- **Player volume:** 100% leaves the audio unchanged. Higher settings bring up dialogue more without letting loud peaks clip. When a direct movie or episode file won't let the browser access its audio, Catalog retries through its own server so volume boost can still work.
+- **Catasong and Anisong:** repeated guess inputs no longer submit overlapping guesses. Clearing or dismissing the Catasong guess box discards older results, and Anisong search matches accented names even when typed without accents.
+- **Updates:** installing an update no longer shows a "JavaScript error occurred in the main process" box as Catalog closes.
 
 ## 4.10.1 — 2026-12-04 — Games in the sidebar, Freeze Frame and every Marvel title
 
 ### New
 
-- **Games** in the sidebar holds all three games: Catasong, Anisong and Freeze Frame.
-- **Freeze Frame** shows six real frames from one film, and each wrong guess or skip shows another. Play the day's film or Endless at Easy, Normal, Hard or My movies. A film from the same series shows yellow.
-- **Games leaderboard** shows your best streak next to your friends'. Each game, level and genre has its own board, with multiple choice and typed answers kept apart.
+- **Games:** in the sidebar holds all three games: Catasong, Anisong and Freeze Frame.
+- **Freeze Frame:** shows six real frames from one film, and each wrong guess or skip shows another. Play the day's film or Endless at Easy, Normal, Hard or My movies. A film from the same series shows yellow.
+- **Games leaderboard:** shows your best streak next to your friends'. Each game, level and genre has its own board, with multiple choice and typed answers kept apart.
 
 ### Improved
 
-- **Games** every streak starts again from zero, because multiple choice used to be almost impossible to lose. Days played and won are kept. Each profile now has its own streaks, and a round answered the other way starts a new streak.
-- **Sources** with "Solve Cloudflare checks automatically" off (Settings → Playback), Showbox's check is no longer solved for you. A title page on the computer shows "Pass Showbox's check" so you can pass it yourself.
-- **Anisong** (the new name for Guess the Anime)
+- **Games:** every streak starts again from zero, because multiple choice used to be almost impossible to lose. Days played and won are kept. Each profile now has its own streaks, and a round answered the other way starts a new streak.
+- **Sources:** with "Solve Cloudflare checks automatically" off (Settings → Playback), Showbox's check is no longer solved for you. A title page on the computer shows "Pass Showbox's check" so you can pass it yourself.
+- **Anisong:** (the new name for Guess the Anime)
   - Switching between Both, Openings and Endings plays straight away; each kind has a song ready ahead of time.
   - Every difficulty gets its first songs ready in the background, and the slider changes level only when you let go.
   - Multiple-choice answers show full-size posters.
@@ -175,152 +212,152 @@ without both.
 - **Watch lists**
   - Ultimate Marvel now includes all Marvel films and shows, including Blade, Ghost Rider, Man-Thing, Big Hero 6, the 1970s–90s films, the animated films and the animated series.
   - Specials such as Werewolf by Night and the Guardians of the Galaxy Holiday Special appear in the list without turning on Show extras.
-- **Player** Credits → Music lists a film's soundtrack songs when no song-by-scene list exists.
-- **Mini player** opens right away showing the current picture while the video gets ready.
-- **Add** search shows what's already in your library, with +1 rewatch (or Mark watched) instead of Add.
-- **Auto-timing** starts with the first line of dialogue, so a film's quiet opening minutes no longer hold it up.
-- **Sources** Showbox's Cloudflare security check is solved automatically in the background. No button to press — it works on phones and TVs too. Title pages also get Showbox's film link ready, so Watch starts right away.
-- **TV** Movies, TV Shows and Anime are one Browse entry in the menu, with the three along the top of its screen.
+- **Player:** Credits → Music lists a film's soundtrack songs when no song-by-scene list exists.
+- **Mini player:** opens right away showing the current picture while the video gets ready.
+- **Add:** search shows what's already in your library, with +1 rewatch (or Mark watched) instead of Add.
+- **Auto-timing:** starts with the first line of dialogue, so a film's quiet opening minutes no longer hold it up.
+- **Sources:** Showbox's Cloudflare security check is solved automatically in the background. No button to press — it works on phones and TVs too. Title pages also get Showbox's film link ready, so Watch starts right away.
+- **TV:** Movies, TV Shows and Anime are one Browse entry in the menu, with the three along the top of its screen.
 
 ### Fixed
 
-- **Showbox** searches use its new address.
-- **Showbox** no longer takes a minute or more to load because each lookup was timing out waiting for the auto-solver.
-- **Showbox** after its security check is passed, Watch finds Showbox's copy again for titles you haven't watched before. The title page could show Showbox while the player didn't.
-- **Showbox** the security check window no longer closes by itself before the check is done, which made Pass ask again and again.
-- **Showbox** loads in a few seconds on the title you open, instead of waiting behind every title your mouse passed over on the way.
-- **Notes** pictures can be copied into other apps: right-click a picture → Copy image, or click it and press Ctrl+C.
-- **Title pages** when YouTube won't play a trailer inside Catalog ("This video is unavailable"), the next trailer is shown instead, and the trailer box hides if none will play.
-- **Desktop** loading spinners and bars no longer freeze while Catalog isn't the window in front. Only background decoration pauses.
-- **Title pages** no longer keep re-checking sources over and over for something no source has.
-- **Player** when a second copy is also missing the same part, the player tries the remaining copies instead of going back to the first.
-- **Anisong** no longer stops with a page error when a round prepared long before is played.
-- **Anisong** a wrong multiple-choice pick ends the round and the streak.
-- **Library** on phones, Add is the same size as the section buttons beside it instead of a full-width bar.
-- **Home** Continue Watching cards no longer say "This title is unavailable" for films, and they resume shows at the right episode.
-- **Auto-timing** "Timing subtitles to the video" hides while paused, and no longer comes back after each pause or shows during a quiet opening.
-- **Mini player** returning to the full player from the end credits keeps your place instead of starting over.
+- **Showbox:** searches use its new address.
+- **Showbox:** no longer takes a minute or more to load because each lookup was timing out waiting for the auto-solver.
+- **Showbox:** after its security check is passed, Watch finds Showbox's copy again for titles you haven't watched before. The title page could show Showbox while the player didn't.
+- **Showbox:** the security check window no longer closes by itself before the check is done, which made Pass ask again and again.
+- **Showbox:** loads in a few seconds on the title you open, instead of waiting behind every title your mouse passed over on the way.
+- **Notes:** pictures can be copied into other apps: right-click a picture → Copy image, or click it and press Ctrl+C.
+- **Title pages:** when YouTube won't play a trailer inside Catalog ("This video is unavailable"), the next trailer is shown instead, and the trailer box hides if none will play.
+- **Desktop:** loading spinners and bars no longer freeze while Catalog isn't the window in front. Only background decoration pauses.
+- **Title pages:** no longer keep re-checking sources over and over for something no source has.
+- **Player:** when a second copy is also missing the same part, the player tries the remaining copies instead of going back to the first.
+- **Anisong:** no longer stops with a page error when a round prepared long before is played.
+- **Anisong:** a wrong multiple-choice pick ends the round and the streak.
+- **Library:** on phones, Add is the same size as the section buttons beside it instead of a full-width bar.
+- **Home:** Continue Watching cards no longer say "This title is unavailable" for films, and they resume shows at the right episode.
+- **Auto-timing:** "Timing subtitles to the video" hides while paused, and no longer comes back after each pause or shows during a quiet opening.
+- **Mini player:** returning to the full player from the end credits keeps your place instead of starting over.
 
 ## 4.10.0 — 2026-12-03 — Easier downloads and better playback
 
 ### New
 
-- **Player** has a Credits panel with Cast and Music. When a film or episode has scene timestamps, select one to jump there.
-- **Settings** shows movie, show and live channel counts where a source provides a usable index.
-- **Owner settings** shows how many Catalog installations used Online in the last 24 hours and seven days, and breaks down Online server requests by feature.
-- **Online** shows recent library status and rating conflicts and which value was kept.
-- **GitHub releases** have download buttons for Windows, macOS and Linux.
+- **Player:** has a Credits panel with Cast and Music. When a film or episode has scene timestamps, select one to jump there.
+- **Settings:** shows movie, show and live channel counts where a source provides a usable index.
+- **Owner settings:** shows how many Catalog installations used Online in the last 24 hours and seven days, and breaks down Online server requests by feature.
+- **Online:** shows recent library status and rating conflicts and which value was kept.
+- **GitHub releases:** have download buttons for Windows, macOS and Linux.
 
 ### Improved
 
-- **Home** puts Browse, Settings, Add and My profile in compact shortcuts without pushing Continue Watching down. Browse is highlighted; Add stays secondary on Home and in Library.
-- **Page actions** now use Home’s rounded buttons across Library, Browse, Live TV, Twitch, YouTube, Downloads, title pages, Friends, Watch lists and Notes.
-- **Library** removes the top-right three-dot menu. To hide, show, or reorder section shortcuts, go to Settings → Personalization → Layout.
-- **Library** watched totals link to the library and their categories.
-- **Continue Watching** starts independent episode lookups while Showbox lists its files, without changing playback priority or episode numbering.
-- **Continue Watching** can start a verified Showbox copy while the rest of the episode and source list loads, including an up-next episode that hasn't been played yet.
-- **Player** shows which video sources are still loading and can switch to a sharper copy once the audio language, duration and buffer checks pass. Otherwise it suggests the copy in Files.
-- **Player** keeps Music credits inside the player and can show the opening and ending themes for anime episodes without scene music.
-- **Player** wraps the full stream details and filename in Settings.
-- **Title pages** start checking slow movie links before you press Watch.
-- **Subtitles** look for English dub captions automatically and give more complete movie tracks (including unmarked song lyrics) a better chance of appearing first. The timing matcher scores possible offsets faster after the audio has been analyzed.
-- **Settings → Sources** opens provider websites and labels which totals come from an index or are unavailable.
-- **Free movies** can find more full Internet Archive copies of public-domain films, even when the upload omits a rights label. YouTube discovery is available where configured, and two full movies from FilmRise’s official channel are included.
-- **Official YouTube** adds 161 more full films and 57 TV episodes from FilmRise, Shout! Studios and Kino Lorber. Availability may vary by region.
-- **Internet Archive** adds reviewed full-film copies of His Girl Friday (1940) and Suddenly (1954).
-- **Internet Archive** can now recognize public-domain uploads that append cast or director credits to the exact film title and year.
-- **Live TV → Free TV (Pluto)** shows more channels as you scroll or move focus near the end of the list. The Show more channels button still works.
-- **Online** makes fewer background requests while Catalog is idle or receiving live updates.
-- **Catasong** shows cover art, makes each multiple-choice pick count, and offers a shorter genre list with Video Game Music and curated 2010s Pop and Phonk.
-- **Guess the Anime** shows cover art without season labels, limits Niche to anime with fewer than 10,000 AniList members, and skips recently failed audio when alternatives are available.
-- **Twitch** blocks known ad and tracking requests in its desktop session and remembers whether it should open inside Catalog or in its own window. Ads stitched into the live stream may still pause viewing.
-- **Windows updates** show restart and installer progress and distinguish an unreported download, a full-download retry, and verification. Your Catalog shortcuts can keep their icon while the installer replaces the app.
+- **Home:** puts Browse, Settings, Add and My profile in compact shortcuts without pushing Continue Watching down. Browse is highlighted; Add stays secondary on Home and in Library.
+- **Page actions:** now use Home’s rounded buttons across Library, Browse, Live TV, Twitch, YouTube, Downloads, title pages, Friends, Watch lists and Notes.
+- **Library:** removes the top-right three-dot menu. To hide, show, or reorder section shortcuts, go to Settings → Personalization → Layout.
+- **Library:** watched totals link to the library and their categories.
+- **Continue Watching:** starts independent episode lookups while Showbox lists its files, without changing playback priority or episode numbering.
+- **Continue Watching:** can start a verified Showbox copy while the rest of the episode and source list loads, including an up-next episode that hasn't been played yet.
+- **Player:** shows which video sources are still loading and can switch to a sharper copy once the audio language, duration and buffer checks pass. Otherwise it suggests the copy in Files.
+- **Player:** keeps Music credits inside the player and can show the opening and ending themes for anime episodes without scene music.
+- **Player:** wraps the full stream details and filename in Settings.
+- **Title pages:** start checking slow movie links before you press Watch.
+- **Subtitles:** look for English dub captions automatically and give more complete movie tracks (including unmarked song lyrics) a better chance of appearing first. The timing matcher scores possible offsets faster after the audio has been analyzed.
+- **Settings → Sources:** opens provider websites and labels which totals come from an index or are unavailable.
+- **Free movies:** can find more full Internet Archive copies of public-domain films, even when the upload omits a rights label. YouTube discovery is available where configured, and two full movies from FilmRise’s official channel are included.
+- **Official YouTube:** adds 161 more full films and 57 TV episodes from FilmRise, Shout! Studios and Kino Lorber. Availability may vary by region.
+- **Internet Archive:** adds reviewed full-film copies of His Girl Friday (1940) and Suddenly (1954).
+- **Internet Archive:** can now recognize public-domain uploads that append cast or director credits to the exact film title and year.
+- **Live TV → Free TV (Pluto):** shows more channels as you scroll or move focus near the end of the list. The Show more channels button still works.
+- **Online:** makes fewer background requests while Catalog is idle or receiving live updates.
+- **Catasong:** shows cover art, makes each multiple-choice pick count, and offers a shorter genre list with Video Game Music and curated 2010s Pop and Phonk.
+- **Guess the Anime:** shows cover art without season labels, limits Niche to anime with fewer than 10,000 AniList members, and skips recently failed audio when alternatives are available.
+- **Twitch:** blocks known ad and tracking requests in its desktop session and remembers whether it should open inside Catalog or in its own window. Ads stitched into the live stream may still pause viewing.
+- **Windows updates:** show restart and installer progress and distinguish an unreported download, a full-download retry, and verification. Your Catalog shortcuts can keep their icon while the installer replaces the app.
 
 ### Fixed
 
-- **Navigation** highlights Browse, Live TV, Twitch, YouTube and other section links on desktop hover, just like the Library links.
-- **Online** separates **Go offline** (pause without losing your account) from **Delete account** (permanently remove your Online account after typing DELETE; your local library stays). You can still sign in with an existing recovery or link code.
-- **Online** keeps your privacy choices when you turn on auto-join from a Watch Along invitation.
-- **TV** a profile connected to your computer with a code now gets that computer's library and Continue Watching straight away.
-- **TV Library** sends less data when loading the grid. Posters, episode badges, filters and remote menus work as before.
-- **Continue Watching** remembers the release you watched and can recover older links when the saved copy or poster identifies it.
-- **Continue Watching** checks for an exact episode’s Vidfast copy even when the title has no other listed streams. Resume no longer warms a different episode when the saved episode is missing.
-- **Player** falls back to the series cast if episode cast is unavailable and keeps the main window available if the pop-out cannot start.
-- **Player** keeps the correct release and profile when you return to playback. Native iPhone and iPad captions reuse one track when you change subtitles or timing.
-- **Player** makes song titles easier to read in Credits → Music and highlights the current song on desktop, phones and TV.
-- **Player** matches more anime sources to the right episode when services number seasons differently.
-- **Subtitles** look across more anime releases for dub captions and reject AnimeTosho tracks that lack dub audio in the release, are unusually short compared with the translation, or appear to come from a different show.
-- **Live TV** tries the next DaddyLive server instead of skipping it when a channel fails to load.
-- **Live TV** refreshes Pluto's guide while it's open and offers Retry if the guide can't load.
-- **Tubi** looks for non-DRM movies and shows on Catalog servers used by phones and TVs.
-- **Settings** uses lighter source checks so YouTube no longer shows “Not reachable” just because its homepage sends oversized headers.
-- **Browse** restores earlier search queries with Back and Forward, even when the search field has focus, and limits how many Browse pages and spelling suggestions it keeps in memory.
-- **Downloads** keeps different release years separate when films or shows share a title.
-- **Debrid** no longer reuses the previous account's links or saved transfer IDs after you change its key. This also applies to Nyaa and torrent-based add-ons.
-- **Import from another site** reports an interrupted title lookup instead of showing an incomplete list as ready to import.
-- **IMDb imports** leave unrated list entries as Want to watch instead of marking them Watched.
-- **List imports** return an invalid-site message rather than a server error when the request body is null.
-- **Roku** rejects invalid episode numbers instead of opening a different episode, and problem reports correctly identify Roku rather than Fire TV.
-- **Catasong** keeps winning streaks through daylight-saving changes and no longer applies an in-flight guess to the wrong daily round at midnight Eastern.
-- **Confirmation dialogs** keep Tab and Shift+Tab inside the dialog and return focus to the control that opened it.
-- **Desktop** Copy image puts the picture on your clipboard so you can paste it into another app.
+- **Navigation:** highlights Browse, Live TV, Twitch, YouTube and other section links on desktop hover, just like the Library links.
+- **Online:** separates **Go offline** (pause without losing your account) from **Delete account** (permanently remove your Online account after typing DELETE; your local library stays). You can still sign in with an existing recovery or link code.
+- **Online:** keeps your privacy choices when you turn on auto-join from a Watch Along invitation.
+- **TV:** a profile connected to your computer with a code now gets that computer's library and Continue Watching straight away.
+- **TV Library:** sends less data when loading the grid. Posters, episode badges, filters and remote menus work as before.
+- **Continue Watching:** remembers the release you watched and can recover older links when the saved copy or poster identifies it.
+- **Continue Watching:** checks for an exact episode’s Vidfast copy even when the title has no other listed streams. Resume no longer warms a different episode when the saved episode is missing.
+- **Player:** falls back to the series cast if episode cast is unavailable and keeps the main window available if the pop-out cannot start.
+- **Player:** keeps the correct release and profile when you return to playback. Native iPhone and iPad captions reuse one track when you change subtitles or timing.
+- **Player:** makes song titles easier to read in Credits → Music and highlights the current song on desktop, phones and TV.
+- **Player:** matches more anime sources to the right episode when services number seasons differently.
+- **Subtitles:** look across more anime releases for dub captions and reject AnimeTosho tracks that lack dub audio in the release, are unusually short compared with the translation, or appear to come from a different show.
+- **Live TV:** tries the next DaddyLive server instead of skipping it when a channel fails to load.
+- **Live TV:** refreshes Pluto's guide while it's open and offers Retry if the guide can't load.
+- **Tubi:** looks for non-DRM movies and shows on Catalog servers used by phones and TVs.
+- **Settings:** uses lighter source checks so YouTube no longer shows “Not reachable” just because its homepage sends oversized headers.
+- **Browse:** restores earlier search queries with Back and Forward, even when the search field has focus, and limits how many Browse pages and spelling suggestions it keeps in memory.
+- **Downloads:** keeps different release years separate when films or shows share a title.
+- **Debrid:** no longer reuses the previous account's links or saved transfer IDs after you change its key. This also applies to Nyaa and torrent-based add-ons.
+- **Import from another site:** reports an interrupted title lookup instead of showing an incomplete list as ready to import.
+- **IMDb imports:** leave unrated list entries as Want to watch instead of marking them Watched.
+- **List imports:** return an invalid-site message rather than a server error when the request body is null.
+- **Roku:** rejects invalid episode numbers instead of opening a different episode, and problem reports correctly identify Roku rather than Fire TV.
+- **Catasong:** keeps winning streaks through daylight-saving changes and no longer applies an in-flight guess to the wrong daily round at midnight Eastern.
+- **Confirmation dialogs:** keep Tab and Shift+Tab inside the dialog and return focus to the control that opened it.
+- **Desktop:** Copy image puts the picture on your clipboard so you can paste it into another app.
 
 ## 4.9.2 — 2026-11-29 — Smoother Fire TV
 
 ### New
 
-- **TV** profiles can connect to your own computer's Catalog with a code: Settings → Connect your computer. Only the profile you're on is connected.
-- **TV** title pages have Start over, to play a half-watched episode or film from its beginning.
+- **TV:** profiles can connect to your own computer's Catalog with a code: Settings → Connect your computer. Only the profile you're on is connected.
+- **TV:** title pages have Start over, to play a half-watched episode or film from its beginning.
 
 ### Improved
 
-- **TV** subtitles are timed to the video for every source, not only Showbox, with the computer doing the work.
-- **TV** "Timing subtitles to the video" shows for a few seconds at most.
-- **TV** caption menu is a narrow panel on the right, opens on the subtitles in use, and has one choice per line.
-- **TV** Back from the player goes back straight away.
-- **Live TV** on the TV: Replays' sports and esports games are one sliding line each, with their counts spaced apart.
-- **Live TV** tries a game's other channels by itself when one won't play, and checks a game's channels again when it starts.
-- **Live TV** replay cards are tidier: the line about where they play is gone.
+- **TV:** subtitles are timed to the video for every source, not only Showbox, with the computer doing the work.
+- **TV:** "Timing subtitles to the video" shows for a few seconds at most.
+- **TV:** caption menu is a narrow panel on the right, opens on the subtitles in use, and has one choice per line.
+- **TV:** Back from the player goes back straight away.
+- **Live TV:** on the TV: Replays' sports and esports games are one sliding line each, with their counts spaced apart.
+- **Live TV:** tries a game's other channels by itself when one won't play, and checks a game's channels again when it starts.
+- **Live TV:** replay cards are tidier: the line about where they play is gone.
 
 ### Fixed
 
-- **TV** Left goes to the side menu from the first item on any screen.
-- **TV** holding Down no longer loses the highlight or jumps back to the top.
-- **TV** sport picker fits on the screen, and Done can be picked without choosing a sport first.
-- **Player** a jump made while a video is still loading is kept, instead of going back to where it was left.
-- **Player** holding the arrows to skip a long way moves the bar with every press, then loads once where you stop, instead of loading at every step and getting stuck.
+- **TV:** Left goes to the side menu from the first item on any screen.
+- **TV:** holding Down no longer loses the highlight or jumps back to the top.
+- **TV:** sport picker fits on the screen, and Done can be picked without choosing a sport first.
+- **Player:** a jump made while a video is still loading is kept, instead of going back to where it was left.
+- **Player:** holding the arrows to skip a long way moves the bar with every press, then loads once where you stop, instead of loading at every step and getting stuck.
 
 ## 4.9.1 — 2026-11-29 — Twitch and faster whispers
 
 ### New
 
-- **Twitch** opens Twitch’s own site inside the desktop app and the updated Android TV app (Android 9+), with a separate sign-in for each Catalog profile. Choose the Catalog window or a separate desktop window, and open multiple streams in tabs. Detected display ads are hidden and labeled video ad breaks are covered and muted.
-- **Twitch** has a start page like YouTube's: a moving wall of live streams, Open Twitch, Open in its own window, and browser-style tabs with back, forward, reload and a right-click menu (duplicate, copy link, close others). The ad panel on Twitch's front page is hidden.
-- **Rotten Mango** plays in Catalog's own player like any TV show, from her official YouTube channel (263 episodes, season 4 episode 18 onward). Watch starts at the first episode that has a copy.
-- **Right-click menus** on replay and channel cards, saved games, episodes, cast, sources, downloads, messages and profiles, with the same actions as each item's buttons.
+- **Twitch:** opens Twitch’s own site inside the desktop app and the updated Android TV app (Android 9+), with a separate sign-in for each Catalog profile. Choose the Catalog window or a separate desktop window, and open multiple streams in tabs. Detected display ads are hidden and labeled video ad breaks are covered and muted.
+- **Twitch:** has a start page like YouTube's: a moving wall of live streams, Open Twitch, Open in its own window, and browser-style tabs with back, forward, reload and a right-click menu (duplicate, copy link, close others). The ad panel on Twitch's front page is hidden.
+- **Rotten Mango:** plays in Catalog's own player like any TV show, from her official YouTube channel (263 episodes, season 4 episode 18 onward). Watch starts at the first episode that has a copy.
+- **Right-click menus:** on replay and channel cards, saved games, episodes, cast, sources, downloads, messages and profiles, with the same actions as each item's buttons.
 
 ### Improved
 
-- **Live TV** shows every replay in one list per sport, newest first; keep scrolling for older full and condensed games. Over 123,000 full and condensed games, matches, races and event broadcasts from 112 official YouTube sports and esports channels (MLB, NBA, NFL, NHL, NASCAR, MotoGP, WWE, Premier League, Paralympics, BWF, ESL, BLAST and more). Older uploads show the year they went up. New categories split out Esports (by game: Counter-Strike, League of Legends, Valorant, Rainbow Six Siege, Rocket League, Dota 2, StarCraft, Smash, Hearthstone, Overwatch, Halo and more), Olympic sports, darts, pool, chess, poker, sailing, action sports, shooting, robot combat, pickleball, badminton, netball and bowling. Liverpool matches no longer show up under Pool. Games with missing or broken posters use sport artwork.
-- **Browse** keeps the random crate's color while it opens.
-- **Navigation** lets you right-click section shortcuts to move or hide them. Use Section options to bring them back.
-- **Friends** get whispers and Watch Together updates the moment they’re sent, instead of up to a minute later.
-- **Desktop** pauses background animations and controller polling when you switch windows. Media playback can keep running.
-- **Live TV** opens faster, and Replays, sport filters and loading more while scrolling are now almost instant.
-- **Live TV** Replays show only games and full event broadcasts: previews, talk shows, recaps, practice streams, highlight cuts and repeat uploads in other languages are gone.
-- **TV** playback uses less memory, so videos with big, detailed scenes play more smoothly on Fire TVs.
-- **Anime** copies whose subtitles come as separate tracks are no longer labeled as having subtitles in the picture, so subtitles turn on by themselves.
+- **Live TV:** shows every replay in one list per sport, newest first; keep scrolling for older full and condensed games. Over 123,000 full and condensed games, matches, races and event broadcasts from 112 official YouTube sports and esports channels (MLB, NBA, NFL, NHL, NASCAR, MotoGP, WWE, Premier League, Paralympics, BWF, ESL, BLAST and more). Older uploads show the year they went up. New categories split out Esports (by game: Counter-Strike, League of Legends, Valorant, Rainbow Six Siege, Rocket League, Dota 2, StarCraft, Smash, Hearthstone, Overwatch, Halo and more), Olympic sports, darts, pool, chess, poker, sailing, action sports, shooting, robot combat, pickleball, badminton, netball and bowling. Liverpool matches no longer show up under Pool. Games with missing or broken posters use sport artwork.
+- **Browse:** keeps the random crate's color while it opens.
+- **Navigation:** lets you right-click section shortcuts to move or hide them. Use Section options to bring them back.
+- **Friends:** get whispers and Watch Together updates the moment they’re sent, instead of up to a minute later.
+- **Desktop:** pauses background animations and controller polling when you switch windows. Media playback can keep running.
+- **Live TV:** opens faster, and Replays, sport filters and loading more while scrolling are now almost instant.
+- **Live TV:** Replays show only games and full event broadcasts: previews, talk shows, recaps, practice streams, highlight cuts and repeat uploads in other languages are gone.
+- **TV:** playback uses less memory, so videos with big, detailed scenes play more smoothly on Fire TVs.
+- **Anime:** copies whose subtitles come as separate tracks are no longer labeled as having subtitles in the picture, so subtitles turn on by themselves.
 
 ### Fixed
 
-- **Settings** shows each source’s color as soon as the page opens.
-- **Player** tries another copy or offers a retry when a Vidfast stream fails to start.
-- **Vidfast** plays again in the desktop app: films and episodes that loaded forever now start in about 10 seconds.
-- **Fire TV app** reopens where you were instead of closing when the TV runs short of memory.
-- **Player** keeps the video already on its way when the picture stalls with plenty loaded, instead of starting the download over.
-- **Player** no longer shows "Timing subtitles to the video" after every stop to load, or on a TV that can't time that copy.
-- **Player** subtitles carried over from the previous episode no longer turn on over subtitles already in the picture.
-- **Live TV** replay cards no longer show "LIVE" as the title, and show no emoji.
+- **Settings:** shows each source’s color as soon as the page opens.
+- **Player:** tries another copy or offers a retry when a Vidfast stream fails to start.
+- **Vidfast:** plays again in the desktop app: films and episodes that loaded forever now start in about 10 seconds.
+- **Fire TV app:** reopens where you were instead of closing when the TV runs short of memory.
+- **Player:** keeps the video already on its way when the picture stalls with plenty loaded, instead of starting the download over.
+- **Player:** no longer shows "Timing subtitles to the video" after every stop to load, or on a TV that can't time that copy.
+- **Player:** subtitles carried over from the previous episode no longer turn on over subtitles already in the picture.
+- **Live TV:** replay cards no longer show "LIVE" as the title, and show no emoji.
 
 ## 4.9.0 — 2026-11-28 — Subtitles that stay in time
 
@@ -1469,7 +1506,7 @@ without both.
 - **Player**: "Keeps stopping to load" offers to play the same spot from another source
 - **Live TV**: Channels starts on your country from Where to watch (Settings → Services); search still finds every country
 - **Live TV**: only games shown in your country (Where to watch), with Other countries to see the rest
-- **Live TV** and **Replays**: open straight away, kept ready in the background
+- **Live TV:** and **Replays**: open straight away, kept ready in the background
 - **Replays**: a condensed game is only played when the full one isn't ready yet, and says so (on its card too)
 - **Replays**: only the versions that play are listed, named for what they are (Full game or Condensed, and the site)
 - **Replays**: a game that can't be played yet isn't listed until it can
@@ -1719,7 +1756,7 @@ without both.
 ## 3.0.5 — 2026-10-11 — Night updates, family-friendly browsing and Bleach's seasons on the TV
 
 ### New
-- **Updates** can install by themselves at night (off unless turned on; 4 AM, or another hour): Settings → Updates, or Updates on the TV
+- **Updates:** can install by themselves at night (off unless turned on; 4 AM, or another hour): Settings → Updates, or Updates on the TV
 
 ### Improved
 - Catalog looks for updates every four hours while it's open, not only when it starts
@@ -1787,13 +1824,13 @@ without both.
 ## 3.0.2 — 2026-10-10 — TV layout and profiles
 
 ### New
-- **TV layout** on the Fire TV, like Netflix
+- **TV layout:** on the Fire TV, like Netflix
   - Menu down the side: Search, Home, Movies, TV Shows, Anime, My Library
   - Rows of posters with a big banner about the highlighted one
   - One big, bright highlight that's easy to follow from the sofa
   - Its own on-screen keyboard for searching
   - Title screens with Resume, From the start and My List
-- **Profiles** on the TV: "Who's watching?" when the TV app opens
+- **Profiles:** on the TV: "Who's watching?" when the TV app opens
   - Everyone gets their own Continue Watching, episodes watched and My List
   - Add, rename, recolour or delete them from the picture at the top of the menu
   - The computer's own library stays the first profile's
@@ -1828,7 +1865,7 @@ without both.
   - OVAs, specials and films in the Specials tab, in release order
   - Anime films Showbox doesn't have play from Aniwave
   - Japanese audio with burned-in subtitles when there's no clean copy
-- **Auto-skip** in the player skips intros and end credits by itself
+- **Auto-skip:** in the player skips intros and end credits by itself
 - A warning when Showbox isn't signed in or its sign-in has stopped working
 - A renewed Showbox sign-in is picked up by itself
 - Diagnostics lists slow or refused lookups to other sites
@@ -1839,7 +1876,7 @@ without both.
   - Subtitles in seconds, Browse at once, search no longer waits on AniList
 - Library cards are tidier and line up: status, what they're sorted by and how far you've got
 - Update history rewritten short, sorted into New, Improved and Fixed
-- **Watch Progress** folds watched episodes away
+- **Watch Progress:** folds watched episodes away
 - The file button always says where the video comes from
 - Search and Browse know a show is in your library from either site
 
@@ -1931,8 +1968,8 @@ without both.
 ## 2.1.10 — 2026-10-05 — Skip Intro and smoother playback
 
 ### New
-- **Skip Intro and Skip Recap** for anime, with intros marked on the progress bar
-- **Next episode** button in the player
+- **Skip Intro and Skip Recap:** for anime, with intros marked on the progress bar
+- **Next episode:** button in the player
 - Bigger subtitle delay steps (±0.5s and ±5s)
 
 ### Improved
@@ -1991,7 +2028,7 @@ without both.
 ## 2.1.7 — 2026-10-03 — Browse overhaul and HEVC fix
 
 ### New
-- **Friends tab** in your library, from a friend's shared catalog
+- **Friends tab:** in your library, from a friend's shared catalog
 - "+ Add" and "Watchlist" on hover in Browse
 - Back to top button in Browse
 
@@ -2025,7 +2062,7 @@ without both.
 ## 2.1.6 — 2026-10-02 — Continue Watching and player fixes
 
 ### New
-- **Autoplay** the next episode
+- **Autoplay:** the next episode
 - Watched button in the player for "want to watch" films
 - Mac: right-click → Open, and a fix-quarantine button
 
@@ -2035,7 +2072,7 @@ without both.
   - Switching quality is instant and prepared ahead
   - Episode list follows the playing episode
   - Finished episodes resume on the next one
-- **Continue Watching** keeps a show until it's finished, with "Up next"
+- **Continue Watching:** keeps a show until it's finished, with "Up next"
 - Smoother updates with a clear restart message
 - Better search results ("jojo")
 - Undo in Notes goes one step at a time
@@ -2089,7 +2126,7 @@ without both.
 ## 2.1.2 — 2026-09-26 — Full quality streams
 
 ### New
-- **SubDL subtitles** (with a free key), labelled by source
+- **SubDL subtitles:** (with a free key), labelled by source
 - Resolution picker and stream info in the player
 - Watched episodes marked with a green dot
 
@@ -2119,7 +2156,7 @@ without both.
 ## 2.1.1 — 2026-09-24 — Subtitle search and player polish
 
 ### New
-- **Continue Watching** tab with posters, progress and time left
+- **Continue Watching:** tab with posters, progress and time left
 - **Player**
   - Next Episode button near the end
   - Watched episodes highlighted
@@ -2188,7 +2225,7 @@ without both.
 
 ### New
 - **Browse**: trending titles with synopsis, cast and scores
-- **Where to watch** in your country
+- **Where to watch:** in your country
 - Sort, filter and add from a shared catalog
 
 ## 1.5.0 — 2026-09-16 — Better updates

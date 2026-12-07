@@ -131,7 +131,7 @@ function scoreOf(result: SearchResult, query: string, year: number | null, fuzzy
 
 	return (
 		matchWeight * quality * kindPenalty + //  music/specials sink to the bottom
-		(yearMatches ? 4 : 0) + //                a nudge, never enough to jump a tier
+		(yearMatches && match > 0 ? 28 : yearMatches ? 4 : 0) + // explicit year match puts that release on top
 		result.popularity * popWeight + //        separates blockbusters from obscurities within a tier
 		newAndKnown -
 		laterSeason
@@ -219,25 +219,40 @@ export async function searchAll(
 	const trimmed = query.trim();
 	if (trimmed.length < 2) return [];
 
+	// Extract a trailing year ("spiderman 1967", "Batman (1989)") when there is a title before it,
+	// while still searching the literal string too (so titles like "Blade Runner 2049" still match).
+	const yearMatch = year === null ? trimmed.match(/^(.+?)\s*\(?((?:18|19|20)\d{2})\)?$/) : null;
+	const parsedTitle = yearMatch && yearMatch[1].trim().length >= 2 ? yearMatch[1].trim() : null;
+	const effectiveYear = parsedTitle ? Number(yearMatch![2]) : year;
+	const effectiveQuery = parsedTitle ?? trimmed;
+
 	// TMDB only: it has the anime too, one card per show with its seasons inside, and answers
 	// at once. AniList, asked as well, made searches wait up to six seconds (and used up the
 	// thirty questions a minute it allows, which opening a title needed).
-	let found = await searchTmdb(trimmed, fuzzy);
-	let ranked = rankResults(found, trimmed, { year, limit, fuzzy });
+	let found = await searchTmdb(effectiveQuery, fuzzy, effectiveYear);
+	if (parsedTitle) {
+		const literal = await searchTmdb(trimmed, false);
+		if (literal.length) {
+			const byKey = new Map(found.map((r) => [r.key, r]));
+			for (const r of literal) if (!byKey.has(r.key)) byKey.set(r.key, r);
+			found = [...byKey.values()];
+		}
+	}
+	let ranked = rankResults(found, effectiveQuery, { year: effectiveYear, limit, fuzzy });
 
 	// When a fuzzy search finds nothing or only weak text matches (e.g. "incepton", "avngers"),
 	// try Wikipedia's "did you mean" spelling suggestion and merge the results.
-	if (fuzzy && trimmed.length >= 4) {
-		const topMatch = ranked[0] ? matchScore(ranked[0], trimmed, false) : 0;
+	if (fuzzy && effectiveQuery.length >= 4) {
+		const topMatch = ranked[0] ? matchScore(ranked[0], effectiveQuery, false) : 0;
 		if (ranked.length === 0 || topMatch < 1.5) {
-			const corrected = await wikiDidYouMean(trimmed);
+			const corrected = await wikiDidYouMean(effectiveQuery);
 			if (corrected) {
-				const extra = await searchTmdb(corrected, false);
+				const extra = await searchTmdb(corrected, false, effectiveYear);
 				if (extra.length) {
 					const byKey = new Map<string, SearchResult>();
 					for (const r of extra) byKey.set(r.key, r);
 					for (const r of found) if (!byKey.has(r.key)) byKey.set(r.key, r);
-					ranked = rankResults([...byKey.values()], corrected, { year, limit, fuzzy: true });
+					ranked = rankResults([...byKey.values()], corrected, { year: effectiveYear, limit, fuzzy: true });
 				}
 			}
 		}

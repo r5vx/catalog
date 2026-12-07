@@ -33,6 +33,7 @@ import {
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { aniwaveFiles, aniwaveSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, type AniwaveCopies } from './sources';
 import { vidriftCopies } from './sources/vidrift';
+import { archiveSeriesFiles } from './sources/archive';
 import { movyCopy } from './sources/movy';
 import { releaseParts, seriesHit, type SeriesHit } from '../release';
 import { confirmedVidfast, vidfastShareKey } from './sources/vidfast';
@@ -419,7 +420,8 @@ export function discoverEpisodes(title: string, year: string, showboxId: number,
 			listSource('plex-list', () => plexFiles(show, wait)),
 			listSource('pluto-list', () => plutoFiles(show, wait)),
 			listSource('tubi-list', () => tubiFiles(show, wait)),
-			listSource('official-list', () => channelFiles(show, showboxId ? 4000 : 15000))
+			listSource('official-list', () => channelFiles(show, showboxId ? 4000 : 15000)),
+			listSource('archive-list', () => archiveSeriesFiles(show.name || title, year || (show.seasons.find((s) => s.number === 1)?.airDate?.slice(0, 4) ?? ''), wait, show.seasons.find((s) => s.number === 1)?.count))
 		]);
 		const seasons = show.seasons.filter(s => s.number > 0 && s.count > 0);
 		const dated = timed(timing, 'tmdb-air-dates', () => Promise.all(seasons.map(async s => [s, await airDates(show.id, s.number)] as const)));
@@ -534,7 +536,7 @@ export async function combineEpisodes(
 		const [aniwave, dated, free] = await found.lists;
 		partial ||= found.partial();
 		const others = await placeAniwaveCopies(aniwave);
-		const [xumo, plex, pluto, tubi, channel] = await timed(timing, 'free-source-mapping', () => Promise.all(free.map(inPlayerOrder)));
+		const [xumo, plex, pluto, tubi, channel, archive] = await timed(timing, 'free-source-mapping', () => Promise.all(free.map(inPlayerOrder)));
 		if (others) {
 			// OVAs and specials go after any specials Showbox already has, never onto one of them.
 			const showboxSpecials = Math.max(0, ...episodes.filter((e) => e.season === 0).map((e) => e.episode));
@@ -598,6 +600,20 @@ export async function combineEpisodes(
 				const listed = episodes.find((e) => e.season === season && e.episode === episode);
 				if (listed) listed.files = withTubi(listed.files, files);
 				else episodes.push({ season, episode, files });
+				have.add(key);
+				for (const f of files) qualities.add(f.quality);
+			}
+
+			// Curated Internet Archive direct MP4 copies: placed ahead of unverified embed probes.
+			for (const [key, files] of archive) {
+				const [season, episode] = key.split('-').map(Number);
+				const listed = episodes.find((e) => e.season === season && e.episode === episode);
+				if (listed) {
+					const idx = listed.files.findIndex((f) => f.source === '7Movies' || f.source === 'Movy' || f.source === 'Vidfast' || f.source === 'Rive');
+					listed.files = idx === -1 ? [...listed.files, ...files] : [...listed.files.slice(0, idx), ...files, ...listed.files.slice(idx)];
+				} else {
+					episodes.push({ season, episode, files });
+				}
 				have.add(key);
 				for (const f of files) qualities.add(f.quality);
 			}

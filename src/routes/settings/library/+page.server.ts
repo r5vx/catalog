@@ -14,6 +14,14 @@ import type { PageServerLoad, Actions } from './$types';
 const canMoveData = (event: RequestEvent) => process.env.CATALOG_MOVE_DATA === '1' &&
 	Boolean(process.connected && process.send) && onThisComputer(event.request.headers, event.getClientAddress());
 
+let cachedReport: { at: number; value: ReturnType<typeof storageReport> } | null = null;
+function fastStorageReport() {
+	if (cachedReport && Date.now() - cachedReport.at < 30_000) return cachedReport.value;
+	const value = storageReport();
+	cachedReport = { at: Date.now(), value };
+	return value;
+}
+
 export const load: PageServerLoad = async (event) => ({
 	// The export picker offers the same categories the library has.
 	categories: listCategories(),
@@ -26,7 +34,7 @@ export const load: PageServerLoad = async (event) => ({
 	canMoveData: canMoveData(event),
 
 	// Storage: what's kept to load faster, and the episodes downloaded ahead.
-	report: storageReport(),
+	report: fastStorageReport(),
 	limits: LIMITS.map((l) => ({ ...l })),
 	shares: { ...SHARES },
 	downloadLimits: [...DOWNLOAD_LIMITS_GB],
@@ -47,6 +55,7 @@ export const actions: Actions = {
 		updateSettings({ storageLimitMb: String(mb) });
 		tellAppItsShare();
 		keepWithinLimit();
+		cachedReport = null;
 		return { saved: true };
 	},
 
@@ -54,11 +63,13 @@ export const actions: Actions = {
 		const gb = Number((await request.formData()).get('gb'));
 		if (!(DOWNLOAD_LIMITS_GB as readonly number[]).includes(gb)) return fail(400, { error: 'Pick one of the sizes.' });
 		updateSettings({ downloadsAheadGb: String(gb) });
+		cachedReport = null;
 		return { saved: true };
 	},
 
 	clear: async () => {
 		clearKept();
+		cachedReport = null;
 		return { cleared: true };
 	}
 };

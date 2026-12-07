@@ -11,6 +11,7 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
+import { noteSourceAnswer } from '../sourceAnswers';
 
 const SITE = 'https://vidfast.vc';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -43,6 +44,7 @@ const pageFor = (what: What) =>
 const known = new Map<string, { at: number; url: string | null }>();
 const asking = new Map<string, Promise<string | null>>();
 const POSITIVE = 5 * MINUTE;
+const NEGATIVE = 30 * MINUTE;
 export function confirmedVidfast(what: What): FileOption[] {
 	const kept = known.get(vidfastShareKey(what));
 	return kept?.url && Date.now() - kept.at < POSITIVE ? [vidfastCopy(what)] : [];
@@ -55,7 +57,7 @@ export function vidfastStream(shareKey: string, fresh = false): Promise<string |
 	const kept = known.get(shareKey);
 	if (kept && !fresh) {
 		const age = Date.now() - kept.at;
-		if (kept.url ? age < POSITIVE : age < MINUTE) return Promise.resolve(kept.url);
+		if (kept.url ? age < POSITIVE : age < NEGATIVE) return Promise.resolve(kept.url);
 	}
 	const under = asking.get(shareKey);
 	if (under) return under;
@@ -64,9 +66,13 @@ export function vidfastStream(shareKey: string, fresh = false): Promise<string |
 			if (url) {
 				trustVideoHost(url, 'vidfast');
 				known.set(shareKey, { at: Date.now(), url });
+				noteSourceAnswer('Vidfast', what, true);
 				return url;
 			}
-			if (error !== 'cancelled') known.set(shareKey, { at: Date.now(), url: null });
+			if (error !== 'cancelled') {
+				known.set(shareKey, { at: Date.now(), url: null });
+				noteSourceAnswer('Vidfast', what, false);
+			}
 			return null;
 		})
 		.finally(() => asking.delete(shareKey));

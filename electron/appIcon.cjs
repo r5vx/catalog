@@ -19,11 +19,13 @@ const DEFAULT_PNG = path.join(__dirname, '..', 'build', 'client', 'icon.png');
 /** Sizes Windows picks from (the taskbar's ~24 px matters most), as in scripts/make-icon.mjs. */
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
-/** The chosen icon's .ico, or null for the pink circle. */
+/** The chosen icon's .ico / .png, or null for the pink circle. */
 let customIco = null;
+let customPng = null;
 
-/** The icon file for a new window. */
+/** The icon file for a new window (Linux X11/Wayland requires PNG, Windows uses multi-size ICO). */
 function iconPath() {
+	if (process.platform === 'linux') return customPng ?? DEFAULT_PNG;
 	return customIco ?? DEFAULT_ICON;
 }
 
@@ -111,13 +113,16 @@ function useAppIcon(file) {
 				if (/^app-icon-\d+\.ico$/.test(name) && !same(path.join(folder, name), ico)) fs.rmSync(path.join(folder, name), { force: true });
 			}
 			customIco = ico;
+			customPng = file;
 		} catch {
 			customIco = null;
+			customPng = null;
 		}
 	} else {
 		// (Back to the pink circle: the .ico made for the last icon isn't needed.)
 		if (customIco) fs.rmSync(customIco, { force: true });
 		customIco = null;
+		customPng = null;
 	}
 	const shown = nativeImage.createFromPath(iconPath());
 	for (const win of BrowserWindow.getAllWindows()) {

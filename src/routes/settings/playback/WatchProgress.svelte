@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { askText } from '$lib/confirm.svelte';
+	import { settingsCache } from '$lib/settingsCache';
 
 	interface ProgressEntry {
 		title: string;
@@ -20,8 +21,8 @@
 		entries: ProgressEntry[];
 	}
 
-	let entries = $state<ProgressEntry[]>([]);
-	let loading = $state(true);
+	let entries = $state<ProgressEntry[]>((settingsCache.watchProgress as ProgressEntry[]) ?? []);
+	let loading = $state(settingsCache.watchProgress === null);
 	let clearing = $state(false);
 	let expanded = $state<Set<string>>(new Set());
 	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
@@ -82,10 +83,13 @@
 	}
 
 	async function load() {
-		loading = true;
+		if (settingsCache.watchProgress === null) loading = true;
 		try {
 			const resp = await fetch('/api/watch/progress?all=1');
-			if (resp.ok) entries = await resp.json();
+			if (resp.ok) {
+				entries = await resp.json();
+				settingsCache.watchProgress = entries;
+			}
 		} catch {}
 		loading = false;
 	}

@@ -12,7 +12,6 @@
 	import { LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK } from '$lib/logo';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
-	import SectionNav from '$lib/SectionNav.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
 	import type { PageData, ActionData } from './$types';
 	import { page } from '$app/state';
@@ -29,10 +28,21 @@
 	let theme = $state(untrack(() => data.theme));
 	let wideLayout = $state(untrack(() => data.wideLayout));
 	let sideNav = $state(untrack(() => data.sideNav));
+	let openOn = $state<'new' | 'library'>(untrack(() => (data.openOn === 'library' ? 'library' : 'new')));
 	let ratingStars = $state(untrack(() => data.ratingStars));
+
+	async function chooseOpenOn(value: 'new' | 'library') {
+		openOn = value;
+		const body = new FormData();
+		body.set('openOn', value);
+		await fetch('?/saveOpenOn', { method: 'POST', body });
+		await invalidateAll();
+	}
 
 	/* ----------------------------------------------------------- fonts, sizes, corners, motion (look.ts) */
 	let look = $state<Look>(untrack(() => ({ ...data.look })));
+	let openFontMenu = $state<'heading' | 'body' | null>(null);
+	const allFontsHref = `https://fonts.googleapis.com/css2?${FONTS.filter((f) => f.google).map((f) => `family=${f.google}`).join('&')}&display=swap`;
 	async function setLook(change: Partial<Look>) {
 		look = { ...look, ...change };
 		applyLook(look);
@@ -43,6 +53,7 @@
 	}
 	const fontOf = (value: string, heading: boolean) =>
 		FONTS.find((f) => f.value === value)?.stack || (heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif");
+	const fontLabel = (value: string) => FONTS.find((f) => f.value === value)?.label ?? 'Catalog';
 
 	/* ----------------------------------------------------------- Home's sections and the library's cards */
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
@@ -413,9 +424,76 @@
 	}
 </script>
 
-<svelte:head><title>Personalization · Catalog</title></svelte:head>
+<svelte:head>
+	<title>Personalization · Catalog</title>
+	<link rel="stylesheet" href={allFontsHref} />
+</svelte:head>
+
+<svelte:window onclick={(e) => { if (openFontMenu && !(e.target as HTMLElement | null)?.closest('.font-picker')) openFontMenu = null; }} />
 
 <div class="sections">
+<div class="group-label">Appearance</div>
+<section style="--accent: {accent}">
+	<div class="head"><h2>Color</h2></div>
+	<p class="muted">Buttons, links and highlights.</p>
+
+	{#if form?.accentError}
+		<p class="msg bad" role="alert">{form.accentError}</p>
+	{:else if form?.accentOk}
+		<p class="msg good" role="status">{form.accentOk}</p>
+	{/if}
+
+	<form method="POST" action="?/saveAccent" class="accent-form">
+		<div class="swatches">
+			{#each ACCENT_PRESETS as preset (preset.value)}
+				<button
+					type="button"
+					class="swatch"
+					class:picked={accent.toLowerCase() === preset.value}
+					style="background: {preset.value}"
+					title={preset.name}
+					aria-label={preset.name}
+					onclick={() => pick(preset.value)}
+				></button>
+			{/each}
+		</div>
+
+		<div class="accent-row">
+			<input
+				type="color"
+				aria-label="Pick a color"
+				value={accent}
+				oninput={(e) => pick(e.currentTarget.value)}
+			/>
+
+			<!-- The submitted value: type or paste a hex here, or use the picker. -->
+			<input
+				type="text"
+				id="accentColor"
+				name="accentColor"
+				class="hex"
+				value={typed}
+				oninput={onHexInput}
+				spellcheck="false"
+				autocomplete="off"
+				maxlength="7"
+				placeholder="#e994c2"
+				aria-label="Color hex code"
+			/>
+
+			<button type="submit" class="btn btn-primary" disabled={!isHex(typed)}>Save color</button>
+		</div>
+
+		{#if typed && !isHex(typed)}
+			<p class="faint hint">Needs six characters, like <code>#7a5af5</code>.</p>
+		{/if}
+	</form>
+
+	<form method="POST" action="?/resetAccent">
+		<button type="submit" class="btn btn-danger">Back to the original</button>
+	</form>
+</section>
+
 <section>
 	<div class="head"><h2>Theme</h2></div>
 	<p class="muted">Pick the background style.</p>
@@ -691,17 +769,21 @@
 	</section>
 {/if}
 
+<div class="group-label">Layout &amp; Navigation</div>
+
 <section>
-	<div class="head"><h2>Open on</h2></div>
-	<form method="POST" action="?/saveOpenOn" use:enhance>
-		<label for="open-on">Open on</label>
-		<select id="open-on" name="openOn" value={data.openOn}>
-			<option value="new">Home</option>
-			<option value="library">Library</option>
-		</select>
-		<button class="btn" type="submit">Save</button>
-		{#if form?.openOnError}<p class="error">{form.openOnError}</p>{/if}
-	</form>
+	<div class="head"><h2>Start page</h2></div>
+	<p class="muted">Where Catalog opens when you launch it.</p>
+	<div class="layout-options">
+		<button type="button" class="layout-card" class:picked={openOn === 'new'} onclick={() => chooseOpenOn('new')}>
+			<span class="layout-label">Home</span>
+			<span class="layout-desc faint">Continue watching, new episodes &amp; trending</span>
+		</button>
+		<button type="button" class="layout-card" class:picked={openOn === 'library'} onclick={() => chooseOpenOn('library')}>
+			<span class="layout-label">Library</span>
+			<span class="layout-desc faint">Your saved movies, shows &amp; lists</span>
+		</button>
+	</div>
 </section>
 
 <section>
@@ -741,17 +823,17 @@
 		</button>
 	</div>
 
-	<p class="muted side-intro">Show a sidebar on every page.</p>
+	<p class="muted side-intro">Where the navigation menu sits (drag items directly on it to reorder, or right-click to hide).</p>
 	<div class="layout-options">
 		<button type="button" class="layout-card" class:picked={!sideNav} onclick={() => chooseSideNav(false)}>
-			<span class="layout-preview centered-preview">
-				<span class="layout-bar"></span>
+			<span class="layout-preview top-preview">
+				<span class="top-strip"></span>
 				<span class="layout-grid">
 					<span></span><span></span><span></span>
 				</span>
 			</span>
-			<span class="layout-label">No sidebar</span>
-			<span class="layout-desc faint">Tabs at the top of the library</span>
+			<span class="layout-label">Top bar</span>
+			<span class="layout-desc faint">No sidebar — navigation across the top</span>
 		</button>
 		<button type="button" class="layout-card" class:picked={sideNav} onclick={() => chooseSideNav(true)}>
 			<span class="layout-preview side-preview">
@@ -764,11 +846,12 @@
 				</span>
 			</span>
 			<span class="layout-label">Sidebar</span>
-			<span class="layout-desc faint">Always one click from the library</span>
+			<span class="layout-desc faint">Always one click on the left</span>
 		</button>
 	</div>
-	<SectionNav manage />
 </section>
+
+<div class="group-label">Pages &amp; Sections</div>
 
 <section>
 	<div class="head"><h2>Home</h2></div>
@@ -800,18 +883,54 @@
 	<div class="head"><h2>Text and shape</h2></div>
 
 	<div class="look-grid">
-		<label class="look-field">
+		<div class="look-field font-picker">
 			<span>Headings</span>
-			<select value={look.heading} onchange={(e) => setLook({ heading: e.currentTarget.value })}>
-				{#each FONTS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
-			</select>
-		</label>
-		<label class="look-field">
+			<button type="button" class="font-trigger" aria-expanded={openFontMenu === 'heading'} onclick={() => (openFontMenu = openFontMenu === 'heading' ? null : 'heading')}>
+				<span style:font-family={fontOf(look.heading, true)}>{fontLabel(look.heading)}</span>
+				<span class="chev" aria-hidden="true">▾</span>
+			</button>
+			{#if openFontMenu === 'heading'}
+				<div class="font-menu" role="listbox" aria-label="Heading font">
+					{#each FONTS as f (f.value)}
+						<button
+							type="button"
+							role="option"
+							aria-selected={look.heading === f.value}
+							class="font-opt"
+							class:picked={look.heading === f.value}
+							style:font-family={fontOf(f.value, true)}
+							onclick={() => { setLook({ heading: f.value }); openFontMenu = null; }}
+						>
+							{f.label}
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</div>
+		<div class="look-field font-picker">
 			<span>Text</span>
-			<select value={look.body} onchange={(e) => setLook({ body: e.currentTarget.value })}>
-				{#each FONTS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
-			</select>
-		</label>
+			<button type="button" class="font-trigger" aria-expanded={openFontMenu === 'body'} onclick={() => (openFontMenu = openFontMenu === 'body' ? null : 'body')}>
+				<span style:font-family={fontOf(look.body, false)}>{fontLabel(look.body)}</span>
+				<span class="chev" aria-hidden="true">▾</span>
+			</button>
+			{#if openFontMenu === 'body'}
+				<div class="font-menu" role="listbox" aria-label="Text font">
+					{#each FONTS as f (f.value)}
+						<button
+							type="button"
+							role="option"
+							aria-selected={look.body === f.value}
+							class="font-opt"
+							class:picked={look.body === f.value}
+							style:font-family={fontOf(f.value, false)}
+							onclick={() => { setLook({ body: f.value }); openFontMenu = null; }}
+						>
+							{f.label}
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</div>
 	</div>
 	<div class="font-sample">
 		<strong style:font-family={fontOf(look.heading, true)}>The Apothecary Diaries</strong>
@@ -867,67 +986,6 @@
 			<span class="layout-desc faint">8½ stars is 8.5</span>
 		</button>
 	</div>
-</section>
-
-<section style="--accent: {accent}">
-	<div class="head"><h2>Color</h2></div>
-	<p class="muted">Buttons, links and highlights.</p>
-
-	{#if form?.accentError}
-		<p class="msg bad" role="alert">{form.accentError}</p>
-	{:else if form?.accentOk}
-		<p class="msg good" role="status">{form.accentOk}</p>
-	{/if}
-
-	<form method="POST" action="?/saveAccent" class="accent-form">
-		<div class="swatches">
-			{#each ACCENT_PRESETS as preset (preset.value)}
-				<button
-					type="button"
-					class="swatch"
-					class:picked={accent.toLowerCase() === preset.value}
-					style="background: {preset.value}"
-					title={preset.name}
-					aria-label={preset.name}
-					onclick={() => pick(preset.value)}
-				></button>
-			{/each}
-		</div>
-
-		<div class="accent-row">
-			<input
-				type="color"
-				aria-label="Pick a color"
-				value={accent}
-				oninput={(e) => pick(e.currentTarget.value)}
-			/>
-
-			<!-- The submitted value: type or paste a hex here, or use the picker. -->
-			<input
-				type="text"
-				id="accentColor"
-				name="accentColor"
-				class="hex"
-				value={typed}
-				oninput={onHexInput}
-				spellcheck="false"
-				autocomplete="off"
-				maxlength="7"
-				placeholder="#e994c2"
-				aria-label="Color hex code"
-			/>
-
-			<button type="submit" class="btn btn-primary" disabled={!isHex(typed)}>Save color</button>
-		</div>
-
-		{#if typed && !isHex(typed)}
-			<p class="faint hint">Needs six characters, like <code>#7a5af5</code>.</p>
-		{/if}
-	</form>
-
-	<form method="POST" action="?/resetAccent">
-		<button type="submit" class="btn btn-danger">Back to the original</button>
-	</form>
 </section>
 
 <section>
@@ -1016,7 +1074,89 @@
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 38px;
+		gap: 28px;
+	}
+
+	.group-label {
+		column-span: all;
+		break-after: avoid;
+		font-size: 0.74rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-faint);
+		padding-top: 18px;
+		border-top: 1px solid var(--rule);
+		margin-top: 4px;
+		margin-bottom: 14px;
+		width: 100%;
+	}
+	.group-label:first-child {
+		border-top: none;
+		padding-top: 0;
+		margin-top: 0;
+	}
+
+	.font-picker {
+		position: relative;
+	}
+	.font-trigger {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		width: 100%;
+		padding: 8px 12px;
+		border: 1px solid var(--rule-firm);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: var(--ink);
+		font-size: 0.95rem;
+		cursor: pointer;
+		text-align: left;
+	}
+	.font-trigger:hover {
+		border-color: var(--ink-faint);
+	}
+	.font-trigger .chev {
+		font-size: 0.75rem;
+		color: var(--ink-faint);
+	}
+	.font-menu {
+		position: absolute;
+		top: calc(100% + 4px);
+		left: 0;
+		right: 0;
+		z-index: 40;
+		max-height: 260px;
+		overflow-y: auto;
+		background: var(--surface);
+		border: 1px solid var(--rule-firm);
+		border-radius: var(--radius-sm);
+		box-shadow: 0 12px 28px rgb(0 0 0 / 35%);
+		padding: 4px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.font-opt {
+		display: block;
+		width: 100%;
+		padding: 7px 10px;
+		border: none;
+		border-radius: calc(var(--radius-sm) - 2px);
+		background: transparent;
+		color: var(--ink);
+		font-size: 0.96rem;
+		text-align: left;
+		cursor: pointer;
+	}
+	.font-opt:hover {
+		background: var(--surface-2);
+	}
+	.font-opt.picked {
+		background: var(--accent-bg);
+		color: var(--accent);
 	}
 
 	section {
@@ -1024,6 +1164,7 @@
 		flex-direction: column;
 		gap: 14px;
 		align-items: flex-start;
+		width: 100%;
 	}
 
 	.checks {
@@ -1536,21 +1677,25 @@
 	.layout-options {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 10px;
+		gap: 12px;
 		margin-bottom: 14px;
+		width: 100%;
 	}
 
 	.layout-card {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 6px;
-		padding: 12px 16px;
+		gap: 8px;
+		padding: 16px 20px;
 		border: 2px solid var(--rule);
 		border-radius: var(--radius);
 		background: var(--surface);
 		cursor: pointer;
-		min-width: 120px;
+		min-width: 170px;
+		flex: 0 1 220px;
+		text-align: center;
+		transition: border-color 0.14s ease, background 0.14s ease;
 	}
 
 	/* The Ratings choice's little stars (the star colour is --star in src/app.css). */
@@ -1586,6 +1731,7 @@
 
 	.layout-card.picked {
 		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent-bg) 55%, var(--surface));
 	}
 
 	.layout-card:hover {
@@ -1593,16 +1739,27 @@
 	}
 
 	.layout-preview {
-		width: 100px;
-		height: 60px;
+		width: 120px;
+		height: 68px;
 		background: var(--sunk);
 		border: 1px solid var(--rule-firm);
 		border-radius: var(--radius-sm);
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
-		padding: 6px;
+		gap: 5px;
+		padding: 7px;
 		overflow: hidden;
+	}
+
+	.top-preview {
+		align-items: stretch;
+	}
+
+	.top-strip {
+		height: 10px;
+		border-radius: 2px;
+		background: var(--accent);
+		opacity: 0.55;
 	}
 
 	.centered-preview {

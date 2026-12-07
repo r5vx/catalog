@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import WatchProgress from './WatchProgress.svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
@@ -7,19 +8,42 @@
 
 	let { data }: { data: PageData } = $props();
 
+	const TABS = [
+		{ id: 'general', label: 'General' },
+		{ id: 'progress', label: 'Watch progress' },
+		{ id: 'stops', label: 'Stall log' }
+	] as const;
+	type Tab = (typeof TABS)[number]['id'];
+	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'general') as Tab;
+	let tab = $state<Tab>(untrack(urlTab));
+	$effect(() => {
+		const next = page.url.searchParams.get('tab');
+		if (next && TABS.some((t) => t.id === next)) tab = next as Tab;
+	});
+	function pickTab(id: Tab) {
+		tab = id;
+		if (typeof window !== 'undefined') {
+			const url = new URL(window.location.href);
+			url.searchParams.set('tab', id);
+			window.history.replaceState(window.history.state, '', url);
+		}
+	}
+
 	const discord = $derived.by(() => {
 		const local = discordLocal.override;
 		return local && local.profile === page.data.playbackProfile ? local.preference : page.data.discordPresence;
 	});
 	let savingDiscord = $state(false);
 	let discordSaveFailed = $state(false);
-	async function saveDiscord(preference: { enabled: boolean; hideTitle: boolean }) {
+	async function saveDiscord(preference: { enabled: boolean; hideTitle: boolean; hideGames?: boolean }) {
 		const profile = page.data.playbackProfile;
 		if (savingDiscord) return;
 		savingDiscord = true;
 		discordSaveFailed = false;
-		if (!preference.enabled || preference.hideTitle) discordLocal.override = { profile, preference: {
-			enabled: preference.enabled && Boolean(discord?.enabled), hideTitle: preference.hideTitle || Boolean(discord?.hideTitle)
+		if (!preference.enabled || preference.hideTitle || preference.hideGames) discordLocal.override = { profile, preference: {
+			enabled: preference.enabled && Boolean(discord?.enabled),
+			hideTitle: preference.hideTitle || Boolean(discord?.hideTitle),
+			hideGames: preference.hideGames || Boolean(discord?.hideGames)
 		} };
 		try {
 			const response = await fetch('/api/desktop/discord', {
@@ -202,24 +226,23 @@
 
 <svelte:head><title>Playback · Catalog</title></svelte:head>
 
-<div class="sections">
-	{#if discord}
-		<section>
-			<div class="head"><h2>Discord Rich Presence</h2></div>
-			<p class="muted">Share what you’re watching or playing with the Discord desktop app. This setting is for this profile.</p>
-			<label class="toggle">
-				<input type="checkbox" checked={discord.enabled} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: event.currentTarget.checked, hideTitle: discord?.hideTitle ?? false })} />
-				<span>Share activity on Discord</span>
-			</label>
-			<label class="toggle">
-				<input type="checkbox" checked={discord.hideTitle} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: event.currentTarget.checked })} />
-				<span>Hide title and artwork</span>
-			</label>
-			{#if discordSaveFailed}<p class="muted" role="status">Couldn’t save Discord settings. Try again.</p>{/if}
-		</section>
-	{/if}
+<nav class="tabs" aria-label="Playback">
+	{#each TABS as t (t.id)}
+		<button
+			type="button"
+			data-tab-link
+			class:active={tab === t.id}
+			aria-current={tab === t.id ? 'page' : undefined}
+			onclick={() => pickTab(t.id)}
+		>
+			{t.label}
+		</button>
+	{/each}
+</nav>
 
-	<section>
+{#if tab === 'general'}
+<div class="sections">
+	<section class="card">
 		<div class="head"><h2>Audio language</h2></div>
 		<p class="muted">
 			For this profile. Plays dubbed where there's a copy in this language (often lower quality).
@@ -234,35 +257,79 @@
 		</div>
 	</section>
 
-	<section>
-		<div class="head"><h2>Cloudflare checks</h2></div>
-		<label class="toggle">
-			<input type="checkbox" checked={autoSolve} onchange={(e) => saveAutoSolve(e.currentTarget.checked)} />
-			Solve Cloudflare checks automatically
-		</label>
-		<p class="muted">
-			When on, Showbox's Cloudflare check is solved automatically in the background, for phones and TVs too.
-			When off, nothing is solved for you: a title page on this computer shows "Pass Showbox's check",
-			which opens the check for you to pass yourself.
-		</p>
-		{#if autoSolveSaved}<p class="muted">Saved.</p>{/if}
-	</section>
+	{#if discord}
+		<section class="card">
+			<div class="head"><h2>Discord Rich Presence</h2></div>
+			<div class="switch-list">
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">Share activity on Discord</span>
+						<span class="switch-sub">Show what you’re watching or playing in the Discord desktop app for this profile.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={discord.enabled} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: event.currentTarget.checked, hideTitle: discord?.hideTitle ?? false, hideGames: discord?.hideGames ?? false })} />
+						<span class="track"></span>
+					</span>
+				</label>
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">Hide title and artwork</span>
+						<span class="switch-sub">Show that you’re using Catalog without revealing the movie or show.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={discord.hideTitle} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: event.currentTarget.checked, hideGames: discord?.hideGames ?? false })} />
+						<span class="track"></span>
+					</span>
+				</label>
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">Hide when playing games</span>
+						<span class="switch-sub">Don’t show Catasong, Guess the Anime, or Freeze Frame on Discord.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={Boolean(discord.hideGames)} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: discord?.hideTitle ?? false, hideGames: event.currentTarget.checked })} />
+						<span class="track"></span>
+					</span>
+				</label>
+			</div>
+			{#if discordSaveFailed}<p class="muted" role="status">Couldn’t save Discord settings. Try again.</p>{/if}
+		</section>
+	{/if}
 
-	<!-- This computer's Catalog window only, read when it starts (src/lib/server/videoDrawing.ts). -->
-	<section>
-		<div class="head"><h2>Picture</h2></div>
-		<label class="toggle">
-			<input type="checkbox" checked={noOverlay} onchange={(e) => saveNoOverlay(e.currentTarget.checked)} />
-			Draw video without the graphics card's overlay
-		</label>
-		<p class="muted">
-			Try this if the picture jumps or flickers for a moment on this computer. Takes effect the next time Catalog is opened.
-		</p>
-		{#if overlaySaved}<p class="muted">Saved. Close Catalog and open it again.</p>{/if}
+	<section class="card">
+		<div class="head"><h2>Sources &amp; video rendering</h2></div>
+		<div class="switch-list">
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Solve Cloudflare checks automatically</span>
+					<span class="switch-sub">Solves Showbox's security check in the background (including for phones and TVs). When off, title pages offer a manual button instead.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={autoSolve} onchange={(e) => saveAutoSolve(e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Draw video without the graphics card's overlay</span>
+					<span class="switch-sub">Try this if video jumps or flickers on this computer. Takes effect on next launch.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={noOverlay} onchange={(e) => saveNoOverlay(e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+		</div>
+		{#if autoSolveSaved}<p class="faint small">Saved.</p>{/if}
+		{#if overlaySaved}<p class="faint small">Saved. Close Catalog and open it again.</p>{/if}
 	</section>
-
-	<!-- Long: across both columns with the wide layout (settings/+layout.svelte). -->
-	<section class="wide-full">
+</div>
+{:else if tab === 'progress'}
+<!-- Saved positions and history (was its own page, Watch Progress, until 2026-11-14). -->
+<div class="part card"><WatchProgress /></div>
+{:else}
+<div class="sections">
+	<section class="card wide-full">
 		<div class="head"><h2>Times a video stopped to load</h2></div>
 		<p class="muted">
 			From this computer and the TVs that watch through it.
@@ -321,30 +388,153 @@
 		{/if}
 	</section>
 </div>
-
-<!-- Saved positions and history (was its own page, Watch Progress, until 2026-11-14). -->
-<div class="part"><WatchProgress /></div>
+{/if}
 
 <style>
-	/* The Picture switch: only the box and its words take a click (as in Settings → Online). */
-	.toggle {
-		display: inline-flex;
-		align-self: flex-start;
+	.tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		padding: 4px;
+		margin-bottom: 1.5rem;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		width: fit-content;
 		max-width: 100%;
+	}
+
+	.tabs button {
+		display: inline-flex;
 		align-items: center;
-		gap: 8px;
-		font-size: 0.95rem;
+		padding: 7px 14px;
+		border: 0;
+		background: none;
+		border-radius: var(--radius-sm);
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.92rem;
 		cursor: pointer;
 	}
 
-	.toggle input {
-		width: auto;
+	.tabs button:hover {
+		color: var(--ink);
+	}
+
+	.tabs button.active {
+		background: var(--accent-bg);
+		color: var(--accent);
 	}
 
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 38px;
+		gap: 18px;
+	}
+
+	.card {
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+
+	.part {
+		margin-top: 0;
+	}
+
+	.switch-list {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.switch-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 11px 0;
+		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
+		cursor: pointer;
+	}
+
+	.switch-row:first-child {
+		border-top: 0;
+		padding-top: 2px;
+	}
+
+	.switch-row:last-child {
+		padding-bottom: 2px;
+	}
+
+	.switch-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.switch-title {
+		font-size: 0.94rem;
+		color: var(--ink);
+	}
+
+	.switch-sub {
+		font-size: 0.82rem;
+		color: var(--ink-faint);
+	}
+
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 40px;
+		height: 22px;
+	}
+
+	.switch input {
+		position: absolute;
+		opacity: 0;
+		inset: 0;
+		margin: 0;
+		cursor: pointer;
+	}
+
+	.switch .track {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: 999px;
+		background: var(--rule);
+		transition: background 0.16s ease;
+	}
+
+	.switch .track::after {
+		content: '';
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.16s ease;
+	}
+
+	.switch input:checked + .track {
+		background: var(--accent);
+	}
+
+	.switch input:checked + .track::after {
+		transform: translateX(18px);
+	}
+
+	.switch input:focus-visible + .track {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.small {
+		font-size: 0.84rem;
 	}
 
 	/* Watch progress, under the playback sections: the same space as between any two. */

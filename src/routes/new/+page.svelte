@@ -380,6 +380,10 @@
 
 
 <style>
+	:global(.has-top-nav) .home-back,
+	:global(.has-top-nav) .home-shortcuts {
+		display: none;
+	}
 	.home-top { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 	.home-back { grid-area: 1 / 1 / 2 / -1; }
 	.hero { grid-area: 2 / 1 / 3 / -1; }
@@ -427,28 +431,19 @@
 	.backdrops picture.on { opacity: 1; }
 	.backdrops img {
 		position: absolute;
-		top: 0;
-		right: 0;
+		inset: 0;
 		display: block;
-		/* At most ~2.3 times as wide as the banner is tall: a 16:9 picture then keeps three quarters
-		   of its height instead of half. Only its very left edge fades into the blurred copy: a third
-		   of it faded, and Maomao, at the left of The Apothecary Diaries' picture, was in the blur
-		   (owner, 2026-12-06). */
-		width: min(100%, calc(clamp(300px, 46vh, 520px) * 2.3));
+		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		object-position: 66% 28%;
-		-webkit-mask-image: linear-gradient(to right, transparent, #000 40px);
-		mask-image: linear-gradient(to right, transparent, #000 40px);
+		object-position: center 25%;
 	}
 
 	.hero-shade {
 		position: absolute;
 		inset: 0;
-		background:
-			linear-gradient(to top, rgb(0 0 0 / 60%), transparent 45%),
-			/* Behind the words, for windows where the picture reaches under them; ends where it starts on a wide one. */
-			linear-gradient(to right, rgb(0 0 0 / 45%), transparent 33%);
+		pointer-events: none;
+		background: radial-gradient(ellipse 60% 55% at 15% 100%, rgb(0 0 0 / 36%), transparent 70%);
 	}
 
 	.hero-words {
@@ -456,14 +451,24 @@
 		padding: clamp(20px, 4vw, 44px);
 		max-width: 720px;
 		color: #fff;
+		text-shadow: 0 2px 12px rgb(0 0 0 / 75%), 0 1px 3px rgb(0 0 0 / 85%);
 	}
 
 	.eyebrow {
-		margin: 0;
-		font-size: 0.85rem;
+		display: inline-block;
+		margin: 0 0 6px;
+		padding: 3px 10px;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 50%);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		border: 1px solid rgb(255 255 255 / 16%);
+		font-size: 0.78rem;
+		font-weight: 600;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
-		color: rgb(255 255 255 / 75%);
+		color: #fff;
+		text-shadow: none;
 	}
 
 	h1 {
@@ -501,12 +506,16 @@
 
 	.tag {
 		justify-self: start;
-		padding: 2px 9px;
+		padding: 3px 10px;
 		border-radius: 999px;
-		background: var(--accent);
-		color: var(--accent-ink);
+		background: rgb(0 0 0 / 58%);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+		border: 1px solid rgb(255 255 255 / 24%);
+		color: #fff;
 		font-size: 0.75rem;
 		font-weight: 650;
+		text-shadow: none;
 	}
 
 	.blurb {

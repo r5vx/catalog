@@ -9,6 +9,6 @@ export const POST: RequestHandler = async ({ request, getClientAddress, url, coo
 	const profile = currentProfile();
 	if (body?.profile !== profile) error(409, 'The active profile changed.');
 	if (typeof body.enabled !== 'boolean' || typeof body.hideTitle !== 'boolean') error(400, 'Missing Discord activity settings.');
-	saveDiscordPreference(profile, { enabled: body.enabled, hideTitle: body.hideTitle });
+	saveDiscordPreference(profile, { enabled: body.enabled, hideTitle: body.hideTitle, hideGames: body.hideGames === true });
 	return json({ ok: true });
 };

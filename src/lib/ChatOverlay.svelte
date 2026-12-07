@@ -271,6 +271,27 @@
 		menu = { at: menuAt(event, items.length), items };
 	}
 
+	async function hideChatButton() {
+		chat.button = false;
+		if (chat.open) close();
+		await fetch('/api/online', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'switches', chatButton: false })
+		}).catch(() => null);
+	}
+
+	function buttonMenu(event: MouseEvent) {
+		const items: MenuItem[] = [
+			{ label: chat.open ? 'Close chat' : 'Open chat', run: () => (chat.open ? close() : open()) },
+			{ label: 'All messages', run: () => goto('/messages') },
+			'-',
+			{ label: 'Hide chat button', run: () => void hideChatButton() },
+			{ label: 'Online settings', run: () => goto('/settings/online') }
+		];
+		menu = { at: menuAt(event, items.length), items };
+	}
+
 	function messageMenu(event: MouseEvent, message: Message) {
 		const items: MenuItem[] = [
 			message.room ? { label: 'Reply in the group', run: () => open('room') } : { label: `Reply to ${message.name}`, run: () => open({ id: message.from, name: message.name, avatar: message.avatar }) },
@@ -374,7 +395,7 @@
 		{/if}
 
 		{#if !onPlayer && !tv && showButton}
-			<button type="button" class="chat-button" bind:this={buttonEl} onclick={() => (chat.open ? close() : open())} aria-label="Messages" title="Chat (Enter)">
+			<button type="button" class="chat-button" bind:this={buttonEl} onclick={() => (chat.open ? close() : open())} oncontextmenu={buttonMenu} aria-label="Messages" title="Chat (Enter) · Right-click to hide">
 				<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 					<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
 				</svg>

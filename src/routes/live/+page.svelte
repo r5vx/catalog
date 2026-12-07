@@ -81,7 +81,7 @@
 	};
 	type PlutoLiveGuide = { categories: string[]; channels: PlutoLiveChannel[] };
 
-	let plutoGuide = $state<PlutoLiveGuide | null>(null);
+	let plutoGuide = $state<PlutoLiveGuide | null>(liveKept.pluto as PlutoLiveGuide | null);
 	let plutoFailed = $state(false);
 	let plutoRequest: AbortController | undefined;
 	let plutoCategory = $state('All');
@@ -123,7 +123,10 @@
 			if (!r.ok) throw new Error();
 			const guide: PlutoLiveGuide = await r.json();
 			if (!guide.channels.length) throw new Error();
-			if (!request.signal.aborted) plutoGuide = guide;
+			if (!request.signal.aborted) {
+				plutoGuide = guide;
+				liveKept.pluto = guide;
+			}
 		} catch {
 			if (!request.signal.aborted) plutoFailed = true;
 		} finally {

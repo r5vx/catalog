@@ -20,7 +20,11 @@ import { scheduleNextAirs } from '$lib/server/nextAirs';
 import { installSecureDns } from '$lib/server/secureDns';
 import { noteOwnAddress } from '$lib/server/ownFetch';
 import { resumeDownloads } from '$lib/server/downloads';
-import { liveSchedule } from '$lib/server/sources/daddylive';
+import { liveChannels, liveSchedule } from '$lib/server/sources/daddylive';
+import { cdnSchedule, mergeGames } from '$lib/server/sources/cdnlivetv';
+import { tvAppSchedule } from '$lib/server/sources/thetvapp';
+import { plutoLiveGuide } from '$lib/server/sources/pluto';
+import { warmShowboxSession } from '$lib/server/siteRefusals';
 import { checkNewReplays } from '$lib/server/replayAnswer';
 import { withArt } from '$lib/server/teamArt';
 import { withScores } from '$lib/server/liveScores';
@@ -41,6 +45,9 @@ if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 		if (draining || (message as { type?: string } | null)?.type !== 'desktop-shutdown') return;
 		draining = true;
 		process.once('sveltekit:shutdown', () => {
+			try {
+				db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+			} catch {}
 			db.close();
 			process.exit(0);
 		});
@@ -97,18 +104,34 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	// Downloads left unfinished when Catalog closed carry on.
 	resumeDownloads();
 
-	// Live TV and Replays ready before they're opened (they took 2–5 s to open each time), and kept
-	// fresh every 10 minutes: the schedule, its pictures and scores, and the replays.
+	// Live TV and Replays preloaded right after startup so clicking Live TV opens immediately,
+	// and refreshed every 10 minutes: Pluto TV, DaddyLive, cdnlivetv, TheTVApp, channels, logos,
+	// live scores, and replays.
 	const warmLive = () => {
-		liveSchedule()
-			.then((games) => withArt(games, 30_000))
-			.then((games) => withScores(games, 30_000))
+		Promise.all([
+			liveSchedule().catch(() => []),
+			cdnSchedule().catch(() => []),
+			tvAppSchedule().catch(() => [])
+		])
+			.then(async ([daddy, cdn, tvApp]) => {
+				const listed = await withArt(mergeGames(mergeGames(daddy, cdn), tvApp), 30_000);
+				await Promise.all([
+					liveChannels(listed).catch(() => []),
+					withScores(listed, 30_000).catch(() => listed)
+				]);
+			})
 			.catch(() => {});
+		plutoLiveGuide().catch(() => {});
 		// The newest replays tried ahead, so the ones that don't play yet aren't listed.
 		checkNewReplays().catch(() => {});
 	};
-	setTimeout(warmLive, 5_000).unref?.();
+	setTimeout(warmLive, 500).unref?.();
 	setInterval(warmLive, 10 * 60 * 1000).unref?.();
+
+	// Pre-solve Showbox's Cloudflare check in the background shortly after startup and refresh
+	// every 25 minutes (before its ~30-minute pass expires) so title pages don't show a refusal.
+	setTimeout(() => void warmShowboxSession(), 3_000).unref?.();
+	setInterval(() => void warmShowboxSession(), 25 * 60 * 1000).unref?.();
 
 	// YouTube's mobile website for phones, on Catalog's port + 1 (src/lib/server/youtubePhone.ts).
 	startYouTubeForPhones();

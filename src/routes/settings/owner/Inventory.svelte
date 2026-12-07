@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { settingsCache } from '$lib/settingsCache';
 
 	/*
 	 * Inventory (src/lib/server/inventory.ts): every TMDB film and show, most popular first, checked
@@ -26,10 +27,14 @@
 	const pct = (part: number, whole: number | null | undefined) => (whole ? `${((100 * part) / whole).toFixed(part / whole < 0.1 ? 1 : 0)}%` : '');
 	const time = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-	let status = $state<Status | null>(null);
-	let report = $state<Report | null>(null);
-	let scope = $state<'top' | 'all'>('top');
-	let day = $state(today());
+	const initialStatus = settingsCache.inventoryStatus as Status | null;
+	const initialDay = today();
+	let status = $state<Status | null>(initialStatus);
+	let report = $state<Report | null>(
+		settingsCache.inventoryReport?.day === initialDay ? (settingsCache.inventoryReport.data as Report) : null
+	);
+	let scope = $state<'top' | 'all'>(initialStatus?.running ? initialStatus.scope : initialStatus?.on === 'all' ? 'all' : 'top');
+	let day = $state(initialDay);
 	let view = $state<'sources' | 'titles'>('sources');
 	let problem = $state('');
 
@@ -37,6 +42,7 @@
 		const answer = await fetch('/api/owner/inventory?view=status').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 		if (!answer) return;
 		status = answer;
+		settingsCache.inventoryStatus = answer;
 		if (answer.running) scope = answer.scope;
 		else if (answer.on === 'all' || answer.on === 'top') scope = answer.on;
 	}
@@ -45,8 +51,9 @@
 		const answer = await fetch(`/api/owner/inventory?view=report&day=${day}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 		if (answer) {
 			report = answer;
+			settingsCache.inventoryReport = { day, data: answer };
 			problem = '';
-		} else problem = "The inventory couldn't be read.";
+		} else if (!report) problem = "The inventory couldn't be read.";
 	}
 
 	async function act(action: 'start' | 'stop') {

@@ -201,12 +201,13 @@ async function fetchTmdb(query: string, key: string): Promise<TmdbItem[]> {
 	return (payload.results ?? []).filter((item) => item.media_type !== 'person');
 }
 
-async function fetchTmdbTyped(query: string, key: string): Promise<TmdbItem[]> {
+async function fetchTmdbTyped(query: string, key: string, year: number | null = null): Promise<TmdbItem[]> {
 	const results: TmdbItem[] = [];
 	for (const type of ['movie', 'tv'] as const) {
 		const url = new URL(`${BASE}/search/${type}`);
 		url.searchParams.set('query', query);
 		url.searchParams.set('include_adult', 'false');
+		if (year) url.searchParams.set(type === 'movie' ? 'year' : 'first_air_date_year', String(year));
 		try {
 			const response = await fetch(url, authorize(url, key));
 			if (!response.ok) continue;
@@ -219,7 +220,7 @@ async function fetchTmdbTyped(query: string, key: string): Promise<TmdbItem[]> {
 	return results;
 }
 
-export async function searchTmdb(query: string, fuzzy = false): Promise<SearchResult[]> {
+export async function searchTmdb(query: string, fuzzy = false, year: number | null = null): Promise<SearchResult[]> {
 	const key = tmdbKey();
 	if (!key) return [];
 
@@ -235,19 +236,21 @@ export async function searchTmdb(query: string, fuzzy = false): Promise<SearchRe
 		const prefix = !(/\s/.test(query)) && query.length >= 4 ? query.slice(0, 3) : null;
 		const searches: Promise<TmdbItem[]>[] = [
 			fetchTmdb(query, key),
-			fetchTmdbTyped(query, key),
+			fetchTmdbTyped(query, key, year),
+			year ? fetchTmdbTyped(query, key, null) : Promise.resolve([]),
 			swapped ? fetchTmdb(swapped, key) : Promise.resolve([]),
 			phonetic ? fetchTmdb(phonetic, key) : Promise.resolve([]),
 			noSpaces ? fetchTmdb(noSpaces, key) : Promise.resolve([]),
-			prefix ? fetchTmdbTyped(prefix, key) : Promise.resolve([])
+			prefix ? fetchTmdbTyped(prefix, key, year) : Promise.resolve([])
 		];
 		const batched = await Promise.all(searches);
 		for (const batch of batched) collect(batch);
 
-		// Still nothing? The title probably uses punctuation we didn't type.
-		if (byId.size === 0) {
+		// Still nothing (or no exact-year hit yet)? Try hyphen/punctuation variants (e.g. "spiderman" -> "spider-man").
+		const hasYearHit = year ? [...byId.values()].some((i) => yearOf(i.release_date ?? i.first_air_date) === year) : true;
+		if (byId.size === 0 || (year && !hasYearHit)) {
 			for (const variant of punctuationVariants(query)) {
-				const attempt = await fetchTmdb(variant, key);
+				const attempt = year ? await fetchTmdbTyped(variant, key, year) : await fetchTmdb(variant, key);
 				if (attempt.length > 0) {
 					collect(attempt);
 					break;

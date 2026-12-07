@@ -32,6 +32,8 @@
 	let menu = $state<{x:number; y:number} | null>(null);
 	let items = $state<MenuItem[]>([]);
 	let moving = $state('');
+	/** The section the dragged one would land in front of; '' means at the end. */
+	let dropBefore = $state<string | null>(null);
 	let problem = $state('');
 	let saving = $state(false);
 
@@ -45,18 +47,45 @@
 		} catch { problem = 'Couldn’t save the section layout.'; }
 		finally { saving = false; }
 	}
-	function move(key: string, other: string) {
-		if (!key || !other || key === other) return;
+	function move(key: string, before: string) {
+		if (!key || before === key) return;
 		const keys = order.filter(k => k !== key);
-		keys.splice(order.indexOf(other), 0, key);
+		const at = before ? keys.indexOf(before) : -1;
+		keys.splice(at === -1 ? keys.length : at, 0, key);
 		void save({ order:keys });
+	}
+	function onDragStart(e: DragEvent, key: string) {
+		moving = key;
+		e.dataTransfer?.setData('text/plain', key);
+		if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+	}
+	function onDragOver(e: DragEvent, key: string) {
+		if (!moving) return;
+		e.preventDefault();
+		const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const after = vertical ? e.clientY > box.top + box.height / 2 : e.clientX > box.left + box.width / 2;
+		const i = visible.indexOf(key);
+		dropBefore = after ? (visible[i + 1] ?? '') : key;
+	}
+	function onDrop(e: DragEvent) {
+		e.preventDefault();
+		const key = moving;
+		const before = dropBefore;
+		moving = '';
+		dropBefore = null;
+		if (!key || before === null || before === key) return;
+		move(key, before);
+	}
+	function onDragEnd() {
+		moving = '';
+		dropBefore = null;
 	}
 	function options(event: MouseEvent, key?: string) {
 		const index = key ? visible.indexOf(key) : -1;
 		items = [];
 		if (key) {
 			if (index > 0) items.push({ label:'Move earlier', run:() => move(key, visible[index - 1]) });
-			if (index + 1 < visible.length) items.push({ label:'Move later', run:() => move(key, visible[index + 1]) });
+			if (index + 1 < visible.length) items.push({ label:'Move later', run:() => move(key, visible[index + 2] ?? '') });
 			items.push({ label:'Hide “' + name(key) + '”', run:() => save({ hidden:[...hidden, key] }) });
 		}
 		if (!key) for (const id of visible) {
@@ -99,13 +128,27 @@
 			<a href={'/' + key} class:here={section === key}
 				class={vertical ? undefined : 'btn action-chip'}
 				class:side-link={key !== 'browse' && key !== 'settings'}
+				class:dragging={moving === key}
+				class:drop-before={dropBefore === key && moving !== key}
 				aria-current={section === key ? 'page' : undefined}
-				draggable="true" ondragstart={() => moving = key} ondragend={() => moving = ''}
-				ondragover={e => moving && e.preventDefault()} ondrop={e => { e.preventDefault(); move(moving, key); moving = ''; }}
+				draggable="true"
+				ondragstart={e => onDragStart(e, key)}
+				ondragend={onDragEnd}
+				ondragover={e => onDragOver(e, key)}
+				ondrop={onDrop}
 				oncontextmenu={e => options(e, key)}>
 				{#if vertical}<TabIcon name={key} />{/if}{name(key)}
 			</a>
 		{/each}
+		{#if moving}
+			<span
+				class="end-drop"
+				class:drop-before={dropBefore === ''}
+				ondragover={e => { e.preventDefault(); dropBefore = ''; }}
+				ondrop={onDrop}
+				role="presentation"
+			></span>
+		{/if}
 		{#if vertical}<MoreButton variant="inline" label="Section options" onopen={e => options(e)} />{/if}
 	</nav>
 {/if}
@@ -123,6 +166,11 @@
 	a { display:inline-flex; align-items:center; gap:10px; padding:6px 9px; text-decoration:none; color:var(--ink-soft); font-size:.86rem; }
 	.vertical a { padding:7px 10px; border-radius:var(--radius-sm); }
 	a.here { color:var(--accent); background:var(--accent-bg); }
+	a.dragging { opacity:0.4; }
+	.drop-before { box-shadow: -4px 0 0 -1px var(--accent); }
+	.vertical .drop-before { box-shadow: 0 -3px 0 -1px var(--accent); }
+	.end-drop { flex:1; min-width:24px; align-self:stretch; }
+	.vertical .end-drop { min-height:20px; flex:none; }
 	@media (hover: hover) and (pointer: fine) {
 		:global(html:not(.tv)) a:not(.here):hover { background:var(--surface-2); color:var(--ink); }
 	}

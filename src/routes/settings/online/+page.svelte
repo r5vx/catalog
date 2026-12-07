@@ -3,6 +3,7 @@
 	import { askText, confirmAction } from '$lib/confirm.svelte';
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
+	import { settingsCache } from '$lib/settingsCache';
 	import Profile from './Profile.svelte';
 
 	import { chat } from '$lib/chat.svelte';
@@ -36,7 +37,7 @@
 	type LibraryPreview = { here: number; there: number; add: number; update: number; remove: number; send: number; nameOnly: number };
 
 
-	let status = $state<Status | null>(null);
+	let status = $state<Status | null>(settingsCache.onlineStatus as Status | null);
 	let joinCode = $state('');
 	let joinName = $state('');
 	/** The name typed in the "pick a name" box (shown while this person is still called after the computer). */
@@ -66,22 +67,30 @@
 		}));
 
 	/** What this profile keeps from its friends (on the server; null until known). */
-	let privacy = $state<{ hideProfile: boolean; hideFriends: boolean } | null>(null);
+	let privacy = $state<{ hideProfile: boolean; hideFriends: boolean } | null>(settingsCache.onlinePrivacy);
 
 	async function load() {
-		status = await fetch('/api/online')
+		const fresh = await fetch('/api/online')
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
+		if (fresh) {
+			status = fresh;
+			settingsCache.onlineStatus = fresh;
+		}
 
 		if (status?.connected && status.account?.id) {
 			const mine = await cloud(`people/${status.account.id}/profile`, 'GET');
-			privacy = mine.ok ? (mine.data?.privacy ?? { hideProfile: false, hideFriends: false }) : null;
+			if (mine.ok) {
+				privacy = mine.data?.privacy ?? { hideProfile: false, hideFriends: false };
+				settingsCache.onlinePrivacy = privacy;
+			}
 		}
 	}
 
 	async function setPrivacy(which: 'hideProfile' | 'hideFriends', on: boolean) {
 		if (!privacy) return;
 		privacy = { ...privacy, [which]: on };
+		settingsCache.onlinePrivacy = privacy;
 		await cloud('privacy', 'PUT', privacy);
 	}
 
@@ -347,20 +356,27 @@
 		</section>
 	{/if}
 
-	<section>
-		<h2>You</h2>
-		<p class="muted">Online as <strong>{status.account?.name ?? ''}</strong>.</p>
+	<div class="sections">
+	<section class="card">
+		<div class="card-head">
+			<div>
+				<h2>Account</h2>
+				<p class="muted">
+					Online as <strong>{status.account?.name ?? ''}</strong>{#if status.computers > 1} · {status.computers} computers{/if}
+				</p>
+			</div>
+			<span class="status-pill"><span class="dot"></span>Connected</span>
+		</div>
 		{#if status.account?.google}
-			<p class="muted">Signed in with Google as <strong>{status.account.email}</strong>.</p>
+			<p class="faint small">Signed in with Google as <strong>{status.account.email}</strong>.</p>
 		{/if}
-		{#if status.computers > 1}<p class="muted">On {status.computers} computers.</p>{/if}
 	</section>
 
 	<!-- Name and picture (was its own page, Profile, until 2026-11-14). -->
-	<Profile />
+	<div class="card profile-wrap"><Profile /></div>
 
-	<section>
-		<h2>Your other computers</h2>
+	<section class="card">
+		<h2>Devices &amp; sync</h2>
 		{#if status.google && !status.account?.google}
 			<div><button type="button" class="btn btn-primary" onclick={google} disabled={waitingForGoogle}>{waitingForGoogle ? 'Waiting for Google…' : 'Sign in with Google'}</button></div>
 		{/if}
@@ -376,29 +392,63 @@
 			</div>
 		</form>
 		{#if linkProblem}<p class="msg bad">{linkProblem}</p>{/if}
-		<label class="toggle">
-			<input type="checkbox" checked={status.sync} onchange={(e) => setSync(e.currentTarget.checked)} />
-			{t('Sync Continue Watching across my computers')}
-		</label>
-		{#if status.sync}
-			<p class="faint small">
-				{#if status.lastSync?.error}{status.lastSync.error}
-				{:else if status.lastSync}Last at {when(status.lastSync.at)}: {status.lastSync.sent} sent, {status.lastSync.got} taken.
-				{:else}Every two minutes.{/if}
-				<button type="button" class="link" onclick={syncNow} disabled={working}>Now</button>
-			</p>
-		{/if}
-		<label class="toggle">
-			<input type="checkbox" checked={status.library.on || libraryAsk !== null} disabled={libraryLooking} onchange={(e) => askLibrary(e.currentTarget.checked)} />
-			{t('Sync my library across my computers')}
-		</label>
-		{#if status.library.on}
-			<label class="toggle">
-				<input type="checkbox" checked={status.removals} onchange={(e) => setRemovals(e.currentTarget.checked)} />
-				{t('Remove titles here when I remove them on another computer')}
+
+		<div class="switch-list">
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">{t('Sync Continue Watching across my computers')}</span>
+					{#if status.sync}
+						<span class="switch-sub">
+							{#if status.lastSync?.error}{status.lastSync.error}
+							{:else if status.lastSync}Last at {when(status.lastSync.at)}: {status.lastSync.sent} sent, {status.lastSync.got} taken.
+							{:else}Syncs every two minutes.{/if}
+							<button type="button" class="link" onclick={syncNow} disabled={working}>Sync now</button>
+						</span>
+					{:else}
+						<span class="switch-sub">Pick up where you left off on any linked device.</span>
+					{/if}
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.sync} onchange={(e) => setSync(e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
 			</label>
-		{/if}
-		{#if libraryLooking}<p class="faint small">Looking…</p>{/if}
+
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">{t('Sync my library across my computers')}</span>
+					{#if status.library.on}
+						<span class="switch-sub">
+							{#if status.library.last?.error}{status.library.last.error}
+							{:else if status.library.last}Last at {when(status.library.last.at)}: {status.library.last.sent} sent, {status.library.last.taken} updated, {status.library.last.added} added{status.library.last.removed ? `, ${status.library.last.removed} removed` : ''}{status.library.last.left ? `, ${status.library.last.left} left` : ''}.
+							{:else}Syncs every two minutes.{/if}
+							<button type="button" class="link" onclick={libraryNow} disabled={working}>Sync now</button>
+						</span>
+					{:else}
+						<span class="switch-sub">Keep titles, ratings, and reviews in sync across computers.</span>
+					{/if}
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.library.on || libraryAsk !== null} disabled={libraryLooking} onchange={(e) => askLibrary(e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+
+			{#if status.library.on}
+				<label class="switch-row sub-row">
+					<span class="switch-copy">
+						<span class="switch-title">{t('Remove titles here when I remove them on another computer')}</span>
+						<span class="switch-sub">Mirror deletions from your other linked computers.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={status.removals} onchange={(e) => setRemovals(e.currentTarget.checked)} />
+						<span class="track"></span>
+					</span>
+				</label>
+			{/if}
+		</div>
+
+		{#if libraryLooking}<p class="faint small">Checking library preview…</p>{/if}
 		{#if libraryProblem}<p class="msg bad">{libraryProblem}</p>{/if}
 		{#if libraryAsk}
 			<div class="ask">
@@ -420,12 +470,6 @@
 			</div>
 		{/if}
 		{#if status.library.on}
-			<p class="faint small">
-				{#if status.library.last?.error}{status.library.last.error}
-				{:else if status.library.last}Last at {when(status.library.last.at)}: {status.library.last.sent} sent, {status.library.last.taken} updated here, {status.library.last.added} added here{status.library.last.removed ? `, ${status.library.last.removed} removed here` : ''}{status.library.last.left ? `, ${status.library.last.left} still to come` : ''}.
-				{:else}Every two minutes.{/if}
-				<button type="button" class="link" onclick={libraryNow} disabled={working}>Now</button>
-			</p>
 			{#if status.library.last?.longNotes}<p class="faint small">{status.library.last.longNotes === 1 ? '1 review is too long to send and stays' : `${status.library.last.longNotes} reviews are too long to send and stay`} on this computer.</p>{/if}
 			{#if status.library.nameOnly}<p class="faint small">{status.library.nameOnly === 1 ? '1 title typed in by name stays' : `${status.library.nameOnly} titles typed in by name stay`} on this computer only.</p>{/if}
 		{/if}
@@ -443,74 +487,295 @@
 		{/if}
 	</section>
 
-	<section>
-		<h2>Sharing</h2>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.reports} onchange={(e) => setSwitch('reports', e.currentTarget.checked)} />
-			Send problem reports
-		</label>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.share} onchange={(e) => setSwitch('share', e.currentTarget.checked)} />
-			Show friends what I'm watching
-		</label>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.along} onchange={(e) => setSwitch('along', e.currentTarget.checked)} />
-			Let friends watch along
-		</label>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.autoJoin} onchange={(e) => setSwitch('autoJoin', e.currentTarget.checked)} />
-			{t('Play what others start in a watch-together room')}
-		</label>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.chatButton !== false} onchange={(e) => setSwitch('chatButton', e.currentTarget.checked)} />
-			Show the chat button
-		</label>
-		<label class="toggle">
-			<input type="checkbox" checked={status.switches.shared} onchange={(e) => setSwitch('shared', e.currentTarget.checked)} />
-			Share Skip Intro and credits times
-		</label>
-		{#if privacy}
-			<label class="toggle">
-				<input type="checkbox" checked={privacy.hideProfile} onchange={(e) => setPrivacy('hideProfile', e.currentTarget.checked)} />
-				{t('Keep my profile private')}
+	<section class="card">
+		<h2>Social &amp; watch together</h2>
+		<div class="switch-list">
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Show friends what I'm watching</span>
+					<span class="switch-sub">Display your current movie or episode on your friends list.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.share} onchange={(e) => setSwitch('share', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
 			</label>
-			<label class="toggle">
-				<input type="checkbox" checked={privacy.hideFriends} onchange={(e) => setPrivacy('hideFriends', e.currentTarget.checked)} />
-				{t('Keep my friends list private')}
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Let friends watch along</span>
+					<span class="switch-sub">Allow friends to join your playback session.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.along} onchange={(e) => setSwitch('along', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
 			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">{t('Play what others start in a watch-together room')}</span>
+					<span class="switch-sub">Automatically switch when someone in the room picks a title.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.autoJoin} onchange={(e) => setSwitch('autoJoin', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Show the chat button</span>
+					<span class="switch-sub">Keep the floating chat overlay button available.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.chatButton !== false} onchange={(e) => setSwitch('chatButton', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+		</div>
+	</section>
+
+	<section class="card">
+		<h2>Privacy &amp; contributions</h2>
+		<div class="switch-list">
+			{#if privacy}
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">{t('Keep my profile private')}</span>
+						<span class="switch-sub">Hide your profile activity and library stats from others.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={privacy.hideProfile} onchange={(e) => setPrivacy('hideProfile', e.currentTarget.checked)} />
+						<span class="track"></span>
+					</span>
+				</label>
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">{t('Keep my friends list private')}</span>
+						<span class="switch-sub">Prevent others from seeing who you're friends with.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={privacy.hideFriends} onchange={(e) => setPrivacy('hideFriends', e.currentTarget.checked)} />
+						<span class="track"></span>
+					</span>
+				</label>
+			{/if}
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Share Skip Intro and credits times</span>
+					<span class="switch-sub">Help everyone skip intros by sharing timestamps you mark.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.shared} onchange={(e) => setSwitch('shared', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Send problem reports</span>
+					<span class="switch-sub">Automatically report playback stalls, subtitle mismatches, and errors.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.reports} onchange={(e) => setSwitch('reports', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+		</div>
+	</section>
+
+	<section class="card danger-card">
+		<div class="danger-row">
+			<div>
+				<h3>Pause Online</h3>
+				<p class="faint small">Pause Online on this computer without deleting your account.</p>
+			</div>
+			<button type="button" class="btn" onclick={leave} disabled={deleting}>Go offline</button>
+		</div>
+		{#if status.account}
+			<div class="danger-row sep">
+				<div>
+					<h3>Delete Online account</h3>
+					<p class="faint small">Permanently remove your Online account from all linked computers. Your local library stays.</p>
+				</div>
+				<button type="button" class="btn delete-account" onclick={deleteAccount} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete account'}</button>
+			</div>
+			{#if deleteProblem}<p class="msg bad" role="alert">{deleteProblem}</p>{/if}
 		{/if}
 	</section>
-
-
-
-	<section>
-		<p class="muted">Pause Online on this computer without deleting your account.</p>
-		<div><button type="button" class="btn" onclick={leave} disabled={deleting}>Go offline</button></div>
-	</section>
-	{#if status.account}
-		<section class="account-deletion">
-			<p class="muted">Permanently remove your Online account from all linked computers. Your local library stays.</p>
-			<div><button type="button" class="btn delete-account" onclick={deleteAccount} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete account'}</button></div>
-			{#if deleteProblem}<p class="msg bad" role="alert">{deleteProblem}</p>{/if}
-		</section>
-	{/if}
+	</div>
 {/if}
 
 <style>
+	.sections {
+		display: flex;
+		flex-direction: column;
+		gap: 18px;
+	}
+
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-		margin-bottom: 28px;
+		gap: 12px;
+		margin-bottom: 0;
 	}
 
-	.account-deletion {
+	.card {
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		min-width: 0;
+	}
+
+	.profile-wrap {
+		margin-bottom: 0;
+	}
+
+	.card-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.status-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 10px;
+		border-radius: 999px;
+		font-size: 0.8rem;
+		font-weight: 500;
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+		color: var(--accent);
+	}
+
+	.status-pill .dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	.switch-list {
+		display: flex;
+		flex-direction: column;
+		margin-top: 2px;
+	}
+
+	.switch-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		padding: 11px 0;
+		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
+		cursor: pointer;
+	}
+
+	.switch-row:first-child {
+		border-top: 0;
+		padding-top: 4px;
+	}
+
+	.switch-row:last-child {
+		padding-bottom: 2px;
+	}
+
+	.switch-row.sub-row {
+		padding-left: 14px;
+	}
+
+	.switch-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.switch-title {
+		font-size: 0.94rem;
+		color: var(--ink);
+	}
+
+	.switch-sub {
+		font-size: 0.82rem;
+		color: var(--ink-faint);
+	}
+
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 40px;
+		height: 22px;
+	}
+
+	.switch input {
+		position: absolute;
+		opacity: 0;
+		inset: 0;
+		margin: 0;
+		cursor: pointer;
+	}
+
+	.switch .track {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: 999px;
+		background: var(--rule);
+		transition: background 0.16s ease;
+	}
+
+	.switch .track::after {
+		content: '';
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.16s ease;
+	}
+
+	.switch input:checked + .track {
+		background: var(--accent);
+	}
+
+	.switch input:checked + .track::after {
+		transform: translateX(18px);
+	}
+
+	.switch input:focus-visible + .track {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.danger-card {
+		gap: 14px;
+	}
+
+	.danger-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+	}
+
+	.danger-row.sep {
 		border-top: 1px solid var(--rule);
-		padding-top: 18px;
+		padding-top: 14px;
+	}
+
+	.danger-row h3 {
+		font-size: 0.94rem;
+		margin: 0 0 2px;
 	}
 
 	.delete-account {
-		color: color-mix(in srgb, var(--rating-bad) 70%, var(--ink));
+		color: color-mix(in srgb, var(--rating-bad) 75%, var(--ink));
+		border-color: color-mix(in srgb, var(--rating-bad) 40%, var(--rule));
 	}
 
 	h2 {
@@ -547,21 +812,6 @@
 	.code {
 		font-size: 1.4rem;
 		letter-spacing: 0.08em;
-	}
-
-	.toggle {
-		display: inline-flex;
-		/* Only the box and its words take a click (a stretched row turned "Keep my friends list private" off from the far right, 2026-11-18). */
-		align-self: flex-start;
-		max-width: 100%;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.95rem;
-		cursor: pointer;
-	}
-
-	.toggle input {
-		width: auto;
 	}
 
 	.small {

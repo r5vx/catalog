@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
+	import { settingsCache } from '$lib/settingsCache';
 	import { untrack } from 'svelte';
 	import type { LayoutData } from '../$types';
 
@@ -23,10 +24,17 @@
 		message?: string;
 	};
 
-	let muted = $state(false);
-	let isMac = $state(false);
+	const cachedUpdate = settingsCache.updateInfo as {
+		muted?: boolean;
+		isMac?: boolean;
+		night?: { on: boolean; hour: number; available: boolean; needsPermission: boolean };
+		state?: ReleaseState;
+		rebuild?: RebuildState;
+	} | null;
+	let muted = $state(cachedUpdate?.muted ?? false);
+	let isMac = $state(cachedUpdate?.isMac ?? false);
 	/** Installing by itself at night: off unless turned on, at 4 AM unless changed. */
-	let night = $state({ on: true, hour: 4, available: false, needsPermission: false });
+	let night = $state(cachedUpdate?.night ?? { on: true, hour: 4, available: false, needsPermission: false });
 	/** Moving from "all users" to just this account (electron/moveInstall.cjs). */
 	let move = $state<{ status: 'idle' | 'downloading' | 'closing' | 'error'; message?: string }>({ status: 'idle' });
 
@@ -93,6 +101,7 @@
 			if (!response.ok) return;
 
 			const payload = await response.json();
+			settingsCache.updateInfo = payload;
 			release = payload.state;
 			rebuild = payload.rebuild;
 			muted = payload.muted ?? muted;
@@ -291,39 +300,48 @@
 	</section>
 
 	{#if data.updateMode !== 'none'}
-		<section>
-			<label class="toggle">
-				<input
-					type="checkbox"
-					checked={!muted}
-					onchange={(e) => setMuted(!e.currentTarget.checked)}
-				/>
-				Tell me when an update is ready
-			</label>
-			{#if night.available}
-				<div class="night">
-					<label class="toggle">
-						<input type="checkbox" checked={night.on} onchange={(e) => setNight(e.currentTarget.checked, night.hour)} />
-						Install updates automatically at
-					</label>
-					<select value={night.hour} disabled={!night.on} onchange={(e) => setNight(night.on, Number(e.currentTarget.value))}>
-						{#each Array.from({ length: 24 }, (_, h) => h) as h (h)}
-							<option value={h}>{hourName(h)}</option>
-						{/each}
-					</select>
-				</div>
-				<p class="faint hint">Catalog restarts to install it then — or, once an update has waited 6 hours, whenever nothing has played for half an hour.</p>
-				{#if night.needsPermission}
-					<p class="faint hint">Windows may ask for permission during a manual update. Approve its prompt to continue. You can move an all-users installation to your account to enable automatic updates without that prompt.</p>
-					{#if move.status === 'downloading'}
-						<p class="faint hint">Getting the installer…</p>
-					{:else if move.status === 'closing'}
-						<p class="faint hint">Closing to move…</p>
-					{:else}
-						<button type="button" class="btn" onclick={moveToMyAccount}>Move to just my account</button>
-						{#if move.status === 'error'}
-							<p class="msg bad">Couldn't start the move: {move.message}</p>
-						{/if}
+		<section class="card prefs-card">
+			<div class="switch-list">
+				<label class="switch-row">
+					<span class="switch-copy">
+						<span class="switch-title">Tell me when an update is ready</span>
+						<span class="switch-sub">Show a subtle update badge when a new version is available.</span>
+					</span>
+					<span class="switch">
+						<input type="checkbox" checked={!muted} onchange={(e) => setMuted(!e.currentTarget.checked)} />
+						<span class="track"></span>
+					</span>
+				</label>
+				{#if night.available}
+					<div class="switch-row">
+						<label class="switch-copy" for="night-toggle">
+							<span class="switch-title">Install updates automatically</span>
+							<span class="switch-sub">Catalog restarts at the chosen hour — or after 6 hours once idle for 30 minutes.</span>
+						</label>
+						<div class="night-controls">
+							<select value={night.hour} disabled={!night.on} aria-label="Auto-update hour" onchange={(e) => setNight(night.on, Number(e.currentTarget.value))}>
+								{#each Array.from({ length: 24 }, (_, h) => h) as h (h)}
+									<option value={h}>{hourName(h)}</option>
+								{/each}
+							</select>
+							<label class="switch">
+								<input id="night-toggle" type="checkbox" checked={night.on} onchange={(e) => setNight(e.currentTarget.checked, night.hour)} />
+								<span class="track"></span>
+							</label>
+						</div>
+					</div>
+				{/if}
+			</div>
+			{#if night.available && night.needsPermission}
+				<p class="faint hint">Windows may ask for permission during a manual update. Approve its prompt to continue. You can move an all-users installation to your account to enable automatic updates without that prompt.</p>
+				{#if move.status === 'downloading'}
+					<p class="faint hint">Getting the installer…</p>
+				{:else if move.status === 'closing'}
+					<p class="faint hint">Closing to move…</p>
+				{:else}
+					<div><button type="button" class="btn" onclick={moveToMyAccount}>Move to just my account</button></div>
+					{#if move.status === 'error'}
+						<p class="msg bad">Couldn't start the move: {move.message}</p>
 					{/if}
 				{/if}
 			{/if}
@@ -449,20 +467,112 @@
 		border-radius: 3px;
 	}
 
-	.toggle {
-		display: inline-flex;
-		/* Only the box and its words take a click (a stretched row turned "Keep my friends list private" off from the far right, 2026-11-18). */
-		align-self: flex-start;
-		max-width: 100%;
+	.card {
+		width: 100%;
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		align-items: stretch;
+	}
+
+	.switch-list {
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+	}
+
+	.switch-row {
+		display: flex;
 		align-items: center;
-		gap: 8px;
-		font-size: 0.9rem;
-		color: var(--ink-soft);
+		justify-content: space-between;
+		gap: 16px;
+		padding: 10px 0;
+		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 		cursor: pointer;
 	}
 
-	.toggle input {
-		width: auto;
+	.switch-row:first-child {
+		border-top: 0;
+		padding-top: 2px;
+	}
+
+	.switch-row:last-child {
+		padding-bottom: 2px;
+	}
+
+	.switch-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+		cursor: pointer;
+	}
+
+	.switch-title {
+		font-size: 0.94rem;
+		color: var(--ink);
+	}
+
+	.switch-sub {
+		font-size: 0.82rem;
+		color: var(--ink-faint);
+	}
+
+	.night-controls {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-shrink: 0;
+	}
+
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 40px;
+		height: 22px;
+	}
+
+	.switch input {
+		position: absolute;
+		opacity: 0;
+		inset: 0;
+		margin: 0;
+		cursor: pointer;
+	}
+
+	.switch .track {
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: 999px;
+		background: var(--rule);
+		transition: background 0.16s ease;
+	}
+
+	.switch .track::after {
+		content: '';
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 16px;
+		height: 16px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.16s ease;
+	}
+
+	.switch input:checked + .track {
+		background: var(--accent);
+	}
+
+	.switch input:checked + .track::after {
+		transform: translateX(18px);
+	}
+
+	.switch input:focus-visible + .track {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	/* ------------------------------------------------------- the progress */

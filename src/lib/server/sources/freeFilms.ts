@@ -14,7 +14,7 @@ const archiveFid = -91;
 const youtubeFid = -92;
 const jobs = new Map<number, Promise<Copy>>();
 const name = (value: string) => value.normalize('NFKC').toLowerCase().trim();
-const archiveUrl = (work: Archive) => `https://archive.org/download/${encodeURIComponent(work.id)}/${encodeURIComponent(work.file)}`;
+const archiveUrl = (work: Archive) => `https://archive.org/download/${encodeURIComponent(work.id)}/${work.file.split('/').map(encodeURIComponent).join('/')}`;
 
 export function filmDurationMatches(runtime: number, seconds: number): boolean {
 	if (!(runtime > 0) || !Number.isFinite(seconds) || seconds <= 0) return false;
@@ -34,7 +34,7 @@ type ArchiveMetadata = {
 	files?: { name: string; format?: string; length?: string; height?: string }[];
 };
 const titleKey = (title: string) => name(title).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const excerpt = /\b(?:trailers?|teasers?|clips?|excerpts?|previews?|featurettes?|samples?)\b/i;
+const excerpt = /\b(?:trailers?|teasers?|clips?|excerpts?|previews?|featurettes?|samples?|reviews?|commentar(?:y|ies)|behind the scenes|making of|interviews?|podcasts?)\b/i;
 
 function matchesArchiveTitle(meta: NonNullable<ArchiveMetadata['metadata']>, film: Film): boolean {
 	const year = film.release_date?.slice(0, 4);
@@ -51,7 +51,22 @@ function matchesArchiveTitle(meta: NonNullable<ArchiveMetadata['metadata']>, fil
 	});
 }
 
-async function archiveCopy(id: string, film: Film, publicDomain: boolean, signal: AbortSignal): Promise<Archive | null> {
+function looseTitleMatch(archiveTitle: string, film: Film): boolean {
+	if (!archiveTitle || excerpt.test(archiveTitle)) return false;
+	const cleanArchive = titleKey(
+		archiveTitle
+			.replace(/\((?:18|19|20)\d{2}\)/g, ' ')
+			.replace(/\[[^\]]*\]/g, ' ')
+			.replace(/\b(?:full movie|complete|hd|uhd|4k|1080p|720p|480p|dvd|bluray|blu ray|remastered|restored|colorized|uncut|unrated|raw|ws|widescreen)\b/gi, ' ')
+	);
+	if (!cleanArchive) return false;
+	return [film.title, film.original_title].some((candidate) => {
+		const k = titleKey(candidate ?? '');
+		return Boolean(k && (cleanArchive === k || cleanArchive.startsWith(`${k} `) && cleanArchive.length <= k.length + 14));
+	});
+}
+
+async function archiveCopy(id: string, film: Film, publicDomain: boolean, signal: AbortSignal, fromArchiveSearch = false): Promise<Archive | null> {
 	if (!/^[\w.-]{1,120}$/.test(id) || id === '.' || id === '..') return null;
 	const item = await json<ArchiveMetadata>(`https://archive.org/metadata/${id}`, signal);
 	const meta = item?.metadata;
@@ -61,9 +76,18 @@ async function archiveCopy(id: string, film: Film, publicDomain: boolean, signal
 	const archivePublicDomain =
 		(typeof license === 'string' && /^https?:\/\/creativecommons\.org\/(?:publicdomain\/(?:zero|mark)\/|licenses\/publicdomain(?:\/|$))/i.test(license)) ||
 		(typeof rights === 'string' && /^public domain\.?$/i.test(rights));
-	if (!archivePublicDomain && (!publicDomain || license || rights || !matchesArchiveTitle(meta, film))) return null;
+	if (fromArchiveSearch) {
+		const metaTitle = typeof meta.title === 'string' ? meta.title : '';
+		if (!matchesArchiveTitle(meta, film) && !looseTitleMatch(metaTitle, film)) return null;
+		const filmYear = Number(film.release_date?.slice(0, 4));
+		const metaYearStr = [meta.year, meta.date].find((d): d is string => typeof d === 'string' && /^\d{4}/.test(d));
+		const metaYear = metaYearStr ? Number(metaYearStr.slice(0, 4)) : 0;
+		if (metaYear && filmYear && Math.abs(metaYear - filmYear) > 2) return null;
+	} else if (!archivePublicDomain && (!publicDomain || license || rights || !matchesArchiveTitle(meta, film))) {
+		return null;
+	}
 	const files = (item?.files ?? []).filter(f => /^(?:h\.264|mpeg4|512kb mpeg4)/i.test(f.format ?? '') &&
-		/^[^/\\]+\.mp4$/i.test(f.name) && !excerpt.test(titleKey(f.name)) && filmDurationMatches(film.runtime!, Number(f.length)))
+		/\.mp4$/i.test(f.name) && !/\.ia\.mp4$/i.test(f.name) && !excerpt.test(titleKey(f.name)) && filmDurationMatches(film.runtime!, Number(f.length)))
 		.sort((a, b) => (Number(b.height) || 0) - (Number(a.height) || 0));
 	for (const f of files.slice(0, 2)) {
 		const work = { id, file: f.name };
@@ -95,6 +119,42 @@ async function youtubeCopy(ids: string[], runtime: number, publicDomain: boolean
 	}
 }
 
+async function searchArchiveMovies(film: Film, signal: AbortSignal): Promise<Archive | undefined> {
+	const title = (film.title ?? film.original_title ?? '').trim();
+	const year = film.release_date?.slice(0, 4) ?? '';
+	if (!title || !/^\d{4}$/.test(year) || !(film.runtime && film.runtime > 0)) return undefined;
+	const clean = title.replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim();
+	if (!clean) return undefined;
+	const url = new URL('https://archive.org/advancedsearch.php');
+	// Search ALL of Internet Archive's mediatype:movies (17M+ items), excluding trailer collections.
+	url.searchParams.set('q', `mediatype:movies AND NOT collection:movie_trailers AND NOT collection:movie_trailers_unsorted AND title:("${clean}")`);
+	url.searchParams.append('fl[]', 'identifier');
+	url.searchParams.append('fl[]', 'title');
+	url.searchParams.append('fl[]', 'year');
+	url.searchParams.set('sort[]', 'downloads desc');
+	url.searchParams.set('rows', '8');
+	url.searchParams.set('output', 'json');
+	const res = await json<{ response?: { docs?: { identifier?: string; title?: string; year?: string | number }[] } }>(url, signal);
+	const docs = res?.response?.docs ?? [];
+	const targetYear = Number(year);
+	const candidates = docs
+		.filter((d) => {
+			if (!d.identifier || excerpt.test(d.title ?? '') || excerpt.test(d.identifier)) return false;
+			if (d.year) {
+				const dy = Number(String(d.year).slice(0, 4));
+				if (dy && Math.abs(dy - targetYear) > 2) return false;
+			}
+			return true;
+		})
+		.map((d) => d.identifier!)
+		.slice(0, 4);
+	for (const id of candidates) {
+		const hit = await archiveCopy(id, film, false, signal, true).catch(() => null);
+		if (hit) return hit;
+	}
+	return undefined;
+}
+
 async function discover(film: Film): Promise<Copy | null> {
 	const imdb = /^tt\d{7,10}$/.test(film.imdb_id ?? '') ? film.imdb_id : '';
 	const exactId = imdb ? `?item wdt:P345 "${imdb}".` : `?item wdt:P4947 "${film.id}".`;
@@ -109,21 +169,29 @@ async function discover(film: Film): Promise<Copy | null> {
 	} LIMIT 48`;
 	const wikidata = new URL('https://query.wikidata.org/sparql');
 	wikidata.search = new URLSearchParams({ query, format: 'json' }).toString();
-	const signal = AbortSignal.timeout(6500);
+	const signal = AbortSignal.timeout(7500);
 	const response = await json<{ results?: { bindings?: Binding[] } }>(wikidata, signal);
 	const rows = response?.results?.bindings;
-	if (!rows) return null;
-	if (new Set(rows.map(row => row.item?.value)).size !== 1) return {};
-	const values = (property: string) => [...new Set(rows.filter(row => row.property?.value === property).map(row => row.value?.value ?? ''))].filter(Boolean).slice(0, 8);
-	const rights = values('copyright');
-	const publicDomain = rights.some(value => /^https?:\/\/www\.wikidata\.org\/entity\/Q19652$/.test(value));
-	const archivePublicDomain = rights.length === 1 && publicDomain &&
-		rows.some(row => row.unqualifiedPublicDomain?.value === rights[0]);
-	const [archive, youtube] = await Promise.all([
-		Promise.allSettled(values('archive').map(id => archiveCopy(id, film, archivePublicDomain, signal))).then(matches =>
-			matches.flatMap(match => match.status === 'fulfilled' && match.value ? [match.value] : [])[0]),
-		youtubeCopy(values('youtube').filter(id => /^[\w-]{11}$/.test(id)), film.runtime!, publicDomain, signal).catch(() => undefined)
-	]);
+	let archive: Archive | undefined;
+	let youtube: string | undefined;
+	if (rows && new Set(rows.map(row => row.item?.value)).size === 1) {
+		const values = (property: string) => [...new Set(rows.filter(row => row.property?.value === property).map(row => row.value?.value ?? ''))].filter(Boolean).slice(0, 8);
+		const rights = values('copyright');
+		const publicDomain = rights.some(value => /^https?:\/\/www\.wikidata\.org\/entity\/Q19652$/.test(value));
+		const archivePublicDomain = rights.length === 1 && publicDomain &&
+			rows.some(row => row.unqualifiedPublicDomain?.value === rights[0]);
+		[archive, youtube] = await Promise.all([
+			Promise.allSettled(values('archive').map(id => archiveCopy(id, film, archivePublicDomain, signal))).then(matches =>
+				matches.flatMap(match => match.status === 'fulfilled' && match.value ? [match.value] : [])[0]),
+			youtubeCopy(values('youtube').filter(id => /^[\w-]{11}$/.test(id)), film.runtime!, publicDomain, signal).catch(() => undefined)
+		]);
+	}
+	// Fallback: search all of Internet Archive's mediatype:movies (excluding trailers) and verify
+	// exact/clean title + year, exact TMDB runtime match, and live 206 video/mp4 Range playback.
+	if (!archive) {
+		archive = await searchArchiveMovies(film, signal).catch(() => undefined);
+	}
+	if (!rows && !archive) return null;
 	return { archive, youtube };
 }
 
