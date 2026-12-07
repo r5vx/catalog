@@ -73,7 +73,8 @@
 		/** In the player's list but no source has it (yet). */
 		missing?: boolean;
 	};
-	let season = $state(0);
+	/** -1 until known (0 is Specials, which "!season" left unclickable). */
+	let season = $state(-1);
 	let seasonEps = $state<SeasonEpisode[]>([]);
 	let loadingEps = $state(false);
 	let down = $state(false);
@@ -115,7 +116,7 @@
 		return () => (stale = true);
 	});
 	$effect(() => {
-		season = data.show?.season ?? 0;
+		season = data.show?.season ?? -1;
 	});
 
 	/*
@@ -159,7 +160,24 @@
 		timer = setTimeout(ask, 1000);
 		return () => clearTimeout(timer);
 	});
-	const seasonsShown = $derived(playerList?.seasons ?? data.show?.seasons ?? []);
+	/** The show's films, at the front of Specials (as on the computer's title page, EpisodePicker). */
+	type Film = { id: number; title: string; year: number | null; backdrop: string | null };
+	let films = $state<Film[]>([]);
+	$effect(() => {
+		const id = data.show?.showId;
+		films = [];
+		if (!id) return;
+		let stale = false;
+		fetch(`/api/tv/films?show=${id}`)
+			.then((r) => (r.ok ? r.json() : []))
+			.then((list: Film[]) => {
+				if (!stale) films = list;
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
+	const listedSeasons = $derived(playerList?.seasons ?? data.show?.seasons ?? []);
+	const seasonsShown = $derived(films.length && !listedSeasons.some((s) => s.number === 0) ? [...listedSeasons, { number: 0, count: 0 }] : listedSeasons);
 	const episodeTitle = $derived(playerList?.title ?? playTitle);
 	// The line under the name: "2001 · Anime · 18 seasons · ★ 8.0" (the seasons as the buttons show them).
 	const facts = $derived(
@@ -192,7 +210,7 @@
 		// counted on from the seasons before.
 		const base = untrack(() => data.show);
 		const same = base?.seasons.find((s) => s.number === wanted && Math.abs(s.count - eps.length) <= 2);
-		const whole = !same && base?.seasons.length === 1 && base.seasons[0].count >= before + eps.length ? base.seasons[0] : null;
+		const whole = !same && wanted > 0 && base?.seasons.length === 1 && base.seasons[0].count >= before + eps.length ? base.seasons[0] : null;
 		const from = same ?? whole;
 		const tmdb: SeasonEpisode[] = from
 			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
@@ -218,7 +236,13 @@
 		const show = data.show;
 		const wanted = season;
 		const list = playerList;
-		if (!show || !wanted) return;
+		if (!show || wanted < 0) return;
+		// (Specials made only for the films: no episodes to ask for.)
+		if (wanted === 0 && !(list?.seasons ?? show.seasons).some((s) => s.number === 0)) {
+			seasonEps = [];
+			loadingEps = false;
+			return;
+		}
 		loadingEps = true;
 		if (list) {
 			playerSeason(list, wanted)
@@ -324,15 +348,24 @@
 				<div class="seasons" data-tv-row data-tv-strip>
 					{#each seasonsShown as one (one.number)}
 						<button type="button" class="chip" class:on={season === one.number} data-tv-item onclick={() => (season = one.number)}>
-							{one.number === 0 ? 'Specials' : `Season ${one.number}`}
+							{one.number === 0 ? (films.length ? 'Specials and Movies' : 'Specials') : `Season ${one.number}`}
 						</button>
 					{/each}
 				</div>
 			{:else}
 				<h2>Episodes</h2>
 			{/if}
-			{#if seasonEps.length}
+			{#if seasonEps.length || (season === 0 && films.length)}
+				<!-- Specials: the show's films first, then its own specials, in one row (a new one each tab). -->
+				{#key season}
 				<div class="eps" data-tv-row data-tv-strip>
+					{#each season === 0 ? films : [] as film (film.id)}
+						<a class="ep" data-tv-item href={playHref(film.title, 'movie', film.year)}>
+							<span class="still">{#if film.backdrop}<img src={film.backdrop} alt="" loading="lazy" />{/if}</span>
+							<span class="ep-name">{film.title}</span>
+							<span class="ep-meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
+						</a>
+					{/each}
 					{#each seasonEps as ep (ep.episode)}
 						{#if aired(ep) && !ep.missing}
 							<a
@@ -359,7 +392,8 @@
 						{/if}
 					{/each}
 				</div>
-			{:else if loadingEps}
+				{/key}
+			{:else if loadingEps && !(season === 0 && films.length)}
 				<p class="eps-note">Loading episodes…</p>
 			{/if}
 		</section>
@@ -624,6 +658,7 @@
 		display: flex;
 		gap: 1.4vw;
 		overflow: hidden;
+		overflow-anchor: none;
 		padding: 1.2vw 3vw 1.5vw 0.8vw;
 		margin-left: -0.8vw;
 	}

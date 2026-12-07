@@ -26,11 +26,14 @@ import { withArt } from '$lib/server/teamArt';
 import { withScores } from '$lib/server/liveScores';
 import { linkUnmatchedSoon } from '$lib/server/linkEntry';
 import { customThemeCss, readCustomTheme } from '$lib/customTheme';
+import { lookCss, lookFontsUrl, readLook } from '$lib/look';
 import { startYouTubeForPhones } from '$lib/server/youtubePhone';
 import { noteFireTv } from '$lib/server/fireTvInstall';
 import { tellDesktopIcon } from '$lib/server/appIcon';
 import { checkNyaaWishes } from '$lib/server/sources/nyaa';
 import { db } from '$lib/server/db';
+import { resumeInventory } from '$lib/server/inventory';
+import { reportMainErrors } from '$lib/server/mainErrors';
 
 if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 	let draining = false;
@@ -49,70 +52,81 @@ if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 // and a note of the slow ones (on /api/diagnostics).
 watchOutsideRequests();
 
-// Runtimes, synopses and outside scores that the search results never carried
-// get filled in shortly after the app opens, without anyone asking.
-scheduleBackfill();
-recategorizeAnime();
-// Titles added with only a name (no TMDB number) are matched, so they get their year and details.
-linkUnmatchedSoon();
-
-// Preview pictures not opened for 60 days go.
-clearOldStrips();
-
-// Anime added from AniList moves to TMDB's copy, a minute in (src/lib/server/offAniList.ts).
-setTimeout(() => {
-	moveOffAniList()
-		.then((report) => report.moved.length && console.log(`[off-anilist] moved ${report.moved.length}, left ${report.left.length}`))
-		.catch((error) => console.error('[off-anilist]', error));
-}, 60_000).unref?.();
-
-// The app icon chosen in Settings → Personalization, for the desktop app's windows and shortcuts.
-tellDesktopIcon();
-
-// What's kept to load faster stays within the limit in Settings → Library: now, and every hour.
-tellAppItsShare();
-keepWithinLimit();
-setInterval(keepWithinLimit, 60 * 60 * 1000).unref?.();
-
-// Subtitles kept for shows that are done with go now, and every hour after.
-forgetFinishedSubtitles();
-// SubDL is no longer asked (it needed a key and added little): its key isn't kept.
-if (readSettings().subdlApiKey || readSettings().subdlSeen) updateSettings({ subdlApiKey: undefined, subdlSeen: undefined });
-setInterval(forgetFinishedSubtitles, 60 * 60 * 1000).unref?.();
-
-// Shows watched to their last episode come back to Continue Watching when a new one is out.
-scheduleNewEpisodeChecks();
-startOnline();
-scheduleNextAirs();
 // Names looked up over HTTPS (Cloudflare, Google), so a provider's DNS blocks don't hide the sources.
 installSecureDns();
 
-// Downloads left unfinished when Catalog closed carry on.
-resumeDownloads();
+// The inventory's own server (src/lib/server/inventory.ts) only answers its questions: none of
+// Catalog's background work, which is for a real library.
+if (process.env.CATALOG_INVENTORY !== '1') {
+	// Runtimes, synopses and outside scores that the search results never carried
+	// get filled in shortly after the app opens, without anyone asking.
+	scheduleBackfill();
+	recategorizeAnime();
+	// Titles added with only a name (no TMDB number) are matched, so they get their year and details.
+	linkUnmatchedSoon();
 
-// Live TV and Replays ready before they're opened (they took 2–5 s to open each time), and kept
-// fresh every 10 minutes: the schedule, its pictures and scores, and the replays.
-const warmLive = () => {
-	liveSchedule()
-		.then((games) => withArt(games, 30_000))
-		.then((games) => withScores(games, 30_000))
-		.catch(() => {});
-	// The newest replays tried ahead, so the ones that don't play yet aren't listed.
-	checkNewReplays().catch(() => {});
-};
-setTimeout(warmLive, 5_000).unref?.();
-setInterval(warmLive, 10 * 60 * 1000).unref?.();
+	// Preview pictures not opened for 60 days go.
+	clearOldStrips();
 
-// YouTube's mobile website for phones, on Catalog's port + 1 (src/lib/server/youtubePhone.ts).
-startYouTubeForPhones();
+	// Anime added from AniList moves to TMDB's copy, a minute in (src/lib/server/offAniList.ts).
+	setTimeout(() => {
+		moveOffAniList()
+			.then((report) => report.moved.length && console.log(`[off-anilist] moved ${report.moved.length}, left ${report.left.length}`))
+			.catch((error) => console.error('[off-anilist]', error));
+	}, 60_000).unref?.();
 
-// A renewed Showbox sign-in in the app's window is saved, shortly after opening and twice a day.
-setTimeout(keepShowboxSigninFresh, 30 * 1000).unref?.();
-setInterval(keepShowboxSigninFresh, 12 * 60 * 60 * 1000).unref?.();
+	// The app icon chosen in Settings → Personalization, for the desktop app's windows and shortcuts.
+	tellDesktopIcon();
 
-// Nyaa's wishlist (sources/nyaa.ts): episodes nobody was sharing, looked for again every 6 hours.
-setTimeout(() => void checkNyaaWishes().catch(() => {}), 2 * 60 * 1000).unref?.();
-setInterval(() => void checkNyaaWishes().catch(() => {}), 60 * 60 * 1000).unref?.();
+	// What's kept to load faster stays within the limit in Settings → Library: now, and every hour.
+	tellAppItsShare();
+	keepWithinLimit();
+	setInterval(keepWithinLimit, 60 * 60 * 1000).unref?.();
+
+	// Subtitles kept for shows that are done with go now, and every hour after.
+	forgetFinishedSubtitles();
+	// SubDL is no longer asked (it needed a key and added little): its key isn't kept.
+	if (readSettings().subdlApiKey || readSettings().subdlSeen) updateSettings({ subdlApiKey: undefined, subdlSeen: undefined });
+	setInterval(forgetFinishedSubtitles, 60 * 60 * 1000).unref?.();
+
+	// Shows watched to their last episode come back to Continue Watching when a new one is out.
+	scheduleNewEpisodeChecks();
+	startOnline();
+	scheduleNextAirs();
+
+	// Downloads left unfinished when Catalog closed carry on.
+	resumeDownloads();
+
+	// Live TV and Replays ready before they're opened (they took 2–5 s to open each time), and kept
+	// fresh every 10 minutes: the schedule, its pictures and scores, and the replays.
+	const warmLive = () => {
+		liveSchedule()
+			.then((games) => withArt(games, 30_000))
+			.then((games) => withScores(games, 30_000))
+			.catch(() => {});
+		// The newest replays tried ahead, so the ones that don't play yet aren't listed.
+		checkNewReplays().catch(() => {});
+	};
+	setTimeout(warmLive, 5_000).unref?.();
+	setInterval(warmLive, 10 * 60 * 1000).unref?.();
+
+	// YouTube's mobile website for phones, on Catalog's port + 1 (src/lib/server/youtubePhone.ts).
+	startYouTubeForPhones();
+
+	// A renewed Showbox sign-in in the app's window is saved, shortly after opening and twice a day.
+	setTimeout(keepShowboxSigninFresh, 30 * 1000).unref?.();
+	setInterval(keepShowboxSigninFresh, 12 * 60 * 60 * 1000).unref?.();
+
+	// Nyaa's wishlist (sources/nyaa.ts): episodes nobody was sharing, looked for again every 6 hours.
+	setTimeout(() => void checkNyaaWishes().catch(() => {}), 2 * 60 * 1000).unref?.();
+	setInterval(() => void checkNyaaWishes().catch(() => {}), 60 * 60 * 1000).unref?.();
+
+	// Errors the desktop app's main process hit (main-errors.log) go out as a problem report.
+	setTimeout(reportMainErrors, 3 * 60 * 1000).unref?.();
+
+	// Taking inventory carries on if it was going when Catalog closed (Settings → Owner).
+	resumeInventory();
+}
 
 // Started by the desktop app: when that app goes — closed, updated, crashed — go with it.
 // A server left behind keeps port 4173, so the next Catalog either can't start its own or
@@ -274,12 +288,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const settingsNow = readSettings();
 	const theme = settingsNow.theme;
-	// The Custom theme's colours go on the page itself, so it never flashes the default first.
-	const themeAttrs = !theme
-		? ''
-		: theme === 'custom'
-			? ` data-theme="custom" style="${customThemeCss(readCustomTheme(settingsNow.customTheme))}"`
-			: ` data-theme="${theme}"`;
+	// The Custom theme's colours, and the fonts, sizes and corners picked (look.ts), go on the page
+	// itself, so it never flashes the default first.
+	const look = readLook(settingsNow.look);
+	const style = [theme === 'custom' ? customThemeCss(readCustomTheme(settingsNow.customTheme)) : '', lookCss(look)].filter(Boolean).join('; ');
+	const themeAttrs =
+		(theme ? ` data-theme="${theme}"` : '') + (look.motion === 'reduced' ? ' data-motion="reduced"' : '') + (style ? ` style="${style.replace(/"/g, "'")}"` : '');
+	const fontsUrl = lookFontsUrl(look);
+	const fontsLink = fontsUrl ? `<link id="look-fonts" rel="stylesheet" href="${fontsUrl}" />` : '';
 	const resolveWith = async (e: typeof event) => {
 		const started = performance.now();
 		const who = profileFor(e);
@@ -287,8 +303,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (!e.url.pathname.startsWith('/api/online')) noteHere(who);
 		const response = await withProfile(who, () =>
 			resolve(e, {
-				transformPageChunk: ({ html }) =>
-					themeAttrs ? html.replace('<html lang="en">', `<html lang="en"${themeAttrs}>`) : html
+				transformPageChunk: ({ html }) => {
+					if (themeAttrs) html = html.replace('<html lang="en">', `<html lang="en"${themeAttrs}>`);
+					return fontsLink ? html.replace('</head>', `${fontsLink}</head>`) : html;
+				}
 			})
 		);
 		// How long this computer took over a page's data, for a TV's slow-page report (problemReport.ts

@@ -74,6 +74,49 @@
 	let streakMode = $state<'choice' | 'typed'>('choice');
 	let score = $state(0);
 
+	/*
+	 * The moon's train (easter egg): seven clicks on the moon in Endless and the train goes by with
+	 * the answer on its flag, once per streak. The computer keeps which streaks have had theirs
+	 * (catasong/anime.ts flagFor); a streak gets a new id only when it starts again from nothing.
+	 */
+	const newStreakId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+	let streakId = $state(newStreakId());
+	let flag = $state<string | null>(null);
+	/** The streak that used the train: the moon stays a mango until it ends. */
+	let flagStreak = $state<string | null>(null);
+	let moonClicks: number[] = [];
+	/** Taps just now, as cracks in the moon (BroadcastCity); they heal 4 s after the last. */
+	let moonCracks = $state(0);
+	let healMoon: ReturnType<typeof setTimeout> | undefined;
+	async function moonClicked() {
+		const now = Date.now();
+		moonClicks = [...moonClicks.filter((at) => now - at < 4000), now];
+		clearTimeout(healMoon);
+		const canBreak = !daily && token && !answer && !flag && flagStreak !== streakId;
+		moonCracks = canBreak ? Math.min(6, moonClicks.length) : 0;
+		healMoon = setTimeout(() => (moonCracks = 0), 4000);
+		if (moonClicks.length < 7) return;
+		moonClicks = [];
+		if (daily || !token || answer || flag) {
+			moonCracks = 0;
+			return;
+		}
+		const forToken = token;
+		const said = await fetch(`/api/catasong/anime?do=flag&token=${encodeURIComponent(forToken)}&streak=${streakId}`)
+			.then((response) => (response.ok ? response.json() : null))
+			.catch(() => null);
+		if (said?.name && token === forToken && !answer) {
+			flag = said.name;
+			flagStreak = streakId;
+		}
+		moonCracks = 0;
+	}
+	/** The streak ends (lost, or a new level or way of answering): the next one may have the train once. */
+	function endStreak() {
+		streak = 0;
+		streakId = newStreakId();
+	}
+
 	let choices = $state<Choice[]>([]);
 	let choicePicked = $state<number | null>(null);
 	/** Answering by picking one of four (one pick), not by typing (three guesses). */
@@ -97,6 +140,14 @@
 	let names = $state<Name[]>([]);
 	let namesUnavailable = $state(false);
 	let typed = $state('');
+	/**
+	 * The round whose four choices were on screen: answered after that, it counts as multiple choice
+	 * (owner, 2026-12-05: switching to see the four and back to type one kept a typed streak).
+	 */
+	let sawChoicesFor = $state<string | null>(null);
+	$effect(() => {
+		if (easyMode && choices.length && token && !answer) sawChoicesFor = token;
+	});
 	let highlighted = $state(0);
 	let guessEl = $state<HTMLInputElement | null>(null);
 
@@ -116,8 +167,27 @@
 
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
+	/**
+	 * The next Endless round, asked for and its song downloaded and decoded while this one is still
+	 * being played, so Next starts at once (owner, 2026-12-06: a second's wait after every right answer).
+	 */
+	let ahead: { key: string; round: Promise<RoundStart | Waiting | { empty: true } | null> } | null = null;
+	function askAhead() {
+		if (daily || ahead || gone) return;
+		const key = `${level}|${kinds}`;
+		// (Asked for the streak the next round will be played at, if this one's guessed.)
+		const round = fetch(`/api/catasong/anime?do=round&level=${level}&kinds=${kinds}&streak=${streak + 1}`)
+			.then((response) => (response.ok ? response.json() : null))
+			.catch(() => null)
+			.then((next: RoundStart | Waiting | { empty: true } | null) => {
+				if (next && 'token' in next && !gone) player.prefetch(audioUrl(next.token));
+				return next;
+			});
+		ahead = { key, round };
+	}
+
 	async function askRound(): Promise<RoundStart | Waiting | { empty: true }> {
-		const response = await fetch(daily ? `/api/catasong/anime?do=daily&mode=${mode}` : `/api/catasong/anime?do=round&level=${level}&kinds=${kinds}`).catch(() => null);
+		const response = await fetch(daily ? `/api/catasong/anime?do=daily&mode=${mode}` : `/api/catasong/anime?do=round&level=${level}&kinds=${kinds}&streak=${streak}`).catch(() => null);
 		return response?.ok ? response.json() : { waiting: true, have: 0, progress: null };
 	}
 
@@ -126,7 +196,9 @@
 	 * to load"), and the page waited on it with no way on but Give up. Now a song gets 10 s, then
 	 * another round is tried, twice, before "Didn't load"; and after 4 s, Another song is offered.
 	 */
-	const SONG_WAIT = 10_000;
+	// Longer than the computer's own two tries at AnimeThemes (12 s each): giving up sooner skipped
+	// to another song it was still downloading too, three times over (owner, 2026-12-06).
+	const SONG_WAIT = 27_000;
 	let missed = 0;
 	let slow = $state(false);
 	let slowTimer: ReturnType<typeof setTimeout> | undefined;
@@ -149,8 +221,12 @@
 		choices = [];
 		menu = null;
 		choicePicked = null;
+		flag = null;
 		const askedFor = `${level}|${kinds}`;
-		const round = await askRound();
+		const early = !daily && ahead?.key === askedFor ? ahead.round : null;
+		ahead = null;
+		const made = early ? await early : null;
+		const round = made && 'token' in made ? made : await askRound();
 		if (gone || request !== roundRequest || `${level}|${kinds}` !== askedFor) return;
 		if ('waiting' in round) {
 			waiting = round;
@@ -187,6 +263,7 @@
 		}
 		missed = 0;
 		if (autoplay && player.context?.state === 'running') player.play(answer ? player.buffer.duration : SNIPPET);
+		askAhead();
 	}
 
 	async function pickChoice(choice: Choice) {
@@ -236,7 +313,7 @@
 
 	function changeLevel(to: Level) {
 		if (to === level) return;
-		streak = 0;
+		endStreak();
 		level = to;
 		void nextRound();
 	}
@@ -268,7 +345,7 @@
 	async function send(id: number | null, text: string) {
 		if (!token || answer || guessing === token) return;
 		const forToken = token;
-		const answeredAs = multipleChoice ? 'choice' : 'typed';
+		const answeredAs = multipleChoice || (sawChoicesFor !== null && sawChoicesFor === token) ? 'choice' : 'typed';
 		guessing = forToken;
 		try {
 			await sendGuess(forToken, id, text, answeredAs);
@@ -298,7 +375,7 @@
 			answer = result.answer;
 			won = true;
 			score += GUESSES - wrong.length;
-			if (streakMode !== answeredAs) streak = 0;
+			if (streakMode !== answeredAs) endStreak();
 			streakMode = answeredAs;
 			streak++;
 			void noteBest();
@@ -312,7 +389,7 @@
 			if (gone || forToken !== token) return;
 			answer = revealed;
 			won = false;
-			streak = 0;
+			endStreak();
 			streakMode = answeredAs;
 			if (player.buffer && !player.playing) player.play(player.buffer.duration);
 		} else guessEl?.focus();
@@ -405,7 +482,7 @@
 			<div class="choice-row">
 				<div class="seg" role="group" aria-label="How you answer">
 					<button type="button" class:active={easyMode} disabled={daily && (!!dailyPlay?.mode || (!!token && !choices.length))} onclick={() => { easyMode = true; if (daily) void nextRound(false); }}>Multiple choice</button>
-					<button type="button" class:active={!easyMode} disabled={daily && Boolean(dailyPlay?.mode)} onclick={() => { easyMode = false; if (daily) void nextRound(false); }}>Type it</button>
+					<button type="button" class:active={!easyMode} disabled={(daily && Boolean(dailyPlay?.mode)) || (!answer && token !== null && sawChoicesFor === token)} title={!answer && token !== null && sawChoicesFor === token ? 'The choices were shown for this song' : undefined} onclick={() => { easyMode = false; if (daily) void nextRound(false); }}>Type it</button>
 				</div>
 				{#if !daily}
 				<div class="seg" role="group" aria-label="Songs">
@@ -422,7 +499,7 @@
 			<div class="stage-top">
 				<div class="stats tabular">
 					<span class="stat"><strong>{displayStreak}</strong> {daily ? 'day streak' : 'streak'}</span>
-					{#if !daily}<span class="stat"><strong>{score}</strong> score</span>{/if}
+					{#if !daily && !multipleChoice}<span class="stat" title="3 for the first guess, 2 for the second, 1 for the third"><strong>{score}</strong> score</span>{/if}
 					{#if displayBest}<span class="stat faint">best {displayBest}</span>{/if}
 				</div>
 				<VolumeSlider {player} />
@@ -443,7 +520,7 @@
 				<div class="arcade-desk">
 				<div class="arcade-panel arcade-media">
 				<div class="player-row">
-					<BroadcastCity />
+					<BroadcastCity flag={answer ? null : flag} mango={!daily && flagStreak === streakId} cracks={moonCracks} onmoon={daily ? undefined : moonClicked} onflagdone={() => (flag = null)} />
 					<PlayButton
 						{player}
 						label={!token || player.loading ? '…' : player.playing ? 'Stop' : answer ? 'Hear it all' : 'Play clip'}

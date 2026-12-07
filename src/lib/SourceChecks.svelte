@@ -65,7 +65,7 @@
 		else passFailed = true;
 	}
 
-	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', '7Movies', 'HiAnime'].includes(s.name);
+	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', 'Rive', '7Movies', 'HiAnime'].includes(s.name);
 	const listing = (s: SourceCheck) => s.state === 'listed' || (series && s.state === 'yes' && !pilotCheck(s));
 	const found = $derived(applicable.some((source) => source.state === 'yes' || source.state === 'listed'));
 	const allDone = $derived(applicable.every((s) => s.state !== 'checking'));

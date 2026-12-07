@@ -1,5 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { liveLink, liveTrouble, noteLiveTry, openSealedPlaylist } from '$lib/server/sources/daddylive';
+import { cdnLiveLink, cdnLiveTrouble, isCdnChannel } from '$lib/server/sources/cdnlivetv';
+import { tvAppLiveLink, tvAppLiveTrouble, isTvAppChannel } from '$lib/server/sources/thetvapp';
 import { plutoLiveLink } from '$lib/server/sources/pluto';
 import { liveHeadersFor, trustLiveHost } from '$lib/server/relayHosts';
 import { sharedLivePiece } from '$lib/server/liveShare';
@@ -21,6 +23,24 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 	const id = Number(raw);
 	if (!Number.isInteger(id) || id <= 0) return error(400, 'Which channel?');
+	if (isTvAppChannel(id)) {
+		if (url.searchParams.get('check') === '1') {
+			const checked = await tvAppPlaylistOf(id, false);
+			return new Response(null, { status: checked.status === 200 ? 204 : 502 });
+		}
+		const answer = await sharedTvAppPlaylist(id);
+		if (answer.status !== 200) return error(answer.status, answer.text);
+		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
+	}
+	if (isCdnChannel(id)) {
+		if (url.searchParams.get('check') === '1') {
+			const checked = await cdnPlaylistOf(id, false);
+			return new Response(null, { status: checked.status === 200 ? 204 : 502 });
+		}
+		const answer = await sharedCdnPlaylist(id);
+		if (answer.status !== 200) return error(answer.status, answer.text);
+		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
+	}
 	// ?check=1: only whether the channel is on (Live TV's "Check which are on"), no pieces fetched ahead.
 	if (url.searchParams.get('check') === '1') {
 		const checked = await playlistOf(id, false);
@@ -129,6 +149,148 @@ async function fromItsSource(id: number, ahead = true): Promise<Answer | null> {
 function failed(id: number, why: string): null {
 	noteLiveTry(id, why);
 	return null;
+}
+
+// --- cdnlivetv ---
+
+const recentCdn = new Map<number, { at: number; answer: Promise<Answer> }>();
+
+function sharedCdnPlaylist(id: number): Promise<Answer> {
+	const kept = recentCdn.get(id);
+	if (kept && Date.now() - kept.at < SHARED_MS) return kept.answer;
+	const entry = { at: Date.now(), answer: cdnPlaylistOf(id) };
+	recentCdn.set(id, entry);
+	entry.answer.then((a) => {
+		if (a.status !== 200 && recentCdn.get(id) === entry) recentCdn.delete(id);
+	});
+	return entry.answer;
+}
+
+async function cdnPlaylistOf(id: number, ahead = true): Promise<Answer> {
+	const answer = await cdnFromItsSource(id, ahead);
+	if (answer) return answer;
+	cdnLiveTrouble(id);
+	return { status: 502, text: "The channel's server didn't answer" };
+}
+
+async function cdnFromItsSource(id: number, ahead = true): Promise<Answer | null> {
+	let link = await cdnLiveLink(id);
+	if (!link) return null;
+	let resp = await get(link.url, link.headers);
+	if (!resp?.ok) {
+		link = await cdnLiveLink(id, true);
+		if (!link) return null;
+		resp = await get(link.url, link.headers);
+	}
+	if (!resp?.ok) return null;
+	let base = link.url;
+	let text = await resp.text();
+	if (text.includes('#EXT-X-STREAM-INF')) {
+		const lines = text.split('\n');
+		let best = { address: '', bandwidth: -1 };
+		for (let i = 0; i < lines.length; i++) {
+			if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+			const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] ?? 0);
+			const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
+			if (address && bandwidth > best.bandwidth) best = { address, bandwidth };
+		}
+		if (!best.address) return null;
+		base = new URL(best.address, link.url).href;
+		const variant = await get(base, link.headers);
+		if (!variant?.ok) return null;
+		text = await variant.text();
+	}
+	const relayed = (address: string) => {
+		const full = new URL(address, base);
+		trustLiveHost(full, link!.headers);
+		return `/api/watch/relay?u=${encodeURIComponent(full.href)}`;
+	};
+	const out = text
+		.split('\n')
+		.map((line) => {
+			const trimmed = line.trim();
+			if (!trimmed) return line;
+			if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${relayed(uri)}"`);
+			return relayed(trimmed);
+		})
+		.join('\n');
+	const pieces = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+	for (const piece of ahead ? pieces.slice(-3) : []) {
+		const full = new URL(piece, base);
+		void sharedLivePiece(full.href, liveHeadersFor(full)).catch(() => {});
+	}
+	return { status: 200, text: out };
+}
+
+// --- TheTVApp ---
+
+const recentTvApp = new Map<number, { at: number; answer: Promise<Answer> }>();
+
+function sharedTvAppPlaylist(id: number): Promise<Answer> {
+	const kept = recentTvApp.get(id);
+	if (kept && Date.now() - kept.at < SHARED_MS) return kept.answer;
+	const entry = { at: Date.now(), answer: tvAppPlaylistOf(id) };
+	recentTvApp.set(id, entry);
+	entry.answer.then((a) => {
+		if (a.status !== 200 && recentTvApp.get(id) === entry) recentTvApp.delete(id);
+	});
+	return entry.answer;
+}
+
+async function tvAppPlaylistOf(id: number, ahead = true): Promise<Answer> {
+	const answer = await tvAppFromItsSource(id, ahead);
+	if (answer) return answer;
+	tvAppLiveTrouble(id);
+	return { status: 502, text: "The channel's server didn't answer" };
+}
+
+async function tvAppFromItsSource(id: number, ahead = true): Promise<Answer | null> {
+	let link = await tvAppLiveLink(id);
+	if (!link) return null;
+	let resp = await get(link.url, link.headers);
+	if (!resp?.ok) {
+		link = await tvAppLiveLink(id, true);
+		if (!link) return null;
+		resp = await get(link.url, link.headers);
+	}
+	if (!resp?.ok) return null;
+	let base = link.url;
+	let text = await resp.text();
+	if (text.includes('#EXT-X-STREAM-INF')) {
+		const lines = text.split('\n');
+		let best = { address: '', bandwidth: -1 };
+		for (let i = 0; i < lines.length; i++) {
+			if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+			const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] ?? 0);
+			const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
+			if (address && bandwidth > best.bandwidth) best = { address, bandwidth };
+		}
+		if (!best.address) return null;
+		base = new URL(best.address, link.url).href;
+		const variant = await get(base, link.headers);
+		if (!variant?.ok) return null;
+		text = await variant.text();
+	}
+	const relayed = (address: string) => {
+		const full = new URL(address, base);
+		trustLiveHost(full, link!.headers);
+		return `/api/watch/relay?u=${encodeURIComponent(full.href)}`;
+	};
+	const out = text
+		.split('\n')
+		.map((line) => {
+			const trimmed = line.trim();
+			if (!trimmed) return line;
+			if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${relayed(uri)}"`);
+			return relayed(trimmed);
+		})
+		.join('\n');
+	const pieces = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+	for (const piece of ahead ? pieces.slice(-3) : []) {
+		const full = new URL(piece, base);
+		void sharedLivePiece(full.href, liveHeadersFor(full)).catch(() => {});
+	}
+	return { status: 200, text: out };
 }
 
 /** Pluto TV live channel playlist, rewritten through Catalog's relay (desktop, phones & TVs). */

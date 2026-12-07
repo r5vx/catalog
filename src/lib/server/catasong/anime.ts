@@ -16,6 +16,9 @@
  * only once it's guessed or given up.
  */
 import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { dbPath } from '../db';
 import { anilistResting, anilistSaidWait } from '../metadata/anilistNodes';
 import { sameShowByName, showRoots } from '../metadata/franchise';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
@@ -39,14 +42,31 @@ export const LEVELS: { value: Level; label: string }[] = [
 
 /** AniList popularity pages (50 anime each) per level. */
 const PAGES: Record<Exclude<Level, 'mine'>, { from: number; to: number }> = {
-	easy: { from: 1, to: 3 },
-	medium: { from: 4, to: 10 },
+	// Easy was the 150 best known, ~125 different shows once seasons go together: a friend playing
+	// long streaks heard the same songs again and again (owner, 2026-12-06). Now the 200 best known.
+	easy: { from: 1, to: 4 },
+	medium: { from: 5, to: 10 },
 	hard: { from: 11, to: 24 },
 	niche: { from: 1, to: 30 }
 };
 const NICHE_MAX = 10_000;
 
-export type Show = { id: number; english: string | null; romaji: string; cover: string | null; year: number | null };
+/*
+ * A long streak reaches further: every 40 in a row adds the next AniList page (50 anime) to the
+ * level, up to 20 more, so a streak of 200 on Easy plays from the 450 best known instead of going
+ * round the first 200 again (owner, 2026-12-06: "it should slowly expand the longer a user's
+ * streak gets"). Back to the level's own pages when the streak starts again.
+ */
+const STREAK_PER_PAGE = 40;
+const MOST_EXTRA_PAGES = 20;
+function lastPage(level: Level, streak = 0): number {
+	if (level === 'mine') return 0;
+	const extra = level === 'niche' ? 0 : Math.min(MOST_EXTRA_PAGES, Math.floor(Math.max(0, streak) / STREAK_PER_PAGE));
+	return PAGES[level].to + extra;
+}
+
+/** `page`: the AniList page it came from (lists made before 2026-12-06 don't say: the level's own pages). */
+export type Show = { id: number; english: string | null; romaji: string; cover: string | null; year: number | null; page?: number };
 type Theme = { audio: string; show: number; type: 'OP' | 'ED'; sequence: number | null; song: string | null; artist: string | null };
 type Pool = { shows: Show[]; themes: Theme[]; page: number; done: boolean; ids?: string };
 
@@ -299,7 +319,7 @@ function keep(level: Level, pool: Pool, at: number) {
  * Adds AniList pages to a level's list until it's whole; stops (to carry on later) when either site
  * doesn't answer. `pages` stops it sooner: just enough of the list for rounds to start.
  */
-async function build(level: Level, fresh: boolean, pages = Infinity) {
+async function build(level: Level, fresh: boolean, pages = Infinity, to = level === 'mine' ? 0 : PAGES[level].to) {
 	if (building.has(level)) return;
 	building.add(level);
 	try {
@@ -310,7 +330,7 @@ async function build(level: Level, fresh: boolean, pages = Infinity) {
 		const range = PAGES[level];
 		const first = Math.max(pool.page + 1, range.from);
 
-		for (let page = first; page <= range.to && page < first + pages; page++) {
+		for (let page = first; page <= to && page < first + pages; page++) {
 			const listed = await showsPage(page, undefined, level === 'niche' ? NICHE_MAX : undefined);
 			if (!listed) return;
 			if (!listed.length) break;
@@ -320,7 +340,7 @@ async function build(level: Level, fresh: boolean, pages = Infinity) {
 			const withSongs = new Set(themes.map((t) => t.show));
 			pool = {
 				...pool,
-				shows: [...pool.shows, ...shows.filter((s) => withSongs.has(s.id))],
+				shows: [...pool.shows, ...shows.filter((s) => withSongs.has(s.id)).map((s) => ({ ...s, page }))],
 				themes: [...pool.themes, ...themes],
 				page
 			};
@@ -329,7 +349,7 @@ async function build(level: Level, fresh: boolean, pages = Infinity) {
 			await sleep(2200);
 		}
 		// Stopped early on purpose: the rest comes when the level is played.
-		if (pool.page >= first - 1 + pages && pool.page < range.to) return;
+		if (pool.page >= first - 1 + pages && pool.page < to) return;
 		keep(level, { ...pool, done: true }, at);
 	} finally {
 		building.delete(level);
@@ -406,13 +426,15 @@ export function postersFor(level: Level): string[] {
  * A level's list as it is now (maybe still coming in), starting or carrying on its making.
  * `grow` false: as it is, for a round made ahead for a level that isn't being played.
  */
-function poolFor(level: Level, grow = true): Pool | undefined {
+function poolFor(level: Level, grow = true, streak = 0): Pool | undefined {
 	const kept = saved(level);
 	if (!grow && kept) return kept.pool;
 	const stale = kept && Date.now() - kept.at > (level === 'mine' ? MINE_KEEP : KEEP);
 	// The library's anime list changing shows as a different count (a cheap check; the day-old rule catches swaps).
 	const mineChanged = level === 'mine' && kept && kept.pool.ids !== String(libraryAnime().length);
-	if (!kept || !kept.pool.done) void build(level, false);
+	const reach = lastPage(level, streak);
+	const short = kept && level !== 'mine' && kept.pool.page < reach && kept.pool.page >= PAGES[level].from;
+	if (!kept || !kept.pool.done || short) void build(level, false, Infinity, Math.max(reach, kept?.pool.page ?? 0));
 	else if (stale || mineChanged) void build(level, true);
 	return kept?.pool;
 }
@@ -442,7 +464,9 @@ export type Choice = { id: number; name: string; other: string | null; cover: st
  * on just reached the same wait (owner, 2026-11-26). A song not here in 15 s isn't waited for:
  * the page tries another round.
  */
-const READY_PLAYING = 2;
+// Four since 2026-12-06: with two, a slow evening on AnimeThemes left none downloaded, and the page
+// went through three songs and said it didn't load (owner: "the 4 cards refreshed 3 times").
+const READY_PLAYING = 4;
 const ready = new Map<string, string[]>();
 const sounds = new Map<string, Promise<{ bytes: ArrayBuffer; type: string } | null>>();
 /** Rounds whose song has come, and ones whose song didn't. */
@@ -450,16 +474,68 @@ const arrived = new Set<string>();
 const missing = new Set<string>();
 const failedAudio = new Map<string, number>();
 
+/**
+ * The last few songs downloaded, by file: the day's song was downloaded afresh every time the page
+ * opened (Daily is where it opens), ~3 s from AnimeThemes each time (owner, 2026-12-05: "takes
+ * forever to load the song"). About 3.5 MB each.
+ */
+const songsKept = new Map<string, { bytes: ArrayBuffer; type: string }>();
+const SONGS_KEPT = 12;
+function keepSong(audio: string, song: { bytes: ArrayBuffer; type: string }) {
+	songsKept.delete(audio);
+	songsKept.set(audio, song);
+	while (songsKept.size > SONGS_KEPT) songsKept.delete(songsKept.keys().next().value!);
+}
+
+/*
+ * The day's song is also kept on disk, beside the library (owner, 2026-12-05: "have it stay
+ * downloaded so it doesn't load every time"): downloaded once, when Games opens, and read from
+ * there after that, even after Catalog restarts. The last few days' are kept.
+ */
+const SONG_DIR = join(dirname(dbPath), 'anisong-daily');
+const DAYS_KEPT = 3;
+const songFile = (audio: string) => join(SONG_DIR, audio.replace(/[^a-zA-Z0-9._-]/g, '_'));
+
+function songOnDisk(audio: string): { bytes: ArrayBuffer; type: string } | null {
+	try {
+		const file = songFile(audio);
+		if (!existsSync(file)) return null;
+		const data = readFileSync(file);
+		const type = audio.endsWith('.webm') ? 'audio/webm' : 'audio/ogg';
+		return { bytes: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer, type };
+	} catch {
+		return null;
+	}
+}
+
+function saveSongToDisk(audio: string, song: { bytes: ArrayBuffer }) {
+	try {
+		mkdirSync(SONG_DIR, { recursive: true });
+		writeFileSync(songFile(audio), Buffer.from(song.bytes));
+		const files = readdirSync(SONG_DIR)
+			.map((name) => ({ name, at: statSync(join(SONG_DIR, name)).mtimeMs }))
+			.sort((a, b) => b.at - a.at);
+		for (const old of files.slice(DAYS_KEPT)) unlinkSync(join(SONG_DIR, old.name));
+	} catch {}
+}
+
 function fetchSound(token: string): Promise<{ bytes: ArrayBuffer; type: string } | null> {
 	let sound = sounds.get(token);
+	const daily = Boolean(rounds.get(token)?.daily);
+	const kept = sound ? undefined : (songsKept.get(rounds.get(token)?.theme.audio ?? '') ?? (daily ? songOnDisk(rounds.get(token)!.theme.audio) : null));
+	if (kept) {
+		arrived.add(token);
+		sound = Promise.resolve(kept);
+		sounds.set(token, sound);
+	}
 	if (!sound) {
 		const round = rounds.get(token);
 		sound = round
-			? fetch(AUDIO + encodeURIComponent(round.theme.audio), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) })
-					.then(async (answer) => (answer.ok ? { bytes: await answer.arrayBuffer(), type: answer.headers.get('Content-Type') ?? 'audio/ogg' } : null))
-					.catch(() => null)
+			? downloadSong(round.theme.audio)
 					.then((got) => {
 						(got ? arrived : missing).add(token);
+						if (got) keepSong(round.theme.audio, got);
+						if (got && daily) saveSongToDisk(round.theme.audio, got);
 						if (!got) failedAudio.set(round.theme.audio, Date.now());
 						return got;
 					})
@@ -467,6 +543,22 @@ function fetchSound(token: string): Promise<{ bytes: ArrayBuffer; type: string }
 		sounds.set(token, sound);
 	}
 	return sound;
+}
+
+/**
+ * A song from AnimeThemes, asked a second time when the first try fails or stalls: its file server
+ * often answers a moment later (a busy evening, 2026-12-06). 12 s a try.
+ */
+async function downloadSong(audio: string): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+	for (let tries = 0; tries < 2; tries++) {
+		if (tries) await sleep(800);
+		try {
+			const answer = await fetch(AUDIO + encodeURIComponent(audio), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12_000) });
+			if (answer.status === 404) return null;
+			if (answer.ok) return { bytes: await answer.arrayBuffer(), type: answer.headers.get('Content-Type') ?? 'audio/ogg' };
+		} catch {}
+	}
+	return null;
 }
 
 /** A round made ahead and never handed out is let go after this, with its song (memory). */
@@ -487,16 +579,16 @@ function readyFor(key: string): string[] {
 	return list;
 }
 
-function prepare(level: Level, kinds: Kinds, want = 1, grow = true) {
+function prepare(level: Level, kinds: Kinds, want = 1, grow = true, streak = 0) {
 	const key = cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`);
 	const list = readyFor(key);
-	const plan = themePlan(level, kinds, grow);
+	const plan = themePlan(level, kinds, grow, streak);
 	if (!('choices' in plan)) return;
 	const eligible = new Set(plan.choices.map((theme) => theme.show));
 	for (let i = list.length - 1; i >= 0; i--) if (!eligible.has(rounds.get(list[i])!.show.id)) list.splice(i, 1);
 	while (list.length < want) {
-		const reserved = new Set(list.map((token) => rounds.get(token)!.show.id));
-		const choices = plan.choices.filter((theme) => !reserved.has(theme.show));
+		const reserved = new Set(list.map((token) => showOf(plan.pool, rounds.get(token)!.show.id)));
+		const choices = plan.choices.filter((theme) => !reserved.has(showOf(plan.pool, theme.show)));
 		if (!choices.length) return;
 		const made = makeRound(level, plan.pool, choices);
 		list.push(made.token);
@@ -505,9 +597,9 @@ function prepare(level: Level, kinds: Kinds, want = 1, grow = true) {
 }
 
 /** A round: one made ahead if there is one (its song already here if possible), and more are made. */
-export function newRound(level: Level, kinds: Kinds): RoundAnswer {
+export function newRound(level: Level, kinds: Kinds, streak = 0): RoundAnswer {
 	const key = cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`);
-	const plan = themePlan(level, kinds);
+	const plan = themePlan(level, kinds, true, streak);
 	if (!('choices' in plan)) return plan;
 	const eligible = new Set(plan.choices.map((theme) => theme.show));
 	const list = readyFor(key).filter((token) => eligible.has(rounds.get(token)!.show.id));
@@ -519,9 +611,10 @@ export function newRound(level: Level, kinds: Kinds): RoundAnswer {
 	// below just after being handed out, and the page got no choices (4.10.0, report #77).
 	if (round) round.at = Date.now();
 	const answer = early && round ? { token: early, type: round.theme.type } : makeRound(level, plan.pool, plan.choices);
-	savePick(key, plan.cycle, rounds.get(answer.token)!.show.id, plan.reset);
+	savePick(key, plan.cycle, showOf(plan.pool, rounds.get(answer.token)!.show.id), plan.reset);
 	void fetchSound(answer.token);
-	prepare(level, kinds, READY_PLAYING);
+	// (Made for the next streak count: the one after this round, if it's guessed.)
+	prepare(level, kinds, READY_PLAYING, true, streak + 1);
 	return answer;
 }
 
@@ -535,9 +628,37 @@ export async function soundOf(token: string): Promise<{ bytes: ArrayBuffer; type
 	return sound;
 }
 
-function themePlan(level: Level, kinds: Kinds, grow = true): Exclude<RoundAnswer, { token: string }> | { choices: Theme[]; reset: boolean; cycle: Cycle; pool: Pool } {
-	const pool = poolFor(level, grow);
-	const fits = (pool?.themes ?? []).filter((t) => kinds === 'both' || t.type.toLowerCase() === kinds);
+/*
+ * One show, however many seasons: Attack on Titan is in Easy's list six times (Season 2, Season 3,
+ * Final Season…), and each counted as its own anime for "not again until everything's been
+ * played", so the same show came twice in one streak (owner, 2026-12-06). Each show is counted
+ * under its list's first (best known) entry with the same name, as the guesses already count it.
+ */
+const franchises = new WeakMap<Pool, Map<number, number>>();
+function franchiseOf(pool: Pool): Map<number, number> {
+	const kept = franchises.get(pool);
+	if (kept) return kept;
+	const first: Show[] = [];
+	const map = new Map<number, number>();
+	for (const show of pool.shows) {
+		const same = first.find((one) => names(one).some((a) => names(show).some((b) => sameShowByName(a, b))));
+		if (same) map.set(show.id, same.id);
+		else {
+			first.push(show);
+			map.set(show.id, show.id);
+		}
+	}
+	franchises.set(pool, map);
+	return map;
+}
+const showOf = (pool: Pool, id: number) => franchiseOf(pool).get(id) ?? id;
+
+function themePlan(level: Level, kinds: Kinds, grow = true, streak = 0): Exclude<RoundAnswer, { token: string }> | { choices: Theme[]; reset: boolean; cycle: Cycle; pool: Pool } {
+	const pool = poolFor(level, grow, streak);
+	// Only as far as the streak reaches (see lastPage).
+	const reach = lastPage(level, streak);
+	const within = level === 'mine' || level === 'niche' ? null : new Set((pool?.shows ?? []).filter((s) => (s.page ?? 0) <= reach).map((s) => s.id));
+	const fits = (pool?.themes ?? []).filter((t) => (kinds === 'both' || t.type.toLowerCase() === kinds) && (!within || within.has(t.show)));
 	const shows = new Set(fits.map((t) => t.show));
 	// "My anime" can start with a few (the rest are still being matched); a level wants a few more.
 	if (shows.size < (level === 'mine' ? 4 : 8)) {
@@ -545,7 +666,7 @@ function themePlan(level: Level, kinds: Kinds, grow = true): Exclude<RoundAnswer
 		if (shows.size === 0) return { empty: true as const };
 	}
 	const cycle = readCycle(cycleKey(currentProfile(), 'anisong', `${level}|${kinds}`));
-	const { choices, reset } = cycleChoices(fits, (t) => t.show, cycle, Boolean(pool?.done && !building.has(level)));
+	const { choices, reset } = cycleChoices(fits, (t) => showOf(pool!, t.show), cycle, Boolean(pool?.done && !building.has(level)));
 	for (const [audio, at] of failedAudio) if (Date.now() - at > 5 * 60_000) failedAudio.delete(audio);
 	const usable = choices.filter(t => !failedAudio.has(t.audio));
 	if (!usable.length) return { waiting: true as const, have: shows.size, progress: progressOf(level) };
@@ -709,6 +830,29 @@ export function guessNames(): { id: number; name: string; other: string | null }
 	return [...unique.values()].map(({ id, name, other }) => ({ id, name, other }));
 }
 
+/* ------------------------------------------------------------------ the moon's train */
+
+/*
+ * The easter egg (owner, 2026-12-06): the moon clicked seven times sends the train past with the
+ * answer on its flag, in Endless only, once per streak. A streak is the page's: it makes a new
+ * streak id each time its streak starts again from nothing (a lost round, a new level or way of
+ * answering, a fresh page), and an id that's had its flag never gets another. So more clicks, a
+ * reload or a new round don't bring the train back; only losing the streak does.
+ */
+const flagsShown = new Map<number, Set<string>>();
+
+export function flagFor(token: string, streak: string): { name: string } | { refused: 'used' | 'round' } {
+	const round = rounds.get(token);
+	if (!round || round.daily || !/^[A-Za-z0-9_-]{8,40}$/.test(streak)) return { refused: 'round' };
+	const profile = currentProfile();
+	const used = flagsShown.get(profile) ?? new Set<string>();
+	flagsShown.set(profile, used);
+	if (used.has(streak)) return { refused: 'used' };
+	used.add(streak);
+	while (used.size > 500) used.delete(used.values().next().value!);
+	return { name: asChoice(round.show).name };
+}
+
 /* ------------------------------------------------------------------ best streaks */
 
 /** This profile's best streak per level and way of answering: {"easy|choice": 7} (gameScores.ts). */
@@ -758,10 +902,8 @@ export function dailyRound(mode: Mode) {
 		let pick = pinned?.date === date ? pinned.pick : undefined;
 		if (!pick) {
 			const pool = poolFor('easy');
-			const eligible = (pool?.themes ?? []).filter((theme) => pool?.shows.some((show) => show.id === theme.show));
-			if (!pool || !eligible.length) return { waiting: true, have: 0, progress: progressOf('easy') };
-			const ordered = eligible.sort((a, b) => a.show - b.show || a.audio.localeCompare(b.audio));
-			const theme = ordered[seed(date) % ordered.length];
+			const theme = pool && dailyTheme(pool, date);
+			if (!pool || !theme) return { waiting: true, have: 0, progress: progressOf('easy') };
 			const made = makeRound('easy', pool, [theme]);
 			const choices = choicesFor(made.token) ?? [];
 			pick = { theme, show: rounds.get(made.token)!.show, choices };
@@ -773,11 +915,55 @@ export function dailyRound(mode: Mode) {
 		round = { theme: pick.theme, show: pick.show, level: 'easy', at: Date.now(), daily: { date, profile, choices: pick.choices } };
 		rounds.set(token, round);
 		dailyTokens.set(profile, token);
+		// Its song starts coming now, before the page asks for it.
+		void fetchSound(token);
 	}
 	round.at = Date.now();
 	const play = savedDaily();
 	const answeredAs = play?.date === date ? play.mode ?? mode : mode;
 	return { token, type: round.theme.type, choices: round.daily!.choices, daily: dailyState(round, play, answeredAs) };
+}
+
+/*
+ * Which anime a day's song is from: every one of the 200 best known (Easy's own AniList pages, a
+ * show and its seasons counting once) before any comes again, then the next 50 best known, and so
+ * on, never one already had (owner, 2026-12-06: "start with the 200 first most popular anime then
+ * expand to the next 50 … i dont want it to just reset when it hits day 200"). It was a song picked
+ * by the date from the 200, so any could come back the next week. The shows already had are kept
+ * on this computer (`anisong-daily-used1`); the date orders the ones left, so two computers that
+ * have had the same days pick the same show. Past the 3,000 best known it starts over.
+ */
+const DAILY_USED = 'anisong-daily-used1';
+const DAILY_LAST_PAGE = 60;
+
+function dailyTheme(pool: Pool, date: string): Theme | null {
+	const used = new Set((getOrderCache(DAILY_USED)?.value as number[] | undefined) ?? []);
+	const pageOf = (show: Show) => show.page ?? PAGES.easy.to;
+	for (let reach = PAGES.easy.to; reach <= DAILY_LAST_PAGE; reach++) {
+		if (reach > pool.page) {
+			// The list doesn't go this far yet: made on to the next page (the day waits for it).
+			void build('easy', false, Infinity, reach);
+			return null;
+		}
+		const left = pool.shows.filter((show) => showOf(pool, show.id) === show.id && pageOf(show) <= reach && !used.has(show.id));
+		if (!left.length) continue;
+		const franchise = left.sort((a, b) => seed(`${date}|${a.id}`) - seed(`${date}|${b.id}`))[0].id;
+		const themes = pool.themes
+			.filter((theme) => showOf(pool, theme.show) === franchise)
+			.sort((a, b) => a.show - b.show || a.audio.localeCompare(b.audio));
+		if (!themes.length) continue;
+		saveOrderCache(DAILY_USED, [...used, franchise], Date.now());
+		return themes[seed(date) % themes.length];
+	}
+	// Every one had: round again from the 200.
+	saveOrderCache(DAILY_USED, [], Date.now());
+	return used.size ? dailyTheme(pool, date) : null;
+}
+
+/** The day's song downloaded ahead (Games opens it), so Daily plays at once. */
+export function warmDaily(): void {
+	const round = dailyRound('choice');
+	if ('token' in round && round.token) void fetchSound(round.token);
 }
 
 export function isDailyRound(token: string): boolean {

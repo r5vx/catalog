@@ -11,6 +11,7 @@ import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { trustVideoHost } from '../relayHosts';
+import { ambiguousRelease } from '../seriesIdentity';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const ANON_URL = 'https://plex.tv/api/v2/users/anonymous';
@@ -188,6 +189,9 @@ export async function plexFilm(title: string, year: string, wait = 5000): Promis
 			return true;
 		});
 		for (const item of candidates.slice(0, 3)) {
+			// A copy with no year is taken only when TMDB has one film by that name (it matched an old
+			// "The Odyssey" to 2026's, 2026-12-05).
+			if (wantedYear && !item.year && (await ambiguousRelease(title, 'movie', year))) continue;
 			const vod = await vodMeta(item.ratingKey!);
 			const hls = clearHls(vod);
 			if (hls) return [copy(item.ratingKey!, hls.quality)];

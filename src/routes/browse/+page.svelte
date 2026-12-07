@@ -19,7 +19,7 @@
 	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
-	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import BackBar from '$lib/BackBar.svelte';
 	import RandomPick from '$lib/RandomPick.svelte';
@@ -236,7 +236,24 @@
 
 	// A change of category or trending/all-time replaces the shelves entirely,
 	// so anything loaded on top of the old ones has to go with them.
-	const shelfView = $derived(`${data.q}:${data.cat}:${data.mode}:${data.sort}:${data.yearFrom}:${data.yearTo}:${data.genre}`);
+	const shelfView = $derived(`${data.q}:${data.cat}:${data.mode}:${data.sort}:${data.yearFrom}:${data.yearTo}:${data.genre}:${data.adult}:${data.groupFilms}`);
+
+	/** Browse's 18+ switch (off unless turned on): ecchi and erotic anime in the shelves too. Search always finds them. */
+	let savingAdult = $state(false);
+	async function setAdult(on: boolean) {
+		savingAdult = true;
+		await fetch('/api/browse-adult', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null);
+		await invalidateAll();
+		savingAdult = false;
+	}
+
+	/** An anime's films in its Specials tab (on unless turned off), or beside it in the anime shelves. */
+	async function setGroupFilms(on: boolean) {
+		savingAdult = true;
+		await fetch('/api/browse-films', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null);
+		await invalidateAll();
+		savingAdult = false;
+	}
 
 	$effect(() => {
 		void shelfView;
@@ -252,10 +269,19 @@
 		};
 	});
 
-	const shelfResults = (shelf: { key: string; results: SearchResult[] }) => [
+	/*
+	 * Each title once: the first page coming again (a refresh, a profile change) can carry one that
+	 * "Show more" already added, and the same key twice stopped Browse with a page error (two
+	 * friends' reports, 2026-12-06).
+	 */
+	const onceEach = (list: SearchResult[]) => {
+		const seen = new Set<string>();
+		return list.filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key)));
+	};
+	const shelfResults = (shelf: { key: string; results: SearchResult[] }) => onceEach([
 		...shelf.results,
 		...(extra[shelf.key] ?? [])
-	];
+	]);
 
 	/**
 	 * Three pages at a time, asked for together (one after another, a slow site made each click
@@ -473,6 +499,15 @@
 						<input type="number" min="1900" max="2030" placeholder="To" aria-label="To year" bind:value={yearToInput} onchange={applyYears} />
 					</div>
 
+					<label class="browse-adult">
+						<input type="checkbox" checked={data.adult} disabled={savingAdult} onchange={(e) => setAdult(e.currentTarget.checked)} />
+						Show 18+
+					</label>
+					<label class="browse-adult">
+						<input type="checkbox" checked={data.groupFilms} disabled={savingAdult} onchange={(e) => setGroupFilms(e.currentTarget.checked)} />
+						Anime films under their show
+					</label>
+
 					{#if browseFilterCount > 0}
 						<button type="button" class="browse-filter-clear" onclick={() => setParams({ genre: '', from: '', to: '' })}>
 							Clear all
@@ -608,7 +643,7 @@
 				{content.results.length} {content.results.length === 1 ? 'result' : 'results'} for "{data.q}"
 			</p>
 			<ul class="grid">
-				{#each content.results as result (result.key)}
+				{#each onceEach(content.results) as result (result.key)}
 					{@render card(result)}
 				{/each}
 			</ul>
@@ -829,6 +864,15 @@
 		font-size: 0.85rem;
 	}
 
+	.browse-adult {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 4px;
+		font-size: 0.9rem;
+		cursor: pointer;
+	}
+
 	.browse-filter-clear {
 		background: none;
 		border: none;
@@ -897,7 +941,7 @@
 		margin: 0;
 		padding: 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--poster-scale, 1)), 1fr));
 		gap: 24px 16px;
 	}
 

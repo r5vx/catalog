@@ -15,7 +15,9 @@ export const GET: RequestHandler = async ({ url }) => {
 	const before = Number(url.searchParams.get('before')) || 0;
 	const count = Number(url.searchParams.get('count')) || 0;
 
-	if (!title || !season) return error(400, 'Missing title or season');
+	if (!title || !Number.isInteger(season) || season < 0) return error(400, 'Missing title or season');
+	// Specials are TMDB's season 0 as they are (Doraemon's lost their names to a 400 here, 2026-12-06).
+	if (season === 0) return json(await fetchEpisodeNames(title, 0));
 
 	if (!before || !count) return json(await fetchEpisodeNames(title, season));
 

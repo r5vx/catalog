@@ -6,6 +6,7 @@ import { parseHianimeShareKey, warmHianimeStream } from '$lib/server/sources/hia
 import { parseVidriftShareKey, vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream, parseMovyShareKey } from '$lib/server/sources/movy';
 import { vidfastStream, parseVidfastShareKey, confirmedVidfast } from '$lib/server/sources/vidfast';
+import { riveStream, parseRiveShareKey, confirmedRive } from '$lib/server/sources/rive';
 import type { RequestHandler } from '@sveltejs/kit';
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -30,6 +31,15 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ copy: confirmedVidfast(what)[0] ?? null });
 		}
 		vidfastStream(String(share_key)).catch(() => null);
+		return json({ ok: true });
+	}
+	const riveWhat = parseRiveShareKey(String(share_key));
+	if (riveWhat) {
+		if (check === true) {
+			await riveStream(share_key);
+			return json({ copy: confirmedRive(riveWhat)[0] ?? null });
+		}
+		riveStream(String(share_key)).catch(() => null);
 		return json({ ok: true });
 	}
 	// 7Movies' and Movy's next episode too (each keeps its link a while: 20 and 40 minutes).

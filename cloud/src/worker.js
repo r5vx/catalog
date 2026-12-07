@@ -417,11 +417,23 @@ async function answer(request, env, ctx) {
 	if (is('POST', '/v1/houses')) {
 		const sent = await body(request);
 		if (!(await allowed(env, `join:${addressOf(request)}`, 12))) return bad(429, 'Too many tries today');
-		if (!env.JOIN_CODE || !same(await sha256(text(sent.join, 80)), await sha256(env.JOIN_CODE))) return bad(403, "That isn't the join code");
+		// A computer joining someone's existing account: the code from their other computer (or their
+		// recovery code) is enough, no join code and no new account (owner, 2026-12-06).
+		let linked = null;
+		if (text(sent.link, 64)) {
+			const code = String(sent.link).trim().toUpperCase();
+			linked = code.length === 32 && /^[A-Z0-9]+$/.test(code)
+				? await env.DB.prepare("SELECT account FROM codes WHERE code = ? AND kind = 'recovery'").bind(await sha256(code)).first()
+				: await useCode(env, code, 'link');
+			if (!linked) return bad(404, "That code isn't right, or it ran out");
+		} else if (!env.JOIN_CODE || !same(await sha256(text(sent.join, 80)), await sha256(env.JOIN_CODE))) return bad(403, "That isn't the join code");
 		const id = random(12);
 		const key = random(43, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
 		await env.DB.prepare('INSERT INTO houses (id, key_hash, name, created, seen) VALUES (?, ?, ?, ?, ?)').bind(id, await sha256(key), text(sent.name, 40), Date.now(), Date.now()).run();
-		return json({ house: id, key });
+		if (linked) {
+			await env.DB.prepare('INSERT INTO members (house, profile, account) VALUES (?, ?, ?) ON CONFLICT (house, profile) DO UPDATE SET account = excluded.account').bind(id, whole(sent.profile, 0, 99), linked.account).run();
+		}
+		return json({ house: id, key, linked: Boolean(linked) });
 	}
 
 	// The owner reading what Catalogs reported.

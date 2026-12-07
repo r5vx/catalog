@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { beforeSettings } from '$lib/nav';
 	import type { Snippet } from 'svelte';
-	import { p, pHint } from '$lib/altText';
+	import { p } from '$lib/altText';
 	import { pressedSection } from '$lib/codeBox.svelte';
 	import type { LayoutData } from './$types';
 
@@ -13,25 +13,23 @@
 	type Section = {
 		href: string;
 		label: string;
-		hint: string;
 		/** Which attention flag, if any, belongs to this section. */
 		flag?: 'services' | 'updates';
 	};
 
 	const SECTIONS: Section[] = [
-		{ href: '/settings/personalization', label: 'Personalization', hint: 'Theme, colors and layout' },
-		{ href: '/settings/library', label: 'Library', hint: 'Export, your files, storage' },
-		{ href: '/settings/playback', label: 'Playback', hint: 'Audio, stops, watch progress' },
+		{ href: '/settings/personalization', label: 'Personalization' },
+		{ href: '/settings/library', label: 'Library' },
+		{ href: '/settings/playback', label: 'Playback' },
 		{
 			href: '/settings/services',
 			label: 'Services',
-			hint: 'Where titles and scores come from',
 			flag: 'services'
 		},
-		{ href: '/settings/devices', label: 'TV and phones', hint: 'Fire TV, Roku, phones, PIN lock' },
-		{ href: '/settings/owner', label: 'Owner', hint: 'Sources, reports and server use' },
-		{ href: '/settings/online', label: 'Online', hint: 'Your profile, friends, sync' },
-		{ href: '/settings/updates', label: 'Updates', hint: 'Keep Catalog current', flag: 'updates' }
+		{ href: '/settings/devices', label: 'TV and phones' },
+		{ href: '/settings/owner', label: 'Owner' },
+		{ href: '/settings/online', label: 'Online' },
+		{ href: '/settings/updates', label: 'Updates', flag: 'updates' }
 	];
 
 	const sections = $derived(
@@ -75,6 +73,115 @@
 		setTimeout(() => window.scrollTo(0, scrollY), 0);
 	}
 
+	/* ------------------------------------------------------------ search */
+
+	/**
+	 * Search across every Settings page (owner, 2026-12-05: "like Discord has"). The pages are read
+	 * as they really are (each one's own HTML, read once when the box is first used), so the search
+	 * never falls behind the settings: each section is its heading and everything written in it.
+	 */
+	type Found = { href: string; page: string; heading: string; text: string };
+	let query = $state('');
+	let index = $state<Found[] | null>(null);
+	let indexing: Promise<void> | null = null;
+	const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
+	/** All the writing in an element, with a space between neighbouring pieces ("videos" and "posters" ran together). */
+	function textOf(el: Element): string {
+		const parts: string[] = [];
+		const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		while (walker.nextNode()) parts.push(walker.currentNode.textContent ?? '');
+		return tidy(parts.join(' '));
+	}
+
+	function buildIndex() {
+		indexing ??= (async () => {
+			const found: Found[] = [];
+			await Promise.all(
+				sections.map(async (section) => {
+					const read = async (href: string) => {
+						const html = await fetch(href).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+						return html ? new DOMParser().parseFromString(html, 'text/html').querySelector('.panel') : null;
+					};
+					const add = (href: string, panel: Element) => {
+						const parts = [...panel.querySelectorAll('section')].filter((s) => s.querySelector('h2, h3'));
+						if (!parts.length) found.push({ href, page: section.label, heading: section.label, text: textOf(panel) });
+						for (const part of parts) {
+							const heading = tidy(part.querySelector('h2, h3')?.textContent ?? '');
+							if (heading) found.push({ href, page: section.label, heading, text: textOf(part) });
+						}
+					};
+					const panel = await read(section.href);
+					if (!panel) return;
+					add(section.href, panel);
+					// A page in tabs (Owner): each other tab is read too, and opened by its own address.
+					const tabs = [...panel.querySelectorAll('a[data-tab-link]:not([aria-current])')].map((a) => a.getAttribute('href') ?? '').filter(Boolean);
+					await Promise.all(
+						tabs.map(async (tab) => {
+							const href = `${section.href}${tab}`;
+							const other = await read(href);
+							if (other) add(href, other);
+						})
+					);
+				})
+			);
+			// Pages in menu order, sections in page order.
+			const order = new Map(sections.map((s, i) => [s.href, i]));
+			const pageOf = (href: string) => href.split('?')[0];
+			index = found.sort((a, b) => (order.get(pageOf(a.href)) ?? 0) - (order.get(pageOf(b.href)) ?? 0));
+		})();
+		return indexing;
+	}
+
+	const results = $derived.by(() => {
+		const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+		if (!words.length || !index) return [];
+		const scored = index
+			.map((one) => {
+				const heading = one.heading.toLowerCase();
+				const all = `${heading} ${one.page.toLowerCase()} ${one.text.toLowerCase()}`;
+				if (!words.every((w) => all.includes(w))) return null;
+				const inHeading = words.filter((w) => heading.includes(w)).length;
+				// A short piece of the text around the first word that isn't in the heading.
+				const other = words.find((w) => !heading.includes(w));
+				let snippet = '';
+				if (other) {
+					const at = one.text.toLowerCase().indexOf(other);
+					if (at >= 0) snippet = (at > 40 ? '…' : '') + one.text.slice(Math.max(0, at - 40), at + 60).trim() + '…';
+				}
+				return { ...one, score: inHeading, snippet };
+			})
+			.filter((one) => one !== null);
+		return scored.sort((a, b) => b.score - a.score).slice(0, 12);
+	});
+
+	let pendingFind = '';
+
+	function openFound(found: Found) {
+		query = '';
+		pendingFind = found.heading;
+		if (page.url.pathname + page.url.search === found.href) showFound();
+		else void goto(found.href, { noScroll: true });
+	}
+
+	/** The section a result named, scrolled to and lit up for a moment. */
+	function showFound() {
+		const heading = pendingFind;
+		pendingFind = '';
+		if (!heading) return;
+		// After the page's own scroll handling, which undid an earlier scroll.
+		setTimeout(() => {
+			const match = [...document.querySelectorAll('.panel section')].find((s) => tidy(s.querySelector('h2, h3')?.textContent ?? '') === heading);
+			if (!match) return;
+			// Only when it isn't already in view, and with room above it: every result scrolled the
+			// page down a little, even the first section on a page (owner, 2026-12-06).
+			const top = match.getBoundingClientRect().top;
+			if (top < 0 || top > window.innerHeight * 0.6) window.scrollTo({ top: window.scrollY + top - 32 });
+			match.classList.add('settings-found');
+			setTimeout(() => match.classList.remove('settings-found'), 2200);
+		}, 150);
+	}
+	afterNavigate(showFound);
+
 	const backLabel = $derived.by(() => {
 		const path = backTo.url.split('?')[0];
 		if (path.startsWith('/browse')) return 'Browse';
@@ -96,7 +203,37 @@
 
 <div class="shell" class:index={atIndex}>
 	<nav class="menu">
-		<ul>
+		<input
+			class="search"
+			type="search"
+			placeholder="Search settings"
+			aria-label="Search settings"
+			bind:value={query}
+			onfocus={buildIndex}
+			oninput={buildIndex}
+			onkeydown={(e) => {
+				if (e.key === 'Enter' && results.length) openFound(results[0]);
+				if (e.key === 'Escape') query = '';
+			}}
+		/>
+		{#if query.trim()}
+			<ul class="results">
+				{#if !index}
+					<li class="faint none">Looking…</li>
+				{:else if !results.length}
+					<li class="faint none">No settings match</li>
+				{/if}
+				{#each results as found (found.href + found.heading)}
+					<li>
+						<button type="button" class="result" onclick={() => openFound(found)}>
+							<span class="name">{found.heading}</span>
+							<span class="hint faint">{found.page}{found.snippet ? ` · ${found.snippet}` : ''}</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<ul class:hidden={query.trim()}>
 			{#each sections as section (section.href)}
 				<li>
 					<a
@@ -118,7 +255,6 @@
 								></span>
 							{/if}
 						</span>
-						<span class="hint faint">{pm ? pHint(section.hint) : section.hint}</span>
 						<span class="chevron" aria-hidden="true"></span>
 					</a>
 				</li>
@@ -157,6 +293,58 @@
 		font-size: clamp(1.6rem, 4vw, 2.1rem);
 	}
 
+	.search {
+		width: 100%;
+		margin-bottom: 10px;
+	}
+
+	.menu ul.hidden {
+		display: none;
+	}
+
+	.results .result {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		width: 100%;
+		padding: 9px 12px;
+		border-radius: var(--radius-sm);
+		border: 1px solid transparent;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.results .result:hover,
+	.results .result:focus-visible {
+		background: var(--surface);
+		border-color: var(--rule);
+	}
+
+	.results .hint {
+		font-size: 0.8rem;
+		overflow: hidden;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+	}
+
+	.results .none {
+		padding: 9px 12px;
+		font-size: 0.9rem;
+	}
+
+	:global(.panel section.settings-found) {
+		outline: 2px solid var(--accent);
+		outline-offset: 6px;
+		border-radius: var(--radius-sm);
+		transition: outline-color 0.4s;
+	}
+
 	.shell {
 		display: grid;
 		grid-template-columns: 232px 1fr;
@@ -176,7 +364,7 @@
 	.menu a {
 		display: grid;
 		grid-template-columns: 1fr auto;
-		grid-template-areas: 'name chevron' 'hint chevron';
+		grid-template-areas: 'name chevron';
 		align-items: center;
 		gap: 0 10px;
 		padding: 9px 12px;

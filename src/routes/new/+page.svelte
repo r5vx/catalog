@@ -13,8 +13,26 @@
 	import type { ContinueItem } from '$lib/server/db/queries';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { homeSectionName } from '$lib/homeSections';
 
 	let { data }: { data: PageData } = $props();
+
+	/* Sections hidden by right-clicking their heading (or in Settings → Personalization → Home). */
+	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
+	let sectionAt = $state<{ x: number; y: number } | null>(null);
+	let sectionItems = $state<MenuItem[]>([]);
+	async function saveHidden(hidden: string[]) {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, home: true }) }).catch(() => {});
+		await invalidateAll();
+	}
+	function sectionMenu(event: MouseEvent, key: string) {
+		sectionItems = [
+			{ label: `Hide ${homeSectionName(key)}`, run: () => void saveHidden([...hiddenHome, key]) },
+			...(hiddenHome.length ? ['-' as const, ...hiddenHome.map((one) => ({ label: `Show ${homeSectionName(one)} again`, run: () => void saveHidden(hiddenHome.filter((k) => k !== one)) }))] : [])
+		];
+		sectionAt = menuAt(event, sectionItems.length);
+	}
 	const t = (text: string) => wording(page.data.altMode, text);
 
 	let dismissedCw = $state<Set<string>>(new Set());
@@ -173,6 +191,10 @@
 				{@const backdrop = heroBackdrops[item.key] ?? item.backdrop}
 				{@const large = largeHomeBackdrop(backdrop)}
 				<picture class:on={i === shown}>
+					<!-- The picture sits on the right close to its own shape, so a wide banner doesn't show only
+					     its middle (owner, 2026-12-06: "still are a bit weirdly zoomed in"); the words are on the
+					     banner's own dark colour beside it. (A blurred copy behind the words was dropped: "get
+					     rid of that massive blur … it still covers maomao".) -->
 					{#if large}
 						<source media="(min-width: 1500px), (min-resolution: 1.5dppx)" srcset={large} />
 					{/if}
@@ -215,8 +237,8 @@
 
 {#await data.continueWatching then items}
 	{@const visibleCw = items.filter((item) => !dismissedCw.has(`${item.title}:${item.type}`))}
-	{#if visibleCw.length}
-		<section class="block"><h2>Continue watching</h2><div class="continue-list">
+	{#if visibleCw.length && !hiddenHome.includes('continue')}
+		<section class="block"><h2 oncontextmenu={(e) => sectionMenu(e, 'continue')}>Continue watching</h2><div class="continue-list">
 			{#each visibleCw as item (`${item.title}:${item.type}`)}
 				{@const href = withBack(item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.episode), '/new')}
 				<ContinueCard {item} {href} oncontextmenu={(e) => openCwCtx(e, item, href)} />
@@ -241,18 +263,19 @@
 	</div>
 {/if}
 
-{@render row('From your watch list', data.watchList, true)}
+{#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your watch list', data.watchList, true)}{/if}
 
 {#snippet failure()}
 	<p class="failure" role="status">Couldn't load. <button type="button" onclick={() => invalidateAll()}>Try again</button></p>
 {/snippet}
 
+{#if !hiddenHome.includes('yours')}
 {#await data.yours}
 	<section class="block"><h2>New episodes of your shows</h2><div class="posters loading"></div></section>
 {:then yours}
 	{#if yours.out.length || yours.soon.length || yours.failed}
 		<section class="block">
-			<h2>New episodes of your shows</h2>
+			<h2 oncontextmenu={(e) => sectionMenu(e, 'yours')}>New episodes of your shows</h2>
 			{#if yours.failed}{@render failure()}{/if}
 			{#if yours.out.length}
 				<div class="stills">
@@ -285,18 +308,20 @@
 		</section>
 	{/if}
 {/await}
+{/if}
 
-{@render row('New movies to stream', data.lists.streaming)}
-{@render row('New TV shows', data.lists.shows)}
-{@render row('Movies in cinemas', data.lists.cinemas)}
+{#if !hiddenHome.includes('streaming')}{@render row('streaming', 'New movies to stream', data.lists.streaming)}{/if}
+{#if !hiddenHome.includes('shows')}{@render row('shows', 'New TV shows', data.lists.shows)}{/if}
+{#if !hiddenHome.includes('cinemas')}{@render row('cinemas', 'Movies in cinemas', data.lists.cinemas)}{/if}
 
+{#if !hiddenHome.includes('anime')}
 {#await data.lists.anime}
 	<section class="block"><h2>Anime this week</h2><div class="week loading"></div></section>
 {:then result}
 	{@const anime = result.items}
 	{#if anime.length || result.failed}
 		<section class="block">
-			<h2>Anime this week</h2>
+			<h2 oncontextmenu={(e) => sectionMenu(e, 'anime')}>Anime this week</h2>
 			{#if result.failed}{@render failure()}{/if}
 			{#if anime.length}
 			<div class="week" {@attach toToday}>
@@ -321,15 +346,18 @@
 		</section>
 	{/if}
 {/await}
+{/if}
 
-{#snippet row(title: string, list: Promise<List>, details = false)}
+{#if sectionAt}<ContextMenu at={sectionAt} items={sectionItems} close={() => (sectionAt = null)} />{/if}
+
+{#snippet row(key: string, title: string, list: Promise<List>, details = false)}
 	{#await list}
 		<section class="block"><h2>{title}</h2><div class="posters loading"></div></section>
 	{:then result}
 		{@const items = result.items}
 		{#if items.length || result.failed}
 			<section class="block">
-				<h2>{title}</h2>
+				<h2 oncontextmenu={(e) => sectionMenu(e, key)}>{title}</h2>
 				{#if result.failed}{@render failure()}{/if}
 				<div class="posters">
 					{#each items as item (item.key)}
@@ -398,19 +426,29 @@
 	}
 	.backdrops picture.on { opacity: 1; }
 	.backdrops img {
+		position: absolute;
+		top: 0;
+		right: 0;
 		display: block;
-		width: 100%;
+		/* At most ~2.3 times as wide as the banner is tall: a 16:9 picture then keeps three quarters
+		   of its height instead of half. Only its very left edge fades into the blurred copy: a third
+		   of it faded, and Maomao, at the left of The Apothecary Diaries' picture, was in the blur
+		   (owner, 2026-12-06). */
+		width: min(100%, calc(clamp(300px, 46vh, 520px) * 2.3));
 		height: 100%;
 		object-fit: cover;
 		object-position: 66% 28%;
+		-webkit-mask-image: linear-gradient(to right, transparent, #000 40px);
+		mask-image: linear-gradient(to right, transparent, #000 40px);
 	}
 
 	.hero-shade {
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(to top, rgb(0 0 0 / 86%), transparent 76%),
-			linear-gradient(to right, rgb(0 0 0 / 62%), transparent 72%);
+			linear-gradient(to top, rgb(0 0 0 / 60%), transparent 45%),
+			/* Behind the words, for windows where the picture reaches under them; ends where it starts on a wide one. */
+			linear-gradient(to right, rgb(0 0 0 / 45%), transparent 33%);
 	}
 
 	.hero-words {
@@ -741,7 +779,7 @@
 	.posters {
 		display: grid;
 		grid-auto-flow: column;
-		grid-auto-columns: clamp(130px, 15vw, 170px);
+		grid-auto-columns: calc(clamp(130px, 15vw, 170px) * var(--poster-scale, 1));
 		gap: 14px;
 		overflow-x: auto;
 		padding-bottom: 8px;
@@ -787,7 +825,9 @@
 		.hero {
 			border-radius: 12px;
 		}
-		.backdrops img { object-position: 55% 28%; }
+		.backdrops img { object-position: 55% 28%; width: 100%; -webkit-mask-image: none; mask-image: none; }
+		/* (The words are over the picture here: dark behind them.) */
+		.hero-shade { background: linear-gradient(to top, rgb(0 0 0 / 86%), transparent 76%), linear-gradient(to right, rgb(0 0 0 / 55%), transparent 80%); }
 
 		.update {
 			grid-template-columns: 1fr;

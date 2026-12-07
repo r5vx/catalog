@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import UpdateBanner from '$lib/UpdateBanner.svelte';
+	import UpdatingNotice from '$lib/UpdatingNotice.svelte';
 	import WhatsNewCard from '$lib/WhatsNewCard.svelte';
 	import TvUpdated from '$lib/tv/TvUpdated.svelte';
 	import SigninBanner from '$lib/SigninBanner.svelte';
@@ -21,6 +22,7 @@
 	import { startGamepad } from '$lib/gamepad';
 	import { startPhoneApp } from '$lib/phoneApp';
 	import { preloadFramePreviews } from '$lib/framePreviews.svelte';
+	import { applyLook } from '$lib/look';
 	import { reportPageErrors, sendProblemReport, watchSlowPages } from '$lib/problemReport';
 	import { noteTvReopened } from '$lib/tvPlayback';
 	import { inkFor, DEFAULT_ACCENT } from '$lib/accent';
@@ -184,6 +186,10 @@
 		// The Custom theme's own colours (Settings → Personalization → Theme), or none.
 		applyCustomTheme(t === 'custom' ? (data?.customTheme ?? null) : null);
 	});
+	// Fonts, text size, corners, poster size and motion (Settings → Personalization, look.ts).
+	$effect(() => {
+		if (data?.look) applyLook(data.look);
+	});
 
 	/**
 	 * Only the accent is stored; the shades around it are derived so one colour
@@ -230,6 +236,7 @@
 		<div class="nav-progress" aria-hidden="true"></div>
 	{/if}
 	<UpdateBanner />
+	<UpdatingNotice />
 	<WhatsNewCard />
 	<TvUpdated />
 	<SigninBanner signin={data?.showboxSignin} />

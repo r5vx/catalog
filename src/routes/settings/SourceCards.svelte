@@ -4,8 +4,6 @@
 
 	/** name → true (answers) / false (no answer); missing while the first check runs. */
 	let online = $state<Record<string, boolean>>({});
-	let counts = $state<Record<string, { movies?: number; shows?: number; channels?: number; episodes?: number; scope?: string }>>({});
-	let counted = $state(false);
 	/** Icons that didn't load: the card shows the first letter instead. */
 	let noIcon = $state<Record<string, boolean>>({});
 	let at = $state<{ x: number; y: number } | null>(null);
@@ -22,16 +20,6 @@
 
 	const checked = $derived(Object.keys(online).length);
 	const up = $derived(Object.values(online).filter(Boolean).length);
-	function countText(name: string): string {
-		const count = counts[name];
-		if (!count) return '';
-		const label = (value: number | undefined, one: string, many: string) =>
-			value === undefined ? '' : `${value.toLocaleString()} ${value === 1 ? one : many}`;
-		return [
-			label(count.movies, 'movie', 'movies'), label(count.shows, 'show', 'shows'),
-			label(count.episodes, 'episode', 'episodes'), label(count.channels, 'live channel', 'live channels')
-		].filter(Boolean).join(' · ');
-	}
 
 	$effect(() => {
 		let stopped = false;
@@ -41,14 +29,8 @@
 				.then((answer) => { if (!stopped) online = answer; })
 				.catch(() => {});
 		ask();
-		const askCounts = () =>
-			fetch('/api/sources/counts').then((r) => r.ok ? r.json() : null)
-				.then((answer) => { if (!stopped && answer) counts = answer; }).catch(() => {})
-				.finally(() => { if (!stopped) counted = true; });
-		askCounts();
 		const timer = setInterval(ask, 2 * 60 * 1000);
-		const countsTimer = setInterval(askCounts, 2 * 60 * 1000);
-		return () => { stopped = true; clearInterval(timer); clearInterval(countsTimer); };
+		return () => { stopped = true; clearInterval(timer); };
 	});
 
 </script>
@@ -84,11 +66,7 @@
 					<div class="source-words">
 						<span class="source-name">{source.name}</span>
 						<span class="source-about">{source.about}</span>
-						{#if countText(source.name)}
-							<span class="source-about">{countText(source.name)}{counts[source.name]?.scope ? ` · ${counts[source.name].scope}` : ' · Provider index'}</span>
-						{:else if counted}
-							<span class="source-about">Catalog total unavailable</span>
-						{/if}
+						<!-- (No title counts for now: most sources don't publish a total, owner 2026-12-06.) -->
 					</div>
 					<span class="status {state}" title={state === 'down' ? "The site didn't answer just now" : undefined}>
 						<span class="status-dot" aria-hidden="true"></span>

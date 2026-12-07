@@ -1,4 +1,4 @@
-import { searchAll, browseShelves, hasTmdbKey, trendingPeopleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters } from '$lib/server/metadata';
+import { searchAll, browseShelves, hasTmdbKey, browseShowsAdult, browseGroupsFilms, trendingPeopleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters } from '$lib/server/metadata';
 import { existingSourceKeysWithIds, libraryPosters } from '$lib/server/db/queries';
 import { searchPeople } from '$lib/server/db/people';
 import { parseTitle } from '$lib/parseTitle';
@@ -39,7 +39,7 @@ export const load: PageServerLoad = ({ url }) => {
 	return {
 		q, cat: isActors ? 'actors' : category, mode, yearFrom: yearFrom ?? null, yearTo: yearTo ?? null,
 		sort: sort ?? null, genre: genre ?? null, owned: existingSourceKeysWithIds(),
-		posters: libraryPosters(), tmdbEnabled: hasTmdbKey(),
+		posters: libraryPosters(), tmdbEnabled: hasTmdbKey(), adult: browseShowsAdult(), groupFilms: browseGroupsFilms(),
 		content: isActors ? peopleFor(q) : titlesFor(q, category, mode, region, filters)
 	};
 };

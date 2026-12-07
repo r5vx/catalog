@@ -565,7 +565,11 @@ async function verifyDaily(film: Film): Promise<Film | null> {
 	return frames.every(Boolean) ? { ...film, frames } : null;
 }
 
-/** The day's film, picked once and kept; never one of the last 300 days'. */
+/**
+ * The day's film, picked once and kept. Never one already had (it was the last 300 days'): the 200
+ * most voted films first (10 pages of TMDB's list), then 60 more at a time, as Guess the Anime
+ * goes past its 200 (owner, 2026-12-06). It was any of the 800 most voted, by the date.
+ */
 function filmOfTheDay(date: string): Promise<Film | null> {
 	if (checkedDaily?.date === date) return Promise.resolve(checkedDaily.film);
 	const dayKey = `movie-game-day3|${date}`;
@@ -582,21 +586,38 @@ function filmOfTheDay(date: string): Promise<Film | null> {
 			checkedDaily = { date, film };
 			return film;
 		}
-		const recentKey = 'movie-game-recent1';
-		const recent = (getOrderCache(recentKey)?.value as number[] | undefined) ?? [];
-		// The date picks a page of Easy or Normal, then a film on it; one without six frames is passed over.
-		for (let attempt = 0; attempt < 30; attempt++) {
-			const n = seed(`${date}|${attempt}`);
-			const page = 1 + (n % 40);
-			const ids = (await onFilmGrab(await listPage(page) ?? [])).filter((id) => !recent.includes(id));
-			if (!ids.length) continue;
-			const film = await filmOf(ids[seed(`${date}|film|${attempt}`) % ids.length]);
-			if (!playable(film) || !(await framesArrive(film))) continue;
-			saveOrderCache(dayKey, film, Date.now());
-			saveOrderCache(recentKey, [...recent, film.id].slice(-300), Date.now());
-			checkedDaily = { date, film };
-			return film;
+		const usedKey = 'movie-game-recent1';
+		const used = new Set((getOrderCache(usedKey)?.value as number[] | undefined) ?? []);
+		// Films with no six frames to show, not asked again for a month.
+		const skipKey = 'movie-game-dayskip1';
+		const skipped = (getOrderCache(skipKey)?.value as { id: number; at: number }[] | undefined)?.filter((one) => Date.now() - one.at < 30 * DAY) ?? [];
+		const skip = new Set(skipped.map((one) => one.id));
+		let tries = 0;
+		for (let reach = 10; reach <= 120 && tries < 30; reach += 3) {
+			// Every Film Grab film on the pages within reach not had yet; the date orders them.
+			const left: number[] = [];
+			for (let page = 1; page <= reach; page++) {
+				for (const id of await onFilmGrab((await listPage(page)) ?? [])) if (!used.has(id) && !skip.has(id)) left.push(id);
+			}
+			left.sort((a, b) => seed(`${date}|film|${a}`) - seed(`${date}|film|${b}`));
+			for (const id of left) {
+				if (++tries > 30) break;
+				const film = await filmOf(id);
+				if (!playable(film)) {
+					skip.add(id);
+					skipped.push({ id, at: Date.now() });
+					saveOrderCache(skipKey, skipped.slice(-500), Date.now());
+					continue;
+				}
+				if (!(await framesArrive(film))) continue;
+				saveOrderCache(dayKey, film, Date.now());
+				saveOrderCache(usedKey, [...used, film.id].slice(-5000), Date.now());
+				checkedDaily = { date, film };
+				return film;
+			}
 		}
+		// Every film within reach had: round again from the 200.
+		if (tries === 0 && used.size) saveOrderCache(usedKey, [], Date.now());
 		return null;
 	})().finally(() => picking.delete(dayKey));
 	picking.set(dayKey, work);

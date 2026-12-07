@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { choicesFor, dailyRound, guess, guessDaily, guessNames, isDailyRound, isKinds, isLevel, newRound, noteStreak, postersFor, warm } from '$lib/server/catasong/anime';
+import { choicesFor, dailyRound, flagFor, guess, guessDaily, guessNames, isDailyRound, isKinds, isLevel, newRound, noteStreak, postersFor, warm } from '$lib/server/catasong/anime';
 import { isMode } from '$lib/server/gameScores';
 
 const fresh = { headers: { 'Cache-Control': 'no-store' } };
@@ -29,8 +29,15 @@ export function GET({ url }) {
 	if (what === 'round') {
 		const kinds = url.searchParams.get('kinds') ?? 'both';
 		if (!isLevel(level) || !isKinds(kinds)) error(400, 'Unknown level.');
-		const round = newRound(level, kinds);
+		const streak = Math.min(10_000, Math.max(0, Number(url.searchParams.get('streak')) || 0));
+		const round = newRound(level, kinds, streak);
 		return json('token' in round ? { ...round, choices: choicesFor(round.token) ?? [] } : round, fresh);
+	}
+	if (what === 'flag') {
+		const token = url.searchParams.get('token');
+		const streak = url.searchParams.get('streak');
+		if (!token || !streak) error(400, 'Missing token.');
+		return json(flagFor(token, streak), fresh);
 	}
 	if (what === 'choices') {
 		const token = url.searchParams.get('token');

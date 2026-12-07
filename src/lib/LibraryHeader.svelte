@@ -11,6 +11,8 @@
 	import Wordmark from '$lib/Wordmark.svelte';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { invalidateAll } from '$app/navigation';
 	import type { Category } from '$lib/server/db/types';
 
 	type Props = {
@@ -27,8 +29,26 @@
 	let { categories, countByCategory, total, completed, completedByCategory, altMode = false, posters = null }: Props = $props();
 	const pm = $derived(altMode);
 
-	// A category whose tab is hidden loses its tile too.
-	const hiddenTabs = $derived<string[]>(page.data.hiddenTabs ?? []);
+	/*
+	 * The cards have their own hidden list (right-click one): hiding Movies from the sidebar no
+	 * longer takes its card away too, so the card can be the way there (owner, 2026-12-06).
+	 */
+	const hiddenTiles = $derived<string[]>(page.data.hiddenTiles ?? []);
+	let menuAtPoint = $state<{ x: number; y: number } | null>(null);
+	let menuItems = $state<MenuItem[]>([]);
+	const tileName = (key: string) => (key === 'watched' ? 'Watched' : (categories.find((c) => c.slug === key)?.name ?? key));
+	async function saveTiles(hidden: string[]) {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, tiles: true }) }).catch(() => {});
+		await invalidateAll();
+	}
+	function tileMenu(event: MouseEvent, key: string) {
+		event.preventDefault();
+		menuItems = [
+			{ label: `Hide the ${tileName(key)} card`, run: () => void saveTiles([...hiddenTiles, key]) },
+			...(hiddenTiles.length ? ['-' as const, ...hiddenTiles.map((one) => ({ label: `Show ${tileName(one)} again`, run: () => void saveTiles(hiddenTiles.filter((k) => k !== one)) }))] : [])
+		];
+		menuAtPoint = menuAt(event, menuItems.length);
+	}
 
 	// How much you've watched is about the library: not shown over Friends, the Watch list or Notes.
 	const showStats = $derived(
@@ -60,9 +80,11 @@
 	</div>
 	{#if showStats}
 	<div class="stat-tiles">
-		{@render tile(pm ? p('alt:Watched') : 'Watched', completed, total, posters?.all ?? [], '/?library=1')}
-		{#each categories.filter((c) => !hiddenTabs.includes(c.slug)) as cat (cat.id)}
-			{@render tile(cat.name, completedByCategory[cat.id] ?? 0, countByCategory[cat.id] ?? 0, posters?.byCategory[cat.id] ?? [], `/?cat=${encodeURIComponent(cat.slug)}`)}
+		{#if !hiddenTiles.includes('watched')}
+			{@render tile('watched', pm ? p('alt:Watched') : 'Watched', completed, total, posters?.all ?? [], '/?library=1')}
+		{/if}
+		{#each categories.filter((c) => !hiddenTiles.includes(c.slug)) as cat (cat.id)}
+			{@render tile(cat.slug, cat.name, completedByCategory[cat.id] ?? 0, countByCategory[cat.id] ?? 0, posters?.byCategory[cat.id] ?? [], `/?cat=${encodeURIComponent(cat.slug)}`)}
 		{/each}
 	</div>
 	{/if}
@@ -74,8 +96,8 @@
 	in front), the newest one blurred faintly behind everything, and how far through it you are
 	as a bar along the bottom in the accent.
 -->
-{#snippet tile(label: string, done: number, of: number, list: string[], href: string)}
-	<a {href} class="tile" class:with-posters={list.length > 0}>
+{#snippet tile(key: string, label: string, done: number, of: number, list: string[], href: string)}
+	<a {href} class="tile" class:with-posters={list.length > 0} oncontextmenu={(event) => tileMenu(event, key)}>
 		{#if list[0]}<span class="tile-wash" aria-hidden="true" style:background-image="url('{list[0]}')"></span>{/if}
 		{#if list.length}
 			<span class="tile-posters" aria-hidden="true">
@@ -89,6 +111,8 @@
 		<span class="tile-bar" aria-hidden="true"><span style:width="{of ? Math.round((done / of) * 100) : 0}%"></span></span>
 	</a>
 {/snippet}
+
+{#if menuAtPoint}<ContextMenu at={menuAtPoint} items={menuItems} close={() => (menuAtPoint = null)} />{/if}
 
 <style>
 	.masthead {

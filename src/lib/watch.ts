@@ -70,7 +70,11 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
 	const pool = proper.length ? proper : showbox;
 	const best = (list: T[]) =>
 		[...list].sort((a, b) => Number(bothLanguages(b)) - Number(bothLanguages(a)) || bytesOf(b.size) - bytesOf(a.size))[0];
-	const exact = pool.filter((f) => f.quality.toLowerCase() === wanted.toLowerCase());
+	// (For 1080p, not a file known to stream at less, noted by the player for a week: `fourK` says
+	// so for 1080p files too. A friend's Erased kept starting on its largest "1080p" file, 720p only.)
+	const exactAll = pool.filter((f) => f.quality.toLowerCase() === wanted.toLowerCase());
+	const exactOk = wanted.toLowerCase() === '1080p' ? exactAll.filter((f) => fourK(f)) : exactAll;
+	const exact = exactOk.length ? exactOk : exactAll;
 	if (wanted.toLowerCase() === '1080p') {
 		// A 4K file's 1080p first, unless only a 1080p copy has both languages (anime's "dual";
 		// "Multi" 4K films are Hindi/Tamil/Telugu dubs plus English, so it counts for nothing here).
@@ -84,7 +88,11 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
 			// Vision one's at ~2.3 (colors converted fine). Brand New Day, measured 2026-11-06.
 			const fourKs = from.filter(isFourK);
 			const sdr = fourKs.filter((f) => !isHdr(f.name));
-			return best(sdr.length ? sdr : fourKs);
+			if (sdr.length) return best(sdr);
+			// Only HDR or Dolby Vision 4K: a real 1080p file wins. Their 1080p is the lower rate, and
+			// Febbox's conversion of a Dolby Vision file tore up the picture (Wonder Man, 2026-12-05).
+			const plain = from.filter((f) => !isFourK(f));
+			return best(plain.length ? plain : fourKs);
 		}
 	}
 	if (exact.length) return best(exact);

@@ -5,8 +5,8 @@
  * Songs come from Deezer's public API (no key): a Deezer genre's chart (200 songs), or for
  * genres Deezer doesn't list (Phonk, K-Pop, or anything typed in), the songs of the first two
  * public playlists its search finds by that name. Every song has a 30 s preview (MP3).
- * The day's song is picked once and kept (`catasong-day1|<date>|<genre>`), and isn't picked
- * again for 120 days of that genre. Preview links expire, so they're asked for fresh each time
+ * The day's song is picked once and kept (`catasong-day1|<date>|<genre>`), and a genre's songs
+ * don't come again until every one of them has (see songOfTheDay). Preview links expire, so they're asked for fresh each time
  * and passed on by /api/catasong/audio (the page never sees which song it is).
  *
  * Today's guesses (catasongToday) and each genre's days played, won and streak (catasongStats)
@@ -225,13 +225,28 @@ export function songOfTheDay(key: string, date = today()): Promise<Song | null> 
 	const work = (async () => {
 		const pool = await poolFor(key);
 		if (!pool.length) return null;
-		const recentKey = `catasong-recent1|${key}`;
-		const recent = (getOrderCache(recentKey)?.value as number[] | undefined) ?? [];
-		const fresh = pool.filter((s) => !recent.includes(s.id));
-		const choices = fresh.length ? fresh : pool;
-		const song = choices[seed(`${date}|${key}`) % choices.length];
+		// Every song had so far, never again (it was the last 120 days'): the 120 most played first,
+		// then 50 more by plays at a time from the wider list, as Guess the Anime goes past its 200
+		// (owner, 2026-12-06). All had: round again.
+		const usedKey = `catasong-used1|${key}`;
+		const used = new Set(
+			(getOrderCache(usedKey)?.value as number[] | undefined) ?? (getOrderCache(`catasong-recent1|${key}`)?.value as number[] | undefined) ?? []
+		);
+		let choices = pool.filter((s) => !used.has(s.id));
+		if (!choices.length) {
+			const wide = await poolFor(key, true);
+			for (let size = POOL_SIZE + 50; !choices.length && size < wide.length + 50; size += 50) {
+				choices = wide.slice(0, size).filter((s) => !used.has(s.id));
+			}
+		}
+		if (!choices.length) {
+			used.clear();
+			choices = pool;
+		}
+		// The date orders what's left, so two computers that have had the same days pick the same song.
+		const song = [...choices].sort((a, b) => seed(`${date}|${key}|${a.id}`) - seed(`${date}|${key}|${b.id}`))[0];
 		saveOrderCache(dayKey, song, Date.now());
-		saveOrderCache(recentKey, [...recent, song.id].slice(-120), Date.now());
+		saveOrderCache(usedKey, [...used, song.id].slice(-5000), Date.now());
 		return song;
 	})().finally(() => picking.delete(dayKey));
 	picking.set(dayKey, work);

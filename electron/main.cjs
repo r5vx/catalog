@@ -51,6 +51,54 @@ if (ownsInstance && canMoveData) {
 	app.setPath('sessionData', dataFolder);
 }
 
+// Any error nothing caught: written to main-errors.log in the data folder (read by diagnostics and
+// problem reports), and never Windows' "A JavaScript error occurred in the main process" box while
+// Catalog is closing or installing an update. Friends kept seeing that box on updates (4.10.1 →
+// 4.11.0 → 4.11.1) after each known cause was fixed, so whatever throws next is caught and named.
+process.on('uncaughtException', (error) => {
+	let closing = false;
+	try {
+		closing = quitting || restartingForUpdate;
+	} catch {}
+	noteMainError(`${closing ? '(closing) ' : ''}${String(error?.stack || error?.message || error).split('\n').slice(0, 8).join(' | ')}`);
+	if (closing) return;
+	try {
+		dialog.showErrorBox('A JavaScript error occurred in the main process', String(error?.stack || error));
+	} catch {}
+});
+
+/** One line in main-errors.log (kept to the last 150). */
+function noteMainError(text) {
+	try {
+		const file = path.join(app.getPath('userData'), 'main-errors.log');
+		const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-150) : [];
+		fs.writeFileSync(file, [...old, `${new Date().toISOString()} v${app.getVersion()} ${text}`].join('\n') + '\n');
+	} catch {}
+}
+
+function quittingSafe() {
+	try {
+		return quitting || restartingForUpdate;
+	} catch {
+		return false;
+	}
+}
+
+// The graphics process (or a page's own) dying: a window goes grey or blank while the sound plays
+// on (a friend's VisionQuest, 2026-12-06). Logged with the rest, so the next report says so.
+app.on('child-process-gone', (_event, details) => {
+	if (details.reason === 'clean-exit' || quittingSafe()) return;
+	noteMainError(`${details.type} process gone: ${details.reason} (code ${details.exitCode})${details.name ? ` ${details.name}` : ''}`);
+});
+app.on('render-process-gone', (_event, contents, details) => {
+	if (details.reason === 'clean-exit' || quittingSafe()) return;
+	let where = '';
+	try {
+		where = new URL(contents.getURL()).pathname;
+	} catch {}
+	noteMainError(`page process gone: ${details.reason} (code ${details.exitCode}) ${where}`);
+});
+
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,PlatformHEVCEncoderSupport');
 app.commandLine.appendSwitch('enable-blink-features', 'AudioVideoTracks');
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
@@ -1096,6 +1144,80 @@ function findOnVidfastNow(pageUrl, onStop) {
 	});
 }
 
+/* ------------------------------------------------- Rive (rivestream.st): tries servers in order, plays first working one */
+
+const RIVE_OWN = /(^|\.)(rivestream\.(st|app|pro|cz)|mothership\.rivestream\.st)$/;
+let riveSessionReady = false;
+
+function riveSession() {
+	const rive = session.fromPartition('persist:rive');
+	if (riveSessionReady) return rive;
+	riveSessionReady = true;
+	rive.setUserAgent(rive.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	rive.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	// Its mothership API needs CORS headers for the page's fetch calls.
+	rive.webRequest.onHeadersReceived({ urls: ['*://mothership.rivestream.st/*'] }, (details, cb) => {
+		const headers = { ...details.responseHeaders };
+		for (const k of Object.keys(headers)) {
+			if (k.toLowerCase().startsWith('access-control-allow-')) delete headers[k];
+		}
+		headers['access-control-allow-origin'] = ['*'];
+		headers['access-control-allow-headers'] = ['*'];
+		headers['access-control-allow-methods'] = ['GET, POST, OPTIONS'];
+		cb({ responseHeaders: headers });
+	});
+	return rive;
+}
+
+function findOnRiveNow(pageUrl, onStop) {
+	return new Promise((resolve) => {
+		let win = null;
+		let finished = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 45000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			riveSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			win.webContents.on('will-navigate', (event, url) => {
+				try {
+					if (!RIVE_OWN.test(new URL(url).hostname)) event.preventDefault();
+				} catch {
+					event.preventDefault();
+				}
+			});
+			const dbg = win.webContents.debugger;
+			dbg.attach('1.3');
+			dbg.sendCommand('Network.enable').catch(() => {});
+			dbg.on('message', (_event, method, params) => {
+				if (method !== 'Network.responseReceived') return;
+				const { url, status, mimeType } = params.response;
+				let host = '';
+				try {
+					host = new URL(url).hostname;
+				} catch {}
+				if (status === 200 && /mpegurl/i.test(mimeType) && !RIVE_OWN.test(host)) finish({ url });
+			});
+			win.loadURL(pageUrl).catch(() => {});
+		} catch (e) {
+			finish({ url: '', error: e.message });
+		}
+	});
+}
+
 /* ------------------------------------------------- AllAnime (mkissa.to): its own page finds the video */
 
 const MKISSA_OWN = /(^|\.)mkissa\.to$/;
@@ -1304,7 +1426,7 @@ function findOnMovy(pageUrl, id, site, dub) {
 			// Called off while waiting: the next one goes instead.
 			if (stopped) return void movyWaiting.shift()?.();
 			movyRunning++;
-			(site === 'allanime' ? findOnMkissaNow : site === 'vidfast' ? findOnVidfastNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub).then((result) => {
+			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vidfast' ? findOnVidfastNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub).then((result) => {
 				movyRunning--;
 				movyStops.delete(id);
 				resolve(result);
@@ -1660,7 +1782,7 @@ function startServer() {
 		}
 
 		if (message?.type === 'movy-find') {
-			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : 'movy';
+			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : 'movy';
 			findOnMovy(String(message.url), message.id, site, typeof message.dub === 'string' ? message.dub : undefined).then((result) => server?.send({ type: 'movy-find-result', id: message.id, ...result }));
 		}
 
@@ -1731,7 +1853,8 @@ function startServer() {
 				if (!message.auto && window && !window.isDestroyed()) dialog.showErrorBox('Catalog was not updated', 'The library did not close in time. Try again when nothing is playing.');
 				return;
 			}
-			if (windows && !message.auto && !quitting) showUpdatingWindow(readyVersion, needsPermission);
+			// (No separate Updating window: the page shows its own notice before Catalog closes, see
+			// src/lib/updatingState.svelte.ts. The window started here never showed in a real update.)
 			if (windows) autoUpdater().installDirectory = path.dirname(process.execPath);
 			autoUpdater().quitAndInstall(quietly, true);
 		}
@@ -2311,33 +2434,6 @@ function updateLog(line) {
 }
 
 /** Whether Catalog can write to its own folder without asking Windows' permission. */
-/**
- * Catalog's own Updating window (electron/updating.ps1), shown from when Catalog closes to install
- * an update until the new version's window opens. Run from a copy outside the install folder,
- * which the update replaces, with the app's icon beside it.
- */
-function showUpdatingWindow(version, needsPermission) {
-	if (process.platform !== 'win32') return;
-	try {
-		const folder = path.join(os.tmpdir(), 'catalog-updating');
-		fs.mkdirSync(folder, { recursive: true });
-		const script = path.join(folder, 'updating.ps1');
-		fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'updating.ps1')));
-		const icon = path.join(folder, 'icon.png');
-		const image = nativeImage.createFromPath(iconPath());
-		if (!image.isEmpty()) fs.writeFileSync(icon, image.resize({ width: 96, height: 96, quality: 'best' }).toPNG());
-		const args = ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-			'-InstallDir', path.dirname(process.execPath), '-OldPid', String(process.pid), '-Version', String(version ?? '')];
-		if (!image.isEmpty()) args.push('-Icon', icon);
-		if (needsPermission) args.push('-NeedsPermission');
-		const child = spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });
-		child.on('error', (error) => updateLog(`Updating window didn't open: ${error.message}`));
-		child.unref();
-	} catch (error) {
-		updateLog(`Updating window didn't open: ${error?.message ?? error}`);
-	}
-}
-
 function canWriteAppFolder() {
 	try {
 		// On Linux, Catalog runs from inside its AppImage (a read-only folder); an update replaces

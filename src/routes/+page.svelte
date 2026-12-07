@@ -555,7 +555,7 @@
 		margin: 0;
 		padding: 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(155px * var(--poster-scale, 1)), 1fr));
 		gap: 20px 16px;
 	}
 

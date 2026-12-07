@@ -7,8 +7,8 @@ import { cachedListing } from './sources/videoListing';
 import { channelFiles } from './sources/channels';
 /**
  * Whether something can be watched: on Showbox, on 7Movies, on Movy, or (anime) on Aniwave or
- * HiAnime, or on Vidfast (asked by playing its copy in a hidden window, only for the title being
- * looked at). A source's "no" leaves its copies out of the title's list (sourceAnswers.ts).
+ * HiAnime, or on Vidfast/Rive (asked by playing its copy in a hidden window, only for the title
+ * being looked at). A source's "no" leaves its copies out of the title's list (sourceAnswers.ts).
  *
  * All are asked at once and the first "yes" answers, so the Watch button doesn't wait on the
  * slower one. Answers are kept (a "yes" for a day, a "no" for an hour), and a check already
@@ -24,8 +24,9 @@ import { onVidrift } from './sources/vidrift';
 import { onMovy, type Wanted } from './sources/movy';
 import { hianimeHas } from './sources/hianime';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
-import { onXumo } from './sources/xumo';
-import { onTubi } from './sources/tubi';
+import { confirmedRive, riveShareKey, riveStream } from './sources/rive';
+import { onXumo, xumoCatalogCounts } from './sources/xumo';
+import { onTubi, tubiFilm, tubiCatalogCounts } from './sources/tubi';
 import { onPlex } from './sources/plex';
 import { onPluto } from './sources/pluto';
 import { malEpisodeOf } from './metadata/skiptimes';
@@ -205,6 +206,21 @@ async function onVidfastToo(title: string, type: string, year: string, wanted: (
 	return Boolean(await vidfastStream(vidfastShareKey(full)));
 }
 
+const checkedEpisodeRive = new Map<string, Parameters<typeof confirmedRive>[0]>();
+function staleRive(key: string, sources: SourceCheck[]) {
+	if (!sources.some(s => s.name === 'Rive' && s.state === 'yes')) return false;
+	const episode = checkedEpisodeRive.get(key);
+	return !episode || !confirmedRive(episode).length;
+}
+
+async function onRiveToo(title: string, type: string, year: string, wanted: () => boolean): Promise<boolean> {
+	const what = await byTmdbId(title, type, year);
+	if (!what || !wanted()) return false;
+	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
+	checkedEpisodeRive.set(availabilityKey(title, type, year), full);
+	return Boolean(await riveStream(riveShareKey(full)));
+}
+
 /**
  * Which title's page asked last, and when each was last asked about: Movy's slow check carries
  * on for the title being looked at (so switching to Movy later is quick), and is called off once
@@ -261,7 +277,7 @@ export async function isAvailable(title: string, type: string, year: string): Pr
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH) {
 		const sources = progress.get(key) ?? getOrderCache(sourcesKey(key))?.value as SourceCheck[] | undefined;
-		if (sources && !staleVidfast(key, sources)) return { available: Boolean(known.value) };
+		if (sources && !staleVidfast(key, sources) && !staleRive(key, sources)) return { available: Boolean(known.value) };
 	}
 
 	asked(key);
@@ -282,6 +298,7 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 	// Movy and Vidfast note when they weren't asked (or were called off), so that isn't shown as a "no".
 	let movyHeldBack = false;
 	let vidfastHeldBack = false;
+	let riveHeldBack = false;
 	const publisher: SourceCheck = { name: 'YouTube', state: 'checking' };
 	list.push(publisher);
 	function vod(name: string, check: typeof onXumo) {
@@ -341,7 +358,12 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 			const go = key === latest || stillOpen(key);
 			if (!go) vidfastHeldBack = true;
 			return go;
-		}), () => vidfastHeldBack)
+		}), () => vidfastHeldBack),
+		noted(list, 'Rive', onRiveToo(title, type, year, () => {
+			const go = key === latest || stillOpen(key);
+			if (!go) riveHeldBack = true;
+			return go;
+		}), () => riveHeldBack)
 	];
 	// The sources' progress stays until every one has answered, and a minute more for the page;
 	// their answers are kept with the title's (see sourcesKey).
@@ -373,9 +395,9 @@ export function availabilityNow(title: string, type: string, year: string): { av
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH && !underWay.has(key)) {
 		const live = progress.get(key);
-		if (live && !staleVidfast(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
+		if (live && !staleVidfast(key, live) && !staleRive(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
 		const kept = getOrderCache(sourcesKey(key));
-		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
+		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[]) && !staleRive(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
 		// Known, but which sources have it isn't (or is old): asked again, each shown as it goes,
 		// while the button keeps the answer it had.
 	}
@@ -406,4 +428,68 @@ function inCinemasFor(key: string, title: string, type: string, year: string): b
 			});
 	}
 	return known?.only;
+}
+
+/**
+ * Inventory (scripts/inventory/): one source's answer for one TMDB title, by the same checks the
+ * Watch button uses. `refused`: the site turned the question away (its Cloudflare check, a limit),
+ * so it isn't a "no"; `skip`: the source never has this kind of title (anime sites and non-anime).
+ * Movy and Vidfast answer by playing in a desktop window (electronMovyFind): slow but counted.
+ */
+export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'YouTube', 'Aniwave', 'HiAnime', 'KickAssAnime'] as const;
+export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready';
+
+export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = ''): Promise<InventoryAnswer> {
+	const show = () => seriesFor(title, year);
+	let locked = false;
+	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime';
+	if (animeOnly && !anime) return 'skip';
+	if ((source === 'HiAnime' || source === 'KickAssAnime') && kind === 'movie') return 'skip';
+	if (source === 'Internet Archive' && kind !== 'movie') return 'skip';
+	// Tubi and Xumo answer from their whole list, which takes minutes to make the first time: a
+	// "no" said before it's ready would be wrong, so the scan asks again later.
+	if (source === 'Tubi' && !(await tubiCatalogCounts())) return 'not ready';
+	if (source === 'Xumo Play' && !(await xumoCatalogCounts())) return 'not ready';
+	const ask = async (): Promise<boolean> => {
+		switch (source) {
+			case 'Showbox': return onShowbox(title, kind, year);
+			case '7Movies': return onVidrift(kind === 'movie' ? { type: 'movie', id } : { type: 'tv', id, season: 1, episode: 1 });
+			case 'Movy': return onMovy(
+				kind === 'movie' ? { type: 'movie', id } : { type: 'tv', id, season: 1, episode: 1 },
+				{ start: () => true, keep: () => true }
+			);
+			case 'Vidfast': {
+				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
+				return Boolean(await vidfastStream(vidfastShareKey(full)));
+			}
+			case 'Rive': {
+				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
+				return Boolean(await riveStream(riveShareKey(full)));
+			}
+			// Films by IMDb id too, when TMDB has one (a same-named film of that year isn't counted).
+			case 'Tubi': return kind === 'movie' ? (await tubiFilm(title, year, 5 * 60_000, imdb || undefined, () => (locked = true))).length > 0 : onTubi(title, kind, year);
+			case 'Xumo Play': return onXumo(title, kind, year, show);
+			case 'Plex': return onPlex(title, kind, year, show);
+			case 'Pluto TV': return onPluto(title, kind, year, show);
+			case 'Internet Archive':
+				return archiveMovies(title, year).length > 0 ||
+					(await discoveredFilmCopies(id, title, year)).some((copy) => copy.source === 'Internet Archive');
+			case 'YouTube': {
+				const exact = await publisherMatches(title, year, kind);
+				if (exact.some((w) => cachedListing(w.videoId) !== 'unavailable')) return true;
+				if (kind === 'movie') return false;
+				const found = await show();
+				return Boolean(found && (await channelFiles(found, 15_000)).size);
+			}
+			case 'Aniwave': return onAniwave(title, kind, year);
+			case 'HiAnime': return onHianime(title, kind, year);
+			case 'KickAssAnime': return onKaa(title, kind, year);
+		}
+		throw new Error(`unknown source ${source}`);
+	};
+	const yes = await ask();
+	if (yes) return 'yes';
+	// On the source, but only copy-protected: counted for the source, not for Catalog.
+	if (locked) return 'listed';
+	return refusedLately(source) ? 'refused' : 'no';
 }

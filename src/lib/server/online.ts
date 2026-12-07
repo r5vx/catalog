@@ -142,18 +142,21 @@ export const computerName = () => houseName();
  * This computer joins, with the join code the owner gave out, and `name` is what the profile
  * joining is called online (asked for: people were named after their PC, 2026-11-14).
  */
-export async function connectOnline(joinCode: string, name = '', profile = 0): Promise<OnlineAnswer> {
+export async function connectOnline(joinCode: string, name = '', profile = 0, link = ''): Promise<OnlineAnswer> {
 	// Back from "offline for now": the same computer and the same people as before.
 	if (onlineJoined()) {
 		updateSettings({ onlineOff: undefined });
 		startOnline();
 		return { ok: true, status: 200, data: null, error: '' };
 	}
-	const answer = await cloud<{ house: string; key: string }>('/v1/houses', { open: true, body: { join: joinCode.trim().toUpperCase(), name: houseName() } });
+	// With `link` (the code from the person's other computer), this profile becomes that same person:
+	// no join code and no new account.
+	const body = link.trim() ? { link: link.trim().toUpperCase(), profile, name: houseName() } : { join: joinCode.trim().toUpperCase(), name: houseName() };
+	const answer = await cloud<{ house: string; key: string; linked?: boolean }>('/v1/houses', { open: true, body });
 	if (answer.ok && answer.data?.house && answer.data.key) {
 		updateSettings({ onlineHouse: answer.data.house, onlineKey: answer.data.key });
 		// The name typed in, for the profile that joined (the person is made by this, named so).
-		if (name.trim()) await cloud('/v1/me', { method: 'PUT', profile, body: { name: name.trim().slice(0, 30) } });
+		if (name.trim() && !link.trim()) await cloud('/v1/me', { method: 'PUT', profile, body: { name: name.trim().slice(0, 30) } });
 		startOnline();
 	}
 	return answer;

@@ -55,6 +55,8 @@ export type Settings = {
 	libraryView?: string;
 	/** Tabs you've hidden (category slugs, "watching", "friends", "orders", "notes"), comma separated. */
 	hiddenTabs?: string;
+	/** The library's stat cards hidden by right-click ('watched' or a category's slug), apart from the sidebar's tabs. */
+	hiddenTiles?: string;
 	hiddenSections?: string;
 	sectionOrder?: string;
 	/** The library tabs in the order you dragged them into, comma separated. */
@@ -67,6 +69,10 @@ export type Settings = {
 	theme?: string;
 	/** The Custom theme's colours, as JSON of hex codes (src/lib/customTheme.ts). */
 	customTheme?: string;
+	/** Fonts, text size, corners, poster size and motion (look.ts), as JSON. */
+	look?: string;
+	/** Home's sections hidden by right-click (keys in routes/new/+page.svelte). */
+	hiddenHome?: string;
 	/** Serialised febbox cookies — stored after login, or pasted by a friend. */
 	febboxToken?: string;
 	/** A debrid service (src/lib/server/sources/debrid.ts): which one, and its API key (Settings → Services). */
@@ -78,6 +84,8 @@ export type Settings = {
 	stremioAddons?: string;
 	/** More Febbox accounts' sign-ins (src/lib/server/febboxAccounts.ts), as a JSON list. */
 	febboxMore?: string;
+	/** Taking inventory (Settings → Owner) carries on when Catalog opens: 'top' or 'all' (src/lib/server/inventory.ts). */
+	inventoryOn?: string;
 	/** Each Febbox account's name or email as Febbox shows it, by account (febboxAccountOf), as JSON. */
 	febboxNames?: string;
 	/** The Random window's choices (src/routes/api/browse/random), as JSON { kind, deep, library }. */
@@ -146,6 +154,8 @@ export type Settings = {
 	ownerSessionHash?: string;
 	/** The problem reports the owner has looked through: a JSON list of their numbers (kept on this computer). */
 	onlineReportsReviewed?: string;
+	/** Time of the newest desktop-app error already sent as a problem report (mainErrors.ts). */
+	mainErrorsReported?: string;
 	/** The version whose What's new card was last shown and closed (whatsNewCard.ts). */
 	whatsNewSeen?: string;
 	/** '0' turns each off: problem reports, sharing what's watched with friends, timings shared between houses. */
@@ -220,6 +230,10 @@ export type Settings = {
 	 * turnstileSolver.cjs); on when unset. Off, Showbox's check is passed by hand (SourceChecks' Pass button).
 	 */
 	autoSolve?: string;
+	/** '1': Browse shows 18+ (ecchi, erotic) anime too. Off unless turned on; searching always finds them. */
+	browseAdult?: string;
+	/** '1': Browse lists an anime's films beside it, not only in its Specials tab. */
+	browseFilmsApart?: string;
 };
 
 export function readSettings(): Settings {

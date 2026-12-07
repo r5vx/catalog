@@ -1,0 +1,733 @@
+/**
+ * Inventory (Settings → Owner): which TMDB films and shows each source has, kept by date, so
+ * Catalog's size and each source's can be counted, and looked through, for any day.
+ *
+ * The title list is TMDB's daily ID export (developer.themoviedb.org/docs/daily-id-exports): every
+ * film and show on TMDB with its popularity, taken in again once a newer day is out, so new TMDB
+ * titles join the queue by themselves. Most popular first: films and shows woven together by their
+ * place in their own list (TMDB's popularity runs far higher for shows: ranked together, the top
+ * 300 was 291 shows).
+ *
+ * Each source is asked by the Watch button's own check (`inventoryCheck`, availability.ts), on a
+ * second Catalog server this one starts (`CATALOG_INVENTORY=1`, its own small library with only
+ * the TMDB and OMDb keys, on 127.0.0.1). That server has no IPC channel, on purpose: with one it
+ * takes itself for the desktop app's and waits on hidden windows (Showbox, 7Movies) that never
+ * come; without, Showbox and 7Movies are asked plainly and, while their sites turn automated
+ * lookups away, rest and ask again later. Each source has its own pace, so a slow one never holds
+ * up the others, and one that keeps refusing is rested.
+ *
+ * Kept in inventory/inventory.db beside the library: `presence` (each source's latest answer per
+ * title, first and last day it had it), `changes` (every flip, so any past day can be counted),
+ * `daily` (each day's counts), `extras` (live channels and replays). Never playback links.
+ */
+import { DatabaseSync } from 'node:sqlite';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createGunzip } from 'node:zlib';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { createServer } from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { dbPath } from './db';
+import { readSettings, updateSettings } from './settings';
+import { inventoryCheck } from './availability';
+
+const DIR = path.join(path.dirname(dbPath), 'inventory');
+const SERVER_DB = path.join(DIR, 'server.db');
+
+/**
+ * Sources checked on the main server instead of the child: Showbox needs the desktop browser session
+ * (Cloudflare bypass), and 7Movies works best with the main server's network context. Their checks
+ * call inventoryCheck() directly, which uses the same code as the Watch button.
+ */
+const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive']);
+
+/** How hard each source is asked: at most `at` questions at once, `gap` ms between starts. */
+const PACE: Record<string, { at: number; gap: number }> = {
+	details: { at: 6, gap: 0 },
+	Showbox: { at: 1, gap: 3000 },
+	'7Movies': { at: 1, gap: 1500 },
+	Movy: { at: 1, gap: 5000 },
+	Vidfast: { at: 1, gap: 3000 },
+	Rive: { at: 1, gap: 3000 },
+	Tubi: { at: 3, gap: 150 },
+	'Xumo Play': { at: 3, gap: 150 },
+	Plex: { at: 2, gap: 400 },
+	'Pluto TV': { at: 2, gap: 400 },
+	'Internet Archive': { at: 1, gap: 1000 },
+	YouTube: { at: 2, gap: 200 },
+	Aniwave: { at: 1, gap: 1500 },
+	HiAnime: { at: 1, gap: 2500 },
+	KickAssAnime: { at: 1, gap: 1500 }
+};
+const ANIME_ONLY = new Set(['Aniwave', 'HiAnime', 'KickAssAnime']);
+const SERIES_ONLY = new Set(['HiAnime', 'KickAssAnime']);
+const FILMS_ONLY = new Set(['Internet Archive']);
+const RECHECK_DAYS = 30;
+export const SCOPES = { top: 200_000, all: 1e12 } as const;
+export type Scope = keyof typeof SCOPES;
+
+/* ------------------------------------------------------------------ the database */
+
+let opened: DatabaseSync | null = null;
+function db(): DatabaseSync {
+	if (opened) return opened;
+	fs.mkdirSync(DIR, { recursive: true });
+	opened = new DatabaseSync(path.join(DIR, 'inventory.db'));
+	opened.exec(`
+		PRAGMA journal_mode = WAL;
+		PRAGMA synchronous = NORMAL;
+		CREATE TABLE IF NOT EXISTS titles (
+			kind TEXT NOT NULL, id INTEGER NOT NULL,
+			original_title TEXT, popularity REAL, adult INTEGER, video INTEGER,
+			first_listed TEXT, last_listed TEXT, rank INTEGER,
+			title TEXT, date TEXT, votes INTEGER, anime INTEGER, imdb TEXT, details TEXT, details_at TEXT,
+			PRIMARY KEY (kind, id)
+		) WITHOUT ROWID;
+		CREATE INDEX IF NOT EXISTS titles_rank ON titles(rank);
+		CREATE TABLE IF NOT EXISTS presence (
+			source TEXT NOT NULL, kind TEXT NOT NULL, id INTEGER NOT NULL,
+			state TEXT NOT NULL, first_yes TEXT, last_yes TEXT, checked_at TEXT NOT NULL,
+			PRIMARY KEY (source, kind, id)
+		) WITHOUT ROWID;
+		CREATE INDEX IF NOT EXISTS presence_yes ON presence(state, source);
+		CREATE TABLE IF NOT EXISTS changes (source TEXT NOT NULL, kind TEXT NOT NULL, id INTEGER NOT NULL, day TEXT NOT NULL, state TEXT NOT NULL);
+		CREATE INDEX IF NOT EXISTS changes_by_day ON changes(source, day);
+		CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, source TEXT NOT NULL, has INTEGER NOT NULL, checked INTEGER NOT NULL, PRIMARY KEY (day, source));
+		CREATE TABLE IF NOT EXISTS extras (source TEXT NOT NULL, key TEXT NOT NULL, label TEXT, grp TEXT, first_seen TEXT, last_seen TEXT, PRIMARY KEY (source, key)) WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS catalog_sizes (day TEXT NOT NULL, source TEXT NOT NULL, what TEXT NOT NULL, n INTEGER, PRIMARY KEY (day, source, what));
+		CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+	`);
+	return opened;
+}
+
+function meta(key: string): string | undefined;
+function meta(key: string, value: string): void;
+function meta(key: string, value?: string) {
+	if (value === undefined) return (db().prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value?: string } | undefined)?.value;
+	db().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+}
+
+/** This computer's own date (TMDB's export days are UTC, handled apart). */
+export const today = () => new Date().toLocaleDateString('en-CA');
+
+/* ------------------------------------------------------------------ TMDB's daily export */
+
+const exportName = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, '0')}_${String(d.getUTCDate()).padStart(2, '0')}_${d.getUTCFullYear()}`;
+const RANK_WAY = 'share-of-kind';
+
+/** Takes in the newest export, if newer than the one already in. True when one was taken in. */
+async function takeInExport(): Promise<boolean> {
+	if (meta('export_day') && meta('rank_way') !== RANK_WAY) rerank();
+	for (let back = 0; back < 4; back++) {
+		const d = new Date(Date.now() - back * 86_400_000);
+		const day = d.toISOString().slice(0, 10);
+		const had = meta('export_day');
+		if (had && had >= day) return false;
+		const files = { movie: `movie_ids_${exportName(d)}.json.gz`, tv: `tv_series_ids_${exportName(d)}.json.gz` };
+		status.note = "Downloading TMDB's list";
+		const answers: Partial<Record<'movie' | 'tv', Response>> = {};
+		for (const [kind, file] of Object.entries(files) as ['movie' | 'tv', string][]) {
+			const res = await fetch(`https://files.tmdb.org/p/exports/${file}`, { signal: AbortSignal.timeout(120_000) }).catch(() => null);
+			if (!res?.ok) break;
+			answers[kind] = res;
+		}
+		if (!answers.movie || !answers.tv) {
+			for (const r of Object.values(answers)) await r?.body?.cancel().catch(() => {});
+			status.note = '';
+			continue;
+		}
+		status.note = `Taking in TMDB's list of ${day}`;
+		const upsert = db().prepare(`INSERT INTO titles (kind, id, original_title, popularity, adult, video, first_listed, last_listed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(kind, id) DO UPDATE SET original_title = excluded.original_title, popularity = excluded.popularity,
+				adult = excluded.adult, video = excluded.video, last_listed = excluded.last_listed`);
+		for (const [kind, res] of Object.entries(answers) as ['movie' | 'tv', Response][]) {
+			const lines = createInterface({ input: Readable.fromWeb(res.body as never).pipe(createGunzip()), crlfDelay: Infinity });
+			let n = 0;
+			db().exec('BEGIN');
+			for await (const line of lines) {
+				if (!line.trim()) continue;
+				let row: { id: number; original_title?: string; original_name?: string; popularity?: number; adult?: boolean; video?: boolean };
+				try {
+					row = JSON.parse(line);
+				} catch {
+					continue;
+				}
+				upsert.run(kind, row.id, row.original_title ?? row.original_name ?? '', Number(row.popularity ?? 0), row.adult ? 1 : 0, row.video ? 1 : 0, day, day);
+				if (++n % 50_000 === 0) {
+					db().exec('COMMIT');
+					db().exec('BEGIN');
+					// (Lets the rest of Catalog's server breathe while a million rows go in.)
+					await new Promise((r) => setTimeout(r, 0));
+				}
+			}
+			db().exec('COMMIT');
+			meta(`export_${kind}`, String(n));
+		}
+		meta('export_day', day);
+		rerank();
+		status.note = '';
+		return true;
+	}
+	if (!meta('export_day')) throw new Error("TMDB's daily list couldn't be downloaded.");
+	return false;
+}
+
+function rerank() {
+	db().exec('UPDATE titles SET rank = NULL');
+	db().prepare(`WITH k AS (
+			SELECT kind, id, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY popularity DESC, id) AS place, COUNT(*) OVER (PARTITION BY kind) AS size
+			FROM titles WHERE adult = 0 AND video = 0 AND last_listed = ?),
+		r AS (SELECT kind, id, ROW_NUMBER() OVER (ORDER BY CAST(place AS REAL) / size, kind, id) AS n FROM k)
+		UPDATE titles SET rank = r.n FROM r WHERE titles.kind = r.kind AND titles.id = r.id`).run(meta('export_day') ?? '');
+	meta('rank_way', RANK_WAY);
+}
+
+/* ------------------------------------------------------------------ the scan's own server */
+
+let child: ChildProcess | null = null;
+let base = '';
+
+function freePort(): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const probe = createServer();
+		probe.unref();
+		probe.on('error', reject);
+		probe.listen(0, '127.0.0.1', () => {
+			const port = (probe.address() as { port: number }).port;
+			probe.close(() => resolve(port));
+		});
+	});
+}
+
+function prepareServerLibrary() {
+	fs.mkdirSync(DIR, { recursive: true });
+	const own = new DatabaseSync(SERVER_DB);
+	own.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+	const { tmdbApiKey, omdbApiKey } = readSettings();
+	if (!tmdbApiKey) {
+		own.close();
+		throw new Error('Catalog has no TMDB key (Settings → Services).');
+	}
+	const put = own.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+	put.run('tmdbApiKey', tmdbApiKey);
+	if (omdbApiKey) put.run('omdbApiKey', omdbApiKey);
+	put.run('setupDone', '1');
+	own.close();
+}
+
+async function startChild() {
+	if (child && base) return;
+	// The built server this one runs from (Catalog.exe as node in the desktop app, node otherwise).
+	const entry = process.argv[1];
+	if (!entry || !/index\.js$/.test(entry)) throw new Error('Inventory needs the built Catalog (the desktop app).');
+	prepareServerLibrary();
+	const port = await freePort();
+	const log = fs.openSync(path.join(DIR, 'server.log'), 'a');
+	const env: Record<string, string | undefined> = {
+		...process.env,
+		CATALOG_DB: SERVER_DB,
+		CATALOG_INVENTORY: '1',
+		CATALOG_INVENTORY_PARENT: String(process.pid),
+		PORT: String(port),
+		HOST: '127.0.0.1',
+		ORIGIN: `http://127.0.0.1:${port}`
+	};
+	// Not the desktop app's server: none of its jobs (updates, Discord, moving data).
+	for (const key of ['CATALOG_DESKTOP', 'CATALOG_DISCORD_PRESENCE', 'CATALOG_UPDATE_MODE', 'CATALOG_MOVE_DATA', 'CATALOG_WIDEVINE']) delete env[key];
+	const started = spawn(process.execPath, [entry], { cwd: process.cwd(), stdio: ['ignore', log, log], env, windowsHide: true });
+	child = started;
+	started.on('exit', () => {
+		fs.closeSync(log);
+		if (child === started) {
+			child = null;
+			base = '';
+		}
+	});
+	const address = `http://127.0.0.1:${port}`;
+	for (let i = 0; i < 120; i++) {
+		await new Promise((r) => setTimeout(r, 1000));
+		if (child !== started) throw new Error("The inventory's server stopped as it started (inventory/server.log).");
+		if (await fetch(`${address}/api/diagnostics`).then((r) => r.ok).catch(() => false)) {
+			base = address;
+			return;
+		}
+	}
+	started.kill();
+	throw new Error("The inventory's server didn't start (inventory/server.log).");
+}
+
+function stopChild() {
+	child?.kill();
+	child = null;
+	base = '';
+}
+process.on('exit', () => child?.kill());
+
+async function ask<T>(body: Record<string, unknown>, timeout = 400_000): Promise<T> {
+	if (!base) throw new Error('no server');
+	const res = await fetch(`${base}/api/inventory`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body),
+		signal: AbortSignal.timeout(timeout)
+	});
+	if (!res.ok) throw new Error(`answered ${res.status}`);
+	return res.json() as Promise<T>;
+}
+
+/* ------------------------------------------------------------------ keeping answers */
+
+type Title = { kind: 'movie' | 'tv'; id: number; title: string; date: string; anime: number; imdb: string | null; rank: number };
+
+function keep(source: string, t: { kind: string; id: number }, answer: 'yes' | 'no' | 'listed' | 'skip') {
+	const day = today();
+	const before = db().prepare('SELECT state, first_yes, last_yes FROM presence WHERE source = ? AND kind = ? AND id = ?').get(source, t.kind, t.id) as
+		| { state: string; first_yes: string | null; last_yes: string | null }
+		| undefined;
+	const yes = answer === 'yes';
+	db().prepare(`INSERT INTO presence (source, kind, id, state, first_yes, last_yes, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, kind, id) DO UPDATE SET state = excluded.state, first_yes = excluded.first_yes, last_yes = excluded.last_yes, checked_at = excluded.checked_at`)
+		.run(source, t.kind, t.id, answer, before?.first_yes ?? (yes ? day : null), yes ? day : (before?.last_yes ?? null), new Date().toISOString());
+	// A flip between has and hasn't (for Catalog: a copy-protected one it can't play is a "no"); a
+	// first "no" isn't one (not known already counts as no).
+	const now = yes ? 'yes' : 'no';
+	const was = before?.state === 'yes' ? 'yes' : before?.state === 'no' || before?.state === 'listed' ? 'no' : null;
+	if (answer !== 'skip' && (was ? was !== now : yes)) db().prepare('INSERT INTO changes (source, kind, id, day, state) VALUES (?, ?, ?, ?, ?)').run(source, t.kind, t.id, day, now);
+}
+
+function snapshotToday() {
+	const day = today();
+	const put = db().prepare('INSERT INTO daily (day, source, has, checked) VALUES (?, ?, ?, ?) ON CONFLICT(day, source) DO UPDATE SET has = excluded.has, checked = excluded.checked');
+	for (const r of db().prepare(`SELECT source, SUM(state = 'yes') AS has, SUM(state IN ('yes', 'no', 'listed')) AS checked FROM presence GROUP BY source`).all() as { source: string; has: number; checked: number }[]) {
+		put.run(day, r.source, r.has ?? 0, r.checked ?? 0);
+	}
+	const any = db().prepare(`SELECT COUNT(DISTINCT kind || ':' || id) AS n FROM presence WHERE state = 'yes'`).get() as { n: number };
+	const asked = db().prepare(`SELECT COUNT(DISTINCT kind || ':' || id) AS n FROM presence WHERE state IN ('yes', 'no', 'listed')`).get() as { n: number };
+	put.run(day, 'Any source', any.n, asked.n);
+}
+
+type Extras = { items: Record<string, { key: string; label: string; group: string }[] | null>; catalogs: Record<string, Record<string, unknown> | null> };
+async function takeExtras() {
+	const answer = await ask<Extras>({ do: 'extras' }, 180_000).catch(() => null);
+	if (!answer) return;
+	const day = today();
+	const put = db().prepare(`INSERT INTO extras (source, key, label, grp, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, key) DO UPDATE SET label = excluded.label, grp = excluded.grp, last_seen = excluded.last_seen`);
+	db().exec('BEGIN');
+	for (const [source, items] of Object.entries(answer.items)) for (const item of items ?? []) put.run(source, item.key, item.label ?? '', item.group ?? '', day, day);
+	for (const [source, sizes] of Object.entries(answer.catalogs)) {
+		for (const [what, n] of Object.entries(sizes ?? {})) {
+			if (typeof n === 'number') db().prepare('INSERT OR REPLACE INTO catalog_sizes (day, source, what, n) VALUES (?, ?, ?, ?)').run(day, source, what, n);
+		}
+	}
+	db().exec('COMMIT');
+}
+
+/* ------------------------------------------------------------------ the scan */
+
+type Lane = { asked: number; has: number; problems: number; restUntil: number; waiting: boolean; done: boolean; problem: string };
+const status = {
+	running: false,
+	stopping: false,
+	scope: 'top' as Scope,
+	startedAt: 0,
+	note: '',
+	error: '',
+	lanes: {} as Record<string, Lane>
+};
+const inFlight = new Set<string>();
+
+function nextFor(source: string, after: number, limit: number): Title[] {
+	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
+	const kinds = SERIES_ONLY.has(source) ? "AND t.kind = 'tv'" : FILMS_ONLY.has(source) ? "AND t.kind = 'movie'" : '';
+	const anime = ANIME_ONLY.has(source) ? 'AND t.anime = 1' : '';
+	return db().prepare(`SELECT t.kind, t.id, t.title, t.date, t.anime, t.imdb, t.rank FROM titles t
+		LEFT JOIN presence p ON p.source = ? AND p.kind = t.kind AND p.id = t.id
+		WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${kinds} ${anime}
+			AND (p.checked_at IS NULL OR p.checked_at < ?)
+		ORDER BY t.rank LIMIT ?`).all(source, after, SCOPES[status.scope], today(), stale, limit) as Title[];
+}
+
+function nextDetails(limit: number) {
+	return db().prepare('SELECT kind, id, rank FROM titles WHERE rank IS NOT NULL AND rank <= ? AND details IS NULL ORDER BY rank LIMIT ?').all(SCOPES[status.scope], limit) as Title[];
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function lane(name: string) {
+	const pace = PACE[name] ?? { at: 1, gap: 1000 };
+	const mainServer = MAIN_SERVER_SOURCES.has(name);
+	const stat: Lane = (status.lanes[name] = { asked: 0, has: 0, problems: 0, restUntil: 0, waiting: false, done: false, problem: meta(`problem|${name}`) ?? '' });
+	let after = 0;
+	let queue: Title[] = [];
+	let streak = 0;
+	let rests = 0;
+	let lastStart = 0;
+	const running = new Set<Promise<void>>();
+
+	const rest = (minutes: number) => {
+		stat.restUntil = Date.now() + minutes * 60_000;
+		streak = 0;
+		after = 0;
+		queue = [];
+	};
+
+	const one = async (t: Title) => {
+		const key = `${name}|${t.kind}|${t.id}`;
+		inFlight.add(key);
+		try {
+			if (name === 'details') {
+				const d = await ask<{ title?: string; date?: string; votes?: number; anime?: boolean; imdb?: string; missing?: boolean }>({ do: 'details', kind: t.kind, id: t.id });
+				db().prepare('UPDATE titles SET title = ?, date = ?, votes = ?, anime = ?, imdb = ?, details = ?, details_at = ? WHERE kind = ? AND id = ?')
+					.run(d.title ?? '', d.date ?? '', d.votes ?? 0, d.anime ? 1 : 0, d.imdb ?? '', d.missing ? 'missing' : 'ok', new Date().toISOString(), t.kind, t.id);
+				stat.asked++;
+				streak = 0;
+				return;
+			}
+			let r: { answer: string; why?: string };
+			if (mainServer) {
+				const answer = await inventoryCheck(name, t.kind as 'movie' | 'tv', t.id, t.title, (t.date ?? '').slice(0, 4), Boolean(t.anime), t.imdb ?? '');
+				r = { answer };
+			} else {
+				r = await ask<{ answer: string; why?: string }>({
+					do: 'check', source: name, kind: t.kind, id: t.id, title: t.title, year: (t.date ?? '').slice(0, 4), anime: Boolean(t.anime), imdb: t.imdb ?? ''
+				});
+			}
+			if (r.answer === 'yes' || r.answer === 'no' || r.answer === 'listed' || r.answer === 'skip') {
+				keep(name, t, r.answer);
+				stat.asked++;
+				stat.waiting = false;
+				if (r.answer === 'yes') stat.has++;
+				streak = 0;
+				rests = 0;
+				if (stat.problem) {
+					stat.problem = '';
+					meta(`problem|${name}`, '');
+				}
+			} else if (r.answer === 'not ready') {
+				// Its whole list is still being made on the scan's server: look again in a minute.
+				stat.waiting = true;
+				rest(1);
+			} else {
+				stat.problems++;
+				stat.problem = `${today()} ${r.answer === 'refused' ? 'the site turned the lookups away' : (r.why ?? r.answer)}`;
+				meta(`problem|${name}`, stat.problem);
+				if (++streak >= 5) rest(Math.min(120, 15 * 2 ** rests++));
+			}
+		} catch {
+			stat.problems++;
+			if (++streak >= 5) rest(5);
+		} finally {
+			inFlight.delete(key);
+		}
+	};
+
+	while (!status.stopping) {
+		if (Date.now() < stat.restUntil || (!mainServer && !base)) {
+			await sleep(2000);
+			continue;
+		}
+		if (!queue.length) {
+			queue = (name === 'details' ? nextDetails(300) : nextFor(name, after, 300)).filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
+			if (queue.length) after = name === 'details' ? 0 : queue[queue.length - 1].rank;
+			else {
+				stat.done = name === 'details' || status.lanes.details?.done === true;
+				after = 0;
+				await sleep(30_000);
+				continue;
+			}
+		}
+		stat.done = false;
+		if (running.size >= pace.at) {
+			await Promise.race(running);
+			continue;
+		}
+		const wait = lastStart + pace.gap - Date.now();
+		if (wait > 0) await sleep(wait);
+		if (!queue.length || Date.now() < stat.restUntil || status.stopping) continue;
+		lastStart = Date.now();
+		const t = queue.shift()!;
+		const p: Promise<void> = one(t).finally(() => running.delete(p));
+		running.add(p);
+	}
+	await Promise.allSettled(running);
+}
+
+let runAll: Promise<void> | null = null;
+
+/** Starts taking inventory (or carries on), until stopped. */
+export function startInventory(scope: Scope = 'top') {
+	status.scope = scope;
+	updateSettings({ inventoryOn: scope });
+	if (runAll) return;
+	status.running = true;
+	status.stopping = false;
+	status.error = '';
+	status.startedAt = Date.now();
+	status.lanes = {};
+	runAll = (async () => {
+		const timers: ReturnType<typeof setInterval>[] = [];
+		try {
+			await takeInExport();
+			// Tubi's copy-protected films used to come back "no": its film answers asked again once,
+			// so they're kept as on Tubi but not playable (2026-12-06).
+			if (meta('tubi_listed_v1') !== '1') {
+				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = 'Tubi' AND kind = 'movie' AND state = 'no'").run();
+				meta('tubi_listed_v1', '1');
+			}
+			status.note = 'Starting its server';
+			await startChild();
+			status.note = '';
+			await takeExtras();
+			const { sources } = await ask<{ sources: string[] }>({ do: 'sources' });
+			timers.push(setInterval(() => {
+				try { snapshotToday(); } catch {}
+				// The server stopped by itself (rare): started again.
+				if (!child && !status.stopping) startChild().catch((e) => (status.error = e instanceof Error ? e.message : String(e)));
+			}, 60_000));
+			timers.push(setInterval(() => {
+				takeInExport().then((fresh) => (fresh ? takeExtras() : undefined)).catch(() => {});
+			}, 6 * 3_600_000));
+			await Promise.all([lane('details'), ...sources.map((s) => lane(s))]);
+		} catch (e) {
+			status.error = e instanceof Error ? e.message : String(e);
+		} finally {
+			for (const t of timers) clearInterval(t);
+			try { snapshotToday(); } catch {}
+			stopChild();
+			status.running = false;
+			status.stopping = false;
+			status.note = '';
+			runAll = null;
+		}
+	})();
+}
+
+/** Stops after the questions already asked. */
+export function stopInventory() {
+	updateSettings({ inventoryOn: undefined });
+	if (!runAll) return;
+	status.stopping = true;
+}
+
+/**
+ * One source asked again about everything it was asked before (its check was fixed, say), so
+ * nothing else has to be done over. What it was found to have so far stays until it says otherwise,
+ * and every change is kept with its day as usual.
+ */
+export function recheckSource(source: string): number {
+	return Number(db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = ?").run(source).changes);
+}
+
+/** Carries on by itself when Catalog opens, if it was running when Catalog closed. */
+export function resumeInventory() {
+	const on = readSettings().inventoryOn;
+	if (process.env.CATALOG_INVENTORY === '1' || (on !== 'top' && on !== 'all')) return;
+	// A minute after start, once Catalog has settled.
+	setTimeout(() => startInventory(on), 60_000).unref();
+}
+
+/* ------------------------------------------------------------------ looking at it */
+
+const n = (v: unknown) => Number(v ?? 0);
+
+/** Each title's answer per source as of a day: the latest flip on or before it. */
+function yesOn(day: string): { source: string; kind: string; id: number }[] {
+	return db().prepare(`SELECT source, kind, id FROM (
+			SELECT source, kind, id, state, ROW_NUMBER() OVER (PARTITION BY source, kind, id ORDER BY day DESC, rowid DESC) AS n
+			FROM changes WHERE day <= ?) WHERE n = 1 AND state = 'yes'`).all(day) as { source: string; kind: string; id: number }[];
+}
+
+export function inventoryStatus() {
+	const hours = (Date.now() - status.startedAt) / 3_600_000;
+	const left = status.running ? n((db().prepare('SELECT COUNT(*) AS n FROM titles WHERE rank <= ? AND details IS NULL').get(SCOPES[status.scope]) as { n: number }).n) : null;
+	return {
+		running: status.running,
+		stopping: status.stopping,
+		scope: status.scope,
+		on: readSettings().inventoryOn ?? null,
+		note: status.note,
+		error: status.error,
+		detailsLeft: left,
+		lanes: Object.entries(status.lanes).map(([name, s]) => ({
+			name,
+			asked: s.asked,
+			has: s.has,
+			perHour: hours > 0.05 ? Math.round(s.asked / hours) : null,
+			restingUntil: Date.now() < s.restUntil && !s.waiting ? s.restUntil : null,
+			makingList: s.waiting && Date.now() < s.restUntil,
+			problem: s.problem,
+			done: s.done
+		}))
+	};
+}
+
+/** `listed`: on the source but only copy-protected, so not playable in Catalog (Tubi). */
+export type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed: number; problem: string };
+
+let cachedReport: { day: string; at: number; value: ReturnType<typeof computeInventoryReport> } | null = null;
+let cachedTitleCounts: { at: number; listed: number; ranked: number; lookedUp: number } | null = null;
+
+/** Counts per source (and "Any source": Catalog) as of a day, with the extras seen that day. */
+export function inventoryReport(day = today()) {
+	const now = Date.now();
+	if (cachedReport && cachedReport.day === day && now - cachedReport.at < 10_000) return cachedReport.value;
+	const value = computeInventoryReport(day);
+	cachedReport = { day, at: now, value };
+	return value;
+}
+
+function computeInventoryReport(day = today()) {
+	const isToday = day === today();
+	const sources: SourceCount[] = [];
+	const problems = new Map(
+		(db().prepare("SELECT substr(key, 9) AS source, value FROM meta WHERE key LIKE 'problem|%' AND value != ''").all() as { source: string; value: string }[]).map((p) => [p.source, p.value])
+	);
+	if (isToday) {
+		const rows = db().prepare(`SELECT source, SUM(state = 'yes') AS has, SUM(state IN ('yes', 'no', 'listed')) AS asked, SUM(state = 'listed') AS listed,
+				SUM(state = 'yes' AND kind = 'movie') AS films, SUM(state = 'yes' AND kind = 'tv') AS shows
+			FROM presence GROUP BY source ORDER BY has DESC`).all() as Record<string, number | string>[];
+		for (const r of rows) sources.push({ source: String(r.source), has: n(r.has), asked: n(r.asked), films: n(r.films), shows: n(r.shows), listed: n(r.listed), problem: problems.get(String(r.source)) ?? '' });
+		const any = db().prepare(`SELECT COUNT(*) AS has, SUM(kind = 'movie') AS films, SUM(kind = 'tv') AS shows FROM (SELECT DISTINCT kind, id FROM presence WHERE state = 'yes')`).get() as Record<string, number>;
+		const asked = db().prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT kind, id FROM presence WHERE state IN ('yes', 'no', 'listed'))`).get() as { n: number };
+		sources.unshift({ source: 'Any source', has: n(any.has), asked: n(asked.n), films: n(any.films), shows: n(any.shows), listed: 0, problem: '' });
+		// Sources that haven't answered anything yet, but are being asked (or have a saved problem).
+		for (const [source, problem] of problems) if (!sources.some((s) => s.source === source)) sources.push({ source, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem });
+		if (status.running) {
+			for (const name of Object.keys(status.lanes)) {
+				if (name !== 'details' && !sources.some((s) => s.source === name)) {
+					sources.push({ source: name, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem: problems.get(name) ?? '' });
+				}
+			}
+		}
+	} else {
+		const by = new Map<string, { has: number; films: number; shows: number }>();
+		const all = new Set<string>();
+		let films = 0;
+		for (const r of yesOn(day)) {
+			const one = by.get(r.source) ?? { has: 0, films: 0, shows: 0 };
+			one.has++;
+			if (r.kind === 'movie') one.films++;
+			else one.shows++;
+			by.set(r.source, one);
+			const key = `${r.kind}:${r.id}`;
+			if (!all.has(key)) {
+				all.add(key);
+				if (r.kind === 'movie') films++;
+			}
+		}
+		const kept = new Map((db().prepare('SELECT source, checked FROM daily WHERE day = (SELECT MAX(day) FROM daily WHERE day <= ?)').all(day) as { source: string; checked: number }[]).map((r) => [r.source, r.checked]));
+		sources.push({ source: 'Any source', has: all.size, asked: kept.get('Any source') ?? null, films, shows: all.size - films, listed: 0, problem: '' });
+		for (const [source, c] of [...by].sort((a, b) => b[1].has - a[1].has)) sources.push({ source, ...c, asked: kept.get(source) ?? null, listed: 0, problem: '' });
+	}
+
+	const bands: [number, number][] = [[1, 1000], [1001, 10_000], [10_001, 50_000], [50_001, 100_000], [100_001, 200_000], [200_001, 500_000], [500_001, 1e12]];
+	let byBand: { from: number; to: number | null; asked: number; has: number }[] = [];
+	if (isToday) {
+		const bandRows = db().prepare(`SELECT band, COUNT(*) AS asked, SUM(has) AS has FROM (
+			SELECT CASE
+				WHEN t.rank <= 1000 THEN 0
+				WHEN t.rank <= 10000 THEN 1
+				WHEN t.rank <= 50000 THEN 2
+				WHEN t.rank <= 100000 THEN 3
+				WHEN t.rank <= 200000 THEN 4
+				WHEN t.rank <= 500000 THEN 5
+				ELSE 6 END AS band,
+				MAX(p.state = 'yes') AS has
+			FROM presence p
+			JOIN titles t ON t.kind = p.kind AND t.id = p.id
+			WHERE p.state IN ('yes', 'no', 'listed') AND t.rank IS NOT NULL
+			GROUP BY p.kind, p.id
+		) GROUP BY band`).all() as { band: number; asked: number; has: number }[];
+		const bandMap = new Map(bandRows.map((r) => [r.band, r]));
+		byBand = bands
+			.map(([from, to], idx) => {
+				const r = bandMap.get(idx);
+				return { from, to: to >= 1e12 ? null : to, asked: n(r?.asked), has: n(r?.has) };
+			})
+			.filter((b) => b.asked > 0);
+	}
+
+	const now = Date.now();
+	if (!cachedTitleCounts || now - cachedTitleCounts.at > 60_000) {
+		const ranked = n((db().prepare('SELECT MAX(rank) AS r FROM titles').get() as { r: number | null })?.r);
+		const listed = n(meta('export_movie')) + n(meta('export_tv')) || ranked;
+		const lookedUp = n((db().prepare("SELECT COUNT(*) AS n FROM titles WHERE details = 'ok'").get() as { n: number })?.n);
+		cachedTitleCounts = { at: now, listed, ranked, lookedUp };
+	}
+	const titles = cachedTitleCounts;
+	const extras = (db().prepare('SELECT source, COUNT(*) AS n FROM extras WHERE first_seen <= ? AND last_seen >= ? GROUP BY source').all(day, day) as { source: string; n: number }[]).map((r) => ({ source: r.source, count: n(r.n) }));
+	const sizes = (db().prepare('SELECT source, what, n FROM catalog_sizes WHERE day = (SELECT MAX(day) FROM catalog_sizes WHERE day <= ?)').all(day) as { source: string; what: string; n: number }[]).map((r) => ({ ...r, n: n(r.n) }));
+	const firstDay = (db().prepare('SELECT MIN(day) AS d FROM daily').get() as { d: string | null }).d;
+	return {
+		day,
+		firstDay,
+		exportDay: meta('export_day') ?? null,
+		titles: { listed: titles.listed, ranked: titles.ranked, lookedUp: titles.lookedUp, films: n(meta('export_movie')), shows: n(meta('export_tv')) },
+		sources,
+		bands: byBand,
+		extras,
+		sizes
+	};
+}
+
+export type ListRow = { kind: string; id: number; title: string; year: string; votes: number; rank: number | null; sources: string; firstSeen: string | null; lastSeen: string | null };
+
+/**
+ * The titles a source had on a day (`any`: every source, i.e. Catalog), most popular first,
+ * optionally only films or shows and only titles whose name has `search`.
+ */
+export function inventoryList(options: { source: string; day?: string; kind?: string; search?: string; offset?: number; limit?: number }) {
+	const day = options.day ?? today();
+	const source = options.source || 'any';
+	const limit = Math.min(Math.max(options.limit ?? 100, 1), 100_000);
+	const offset = Math.max(options.offset ?? 0, 0);
+	const kind = options.kind === 'movie' || options.kind === 'tv' ? options.kind : '';
+	const search = (options.search ?? '').trim().toLowerCase();
+	let keys: Map<string, { sources: string[]; first: string | null; last: string | null }>;
+	if (day === today()) {
+		const rows = db().prepare(`SELECT kind, id, source, first_yes, last_yes FROM presence WHERE state = 'yes' ${source === 'any' ? '' : 'AND source = ?'}`).all(...(source === 'any' ? [] : [source])) as {
+			kind: string; id: number; source: string; first_yes: string | null; last_yes: string | null;
+		}[];
+		keys = new Map();
+		for (const r of rows) {
+			const key = `${r.kind}:${r.id}`;
+			const one = keys.get(key) ?? { sources: [], first: r.first_yes, last: r.last_yes };
+			one.sources.push(r.source);
+			if (r.first_yes && (!one.first || r.first_yes < one.first)) one.first = r.first_yes;
+			if (r.last_yes && (!one.last || r.last_yes > one.last)) one.last = r.last_yes;
+			keys.set(key, one);
+		}
+	} else {
+		keys = new Map();
+		for (const r of yesOn(day)) {
+			if (source !== 'any' && r.source !== source) continue;
+			const key = `${r.kind}:${r.id}`;
+			const one = keys.get(key) ?? { sources: [], first: null, last: null };
+			one.sources.push(r.source);
+			keys.set(key, one);
+		}
+	}
+	const info = db().prepare('SELECT title, date, votes, rank FROM titles WHERE kind = ? AND id = ?');
+	let rows: ListRow[] = [];
+	for (const [key, one] of keys) {
+		const [k, id] = key.split(':');
+		if (kind && k !== kind) continue;
+		const t = (info.get(k, Number(id)) ?? {}) as { title?: string; date?: string; votes?: number; rank?: number };
+		if (search && !(t.title ?? '').toLowerCase().includes(search)) continue;
+		rows.push({ kind: k, id: Number(id), title: t.title ?? '', year: (t.date ?? '').slice(0, 4), votes: n(t.votes), rank: t.rank ?? null, sources: one.sources.sort().join(', '), firstSeen: one.first, lastSeen: one.last });
+	}
+	rows.sort((a, b) => (a.rank ?? 1e12) - (b.rank ?? 1e12));
+	const total = rows.length;
+	rows = rows.slice(offset, offset + limit);
+	return { day, source, total, rows };
+}
+
+/** The same list as a CSV file (opens in Excel). */
+export function inventoryCsv(options: { source: string; day?: string; kind?: string; search?: string }) {
+	const { rows } = inventoryList({ ...options, limit: 100_000 });
+	const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+	return ['kind,tmdb_id,title,year,votes,popularity_rank,sources,first_seen,last_seen', ...rows.map((r) => [r.kind, r.id, q(r.title), r.year, r.votes, r.rank ?? '', q(r.sources), r.firstSeen ?? '', r.lastSeen ?? ''].join(','))].join('\n') + '\n';
+}

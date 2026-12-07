@@ -12,6 +12,65 @@ without both.
 
 ## Unreleased
 
+## 4.12.0 — 2026-12-07 — Settings search, more live sports and a quicker Guess the Anime
+
+### New
+
+- **Settings** has a search box: type a word to find any setting, and pick a result to jump straight to it.
+- **Settings** the menu is just the page names, without a description under each.
+- **Live TV** two more live sports sources (cdnlivetv and TheTVApp) add channels DaddyLive doesn't have. When multiple sources carry the same game, their channels are merged so you can swap between them.
+- **Sources** Rive added as another source for films and shows — more copies to pick from.
+- **Online** a new computer joins your account with only the code from your other computer: no join code and no second account. Keeping the library in step is offered straight away.
+- **Browse** Filter → Show 18+ adds ecchi and other 18+ anime to Browse. Off unless turned on; search always finds them.
+- **Guess the Anime** has a secret in Endless, once per streak.
+- **Personalization** pick the fonts for headings and text, the text size, how round corners are, and the poster size.
+- **Personalization** four more themes: Midnight, Forest, Grape and Sepia.
+- **Personalization** a Less movement switch turns off animations and sliding.
+- **Home** right-click a section's heading to hide it, or choose the sections in Personalization.
+- **Library** right-click a card at the top to hide it, or choose the cards in Personalization.
+- **Anime films** are in their show's Specials tab, on the computer and the TV. Browse lists them there instead of beside the show (Browse → Filter to turn that off); search still finds each one.
+
+### Improved
+
+- **Updates** Catalog says it’s updating, and that it will open again by itself in about 15 seconds, before it closes to install.
+- **Guess the Anime** the day’s song is downloaded once, when Games opens, and kept, so Daily plays at once every time that day. Songs played lately start at once too.
+- **Showbox** on busy evenings, the part of the video it’s waiting for comes in several pieces at once, so starts, jumps and stops to load are quicker. TVs get it through the computer.
+- **Mini player** opens much faster on Showbox: it starts from what the big player just loaded, at the same quality.
+- **Guess the Anime**
+  - The next song is ready the moment you press Next.
+  - A song that’s slow to come is asked for again and waited for, instead of skipping through new songs and saying it didn’t load.
+  - Easy starts with the 200 best-known anime instead of 150, and reaches further the longer the streak: 450 by a streak of 200.
+  - Every season of a show counts as one anime, so a show doesn’t come back in the same streak.
+  - The score shows only when typing: 3 points for the first guess, 2 for the second, 1 for the third.
+- **Home** banners show most of the picture instead of zooming into its middle, with no blur beside it.
+- **Library** hiding a tab in the sidebar no longer hides its card at the top.
+- **Browse** anime's Trending now starts with what's trending this week, ahead of long-running shows like Detective Conan.
+- **Daily games** Guess the Anime goes through all of the 200 best-known anime before any comes back, then adds the next 50 at a time.
+- **Daily games** Catasong and Freeze Frame never repeat a day's answer either, starting from the best known.
+- **Episodes** a show's Specials tab is now Specials and Movies, with its films and specials in one row.
+- **Episodes** when two series share a name, like Doraemon (1979) and Doraemon (2005), each lists only the films from its own years.
+- **Downloads** with nothing downloaded, suggests what you're watching and your Want to watch, each with its own Download.
+- **Settings** the Sources list includes Rive, AnimeTosho, Kitsunekko, cdnlivetv and TheTVApp, and no longer shows title counts.
+
+### Fixed
+
+- **Sources** Pluto TV, Plex and Tubi no longer offer a different film with the same name when they don’t list a year.
+- **Tubi** films Tubi lists with a label in the name, like “(Dubbed)” or “(In Color)”, are found again.
+- **Player** a 4K file in HDR or Dolby Vision no longer comes before a plain 1080p file. Its picture could tear up.
+- **Watching along** a TV following someone no longer skips intros by itself only to be pulled back, and no longer jumps ahead to catch up while it’s still loading.
+- **Guess the Anime and Catasong** once the four choices have been shown for a song, it can’t be switched to typing for that song.
+- **Guess the Anime** the night city no longer starts over with each new song.
+- **Episodes** the Specials tab on a show's page opens again, on the computer and the TV.
+- **Episodes** specials show their own names, and no longer borrow pictures and lengths from season 1.
+- **Updates** closing Catalog to install an update no longer shows a "JavaScript error occurred in the main process" box.
+- **Player** an HDR or Dolby Vision copy whose picture stops while the sound plays switches to a plain copy.
+- **Player** a video that reloads by itself mid-episode carries on where it was instead of starting over.
+- **Browse** no longer stops with a page error when the same title comes up twice.
+- **Player** a Showbox file called 1080p that only plays at 720p is passed over for another 1080p file, and remembered for a week.
+- **Game controllers** a stick resting slightly off center no longer skips the video back by itself, and devices that aren't standard controllers are ignored.
+- **More like this** no longer suggests unrelated anime only because both came from comics or manga, or anything ecchi beside a title that isn’t. An anime whose suggestions came while AniList was busy gets AniList’s own an hour later instead of a month.
+- **Showbox** when Showbox’s security check blocks a title, Catalog retries automatically up to three times instead of stopping with a message you can’t act on.
+
 ## 4.11.1 — 2026-12-05 — New game looks, Discord activity and a choice of drive
 
 ### New

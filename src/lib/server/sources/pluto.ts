@@ -10,6 +10,7 @@ import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { trustVideoHost } from '../relayHosts';
+import { ambiguousRelease } from '../seriesIdentity';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BOOT_URL = 'https://boot.pluto.tv/v4/start';
@@ -175,6 +176,9 @@ export async function plutoFilm(title: string, year: string, wait = 5000): Promi
 			if (!item?._id) continue;
 			const y = plutoYear(item.name, item.slug);
 			if (wantedYear && y && Math.abs(y - wantedYear) > 1) continue;
+			// A copy with no year is taken only when TMDB has one film by that name (it matched an old
+			// "The Odyssey" to 2026's, 2026-12-05).
+			if (wantedYear && !y && (await ambiguousRelease(title, 'movie', year))) continue;
 			if (hlsPathOf(item.stitched)) return [copy(item._id)];
 		}
 		return [];

@@ -377,6 +377,22 @@ async function fetchInParts(url: string, stop: AbortSignal): Promise<ArrayBuffer
 const isRelayed = (url: string) => url.includes('/api/watch/relay?');
 /** Inside the Fire TV app (android/), whose own code fetches other sites' video for the page. */
 const inTvApp = () => typeof window !== 'undefined' && 'CatalogTV' in window;
+
+/** A piece on Febbox's video servers (Showbox). */
+const fromShowbox = (url: string) => /(^|\.)shegu\.net$/i.test(hostOf(url));
+
+/** A whole piece through the computer's relay, which fetches it in parts (null: the usual way then). */
+async function fetchViaComputer(url: string, stop: AbortSignal): Promise<ArrayBuffer | null> {
+	try {
+		const answer = await fetch(`/api/watch/relay?u=${encodeURIComponent(url)}`, { signal: AbortSignal.any([stop, AbortSignal.timeout(2 * GIVE_UP_MS)]) });
+		if (!answer.ok) return null;
+		const data = await answer.arrayBuffer();
+		const expected = Number(answer.headers.get('content-length')) || 0;
+		return data.byteLength > 1000 && (!expected || data.byteLength === expected) ? data : null;
+	} catch {
+		return null;
+	}
+}
 /** The page is open on the computer Catalog runs on (its relay is next door, not over Wi-Fi). */
 const onTheComputer = () => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(location.hostname);
 const relayRequests = new Map<object, number>();
@@ -446,6 +462,13 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			}
 			if (!entry && inPartsHere) {
 				return this.inParts(context, config, callbacks, fetchAfter);
+			}
+			// In the Fire TV app, a Showbox piece waited for comes through the computer instead: it
+			// fetches the piece in parts on its own connection (the relay, relayReadAhead.ts), where the
+			// TV could only take it whole, at about 1 Mbps on a busy evening (mom's TV, 2026-12-05,
+			// with her laptop on a cable). Same address as the page, so the app leaves it alone.
+			if (!entry && urgent && kind === 'video' && typeof frag.sn === 'number' && inTvApp() && !isRelayed(context.url) && fromShowbox(context.url)) {
+				return this.inParts(context, config, callbacks, fetchAfter, fetchViaComputer);
 			}
 			/*
 			 * Any other piece waited for (the sound at a spot jumped back to) is fetched the way the
@@ -543,14 +566,14 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 		}
 
 		/** The piece waited for, in parts (fetchInParts); the usual way if that can't be done. */
-		private inParts(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>, after: () => void) {
+		private inParts(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>, after: () => void, fetcher = fetchInParts) {
 			const stop = new AbortController();
 			this.partsStop = stop;
 			this.waiting = true;
 			const stats = this.stats;
 			const start = performance.now();
 			stats.loading.start = start;
-			fetchInParts(context.url, stop.signal).then((data) => {
+			fetcher(context.url, stop.signal).then((data) => {
 				if (!this.waiting || this.partsStop !== stop) return;
 				this.partsStop = null;
 				this.waiting = false;

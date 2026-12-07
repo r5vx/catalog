@@ -1,3 +1,4 @@
+import { readLook } from '$lib/look';
 import { readSettings } from '$lib/server/settings';
 import { listCategories, countsByCategory, sharedCatalogCount, continueWatchingList, listProfiles } from '$lib/server/db/queries';
 import { currentProfile, onThisComputer } from '$lib/server/profile';
@@ -80,6 +81,9 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		sectionOrder: (settings.sectionOrder ?? '').split(',').filter(Boolean),
 		hiddenSections: (settings.hiddenSections ?? '').split(',').filter(Boolean),
 		hiddenTabs: (settings.hiddenTabs ?? '').split(',').filter(Boolean),
+		hiddenTiles: (settings.hiddenTiles ?? '').split(',').filter(Boolean),
+		hiddenHome: (settings.hiddenHome ?? '').split(',').filter(Boolean),
+		look: readLook(settings.look),
 		tabOrder: (settings.tabOrder ?? '').split(',').filter(Boolean),
 		theme: settings.theme ?? '',
 		customTheme: settings.theme === 'custom' ? readCustomTheme(settings.customTheme) : null,

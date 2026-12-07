@@ -1,3 +1,5 @@
+import { readLook } from '$lib/look';
+import { listCategories } from '$lib/server/db/queries';
 import { readSettings, updateSettings, type Settings } from '$lib/server/settings';
 import { backgroundFrom, clampTo, isOwnPicture, DEFAULT_DIM, MAX_DIM, MAX_BLUR } from '$lib/background';
 import { DEFAULT_ACCENT, isHexColour } from '$lib/accent';
@@ -13,7 +15,7 @@ import type { PageServerLoad, Actions } from './$types';
 /** The code's fingerprint (Settings → Personalization → Code): the code itself isn't kept here. */
 const CODE_PRINT = '2ebac9f3e63b470d9091c1a7c751d9cd4ff9397bda3a75d284f950bdf9f2ed4a';
 
-const VALID_THEMES = ['', 'light', 'dark', 'black', 'custom'];
+const VALID_THEMES = ['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape', 'sepia', 'custom'];
 
 export const load: PageServerLoad = async () => {
 	const settings = readSettings();
@@ -32,6 +34,9 @@ export const load: PageServerLoad = async () => {
 		wideLayout: settings.wideLayout !== '0',
 		sideNav: settings.sideNav !== '0',
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
+		look: readLook(settings.look),
+		// For Library cards: one card per category.
+		categories: listCategories().map((c) => ({ slug: c.slug, name: c.name })),
 		altMode: settings.altMode === '1',
 		background: backgroundFrom(settings),
 		logo: logoFrom(settings),
@@ -70,6 +75,13 @@ export const actions: Actions = {
 	resetAccent: async () => {
 		updateSettings({ accentColor: DEFAULT_ACCENT });
 		return { accentOk: 'Back to the original color.' };
+	},
+
+	/** Fonts, text size, corners, poster size and motion (look.ts): checked, then kept as JSON. */
+	saveLook: async ({ request }) => {
+		const look = readLook(String((await request.formData()).get('look') ?? ''));
+		updateSettings({ look: JSON.stringify(look) });
+		return { lookOk: true };
 	},
 
 	saveTheme: async ({ request }) => {

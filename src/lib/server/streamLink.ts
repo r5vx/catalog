@@ -11,6 +11,7 @@ import { vidriftStream, parseVidriftShareKey } from './sources/vidrift';
 import { movyStream, parseMovyShareKey } from './sources/movy';
 import { hianimeStream, parseHianimeShareKey } from './sources/hianime';
 import { vidfastStream, parseVidfastShareKey } from './sources/vidfast';
+import { riveStream, parseRiveShareKey } from './sources/rive';
 import { xumoStream, parseXumoShareKey } from './sources/xumo';
 import { archiveStream } from './sources/archive';
 import { discoveredArchiveStream } from './sources/freeFilms';
@@ -70,6 +71,13 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 	if (parseVidfastShareKey(shareKey)) {
 		const playlist = await vidfastStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Vidfast', 'Vidfast has nothing for this right now') };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
+	}
+
+	// Rive: found by its own page, out of sight (sources/rive.ts); played through the relay.
+	if (parseRiveShareKey(shareKey)) {
+		const playlist = await riveStream(shareKey, refresh);
+		if (!playlist) return { url: '', debug: await nothingFrom('Rive', 'Rive has nothing for this right now') };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
 	}
 

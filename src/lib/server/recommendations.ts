@@ -27,7 +27,7 @@
 import { isWatched } from '$lib/constants';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmdbGet } from './metadata/tmdb';
+import { tmdbGet, ADULT_TOPICS, browseShowsAdult } from './metadata/tmdb';
 import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
 import { entryIdForSource, findEntryByTitle, getEntry, getOrderCache, saveOrderCache, savedAnimeRoots } from './db/queries';
 import { sameShowByName } from './metadata/franchise';
@@ -154,7 +154,7 @@ type Full = {
 
 /** Tags that say nothing about what a title is like. */
 const EMPTY_TAG =
-	/^(\d{4}s|based on (novel( or book)?|book|true story|short story|real events|memoir)|faithful adaptation|remake|sequel|prequel|duringcreditsstinger|aftercreditsstinger|woman director|independent film|anime|live action|black and white|new york city|los angeles|london, england|paris, france|tokyo, japan|.*\bnovel\b.*|.*\bactor\b.*|.*\bactress\b.*|shared universe)$/i;
+	/^(\d{4}s|based on (novel( or book)?|book|true story|short story|real events|memoir|comic|comic book|manga|light novel|web ?comic|webtoon|video game|visual novel)|faithful adaptation|remake|sequel|prequel|duringcreditsstinger|aftercreditsstinger|woman director|independent film|anime|live action|black and white|new york city|los angeles|london, england|paris, france|tokyo, japan|.*\bnovel\b.*|.*\bactor\b.*|.*\bactress\b.*|shared universe)$/i;
 /** TMDB's mood words: they match every title in that mood, whatever it's about. */
 const MOOD_TAG =
 	/^(sinister|serene|ironic|ominous|understated|matter of fact|joyous|sarcastic|mischievous|sincere|somber|melancholy|excited|dignified|assertive|enchant|admiring|amused|antagonistic|anxious|approving|audacious|awestruck|bewildered|cautionary|celebratory|cheerful|comforting|compassionate|complicated|critical|curious|defiant|depressing|desperate|disheartening|dramatic|empathetic|enthusiastic|exhilarated|familiar|frantic|grim|hilarious|hopeful|horrified|humorous|inspirational|intense|introspective|joyful|lighthearted|loving|mean spirited|melodramatic|nostalgic|playful|provocative|reflective|romantic|sad|scary|sentimental|suspenseful|tense|thoughtful|tragic|whimsical|witty|wistful|bold|calm|clever|dark|gentle|harsh|hopeless|innocent|kind|quiet|sweet|uplifting|vibrant|absurd|action|adventure|appreciative)$/i;
@@ -283,8 +283,11 @@ async function forTmdb(type: 'movie' | 'tv', id: number): Promise<Suggestion[]> 
 	const profiles = (await inTurn([...pool].slice(0, 160), (c) => profile(type, c))).filter((p): p is Profile => Boolean(p));
 	// Obscure titles have obscure neighbours: the floor follows the title's own votes.
 	const floor = Math.min(150, Math.max(10, base.votes * 0.05));
+	// Nothing ecchi beside a title that isn't (Elfen Lied for the X-Men anime, 2026-12-06), as the
+	// AniList list and Browse already do, unless Browse's 18+ switch is on.
+	const adultOk = browseShowsAdult() || base.topics.some((t) => ADULT_TOPICS.includes(t));
 	const scored = profiles
-		.filter((p) => p.released && !p.adult && p.votes >= floor && p.title)
+		.filter((p) => p.released && !p.adult && p.votes >= floor && p.title && (adultOk || !p.topics.some((t) => ADULT_TOPICS.includes(t))))
 		.map((p) => {
 			const sameSeries = Boolean(base.collection && p.collection === base.collection);
 			const topic = Math.min(1, p.topics.filter((t) => topicCounts.has(t)).reduce((sum, t) => sum + topicWeight(topicCounts.get(t)!), 0) / (topicTotal * 0.5));
@@ -470,6 +473,13 @@ function marked(s: Suggestion): Suggestion {
 
 const working = new Map<string, Promise<Suggestion[] | null>>();
 
+/**
+ * Anime whose list came from TMDB only because AniList wasn't answering (it locks out for a minute
+ * when asked too often): kept an hour instead of a month, so AniList's list replaces it. The X-Men
+ * anime kept TMDB's Cardcaptor Sakura and Elfen Lied for a month that way (2026-12-06).
+ */
+const stopgaps = new Set<string>();
+
 async function workOut(source: string, sourceId: string, title: string): Promise<Suggestion[] | null> {
 	if (source === 'anilist') return forAnime({ id: Number(sourceId) });
 	const [type, rawId] = sourceId.split(':') as ['movie' | 'tv', string];
@@ -477,7 +487,9 @@ async function workOut(source: string, sourceId: string, title: string): Promise
 	const head = await profile(type, id);
 	const anime = head && head.language === 'ja' && head.genres.includes(ANIMATION);
 	const list = anime ? await forAnime({ search: head.title || title }) : null;
-	return list?.length ? list : forTmdb(type, id);
+	if (list?.length) return list;
+	if (anime && list === null) stopgaps.add(`${source}|${sourceId}`);
+	return forTmdb(type, id);
 }
 
 /**
@@ -495,11 +507,13 @@ export function startMoreLikeThis(source: string, sourceId: string, title = ''):
  * 'anilist' '21'); `title` helps an anime listed under TMDB be found on AniList.
  */
 export async function moreLikeThis(source: string, sourceId: string, title = ''): Promise<Suggestion[]> {
-	const key = `recs4|${source}|${sourceId}`;
+	// (recs5 since 2026-12-06: source-material tags no longer count and ecchi is left out.)
+	const key = `recs5|${source}|${sourceId}`;
 	const kept = getOrderCache(key);
+	const life = (kept?.value as { stopgap?: boolean } | undefined)?.stopgap ? 60 * 60_000 : 30 * DAY;
 	// Kept a month: what's like a title hardly changes, and whether each is watched is looked
 	// up fresh every time below. (It was 3 days; the first time takes 4–5 s, after that 0.1 s.)
-	let list = kept && Date.now() - kept.at < 30 * DAY ? (kept.value as Suggestion[]) : null;
+	let list = kept && Date.now() - kept.at < life ? ((kept.value as { list?: Suggestion[] }).list ?? (kept.value as Suggestion[])) : null;
 
 	if (!list) {
 		// One working-out per title at a time: the page starts it as it loads (startMoreLikeThis),
@@ -509,7 +523,8 @@ export async function moreLikeThis(source: string, sourceId: string, title = '')
 			work = workOut(source, sourceId, title)
 				.then((found) => {
 					// Only an answer is kept (AniList resting, TMDB not answering: asked again next time).
-					if (found?.length) saveOrderCache(key, found, Date.now());
+					const stopgap = stopgaps.delete(`${source}|${sourceId}`);
+					if (found?.length) saveOrderCache(key, stopgap ? { list: found, stopgap } : found, Date.now());
 					return found;
 				})
 				.finally(() => working.delete(key));

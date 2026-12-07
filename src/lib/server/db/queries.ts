@@ -1895,3 +1895,22 @@ export function libraryMatches(
 	}
 	return found;
 }
+
+/** Titles marked Want to watch (this profile's), newest first: suggestions on an empty Downloads page. */
+export function plannedTitles(limit = 12): { title: string; year: number | null; poster: string | null; type: 'movie' | 'tv' }[] {
+	const profile = currentProfile();
+	const rows = (profile === MAIN_PROFILE
+		? db.prepare(`SELECT e.title, e.year, e.poster_url AS poster, e.source_id AS sourceId, c.slug AS category
+			FROM entries e JOIN categories c ON c.id = e.category_id
+			WHERE e.status = 'planned' ORDER BY e.updated_at DESC LIMIT ?`).all(limit)
+		: db.prepare(`SELECT title, year, poster_url AS poster, source_id AS sourceId, category
+			FROM profile_titles WHERE profile = ? AND status = 'planned' ORDER BY updated_at DESC LIMIT ?`).all(profile, limit)) as {
+		title: string; year: number | null; poster: string | null; sourceId: string | null; category: string;
+	}[];
+	return rows.map((r) => ({
+		title: r.title,
+		year: r.year,
+		poster: r.poster,
+		type: r.sourceId?.startsWith('movie:') ? 'movie' : r.sourceId?.startsWith('tv:') ? 'tv' : r.category === 'movies' ? 'movie' : 'tv'
+	}));
+}

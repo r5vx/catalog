@@ -35,6 +35,7 @@ import { aniwaveFilm } from '$lib/server/sources';
 import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { sourceHasNot } from '$lib/server/sourceAnswers';
 import { confirmedVidfast, parseVidfastShareKey, vidfastStream } from '$lib/server/sources/vidfast';
+import { confirmedRive, parseRiveShareKey, riveStream } from '$lib/server/sources/rive';
 import { vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
@@ -174,6 +175,7 @@ function warmFilmLinks(title: string, year: string, tmdb: number): void {
 		if (!sourceHasNot('7Movies', what)) void vidriftStream(`vidrift:movie:${id}:0:0:avc`).catch(() => {});
 		if (!sourceHasNot('Movy', what)) void movyStream(`movy:movie:${id}:0:0`, false, { start: wanted, keep: wanted }).catch(() => {});
 		if (!sourceHasNot('Vidfast', what)) void vidfastStream(`vidfast:movie:${id}:0:0`).catch(() => {});
+		void riveStream(`rive:movie:${id}:0:0`).catch(() => {});
 	}).catch(() => {});
 }
 
@@ -561,8 +563,9 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const original = episodeData as EpisodeList;
 		const epData = { ...original, episodes: original.episodes.map(ep => {
 			const candidate = parseVidfastShareKey(ep.vidfastCandidate ?? '');
-			const files = ep.files.filter(f => f.source !== 'Vidfast' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
-			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate)] : files) };
+			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
+			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
+			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : [])] : files) };
 		}) };
 		// The first episode that can be played, specials aside.
 		const playable = epData.episodes.filter((ep) => ep.available !== false && ep.files.length > 0);
@@ -618,8 +621,8 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	}
 
 	const filmId = (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year);
-	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast');
-	const files = withDub([...otherFilms, ...(filmId ? confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }) : [])]);
+	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive');
+	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
 	if (!files.length) return json({ error: 'no_file' });
 	// Showbox's best file first; the player asks for another source's link itself.
 	const showboxFiles = files.filter((f) => !f.source);

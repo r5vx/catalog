@@ -461,7 +461,11 @@ export async function trendingTmdb(
  * series (Doraemon, decades of it) are left out, and so is anything TMDB marks ecchi, hentai or
  * softcore: "I'm Dating a Dark Summoner" turned up on the TV at home. Searching still finds them.
  */
-const NOT_FOR_BROWSING = [195669, 285672, 198385, 384581, 155477, 256466, 378816].join('|');
+/** Ecchi, etchi, hentai, hentai adaptation, softcore, erotic, animated porn (also left out of More like this). */
+export const ADULT_TOPICS = [195669, 285672, 198385, 384581, 155477, 256466, 378816];
+const NOT_FOR_BROWSING = ADULT_TOPICS.join('|');
+/** Browse's 18+ switch (Browse → Show 18+, off unless turned on): with it on, ecchi and the rest are shown too. */
+export const browseShowsAdult = () => readSettings().browseAdult === '1';
 const KIDS_SERIES = '10762';
 
 /**
@@ -661,12 +665,12 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 			page: String(page),
 			with_original_language: 'ja',
 			include_adult: 'false',
-			without_keywords: NOT_FOR_BROWSING,
 			sort_by: sortBy(kind),
 			// The all-time list goes by most votes, so a lower floor only adds to its end: 5 votes makes
 			// it ~5,400 titles instead of ~2,900 (a friend scrolled to its end, 2026-11-14).
 			'vote_count.gte': filters?.sort === 'vote_average' ? '200' : filters?.sort?.startsWith('release') ? '5' : mode === 'popular' && !filters?.sort ? '5' : '20'
 		};
+		if (!browseShowsAdult()) params.without_keywords = NOT_FOR_BROWSING;
 		if (filters?.yearFrom) params[`${date}.gte`] = `${filters.yearFrom}-01-01`;
 		params[`${date}.lte`] = filters?.yearTo ? `${filters.yearTo}-12-31` : today;
 		return params;
@@ -699,10 +703,29 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 	// A genre series can't be asked for by (no series genre or keyword for it): films only.
 	const askSeries = !filters?.genre || Boolean(SERIES_GENRE[filters.genre]);
 
-	const [shows, movies] = await Promise.all([
+	const [shows, movies, week] = await Promise.all([
 		askSeries ? tmdbGet<{ results?: TmdbItem[] }>('/discover/tv', series) : Promise.resolve(null),
-		tmdbGet<{ results?: TmdbItem[] }>('/discover/movie', films)
+		tmdbGet<{ results?: TmdbItem[] }>('/discover/movie', films),
+		browsingNow ? animeTrendingThisWeek() : Promise.resolve([] as TmdbItem[])
 	]);
+	// What's trending this week leads the first page; the airing-and-popular list follows (without
+	// those), on that page and the next ones.
+	if (week.length) {
+		const first = new Set(week.map((item) => `${item.media_type}:${item.id}`));
+		const notFirst = (items: TmdbItem[] | undefined, kind: 'movie' | 'tv') => (items ?? []).filter((item) => !first.has(`${kind}:${item.id}`));
+		if (shows) shows.results = notFirst(shows.results, 'tv');
+		if (movies) movies.results = notFirst(movies.results, 'movie');
+		if (page === 1) {
+			const lead = week.filter((item) => !isPlaceholder(item)).map(toResult).map((r) => ({ ...r, categorySlug: 'anime' as const, kind: r.sourceId.startsWith('movie:') ? 'Movie' : 'Anime', confident: true }));
+			const rest = trendingAnimeTmdbRest(shows, movies);
+			return [...lead, ...rest];
+		}
+	}
+	return trendingAnimeTmdbRest(shows, movies);
+}
+
+/** The airing-and-popular list: three series to a film. */
+function trendingAnimeTmdbRest(shows: { results?: TmdbItem[] } | null, movies: { results?: TmdbItem[] } | null): SearchResult[] {
 	const asResults = (items: TmdbItem[] | undefined, kind: 'movie' | 'tv') =>
 		(items ?? [])
 			.map((item) => ({ ...item, media_type: kind }))
@@ -718,6 +741,74 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 		if (b.length) out.push(b.shift()!);
 	}
 	return out;
+}
+
+/**
+ * The anime in TMDB's trending lists this week, in their order: new seasons and this season's
+ * shows (Black Clover S2, The Apothecary Diaries S3, Fool Night, December 2026), close to AniList's
+ * own trending. "Airing and most popular" alone put Detective Conan and Crayon Shin-chan first:
+ * decades on air every week give them TMDB's biggest popularity numbers (owner, 2026-12-06).
+ * Children's series and, unless Browse's 18+ is on, anything tagged ecchi and the rest are left
+ * out, as on the rest of Browse. Kept 3 hours.
+ */
+let weekKept: { at: number; items: TmdbItem[] } | null = null;
+let weekAsking: Promise<TmdbItem[]> | null = null;
+const adultChecked = new Map<string, boolean>();
+
+async function animeTrendingThisWeek(): Promise<TmdbItem[]> {
+	if (weekKept && Date.now() - weekKept.at < 3 * 60 * 60 * 1000) return filterAdult(weekKept.items);
+	weekAsking ??= (async () => {
+		const today = new Date().toISOString().slice(0, 10);
+		const ask = (kind: 'tv' | 'movie', page: number) =>
+			tmdbGet<{ results?: TmdbItem[] }>(`/trending/${kind}/week`, { page: String(page) }).then((answer) =>
+				(answer?.results ?? []).map((item) => ({ ...item, media_type: kind }))
+			);
+		const [tv, film] = await Promise.all([
+			Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((page) => ask('tv', page))),
+			Promise.all([1, 2, 3].map((page) => ask('movie', page)))
+		]);
+		const anime = (item: TmdbItem) =>
+			item.original_language === 'ja' &&
+			Boolean(item.genre_ids?.includes(ANIMATION_GENRE_ID)) &&
+			!item.genre_ids?.includes(Number(KIDS_SERIES)) &&
+			(item.media_type === 'tv' || (Boolean(item.release_date) && item.release_date! <= today));
+		const seen = new Set<string>();
+		const pick = (lists: TmdbItem[][]) =>
+			lists.flat().filter((item) => {
+				const key = `${item.media_type}:${item.id}`;
+				if (!anime(item) || seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			});
+		const shows = pick(tv).slice(0, 18);
+		const films = pick(film).slice(0, 6);
+		// Three series to a film, as on the rest of the page.
+		const items: TmdbItem[] = [];
+		while (shows.length || films.length) {
+			items.push(...shows.splice(0, 3));
+			if (films.length) items.push(films.shift()!);
+		}
+		// Each one's topics, once: the trending lists don't say whether it's ecchi.
+		await Promise.all(
+			items.map(async (item) => {
+				const key = `${item.media_type}:${item.id}`;
+				if (adultChecked.has(key)) return;
+				const answer = await tmdbGet<{ keywords?: { id: number }[]; results?: { id: number }[] }>(`/${item.media_type}/${item.id}/keywords`);
+				if (!answer) return;
+				const topics = answer.keywords ?? answer.results ?? [];
+				adultChecked.set(key, topics.some((topic) => ADULT_TOPICS.includes(topic.id)));
+			})
+		);
+		if (items.length) weekKept = { at: Date.now(), items };
+		return items;
+	})().finally(() => (weekAsking = null));
+	return filterAdult(await weekAsking);
+}
+
+/** Without what Browse hides unless 18+ is on (and anything whose topics couldn't be read). */
+function filterAdult(items: TmdbItem[]): TmdbItem[] {
+	if (browseShowsAdult()) return items;
+	return items.filter((item) => adultChecked.get(`${item.media_type}:${item.id}`) === false);
 }
 
 export interface TrendingPerson {

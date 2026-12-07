@@ -60,18 +60,65 @@ export function watchSlowPages(): { before: () => void; after: (path: string) =>
  */
 const NOT_FAULTS = /Failed to fetch|NetworkError|Load failed|network error|AbortError|aborted|ResizeObserver loop|^Script error/i;
 
+/*
+ * What led up to a page error, sent with it: the last clicks and pages (a released build's error
+ * says only "each_key_duplicate" with no list named, two friends' Browse reports, 2026-12-06), and
+ * whatever a part of the page adds (the player: its last events).
+ */
+const trail: { at: number; what: string }[] = [];
+const contexts = new Map<string, () => unknown>();
+function noteTrail(what: string) {
+	trail.push({ at: performance.now(), what: what.slice(0, 80) });
+	if (trail.length > 12) trail.shift();
+}
+/** Adds `read()`'s answer to page error reports while it's in place; returns its removal. */
+export function addReportContext(name: string, read: () => unknown): () => void {
+	contexts.set(name, read);
+	return () => {
+		if (contexts.get(name) === read) contexts.delete(name);
+	};
+}
+
 export function reportPageErrors(): () => void {
 	const send = (error: unknown) => {
 		const err = error instanceof Error ? error : new Error(String(error ?? 'Unknown error'));
 		if (NOT_FAULTS.test(`${err.name}: ${err.message}`)) return;
-		sendProblemReport(`Page error: ${err.message.slice(0, 100)}`, { error: err.message.slice(0, 500), stack: String(err.stack ?? '').slice(0, 1500) });
+		const now = performance.now();
+		const context: Record<string, unknown> = {};
+		for (const [name, read] of contexts) {
+			try {
+				context[name] = read();
+			} catch {}
+		}
+		sendProblemReport(`Page error: ${err.message.slice(0, 100)}`, {
+			error: err.message.slice(0, 500),
+			stack: String(err.stack ?? '').slice(0, 1500),
+			search: location.search.slice(0, 200),
+			before: trail.map((one) => `-${((now - one.at) / 1000).toFixed(1)}s ${one.what}`),
+			...(Object.keys(context).length ? { context } : {})
+		});
 	};
 	const onError = (event: ErrorEvent) => send(event.error ?? event.message);
 	const onRejection = (event: PromiseRejectionEvent) => send(event.reason);
+	// A click's button or link, by its words (never what's typed in a box).
+	const onClick = (event: MouseEvent) => {
+		const target = (event.target as Element | null)?.closest?.('a, button, [role="button"], [role="tab"], label');
+		if (!target) return;
+		const words = (target.getAttribute('aria-label') || target.textContent || '').replace(/\s+/g, ' ').trim();
+		noteTrail(`clicked ${target.tagName.toLowerCase()} "${words.slice(0, 40)}" on ${location.pathname}`);
+	};
+	let path = location.pathname + location.search;
+	const pages = setInterval(() => {
+		const now = location.pathname + location.search;
+		if (now !== path) noteTrail(`page ${(path = now).slice(0, 70)}`);
+	}, 500);
 	window.addEventListener('error', onError);
 	window.addEventListener('unhandledrejection', onRejection);
+	window.addEventListener('click', onClick, true);
 	return () => {
+		clearInterval(pages);
 		window.removeEventListener('error', onError);
 		window.removeEventListener('unhandledrejection', onRejection);
+		window.removeEventListener('click', onClick, true);
 	};
 }

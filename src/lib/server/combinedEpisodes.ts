@@ -36,6 +36,7 @@ import { vidriftCopies } from './sources/vidrift';
 import { movyCopy } from './sources/movy';
 import { releaseParts, seriesHit, type SeriesHit } from '../release';
 import { confirmedVidfast, vidfastShareKey } from './sources/vidfast';
+import { confirmedRive } from './sources/rive';
 import { debridCopies, debridSetting } from './sources/debrid';
 import { addonCopies, savedAddons } from './sources/addons';
 import { sourceHasNot } from './sourceAnswers';
@@ -63,7 +64,8 @@ export function unasked(what: { type: 'tv' | 'movie'; id: number; season: number
 		...addonCopies(what),
 		...(sourceHasNot('7Movies', what) ? [] : vidriftCopies(what)),
 		...(sourceHasNot('Movy', what) ? [] : [movyCopy(what)]),
-		...confirmedVidfast(what)
+		...confirmedVidfast(what),
+		...confirmedRive(what)
 	];
 }
 

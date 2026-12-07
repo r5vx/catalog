@@ -449,6 +449,10 @@ function apply(before: RoomState | null, steady = false): void {
 	if (changedHands || steady) chasing = 0;
 	const apart = Math.abs(video.currentTime - where);
 	const tolerance = state.playing ? (steady ? DRIFTED : OUT_OF_STEP) : 0.1;
+	// Still loading here: a move ahead now only throws away what's coming and starts the wait again
+	// (a TV watching along chased the room 0:11 → 0:16 → 0:33 → 0:44 and kept stopping to load,
+	// report 93). It catches up once it plays again.
+	if (steady && state.playing && video.readyState < 3 && !video.paused) return;
 	// (A move still under way isn't started again: on a slow line that would never let it land.)
 	if (apart > tolerance && Number.isFinite(where) && video.readyState > 0 && !video.seeking) {
 		roomSeekAt = Date.now();

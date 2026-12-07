@@ -9,21 +9,21 @@
 	import { afterNavigate, beforeNavigate, goto, invalidateAll, replaceState } from '$app/navigation';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import Hls from 'hls.js';
-	import { sendProblemReport } from '$lib/problemReport';
+	import { addReportContext, sendProblemReport } from '$lib/problemReport';
 	import { fetchAheadLoader, fetchNextStart, recentPieces, stopFetchingAhead, waitingForRelayPiece } from '$lib/fetchAhead';
 	import { keptVideo } from '$lib/phoneKeep.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import { p, pRandom } from '$lib/altText';
 	import { automaticEpisodeBudget, DISCOVERY_WAIT, episodeFailure, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { bothLanguages, bytesOf, isCinemaRecording, isFourK, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
+	import { bothLanguages, bytesOf, isCinemaRecording, isFourK, isHdr, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
 	import { isTv, tvPlayer } from '$lib/tv';
 	import { together, attachTogether, rejoinKeptRoom, nowPlaying, holdRoom, playerClosed, roomPaused } from '$lib/watchTogether.svelte';
 	import { matchTvFrameRate } from '$lib/tvFrameRate';
 	import { tvPlaybackFacts } from '$lib/tvPlayback';
 	import { StyledSubs, isStyledLine, onlyStyledLines } from '$lib/styledSubs';
 	import { splitSigns } from '$lib/subtitleSigns';
-	import { padActive } from '$lib/gamepad';
+	import { padActive, padPressedAt } from '$lib/gamepad';
 	import { airsText } from '$lib/airs';
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
@@ -469,10 +469,10 @@
 		no1080Seen.add(file.fid);
 		try { localStorage.setItem(NO_1080 + file.fid, String(Date.now())); } catch {}
 		const plain = pickFile(
-			currentFiles.filter((f) => !f.source && f.fid !== file.fid && (f.audio ?? '') === (file.audio ?? '')),
+			currentFiles.filter((f) => !f.source && f.fid !== file.fid && fourKOk(f) && (f.audio ?? '') === (file.audio ?? '')),
 			'1080p', animeAudio(), () => false
 		);
-		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `4K file has no 1080p${plain?.quality === '1080p' ? ': plain 1080p file' : ''}`;
+		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `${isFourK(file) ? '4K' : '"1080p"'} file has no 1080p${plain?.quality === '1080p' ? ': another 1080p file' : ''}`;
 		if (!plain || plain.quality !== '1080p') return false;
 		setTimeout(() => changeToFile(plain, true), 0);
 		return true;
@@ -1161,7 +1161,8 @@
 	let loggedIn = $state(false);
 	let watchPosterUrl = $state('');
 	let hlsInstance: Hls | null = null;
-	let lastPlayerLoad: { url: string; nonce: number; video: HTMLVideoElement } | null = null;
+	/** The last time the player was set up: what for, and (`video`/`resumeAt`/`at`) which episode and from where. */
+	let lastPlayerLoad: { url: string; nonce: number; video: HTMLVideoElement; key: string; resumeAt: number; at: number } | null = null;
 
 	let movieFiles = $state<FileOption[]>([]);
 	let episodes = $state<Episode[]>([]);
@@ -3000,6 +3001,19 @@
 	/** What happened in the 30 s before (see notePlayerEvent), newest last. */
 	let playerEvents: { at: number; what: string }[] = [];
 	let lastSeekAt = 0;
+	// A page error while the player is open says what it was doing (problemReport.ts).
+	$effect(() =>
+		addReportContext('player', () => {
+			const now = performance.now();
+			return {
+				source: activeFile?.source ?? (activeFile ? 'Showbox' : null),
+				copy: activeFile?.name ?? null,
+				webview: useIframe,
+				events: playerEvents.slice(-10).map((e) => `-${((now - e.at) / 1000).toFixed(1)}s ${e.what}`)
+			};
+		})
+	);
+
 	function notePlayerEvent(what: string) {
 		const now = performance.now();
 		playerEvents = playerEvents.filter((e) => now - e.at < 30_000);
@@ -3152,6 +3166,12 @@
 			hlsInstance.recoverMediaError();
 			seekAfterLoad = at;
 			videoEl.currentTime = at;
+		} else if (frozenRecoveries.length === 2 && isHdr(activeFile?.name) && copyInstead(true)) {
+			// An HDR or Dolby Vision copy whose picture stopped again: Febbox's conversion of it, or the
+			// computer's own HDR decoding, is what broke (VisionQuest on a friend's computer: sound,
+			// a grey picture, 2026-12-06). A copy without HDR plays on from the same spot.
+			frozenRecoveries = [];
+			void moveToAnotherCopy('picture froze on an HDR copy', "This copy's picture stopped", true);
 		} else if (frozenRecoveries.length === 2) {
 			refreshStream();
 		} else {
@@ -3357,7 +3377,8 @@
 		const resp = await fetch('/api/desktop/mini', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ open: watchAddress({ mini: '1', handoff: '1', place: String(place) }) })
+			// (And at the quality playing here: its pieces are then the ones the computer just fetched.)
+			body: JSON.stringify({ open: watchAddress({ mini: '1', handoff: '1', place: String(place), height: String(hlsInstance?.levels[hlsInstance.currentLevel]?.height ?? '') }) })
 		}).catch(() => null);
 		return Boolean(resp?.ok);
 	}
@@ -5501,6 +5522,8 @@
 	});
 	function whoMoved(): string {
 		const now = performance.now();
+		// (A game controller's presses come as keys too: said apart, src/lib/gamepad.ts.)
+		if (padPressedAt() && now - padPressedAt() < 2000) return 'controller';
 		if (now - lastInputAt < 2000) return 'you';
 		if (lastSetBy && now - lastSetBy.at < 250) return `code: ${lastSetBy.from}`;
 		return 'the browser';
@@ -5571,12 +5594,13 @@
 	}
 
 	/** The copy to play on from instead (null: none that's alike enough). */
-	function copyInstead(): FileOption | null {
+	function copyInstead(plainOnly = false): FileOption | null {
 		const now = activeFile;
 		if (!now) return null;
 		const alike = currentFiles.filter(
 			(f) =>
 				copyId(f) !== copyId(now) &&
+				(!plainOnly || !isHdr(f.name)) &&
 				!copiesLeft.has(copyId(f)) &&
 				!knownEmpty(f) &&
 				(f.audio ?? '') === (now.audio ?? '') &&
@@ -5601,10 +5625,10 @@
 	 * of Power S1E8 on a friend's Catalog (2026-11-25, three reports): Movy refused piece #1, Showbox
 	 * gave no link, and the player stayed waiting on Movy's missing piece, then picked Showbox again.
 	 */
-	async function moveToAnotherCopy(why: string, told: string) {
+	async function moveToAnotherCopy(why: string, told: string, plainOnly = false) {
 		if (activeFile) copiesLeft.add(copyId(activeFile));
 		for (let tries = 0; tries < 4; tries++) {
-			const other = copyInstead();
+			const other = copyInstead(plainOnly);
 			if (!other) {
 				notePlayerEvent('no other copy gave a link');
 				return;
@@ -6104,6 +6128,10 @@
 
 	function autoSkipCheck() {
 		if (!autoSkip || !videoEl || videoEl.paused || seeking || isVideoSeeking || switchingEpisode || loadingEpisode) return;
+		// Watching along with someone: their player skips, and the room brings this one with it. A skip
+		// here was put back by the room a few seconds later, into a part already thrown away, and the
+		// video stopped to load (mom's Fire TV, CSI: NY, reports 80 and 82, 2026-12-04/05).
+		if (together.code && together.following) return;
 		const seg = skipSegments.find(
 			(s) => currentTime >= s.start && currentTime < s.end - 1
 		);
@@ -7488,8 +7516,21 @@
 				if (previous.video !== videoEl) reasons.push('media element changed');
 				if (!reasons.length) reasons.push('effect reran');
 			}
+			/*
+			 * The same episode set up again with no place to go to: it carries on where it was. Twice
+			 * in a row, the second came while the video was still loading at 0:00, asked for the saved
+			 * place and started VisionQuest S1E3 from the beginning at 40:38 (a friend's report #101,
+			 * 2026-12-06). Not for Start over, a hand-over from the mini player, or a live game.
+			 */
+			const key = `${videoTitle}|${activeEpisode?.season ?? 0}|${activeEpisode?.episode ?? 0}`;
+			if (previous?.key === key && seekAfterLoad <= 0 && !startOver && !skipResume && miniStartAt === null && !liveMode && !replayMode) {
+				const here = videoEl!.currentTime;
+				const before = performance.now() - previous.at < 30_000 ? previous.resumeAt : 0;
+				const keep = here > 5 ? here : before;
+				if (keep > 5 && !(duration > 0 && keep >= duration - 5)) seekAfterLoad = keep;
+			}
 			notePlayerEvent(`${previous ? `player rebuilt (${reasons.join(', ')})` : 'player opened'} at ${fmt(videoEl!.currentTime)}; resume ${seekAfterLoad > 0 ? fmt(seekAfterLoad) : 'saved place'}`);
-			lastPlayerLoad = { url: streamUrl, nonce: streamNonce, video: videoEl! };
+			lastPlayerLoad = { url: streamUrl, nonce: streamNonce, video: videoEl!, key, resumeAt: seekAfterLoad, at: performance.now() };
 		});
 
 		if (hlsInstance) {
@@ -7684,6 +7725,10 @@
 				// A 4K file standing in for 1080p plays its 1080p level, never its 4K one.
 				const standIn = untrack(() => fourKStandIn(activeFile));
 				const heights = hls.levels.map((l) => l.height);
+				// A Showbox file called 1080p whose playlist tops out lower (Erased's largest file was 720p
+				// only, a friend's report 2026-12-06): another real 1080p file, unless this one was picked by hand.
+				const soft1080 = untrack(() => !standIn && !!activeFile && !activeFile.source && activeFile.quality.toLowerCase() === '1080p' && preferredQuality === '1080p' && activeFile.fid !== handPickedFid);
+				if (soft1080 && heights.some(Boolean) && !hls.levels.some(is1080Level) && untrack(() => leaveFourK(heights))) return;
 				if (standIn && hls.levels.length <= 1 && heights.some(Boolean) && !hls.levels.some(is1080Level) && untrack(() => leaveFourK(heights))) return;
 				if (promoted) {
 					hlsActiveLevel = hls.currentLevel;
@@ -7695,7 +7740,10 @@
 					// (Its 1080p in H.264: one only in HEVC, or none at all, sends it to a plain 1080p file.)
 					const hd = standIn ? playableLevels.filter((i) => is1080Level(hls.levels[i])) : [];
 					if (standIn && !hd.length && untrack(() => leaveFourK(heights))) return;
-					const best = hd.length ? hd[hd.length - 1] : playableLevels[playableLevels.length - 1];
+					// The mini player: the big player's quality (`height`), when this copy has it.
+					const bigHeight = miniMode ? Number(startParams.get('height')) : 0;
+					const same = bigHeight ? playableLevels.filter((i) => hls.levels[i].height === bigHeight) : [];
+					const best = same.length ? same[same.length - 1] : hd.length ? hd[hd.length - 1] : playableLevels[playableLevels.length - 1];
 					// Chosen before loading starts: no first piece in another quality to throw away.
 					hls.startLevel = best;
 					holdLevel(hls, best);
@@ -8168,6 +8216,10 @@
 
 	/** Times in a row Showbox was busy for this title (asked again, up to six times). */
 	let busyTries = 0;
+	/** Times in a row Showbox was refused for this title (auto-solve retried, up to three times). */
+	let refusedTries = 0;
+	let resolveRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(resolveRetryTimer));
 
 	/**
 	 * Asks again for a title whose Showbox folder was busy, and adds Showbox's files to the
@@ -8228,7 +8280,12 @@
 		stalledOut = false;
 		streamRefreshes = 0;
 		// Another title: a delay timed by hand was for the one before (its saved place says again).
-		if (lastResolveArgs?.title !== title) subDelayByHand = false;
+		if (lastResolveArgs?.title !== title) {
+			subDelayByHand = false;
+			busyTries = 0;
+			refusedTries = 0;
+		}
+		clearTimeout(resolveRetryTimer);
 		lastResolveArgs = { title, type, year };
 		const args = lastResolveArgs;
 		resolvedTmdbId = 0;
@@ -8301,7 +8358,8 @@
 				// has it): asked again when Febbox allows, rather than giving up.
 				busyTries++;
 				loadingStatus = `Showbox is busy: trying again in ${data.retryIn} s…`;
-				setTimeout(() => {
+				clearTimeout(resolveRetryTimer);
+				resolveRetryTimer = setTimeout(() => {
 					if (lastResolveArgs?.title === title && !streamUrl) resolve(title, type, year);
 				}, data.retryIn * 1000);
 				return;
@@ -8310,15 +8368,24 @@
 			if (data.error) {
 				if (data.error === 'busy') {
 					problem = 'Showbox is busy right now. Try again in a few minutes.';
+				} else if (data.error === 'refused' && refusedTries < 3) {
+					refusedTries++;
+					loadingStatus = `Showbox's security check is being handled, trying again in 20 s…`;
+					clearTimeout(resolveRetryTimer);
+					resolveRetryTimer = setTimeout(() => {
+						if (lastResolveArgs?.title === title && !streamUrl) resolve(title, type, year);
+					}, 20_000);
+					return;
 				} else if (data.error === 'not_found') {
 					problem = 'This title is unavailable.';
 				} else if (data.error === 'no_link') problem = 'This title is unavailable.';
-				else if (data.error === 'refused') problem = 'Showbox is asking for a Cloudflare security check, and no other source had it. Pass it from this title’s page in Catalog on the computer.';
+				else if (data.error === 'refused') problem = `Showbox is asking for a Cloudflare security check, and no other source had it. Pass it from this title's page in Catalog on the computer.`;
 				else if (data.error === 'no_file') problem = 'This title has no video file.';
 				else problem = 'Something went wrong.';
 				loading = false;
 				return;
 			}
+			refusedTries = 0;
 
 			videoTitle = data.title;
 			showType = data.type;
@@ -8636,6 +8703,18 @@
 			loadingEpisode = false;
 		}
 		if (!byItself) preferredQuality = file.quality;
+		// A copy changed by Catalog, not you: sent as a report with why (the player's last events), once a
+		// title, so "it keeps changing the file" says which rule did it (a friend's Erased, 2026-12-06).
+		if (byItself && activeFile && !liveMode) {
+			sendProblemReport(videoTitle || 'A video', {
+				error: 'Changed copy by itself',
+				from: `${activeFile.source ?? 'Showbox'} ${activeFile.name ?? ''} ${activeFile.quality}`.trim(),
+				to: `${file.source ?? 'Showbox'} ${file.name ?? ''} ${file.quality}`.trim(),
+				events: playerEvents.slice(-10).map((e) => e.what),
+				why: debugInfo.slice(-400),
+				kind: 'video'
+			});
+		}
 		streamRefreshes = 0;
 		if (stalledOut) { stalledOut = false; problem = ''; }
 		if (qualityToast && !byItself) { qualityToast = ''; if (qualityToastTimer) { clearTimeout(qualityToastTimer); qualityToastTimer = null; } }

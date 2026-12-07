@@ -13,6 +13,7 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: '7Movies', domain: 'vidrift.net', color: '#4c8de4', about: 'Films and series' },
 			{ name: 'Movy', domain: 'movy.sx', color: '#ab65ed', about: 'Films and series' },
 			{ name: 'Vidfast', domain: 'vidfast.vc', color: '#3aade2', about: 'Films and series' },
+			{ name: 'Rive', domain: 'rivestream.st', color: '#e0507a', about: 'Films and series' },
 			{ name: 'YouTube', domain: 'youtube.com', color: '#ff0033', about: 'Full films and episodes uploaded by their own publishers' }
 		]
 	},
@@ -33,7 +34,9 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'Aniwave', domain: 'aniwaves.ru', color: '#a294ff', about: 'Japanese audio and English dub' },
 			{ name: 'KickAssAnime', domain: 'kaa.lt', color: '#e44a61', about: 'Japanese audio and English dub' },
 			{ name: 'AllAnime', domain: 'allmanga.to', color: '#61b4cf', about: 'Japanese audio and English dub, used last' },
-			{ name: 'Anime Nexus', domain: 'anime.nexus', color: '#97a7ff', about: 'Subtitles for anime' }
+			{ name: 'Anime Nexus', domain: 'anime.nexus', color: '#97a7ff', about: 'Subtitles for anime' },
+			{ name: 'AnimeTosho', domain: 'animetosho.net', color: '#5e9fd8', about: 'Subtitles for anime, from its releases' },
+			{ name: 'Kitsunekko', domain: 'kitsunekko.net', color: '#d9894a', about: "Fans' subtitles for older anime" }
 		]
 	},
 	{
@@ -51,6 +54,8 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 		title: 'Live and sports',
 		sources: [
 			{ name: 'DaddyLive', domain: 'thedaddy.li', color: '#e75954', about: 'Live games and sports channels' },
+			{ name: 'cdnlivetv', domain: 'cdnlivetv.tv', color: '#4d9be0', about: 'Live games and sports channels' },
+			{ name: 'TheTVApp', domain: 'thetvapp.plus', color: '#9b6be3', about: 'Live games' },
 			{ name: 'Football replays', domain: 'nfl-video.com', color: '#426bb0', about: 'Full NFL game replays' },
 			{ name: 'Basketball replays', domain: 'basketball-video.com', color: '#f38a46', about: 'Full NBA game replays' },
 			{ name: 'Soccer replays', domain: 'soccerfull.net', color: '#62a75f', about: 'Full soccer match replays' }

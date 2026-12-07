@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { page } from '$app/state';
 
 	/**
@@ -94,7 +95,9 @@
 		// A source build rebuilds; an installed one restarts into what it
 		// already downloaded.
 		const action = offer?.kind === 'release' ? '?action=install' : '';
-		await fetch(`/api/update${action}`, { method: 'POST' });
+		if (offer?.kind === 'release') showUpdating(offer.version);
+		const answer = await fetch(`/api/update${action}`, { method: 'POST' }).catch(() => null);
+		if (offer?.kind === 'release' && !answer?.ok) updating.version = null;
 
 		if (offer?.kind === 'source') window.location.href = '/settings/updates';
 	}

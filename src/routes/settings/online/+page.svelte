@@ -103,6 +103,26 @@
 		await load();
 	}
 
+	/** A computer of someone already online: only their other computer's code, then their library. */
+	let firstLink = $state('');
+	let firstProblem = $state('');
+	async function linkFirst(event: SubmitEvent) {
+		event.preventDefault();
+		working = true;
+		firstProblem = '';
+		const answer = await post({ action: 'connect', link: firstLink }).catch(() => null);
+		working = false;
+		if (!answer?.ok) {
+			const said = await answer?.json().catch(() => null);
+			firstProblem = said?.message ?? "The server couldn't be reached";
+			return;
+		}
+		firstLink = '';
+		await load();
+		// Linking is for the library: what keeping it in step would do comes up at once.
+		if (status?.connected && !status.library.on) await askLibrary(true);
+	}
+
 	/** Back from "offline for now": the same computer and people, no join code needed. */
 	async function comeBack() {
 		working = true;
@@ -289,6 +309,18 @@
 	<section>
 		<h2>Catalog online</h2>
 		<p class="muted">Friends, watching together, and your progress on every computer. No video or settings go online.</p>
+		<form onsubmit={linkFirst}>
+			<label for="firstLink">Code from your other computer</label>
+			<p class="faint">On that computer: Settings → Online → Show a code for another computer or TV.</p>
+			<div class="row">
+				<input id="firstLink" type="text" bind:value={firstLink} autocomplete="off" spellcheck="false" maxlength="40" />
+				<button type="submit" class="btn btn-primary" disabled={working || !firstLink.trim()}>{working ? 'Linking…' : 'Link'}</button>
+			</div>
+		</form>
+		{#if firstProblem}<p class="msg bad">{firstProblem}</p>{/if}
+	</section>
+	<section>
+		<h2>New to Catalog online</h2>
 		<form onsubmit={connect}>
 			<label for="joinName">{t('Your name')}</label>
 			<input id="joinName" type="text" bind:value={joinName} maxlength="30" autocomplete="off" placeholder={t('What friends will call you')} />

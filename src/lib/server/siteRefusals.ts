@@ -154,7 +154,7 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 
 /** In-progress auto-solves, so only one runs per source at a time. */
 const autoSolving = new Map<string, Promise<boolean>>();
-/** After a failed auto-solve, don't try again for two minutes. */
+/** After a failed auto-solve, don't try again for 45 seconds. */
 const autoSolveRetryAt = new Map<string, number>();
 
 async function ensureAutoSolve(source: string): Promise<boolean> {
@@ -175,7 +175,7 @@ async function ensureAutoSolve(source: string): Promise<boolean> {
 			answeredAgain(source);
 			return true;
 		}
-		autoSolveRetryAt.set(source, Date.now() + 120_000);
+		autoSolveRetryAt.set(source, Date.now() + 45_000);
 		return false;
 	})();
 	autoSolving.set(source, work);

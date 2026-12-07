@@ -15,6 +15,9 @@
 	import SectionNav from '$lib/SectionNav.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
 	import type { PageData, ActionData } from './$types';
+	import { page } from '$app/state';
+	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, type Look } from '$lib/look';
+	import { HOME_SECTIONS } from '$lib/homeSections';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -27,6 +30,31 @@
 	let wideLayout = $state(untrack(() => data.wideLayout));
 	let sideNav = $state(untrack(() => data.sideNav));
 	let ratingStars = $state(untrack(() => data.ratingStars));
+
+	/* ----------------------------------------------------------- fonts, sizes, corners, motion (look.ts) */
+	let look = $state<Look>(untrack(() => ({ ...data.look })));
+	async function setLook(change: Partial<Look>) {
+		look = { ...look, ...change };
+		applyLook(look);
+		const body = new FormData();
+		body.set('look', JSON.stringify(look));
+		await fetch('?/saveLook', { method: 'POST', body });
+		await invalidateAll();
+	}
+	const fontOf = (value: string, heading: boolean) =>
+		FONTS.find((f) => f.value === value)?.stack || (heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif");
+
+	/* ----------------------------------------------------------- Home's sections and the library's cards */
+	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
+	const hiddenTiles = $derived<string[]>(page.data.hiddenTiles ?? []);
+	const tileChoices = $derived([{ key: 'watched', label: 'Watched' }, ...((data.categories ?? []) as { slug: string; name: string }[]).map((c) => ({ key: c.slug, label: c.name }))]);
+	async function saveHiddenList(list: string[], kind: 'home' | 'tiles') {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: list, [kind]: true }) });
+		await invalidateAll();
+	}
+	function toggleIn(list: string[], key: string, shown: boolean) {
+		return shown ? list.filter((k) => k !== key) : [...list, key];
+	}
 	const STAR = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
 
 	async function chooseRatingStars(count: 5 | 10) {
@@ -66,6 +94,10 @@
 		{ value: 'light', label: 'Light', desc: 'Bright background', bg: '#f1f3f1' },
 		{ value: 'dark', label: 'Dark', desc: 'Easy on the eyes', bg: '#111614' },
 		{ value: 'black', label: 'Black', desc: 'OLED-friendly', bg: '#000000' },
+		{ value: 'midnight', label: 'Midnight', desc: 'Deep blue', bg: '#0d1220' },
+		{ value: 'forest', label: 'Forest', desc: 'Dark green', bg: '#0f1a14' },
+		{ value: 'grape', label: 'Grape', desc: 'Dark purple', bg: '#15111f' },
+		{ value: 'sepia', label: 'Sepia', desc: 'Warm paper', bg: '#f3ead9' },
 		{ value: 'custom', label: 'Custom', desc: 'Your own colors', bg: '' }
 	];
 
@@ -739,6 +771,83 @@
 </section>
 
 <section>
+	<div class="head"><h2>Home</h2></div>
+	<p class="muted">The sections Home shows. You can also right-click a section's heading on Home.</p>
+	<div class="checks">
+		{#each HOME_SECTIONS as one (one.key)}
+			<label class="check">
+				<input type="checkbox" checked={!hiddenHome.includes(one.key)} onchange={(e) => saveHiddenList(toggleIn(hiddenHome, one.key, e.currentTarget.checked), 'home')} />
+				{one.label}
+			</label>
+		{/each}
+	</div>
+</section>
+
+<section>
+	<div class="head"><h2>Library cards</h2></div>
+	<p class="muted">The cards at the top of the library. You can also right-click a card. Hiding a tab in the sidebar leaves its card.</p>
+	<div class="checks">
+		{#each tileChoices as one (one.key)}
+			<label class="check">
+				<input type="checkbox" checked={!hiddenTiles.includes(one.key)} onchange={(e) => saveHiddenList(toggleIn(hiddenTiles, one.key, e.currentTarget.checked), 'tiles')} />
+				{one.label}
+			</label>
+		{/each}
+	</div>
+</section>
+
+<section>
+	<div class="head"><h2>Text and shape</h2></div>
+
+	<div class="look-grid">
+		<label class="look-field">
+			<span>Headings</span>
+			<select value={look.heading} onchange={(e) => setLook({ heading: e.currentTarget.value })}>
+				{#each FONTS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
+			</select>
+		</label>
+		<label class="look-field">
+			<span>Text</span>
+			<select value={look.body} onchange={(e) => setLook({ body: e.currentTarget.value })}>
+				{#each FONTS as f (f.value)}<option value={f.value}>{f.label}</option>{/each}
+			</select>
+		</label>
+	</div>
+	<div class="font-sample">
+		<strong style:font-family={fontOf(look.heading, true)}>The Apothecary Diaries</strong>
+		<span style:font-family={fontOf(look.body, false)}>Maomao has returned to her old life as a pharmacist.</span>
+	</div>
+
+	<p class="muted">Text size</p>
+	<div class="segmented" role="radiogroup" aria-label="Text size">
+		{#each TEXT_SIZES as size (size.value)}
+			<button type="button" role="radio" aria-checked={look.text === size.value} class:on={look.text === size.value} onclick={() => setLook({ text: size.value })}>{size.label}</button>
+		{/each}
+	</div>
+
+	<p class="muted">Corners</p>
+	<div class="segmented" role="radiogroup" aria-label="Corners">
+		{#each CORNERS as corner (corner.value)}
+			<button type="button" role="radio" aria-checked={look.corners === corner.value} class:on={look.corners === corner.value} style:border-radius="{corner.radius}px" onclick={() => setLook({ corners: corner.value })}>{corner.label}</button>
+		{/each}
+	</div>
+
+	<p class="muted">Poster size</p>
+	<div class="segmented" role="radiogroup" aria-label="Poster size">
+		{#each POSTER_SIZES as size (size.value)}
+			<button type="button" role="radio" aria-checked={look.posters === size.value} class:on={look.posters === size.value} onclick={() => setLook({ posters: size.value })}>{size.label}</button>
+		{/each}
+	</div>
+
+	<label class="check">
+		<input type="checkbox" checked={look.motion === 'reduced'} onchange={(e) => setLook({ motion: e.currentTarget.checked ? 'reduced' : 'full' })} />
+		Less movement (no animations or sliding)
+	</label>
+
+	<button type="button" class="btn" onclick={() => setLook({ heading: '', body: '', text: 100, corners: '', posters: 100, motion: 'full' })}>Back to Catalog's own</button>
+</section>
+
+<section>
 	<div class="head"><h2>Ratings</h2></div>
 	<p class="muted">Your ratings are out of 10 either way.</p>
 
@@ -915,6 +1024,69 @@
 		flex-direction: column;
 		gap: 14px;
 		align-items: flex-start;
+	}
+
+	.checks {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+		gap: 8px 18px;
+		width: 100%;
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		cursor: pointer;
+	}
+	.look-grid {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px 18px;
+	}
+	.look-field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 220px;
+	}
+	.look-field span {
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+	.font-sample {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 12px 14px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		width: min(100%, 520px);
+	}
+	.font-sample strong {
+		font-size: 1.4rem;
+		font-weight: 600;
+	}
+	.segmented {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: -8px;
+	}
+	.segmented button {
+		font: inherit;
+		font-size: 0.9rem;
+		padding: 6px 14px;
+		border: 1px solid var(--rule-firm);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.segmented button.on {
+		background: var(--accent);
+		border-color: var(--accent);
+		color: var(--accent-ink);
 	}
 
 	.head {

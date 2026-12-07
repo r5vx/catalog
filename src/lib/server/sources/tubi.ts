@@ -19,6 +19,7 @@ import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { ambiguousRelease } from '../seriesIdentity';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const HOUR = 60 * 60 * 1000;
@@ -73,6 +74,10 @@ function load(saved: Index, at: number) {
 	for (const [id, title, slug] of saved.films) {
 		const add = (key: string) => { if (key) films.set(key, [...(films.get(key) ?? []), id]); };
 		add(nameKey(title));
+		// Also by its name without a label at the end: "Star Abyss (Dubbed)", "… (In Color)", "…
+		// (Doblado)" never matched the film (2026-12-06). The year still has to agree.
+		const bare = title.replace(/\s*\([^()]*\)\s*$/, '');
+		if (bare && bare !== title) add(nameKey(bare));
 		const slugKey = nameKey(slug.replace(/-/g, ' '));
 		if (slugKey !== nameKey(title)) add(slugKey);
 	}
@@ -218,7 +223,8 @@ function makeCopy(id: string, stream: TubiCopy): FileOption {
 
 /* ------------------------------------------------ films */
 
-export async function tubiFilm(title: string, year: string, wait = 3000, imdbId?: string): Promise<FileOption[]> {
+/** `locked`: told when Tubi has the film but only copy-protected (DRM), which Catalog can't play. */
+export async function tubiFilm(title: string, year: string, wait = 3000, imdbId?: string, locked?: () => void): Promise<FileOption[]> {
 	try {
 		const listed = await indexWithin(wait);
 		const ids = listed?.films.get(nameKey(title)) ?? [];
@@ -227,10 +233,16 @@ export async function tubiFilm(title: string, year: string, wait = 3000, imdbId?
 		for (const id of ids.slice(0, 4)) {
 			const video = await movieOf(id);
 			if (!video) continue;
-			if (imdbId && video.imdb_id && video.imdb_id !== imdbId) continue;
-			if (!imdbId && wanted && video.year && Math.abs(video.year - wanted) > 1) continue;
+			// The same IMDb id settles it; a different one rules it out; with none, the year decides.
+			const sameFilm = Boolean(imdbId && video.imdb_id === imdbId);
+			if (imdbId && video.imdb_id && !sameFilm) continue;
+			if (!sameFilm && wanted && video.year && Math.abs(video.year - wanted) > 1) continue;
+			// A copy with no year is taken only when TMDB has one film by that name (it matched an old
+			// "The Odyssey" to 2026's, 2026-12-05).
+			if (!sameFilm && wanted && !video.year && (await ambiguousRelease(title, 'movie', year))) continue;
 			const stream = bestStream(video);
 			if (stream) return [makeCopy(id, stream)];
+			if ((video.video_resources ?? []).length) locked?.();
 		}
 	} catch (error) {
 		console.warn('[tubi] could not look for a film:', error);

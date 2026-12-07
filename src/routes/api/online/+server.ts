@@ -55,6 +55,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 /**
  * Body { action, … }:
  *   connect { join, name } this computer joins, with the join code and the name friends will see
+ *   connect { link }       or joins the person's account on another computer, with that computer's code
  *   disconnect             and leaves
  *   switches { reports, share, shared, along, autoJoin? }
  *   watching { title, year, room }   the player: which year's film is open, and its watch-together room
@@ -71,10 +72,12 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 	const profile = currentProfile();
 	if (body.action === 'connect') {
 		// A first join needs the name friends will see (coming back from "offline for now" doesn't).
+		// Linking to the person's other computer needs only that computer's code (no name, no join code).
+		const link = String(body.link ?? '').trim();
 		const name = String(body.name ?? '').trim();
-		if (!onlineJoined() && !name) return error(400, 'Type the name your friends will see');
-		const answer = await connectOnline(String(body.join ?? ''), name, profile);
-		if (!answer.ok) return error(answer.status === 403 ? 403 : 502, answer.error);
+		if (!onlineJoined() && !name && !link) return error(400, 'Type the name your friends will see');
+		const answer = await connectOnline(String(body.join ?? ''), name, profile, link);
+		if (!answer.ok) return error(answer.status === 403 || answer.status === 404 ? answer.status : 502, answer.error);
 		return json({ ok: true });
 	}
 	if (body.action === 'disconnect') {

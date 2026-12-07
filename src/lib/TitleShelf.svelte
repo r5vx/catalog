@@ -59,7 +59,7 @@
 
 	ul.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(130px * var(--poster-scale, 1)), 1fr));
 		overflow: visible;
 	}
 

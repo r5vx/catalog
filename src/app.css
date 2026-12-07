@@ -63,7 +63,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme='light']):not([data-theme='black']) {
+	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']) {
 		--paper: #111614;
 		--surface: #181f1c;
 		--surface-2: #1f2724;
@@ -129,6 +129,106 @@
 	color-scheme: dark;
 }
 
+/* More themes (Settings → Personalization → Theme). Each sets every colour above. */
+:root[data-theme='midnight'] {
+	--paper: #0d1220;
+	--surface: #141b2d;
+	--surface-2: #1b2438;
+	--sunk: #090d18;
+	--ink: #e6ebf5;
+	--ink-soft: #a2adc4;
+	--ink-faint: #6f7a93;
+	--rule: #263049;
+	--rule-firm: #36425f;
+	--accent-bg: #2a1c2e;
+	--good: #7fb3a0;
+	--good-bg: #13221f;
+	--warn: #d9ab55;
+	--warn-bg: #2a2314;
+	--accent-ink: #1a1011;
+	--logo-dot: #e994c2;
+	--shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px -14px rgb(0 0 0 / 80%);
+	color-scheme: dark;
+}
+
+:root[data-theme='forest'] {
+	--paper: #0f1a14;
+	--surface: #15231b;
+	--surface-2: #1c2d23;
+	--sunk: #0a120d;
+	--ink: #e4efe6;
+	--ink-soft: #a1b5a6;
+	--ink-faint: #6d8372;
+	--rule: #24382b;
+	--rule-firm: #33503d;
+	--accent-bg: #2b1d22;
+	--good: #8cc79d;
+	--good-bg: #142619;
+	--warn: #dcb15a;
+	--warn-bg: #2a2414;
+	--accent-ink: #1a1011;
+	--logo-dot: #e994c2;
+	--shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px -14px rgb(0 0 0 / 80%);
+	color-scheme: dark;
+}
+
+:root[data-theme='grape'] {
+	--paper: #15111f;
+	--surface: #1d1729;
+	--surface-2: #261f35;
+	--sunk: #0f0c17;
+	--ink: #ece7f5;
+	--ink-soft: #b0a6c4;
+	--ink-faint: #7c7290;
+	--rule: #2e2640;
+	--rule-firm: #403556;
+	--accent-bg: #2e1a2c;
+	--good: #8fc4a4;
+	--good-bg: #17241d;
+	--warn: #d9ab55;
+	--warn-bg: #2a2314;
+	--accent-ink: #1a1011;
+	--logo-dot: #e994c2;
+	--shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px -14px rgb(0 0 0 / 80%);
+	color-scheme: dark;
+}
+
+:root[data-theme='sepia'] {
+	--paper: #f3ead9;
+	--surface: #fbf5e9;
+	--surface-2: #ece1cc;
+	--sunk: #e5d8bf;
+	--ink: #2e2418;
+	--ink-soft: #5e4f3b;
+	--ink-faint: #8a7a62;
+	--rule: #dccdb2;
+	--rule-firm: #c4b293;
+	--accent-ink: #141414;
+	--accent-bg: #f3dfe0;
+	--good: #4f6b3f;
+	--good-bg: #e6ead6;
+	--warn: #8a5d14;
+	--warn-bg: #f4e6c8;
+	--logo-dot: #c25f8f;
+	--shadow: 0 1px 2px rgb(46 36 24 / 8%), 0 6px 20px -12px rgb(46 36 24 / 28%);
+	color-scheme: light;
+}
+
+/* Text size (look.ts): everything sized in rem follows the page's own size. */
+html {
+	font-size: calc(100% * var(--text-scale, 1));
+}
+
+/* Less movement (look.ts): no animations or transitions, except loading spinners. */
+:root[data-motion='reduced'] *:not([class*='spin']),
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+	animation-duration: 0.01ms !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0.01ms !important;
+	scroll-behavior: auto !important;
+}
+
 * {
 	box-sizing: border-box;
 }
@@ -163,7 +263,7 @@ body {
 	background: var(--paper);
 	color: var(--ink);
 	font-family: var(--body);
-	font-size: 15px;
+	font-size: calc(15px * var(--text-scale, 1));
 	line-height: 1.55;
 	-webkit-font-smoothing: antialiased;
 }

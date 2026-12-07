@@ -55,7 +55,8 @@
 	let playYear = $state('');
 	let continuing = $state<{ season: number; episode: number } | null>(null);
 	let playerList = $state<PlayerList | null>(null);
-	let season = $state(0);
+	/** -1 until known (0 is Specials: "!season" left Specials unclickable, Doraemon 2026-12-06). */
+	let season = $state(-1);
 	let episodes = $state<Episode[]>([]);
 	let loading = $state(false);
 	/**
@@ -67,6 +68,27 @@
 	let row: HTMLElement | undefined = $state();
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
+
+	/*
+	 * The show's films, at the front of its Specials tab (owner, 2026-12-06: "all the movies / ovas
+	 * for an anime to be in the anime's specials tab"); Browse leaves them out of its anime shelves.
+	 * Each plays as a film; right-click opens its own page.
+	 */
+	type Film = { id: number; title: string; year: number | null; backdrop: string | null; overview: string };
+	let films = $state<Film[]>([]);
+	$effect(() => {
+		const id = show?.showId;
+		films = [];
+		if (!id) return;
+		let stale = false;
+		fetch(`/api/tv/films?show=${id}`)
+			.then((r) => (r.ok ? r.json() : []))
+			.then((list: Film[]) => {
+				if (!stale) films = list;
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
 
 	// The show's seasons, then (a second later, as on the TV) the player's own list.
 	$effect(() => {
@@ -131,7 +153,9 @@
 		};
 	});
 
-	const seasons = $derived(playerList?.seasons ?? show?.seasons ?? []);
+	const listed = $derived(playerList?.seasons ?? show?.seasons ?? []);
+	/** A show with films but no specials of its own still gets a Specials tab, for them. */
+	const seasons = $derived(films.length && !listed.some((s) => s.number === 0) ? [...listed, { number: 0, count: 0 }] : listed);
 	const episodeTitle = $derived(playerList?.title ?? playTitle);
 
 	/** A season of the player's own list: its names as the player shows them, and how far through each. */
@@ -156,7 +180,9 @@
 		// (Specials don't count: The Apothecary Diaries is TMDB's one season of 60 plus 57 specials, and
 		// had no pictures at all.)
 		const regular = base?.seasons.filter((s) => s.number > 0) ?? [];
-		const whole = !same && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
+		// (Never for Specials: Doraemon's specials took the pictures, lengths and places of season 1's
+		// first episodes, TMDB having the show as one season of 1,553, 2026-12-06.)
+		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
 		const tmdb: Episode[] = from
 			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
@@ -183,7 +209,13 @@
 		const base = show;
 		const wanted = season;
 		const list = playerList;
-		if (!base || !wanted || holding) return;
+		if (!base || wanted < 0 || holding) return;
+		// (Specials made only for the films: no episodes to ask for.)
+		if (wanted === 0 && !(list?.seasons ?? base.seasons).some((s) => s.number === 0)) {
+			episodes = [];
+			loading = false;
+			return;
+		}
 		let stale = false;
 		loading = true;
 		const got = list
@@ -220,6 +252,15 @@
 		if (row) row.scrollBy({ left: direction * row.clientWidth * 0.8, behavior: 'smooth' });
 	}
 
+	function filmMenu(event: MouseEvent, film: Film) {
+		const href = playHref(film.title, 'movie', film.year ? String(film.year) : null);
+		menuItems = [
+			{ label: `Play ${film.title}`, run: () => window.location.assign(href) },
+			{ label: 'View details', run: () => window.location.assign(`/title/tmdb/${encodeURIComponent(`movie:${film.id}`)}`) }
+		];
+		at = menuAt(event, menuItems.length);
+	}
+
 	function episodeMenu(event: MouseEvent, ep: Episode) {
 		const href = playHref(episodeTitle, 'tv', playYear || null, season, ep.episode);
 		menuItems = [
@@ -235,7 +276,7 @@
 	<section class="episodes">
 		<div class="head">
 			<h2 class="label">Episodes</h2>
-			{#if episodes.length > 4}
+			{#if episodes.length + (season === 0 ? films.length : 0) > 4}
 				<span class="arrows">
 					<button type="button" class="arrow" aria-label="Earlier episodes" onclick={() => scrollBy(-1)}>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
@@ -251,14 +292,34 @@
 			<div class="seasons">
 				{#each seasons as one (one.number)}
 					<button type="button" class="chip" class:on={season === one.number} onclick={() => season = one.number}>
-						{one.number === 0 ? 'Specials' : `Season ${one.number}`}
+						{one.number === 0 ? (films.length ? 'Specials and Movies' : 'Specials') : `Season ${one.number}`}
 					</button>
 				{/each}
 			</div>
 		{/if}
 
-		{#if episodes.length && !holding}
+		{#if (episodes.length || (season === 0 && films.length)) && !holding}
+			<!-- Specials: the show's films first, then its own specials, in one row. A new row for each
+			     tab: scroll snapping kept the old tab's first episode in view, past all the films. -->
+			{#key season}
 			<ul class="row" bind:this={row}>
+				{#each season === 0 ? films : [] as film (film.id)}
+					<li>
+						<a
+							class="ep"
+							href={playHref(film.title, 'movie', film.year ? String(film.year) : null)}
+							title={film.overview || undefined}
+							oncontextmenu={(event) => filmMenu(event, film)}
+						>
+							<span class="still">
+								{#if film.backdrop}<img src={film.backdrop} alt="" loading="lazy" />{/if}
+								<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+							</span>
+							<span class="name">{film.title}</span>
+							<span class="meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
+						</a>
+					</li>
+				{/each}
 				{#each episodes as ep (ep.episode)}
 					<li data-episode={ep.episode}>
 						{#if aired(ep) && !ep.missing}
@@ -294,7 +355,8 @@
 					</li>
 				{/each}
 			</ul>
-		{:else if loading || holding}
+			{/key}
+		{:else if (loading || holding) && !(season === 0 && films.length)}
 			<p class="note faint">Loading episodes…</p>
 		{/if}
 	</section>
@@ -384,6 +446,8 @@
 		gap: 14px;
 		overflow-x: auto;
 		scroll-snap-type: x proximity;
+		/* (A tab's new cards put in front kept an old card in view: Specials opened scrolled to its end.) */
+		overflow-anchor: none;
 	}
 	li {
 		flex: 0 0 220px;

@@ -1,11 +1,16 @@
-import { searchTmdb, trendingTmdb, trendingAnimeTmdb, trendingPeopleTmdb, searchPeopleTmdb, hasTmdbKey, type BrowseFilters } from './tmdb';
+import { searchTmdb, trendingTmdb, trendingAnimeTmdb, trendingPeopleTmdb, searchPeopleTmdb, hasTmdbKey, browseShowsAdult, type BrowseFilters } from './tmdb';
 export { trendingPeopleTmdb, searchPeopleTmdb };
 import { normalizeTitle, withoutQualifier, type SearchResult } from './types';
 import { watchRegion as getWatchRegion } from './providers';
 import { hasNumberToSwap, numbersAsDigits } from '../../numberWords';
 import { keepBounded } from '../boundedCache';
+import { filmHasShow, noteShows, showKeysReady } from '../showFilms';
+import { readSettings } from '../settings';
 
-export { hasTmdbKey };
+/** Browse → Filter "Films under their show" (on unless turned off): an anime's films are in its Specials tab, not beside it. */
+export const browseGroupsFilms = () => readSettings().browseFilmsApart !== '1';
+
+export { hasTmdbKey, browseShowsAdult };
 export type { SearchResult, BrowseFilters };
 
 const ARTICLES = /^(the|a|an)\s+/;
@@ -312,7 +317,7 @@ export async function browsePage(
 	filters?: BrowseFilters
 ): Promise<SearchResult[]> {
 	const filterKey = filters ? `${filters.yearFrom ?? ''}-${filters.yearTo ?? ''}-${filters.sort ?? ''}-${filters.genre ?? ''}` : '';
-	const key = `${category}:${mode}:${page}:${region ?? ''}:${filterKey}`;
+	const key = `${category}:${mode}:${page}:${region ?? ''}:${filterKey}:${browseShowsAdult() ? 'adult' : ''}:${browseGroupsFilms() ? 'grouped' : ''}`;
 	const cached = browseCache.get(key);
 	if (cached && Date.now() - cached.time < BROWSE_TTL) return cached.data;
 	// Older than that: shown straight away, and fetched fresh behind it for next time.
@@ -344,11 +349,21 @@ async function fetchBrowsePage(
 	filters?: BrowseFilters
 ): Promise<SearchResult[]> {
 	let data: SearchResult[];
-	if (category === 'anime') data = await trendingAnimeTmdb(page, mode, filters);
+	if (category === 'anime') {
+		data = await trendingAnimeTmdb(page, mode, filters);
+		// A film with a show of its own is in that show's Specials tab instead (showFilms.ts).
+		if (browseGroupsFilms()) {
+			await showKeysReady();
+			noteShows(data.filter((r) => r.kind !== 'Movie').map((r) => r.title));
+			data = data.filter((r) => r.kind !== 'Movie' || !filmHasShow(r.title));
+		}
+	}
 	else if (category === 'movies') data = await trendingTmdb('movie', page, mode, region, filters);
 	else if (category === 'tv') data = await trendingTmdb('tv', page, mode, region, filters);
 	else data = [];
-	return data;
+	// Each title once (a repeat stopped Browse with a page error, 2026-12-06).
+	const seen = new Set<string>();
+	return data.filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key)));
 }
 
 /**

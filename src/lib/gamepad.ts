@@ -20,7 +20,20 @@ import { startRemoteKeys, tvPlayer } from './tv';
 
 /** Standard button numbers (Chromium maps Xbox, PlayStation and most others to these). */
 const BUTTON = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const STICK = 0.5;
+/*
+ * The stick counts as pushed past STICK and as let go only back under STICK_BACK, so a stick that
+ * drifts near the edge doesn't press again and again. A friend's Erased went back 10 s four times
+ * in a row with nobody touching anything, every jump marked as pressed (2026-12-06): a drifting
+ * stick, or a device that isn't a controller at all, read as "left". In the player the stick
+ * doesn't skip any more (the D-pad and shoulder buttons do), and only controllers the browser
+ * knows the layout of ("standard" mapping: Xbox, PlayStation and most others) are read.
+ */
+const STICK = 0.75;
+const STICK_BACK = 0.35;
+const stickHeld = { up: false, down: false, left: false, right: false };
+/** When the controller last pressed something (the player's stop log says "controller" for its jumps). */
+let lastPress = 0;
+export const padPressedAt = () => lastPress;
 /** Holding a direction: the first repeat after this long, then one every REPEAT_EVERY. */
 const REPEAT_AFTER = 400;
 const REPEAT_EVERY = 130;
@@ -47,6 +60,7 @@ const remote = () =>
 	(window as unknown as { __catalogTv?: { back: () => string; menu: () => void } }).__catalogTv;
 
 function press(name: string) {
+	lastPress = performance.now();
 	switch (name) {
 		case 'up':
 		case 'down':
@@ -106,15 +120,26 @@ function use() {
 }
 
 function poll() {
-	const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected);
+	const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === 'standard');
 	if (!pad) return;
 	const down = (i: number) => Boolean(pad.buttons[i]?.pressed);
 	const [sx = 0, sy = 0] = pad.axes;
+	// Pushed past STICK: pressed (and repeats while held there). Between STICK_BACK and STICK after
+	// a push: still held, but no repeats; it presses again only after coming back under STICK_BACK.
+	const latched = new Set<string>();
+	const stick = (name: keyof typeof stickHeld, value: number) => {
+		stickHeld[name] = stickHeld[name] ? value > STICK_BACK : value > STICK;
+		if (stickHeld[name] && value <= STICK) latched.add(name);
+		return stickHeld[name] && value > STICK;
+	};
+	const sticks = { up: stick('up', -sy), down: stick('down', sy), left: stick('left', -sx), right: stick('right', sx) };
+	// (In the player the stick neither skips nor brings up the controls: only the D-pad does.)
+	const useStick = !inPlayer();
 	const now: Record<string, boolean> = {
-		up: down(BUTTON.UP) || sy < -STICK,
-		down: down(BUTTON.DOWN) || sy > STICK,
-		left: down(BUTTON.LEFT) || sx < -STICK,
-		right: down(BUTTON.RIGHT) || sx > STICK,
+		up: down(BUTTON.UP) || (useStick && sticks.up),
+		down: down(BUTTON.DOWN) || (useStick && sticks.down),
+		left: down(BUTTON.LEFT) || (useStick && sticks.left),
+		right: down(BUTTON.RIGHT) || (useStick && sticks.right),
 		a: down(BUTTON.A),
 		b: down(BUTTON.B),
 		x: down(BUTTON.X),
@@ -127,6 +152,7 @@ function poll() {
 	};
 	const t = performance.now();
 	for (const [name, isDown] of Object.entries(now)) {
+		if (!isDown && latched.has(name) && useStick) continue;
 		if (!isDown) {
 			held.delete(name);
 			continue;
@@ -159,7 +185,7 @@ export function startGamepad(): void {
 		timer = undefined;
 		held.clear();
 		if (document.hidden || !document.hasFocus()) return;
-		if ([...navigator.getGamepads()].some((pad) => pad?.connected)) {
+		if ([...navigator.getGamepads()].some((pad) => pad?.connected && pad.mapping === 'standard')) {
 			startRemoteKeys();
 			timer = setInterval(poll, 16);
 		}

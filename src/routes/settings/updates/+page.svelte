@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { untrack } from 'svelte';
 	import type { LayoutData } from '../$types';
 
@@ -161,8 +162,12 @@
 
 	async function installNow() {
 		installing = true;
+		showUpdating(release.version);
 		const response = await fetch('/api/update?action=install', { method: 'POST' }).catch(() => null);
-		if (!response?.ok) installing = false;
+		if (!response?.ok) {
+			installing = false;
+			updating.version = null;
+		}
 	}
 
 	let installing = $state(false);

@@ -15,6 +15,7 @@
 	import { canKeep, kept, keepOnPhone, refreshKept, removeFromPhone, stopKeeping } from '$lib/phoneKeep.svelte';
 	import { inPhoneApp } from '$lib/phoneApp';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import DownloadTitle from '$lib/DownloadTitle.svelte';
 
 	type Download = {
 		id: number;
@@ -46,10 +47,24 @@
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
+	/** With nothing downloaded: what's being watched and what's wanted, each with the title page's Download. */
+	type Suggestion = { title: string; type: 'movie' | 'tv'; year: string; poster: string | null; why: string };
+	let suggestions = $state<Suggestion[]>([]);
+	let suggestionsAsked = false;
+	async function loadSuggestions() {
+		if (suggestionsAsked) return;
+		suggestionsAsked = true;
+		const answer = await fetch('/api/downloads/suggestions')
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		suggestions = answer?.suggestions ?? [];
+	}
+
 	async function load() {
 		try {
 			const answer = await fetch('/api/downloads').then((r) => (r.ok ? r.json() : Promise.reject()));
 			downloads = answer.downloads;
+			if (!answer.downloads.length) void loadSuggestions();
 			free = answer.free;
 			failed = false;
 		} catch {
@@ -311,6 +326,23 @@
 		<p class="faint">{failed ? "Downloads can't be reached right now." : 'Loading…'}</p>
 	{:else if !downloads.length}
 		<p class="faint">Nothing downloaded yet. Download on a title's page (a film, a season or a whole show), or in the player, keeps it here to watch without the internet.</p>
+		{#if suggestions.length}
+			<section class="suggested">
+				<h2>Suggested</h2>
+				<ul>
+					{#each suggestions as s (`${s.type}|${s.title}`)}
+						<li>
+							<span class="poster">{#if s.poster}<img src={s.poster} alt="" loading="lazy" />{/if}</span>
+							<span class="what">
+								<strong>{s.title}{s.year ? ` (${s.year})` : ''}</strong>
+								<span class="faint small">{s.why}</span>
+							</span>
+							<span class="actions"><DownloadTitle title={s.title} type={s.type} year={s.year || null} poster={s.poster} /></span>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 	{:else}
 		<ul>
 			{#each downloads as d (d.id)}
@@ -420,6 +452,33 @@
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
+	.suggested h2 {
+		margin: 6px 0 10px;
+		font-size: 1.05rem;
+	}
+	.suggested ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+		gap: 10px;
+	}
+	.suggested .what {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.suggested .what strong {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		line-height: 1.25;
+	}
 	.ahead {
 		display: flex;
 		flex-direction: column;

@@ -1,0 +1,514 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+
+	/*
+	 * Inventory (src/lib/server/inventory.ts): every TMDB film and show, most popular first, checked
+	 * on each source. What each source was found to have, Catalog's total (on any source), each
+	 * source's own whole list where it publishes one, any past day, and the titles themselves.
+	 */
+	type Lane = { name: string; asked: number; has: number; perHour: number | null; restingUntil: number | null; makingList: boolean; problem: string; done: boolean };
+	type Status = { running: boolean; stopping: boolean; scope: 'top' | 'all'; on: string | null; note: string; error: string; detailsLeft: number | null; lanes: Lane[] };
+	type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed?: number; problem: string };
+	type Report = {
+		day: string;
+		firstDay: string | null;
+		exportDay: string | null;
+		titles: { listed: number; ranked: number; lookedUp: number; films: number; shows: number };
+		sources: SourceCount[];
+		bands: { from: number; to: number | null; asked: number; has: number }[];
+		extras: { source: string; count: number }[];
+		sizes: { source: string; what: string; n: number }[];
+	};
+	type Row = { kind: string; id: number; title: string; year: string; votes: number; rank: number | null; sources: string; firstSeen: string | null; lastSeen: string | null };
+
+	const today = () => new Date().toLocaleDateString('en-CA');
+	const nf = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
+	const pct = (part: number, whole: number | null | undefined) => (whole ? `${((100 * part) / whole).toFixed(part / whole < 0.1 ? 1 : 0)}%` : '');
+	const time = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+	let status = $state<Status | null>(null);
+	let report = $state<Report | null>(null);
+	let scope = $state<'top' | 'all'>('top');
+	let day = $state(today());
+	let view = $state<'sources' | 'titles'>('sources');
+	let problem = $state('');
+
+	async function loadStatus() {
+		const answer = await fetch('/api/owner/inventory?view=status').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (!answer) return;
+		status = answer;
+		if (answer.running) scope = answer.scope;
+		else if (answer.on === 'all' || answer.on === 'top') scope = answer.on;
+	}
+
+	async function loadReport() {
+		const answer = await fetch(`/api/owner/inventory?view=report&day=${day}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (answer) {
+			report = answer;
+			problem = '';
+		} else problem = "The inventory couldn't be read.";
+	}
+
+	async function act(action: 'start' | 'stop') {
+		const answer = await fetch('/api/owner/inventory', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action, scope })
+		}).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (answer) status = answer;
+	}
+
+	/** Sources sent to be checked again (their check was fixed), by name. */
+	let rechecking = $state<Record<string, number>>({});
+	async function recheck(source: string) {
+		const answer = await fetch('/api/owner/inventory', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'recheck', source })
+		}).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (answer) rechecking = { ...rechecking, [source]: answer.rechecking ?? 0 };
+	}
+
+	onMount(() => {
+		void loadStatus();
+		void loadReport();
+		const fast = setInterval(() => void loadStatus(), 3000);
+		const slow = setInterval(() => {
+			if (status?.running && day === today()) void loadReport();
+		}, 20_000);
+		return () => {
+			clearInterval(fast);
+			clearInterval(slow);
+		};
+	});
+
+	/* ------------------------------------------------------------ the numbers */
+
+	const catalog = $derived(report?.sources.find((s) => s.source === 'Any source'));
+	const sources = $derived(report?.sources.filter((s) => s.source !== 'Any source') ?? []);
+	const isToday = $derived(day === today());
+	/** How many titles the check goes through: the 200,000 most popular, or everything TMDB lists. */
+	const scopeTotal = $derived(scope === 'all' ? (report?.titles.ranked ?? 0) : Math.min(200_000, report?.titles.ranked || 200_000));
+	const checked = $derived(catalog?.asked ?? 0);
+
+	/** A source's own whole list (films and shows), where it publishes one. */
+	function wholeList(source: string): number | null {
+		const parts = (report?.sizes ?? []).filter((s) => s.source === source && (s.what === 'movies' || s.what === 'shows'));
+		return parts.length ? parts.reduce((a, s) => a + s.n, 0) : null;
+	}
+	const lane = (source: string) => status?.lanes.find((l) => l.name === source);
+	function stateOf(source: SourceCount): string {
+		const l = lane(source.source);
+		if (status?.running && l) {
+			if (l.makingList) return 'Getting its list ready';
+			if (l.restingUntil) return `Not answering, trying again at ${time(l.restingUntil)}`;
+			if (l.done) return 'Up to date';
+			return l.perHour ? `${nf(l.perHour)} an hour` : 'Checking';
+		}
+		return source.problem && isToday ? 'Not answering lately' : '';
+	}
+	const runningLine = $derived.by(() => {
+		if (!status?.running) return '';
+		if (status.stopping) return 'Stopping…';
+		if (status.note) return status.note;
+		const details = lane('details');
+		return details?.perHour ? `About ${nf(details.perHour)} titles an hour` : 'Starting';
+	});
+
+	/* ------------------------------------------------------------ titles */
+
+	let listSource = $state('any');
+	let listKind = $state('');
+	let listSearch = $state('');
+	let offset = $state(0);
+	let rows = $state<Row[]>([]);
+	let total = $state(0);
+	let listing = $state(false);
+	let listAsked = 0;
+
+	async function loadList() {
+		const asked = ++listAsked;
+		listing = true;
+		const query = new URLSearchParams({ view: 'list', source: listSource, day, kind: listKind, search: listSearch, offset: String(offset) });
+		const answer = await fetch(`/api/owner/inventory?${query}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (asked !== listAsked) return;
+		listing = false;
+		rows = answer?.rows ?? [];
+		total = answer?.total ?? 0;
+	}
+
+	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		if (view !== 'titles') return;
+		void listSource;
+		void listKind;
+		void day;
+		void offset;
+		const typed = listSearch;
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(() => void loadList(), typed ? 300 : 0);
+	});
+
+	function showTitles(source: string) {
+		listSource = source;
+		offset = 0;
+		view = 'titles';
+	}
+
+	const csvHref = $derived(`/api/owner/inventory?${new URLSearchParams({ view: 'csv', source: listSource, day, kind: listKind, search: listSearch })}`);
+</script>
+
+<section class="inventory">
+	<h2>Inventory</h2>
+	<p class="faint small">
+		Each film and show on TMDB is looked for on every source, most popular first. "Found" is what's been found so far: it grows as the check goes further down the list.
+	</p>
+
+	<div class="tiles">
+		<div class="tile">
+			<span class="tile-name">Catalog has</span>
+			<strong class="tile-number">{report ? nf(catalog?.has) : '—'}</strong>
+			<span class="faint small">{report ? `${nf(catalog?.films)} films · ${nf(catalog?.shows)} shows${isToday ? '' : ` on ${day}`}` : 'Loading…'}</span>
+		</div>
+		<div class="tile">
+			<span class="tile-name">TMDB titles checked</span>
+			<strong class="tile-number">{report ? nf(checked) : '—'}</strong>
+			<span class="faint small">{report ? `of ${nf(scopeTotal)}${scope === 'top' ? ' most popular' : ''}` : 'Loading…'}</span>
+			<div class="meter" aria-hidden="true"><div style:width={`${scopeTotal && report ? Math.min(100, (100 * checked) / scopeTotal) : 0}%`}></div></div>
+		</div>
+		<div class="tile">
+			<span class="tile-name">The check</span>
+			<strong class="tile-state" class:on={status?.running}>{status?.running ? 'Running' : 'Stopped'}</strong>
+			<div class="controls">
+				<select bind:value={scope} disabled={status?.running} aria-label="Which titles">
+					<option value="top">200,000 most popular</option>
+					<option value="all">Every TMDB title</option>
+				</select>
+				{#if status?.running}
+					<button type="button" class="btn" onclick={() => act('stop')} disabled={status.stopping}>Stop</button>
+				{:else}
+					<button type="button" class="btn btn-primary" onclick={() => act('start')}>{checked ? 'Carry on' : 'Start'}</button>
+				{/if}
+			</div>
+			<span class="faint small">{runningLine || 'Runs while Catalog is open'}</span>
+		</div>
+	</div>
+	{#if status?.error}<p class="msg bad">{status.error}</p>{/if}
+	{#if problem}<p class="msg bad">{problem}</p>{/if}
+
+	<div class="views" role="tablist" aria-label="Inventory view">
+		<button type="button" role="tab" aria-selected={view === 'sources'} class:active={view === 'sources'} onclick={() => (view = 'sources')}>By source</button>
+		<button type="button" role="tab" aria-selected={view === 'titles'} class:active={view === 'titles'} onclick={() => (view = 'titles')}>Titles</button>
+		<span class="day">
+			<span class="faint small">Counts on</span>
+			<input type="date" bind:value={day} max={today()} min={report?.firstDay ?? undefined} onchange={() => { offset = 0; void loadReport(); }} aria-label="Day" />
+			{#if !isToday}<button type="button" class="link" onclick={() => { day = today(); offset = 0; void loadReport(); }}>Today</button>{/if}
+		</span>
+	</div>
+
+	{#if view === 'sources'}
+		<div class="table-wrap">
+		<table>
+			<thead>
+				<tr>
+					<th>Source</th>
+					<th class="num" title="TMDB titles found on this source so far">Found</th>
+					<th class="num" title="TMDB titles looked for on this source so far">Looked for</th>
+					<th class="num" title="Everything the source lists, where it publishes a list">Its whole list</th>
+					<th></th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each sources as s (s.source)}
+					{@const whole = wholeList(s.source)}
+					<tr>
+						<td><button type="button" class="link" onclick={() => showTitles(s.source)}>{s.source}</button></td>
+						<td class="num">
+							<strong>{nf(s.has)}</strong>
+							<span class="faint small sub">{nf(s.films)} films · {nf(s.shows)} shows</span>
+							{#if s.listed}<span class="faint small sub" title="On {s.source}, but only copy-protected, which Catalog can't play">+{nf(s.listed)} protected</span>{/if}
+						</td>
+						<td class="num">{s.asked === null ? '' : nf(s.asked)}</td>
+						<td class="num">
+							{#if whole}{nf(whole)}<span class="faint small sub">{pct(s.has + (s.listed ?? 0), whole)} found so far</span>{:else}<span class="faint">—</span>{/if}
+						</td>
+						<td class="faint small state">
+							{stateOf(s)}
+							{#if isToday && s.asked}
+								<span class="again">
+									{#if rechecking[s.source] !== undefined}{nf(rechecking[s.source])} to check again{:else}<button type="button" class="link small" title="Ask this source about every title again (after its check was fixed). Nothing else is redone." onclick={() => recheck(s.source)}>Check again</button>{/if}
+								</span>
+							{/if}
+						</td>
+					</tr>
+				{:else}
+					<tr><td colspan="5" class="faint">{report ? 'Nothing checked yet.' : 'Loading…'}</td></tr>
+				{/each}
+			</tbody>
+		</table>
+		</div>
+		<p class="faint small">
+			Showbox, 7Movies, Movy, Vidfast and Rive are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.
+		</p>
+
+		{#if report?.bands.length}
+			<details>
+				<summary>How much Catalog has, by how popular</summary>
+				<ul class="plain">
+					{#each report.bands as band (band.from)}
+						<li>Titles {nf(band.from)}–{band.to === null ? 'end' : nf(band.to)}: <strong>{pct(band.has, band.asked)}</strong> <span class="faint">({nf(band.has)} of {nf(band.asked)} checked)</span></li>
+					{/each}
+				</ul>
+			</details>
+		{/if}
+
+		{#if report?.extras.length}
+			<h3>Live TV and replays</h3>
+			<ul class="plain">
+				{#each report.extras as extra (extra.source)}<li>{extra.source}s: <strong>{nf(extra.count)}</strong></li>{/each}
+			</ul>
+		{/if}
+		{#if report}
+			<p class="faint small">TMDB list of {report.exportDay ?? '—'}: {nf(report.titles.films)} films and {nf(report.titles.shows)} shows in all.</p>
+		{/if}
+	{:else}
+		<div class="filters">
+			<select bind:value={listSource} onchange={() => (offset = 0)} aria-label="Source">
+				<option value="any">Everything Catalog has</option>
+				{#each sources as s (s.source)}<option value={s.source}>{s.source}</option>{/each}
+			</select>
+			<select bind:value={listKind} onchange={() => (offset = 0)} aria-label="Films or shows">
+				<option value="">Films and shows</option>
+				<option value="movie">Films</option>
+				<option value="tv">Shows</option>
+			</select>
+			<input type="search" placeholder="Title" bind:value={listSearch} oninput={() => (offset = 0)} aria-label="Search titles" />
+			<a class="btn" href={csvHref} download>Download CSV</a>
+		</div>
+		<p class="faint small">{listing ? 'Looking…' : `${nf(total)} titles${total > 100 ? `, ${nf(offset + 1)}–${nf(Math.min(offset + 100, total))} shown` : ''}`}</p>
+		{#if rows.length}
+			<table>
+				<thead><tr><th>Title</th><th>Year</th><th>On</th><th>Found</th></tr></thead>
+				<tbody>
+					{#each rows as row (row.kind + row.id)}
+						<tr>
+							<td>
+								<a class="title-link" href="/title/tmdb/{row.kind === 'movie' ? 'movie' : 'tv'}%3A{row.id}">{row.title || `TMDB ${row.id}`}</a>
+								{#if row.kind === 'tv'}<span class="faint small"> show</span>{/if}
+							</td>
+							<td class="tabular">{row.year}</td>
+							<td class="small">{row.sources}</td>
+							<td class="faint small tabular">{row.firstSeen ?? ''}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+			<div class="filters">
+				<button type="button" class="btn" disabled={offset === 0} onclick={() => (offset = Math.max(0, offset - 100))}>Previous</button>
+				<button type="button" class="btn" disabled={offset + 100 >= total} onclick={() => (offset += 100)}>Next</button>
+			</div>
+		{/if}
+	{/if}
+</section>
+
+<style>
+	.inventory {
+		display: grid;
+		gap: 0.9rem;
+	}
+
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		gap: 10px;
+	}
+
+	.tile {
+		display: grid;
+		gap: 4px;
+		align-content: start;
+		padding: 14px 16px;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+
+	.tile-name {
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+
+	.tile-number {
+		font-size: 1.7rem;
+		line-height: 1.1;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.tile-state {
+		font-size: 1.15rem;
+	}
+
+	.tile-state.on {
+		color: var(--accent);
+	}
+
+	.controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-block: 2px;
+	}
+
+	.meter {
+		height: 6px;
+		margin-top: 4px;
+		border-radius: 3px;
+		background: var(--sunk);
+		overflow: hidden;
+	}
+
+	.meter div {
+		height: 100%;
+		background: var(--accent);
+	}
+
+	.views {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		border-bottom: 1px solid var(--rule);
+		padding-bottom: 8px;
+	}
+
+	.views button {
+		border: 1px solid transparent;
+		background: none;
+		color: var(--ink-soft);
+		font: inherit;
+		padding: 6px 12px;
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+	}
+
+	.views button.active {
+		background: var(--accent-bg);
+		border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+		color: var(--accent);
+	}
+
+	.day {
+		margin-left: auto;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		align-items: center;
+	}
+
+	.filters select,
+	.filters input,
+	.controls select {
+		width: auto;
+		flex: 0 1 210px;
+		min-width: 0;
+	}
+
+	.day > span {
+		white-space: nowrap;
+	}
+
+	.day input {
+		width: auto;
+	}
+
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.92rem;
+	}
+
+	th,
+	td {
+		padding: 8px;
+		border-bottom: 1px solid var(--rule);
+		text-align: left;
+		vertical-align: top;
+	}
+
+	th {
+		font-weight: 600;
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+
+	.num {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	.sub {
+		display: block;
+	}
+
+	th.num {
+		white-space: normal;
+	}
+
+	.state {
+		min-width: 8rem;
+	}
+
+	.again {
+		display: block;
+	}
+
+	.table-wrap {
+		overflow-x: auto;
+	}
+
+	h3 {
+		margin: 0.4rem 0 0;
+		font-size: 1rem;
+	}
+
+	details summary {
+		cursor: pointer;
+		color: var(--ink-soft);
+	}
+
+	.plain {
+		margin: 0.4rem 0 0;
+		padding-left: 1.1rem;
+		display: grid;
+		gap: 2px;
+	}
+
+	.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		color: var(--accent);
+		font: inherit;
+		cursor: pointer;
+		text-align: left;
+	}
+
+	td.tabular {
+		white-space: nowrap;
+	}
+
+	.title-link {
+		color: inherit;
+	}
+
+	.title-link:hover {
+		color: var(--accent);
+	}
+</style>

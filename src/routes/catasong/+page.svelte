@@ -54,6 +54,15 @@
 	const endlessStreak = $derived(endless && (endless.mode ?? 'typed') === answerMode ? endless.streak : 0);
 	const endlessBest = $derived(endless?.bests?.[answerMode] ?? endless?.best ?? 0);
 	const game = $derived(endlessMode ? endless : today);
+	/**
+	 * The round whose four choices were on screen: answered after that, it counts as multiple choice
+	 * (owner, 2026-12-05: switching to see the four and back to type one kept a typed streak).
+	 */
+	const roundKey = $derived(endlessMode && endless ? endless.token : `day|${data.genre}`);
+	let sawChoicesFor = $state<string | null>(null);
+	$effect(() => {
+		if (pickFromFour && game?.choices?.length && !done && !loading) sawChoicesFor = roundKey;
+	});
 	const tries = $derived(game?.play.tries ?? []);
 	const done = $derived(game?.play.done ?? false);
 	const step = $derived(Math.min(tries.length, steps.length - 1));
@@ -194,6 +203,7 @@
 		const request = gameRequest;
 		sending = true;
 		clearSuggestions();
+		if (guess && sawChoicesFor === roundKey) multiple = true;
 		try {
 			const answer = await fetch('/api/catasong', {
 				method: 'POST',
@@ -384,7 +394,7 @@
 				</div>
 				<div class="modes" role="group" aria-label="How you answer">
 					<button type="button" class:active={pickFromFour} onclick={() => (pickFromFour = true)}>Multiple choice</button>
-					<button type="button" class:active={!pickFromFour} onclick={() => (pickFromFour = false)}>Type it</button>
+					<button type="button" class:active={!pickFromFour} disabled={!done && sawChoicesFor === roundKey} title={!done && sawChoicesFor === roundKey ? 'The choices were shown for this song' : undefined} onclick={() => (pickFromFour = false)}>Type it</button>
 				</div>
 				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
 				<div class="volume"><VolumeSlider {player} /></div>

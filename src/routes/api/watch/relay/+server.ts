@@ -6,12 +6,13 @@ import { fetchSteadily, piecePart, splitLongPieces } from '$lib/server/relayPiec
 import { MOVY_HEADERS } from '$lib/server/sources/movy';
 import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
+import { RIVE_HEADERS } from '$lib/server/sources/rive';
 import { ALLANIME_HEADERS } from '$lib/server/sources/allanime';
 import { KAA_HEADERS } from '$lib/server/sources/kickassanime';
 import { XUMO_HEADERS } from '$lib/server/sources/xumo';
 import { plexHeaders } from '$lib/server/sources/plex';
 import { plutoHeaders } from '$lib/server/sources/pluto';
-import { isNotedPiece, notePieces, pieceAhead } from '$lib/server/relayReadAhead';
+import { febboxPieceKey, isNotedPiece, keepRecentPiece, notePieces, pieceAhead, pieceInParts, recentPiece } from '$lib/server/relayReadAhead';
 import { downloadKindOf, noteEpisode, storedPiece, wantedPiece } from '$lib/server/episodeDownloads';
 import { isPicture, videoFromPicture } from '$lib/server/pictureVideo';
 import { sharedLivePiece } from '$lib/server/liveShare';
@@ -48,7 +49,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const kind = isVidriftVideo(target) ? 'vidrift' : isAniwaveVideo(target) ? 'aniwave' : trustedVideoHost(target);
 	if (!kind) return error(403, 'Not a video server Catalog was sent to');
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : VIDEO_HEADERS;
+		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
 	const copy = url.searchParams.get('copy') ?? '';
@@ -97,6 +98,24 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// The progress-bar pictures' pieces (`whole=1`) set off more downloads each, past the five
 	// Movy allows at once, and the video's were refused.
 	const background = url.searchParams.has('whole');
+	// Showbox's pieces: the one asked for in parts at once, the next four fetched ahead when the
+	// playlist came through here (relayReadAhead.ts). Its servers send each download at about
+	// 1 Mbps on busy evenings, whatever the line (2026-12-05). A TV asks this way for the piece it
+	// waits on (fetchAhead.ts), so the computer, on its cable, fetches it rather than the TV's Wi-Fi.
+	if (kind === 'febbox' && !range && !background && !target.pathname.endsWith('.m3u8')) {
+		// (One handed over in the last 90 s comes from memory: the mini player starting where the big one is.)
+		const pieceKey = febboxPieceKey(target);
+		const kept = pieceKey ? recentPiece(pieceKey) : null;
+		const bytes = kept ?? (isNotedPiece(target.href) ? await pieceAhead(target.href, askWith, 4, true) : await pieceInParts(target.href, askWith));
+		if (bytes && !isWebPage(new Uint8Array(bytes.subarray(0, 64)))) {
+			if (pieceKey && !kept) keepRecentPiece(pieceKey, bytes);
+			const body = new Uint8Array(bytes);
+			const mp4 = ['styp', 'moof', 'ftyp'].includes(new TextDecoder().decode(body.subarray(4, 8)));
+			return new Response(body, {
+				headers: { 'Content-Type': mp4 ? 'video/mp4' : 'video/mp2t', 'Content-Length': String(body.length), 'Cache-Control': 'private, max-age=21600' }
+			});
+		}
+	}
 	if (!range && !background && isNotedPiece(target.href)) {
 		const ahead = await pieceAhead(target.href, askWith, kind === 'movy' ? 3 : kind === 'vidrift' ? 6 : 2);
 		if (ahead) {

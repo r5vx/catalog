@@ -1,4 +1,4 @@
-import { LEVELS as ANISONG_LEVELS, postersFor } from '$lib/server/catasong/anime';
+import { LEVELS as ANISONG_LEVELS, postersFor, warmDaily } from '$lib/server/catasong/anime';
 import { coversFor, genreList } from '$lib/server/catasong/daily';
 import { previewManifest, LEVELS as FREEZE_LEVELS, warmIndex } from '$lib/server/catasong/movie';
 import { myBests } from '$lib/server/gameScores';
@@ -8,6 +8,8 @@ import { currentProfile } from '$lib/server/profile';
 export function load() {
 	const profile = currentProfile();
 	warmIndex();
+	// Guess the Anime opens on the day's song: it's downloaded while Games is open.
+	try { warmDaily(); } catch {}
 	const { key, addresses } = previewManifest();
 	return {
 		covers: coversFor('all').then(covers => covers.slice(0, 6)).catch(() => []),

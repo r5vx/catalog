@@ -5,7 +5,7 @@
  * Madagascar), and the servers named inside a playlist from one of those. Each remembers which
  * source it's for, since that decides the headers it's asked with. Kept while Catalog runs.
  */
-export type RelayKind = 'vidrift' | 'aniwave' | 'movy' | 'live' | 'hianime' | 'vidfast' | 'addon' | 'febbox' | 'allanime' | 'kaa' | 'xumo' | 'plex' | 'pluto';
+export type RelayKind = 'vidrift' | 'aniwave' | 'movy' | 'live' | 'hianime' | 'vidfast' | 'addon' | 'febbox' | 'allanime' | 'kaa' | 'xumo' | 'plex' | 'pluto' | 'rive';
 
 const hosts = new Map<string, RelayKind>();
 /** Live TV's servers: the headers its player asked them with (sources/daddylive.ts). */
@@ -42,6 +42,10 @@ export function trustVideoHost(address: string | URL, kind: RelayKind): void {
 	} catch {}
 }
 
+/** Febbox's video servers (Showbox): a TV asks for the piece it waits on through here (fetchAhead.ts). */
+const FEBBOX_VIDEO = /(^|\.)shegu\.net$/i;
+
 export function trustedVideoHost(url: URL): RelayKind | null {
-	return url.protocol === 'https:' ? (hosts.get(url.host) ?? null) : null;
+	if (url.protocol !== 'https:') return null;
+	return hosts.get(url.host) ?? (FEBBOX_VIDEO.test(url.hostname) ? 'febbox' : null);
 }

@@ -6,6 +6,8 @@ import { readSettings } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
 import { slowRequests } from '$lib/server/slowRequests';
 import { liveListingState } from '$lib/server/sources/daddylive';
+import { cdnLiveState } from '$lib/server/sources/cdnlivetv';
+import { tvAppLiveState } from '$lib/server/sources/thetvapp';
 import { playbackStops } from '$lib/server/playbackLog';
 import { speechJobs } from '$lib/server/heardSpeech';
 import { storageReports } from '$lib/server/storageHealth';
@@ -14,6 +16,7 @@ import { pushState } from '$lib/server/onlinePush';
 import { newEpisodeFetches } from '$lib/server/newEpisodes';
 import { youtubePhoneStatus } from '$lib/server/youtubePhone';
 import { lastLibrarySync, libraryProfiles } from '$lib/server/librarySync';
+import { mainErrors } from '$lib/server/mainErrors';
 
 const describe = (path: string) => {
 	if (!existsSync(path)) return { path, exists: false };
@@ -35,6 +38,8 @@ export const GET: RequestHandler = async () => {
 	return json({
 		// The desktop app started without graphics acceleration (its window drew nothing: main.cjs).
 		graphicsOff: process.env.CATALOG_GRAPHICS_OFF === '1',
+		// Errors the desktop app's main process didn't catch (main-errors.log), newest first.
+		mainErrors: mainErrors(),
 		// Names looked up over HTTPS (Cloudflare/Google) vs. falling back to the computer's DNS (secureDns.ts).
 		secureDns: secureDnsStats,
 		// News from the meeting point the moment it happens (onlinePush.ts): socket open, screens listening, failed tries.
@@ -43,6 +48,9 @@ export const GET: RequestHandler = async () => {
 		slowRequests: slowRequests(),
 		// Live TV's listings: where the site is, how many, and why the last ask failed.
 		liveTv: liveListingState(),
+		// cdnlivetv (second live sports source): its schedule and any trouble.
+		cdnLiveTv: cdnLiveState(),
+		theTvApp: tvAppLiveState(),
 		// Times a video stopped to load, with what was going on (playbackLog.ts), newest first.
 		playbackStops: playbackStops().slice(0, 20),
 		// TVs' asks for the computer to hear a sound track for subtitle timing, and how each went (heardSpeech.ts).
