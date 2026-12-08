@@ -286,7 +286,7 @@ export function electronSyncCookies(): Promise<CookieSyncResult> {
  * movy.sx's video playlist for a page of its (electron/main.cjs opens it out of sight and notes
  * what its player asks for). `url` is empty when none came (it hasn't got it, or took too long).
  */
-export function electronMovyFind(pageUrl: string, signal?: AbortSignal, site: 'movy' | 'vidfast' | 'allanime' | 'rive' = 'movy', dub?: string): Promise<{ url: string; error?: string; sources?: { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] }> {
+export function electronMovyFind(pageUrl: string, signal?: AbortSignal, site: 'movy' | 'vidfast' | 'allanime' | 'rive' | 'vixsrc' | 'animeembed' = 'movy', dub?: string): Promise<{ url: string; error?: string; sources?: { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] }> {
 	if (typeof process.send !== 'function') {
 		return Promise.resolve({ url: '', error: 'not in Electron' });
 	}

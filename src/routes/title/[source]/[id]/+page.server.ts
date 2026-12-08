@@ -1,4 +1,5 @@
 import { fetchDetails } from '$lib/server/metadata/details';
+import { homeBackdropFor } from '$lib/server/thisWeek';
 import { fetchCast } from '$lib/server/metadata/tmdb';
 import { anilistResting } from '$lib/server/metadata/anilistNodes';
 import { isAvailable } from '$lib/server/availability';
@@ -83,19 +84,28 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		entryPersonId: known.get(person.sourceId) ?? null
 	}));
 
-	const scores = omdbConfigured()
-		? ((await quickScores({
-				imdbId: details.imdbId,
-				title: details.title,
-				year: details.year,
-				isSeries: details.categorySlug === 'tv'
-			})) ?? null)
-		: null;
+	const heroKey = source === 'anilist'
+		? `anilist:${id}`
+		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${watchType === 'movie' ? 'movie' : 'tv'}:${id}`}`;
+	const heroArtWork = homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null);
+	const [scores, initialHeroArt] = await Promise.all([
+		omdbConfigured()
+			? quickScores({
+					imdbId: details.imdbId,
+					title: details.title,
+					year: details.year,
+					isSeries: details.categorySlug === 'tv'
+				}).then((s) => s ?? null)
+			: Promise.resolve(null),
+		Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 120).unref?.())])
+	]);
 
 	return {
 		source,
 		sourceId: id,
-		details: { ...details, cast: [] },
+		details: { ...details, backdropUrl: initialHeroArt?.url ?? details.backdropUrl, cast: [] },
+		titleLogo: initialHeroArt?.logo ?? null,
+		heroArt: initialHeroArt ? Promise.resolve(initialHeroArt) : heroArtWork,
 		cast,
 		scores,
 		ownedEntryId: ownedEntryId ?? null,

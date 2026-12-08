@@ -3,6 +3,7 @@ import { ambiguousRelease } from '$lib/server/seriesIdentity';
 import { playsAsFilm } from '$lib/watchType';
 import { error } from '@sveltejs/kit';
 import { fetchDetails } from '$lib/server/metadata/details';
+import { homeBackdropFor } from '$lib/server/thisWeek';
 import { anilistResting } from '$lib/server/metadata/anilistNodes';
 import { entryIdForSource, entryIdForShow, entryIdByTitle, getEntry, continueWatchingList, profileTitleFor } from '$lib/server/db/queries';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
@@ -58,6 +59,11 @@ export const load: PageServerLoad = async ({ params }) => {
 	const playTitle = entry?.title ?? details.title;
 	const keptList = show ? (keptPlayerList(playTitle, String(details.year ?? ''))?.list ?? null) : null;
 
+	const heroKey = source === 'anilist'
+		? `anilist:${id}`
+		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${type === 'movie' ? 'movie' : 'tv'}:${id}`}`;
+	const heroArt = await homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null);
+
 	return {
 		source,
 		id,
@@ -65,13 +71,14 @@ export const load: PageServerLoad = async ({ params }) => {
 		progressTitle: dated ? `${playTitle} (${details.year})` : playTitle,
 		show: show && show.seasons.length ? { ...show, season } : null,
 		keptList,
+		titleLogo: heroArt?.logo ?? null,
 		details: {
 			title: details.title,
 			year: details.year,
 			overview: details.overview,
 			imdbId: details.imdbId,
 			posterUrl: details.posterUrl,
-			backdropUrl: details.backdropUrl,
+			backdropUrl: heroArt?.url ?? details.backdropUrl,
 			kind: details.kind,
 			runtimeMinutes: details.runtimeMinutes,
 			seasons: details.seasons,

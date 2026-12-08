@@ -11,6 +11,7 @@
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
 	import { seasonsWord } from '$lib/seasonsWord';
+	import { page } from '$app/state';
 
 	// The highlight resting on Play (or an episode) for a moment starts the lookup and the video
 	// link, so OK opens it sooner. Longer than on a computer: Play is highlighted by itself when
@@ -288,7 +289,11 @@
 
 	<div class="slide" style:transform={lift !== null ? `translateY(-${lift}px)` : undefined}>
 	<div class="about" onfocusin={() => { down = false; lift = null; }}>
-		<h1>{d.title}</h1>
+		{#if page.data.homeLogos !== false && data.titleLogo}
+			<img class="title-logo" src={data.titleLogo} alt={d.title} />
+		{:else}
+			<h1>{d.title}</h1>
+		{/if}
 		{#if facts.length}<p class="facts">{facts.join(' · ')}</p>{/if}
 		<FriendsSeen source={data.source} sourceId={data.id} title={d.title ?? ''} year={d.year} tv />
 		{#if data.continuing?.progress}
@@ -437,7 +442,7 @@
 		width: 75%;
 		height: 100%;
 		object-fit: cover;
-		opacity: 0.6;
+		opacity: 0.85;
 	}
 
 	/* Only a poster: smaller, on the right, not stretched across. */
@@ -451,8 +456,20 @@
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(90deg, var(--paper) 35%, transparent 80%),
-			linear-gradient(0deg, var(--paper) 0%, transparent 40%);
+			linear-gradient(90deg, var(--paper) 22%, color-mix(in srgb, var(--paper) 60%, transparent) 46%, transparent 82%),
+			linear-gradient(0deg, var(--paper) 0%, color-mix(in srgb, var(--paper) 45%, transparent) 22%, transparent 50%);
+	}
+
+	.title-logo {
+		display: block;
+		max-width: min(36vw, 520px);
+		max-height: 20vh;
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		object-position: left center;
+		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.75));
+		margin-bottom: 0.4vw;
 	}
 
 	/* Everything on the page; it slides up to show the episodes while they're highlighted. */

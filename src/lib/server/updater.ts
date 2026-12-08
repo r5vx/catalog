@@ -190,36 +190,34 @@ function newestUnder(dir: string, deadline: number): number {
 	return newest;
 }
 
+let staleRefreshing = false;
+
 export function sourceIsStale(): boolean {
 	if (updateMode() !== 'source') return false;
 
 	if (Date.now() - staleAnswer.at < STALE_CACHE_MS) return staleAnswer.stale;
 
-	const root = projectRoot();
-
-	let builtAt = 0;
-	try {
-		builtAt = statSync(join(root, 'dist-app', 'win-unpacked', 'resources', 'app.asar')).mtimeMs;
-	} catch {
-		return false;
+	// Refresh asynchronously so clicking Settings never stalls for up to 1.5 s walking src/ on disk.
+	if (!staleRefreshing) {
+		staleRefreshing = true;
+		setTimeout(() => {
+			try {
+				const root = projectRoot();
+				const builtAt = statSync(join(root, 'dist-app', 'win-unpacked', 'resources', 'app.asar')).mtimeMs;
+				const deadline = Date.now() + 1500;
+				const newest = Math.max(
+					newestUnder(join(root, 'src'), deadline),
+					newestUnder(join(root, 'electron'), deadline),
+					(() => { try { return statSync(join(root, 'package.json')).mtimeMs; } catch { return 0; } })()
+				);
+				staleAnswer = { at: Date.now(), stale: newest > builtAt + 1000 };
+			} catch {
+				staleAnswer = { at: Date.now(), stale: false };
+			} finally {
+				staleRefreshing = false;
+			}
+		}, 0).unref?.();
 	}
 
-	// A second of slack, so a build that touches a file as it finishes doesn't
-	// immediately declare itself out of date.
-	const deadline = Date.now() + 1500;
-	const newest = Math.max(
-		newestUnder(join(root, 'src'), deadline),
-		newestUnder(join(root, 'electron'), deadline),
-		(() => {
-			try {
-				return statSync(join(root, 'package.json')).mtimeMs;
-			} catch {
-				return 0;
-			}
-		})()
-	);
-
-	const stale = newest > builtAt + 1000;
-	staleAnswer = { at: Date.now(), stale };
-	return stale;
+	return staleAnswer.stale;
 }

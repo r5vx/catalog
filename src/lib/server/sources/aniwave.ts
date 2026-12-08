@@ -14,6 +14,7 @@
  * passes it on (`/api/watch/relay`). That works the same on the desktop, a phone and the TV.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { noteRefusal } from '../siteRefusals';
 
 const BASE = 'https://aniwaves.ru';
 const PLAYER = 'https://play.echovideo.ru/';
@@ -67,9 +68,18 @@ async function ask<T>(path: string, referer = `${BASE}/`): Promise<T | null> {
 			headers: { 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: referer },
 			signal: AbortSignal.timeout(12000)
 		});
-		if (!resp.ok) return null;
+		if (!resp.ok) {
+			if (resp.status !== 404) noteRefusal('Aniwave');
+			return null;
+		}
+		const ct = resp.headers.get('content-type') ?? '';
+		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
+			noteRefusal('Aniwave');
+			return null;
+		}
 		return (await resp.json()) as T;
 	} catch {
+		noteRefusal('Aniwave');
 		return null;
 	}
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import LiveReplays from '$lib/LiveReplays.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
 	 * Live TV (sources/daddylive.ts): games from the schedule, by sport, with the channels showing
@@ -890,10 +891,14 @@
 				{/each}
 			{:else}
 				{#if leagues.length > 1}
-					<select class="league-pick" bind:value={league} aria-label="League">
-						<option value="">Every league</option>
-						{#each leagues as [name, count] (name)}<option value={name}>{name} ({count})</option>{/each}
-					</select>
+					<div class="league-pick">
+						<SelectMenu
+							ariaLabel="League"
+							options={[{ value: '', label: 'Every league' }, ...leagues.map(([name, count]) => ({ value: name, label: `${name} (${count})` }))]}
+							value={league}
+							onchange={(next) => (league = next)}
+						/>
+					</div>
 				{/if}
 				{#each sections as section (section.name)}
 					{@const key = `${sport}:${league}:${section.name}`}
@@ -915,10 +920,12 @@
 			{/if}
 		{:else}
 			<div class="channel-filters">
-				<select bind:value={country} onchange={() => (countryPicked = true)} aria-label="Country">
-					<option value="">Every country</option>
-					{#each countries as name (name)}<option value={name}>{name}</option>{/each}
-				</select>
+				<SelectMenu
+					ariaLabel="Country"
+					options={[{ value: '', label: 'Every country' }, ...countries.map((name) => ({ value: name, label: name }))]}
+					value={country}
+					onchange={(next) => { country = next; countryPicked = true; }}
+				/>
 			</div>
 			{#if channelsOnNow.length}
 				<section>

@@ -624,8 +624,8 @@ export type QuickFields = {
 	lastEpisode?: number | null;
 };
 
-/** Saves only the fields given; everything else stays. Says the finished date it has now. */
-export function setEntryFields(id: number, fields: QuickFields): { finishedOn: string | null } {
+/** Saves only the fields given; everything else stays. Says the started/finished dates it has now. */
+export function setEntryFields(id: number, fields: QuickFields): { startedOn: string | null; finishedOn: string | null } {
 	const columns: Record<keyof QuickFields, string> = {
 		rating: 'rating',
 		status: 'status',
@@ -642,14 +642,21 @@ export function setEntryFields(id: number, fields: QuickFields): { finishedOn: s
 		sets.push(`${column} = ?`);
 		values.push(typeof value === 'boolean' ? toInt(value) : (value ?? null));
 	}
+	// Starting it dates it (a date already there is kept).
+	if (fields.status === 'watching') {
+		sets.push('started_on = COALESCE(started_on, ?)');
+		values.push(localToday());
+	}
 	// Finishing it dates it, as "Mark as completed" does (a date already there is kept).
 	if (fields.status === 'completed' || fields.status === 'caught_up') {
 		sets.push('finished_on = COALESCE(finished_on, ?)');
 		values.push(localToday());
 	}
 	if (sets.length) db.prepare(`UPDATE entries SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...values, new Date().toISOString(), id);
-	const row = db.prepare('SELECT finished_on AS finishedOn FROM entries WHERE id = ?').get(id) as { finishedOn: string | null } | undefined;
-	return { finishedOn: row?.finishedOn ?? null };
+	const row = db.prepare('SELECT started_on AS startedOn, finished_on AS finishedOn FROM entries WHERE id = ?').get(id) as
+		| { startedOn: string | null; finishedOn: string | null }
+		| undefined;
+	return { startedOn: row?.startedOn ?? null, finishedOn: row?.finishedOn ?? null };
 }
 
 /** An entry's name, year and status (for the player's end-of-show step). */

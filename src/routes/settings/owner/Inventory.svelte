@@ -14,13 +14,14 @@
 		day: string;
 		firstDay: string | null;
 		exportDay: string | null;
-		titles: { listed: number; ranked: number; lookedUp: number; films: number; shows: number };
+		titles: { listed: number; ranked: number; lookedUp: number; films: number; shows: number; eligible?: number; eligibleAnime?: number; eligibleAnimeTv?: number };
 		sources: SourceCount[];
 		bands: { from: number; to: number | null; asked: number; has: number }[];
 		extras: { source: string; count: number }[];
 		sizes: { source: string; what: string; n: number }[];
 	};
 	type Row = { kind: string; id: number; title: string; year: string; votes: number; rank: number | null; sources: string; firstSeen: string | null; lastSeen: string | null };
+	type MissingRow = { kind: string; id: number; title: string; year: string; votes: number; rank: number; checkedCount: number; checkedSources: string };
 
 	const today = () => new Date().toLocaleDateString('en-CA');
 	const nf = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
@@ -33,9 +34,9 @@
 	let report = $state<Report | null>(
 		settingsCache.inventoryReport?.day === initialDay ? (settingsCache.inventoryReport.data as Report) : null
 	);
-	let scope = $state<'top' | 'all'>(initialStatus?.running ? initialStatus.scope : initialStatus?.on === 'all' ? 'all' : 'top');
+	let scope = $state<'top' | 'all'>(initialStatus?.scope === 'all' || initialStatus?.on === 'all' ? 'all' : 'top');
 	let day = $state(initialDay);
-	let view = $state<'sources' | 'titles'>('sources');
+	let view = $state<'sources' | 'titles' | 'missing'>('sources');
 	let problem = $state('');
 
 	async function loadStatus() {
@@ -57,6 +58,11 @@
 	}
 
 	async function act(action: 'start' | 'stop') {
+		if (status) {
+			status = action === 'start'
+				? { ...status, running: true, stopping: false, scope, note: 'Starting…' }
+				: { ...status, stopping: true };
+		}
 		const answer = await fetch('/api/owner/inventory', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -103,6 +109,16 @@
 		const parts = (report?.sizes ?? []).filter((s) => s.source === source && (s.what === 'movies' || s.what === 'shows'));
 		return parts.length ? parts.reduce((a, s) => a + s.n, 0) : null;
 	}
+	function eligibleLabel(source: string, asked: number | null): string {
+		const t = report?.titles;
+		if (!t) return '';
+		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge') {
+			const denom = Math.max(t.eligibleAnime ?? 0, asked ?? 0);
+			return denom ? `of ${nf(denom)} anime` : '';
+		}
+		const denom = Math.max(t.eligible ?? 0, asked ?? 0);
+		return denom ? `of ${nf(denom)} released` : '';
+	}
 	const lane = (source: string) => status?.lanes.find((l) => l.name === source);
 	function stateOf(source: SourceCount): string {
 		const l = lane(source.source);
@@ -110,7 +126,7 @@
 			if (l.makingList) return 'Getting its list ready';
 			if (l.restingUntil) return `Not answering, trying again at ${time(l.restingUntil)}`;
 			if (l.done) return 'Up to date';
-			return l.perHour ? `${nf(l.perHour)} an hour` : 'Checking';
+			return l.perHour ? `${nf(l.perHour)} an hour` : l.asked > 0 ? `Checking (${nf(l.asked)})` : 'Checking';
 		}
 		return source.problem && isToday ? 'Not answering lately' : '';
 	}
@@ -163,6 +179,52 @@
 	}
 
 	const csvHref = $derived(`/api/owner/inventory?${new URLSearchParams({ view: 'csv', source: listSource, day, kind: listKind, search: listSearch })}`);
+
+	/* ------------------------------------------------------------ missing */
+
+	let missingRank = $state(1000);
+	let missingChecked = $state<'major' | 'any'>('major');
+	let missingKind = $state('');
+	let missingSearch = $state('');
+	let missingOffset = $state(0);
+	let missingRows = $state<MissingRow[]>([]);
+	let missingTotal = $state(0);
+	let missingLoading = $state(false);
+	let missingAsked = 0;
+
+	async function loadMissing() {
+		const asked = ++missingAsked;
+		missingLoading = true;
+		const query = new URLSearchParams({
+			view: 'missing',
+			maxRank: String(missingRank),
+			checked: missingChecked,
+			kind: missingKind,
+			search: missingSearch,
+			offset: String(missingOffset)
+		});
+		const answer = await fetch(`/api/owner/inventory?${query}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (asked !== missingAsked) return;
+		missingLoading = false;
+		missingRows = answer?.rows ?? [];
+		missingTotal = answer?.total ?? 0;
+	}
+
+	let missingSearchTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		if (view !== 'missing') return;
+		void missingRank;
+		void missingChecked;
+		void missingKind;
+		void missingOffset;
+		const typed = missingSearch;
+		clearTimeout(missingSearchTimer);
+		missingSearchTimer = setTimeout(() => void loadMissing(), typed ? 300 : 0);
+	});
+
+	const missingCsvHref = $derived(
+		`/api/owner/inventory?${new URLSearchParams({ view: 'missing-csv', maxRank: String(missingRank), checked: missingChecked, kind: missingKind, search: missingSearch })}`
+	);
 </script>
 
 <section class="inventory">
@@ -179,7 +241,7 @@
 		</div>
 		<div class="tile">
 			<span class="tile-name">TMDB titles checked</span>
-			<strong class="tile-number">{report ? nf(checked) : '—'}</strong>
+			<strong class="tile-number">{report ? nf(scope === 'top' ? Math.min(checked, scopeTotal) : checked) : '—'}</strong>
 			<span class="faint small">{report ? `of ${nf(scopeTotal)}${scope === 'top' ? ' most popular' : ''}` : 'Loading…'}</span>
 			<div class="meter" aria-hidden="true"><div style:width={`${scopeTotal && report ? Math.min(100, (100 * checked) / scopeTotal) : 0}%`}></div></div>
 		</div>
@@ -206,6 +268,7 @@
 	<div class="views" role="tablist" aria-label="Inventory view">
 		<button type="button" role="tab" aria-selected={view === 'sources'} class:active={view === 'sources'} onclick={() => (view = 'sources')}>By source</button>
 		<button type="button" role="tab" aria-selected={view === 'titles'} class:active={view === 'titles'} onclick={() => (view = 'titles')}>Titles</button>
+		<button type="button" role="tab" aria-selected={view === 'missing'} class:active={view === 'missing'} onclick={() => (view = 'missing')}>Missing</button>
 		<span class="day">
 			<span class="faint small">Counts on</span>
 			<input type="date" bind:value={day} max={today()} min={report?.firstDay ?? undefined} onchange={() => { offset = 0; void loadReport(); }} aria-label="Day" />
@@ -235,7 +298,10 @@
 							<span class="faint small sub">{nf(s.films)} films · {nf(s.shows)} shows</span>
 							{#if s.listed}<span class="faint small sub" title="On {s.source}, but only copy-protected, which Catalog can't play">+{nf(s.listed)} protected</span>{/if}
 						</td>
-						<td class="num">{s.asked === null ? '' : nf(s.asked)}</td>
+						<td class="num">
+							{s.asked === null ? '' : nf(s.asked)}
+							{#if isToday && s.asked !== null && eligibleLabel(s.source, s.asked)}<span class="faint small sub">{eligibleLabel(s.source, s.asked)}</span>{/if}
+						</td>
 						<td class="num">
 							{#if whole}{nf(whole)}<span class="faint small sub">{pct(s.has + (s.listed ?? 0), whole)} found so far</span>{:else}<span class="faint">—</span>{/if}
 						</td>
@@ -255,7 +321,7 @@
 		</table>
 		</div>
 		<p class="faint small">
-			Showbox, 7Movies, Movy, Vidfast and Rive are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.
+			Showbox, 7Movies, Movy, Vidfast, Rive and Vixsrc are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.
 		</p>
 
 		{#if report?.bands.length}
@@ -278,7 +344,7 @@
 		{#if report}
 			<p class="faint small">TMDB list of {report.exportDay ?? '—'}: {nf(report.titles.films)} films and {nf(report.titles.shows)} shows in all.</p>
 		{/if}
-	{:else}
+	{:else if view === 'titles'}
 		<div class="filters">
 			<select bind:value={listSource} onchange={() => (offset = 0)} aria-label="Source">
 				<option value="any">Everything Catalog has</option>
@@ -314,6 +380,61 @@
 				<button type="button" class="btn" disabled={offset === 0} onclick={() => (offset = Math.max(0, offset - 100))}>Previous</button>
 				<button type="button" class="btn" disabled={offset + 100 >= total} onclick={() => (offset += 100)}>Next</button>
 			</div>
+		{/if}
+	{:else}
+		<div class="filters">
+			<select bind:value={missingRank} onchange={() => (missingOffset = 0)} aria-label="Popularity range">
+				<option value={300}>Top 300</option>
+				<option value={500}>Top 500</option>
+				<option value={1000}>Top 1,000</option>
+				<option value={5000}>Top 5,000</option>
+				<option value={10000}>Top 10,000</option>
+				<option value={50000}>Top 50,000</option>
+				<option value={200000}>Top 200,000</option>
+			</select>
+			<select bind:value={missingChecked} onchange={() => (missingOffset = 0)} aria-label="How thoroughly checked">
+				<option value="major">Checked by all 6 major sources</option>
+				<option value="any">Checked by any source</option>
+			</select>
+			<select bind:value={missingKind} onchange={() => (missingOffset = 0)} aria-label="Films or shows">
+				<option value="">Films and shows</option>
+				<option value="movie">Films</option>
+				<option value="tv">Shows</option>
+			</select>
+			<input type="search" placeholder="Title" bind:value={missingSearch} oninput={() => (missingOffset = 0)} aria-label="Search missing titles" />
+			<a class="btn" href={missingCsvHref} download>Download CSV</a>
+		</div>
+		<p class="faint small">
+			{#if missingLoading}
+				Looking…
+			{:else}
+				{nf(missingTotal)} missing in the top {nf(missingRank)}{missingTotal > 100 ? `, ${nf(missingOffset + 1)}–${nf(Math.min(missingOffset + 100, missingTotal))} shown` : ''}
+				{missingChecked === 'major' ? ' (checked on Showbox, 7Movies, Movy, Vidfast, Rive and Vixsrc)' : ' (includes titles slower sources have not reached yet)'}
+			{/if}
+		</p>
+		{#if missingRows.length}
+			<table>
+				<thead><tr><th>#</th><th>Title</th><th>Year</th><th>Checked by</th></tr></thead>
+				<tbody>
+					{#each missingRows as row (row.kind + row.id)}
+						<tr>
+							<td class="faint small tabular">{nf(row.rank)}</td>
+							<td>
+								<a class="title-link" href="/title/tmdb/{row.kind === 'movie' ? 'movie' : 'tv'}%3A{row.id}">{row.title || `TMDB ${row.id}`}</a>
+								{#if row.kind === 'tv'}<span class="faint small"> show</span>{/if}
+							</td>
+							<td class="tabular">{row.year}</td>
+							<td class="faint small" title={row.checkedSources}>{row.checkedCount} {row.checkedCount === 1 ? 'source' : 'sources'} ({row.checkedSources})</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+			<div class="filters">
+				<button type="button" class="btn" disabled={missingOffset === 0} onclick={() => (missingOffset = Math.max(0, missingOffset - 100))}>Previous</button>
+				<button type="button" class="btn" disabled={missingOffset + 100 >= missingTotal} onclick={() => (missingOffset += 100)}>Next</button>
+			</div>
+		{:else if !missingLoading}
+			<p class="faint small">No missing titles found for this filter.</p>
 		{/if}
 	{/if}
 </section>

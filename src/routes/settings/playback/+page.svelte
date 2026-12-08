@@ -14,14 +14,20 @@
 		{ id: 'stops', label: 'Stall log' }
 	] as const;
 	type Tab = (typeof TABS)[number]['id'];
-	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'general') as Tab;
+	const TAB_KEY = 'catalog.settings.tab:playback';
+	const savedTab = () => (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(TAB_KEY) : null);
+	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? TABS.find((t) => t.id === savedTab())?.id ?? 'general') as Tab;
 	let tab = $state<Tab>(untrack(urlTab));
 	$effect(() => {
 		const next = page.url.searchParams.get('tab');
-		if (next && TABS.some((t) => t.id === next)) tab = next as Tab;
+		if (next && TABS.some((t) => t.id === next)) {
+			tab = next as Tab;
+			try { sessionStorage.setItem(TAB_KEY, next); } catch {}
+		}
 	});
 	function pickTab(id: Tab) {
 		tab = id;
+		try { sessionStorage.setItem(TAB_KEY, id); } catch {}
 		if (typeof window !== 'undefined') {
 			const url = new URL(window.location.href);
 			url.searchParams.set('tab', id);
@@ -98,6 +104,44 @@
 		before?: { secondsBefore: number; what: string }[];
 	};
 	const stops = $derived(data.stops as Stop[]);
+
+	// Player preferences (stored in localStorage, read directly by WatchPlayer).
+	let prefAnimeAudio = $state<'Japanese' | 'English'>('Japanese');
+	let prefQuality = $state('1080p');
+	let prefCaptions = $state<'auto' | 'on' | 'off'>('auto');
+	let prefVideoFit = $state<'contain' | 'cover'>('contain');
+	let prefAutoplay = $state(true);
+	let prefAutoSkip = $state(false);
+	let prefSubAutoSync = $state(true);
+	let prefSaved = $state(false);
+	$effect(() => {
+		if (typeof localStorage === 'undefined') return;
+		try {
+			const a = localStorage.getItem('catalog:animeAudio');
+			if (a === 'English' || a === 'Japanese') prefAnimeAudio = a;
+			const q = localStorage.getItem('catalog:defaultQuality');
+			if (q) prefQuality = q;
+			const c = localStorage.getItem('catalog:defaultCaptions');
+			if (c === 'auto' || c === 'on' || c === 'off') prefCaptions = c;
+			const f = localStorage.getItem('catalog:videoFit');
+			if (f === 'contain' || f === 'cover') prefVideoFit = f;
+			prefAutoplay = localStorage.getItem('catalog-autoplay') !== '0';
+			prefAutoSkip = localStorage.getItem('catalog-autoskip') === '1';
+			prefSubAutoSync = localStorage.getItem('catalog:subAutoSync2') !== '0';
+		} catch {}
+	});
+	function savePlayerPrefs() {
+		try {
+			localStorage.setItem('catalog:animeAudio', prefAnimeAudio);
+			localStorage.setItem('catalog:defaultQuality', prefQuality);
+			localStorage.setItem('catalog:defaultCaptions', prefCaptions);
+			localStorage.setItem('catalog:videoFit', prefVideoFit);
+			localStorage.setItem('catalog-autoplay', prefAutoplay ? '1' : '0');
+			localStorage.setItem('catalog-autoskip', prefAutoSkip ? '1' : '0');
+			localStorage.setItem('catalog:subAutoSync2', prefSubAutoSync ? '1' : '0');
+			prefSaved = true;
+		} catch {}
+	}
 
 	let autoSolve = $state(true);
 	let autoSolveSaved = $state(false);
@@ -242,6 +286,87 @@
 
 {#if tab === 'general'}
 <div class="sections">
+	<section class="card">
+		<div class="head"><h2>Player preferences</h2></div>
+		<p class="muted">Defaults used when you start watching. You can still override any of these inside the player.</p>
+		<div class="switch-list">
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Default anime audio</span>
+					<span class="switch-sub">Preferred audio track when starting an anime.</span>
+				</span>
+				<select bind:value={prefAnimeAudio} onchange={savePlayerPrefs} aria-label="Default anime audio">
+					<option value="Japanese">Sub (Japanese)</option>
+					<option value="English">Dub (English)</option>
+				</select>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Default video quality</span>
+					<span class="switch-sub">Preferred resolution when multiple streams are available.</span>
+				</span>
+				<select bind:value={prefQuality} onchange={savePlayerPrefs} aria-label="Default video quality">
+					<option value="4K">4K / Highest</option>
+					<option value="1080p">1080p (Recommended)</option>
+					<option value="720p">720p</option>
+					<option value="480p">480p</option>
+				</select>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Default captions</span>
+					<span class="switch-sub">Choose whether subtitles turn on automatically, always, or never.</span>
+				</span>
+				<select bind:value={prefCaptions} onchange={savePlayerPrefs} aria-label="Default captions">
+					<option value="auto">Auto (on for Sub / foreign)</option>
+					<option value="on">Always on</option>
+					<option value="off">Always off</option>
+				</select>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Video framing</span>
+					<span class="switch-sub">Keep original aspect ratio or crop to fill widescreen displays.</span>
+				</span>
+				<select bind:value={prefVideoFit} onchange={savePlayerPrefs} aria-label="Video framing">
+					<option value="contain">Fit (original ratio)</option>
+					<option value="cover">Fill screen (crop)</option>
+				</select>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Auto-play next episode</span>
+					<span class="switch-sub">Automatically advance when an episode finishes.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" bind:checked={prefAutoplay} onchange={savePlayerPrefs} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Auto-skip intros &amp; credits</span>
+					<span class="switch-sub">Automatically skip detected opening and ending sequences.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" bind:checked={prefAutoSkip} onchange={savePlayerPrefs} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Auto-sync subtitles</span>
+					<span class="switch-sub">Automatically align subtitle timing with speech when needed.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" bind:checked={prefSubAutoSync} onchange={savePlayerPrefs} />
+					<span class="track"></span>
+				</span>
+			</label>
+		</div>
+		{#if prefSaved}<p class="faint small">Saved.</p>{/if}
+	</section>
+
 	<section class="card">
 		<div class="head"><h2>Audio language</h2></div>
 		<p class="muted">

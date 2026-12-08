@@ -486,7 +486,7 @@ export async function shareActivity(): Promise<void> {
 						)
 						.all(profile)
 		) as Row[];
-		type Item = { key: string; title: string; year: number | string; type: string; poster: string; rating: number | null; at: number; season?: number; episode?: number };
+		type Item = { key: string; title: string; year: number | string; type: string; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number };
 		const toItem = (r: Row): Item => {
 			const marked = r.watched ? Date.parse(/[zZ]$/.test(r.watched) ? r.watched : `${r.watched.replace(' ', 'T')}Z`) || 0 : 0;
 			const day = r.finished && /^\d{4}-\d{2}-\d{2}$/.test(r.finished) ? r.finished : '';
@@ -524,23 +524,47 @@ export async function shareActivity(): Promise<void> {
 						`SELECT source, source_id AS id, title, year, category, poster_url AS poster, NULL AS rating, NULL AS finished, NULL AS watched
 						 FROM profile_titles WHERE profile = ? AND lower(title) = lower(?) AND source IN ('tmdb', 'anilist') AND category != 'movies' LIMIT 1`
 					);
-		const done = new Set<string>();
+		// Group completed episodes per show (newest first) so binge-watching multiple episodes in
+		// one session (within 4 hours between episodes) shows as a range (e.g. S1E1–E4).
+		const BINGE_GAP = 4 * 3_600_000;
+		const byShow = new Map<string, { title: string; season: number; episode: number; at: number }[]>();
 		for (const ep of episodes) {
 			const name = ep.title.toLowerCase();
-			if (done.has(name)) continue;
-			done.add(name);
-			if (done.size > 20) break;
+			let list = byShow.get(name);
+			if (!list) {
+				if (byShow.size >= 20) continue;
+				list = [];
+				byShow.set(name, list);
+			}
 			const at = Date.parse(`${ep.updated.replace(' ', 'T')}Z`) || 0;
+			list.push({ title: ep.title, season: ep.season, episode: ep.episode, at });
+		}
+		for (const [name, list] of byShow) {
+			const latest = list[0];
 			let item = byTitle.get(name);
 			if (!item) {
-				const show = (profile === 0 ? showOf.get(ep.title) : showOf.get(profile, ep.title)) as Row | undefined;
+				const show = (profile === 0 ? showOf.get(latest.title) : showOf.get(profile, latest.title)) as Row | undefined;
 				if (!show) continue;
 				item = toItem(show);
 				byTitle.set(name, item);
 			}
-			item.season = ep.season;
-			item.episode = ep.episode;
-			if (at > item.at) item.at = at;
+			const session = [latest];
+			let prevAt = latest.at;
+			for (let i = 1; i < list.length; i++) {
+				if (prevAt - list[i].at > BINGE_GAP) break;
+				session.push(list[i]);
+				prevAt = list[i].at;
+			}
+			session.sort((a, b) => a.season - b.season || a.episode - b.episode);
+			const first = session[0];
+			const last = session[session.length - 1];
+			item.season = last.season;
+			item.episode = last.episode;
+			if (first.season !== last.season || first.episode !== last.episode) {
+				item.fromSeason = first.season;
+				item.fromEpisode = first.episode;
+			}
+			if (latest.at > item.at) item.at = latest.at;
 		}
 		const items = [...byTitle.values()]
 			.filter((i) => SEEN_KEY.test(i.key) && i.key.length <= 40 && i.at > 0)

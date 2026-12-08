@@ -12,6 +12,7 @@
  * through storage.json, read as it starts, and asked to empty it by message.
  */
 import { existsSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db, dataDir, dbPath } from './db';
 import { readSettings } from './settings';
@@ -88,6 +89,53 @@ function keptBytes(sql: string): number {
 		console.error('[storage]', e);
 		return 0;
 	}
+}
+
+async function folderSizeAsync(path: string): Promise<number> {
+	let entries;
+	try {
+		entries = await readdir(path, { withFileTypes: true });
+	} catch {
+		return 0;
+	}
+	let total = 0;
+	for (let i = 0; i < entries.length; i += 64) {
+		const chunk = entries.slice(i, i + 64);
+		const sizes = await Promise.all(
+			chunk.map(async (e) => {
+				const file = join(path, e.name);
+				try {
+					if (e.isDirectory()) return await folderSizeAsync(file);
+					return (await stat(file)).size;
+				} catch {
+					return 0;
+				}
+			})
+		);
+		for (const s of sizes) total += s;
+	}
+	return total;
+}
+
+export async function storageReportAsync(): Promise<StorageReport> {
+	const subtitles = keptBytes('SELECT COALESCE(sum(length(content)), 0) AS n FROM saved_subtitles');
+	const lookups = keptBytes('SELECT COALESCE(sum(length(value)), 0) AS n FROM watch_order_cache');
+	const libraryFile = fileSize(dbPath) + fileSize(`${dbPath}-wal`);
+	const [backups, previews, ...cacheSizes] = await Promise.all([
+		folderSizeAsync(join(dataDir, 'backups')),
+		folderSizeAsync(previewsDir()),
+		...appCacheDirs().map((dir) => folderSizeAsync(dir))
+	]);
+	return {
+		library: Math.max(0, libraryFile - subtitles - lookups),
+		backups,
+		previews,
+		subtitles,
+		lookups,
+		appCache: cacheSizes.reduce((a, b) => a + b, 0),
+		downloadsAhead: downloadsAheadBytes(),
+		limitMb: storageLimitMb()
+	};
 }
 
 export function storageReport(): StorageReport {

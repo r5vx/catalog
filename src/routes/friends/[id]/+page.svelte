@@ -10,7 +10,7 @@
 	import { watchHref, monthYear } from '$lib/friendLinks';
 	import StyledName from '$lib/StyledName.svelte';
 	import { letterColor } from '$lib/avatarColor';
-	import { FONTS, GRADIENTS, NO_STYLE, loadFont, nameStyleToSave, readNameStyle, type NameStyle } from '$lib/nameStyle';
+	import { BANNER_SIZES, FONTS, GRADIENTS, NO_STYLE, SHIMMER_SPEED_MAX, SHIMMER_SPEED_MIN, loadFont, nameStyleToSave, readNameStyle, type NameStyle } from '$lib/nameStyle';
 	import PictureCropDialog from '$lib/PictureCropDialog.svelte';
 	import { squarePicture, type Fit } from '$lib/pictureFit';
 	import type { Titled } from './+page.server';
@@ -406,7 +406,7 @@
 
 <article class="profile" style:--profile={color}>
 	<header>
-		<div class="band" class:picture={Boolean(bannerShown)} style:background-image={bannerShown ? `url('${bannerShown}')` : null} aria-hidden="true"></div>
+		<div class="band" class:picture={Boolean(bannerShown)} data-size={look?.bannerSize ?? 'medium'} style:background-image={bannerShown ? `url('${bannerShown}')` : null} aria-hidden="true"></div>
 		<div class="who">
 			<!-- While editing, the picture being picked (or the letter, when it's taken away). -->
 			<Avatar id={person.id} name={person.name} rev={editing && avatarRemoved ? 0 : person.avatar} src={editing ? (newAvatar ?? '') : ''} size={112} />
@@ -432,7 +432,7 @@
 		</div>
 		<div class="row">
 			{#if person.me}
-				<button type="button" class="btn action-chip btn-primary" onclick={startEditing}>{t('Edit profile')}</button>
+				<button type="button" class="btn action-chip" class:btn-primary={!editing} disabled={editing} onclick={startEditing}>{editing ? t('Editing profile') : t('Edit profile')}</button>
 			{:else}
 				{#if person.watching?.room}<button type="button" class="btn action-chip btn-primary" onclick={watchAlong}>{t('Watch along')}</button>{/if}
 				<button type="button" class="btn action-chip" onclick={() => openChat({ id: person.id, name: person.name })}>{t('Whisper')}</button>
@@ -465,38 +465,71 @@
 
 	{#if editing}
 		<form class="edit" onsubmit={save}>
-			<div>
-				<span class="label">{t('Picture')}</span>
-				<div class="color">
-					<button type="button" class="btn" onclick={() => avatarBox?.click()}>{hasAvatar ? t('Change picture') : t('Choose a picture')}</button>
-					{#if hasAvatar}<button type="button" class="link" onclick={removeAvatar}>{t('Remove')}</button>{/if}
-					<input bind:this={avatarBox} type="file" accept="image/*" hidden onchange={pickAvatar} />
+			<div class="edit-head">
+				<div>
+					<h2 class="edit-title">{t('Customize your profile')}</h2>
+					<p class="faint small">{t('Changes preview live above before you save.')}</p>
 				</div>
-				{#if avatarNote}<p class="small hint">{avatarNote}</p>{/if}
-				{#if adjustingAvatar}
-					<PictureCropDialog src={adjustingAvatar.url} title={t('Adjust your picture')} round onapply={applyAvatar} oncancel={stopAdjustingAvatar} />
-				{/if}
-			</div>
-			<label>
-				<span class="label">{t('About you')}</span>
-				<textarea bind:value={bio} maxlength="300" rows="3" placeholder={t('A line or two friends see on your profile')}></textarea>
-			</label>
-			<div>
-				<span class="label">{t('Banner')}</span>
-				<div class="color">
-					<button type="button" class="btn" onclick={() => bannerBox?.click()}>{bannerShown ? t('Change picture') : t('Choose a picture')}</button>
-					{#if bannerShown}<button type="button" class="link" onclick={removeBanner}>{t('Use a color instead')}</button>{/if}
-					<input bind:this={bannerBox} type="file" accept="image/*" hidden onchange={pickBanner} />
+				<div class="edit-actions">
+					<button type="button" class="btn action-chip" onclick={() => (editing = false)}>{t('Cancel')}</button>
+					<button type="submit" class="btn action-chip btn-primary" disabled={saving}>{saving ? '…' : t('Save changes')}</button>
 				</div>
-				<p class="faint small hint">{t('Any picture, or a GIF up to 500 KB. Wide ones fit best.')}</p>
-				{#if bannerNote}<p class="small hint">{bannerNote}</p>{/if}
 			</div>
-			<label class="color">
-				<span class="label">{bannerShown ? t('Color (behind the picture)') : t('Color')}</span>
-				<input type="color" value={pickedColor || '#e994c2'} oninput={(e) => (pickedColor = e.currentTarget.value)} />
-				{#if pickedColor}<button type="button" class="link" onclick={() => (pickedColor = '')}>{t('Use the accent')}</button>{/if}
-			</label>
-			<div>
+
+			<div class="edit-grid">
+				<section class="edit-section">
+					<span class="label">{t('Picture & Bio')}</span>
+					<div class="color">
+						<button type="button" class="btn action-chip" onclick={() => avatarBox?.click()}>{hasAvatar ? t('Change picture') : t('Choose a picture')}</button>
+						{#if hasAvatar}<button type="button" class="link" onclick={removeAvatar}>{t('Remove')}</button>{/if}
+						<input bind:this={avatarBox} type="file" accept="image/*" hidden onchange={pickAvatar} />
+					</div>
+					{#if avatarNote}<p class="small hint">{avatarNote}</p>{/if}
+					{#if adjustingAvatar}
+						<PictureCropDialog src={adjustingAvatar.url} title={t('Adjust your picture')} round onapply={applyAvatar} oncancel={stopAdjustingAvatar} />
+					{/if}
+					<label class="bio-field">
+						<span class="faint small">{t('About you')}</span>
+						<textarea bind:value={bio} maxlength="300" rows="3" placeholder={t('A line or two friends see on your profile')}></textarea>
+					</label>
+				</section>
+
+				<section class="edit-section">
+					<span class="label">{t('Banner & Color')}</span>
+					<div class="color">
+						<button type="button" class="btn action-chip" onclick={() => bannerBox?.click()}>{bannerShown ? t('Change banner') : t('Choose a banner')}</button>
+						{#if bannerShown}<button type="button" class="link" onclick={removeBanner}>{t('Use a color instead')}</button>{/if}
+						<input bind:this={bannerBox} type="file" accept="image/*" hidden onchange={pickBanner} />
+					</div>
+					<p class="faint small hint">{t('Any picture, or a GIF up to 500 KB. Wide ones fit best.')}</p>
+					{#if bannerNote}<p class="small hint">{bannerNote}</p>{/if}
+
+					<div class="sub-field">
+						<span class="faint small">{t('Banner size')}</span>
+						<div class="banner-sizes" role="radiogroup" aria-label="Banner size">
+							{#each BANNER_SIZES as sz (sz.id)}
+								{@const active = (nameDraft.bannerSize ?? 'medium') === sz.id}
+								<button
+									type="button"
+									class="size-pill"
+									class:on={active}
+									role="radio"
+									aria-checked={active}
+									onclick={() => (nameDraft = { ...nameDraft, bannerSize: sz.id === 'medium' ? undefined : sz.id })}
+								>{t(sz.label)}</button>
+							{/each}
+						</div>
+					</div>
+
+					<label class="color sub-field">
+						<span class="faint small">{bannerShown ? t('Color (behind the picture)') : t('Accent color')}</span>
+						<input type="color" value={pickedColor || '#e994c2'} oninput={(e) => (pickedColor = e.currentTarget.value)} />
+						{#if pickedColor}<button type="button" class="link" onclick={() => (pickedColor = '')}>{t('Use the accent')}</button>{/if}
+					</label>
+				</section>
+			</div>
+
+			<section class="edit-section">
 				<span class="label">{t('Name style')}</span>
 				<div class="fonts" role="radiogroup" aria-label="Font">
 					{#each FONTS as font (font.id)}
@@ -514,9 +547,9 @@
 					{/each}
 				</div>
 				<div class="effects" role="radiogroup" aria-label="Look">
-					<button type="button" class="btn" class:btn-primary={!nameDraft.colors.length} onclick={() => (nameDraft = { font: nameDraft.font, effect: 'solid', colors: [] })}>{t('Plain')}</button>
-					<button type="button" class="btn" class:btn-primary={nameDraft.colors.length > 0 && nameDraft.effect !== 'gradient'} onclick={() => setEffect('solid')}>{t('One color')}</button>
-					<button type="button" class="btn" class:btn-primary={nameDraft.effect === 'gradient'} onclick={() => setEffect('gradient')}>{t('Gradient')}</button>
+					<button type="button" class="size-pill" class:on={!nameDraft.colors.length} onclick={() => (nameDraft = { font: nameDraft.font, effect: 'solid', colors: [], bannerSize: nameDraft.bannerSize })}>{t('Plain')}</button>
+					<button type="button" class="size-pill" class:on={nameDraft.colors.length > 0 && nameDraft.effect !== 'gradient'} onclick={() => setEffect('solid')}>{t('One color')}</button>
+					<button type="button" class="size-pill" class:on={nameDraft.effect === 'gradient'} onclick={() => setEffect('gradient')}>{t('Gradient')}</button>
 				</div>
 				<!-- On top of a color or a gradient, together or not. -->
 				<div class="effects extras">
@@ -528,6 +561,24 @@
 						<input type="checkbox" checked={Boolean(nameDraft.shimmer)} onchange={(e) => { if (!nameDraft.colors.length) setEffect('solid'); nameDraft = { ...nameDraft, shimmer: e.currentTarget.checked }; }} />
 						{t('Shimmer')}
 					</label>
+					{#if nameDraft.shimmer}
+						<label class="extra shimmer-speed">
+							<span class="faint">{t('Speed')}</span>
+							<input
+								type="range"
+								min={SHIMMER_SPEED_MIN}
+								max={SHIMMER_SPEED_MAX}
+								step="0.25"
+								value={nameDraft.shimmerSpeed ?? 1}
+								aria-label={t('Shimmer speed')}
+								oninput={(e) => {
+									const v = Number(e.currentTarget.value);
+									nameDraft = { ...nameDraft, shimmerSpeed: v === 1 ? undefined : v };
+								}}
+							/>
+							<span class="shimmer-speed-val">{nameDraft.shimmerSpeed ?? 1}×</span>
+						</label>
+					{/if}
 				</div>
 				{#if nameDraft.colors.length}
 					<div class="color">
@@ -548,8 +599,9 @@
 						{/if}
 					</div>
 				{/if}
-			</div>
-			<div>
+			</section>
+
+			<section class="edit-section">
 				<span class="label">{t('Favorites')} ({favorites.length}/8)</span>
 				<ul class="picked">
 					{#each favorites as item (item.key)}
@@ -570,10 +622,11 @@
 						</ul>
 					{/if}
 				{/if}
-			</div>
-			<div class="row">
-				<button type="submit" class="btn btn-primary" disabled={saving}>{saving ? '…' : t('Save')}</button>
-				<button type="button" class="btn" onclick={() => (editing = false)}>{t('Cancel')}</button>
+			</section>
+
+			<div class="edit-foot">
+				<button type="button" class="btn action-chip" onclick={() => (editing = false)}>{t('Cancel')}</button>
+				<button type="submit" class="btn action-chip btn-primary" disabled={saving}>{saving ? '…' : t('Save changes')}</button>
 			</div>
 		</form>
 	{:else if person.bio}
@@ -650,7 +703,13 @@
 							{#if other.requested}
 								<span class="faint small">{t('Asked')}</span>
 							{:else}
-								<button type="button" class="btn" onclick={() => ask(other)}>{other.asked ? t('Yes, be friends') : t('Ask to be friends')}</button>
+								<button
+									type="button"
+									class="add-person"
+									title={other.asked ? t('Accept friend request') : t('Add friend')}
+									aria-label={other.asked ? `${t('Accept friend request')}: ${other.name}` : `${t('Add friend')}: ${other.name}`}
+									onclick={() => ask(other)}
+								>{other.asked ? '✓' : '+'}</button>
 							{/if}
 						{/if}
 					</li>
@@ -682,16 +741,33 @@
 
 	/* A strip of their color across the top, or their banner picture (Edit profile → Banner). */
 	.band {
-		height: 90px;
+		position: relative;
+		height: 105px;
 		margin: 0 -20px -56px;
 		background: linear-gradient(120deg, var(--profile), color-mix(in srgb, var(--profile) 35%, var(--surface)));
+		transition: height 0.2s ease;
 	}
+
+	.band[data-size='compact'] { height: 78px; }
+	.band[data-size='large'] { height: 165px; }
+	.band[data-size='tall'] { height: 240px; }
 
 	.band.picture {
 		height: clamp(140px, 22vw, 220px);
 		background-color: var(--profile);
 		background-size: cover;
 		background-position: center;
+	}
+
+	.band.picture[data-size='compact'] { height: clamp(105px, 15vw, 150px); }
+	.band.picture[data-size='large'] { height: clamp(220px, 32vw, 340px); }
+	.band.picture[data-size='tall'] { height: clamp(300px, 44vw, 460px); }
+
+	.band.picture::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(to top, var(--surface) 0%, color-mix(in srgb, var(--surface) 45%, transparent) 22%, transparent 56%);
 	}
 
 	.hint {
@@ -743,6 +819,23 @@
 		gap: 6px;
 		align-self: flex-start;
 		cursor: pointer;
+	}
+
+	.shimmer-speed {
+		margin-left: 6px;
+		font-size: 0.85rem;
+	}
+
+	.shimmer-speed input[type='range'] {
+		width: 96px;
+		accent-color: var(--accent);
+		cursor: pointer;
+	}
+
+	.shimmer-speed-val {
+		min-width: 2.6em;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink-soft);
 	}
 
 	.effects {
@@ -932,14 +1025,133 @@
 		gap: 8px;
 	}
 
+	.add-person {
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		display: inline-grid;
+		place-items: center;
+		border: 1px solid var(--rule);
+		border-radius: 50%;
+		background: transparent;
+		color: var(--ink-muted);
+		font-size: 0.95rem;
+		line-height: 1;
+		cursor: pointer;
+		transition: border-color 0.15s, color 0.15s, background 0.15s;
+	}
+
+	.add-person:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+		background: var(--accent-soft);
+	}
+
 	.edit {
 		display: flex;
 		flex-direction: column;
-		gap: 14px;
-		padding: 16px;
+		gap: 16px;
+		padding: 20px;
 		border: 1px solid var(--rule);
-		border-radius: var(--radius);
+		border-radius: 14px;
 		background: var(--surface);
+		box-shadow: var(--shadow);
+	}
+
+	.edit-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+		padding-bottom: 12px;
+		border-bottom: 1px solid var(--rule);
+	}
+
+	.edit-title {
+		margin: 0 0 2px;
+		font-family: var(--display);
+		font-size: 1.25rem;
+		font-weight: 600;
+	}
+
+	.edit-actions,
+	.edit-foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.edit-foot {
+		justify-content: flex-end;
+		padding-top: 8px;
+		border-top: 1px solid var(--rule);
+	}
+
+	.edit-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+		gap: 14px;
+	}
+
+	.edit-section {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 14px 16px;
+		border: 1px solid var(--rule);
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+	}
+
+	.edit-section > .label {
+		margin: 0 0 2px;
+	}
+
+	.bio-field,
+	.sub-field {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-top: 4px;
+	}
+
+	.sub-field.color {
+		flex-direction: row;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.banner-sizes {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.size-pill {
+		padding: 6px 13px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		background: var(--surface);
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.84rem;
+		font-weight: 500;
+		cursor: pointer;
+		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+	}
+
+	.size-pill:hover {
+		border-color: var(--accent);
+		color: var(--ink);
+	}
+
+	.size-pill.on {
+		background: var(--accent-bg);
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
 	}
 
 	.edit textarea {

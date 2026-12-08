@@ -7,6 +7,9 @@ import { MOVY_HEADERS } from '$lib/server/sources/movy';
 import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
 import { RIVE_HEADERS } from '$lib/server/sources/rive';
+import { VIXSRC_HEADERS } from '$lib/server/sources/vixsrc';
+import { ANIPM_HEADERS, activeAnipmSite } from '$lib/server/sources/anipm';
+import { ANIMESUGE_HEADERS } from '$lib/server/sources/animesuge';
 import { ALLANIME_HEADERS } from '$lib/server/sources/allanime';
 import { KAA_HEADERS } from '$lib/server/sources/kickassanime';
 import { XUMO_HEADERS } from '$lib/server/sources/xumo';
@@ -49,7 +52,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const kind = isVidriftVideo(target) ? 'vidrift' : isAniwaveVideo(target) ? 'aniwave' : trustedVideoHost(target);
 	if (!kind) return error(403, 'Not a video server Catalog was sent to');
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : VIDEO_HEADERS;
+		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
 	const copy = url.searchParams.get('copy') ?? '';
@@ -148,12 +151,35 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	let upstream: Awaited<ReturnType<typeof fetchSteadily>>;
 	try {
 		upstream = await fetchSteadily(target, { ...askWith, ...(range ? { Range: range } : {}) });
-		if (kind === 'allanime' && upstream.response.status === 403 && upstream.response.headers.get('cf-mitigated') !== 'challenge') {
+		if ((kind === 'allanime' || kind === 'anipm' || kind === 'animesuge') && upstream.response.status === 403 && upstream.response.headers.get('cf-mitigated') !== 'challenge') {
 			upstream.cancel();
-			upstream = await fetchSteadily(target, {
-				'User-Agent': ALLANIME_HEADERS['User-Agent'],
-				...(range ? { Range: range } : {})
-			});
+			// First try with the active AniPM site origin if embed.settlar.io was rejected.
+			if (kind === 'anipm') {
+				const origin = activeAnipmSite();
+				upstream = await fetchSteadily(target, {
+					'User-Agent': ANIPM_HEADERS['User-Agent'],
+					Referer: `${origin}/`,
+					Origin: origin,
+					...(range ? { Range: range } : {})
+				});
+			}
+			// If still 403 (or allanime/animesuge), retry without Referer/Origin — many HLS CDNs reject foreign referers.
+			if (kind !== 'anipm' || upstream.response.status === 403) {
+				if (kind === 'anipm') upstream.cancel();
+				upstream = await fetchSteadily(target, {
+					'User-Agent': askWith['User-Agent'],
+					...(range ? { Range: range } : {})
+				});
+			}
+			// If Node's TLS fingerprint is still blocked (Cloudflare-fronted HLS manifest), fetch via Electron's browser stack.
+			if (upstream.response.status === 403 && !range) {
+				upstream.cancel();
+				const viaBrowser = await electronFetch(target.href, { headers: askWith });
+				if (viaBrowser.status === 200 && viaBrowser.body.trimStart().startsWith('#EXTM3U')) {
+					return servePlaylist(viaBrowser.body);
+				}
+				return error(viaBrowser.status || 403, 'The video server refused');
+			}
 		}
 	} catch {
 		return error(502, 'The video server did not answer');

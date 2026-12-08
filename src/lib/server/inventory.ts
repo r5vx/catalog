@@ -40,28 +40,32 @@ const SERVER_DB = path.join(DIR, 'server.db');
  * (Cloudflare bypass), and 7Movies works best with the main server's network context. Their checks
  * call inventoryCheck() directly, which uses the same code as the Watch button.
  */
-const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive']);
+const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc']);
 
 /** How hard each source is asked: at most `at` questions at once, `gap` ms between starts. */
 const PACE: Record<string, { at: number; gap: number }> = {
 	details: { at: 6, gap: 0 },
-	Showbox: { at: 1, gap: 3000 },
-	'7Movies': { at: 1, gap: 1500 },
-	Movy: { at: 1, gap: 5000 },
-	Vidfast: { at: 1, gap: 3000 },
-	Rive: { at: 1, gap: 3000 },
-	Tubi: { at: 3, gap: 150 },
-	'Xumo Play': { at: 3, gap: 150 },
-	Plex: { at: 2, gap: 400 },
-	'Pluto TV': { at: 2, gap: 400 },
-	'Internet Archive': { at: 2, gap: 400 },
-	YouTube: { at: 2, gap: 200 },
-	Aniwave: { at: 1, gap: 1500 },
-	HiAnime: { at: 1, gap: 2500 },
-	KickAssAnime: { at: 1, gap: 1500 }
+	Showbox: { at: 1, gap: 5000 },
+	'7Movies': { at: 2, gap: 700 },
+	Movy: { at: 2, gap: 2000 },
+	Vidfast: { at: 2, gap: 1500 },
+	Rive: { at: 2, gap: 1500 },
+	Vixsrc: { at: 2, gap: 800 },
+	Tubi: { at: 6, gap: 25 },
+	'Xumo Play': { at: 6, gap: 25 },
+	Plex: { at: 4, gap: 150 },
+	'Pluto TV': { at: 4, gap: 150 },
+	'Internet Archive': { at: 4, gap: 200 },
+	YouTube: { at: 5, gap: 50 },
+	// Aniwave disabled while aniwaves.ru is down/parked — uncomment if it returns.
+	// Aniwave: { at: 2, gap: 1000 },
+	HiAnime: { at: 2, gap: 1500 },
+	KickAssAnime: { at: 2, gap: 1000 },
+	AniPM: { at: 1, gap: 4000 },
+	AnimeSuge: { at: 1, gap: 8000 }
 };
-const ANIME_ONLY = new Set(['Aniwave', 'HiAnime', 'KickAssAnime']);
-const SERIES_ONLY = new Set(['HiAnime', 'KickAssAnime']);
+const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge']);
+const SERIES_ONLY = new Set<string>();
 const FILMS_ONLY = new Set<string>();
 const RECHECK_DAYS = 30;
 export const SCOPES = { top: 200_000, all: 1e12 } as const;
@@ -364,28 +368,76 @@ const status = {
 };
 const inFlight = new Set<string>();
 
-function nextFor(source: string, after: number, limit: number): Title[] {
+const NEXT_RANK_CHUNK = 15_000;
+const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
+
+async function nextForAsync(source: string, after: number, limit: number): Promise<{ rows: Title[]; cursor: number }> {
 	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
 	const kinds = SERIES_ONLY.has(source) ? "AND t.kind = 'tv'" : FILMS_ONLY.has(source) ? "AND t.kind = 'movie'" : '';
 	const anime = ANIME_ONLY.has(source) ? 'AND t.anime = 1' : '';
-	return db().prepare(`SELECT t.kind, t.id, t.title, t.date, t.anime, t.imdb, t.rank FROM titles t
+	const maxCap = SCOPES[status.scope];
+	const maxRow = db().prepare("SELECT MAX(rank) AS r FROM titles WHERE details = 'ok' AND rank <= ?").get(maxCap) as { r: number | null } | undefined;
+	const ceiling = maxRow?.r ?? 0;
+	if (!ceiling || after >= ceiling) return { rows: [], cursor: ceiling || after };
+
+	const stmt = db().prepare(`SELECT t.kind, t.id, t.title, t.date, t.anime, t.imdb, t.rank FROM titles t
 		LEFT JOIN presence p ON p.source = ? AND p.kind = t.kind AND p.id = t.id
 		WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${kinds} ${anime}
 			AND (p.checked_at IS NULL OR p.checked_at < ?)
-		ORDER BY t.rank LIMIT ?`).all(source, after, SCOPES[status.scope], today(), stale, limit) as Title[];
+		ORDER BY t.rank LIMIT ?`);
+
+	const rows: Title[] = [];
+	const day = today();
+	let cursor = after;
+	while (cursor < ceiling && rows.length < limit && !status.stopping) {
+		const hi = Math.min(ceiling, cursor + NEXT_RANK_CHUNK);
+		const batch = stmt.all(source, cursor, hi, day, stale, limit - rows.length) as Title[];
+		if (batch.length) {
+			rows.push(...batch);
+			cursor = batch[batch.length - 1].rank;
+		} else {
+			cursor = hi;
+		}
+		// Yield back to the Node event loop between small chunks so UI page loads stay instant.
+		await yieldLoop();
+	}
+	return { rows, cursor };
 }
 
 function nextDetails(limit: number) {
 	return db().prepare('SELECT kind, id, rank FROM titles WHERE rank IS NOT NULL AND rank <= ? AND details IS NULL ORDER BY rank LIMIT ?').all(SCOPES[status.scope], limit) as Title[];
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const stopWakeups = new Set<() => void>();
+let lastUserActivity = 0;
+const USER_YIELD_MS = 12_000;
+/** Called by hooks.server.ts on real user navigation/API requests so Inventory yields immediately while browsing. */
+export function noteUserActivity() {
+	lastUserActivity = Date.now();
+}
+const userActive = () => Date.now() - lastUserActivity < USER_YIELD_MS;
+
+const sleep = (ms: number) =>
+	new Promise<void>((resolve) => {
+		if (status.stopping) return resolve();
+		const wake = () => {
+			clearTimeout(timer);
+			stopWakeups.delete(wake);
+			resolve();
+		};
+		const timer = setTimeout(wake, ms);
+		stopWakeups.add(wake);
+	});
+function wakeAllSleeps() {
+	for (const wake of [...stopWakeups]) wake();
+}
 
 async function lane(name: string) {
 	const pace = PACE[name] ?? { at: 1, gap: 1000 };
 	const mainServer = MAIN_SERVER_SOURCES.has(name);
 	const stat: Lane = (status.lanes[name] = { asked: 0, has: 0, problems: 0, restUntil: 0, waiting: false, done: false, problem: meta(`problem|${name}`) ?? '' });
 	let after = 0;
+	let lastFullReset = Date.now();
 	let queue: Title[] = [];
 	let streak = 0;
 	let rests = 0;
@@ -449,18 +501,37 @@ async function lane(name: string) {
 	};
 
 	while (!status.stopping) {
+		if (userActive()) {
+			await sleep(1500);
+			continue;
+		}
 		if (Date.now() < stat.restUntil || (!mainServer && !base)) {
 			await sleep(2000);
 			continue;
 		}
 		if (!queue.length) {
-			queue = (name === 'details' ? nextDetails(300) : nextFor(name, after, 300)).filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
-			if (queue.length) after = name === 'details' ? 0 : queue[queue.length - 1].rank;
-			else {
-				stat.done = name === 'details' || status.lanes.details?.done === true;
-				after = 0;
-				await sleep(30_000);
-				continue;
+			if (name === 'details') {
+				queue = nextDetails(300).filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
+				if (!queue.length) {
+					stat.done = true;
+					await sleep(30_000);
+					continue;
+				}
+			} else {
+				const found = await nextForAsync(name, after, 300);
+				queue = found.rows.filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
+				after = found.cursor;
+				if (!queue.length) {
+					stat.done = status.lanes.details?.done === true;
+					// Only reset back to rank 0 every 6 hours to pick up 30-day stale rechecks;
+					// otherwise stay at `after` so newly detailed titles are picked up in < 1 ms.
+					if (Date.now() - lastFullReset > 6 * 3_600_000) {
+						after = 0;
+						lastFullReset = Date.now();
+					}
+					await sleep(30_000);
+					continue;
+				}
 			}
 		}
 		stat.done = false;
@@ -476,16 +547,21 @@ async function lane(name: string) {
 		const p: Promise<void> = one(t).finally(() => running.delete(p));
 		running.add(p);
 	}
-	await Promise.allSettled(running);
+	await Promise.race([Promise.allSettled(running), new Promise((r) => setTimeout(r, 3000))]);
 }
 
 let runAll: Promise<void> | null = null;
+let pendingRestartScope: Scope | null = null;
 
 /** Starts taking inventory (or carries on), until stopped. */
 export function startInventory(scope: Scope = 'top') {
 	status.scope = scope;
-	updateSettings({ inventoryOn: scope });
-	if (runAll) return;
+	updateSettings({ inventoryOn: scope, inventoryScope: scope });
+	if (runAll) {
+		if (status.stopping) pendingRestartScope = scope;
+		return;
+	}
+	pendingRestartScope = null;
 	status.running = true;
 	status.stopping = false;
 	status.error = '';
@@ -507,10 +583,12 @@ export function startInventory(scope: Scope = 'top') {
 			await takeExtras();
 			const { sources } = await ask<{ sources: string[] }>({ do: 'sources' });
 			timers.push(setInterval(() => {
-				try { snapshotToday(); } catch {}
 				// The server stopped by itself (rare): started again.
 				if (!child && !status.stopping) startChild().catch((e) => (status.error = e instanceof Error ? e.message : String(e)));
 			}, 60_000));
+			timers.push(setInterval(() => {
+				try { snapshotToday(); } catch {}
+			}, 10 * 60_000));
 			timers.push(setInterval(() => {
 				takeInExport().then((fresh) => (fresh ? takeExtras() : undefined)).catch(() => {});
 			}, 6 * 3_600_000));
@@ -525,15 +603,36 @@ export function startInventory(scope: Scope = 'top') {
 			status.stopping = false;
 			status.note = '';
 			runAll = null;
+			if (pendingRestartScope) {
+				const next = pendingRestartScope;
+				pendingRestartScope = null;
+				startInventory(next);
+			}
 		}
 	})();
 }
 
 /** Stops after the questions already asked. */
 export function stopInventory() {
+	pendingRestartScope = null;
 	updateSettings({ inventoryOn: undefined });
 	if (!runAll) return;
 	status.stopping = true;
+	wakeAllSleeps();
+}
+
+/**
+ * Cleanly flushes and closes `inventory.db` on Catalog shutdown (without clearing `inventoryOn`,
+ * so an active Inventory scan automatically resumes when Catalog reopens).
+ */
+export function closeInventory() {
+	status.stopping = true;
+	stopChild();
+	if (!opened) return;
+	try { snapshotToday(); } catch {}
+	try { opened.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+	try { opened.close(); } catch {}
+	opened = null;
 }
 
 /**
@@ -545,12 +644,9 @@ export function recheckSource(source: string): number {
 	return Number(db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = ?").run(source).changes);
 }
 
-/** Carries on by itself when Catalog opens, if it was running when Catalog closed. */
+/** Never auto-starts Inventory on boot — only runs when the owner explicitly presses Start / Carry on. */
 export function resumeInventory() {
-	const on = readSettings().inventoryOn;
-	if (process.env.CATALOG_INVENTORY === '1' || (on !== 'top' && on !== 'all')) return;
-	// A minute after start, once Catalog has settled.
-	setTimeout(() => startInventory(on), 60_000).unref();
+	if (readSettings().inventoryOn) updateSettings({ inventoryOn: undefined });
 }
 
 /* ------------------------------------------------------------------ looking at it */
@@ -566,20 +662,22 @@ function yesOn(day: string): { source: string; kind: string; id: number }[] {
 
 export function inventoryStatus() {
 	const hours = (Date.now() - status.startedAt) / 3_600_000;
-	const left = status.running ? n((db().prepare('SELECT COUNT(*) AS n FROM titles WHERE rank <= ? AND details IS NULL').get(SCOPES[status.scope]) as { n: number }).n) : null;
+	const savedScope: Scope = readSettings().inventoryScope === 'all' ? 'all' : 'top';
+	const activeScope: Scope = status.running ? status.scope : savedScope;
+	const left = status.running ? n((db().prepare('SELECT COUNT(*) AS n FROM titles WHERE rank <= ? AND details IS NULL').get(SCOPES[activeScope]) as { n: number }).n) : null;
 	return {
 		running: status.running,
 		stopping: status.stopping,
-		scope: status.scope,
+		scope: activeScope,
 		on: readSettings().inventoryOn ?? null,
-		note: status.note,
+		note: status.note || (status.running && !status.stopping && userActive() ? 'Yielding while you browse — full speed when idle' : ''),
 		error: status.error,
 		detailsLeft: left,
 		lanes: Object.entries(status.lanes).map(([name, s]) => ({
 			name,
 			asked: s.asked,
 			has: s.has,
-			perHour: hours > 0.05 ? Math.round(s.asked / hours) : null,
+			perHour: s.asked > 0 && hours > 10 / 3600 ? Math.round(s.asked / hours) : null,
 			restingUntil: Date.now() < s.restUntil && !s.waiting ? s.restUntil : null,
 			makingList: s.waiting && Date.now() < s.restUntil,
 			problem: s.problem,
@@ -592,7 +690,7 @@ export function inventoryStatus() {
 export type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed: number; problem: string };
 
 let cachedReport: { day: string; at: number; value: ReturnType<typeof computeInventoryReport> } | null = null;
-let cachedTitleCounts: { at: number; listed: number; ranked: number; lookedUp: number } | null = null;
+let cachedTitleCounts: { at: number; scope: Scope; listed: number; ranked: number; lookedUp: number; eligible: number; eligibleAnime: number; eligibleAnimeTv: number } | null = null;
 
 /** Counts per source (and "Any source": Catalog) as of a day, with the extras seen that day. */
 export function inventoryReport(day = today()) {
@@ -612,13 +710,13 @@ function computeInventoryReport(day = today()) {
 	if (isToday) {
 		const rows = db().prepare(`SELECT source, SUM(state = 'yes') AS has, SUM(state IN ('yes', 'no', 'listed')) AS asked, SUM(state = 'listed') AS listed,
 				SUM(state = 'yes' AND kind = 'movie') AS films, SUM(state = 'yes' AND kind = 'tv') AS shows
-			FROM presence GROUP BY source ORDER BY has DESC`).all() as Record<string, number | string>[];
+			FROM presence WHERE source != 'Aniwave' GROUP BY source ORDER BY has DESC`).all() as Record<string, number | string>[];
 		for (const r of rows) sources.push({ source: String(r.source), has: n(r.has), asked: n(r.asked), films: n(r.films), shows: n(r.shows), listed: n(r.listed), problem: problems.get(String(r.source)) ?? '' });
-		const any = db().prepare(`SELECT COUNT(*) AS has, SUM(kind = 'movie') AS films, SUM(kind = 'tv') AS shows FROM (SELECT DISTINCT kind, id FROM presence WHERE state = 'yes')`).get() as Record<string, number>;
-		const asked = db().prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT kind, id FROM presence WHERE state IN ('yes', 'no', 'listed'))`).get() as { n: number };
+		const any = db().prepare(`SELECT COUNT(*) AS has, SUM(kind = 'movie') AS films, SUM(kind = 'tv') AS shows FROM (SELECT DISTINCT kind, id FROM presence WHERE state = 'yes' AND source != 'Aniwave')`).get() as Record<string, number>;
+		const asked = db().prepare(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT kind, id FROM presence WHERE state IN ('yes', 'no', 'listed') AND source != 'Aniwave')`).get() as { n: number };
 		sources.unshift({ source: 'Any source', has: n(any.has), asked: n(asked.n), films: n(any.films), shows: n(any.shows), listed: 0, problem: '' });
 		// Sources that haven't answered anything yet, but are being asked (or have a saved problem).
-		for (const [source, problem] of problems) if (!sources.some((s) => s.source === source)) sources.push({ source, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem });
+		for (const [source, problem] of problems) if (source !== 'Aniwave' && !sources.some((s) => s.source === source)) sources.push({ source, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem });
 		if (status.running) {
 			for (const name of Object.keys(status.lanes)) {
 				if (name !== 'details' && !sources.some((s) => s.source === name)) {
@@ -675,11 +773,27 @@ function computeInventoryReport(day = today()) {
 	}
 
 	const now = Date.now();
-	if (!cachedTitleCounts || now - cachedTitleCounts.at > 60_000) {
+	const activeScope: Scope = status.running ? status.scope : readSettings().inventoryScope === 'all' ? 'all' : 'top';
+	if (!cachedTitleCounts || cachedTitleCounts.scope !== activeScope || now - cachedTitleCounts.at > 60_000) {
 		const ranked = n((db().prepare('SELECT MAX(rank) AS r FROM titles').get() as { r: number | null })?.r);
 		const listed = n(meta('export_movie')) + n(meta('export_tv')) || ranked;
 		const lookedUp = n((db().prepare("SELECT COUNT(*) AS n FROM titles WHERE details = 'ok'").get() as { n: number })?.n);
-		cachedTitleCounts = { at: now, listed, ranked, lookedUp };
+		const maxRank = SCOPES[activeScope];
+		const elig = db().prepare(`SELECT
+				COUNT(*) AS all_n,
+				SUM(anime = 1) AS anime_n,
+				SUM(anime = 1 AND kind = 'tv') AS anime_tv_n
+			FROM titles WHERE rank <= ? AND details = 'ok' AND date != '' AND date <= ?`).get(maxRank, today()) as { all_n: number; anime_n: number | null; anime_tv_n: number | null };
+		cachedTitleCounts = {
+			at: now,
+			scope: activeScope,
+			listed,
+			ranked,
+			lookedUp,
+			eligible: n(elig?.all_n),
+			eligibleAnime: n(elig?.anime_n),
+			eligibleAnimeTv: n(elig?.anime_tv_n)
+		};
 	}
 	const titles = cachedTitleCounts;
 	const extras = (db().prepare('SELECT source, COUNT(*) AS n FROM extras WHERE first_seen <= ? AND last_seen >= ? GROUP BY source').all(day, day) as { source: string; n: number }[]).map((r) => ({ source: r.source, count: n(r.n) }));
@@ -689,7 +803,16 @@ function computeInventoryReport(day = today()) {
 		day,
 		firstDay,
 		exportDay: meta('export_day') ?? null,
-		titles: { listed: titles.listed, ranked: titles.ranked, lookedUp: titles.lookedUp, films: n(meta('export_movie')), shows: n(meta('export_tv')) },
+		titles: {
+			listed: titles.listed,
+			ranked: titles.ranked,
+			lookedUp: titles.lookedUp,
+			films: n(meta('export_movie')),
+			shows: n(meta('export_tv')),
+			eligible: titles.eligible,
+			eligibleAnime: titles.eligibleAnime,
+			eligibleAnimeTv: titles.eligibleAnimeTv
+		},
 		sources,
 		bands: byBand,
 		extras,
@@ -754,4 +877,109 @@ export function inventoryCsv(options: { source: string; day?: string; kind?: str
 	const { rows } = inventoryList({ ...options, limit: 100_000 });
 	const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
 	return ['kind,tmdb_id,title,year,votes,popularity_rank,sources,first_seen,last_seen', ...rows.map((r) => [r.kind, r.id, q(r.title), r.year, r.votes, r.rank ?? '', q(r.sources), r.firstSeen ?? '', r.lastSeen ?? ''].join(','))].join('\n') + '\n';
+}
+
+export type MissingRow = {
+	kind: string;
+	id: number;
+	title: string;
+	year: string;
+	votes: number;
+	rank: number;
+	checkedCount: number;
+	checkedSources: string;
+};
+
+/**
+ * Titles in the top `maxRank` that no source has found yet (`state = 'yes'` count is 0).
+ * When `checked === 'major'`, only includes titles already checked by all 5 major VOD sources
+ * (Showbox, 7Movies, Movy, Vidfast, Rive) so you see genuinely missing titles rather than ones
+ * the slower sources haven't reached yet.
+ */
+export function inventoryMissing(options: {
+	maxRank?: number;
+	kind?: string;
+	search?: string;
+	checked?: 'major' | 'any';
+	offset?: number;
+	limit?: number;
+}) {
+	const maxRank = Math.min(Math.max(Number(options.maxRank) || 1000, 1), 1_000_000);
+	const limit = Math.min(Math.max(options.limit ?? 100, 1), 100_000);
+	const offset = Math.max(options.offset ?? 0, 0);
+	const kind = options.kind === 'movie' || options.kind === 'tv' ? options.kind : '';
+	const search = (options.search ?? '').trim().toLowerCase();
+	const checked = options.checked === 'any' ? 'any' : 'major';
+
+	const where: string[] = ['t.rank IS NOT NULL', 't.rank <= ?'];
+	const params: (string | number)[] = [maxRank];
+	if (kind) {
+		where.push('t.kind = ?');
+		params.push(kind);
+	}
+	if (search) {
+		where.push('lower(t.title) LIKE ?');
+		params.push(`%${search}%`);
+	}
+
+	const having =
+		checked === 'major'
+			? `SUM(CASE WHEN p.state = 'yes' THEN 1 ELSE 0 END) = 0 AND SUM(CASE WHEN p.source IN ('Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc') AND p.state IN ('no', 'listed') THEN 1 ELSE 0 END) = 6`
+			: `SUM(CASE WHEN p.state = 'yes' THEN 1 ELSE 0 END) = 0 AND SUM(CASE WHEN p.state IN ('no', 'listed') THEN 1 ELSE 0 END) > 0`;
+
+	const baseSql = `
+		FROM titles t
+		JOIN presence p ON p.kind = t.kind AND p.id = t.id
+		WHERE ${where.join(' AND ')}
+		GROUP BY t.kind, t.id
+		HAVING ${having}
+	`;
+
+	const total = n((db().prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 ${baseSql})`).get(...params) as { n: number } | undefined)?.n);
+	const raw = db()
+		.prepare(
+			`SELECT t.kind, t.id, t.title, t.date, t.votes, t.rank,
+				SUM(CASE WHEN p.state IN ('no', 'listed') THEN 1 ELSE 0 END) AS checkedCount,
+				GROUP_CONCAT(CASE WHEN p.state IN ('no', 'listed') THEN p.source END, ', ') AS checkedSources
+			${baseSql}
+			ORDER BY t.rank ASC
+			LIMIT ? OFFSET ?`
+		)
+		.all(...params, limit, offset) as {
+		kind: string;
+		id: number;
+		title: string;
+		date: string;
+		votes: number;
+		rank: number;
+		checkedCount: number;
+		checkedSources: string | null;
+	}[];
+
+	const rows: MissingRow[] = raw.map((r) => ({
+		kind: r.kind,
+		id: Number(r.id),
+		title: r.title ?? '',
+		year: (r.date ?? '').slice(0, 4),
+		votes: n(r.votes),
+		rank: Number(r.rank),
+		checkedCount: n(r.checkedCount),
+		checkedSources: (r.checkedSources ?? '')
+			.split(', ')
+			.filter(Boolean)
+			.sort()
+			.join(', ')
+	}));
+
+	return { maxRank, checked, total, rows };
+}
+
+/** Missing titles as a CSV file (opens in Excel). */
+export function inventoryMissingCsv(options: { maxRank?: number; kind?: string; search?: string; checked?: 'major' | 'any' }) {
+	const { rows } = inventoryMissing({ ...options, limit: 100_000 });
+	const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+	return (
+		['popularity_rank,kind,tmdb_id,title,year,votes,sources_checked_count,sources_checked', ...rows.map((r) => [r.rank, r.kind, r.id, q(r.title), r.year, r.votes, r.checkedCount, q(r.checkedSources)].join(','))].join('\n') +
+		'\n'
+	);
 }

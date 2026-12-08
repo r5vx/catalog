@@ -277,3 +277,62 @@ async function askRomajiTitle(title: string, key: string): Promise<string | null
 		return null;
 	}
 }
+
+const FILM_MAL_QUERY = `
+query ($search: String) {
+  Page(perPage: 6) {
+    media(search: $search, type: ANIME, format_in: [MOVIE, OVA, SPECIAL, ONA], sort: SEARCH_MATCH) {
+      idMal
+      title { romaji english }
+      startDate { year }
+    }
+  }
+}`;
+
+const filmMalInFlight = new Map<string, Promise<number | null>>();
+
+/**
+ * MyAnimeList id of an anime film (or one-off OVA/special) by title and optional year.
+ * Cached for 30 days; skipped while AniList is rate-limiting.
+ */
+export async function fetchAnimeFilmMalId(title: string, year = ''): Promise<number | null> {
+	const key = `anilist-film-mal|${title.toLowerCase()}|${year}`;
+	const known = getOrderCache(key);
+	if (known && Date.now() - known.at < 30 * 24 * 60 * 60 * 1000) return (known.value as number | null) ?? null;
+	const pending = filmMalInFlight.get(key);
+	if (pending) return pending;
+	if (anilistResting()) return null;
+	const work = askAnimeFilmMalId(title, year, key).finally(() => filmMalInFlight.delete(key));
+	filmMalInFlight.set(key, work);
+	return work;
+}
+
+async function askAnimeFilmMalId(title: string, year: string, key: string): Promise<number | null> {
+	const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+	const want = norm(title);
+	const wantYear = year ? Number(year) : 0;
+	try {
+		const response = await fetch(ENDPOINT, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+			body: JSON.stringify({ query: FILM_MAL_QUERY, variables: { search: title } }),
+			signal: AbortSignal.timeout(8000)
+		});
+		if (response.status === 429) anilistSaidWait(response);
+		if (!response.ok) return null;
+		type FilmRow = { idMal: number | null; title: { romaji: string | null; english: string | null }; startDate: { year: number | null } };
+		const rows = ((await response.json()) as { data?: { Page?: { media?: FilmRow[] } } }).data?.Page?.media ?? [];
+		const hit = rows.find((m) => {
+			if (!m.idMal) return false;
+			const names = [m.title.english, m.title.romaji].filter((n): n is string => Boolean(n)).map(norm);
+			if (!names.some((n) => n === want)) return false;
+			if (wantYear && m.startDate.year && Math.abs(m.startDate.year - wantYear) > 1) return false;
+			return true;
+		});
+		const mal = hit?.idMal ?? null;
+		saveOrderCache(key, mal, Date.now());
+		return mal;
+	} catch {
+		return null;
+	}
+}

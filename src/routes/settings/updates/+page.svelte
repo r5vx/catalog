@@ -2,10 +2,9 @@
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { settingsCache } from '$lib/settingsCache';
 	import { untrack } from 'svelte';
-	import type { LayoutData } from '../$types';
+	import type { PageData } from './$types';
 
-	// Everything this page needs already comes from the settings layout.
-	let { data }: { data: LayoutData } = $props();
+	let { data }: { data: PageData } = $props();
 
 	type RebuildState = {
 		status: 'idle' | 'working' | 'swapping' | 'failed';

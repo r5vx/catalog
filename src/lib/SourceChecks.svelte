@@ -25,7 +25,7 @@
 	/** Sources with a Cloudflare check Catalog can get past (siteRefusals.ts CHECK_PAGES). */
 	const AUTO_SOLVED = ['Showbox'];
 
-	const ANIME_ONLY = new Set(['Aniwave', 'HiAnime', 'AllAnime', 'KickAssAnime']);
+	const ANIME_ONLY = new Set(['HiAnime', 'AllAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge']);
 
 	/** Hide anime-only sources on non-anime titles (unless they actually matched). */
 	const applicable = $derived(
@@ -65,16 +65,32 @@
 		else passFailed = true;
 	}
 
-	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', 'Rive', '7Movies', 'HiAnime'].includes(s.name);
-	const listing = (s: SourceCheck) => s.state === 'listed' || (series && s.state === 'yes' && !pilotCheck(s));
+	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', 'Rive', 'Vixsrc', '7Movies', 'HiAnime'].includes(s.name);
+	const listing = (s: SourceCheck) => s.state === 'listed';
 	const found = $derived(applicable.some((source) => source.state === 'yes' || source.state === 'listed'));
 	const allDone = $derived(applicable.every((s) => s.state !== 'checking'));
 	let showUnavailable = $state(false);
 
+	function sourceTip(source: SourceCheck): string | undefined {
+		if (source.name === 'YouTube') {
+			return series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie';
+		}
+		if (source.state === 'listed') return 'Listed on this source — verified when you press Watch';
+		if (series && source.state === 'yes') {
+			if (source.pilotListed === false) return 'Available on this source (later episodes)';
+			if (pilotCheck(source)) return 'Confirmed available on this source (checked via Episode 1; episode coverage can vary)';
+			return 'Confirmed in this source\'s catalog (episode coverage can vary)';
+		}
+		return undefined;
+	}
+
+	const stateRank = (s: SourceCheck['state']) =>
+		s === 'yes' ? 0 : s === 'listed' ? 1 : s === 'refused' ? 2 : s === 'checking' ? 3 : 4;
 	const visible = $derived(
-		showUnavailable || !found || !allDone
+		(showUnavailable || !found || !allDone
 			? applicable.filter((s) => s.state !== 'skipped')
 			: applicable.filter((s) => s.state === 'yes' || s.state === 'listed' || s.state === 'refused')
+		).slice().sort((a, b) => stateRank(a.state) - stateRank(b.state))
 	);
 	const hiddenCount = $derived(
 		found && allDone ? applicable.filter((s) => s.state === 'no').length : 0
@@ -95,23 +111,25 @@
 </script>
 
 {#if visible.length || hiddenCount > 0}
-	{#if series && found}<p class="scope-note">Sources for this series · availability varies by episode.</p>{/if}
 	{#if applicable.some((s) => s.state === 'refused')}
 		{@const refused = applicable.filter((s) => s.state === 'refused')}
 		{@const solving = refused.filter((s) => AUTO_SOLVED.includes(s.name))}
 		{@const blocks = refused.filter((s) => !AUTO_SOLVED.includes(s.name))}
 		{#if solving.length}
 			{@const names = solving.map((s) => s.name).join(' and ')}
-			{#if !solver || solver.on}
-				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically.</p>
+			{#if !solver}
+				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically…</p>
 			{:else if solver.here}
 				<p class="scope-note pass-row">
-					{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check.
+					{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check{solver.on ? " — auto-solve couldn't clear it yet." : '.'}
 					{#each solving as source (source.name)}
 						<button type="button" class="pass" disabled={passing} onclick={() => pass(source.name)}>{passing ? 'Waiting for the check…' : `Pass ${source.name}'s check`}</button>
 					{/each}
+					{#if onretry}<button type="button" class="pass" disabled={passing} onclick={() => onretry?.()}>Try again</button>{/if}
 					{#if passFailed}<span class="pass-failed">Not passed.</span>{/if}
 				</p>
+			{:else if solver.on}
+				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically — or pass it on Catalog on the computer.</p>
 			{:else}
 				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Pass it on a title page in Catalog on the computer.</p>
 			{/if}
@@ -122,7 +140,7 @@
 	{/if}
 	<ul class="source-checks" aria-label="Sources">
 		{#each visible as source (source.name)}
-			<li title={source.name === 'YouTube' ? (series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie') : undefined} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} oncontextmenu={(event) => sourceMenu(event, source)}>
+			<li title={sourceTip(source)} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} oncontextmenu={(event) => sourceMenu(event, source)}>
 				{#if source.state === 'checking'}
 					<span class="spin" aria-hidden="true"></span>
 				{:else if listing(source)}
@@ -132,7 +150,7 @@
 				{:else}
 					<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
 				{/if}
-				{source.name}{source.state === 'refused' ? ' · refused' : ''}{series && source.state === 'yes' ? (source.pilotListed === false ? ' · other episodes' : source.pilotListed === true ? ' · S1E1 listed' : pilotCheck(source) ? ' · S1E1' : '') : ''}
+				{source.name}{source.state === 'refused' ? ' · refused' : ''}
 			</li>
 		{/each}
 		{#if hiddenCount > 0}
@@ -166,6 +184,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
+		max-width: 660px;
 		margin: 10px 0 0;
 		padding: 0;
 		list-style: none;

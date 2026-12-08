@@ -18,6 +18,8 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { safeBack } from '$lib/back';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { nextAirOf } from '$lib/server/nextAirs';
+import { homeBackdropFor } from '$lib/server/thisWeek';
+import { playsAsFilm } from '$lib/watchType';
 import type { PageServerLoad, Actions } from './$types';
 
 const verifiedSources = new Set<number>();
@@ -49,6 +51,20 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	if (!entry) error(404, 'That entry does not exist.');
 	// "More like this" starts now, while the page loads.
 	if (entry.sourceId) startMoreLikeThis(entry.source, entry.sourceId, entry.title);
+	const categories = listCategories();
+	const cat = categories.find((c) => c.id === entry.categoryId);
+	const film = playsAsFilm({ categorySlug: cat?.slug, sourceId: entry.source === 'tmdb' ? entry.sourceId : null, episodesTotal: entry.episodesTotal });
+	const heroKey = entry.source === 'anilist' && entry.sourceId
+		? `anilist:${entry.sourceId}`
+		: entry.source === 'tmdb' && entry.sourceId
+			? `tmdb:${entry.sourceId.startsWith('movie:') || entry.sourceId.startsWith('tv:') ? entry.sourceId : `${film ? 'movie' : 'tv'}:${entry.sourceId}`}`
+			: null;
+	const heroArtWork = heroKey
+		? homeBackdropFor({ key: heroKey, title: entry.title, year: entry.year, backdrop: null }).catch(() => null)
+		: Promise.resolve(null);
+	const initialHeroArt = heroKey
+		? await Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 80).unref?.())])
+		: null;
 
 	return {
 		// The saved details show straight away; this checks the match meanwhile (the page reloads if it was fixed).
@@ -57,7 +73,10 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		back: safeBack(url.searchParams.get('back')),
 		// A caught-up show's next episode as last asked of TMDB (nextAirs.ts), over the stored one.
 		entry: { ...entry, nextAirDate: nextAirOf(entry.title, entry.year)?.date ?? entry.nextAirDate },
-		categories: listCategories(),
+		heroBackdrop: initialHeroArt?.url ?? null,
+		titleLogo: initialHeroArt?.logo ?? null,
+		heroArt: initialHeroArt ? Promise.resolve(initialHeroArt) : heroArtWork,
+		categories,
 		cast: castForEntry(entry.id),
 		tags: tagsForEntry(entry.id),
 		scoresAvailable: omdbConfigured()

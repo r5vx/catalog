@@ -31,7 +31,7 @@ import {
 	type ShowboxResult
 } from './showbox';
 import { getOrderCache, saveOrderCache } from './db/queries';
-import { aniwaveFiles, aniwaveSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, type AniwaveCopies } from './sources';
+import { aniwaveFiles, aniwaveSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, anipmFiles, animesugeFiles, type AniwaveCopies } from './sources';
 import { vidriftCopies } from './sources/vidrift';
 import { archiveSeriesFiles } from './sources/archive';
 import { movyCopy } from './sources/movy';
@@ -74,7 +74,7 @@ export function unasked(what: { type: 'tv' | 'movie'; id: number; season: number
  * Which debrid service and addons the copies above come from: a film or show's list kept from
  * before one was added or removed in Settings → Services is made again (routes/api/watch/resolve).
  */
-export const unaskedSetup = () => `publisher-v7:${nativeRevision()}|${debridSetting()?.service ?? ''}|${savedAddons().map((a) => a.key).join(',')}|${nyaaOn() ? 'nyaa' : ''}|${handLinksChanged()}`;
+export const unaskedSetup = () => `publisher-v8:${nativeRevision()}|${debridSetting()?.service ?? ''}|${savedAddons().map((a) => a.key).join(',')}|${nyaaOn() ? 'nyaa' : ''}|${handLinksChanged()}`;
 
 export type ListedEpisode = EpisodeInfo & {
 	vidfastCandidate?: string;
@@ -410,11 +410,9 @@ export function discoverEpisodes(title: string, year: string, showboxId: number,
 		const wait = showboxId ? 4000 : 10000;
 		const listSource = (name: string, work: () => Promise<Map<string, FileOption[]>>) =>
 			timed(timing, name, work).catch(() => { partial = true; return new Map<string, FileOption[]>(); });
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const aniwave = show.anime ? timed(timing, 'aniwave-list', () => Promise.race([
-			aniwaveFiles(show, title, timing),
-			new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), showboxId ? 6000 : 30000); })
-		]).finally(() => clearTimeout(timer))) : Promise.resolve(null);
+		// Aniwave (aniwaves.ru) disabled while domain is down/parked — keep aniwaveFiles import for later if it returns.
+		const aniwave: Promise<Map<string, AniwaveCopies> | null> = Promise.resolve(new Map<string, AniwaveCopies>());
+		void aniwaveFiles;
 		const free = Promise.all([
 			listSource('xumo-list', () => xumoFiles(show, wait)),
 			listSource('plex-list', () => plexFiles(show, wait)),
@@ -508,7 +506,9 @@ export async function combineEpisodes(
 		});
 		mappedShowbox?.();
 		let starts: Promise<number[]> | undefined;
-		const seriesStarts = () => starts ??= timed(timing, 'aniwave-season-starts', () => aniwaveSeriesStarts(show, mainTitle, timing));
+		// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveSeriesStarts for later.
+		const seriesStarts = () => starts ??= Promise.resolve([] as number[]);
+		void aniwaveSeriesStarts;
 		const inPlayerOrder = async <T>(mapped: Map<string, T>) =>
 			sameNumbering || !mapped.size ? mapped : await onShowboxSeasons(mapped, showboxEpisodes, show, seriesStarts, lengths) ?? new Map<string, T>();
 
@@ -609,7 +609,7 @@ export async function combineEpisodes(
 				const [season, episode] = key.split('-').map(Number);
 				const listed = episodes.find((e) => e.season === season && e.episode === episode);
 				if (listed) {
-					const idx = listed.files.findIndex((f) => f.source === '7Movies' || f.source === 'Movy' || f.source === 'Vidfast' || f.source === 'Rive');
+					const idx = listed.files.findIndex((f) => f.source === '7Movies' || f.source === 'Movy' || f.source === 'Vidfast' || f.source === 'Rive' || f.source === 'Vixsrc');
 					listed.files = idx === -1 ? [...listed.files, ...files] : [...listed.files.slice(0, idx), ...files, ...listed.files.slice(idx)];
 				} else {
 					episodes.push({ season, episode, files });
@@ -638,18 +638,26 @@ export async function combineEpisodes(
 			const before = (season: number) => [...last].filter(([s]) => s < season).reduce((n, [, count]) => n + count, 0);
 			const listed = episodes.filter((e) => e.season > 0 && e.files.length > 0).map((e) => ({ season: e.season, episode: e.episode, overall: before(e.season) + e.episode }));
 			const wait = mainShowboxId ? 6000 : 15000;
-			const [hianime, all, kickass] = await Promise.all([
+			const [hianime, all, kickass, anipmRaw, animesugeRaw] = await Promise.all([
 				timed(timing, 'hianime-list', () => hianimeFiles(show, mainTitle, listed, wait, pending('HiAnime'))),
 				timed(timing, 'allanime-list', () => allanimeFiles(show, mainTitle, wait, pending('AllAnime'))),
-				found.kickass
+				found.kickass,
+				timed(timing, 'anipm-list', () => anipmFiles(show, mainTitle, wait, pending('AniPM'))),
+				timed(timing, 'animesuge-list', () => animesugeFiles(show, mainTitle, wait, pending('AnimeSuge')))
 			]);
 			if (found.kickassPending()) pending('KickAssAnime')();
-			const [allanime, kaa] = await timed(timing, 'anime-episode-mapping', () => Promise.all([inPlayerOrder(all), inPlayerOrder(kickass)]));
+			const [allanime, kaa, anipm, animesuge] = await timed(timing, 'anime-episode-mapping', () =>
+				Promise.all([inPlayerOrder(all), inPlayerOrder(kickass), inPlayerOrder(anipmRaw), inPlayerOrder(animesugeRaw)])
+			);
 			for (const e of episodes) {
 				const files = hianime.get(`${e.season}-${e.episode}`);
 				if (files) e.files = [...e.files, ...files];
 				const kaaF = kaa?.get(`${e.season}-${e.episode}`);
 				if (kaaF) e.files = [...e.files, ...kaaF];
+				const anipmF = anipm?.get(`${e.season}-${e.episode}`);
+				if (anipmF) e.files = [...e.files, ...anipmF];
+				const sugeF = animesuge?.get(`${e.season}-${e.episode}`);
+				if (sugeF) e.files = [...e.files, ...sugeF];
 				const allF = allanime?.get(`${e.season}-${e.episode}`);
 				if (allF) e.files = [...e.files, ...allF];
 			}

@@ -528,6 +528,26 @@ function findCheckboxInDOM(node) {
 	return null;
 }
 
+function findTurnstileNodeInDOM(node) {
+	if (!node) return null;
+	const name = (node.nodeName || '').toUpperCase();
+	const attrs = node.attributes || [];
+	const attr = (key) => {
+		for (let i = 0; i < attrs.length; i += 2) {
+			if (attrs[i] === key) return attrs[i + 1] || '';
+		}
+		return '';
+	};
+	if (name === 'IFRAME' && attr('src').includes(TURNSTILE_HOST)) return node.nodeId;
+	if (name === 'DIV' && (attr('class').includes('cf-turnstile') || attr('id').includes('turnstile'))) return node.nodeId;
+	const children = [...(node.children || []), ...(node.shadowRoots || []), ...(node.contentDocument ? [node.contentDocument] : [])];
+	for (const child of children) {
+		const found = findTurnstileNodeInDOM(child);
+		if (found) return found;
+	}
+	return null;
+}
+
 function cfSetupCDPSolver(wc) {
 	const dbg = wc.debugger;
 	const sessions = new Map();
@@ -552,6 +572,7 @@ function cfSetupCDPSolver(wc) {
 	};
 	dbg.on('message', onMessage);
 
+	dbg.sendCommand('DOM.enable').catch(() => {});
 	dbg.sendCommand('Target.setAutoAttach', {
 		autoAttach: true, waitForDebuggerOnStart: false, flatten: true
 	}).catch(() => {});
@@ -559,8 +580,17 @@ function cfSetupCDPSolver(wc) {
 		source: "Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});"
 	}).catch(() => {});
 
+	const clickAt = async (x, y) => {
+		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+		await new Promise(r => setTimeout(r, 40));
+		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+		await new Promise(r => setTimeout(r, 45));
+		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+	};
+
 	const interval = setInterval(async () => {
-		if (!running || turnstiles.size === 0 || Date.now() - lastTick < 2000) return;
+		if (!running || Date.now() - lastTick < 2500) return;
+		// 1. Try attached Turnstile OOPIF targets first (CDP focus + Space).
 		for (const tsSession of turnstiles) {
 			try {
 				const doc = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true }, tsSession);
@@ -574,9 +604,49 @@ function cfSetupCDPSolver(wc) {
 				await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
 				lastTick = Date.now();
 				noteSiteCheck('auto-solve: ticked Turnstile checkbox (CDP focus + Space)');
+				return;
 			} catch {}
 		}
-	}, 500);
+		// 2. Fallback: find Turnstile iframe/container in the main document (piercing shadow DOM)
+		//    and click the checkbox coordinates (~28px from left edge, vertically centered).
+		try {
+			const doc = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+			const root = doc.root || doc;
+			const checkbox = findCheckboxInDOM(root);
+			if (checkbox) {
+				await dbg.sendCommand('DOM.focus', { nodeId: checkbox });
+				const box = await dbg.sendCommand('DOM.getBoxModel', { nodeId: checkbox }).catch(() => null);
+				const q = box?.model?.content;
+				if (q && q.length >= 6) {
+					await clickAt((q[0] + q[2]) / 2, (q[1] + q[5]) / 2);
+				} else {
+					const key = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32 };
+					await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', ...key });
+					await new Promise(r => setTimeout(r, 30));
+					await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+				}
+				lastTick = Date.now();
+				noteSiteCheck('auto-solve: clicked Turnstile checkbox via pierced DOM');
+				return;
+			}
+			const widget = findTurnstileNodeInDOM(root);
+			if (widget) {
+				const box = await dbg.sendCommand('DOM.getBoxModel', { nodeId: widget }).catch(() => null);
+				const q = box?.model?.content;
+				if (q && q.length >= 6) {
+					const w = q[2] - q[0];
+					const h = q[5] - q[1];
+					if (w >= 40 && h >= 20) {
+						const x = q[0] + Math.min(28, w * 0.15);
+						const y = q[1] + h / 2;
+						await clickAt(x, y);
+						lastTick = Date.now();
+						noteSiteCheck(`auto-solve: clicked Turnstile widget at (${Math.round(x)}, ${Math.round(y)})`);
+					}
+				}
+			}
+		} catch {}
+	}, 700);
 
 	return () => {
 		running = false;
@@ -735,29 +805,40 @@ function autoSolveSiteCheck(name, url) {
 		noteSiteCheck(`${name}: auto-solve starting (${new URL(url).host})`);
 		const sources = siteCheckSession();
 		const host = new URL(url).hostname;
-		// Cache-bust so CDN edge caches don't mask an expired cookie.
-		const bustUrl = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
-		const result = await readSitePageOnce(bustUrl, true);
-		if (!result.challenged && !result.error) {
+		const hasClearance = async () => {
 			const cookies = await sources.cookies.get({ name: 'cf_clearance' }).catch(() => []);
 			const now = Date.now() / 1000;
-			const cleared = cookies.some(c =>
+			return cookies.some(c =>
 				(host === c.domain.replace(/^\./, '') || host.endsWith(c.domain.startsWith('.') ? c.domain : '.' + c.domain)) &&
 				(!c.expirationDate || c.expirationDate > now)
 			);
-			// Prove the pass works with a real lookup (like the manual pass does).
-			if (cleared && CHECK_PROOF[name]) {
-				const proofUrl = new URL(CHECK_PROOF[name], url).href;
-				const proof = await readSitePageOnce(proofUrl, false);
-				if (proof.challenged || proof.error) {
-					noteSiteCheck(`${name}: auto-solve proof failed`);
-					resolve({ passed: false });
+		};
+		const clearStaleClearance = async () => {
+			const cookies = await sources.cookies.get({ name: 'cf_clearance' }).catch(() => []);
+			for (const c of cookies) {
+				if (host === c.domain.replace(/^\./, '') || host.endsWith(c.domain.startsWith('.') ? c.domain : '.' + c.domain)) {
+					await sources.cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
+				}
+			}
+		};
+		// Solve directly on the proof URL (e.g. /search?keyword=shrek) when available,
+		// because Showbox's home page often passes with a stale cookie while /search challenges.
+		const targetBase = CHECK_PROOF[name] ? new URL(CHECK_PROOF[name], url).href : url;
+		const bust = (u) => u + (u.includes('?') ? '&' : '?') + '_=' + Date.now();
+		for (let attempt = 1; attempt <= 2; attempt++) {
+			if (attempt === 2) {
+				noteSiteCheck(`${name}: clearing stale cf_clearance and retrying auto-solve`);
+				await clearStaleClearance();
+			}
+			const result = await readSitePageOnce(bust(targetBase), true);
+			if (!result.challenged && !result.error) {
+				const cleared = await hasClearance();
+				if (cleared) {
+					noteSiteCheck(`${name}: auto-solve done, cleared=true (attempt ${attempt})`);
+					resolve({ passed: true });
 					return;
 				}
 			}
-			noteSiteCheck(`${name}: auto-solve done, cleared=${cleared}`);
-			resolve({ passed: cleared });
-			return;
 		}
 		noteSiteCheck(`${name}: auto-solve failed (still challenged)`);
 		resolve({ passed: false });
@@ -961,7 +1042,7 @@ function passSiteCheck(name, url) {
  * Two at once at most (two TVs starting different things); the rest wait their turn.
  */
 const MOVY_OWN = /(^|\.)(movy\.sx|wecollege\.net)$/;
-const MOVY_AT_ONCE = 4;
+const MOVY_AT_ONCE = 10;
 /** Its servers that only have dubbed copies (the last five in its menu). */
 const MOVY_DUBS = new Set(['munich', 'berlin', 'paris', 'delhi', 'cancun']);
 /** Its dub servers by language: a profile with an audio language set asks only these (audioLanguage.ts). */
@@ -1161,6 +1242,174 @@ const RIVE_OWN = /(^|\.)(rivestream\.(st|app|pro|cz)|mothership\.rivestream\.st)
 const RIVE_BLOCKED_HOSTS = /(^|\.)(gstatic\.com|rezesubs\.com|google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|cloudflareinsights\.com|sentry\.io|image\.tmdb\.org)$/;
 let riveSessionReady = false;
 let riveWarmWin = null;
+/* ------------------------------------------------- Vixsrc: its own page finds the video */
+
+const VIXSRC_OWN = /(^|\.)vixsrc\.to$/;
+let vixsrcSessionReady = false;
+const vixsrcWatchers = new Map();
+
+function vixsrcSession() {
+	const vixsrc = session.fromPartition('persist:vixsrc');
+	if (vixsrcSessionReady) return vixsrc;
+	vixsrcSessionReady = true;
+	vixsrc.setUserAgent(vixsrc.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	vixsrc.webRequest.onBeforeRequest((details, callback) => {
+		let host = '';
+		try {
+			host = new URL(details.url).hostname;
+		} catch {}
+		const own = VIXSRC_OWN.test(host);
+		const skip = ['image', 'font', 'stylesheet', 'media', 'ping', 'cspReport'].includes(details.resourceType) || (details.resourceType === 'subFrame' && !own);
+		callback({ cancel: skip });
+	});
+	vixsrc.webRequest.onHeadersReceived((details, callback) => {
+		callback({});
+		vixsrcWatchers.get(details.webContentsId)?.(details);
+	});
+	vixsrc.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	return vixsrc;
+}
+
+function findOnVixsrcNow(pageUrl, onStop) {
+	return new Promise((resolve) => {
+		let win = null;
+		let wcId = null;
+		let finished = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (wcId !== null) vixsrcWatchers.delete(wcId);
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 10000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			vixsrcSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:vixsrc', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			win.webContents.on('will-navigate', (event, target) => {
+				try {
+					if (!VIXSRC_OWN.test(new URL(target).hostname)) event.preventDefault();
+				} catch {
+					event.preventDefault();
+				}
+			});
+			wcId = win.webContents.id;
+			vixsrcWatchers.set(wcId, (details) => {
+				if (details.resourceType === 'mainFrame' && details.url === pageUrl && details.statusCode >= 400) {
+					finish({ url: '', error: `Vixsrc returned HTTP ${details.statusCode}` });
+					return;
+				}
+				if (details.statusCode !== 200) return;
+				const ct = (
+					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
+				).toLowerCase();
+				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\/playlist\/\d+/i.test(details.url)) {
+					finish({ url: details.url });
+				}
+			});
+			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
+			});
+			win.on('closed', () => finish({ url: '', error: 'closed' }));
+			win.loadURL(pageUrl).catch((err) => finish({ url: '', error: String(err?.message || err) }));
+		} catch (err) {
+			finish({ url: '', error: String(err?.message || err) });
+		}
+	});
+}
+
+let animeEmbedSessionReady = false;
+const animeEmbedWatchers = new Map();
+const animeEmbedReferers = new Map();
+
+function animeEmbedSession() {
+	const s = session.fromPartition('persist:animeembed');
+	if (animeEmbedSessionReady) return s;
+	animeEmbedSessionReady = true;
+	s.setUserAgent(s.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	s.webRequest.onBeforeSendHeaders((details, callback) => {
+		const ref = animeEmbedReferers.get(details.webContentsId);
+		if (ref && (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame')) {
+			const headers = { ...details.requestHeaders, Referer: ref };
+			try {
+				headers.Origin = new URL(ref).origin;
+			} catch {}
+			callback({ requestHeaders: headers });
+			return;
+		}
+		callback({});
+	});
+	s.webRequest.onBeforeRequest((details, callback) => {
+		const skip = ['image', 'font', 'stylesheet', 'ping', 'cspReport'].includes(details.resourceType);
+		callback({ cancel: skip });
+	});
+	s.webRequest.onHeadersReceived((details, callback) => {
+		callback({});
+		animeEmbedWatchers.get(details.webContentsId)?.(details);
+	});
+	s.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	return s;
+}
+
+function findOnAnimeEmbedNow(pageUrl, onStop, referer) {
+	return new Promise((resolve) => {
+		let win = null;
+		let wcId = null;
+		let finished = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (wcId !== null) {
+				animeEmbedWatchers.delete(wcId);
+				animeEmbedReferers.delete(wcId);
+			}
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			animeEmbedSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:animeembed', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			wcId = win.webContents.id;
+			if (referer) animeEmbedReferers.set(wcId, referer);
+			animeEmbedWatchers.set(wcId, (details) => {
+				if (details.statusCode !== 200) return;
+				const ct = (
+					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
+				).toLowerCase();
+				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8(\?|$|#)/i.test(details.url)) {
+					finish({ url: details.url });
+				}
+			});
+			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
+			});
+			win.on('closed', () => finish({ url: '', error: 'closed' }));
+			win.loadURL(pageUrl, referer ? { httpReferrer: referer } : undefined).catch((err) => finish({ url: '', error: String(err?.message || err) }));
+		} catch (err) {
+			finish({ url: '', error: String(err?.message || err) });
+		}
+	});
+}
+
 let riveWarmBusy = false;
 
 function riveSession() {
@@ -1517,7 +1766,7 @@ function findOnMovy(pageUrl, id, site, dub) {
 			// Called off while waiting: the next one goes instead.
 			if (stopped) return void movyWaiting.shift()?.();
 			movyRunning++;
-			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vidfast' ? findOnVidfastNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub).then((result) => {
+			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vixsrc' ? findOnVixsrcNow : site === 'animeembed' ? findOnAnimeEmbedNow : site === 'vidfast' ? findOnVidfastNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub).then((result) => {
 				movyRunning--;
 				movyStops.delete(id);
 				resolve(result);
@@ -1756,6 +2005,10 @@ function startServer() {
 			// Uploads bigger than 512 KB (SvelteKit's default) were refused: a 2 MB background picture
 			// said "larger than 20 MB", and so did note pictures. Each upload checks its own size too.
 			BODY_SIZE_LIMIT: '64M',
+			// When asked to close (an update, moving the data), the server waits for open connections to
+			// finish, 30 s by default. Live streams, playing video and TVs never finish by themselves, so every
+			// update sat the full 30 s. After 2 s they're cut; the library is still closed properly afterwards.
+			SHUTDOWN_TIMEOUT: '2',
 			// Lets the Settings page offer the "check for updates" button, and
 			// tells it where the project (and the updater script) lives.
 			CATALOG_DESKTOP: '1',
@@ -1873,7 +2126,7 @@ function startServer() {
 		}
 
 		if (message?.type === 'movy-find') {
-			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : 'movy';
+			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : message.site === 'vixsrc' ? 'vixsrc' : message.site === 'animeembed' ? 'animeembed' : 'movy';
 			findOnMovy(String(message.url), message.id, site, typeof message.dub === 'string' ? message.dub : undefined).then((result) => server?.send({ type: 'movy-find-result', id: message.id, ...result }));
 		}
 
@@ -2850,6 +3103,13 @@ function escapeInFullscreen(win) {
 	win.on('enter-html-full-screen', () => (pageFullscreen = true));
 	win.on('leave-html-full-screen', () => (pageFullscreen = false));
 	win.webContents.on('before-input-event', (event, input) => {
+		// Forward standalone Ctrl down/up so secret-mode Ctrl-peek still works when a native <select> popup is open.
+		if (input.key === 'Control' && !input.isAutoRepeat && (input.type === 'keyDown' || input.type === 'keyUp')) {
+			const phase = input.type === 'keyDown' ? 'down' : 'up';
+			win.webContents
+				.executeJavaScript(`window.dispatchEvent(new CustomEvent('catalog-ctrl',{detail:'${phase}'}))`, false)
+				.catch(() => {});
+		}
 		if (!pageFullscreen || input.type !== 'keyDown' || input.key !== 'Escape') return;
 		event.preventDefault();
 		win.webContents

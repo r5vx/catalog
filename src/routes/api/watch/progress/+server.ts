@@ -58,9 +58,17 @@ export const POST: RequestHandler = async ({ request }) => {
 	return json({ ok: true });
 };
 
-/** Mark episodes watched or not, by hand. Body: { title, episodes: [{ season, episode }], watched }. */
+/** Mark episodes (or a movie) watched or not, by hand. */
 export const PATCH: RequestHandler = async ({ request }) => {
-	const { title, episodes, watched, tmdbId, year } = await request.json();
+	const { title, type, episodes, watched, tmdbId, year } = await request.json();
+	if (type === 'movie' && title) {
+		if (watched) {
+			saveWatchProgress(String(title), 'movie', 0, 0, 100, 100, undefined, 0, undefined, undefined, undefined, undefined, undefined, undefined, safeTmdbId(tmdbId), safeYear(String(title), year));
+		} else {
+			deleteWatchProgress(String(title), 'movie', 0, 0);
+		}
+		return json({ ok: true });
+	}
 	const valid =
 		Array.isArray(episodes) &&
 		episodes.length <= 2000 &&

@@ -396,6 +396,41 @@ const EP_PATTERN = /[Ss](\d{1,2})[Ee](\d{1,3})/;
 /** An episode number without a season, for files in a season folder. */
 const EP_ONLY = /(?:\s-\s|\b(?:E|EP|Episode)\s?)(\d{1,3})(?:v\d)?(?=[\s._\-\[(]|$)/i;
 const QUALITY_PATTERN = /(\d{3,4}p)/i;
+const EXPLICIT_CAM = /\b(?:hd-?cam|cam-?rip|hd-?ts|telesync|telecine|workprint|dvdscr|screener)\b/i;
+const SHORT_CAM = /[\s._\-\[(](?:cam|ts|tc|wp|scr|r5|r6)(?=[\s._\-\])]|$)/i;
+const DISC_RIP = /\b(?:remux|blu-?ray|bdrip|brrip|uhd)\b/i;
+const WEB_RIP = /\b(?:web-?dl|web-?rip|hdrip|amzn|nf|dsnp|atvp|hmax)\b/i;
+
+function isCamRip(name: string): boolean {
+	if (EXPLICIT_CAM.test(name)) return true;
+	if (DISC_RIP.test(name) || WEB_RIP.test(name)) return false;
+	return SHORT_CAM.test(name);
+}
+
+function parseSizeMb(size: string): number {
+	const m = size.match(/([\d.]+)\s*(tb|gb|mb|kb)/i);
+	if (!m) return 0;
+	const n = Number(m[1]);
+	if (!Number.isFinite(n)) return 0;
+	const unit = m[2].toLowerCase();
+	return unit === 'tb' ? n * 1024 * 1024 : unit === 'gb' ? n * 1024 : unit === 'kb' ? n / 1024 : n;
+}
+
+/**
+ * Rank Showbox copies so real digital/disc releases always beat CAM/TS rips (even a "1080p HDTS"),
+ * then higher resolution, then better source tag (BluRay/REMUX > WEB-DL/WEBRip), then larger size.
+ */
+function compareShowboxFiles(a: FileOption, b: FileOption): number {
+	const camA = isCamRip(a.name) ? 1 : 0;
+	const camB = isCamRip(b.name) ? 1 : 0;
+	if (camA !== camB) return camA - camB;
+	const resDiff = (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0);
+	if (resDiff !== 0) return resDiff;
+	const tier = (name: string) => (DISC_RIP.test(name) ? 2 : WEB_RIP.test(name) ? 1 : 0);
+	const tierDiff = tier(b.name) - tier(a.name);
+	if (tierDiff !== 0) return tierDiff;
+	return parseSizeMb(b.size) - parseSizeMb(a.size);
+}
 const VIDEO_EXTS = /\.(mp4|mkv|avi|m4v|webm)$/i;
 
 export async function listEpisodes(
@@ -458,7 +493,7 @@ export async function listEpisodes(
 
 		for (const [key, fileList] of epFiles) {
 			const [s, e] = key.split('-').map(Number);
-			fileList.sort((a, b) => (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0));
+			fileList.sort(compareShowboxFiles);
 			episodes.push({ season: s, episode: e, files: fileList });
 		}
 	}
@@ -492,7 +527,7 @@ export async function listMovieFiles(shareUrl: string): Promise<FileOption[]> {
 			name: f.name,
 			size: f.size
 		}))
-		.sort((a, b) => (parseInt(b.quality) || 0) - (parseInt(a.quality) || 0));
+		.sort(compareShowboxFiles);
 }
 
 /**

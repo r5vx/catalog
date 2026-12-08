@@ -12,6 +12,63 @@ without both.
 
 ## Unreleased
 
+## 4.14.0 — 2026-12-08 — New Home and title pages, more anime sources and player preferences
+
+### New
+
+- **Sources**
+  - Vixsrc added for films and shows.
+  - AniPM and AnimeSuge added for anime shows and films, sub and dub.
+  - HiAnime and KickAssAnime now play anime films too.
+- **Home**
+  - The banner slideshow fills the window with sharp artwork and official title logos.
+  - Right-click the banner to choose what it shows, its size, logos or plain titles, or to hide a title.
+- **Title pages**
+  - Films, shows and library entries open with full-width artwork and title logos, on the computer and on TVs.
+  - Right-click the artwork to change its size.
+- **Anime:** OVAs, specials and films show in the Specials tab and in watch order in the episode list, where you can mark them watched.
+- **Cast:** anime cast has a Sub / Dub switch, and the player's Credits show the English dub cast when you watch a dub.
+- **Player preferences:** Settings → Playback sets default anime audio, quality, captions, framing, autoplay, skipping and subtitle syncing.
+- **Profiles:** set your name shimmer's speed and your banner's size.
+- **Browse:** a search with only a few results shows a More like row underneath.
+- **Library:** title pages show your Started and Finished dates, and switching to Watching fills in the start date.
+
+### Improved
+
+- **Look:** checkboxes, sliders and dropdowns match Catalog's look everywhere and show up on Discord streams.
+- **Browse:** a cleaner heading and tabs.
+- **Player**
+  - Sources are grouped by audio and sorted by quality.
+  - A short notice offers Switch source when a file shows visual glitches.
+  - Subtitle timing notices go away sooner.
+  - Starts more smoothly on slow connections.
+- **Showbox:** real digital and Blu-ray copies are picked ahead of cam copies.
+- **Speed:** title pages and Settings open straight away, and moving between pages no longer freezes for a few seconds.
+- **Settings:** tabbed pages remember the tab you were on.
+- **Sidebar:** its menu button shows or hides sections in one click.
+- **Friends:** Watched lately shows binges like S1E1–E4, and a small + asks a friend's friend to be friends.
+- **Cast:** actors with no photo show colored initials, and actor pages show sharper anime pictures and longer bios.
+- **Updates:** Catalog closes in a couple of seconds to install an update, instead of about 30.
+
+### Fixed
+
+- **Showbox:** its security check passes on its own again, with Pass check and Try again buttons if it doesn't.
+- **Aniwave:** hidden while its site is down.
+- **Browse:** Anime sorted by Most popular shows the full list, not about 30.
+- **Home:** new anime episodes show the right season and episode number.
+- **Episodes**
+  - Upcoming episodes show again for anime that TMDB lists as one season.
+  - Long-running shows no longer list films in the wrong place.
+- **Player**
+  - Episode names show straight away on multi-season anime.
+  - Pausing while a video loads keeps it paused.
+  - Audio labelled Unknown no longer causes an unwanted copy switch.
+  - Picking Showbox yourself is no longer overridden by a low-quality answer.
+- **Popout player:** the loading circle no longer gets stuck.
+- **Cast:** the English dub cast no longer gets stuck loading.
+- **Actor pages:** long filmographies no longer stop at Loading more.
+- **Back button:** no longer hidden behind title artwork or left floating on Home.
+
 ## 4.13.0 — 2026-12-07 — Top bar navigation, redesigned settings, faster source lookups and in-game friend bests
 
 ### New

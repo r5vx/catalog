@@ -688,15 +688,13 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 		films.with_genres = `16,${filters.genre}`;
 		Object.assign(series, seriesGenreParams(filters.genre, true, series.without_genres) ?? {});
 	}
-	// "Trending now" stays recent unless the user narrowed by genre, years, or date/rating sort.
+	// "Trending now" stays recent unless the user picked any filter or sort (including Most popular).
 	const browsingNow =
 		mode === 'trending' &&
 		!filters?.genre &&
 		!filters?.yearFrom &&
 		!filters?.yearTo &&
-		filters?.sort !== 'release_date_asc' &&
-		filters?.sort !== 'release_date_desc' &&
-		filters?.sort !== 'vote_average';
+		!filters?.sort;
 	if (browsingNow) {
 		series['air_date.gte'] = daysAgo(60);
 		// Known well enough to be what people are watching (Chibi Maruko-chan airs every week too).

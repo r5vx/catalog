@@ -32,15 +32,27 @@ export function listenForPeek(): () => void {
 	const up = (e: KeyboardEvent) => {
 		if (e.key === 'Control' || !e.ctrlKey) let_go();
 	};
+	const pointer = (e: PointerEvent) => {
+		// Clicking to open/use a filter menu while still holding Ctrl keeps peek active.
+		if (!e.ctrlKey) let_go();
+	};
+	const nativeCtrl = (e: Event) => {
+		const phase = (e as CustomEvent<string>).detail;
+		if (phase === 'down') {
+			if (!peek.held && !timer) timer = setTimeout(() => ((timer = null), (peek.held = true)), WAIT);
+		} else let_go();
+	};
 	window.addEventListener('keydown', down, true);
 	window.addEventListener('keyup', up, true);
 	window.addEventListener('blur', let_go);
-	window.addEventListener('pointerdown', let_go, true);
+	window.addEventListener('pointerdown', pointer, true);
+	window.addEventListener('catalog-ctrl', nativeCtrl);
 	return () => {
 		let_go();
 		window.removeEventListener('keydown', down, true);
 		window.removeEventListener('keyup', up, true);
 		window.removeEventListener('blur', let_go);
-		window.removeEventListener('pointerdown', let_go, true);
+		window.removeEventListener('pointerdown', pointer, true);
+		window.removeEventListener('catalog-ctrl', nativeCtrl);
 	};
 }

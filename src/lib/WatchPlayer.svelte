@@ -13,6 +13,7 @@
 	import { fetchAheadLoader, fetchNextStart, recentPieces, stopFetchingAhead, waitingForRelayPiece } from '$lib/fetchAhead';
 	import { keptVideo } from '$lib/phoneKeep.svelte';
 	import BackBar from '$lib/BackBar.svelte';
+	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import { p, pRandom } from '$lib/altText';
 	import { automaticEpisodeBudget, DISCOVERY_WAIT, episodeFailure, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
@@ -343,6 +344,74 @@
 
 	const sourceLabel = (file?: FileOption | null) => file?.shareKey?.startsWith('channel:') && file.source && !file.source.startsWith('YouTube · ') && file.source !== 'YouTube (free)' ? `YouTube · ${file.source}` : file?.source ?? 'Showbox';
 
+	function qualityRank(q?: string): number {
+		if (!q) return 0;
+		const s = q.toLowerCase();
+		if (s.includes('2160') || s.includes('4k') || s.includes('uhd')) return 2160;
+		const m = /(\d{3,4})p/.exec(s);
+		if (m) return Number(m[1]);
+		if (s.includes('hd')) return 720;
+		return 0;
+	}
+
+	function sizeRank(size?: string): number {
+		if (!size) return 0;
+		const m = /([\d.]+)\s*(tb|gb|mb|kb)/i.exec(size);
+		if (!m) return 0;
+		const n = Number(m[1]);
+		if (!Number.isFinite(n)) return 0;
+		const u = m[2].toLowerCase();
+		return u === 'tb' ? n * 1e12 : u === 'gb' ? n * 1e9 : u === 'mb' ? n * 1e6 : n * 1e3;
+	}
+
+	function fileGroupOf(f: FileOption): { key: string; label: string; order: number } {
+		if (f.audio === 'Japanese') return { key: 'jp', label: 'Japanese audio', order: 1 };
+		if (f.audio === 'English') return { key: 'en', label: 'English dub', order: 2 };
+		if (f.audio) return { key: `lang:${f.audio}`, label: `${f.audio} audio`, order: 3 };
+		const sound = soundLabel(f);
+		if (sound) return { key: 'dual', label: 'Dual / multi audio', order: 0 };
+		return { key: 'default', label: 'Streams', order: 4 };
+	}
+
+	function fileRowLabel(f: FileOption, grouped: boolean): string {
+		if (grouped && f.audio) {
+			const parts = [f.quality || 'HD'];
+			if (f.burnedIn) parts.push('burned-in subs');
+			if (f.size) parts.push(f.size);
+			return parts.join(' · ');
+		}
+		return fileLabel(f) || f.name;
+	}
+
+	const groupedFiles = $derived.by(() => {
+		const buckets = new Map<string, { key: string; label: string; order: number; files: FileOption[] }>();
+		for (const f of listedFiles) {
+			const g = fileGroupOf(f);
+			let bucket = buckets.get(g.key);
+			if (!bucket) {
+				bucket = { ...g, files: [] };
+				buckets.set(g.key, bucket);
+			}
+			bucket.files.push(f);
+		}
+		const out = [...buckets.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+		for (const g of out) {
+			g.files.sort((a, b) => {
+				const qa = qualityRank(a.quality);
+				const qb = qualityRank(b.quality);
+				if (qa !== qb) return qb - qa;
+				const ma = copySharp[copyKey(a)]?.mbps ?? 0;
+				const mb = copySharp[copyKey(b)]?.mbps ?? 0;
+				if (ma !== mb) return mb - ma;
+				const sa = sizeRank(a.size);
+				const sb = sizeRank(b.size);
+				if (sa !== sb) return sb - sa;
+				return sourceLabel(a).localeCompare(sourceLabel(b));
+			});
+		}
+		return out;
+	});
+
 	/** "1080p · 2.1 GB", or for another source's file "Japanese audio" / "English dub". */
 	function fileLabel(f: FileOption): string {
 		if (f.audio === 'English') return 'English dub';
@@ -489,7 +558,7 @@
 	const PROFILE_CODES: Record<string, string> = { Spanish: 'es', French: 'fr', German: 'de', Hindi: 'hi' };
 	/** The languages a copy may be in, as two-letter codes. */
 	const fineLanguages = () => new Set([originalLanguage, 'en', PROFILE_CODES[profileAudio] ?? ''].filter(Boolean));
-	const unknownLanguage = (code: string) => !code || /^(und|unk|unknown)$/i.test(code);
+	const unknownLanguage = (code: string) => !code || /^(und|unk|unknown|mul|zxx|qaa|none|other)(\b|$)/i.test(code.trim());
 	/** Known (from before) to be only in other languages: its tracks' names, as noted by noteCopyAudio. */
 	function knownForeign(f: FileOption): boolean {
 		if (foreignOnly.has(copyKey(f))) return true;
@@ -503,7 +572,7 @@
 		if (handPickedSwitch === episodeSwitch) return false;
 		if (!file || file.audio || !originalLanguage || liveMode || replayMode || !tracks.length) return false;
 		const codes = tracks.map((t) => (t.lang ?? '').split(/[-_]/)[0].toLowerCase());
-		if (codes.some(unknownLanguage)) return false;
+		if (codes.some(unknownLanguage) || tracks.some((t) => unknownLanguage(t.name ?? ''))) return false;
 		const fine = fineLanguages();
 		// (Three-letter codes too: "eng", "rus".)
 		if (codes.some((code) => fine.has(code) || fine.has(code.slice(0, 2)))) return false;
@@ -792,6 +861,7 @@
 	 * source's copy if there is one (true then: the rest of the start-up is skipped).
 	 */
 	function showboxHeldBack(heights: number[]): boolean {
+		if (handPickedSwitch === episodeSwitch) return false;
 		const best = Math.max(0, ...heights);
 		const file = activeFile;
 		if (!file || file.source || (parseInt(file.quality) || 0) < 720 || !best || best > 480) return false;
@@ -1171,7 +1241,9 @@
 	let activeEpisode = $state<Episode | null>(null);
 	let activeQuality = $state('');
 	let activeFileFid = $state(0);
-	let preferredQuality = $state(PREFERRED_QUALITY);
+	let preferredQuality = $state(
+		(typeof localStorage !== 'undefined' && localStorage.getItem('catalog:defaultQuality')) || PREFERRED_QUALITY
+	);
 	let sidebarOpen = $state(true);
 
 	/* Shows whose episode list you closed: it stays closed next time you open them. */
@@ -1206,6 +1278,17 @@
 	let prevQuality = '';
 	let qualityToast = $state('');
 	let qualityToastTimer: ReturnType<typeof setTimeout> | null = null;
+	let glitchHint = $state(false);
+	let glitchHintFor = '';
+	let glitchHintTimer: ReturnType<typeof setTimeout> | null = null;
+	function showGlitchHint() {
+		const key = activeFile ? copyKey(activeFile) : streamUrl;
+		if (!key || glitchHintFor === key || miniMode) return;
+		glitchHintFor = key;
+		glitchHint = true;
+		if (glitchHintTimer) clearTimeout(glitchHintTimer);
+		glitchHintTimer = setTimeout(() => { glitchHint = false; glitchHintTimer = null; }, 7000);
+	}
 
 	let febboxSubs = $state<SubOption[]>([]);
 	let loadingSubs = $state(false);
@@ -1217,10 +1300,11 @@
 	let uploadedSubText = '';
 	let episodeNames = $state<Record<number, string>>({});
 
-	interface CastMember { id: number; name: string; character: string; photo: string | null; age?: number }
+	interface CastMember { id: number; source?: 'tmdb' | 'anilist'; name: string; character: string; photo: string | null; age?: number }
 	let castMembers = $state<CastMember[]>([]);
 	let castOpen = $state(false);
 	let loadingCast = $state(false);
+	let castLang = $state<'auto' | 'sub' | 'dub'>('auto');
 	let creditsTab = $state<'cast' | 'music'>('cast');
 	let creditsChoice: HTMLElement | undefined = $state();
 	let songCredits = $state<{ title: string; artist: string; at: string }[]>([]);
@@ -1382,7 +1466,7 @@
 		timingSubs = timingHere();
 		// Up to two minutes of being seen, asked for as it is (see timingNoteShows).
 		timingSaidFor = timingKey();
-		timingNoteLeft = 120_000;
+		timingNoteLeft = 6_000;
 	}
 	/*
 	 * Fit unless Fill is picked (owner, 2026-11-15: "fill is only good in some scenarios"; it crops
@@ -1482,6 +1566,133 @@
 	const videoEl = $derived(videos[videoSlot]);
 
 	const seasonEpisodes = $derived(episodes.filter((ep) => ep.season === activeSeason));
+
+	type ShowFilm = { id: number; title: string; year: number | null; backdrop: string | null; overview: string; watched?: boolean };
+	let showFilms = $state<ShowFilm[]>([]);
+	let filmMenu = $state<{ x: number; y: number; film: ShowFilm } | null>(null);
+
+	function shortFilmTitle(filmTitle: string): string {
+		const base = (lastResolveArgs?.title ?? '').trim();
+		if (!base) return filmTitle;
+		const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+		const bn = norm(base);
+		const fn = norm(filmTitle);
+		if (fn.startsWith(bn) && filmTitle.length > base.length + 2) {
+			// Find where the prefix ends in the original string by matching tokens.
+			const baseWords = bn.split(' ').length;
+			const parts = filmTitle.match(/[a-z0-9]+|[^a-z0-9]+/gi) ?? [];
+			let seenWords = 0;
+			let cut = 0;
+			for (const part of parts) {
+				cut += part.length;
+				if (/[a-z0-9]/i.test(part)) {
+					seenWords++;
+					if (seenWords === baseWords) break;
+				}
+			}
+			const rest = filmTitle.slice(cut).replace(/^[\s:–—-]+/, '').trim();
+			if (rest.length >= 2) return rest;
+		}
+		return filmTitle;
+	}
+
+	function openFilmMenu(event: MouseEvent, film: ShowFilm) {
+		event.preventDefault();
+		event.stopPropagation();
+		epMenu = null;
+		filmMenu = { x: Math.min(event.clientX, window.innerWidth - 210), y: Math.min(event.clientY, window.innerHeight - 160), film };
+	}
+
+	async function markFilm(film: ShowFilm, watched: boolean) {
+		filmMenu = null;
+		showFilms = showFilms.map((f) => (f.id === film.id ? { ...f, watched } : f));
+		await fetch('/api/watch/progress', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				title: film.title,
+				type: 'movie',
+				watched,
+				tmdbId: film.id,
+				year: film.year ? String(film.year) : ''
+			})
+		}).catch(() => {});
+	}
+	$effect(() => {
+		const args = lastResolveArgs;
+		showFilms = [];
+		if (!args || showType !== 'tv' || !args.title) return;
+		let stale = false;
+		const params = new URLSearchParams({ title: args.title, ...(args.year ? { year: args.year } : {}) });
+		fetch(`/api/tv/films?${params}`)
+			.then((r) => (r.ok ? r.json() : []))
+			.then((list: ShowFilm[]) => {
+				if (!stale) showFilms = list;
+			})
+			.catch(() => {});
+		return () => {
+			stale = true;
+		};
+	});
+
+	const playerSeasons = $derived(showFilms.length && !seasons.includes(0) ? [...seasons, 0] : seasons);
+
+	type PlayerExtra =
+		| { key: string; kind: 'Movie'; sortDate: string; yearLabel: string; film: ShowFilm }
+		| { key: string; kind: 'OVA'; sortDate: string; yearLabel: string; ep: Episode };
+
+	const playerExtrasAfterMap = $derived.by((): Map<number, PlayerExtra[]> => {
+		const map = new Map<number, PlayerExtra[]>();
+		if (activeSeason <= 0 || !seasonEpisodes.length) return map;
+		const dated = seasonEpisodes.filter((e) => e.airDate);
+		if (!dated.length) return map;
+		const startMs = Date.parse(`${dated[0].airDate!}T00:00:00Z`);
+		const endMs = Date.parse(`${dated[dated.length - 1].airDate!}T00:00:00Z`);
+		const nextSeasonNum = seasons.find((s) => s > activeSeason);
+		const nextSeasonFirst = nextSeasonNum
+			? episodes.find((e) => e.season === nextSeasonNum && e.airDate)?.airDate ?? null
+			: null;
+		const upperMs = nextSeasonFirst ? Date.parse(`${nextSeasonFirst}T00:00:00Z`) : endMs + 3 * 365 * 86_400_000;
+		if (!Number.isFinite(startMs) || !Number.isFinite(upperMs)) return map;
+
+		const lastEp = seasonEpisodes[seasonEpisodes.length - 1].episode;
+		const placeDate = (dateStr: string): number | null => {
+			const ms = Date.parse(`${dateStr}T00:00:00Z`);
+			if (!Number.isFinite(ms) || ms < startMs || ms >= upperMs) return null;
+			let after = dated[0].episode;
+			let afterMs = startMs;
+			for (const ep of dated) {
+				const ems = Date.parse(`${ep.airDate!}T00:00:00Z`);
+				if (ems <= ms) {
+					after = ep.episode;
+					afterMs = ems;
+				}
+			}
+			if (after !== lastEp && ms - afterMs > 120 * 86_400_000) return null;
+			return after;
+		};
+		const push = (after: number, item: PlayerExtra) => {
+			const arr = map.get(after) ?? [];
+			arr.push(item);
+			map.set(after, arr);
+		};
+
+		for (const f of showFilms) {
+			if (!f.year) continue;
+			const approx = `${f.year}-07-01`;
+			const after = placeDate(approx);
+			if (after == null) continue;
+			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: approx, yearLabel: String(f.year), film: f });
+		}
+		for (const sp of episodes) {
+			if (sp.season !== 0 || !sp.airDate) continue;
+			const after = placeDate(sp.airDate);
+			if (after == null) continue;
+			push(after, { key: `sp-${sp.episode}`, kind: 'OVA', sortDate: sp.airDate, yearLabel: sp.airDate.slice(0, 4), ep: sp });
+		}
+		for (const list of map.values()) list.sort((a, b) => a.sortDate.localeCompare(b.sortDate));
+		return map;
+	});
 
 	// HEVC copies only where this TV or computer can play them.
 	// Showbox is optional (owner, 2026-11-04): not signed in to Febbox, its copies are left out
@@ -1948,12 +2159,20 @@
 	let loadPaused = openedHidden;
 
 	function togglePlay() {
-		if (!videoEl || oldPicture) return;
+		if (oldPicture) return;
+		if (!videoEl || (!playing && buffering && !userPaused)) {
+			userPaused = !userPaused;
+			loadPaused = userPaused;
+			if (videoEl && userPaused) videoEl.pause();
+			return;
+		}
 		if (videoEl.paused) {
 			userPaused = false;
+			loadPaused = false;
 			videoEl.play();
 		} else {
 			userPaused = true;
+			loadPaused = true;
 			videoEl.pause();
 		}
 	}
@@ -1984,8 +2203,12 @@
 	function checkJump(from: number, target: number) {
 		clearTimeout(jumpCheck);
 		if (Math.abs(target - from) < 5) return;
+		const seenEvents = playerEvents.length;
+		const epAtSchedule = episodeSwitch;
 		jumpCheck = setTimeout(() => {
-			if (!videoEl || switchingEpisode || loadingEpisode || scanDir) return;
+			if (!videoEl || switchingEpisode || loadingEpisode || scanDir || episodeSwitch !== epAtSchedule) return;
+			// Another seek happened since this jump was scheduled: don't report the stale target.
+			if (playerEvents.slice(seenEvents).some((e) => e.what.startsWith('jumped to '))) return;
 			const at = videoEl.currentTime;
 			if (Math.abs(at - target) < 30) return;
 			const ranges = (r: TimeRanges) => Array.from({ length: Math.min(r.length, 6) }, (_, i) => `${fmt(r.start(i))}-${fmt(r.end(i))}`).join(', ');
@@ -2130,7 +2353,7 @@
 				subSync.onDelay = (delay, restored) => {
 					subtitleDelay = delay;
 					if (restored) return;
-					if (!syncedOnce) showQualityToast('Subtitles re-timed to match');
+					if (!syncedOnce) showQualityToast('Subtitles re-timed to match', 2500);
 					syncedOnce = true;
 				};
 				subSync.onMismatch = () => {
@@ -2436,7 +2659,7 @@
 	 * false and true again), so a Fire TV said it three times through JoJo's opening (2026-11-29).
 	 */
 	let timingSubs = $state(false);
-	const TIMING_NOTE_MS = 15_000;
+	const TIMING_NOTE_MS = 4_500;
 	let timingSubsTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The subtitles and copy it was last said for (see above). */
 	let timingSaidFor = '';
@@ -3064,12 +3287,21 @@
 	}
 
 	/** Frames drawn and dropped, every 2 s while playing (for whether the picture kept up). */
-	let frameMarks: { at: number; total: number; dropped: number }[] = [];
+	let frameMarks: { at: number; total: number; dropped: number; corrupted: number }[] = [];
 	function markFrames() {
 		const quality = videoEl?.getVideoPlaybackQuality?.();
 		if (!quality) return;
-		frameMarks.push({ at: performance.now(), total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames });
+		const corrupted = (quality as VideoPlaybackQuality & { corruptedVideoFrames?: number }).corruptedVideoFrames ?? 0;
+		const now = performance.now();
+		frameMarks.push({ at: now, total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames, corrupted });
 		if (frameMarks.length > 10) frameMarks.shift();
+		if (videoEl && !videoEl.paused && !videoEl.seeking && !document.hidden && frameMarks.length >= 3) {
+			const base = frameMarks[0];
+			const dt = quality.totalVideoFrames - base.total;
+			const dd = quality.droppedVideoFrames - base.dropped;
+			const dc = corrupted - base.corrupted;
+			if (dc >= 2 || (dt >= 40 && dd / dt >= 0.25)) showGlitchHint();
+		}
 	}
 
 	/** What the stop log needs beyond the stats: the picture, the loaded parts, the moments before. */
@@ -3914,7 +4146,8 @@
 		await s.addSaved(await kept);
 		drawThumb();
 		lookForRoll();
-		if (url) s.start();
+		// Let initial playback fill its video + audio buffer first before preview fetches share the server's bandwidth.
+		if (url) setTimeout(() => { if (strip === s) s.start(); }, 15_000);
 
 		const year = lastResolveArgs?.year ?? '';
 		if (tvMode) {
@@ -5680,6 +5913,10 @@
 	}
 
 	function onTimeUpdate() {
+		if (videoEl && !videoEl.paused) {
+			if (miniWaiting) miniWaiting = false;
+			if (buffering && videoEl.readyState >= 3 && !videoEl.seeking) buffering = false;
+		}
 		endStuckSwitch();
 		countPlayed();
 		stepOverPictureHole();
@@ -6424,6 +6661,9 @@
 	const captionsOffKey = () => `catalog:captionsOff:${(lastResolveArgs?.title ?? '').toLowerCase()}`;
 	function captionsOffForShow(): boolean {
 		try {
+			const def = localStorage.getItem('catalog:defaultCaptions');
+			if (def === 'off') return true;
+			if (def === 'on') return false;
 			return localStorage.getItem(captionsOffKey()) === '1';
 		} catch {
 			return false;
@@ -6927,9 +7167,9 @@
 
 	let lastCastKey = '';
 
-	async function loadCast(title: string, type: 'movie' | 'tv', season = 0, episode = 0, date = '') {
+	async function loadCast(title: string, type: 'movie' | 'tv', season = 0, episode = 0, date = '', lang = '') {
 		if (sportsMode) return;
-		const key = JSON.stringify([title, type, resolvedTmdbId, lastResolveArgs?.year, season, episode, date]);
+		const key = JSON.stringify([title, type, resolvedTmdbId, lastResolveArgs?.year, season, episode, date, lang]);
 		// Once per episode, even when the answer is empty — re-asking on empty looped forever.
 		if (key === lastCastKey) return;
 		lastCastKey = key;
@@ -6941,6 +7181,7 @@
 			if (type === 'tv' && season > 0 && episode > 0) url += `&season=${season}&episode=${episode}`;
 			if (resolvedTmdbId) url += `&tmdb=${resolvedTmdbId}`;
 			if (date) url += `&date=${encodeURIComponent(date)}`;
+			if (lang) url += `&lang=${encodeURIComponent(lang)}`;
 			const resp = await fetch(url);
 			if (resp.ok) {
 				const members = await resp.json();
@@ -6964,6 +7205,13 @@
 	let originalLanguage = '';
 	const isJapaneseTrack = (t: { lang?: string; name?: string }) => /^ja/i.test(t.lang ?? '') || /\b(jpn|japanese)\b/i.test(t.name ?? '');
 	const isEnglishTrack = (t: { lang?: string; name?: string }) => /^en/i.test(t.lang ?? '') || /\b(eng|english)\b/i.test(t.name ?? '');
+	const watchingDub = $derived.by(() => {
+		if (activeFile?.audio === 'English') return true;
+		if (activeFile?.audio === 'Japanese') return false;
+		const track = hlsAudioTracks.find((t) => t.id === hlsActiveAudio);
+		return Boolean(track && isEnglishTrack(track));
+	});
+	const effectiveCastLang = $derived(isAnime && (castLang === 'dub' || (castLang === 'auto' && watchingDub)) ? 'en' : '');
 
 	function applyPreferredAudio() {
 		const tracks = audioTracks();
@@ -7469,6 +7717,7 @@
 
 	function canPlayLoaded(stayPaused: boolean): boolean {
 		return untrack(() => {
+			if (userPaused) return false;
 			if (away) {
 				if (!stayPaused) playOnReturn = true;
 				return false;
@@ -8090,7 +8339,8 @@
 			const e = activeEpisode?.episode ?? 0;
 			const date = activeEpisode?.airDate ?? '';
 			const type = showType;
-			untrack(() => loadCast(baseTitle, type, s, e, date));
+			const lang = effectiveCastLang;
+			untrack(() => loadCast(baseTitle, type, s, e, date, lang));
 		}
 	});
 
@@ -8099,7 +8349,7 @@
 	});
 
 	$effect(() => {
-		if (showType === 'tv' && videoTitle && activeSeason) {
+		if (showType === 'tv' && videoTitle && activeSeason != null && episodes.length > 0) {
 			const baseTitle = videoTitle.replace(/ S\d+E\d+$/, '');
 			loadEpisodeNames(baseTitle, activeSeason);
 		}
@@ -8651,10 +8901,10 @@
 		if (isDub(file) && animeAudio() !== 'English') showQualityToast('Only the English dub is available for this episode');
 	}
 
-	function showQualityToast(msg: string) {
+	function showQualityToast(msg: string, ms = 4000) {
 		if (qualityToastTimer) clearTimeout(qualityToastTimer);
 		qualityToast = msg;
-		qualityToastTimer = setTimeout(() => { qualityToast = ''; qualityToastTimer = null; }, 5000);
+		qualityToastTimer = setTimeout(() => { qualityToast = ''; qualityToastTimer = null; }, ms);
 	}
 
 	/** `byItself`: Catalog switched (Showbox held to low quality), not you: nothing is remembered. */
@@ -8686,7 +8936,7 @@
 		timingSubs = timingHere();
 		// Up to two minutes of being seen, asked for as it is (see timingNoteShows).
 		timingSaidFor = timingKey();
-		timingNoteLeft = 120_000;
+		timingNoteLeft = 6_000;
 	}
 
 	/** True when the copy's link came and it's loading, false when it had none; undefined when it didn't try or something else took over. */
@@ -9130,25 +9380,27 @@
 		</button>
 		{#if showFilePicker}
 			<div class="popup popup-files" use:fitOnScreen>
-				{#if listedFiles.length}<p class="popup-label">Files</p>{/if}
-				{#each listedFiles as f (copyId(f))}
-					{#if iphone && videoFromShare(f.shareKey) && !embedEligible(f)}
-						<a class="popup-item" href={youtubePage(videoFromShare(f.shareKey)!)} rel="external" onclick={() => videoEl?.pause()}>{sourceLabel(f)} · Open in YouTube</a>
-					{:else if needsHandoff(f)}<span class="popup-item">{sourceLabel(f)} · Desktop only</span>
-					{:else}
-					<button
-						class="popup-item"
-						class:active={playingCopy(f)}
-						onclick={() => { changeToFile(f); showFilePicker = false; }}
-					>
-						{#if playingCopy(f)}<span class="popup-check">&#10003;</span>{/if}
-						<span class="sub-name-row">
-							<span class="sub-name-text">{fileLabel(f) || f.name}{#if copySharp[copyKey(f)]}<span class="copy-mbps"> · {copySharp[copyKey(f)].mbps} Mbps</span>{/if}</span>
-							{#if sharpestKey === copyKey(f)}<span class="sub-source-badge sharpest">Sharpest</span>{/if}
-							<span class="sub-source-badge">{sourceLabel(f)}</span>
-						</span>
-					</button>
-					{/if}
+				{#each groupedFiles as group, gi (group.key)}
+					<p class="popup-label" class:popup-group-sep={gi > 0}>{groupedFiles.length > 1 ? group.label : 'Sources'}</p>
+					{#each group.files as f (copyId(f))}
+						{#if iphone && videoFromShare(f.shareKey) && !embedEligible(f)}
+							<a class="popup-item" href={youtubePage(videoFromShare(f.shareKey)!)} rel="external" onclick={() => videoEl?.pause()}>{sourceLabel(f)} · Open in YouTube</a>
+						{:else if needsHandoff(f)}<span class="popup-item">{sourceLabel(f)} · Desktop only</span>
+						{:else}
+						<button
+							class="popup-item"
+							class:active={playingCopy(f)}
+							onclick={() => { changeToFile(f); showFilePicker = false; }}
+						>
+							{#if playingCopy(f)}<span class="popup-check">&#10003;</span>{/if}
+							<span class="sub-name-row">
+								<span class="sub-name-text">{fileRowLabel(f, groupedFiles.length > 1)}{#if copySharp[copyKey(f)]}<span class="copy-mbps"> · {copySharp[copyKey(f)].mbps} Mbps</span>{/if}</span>
+								{#if sharpestKey === copyKey(f)}<span class="sub-source-badge sharpest">Sharpest</span>{/if}
+								<span class="sub-source-badge">{sourceLabel(f)}</span>
+							</span>
+						</button>
+						{/if}
+					{/each}
 				{/each}
 				{#each pendingSourceNames as name (name)}
 					<span class="popup-item checking-label" role="status"><span class="spin-inline" aria-hidden="true"></span><span class="sub-source-badge">{name}</span> Loading…</span>
@@ -9327,7 +9579,7 @@
 						</button>
 					</div>
 					<div class="season-tabs">
-						{#each seasons as s (s)}
+						{#each playerSeasons as s (s)}
 							<button
 								type="button"
 								class="season-tab"
@@ -9337,6 +9589,24 @@
 						{/each}
 					</div>
 					<ul class="episode-list">
+						{#if activeSeason === 0}
+							{#each showFilms as film (film.id)}
+								<li class="has-more ep-li">
+									<a
+										class="ep-btn ep-extra"
+										class:watched={Boolean(film.watched)}
+										href={`/watch?${new URLSearchParams({ title: film.title, type: 'movie', ...(film.year ? { year: String(film.year) } : {}) })}`}
+										title={film.title}
+										oncontextmenu={(e) => openFilmMenu(e, film)}
+									>
+										<span class="ep-extra-tag">Movie</span>
+										<span class="ep-name">{shortFilmTitle(film.title)}</span>
+										{#if film.year}<span class="ep-extra-year">{film.year}</span>{/if}
+									</a>
+									<MoreButton onopen={(e) => openFilmMenu(e, film)} label="Movie options" />
+								</li>
+							{/each}
+						{/if}
 						{#each seasonEpisodes as ep (`${ep.season}-${ep.episode}`)}
 							{@const epPct = watchedEpisodeMap.get(`${ep.season}-${ep.episode}`) ?? 0}
 							<li class="has-more ep-li">
@@ -9362,6 +9632,42 @@
 								</button>
 								<MoreButton onopen={(e) => openEpMenu(e, ep)} label="Episode options" />
 							</li>
+							{#each playerExtrasAfterMap.get(ep.episode) ?? [] as extra (extra.key)}
+								<li class="has-more ep-li">
+									{#if extra.kind === 'Movie'}
+										<a
+											class="ep-btn ep-extra"
+											class:watched={Boolean(extra.film.watched)}
+											href={`/watch?${new URLSearchParams({ title: extra.film.title, type: 'movie', ...(extra.film.year ? { year: String(extra.film.year) } : {}) })}`}
+											title="{extra.film.title} ({extra.yearLabel})"
+											oncontextmenu={(e) => openFilmMenu(e, extra.film)}
+										>
+											<span class="ep-extra-tag">Movie</span>
+											<span class="ep-name">{shortFilmTitle(extra.film.title)}</span>
+											<span class="ep-extra-year">{extra.yearLabel}</span>
+										</a>
+										<MoreButton onopen={(e) => openFilmMenu(e, extra.film)} label="Movie options" />
+									{:else}
+										{@const ovaPct = watchedEpisodeMap.get(`0-${extra.ep.episode}`) ?? 0}
+										<button
+											type="button"
+											class="ep-btn ep-extra"
+											class:playing={activeEpisode === extra.ep}
+											class:watched={ovaPct >= 0.9}
+											class:partial={ovaPct > 0.02 && ovaPct < 0.9}
+											disabled={!playable(extra.ep)}
+											onclick={() => playEpisode(extra.ep)}
+											oncontextmenu={(e) => openEpMenu(e, extra.ep)}
+											title="Watch OVA / Special ({extra.yearLabel})"
+										>
+											<span class="ep-extra-tag">OVA</span>
+											<span class="ep-name">{nameOf(extra.ep) ?? `Special ${extra.ep.episode}`}</span>
+											<span class="ep-extra-year">{extra.yearLabel}</span>
+										</button>
+										<MoreButton onopen={(e) => openEpMenu(e, extra.ep)} label="OVA options" />
+									{/if}
+								</li>
+							{/each}
 						{/each}
 					</ul>
 				</aside>
@@ -9388,6 +9694,26 @@
 						</button>
 					</div>
 				{/if}
+				{#if filmMenu}
+					{@const film = filmMenu.film}
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div class="ep-ctx-backdrop" onclick={() => (filmMenu = null)} oncontextmenu={(e) => { e.preventDefault(); filmMenu = null; }}></div>
+					<div class="ep-ctx-menu" style="left: {filmMenu.x}px; top: {filmMenu.y}px;">
+						<button type="button" onclick={() => { const f = film; filmMenu = null; window.location.assign(`/watch?${new URLSearchParams({ title: f.title, type: 'movie', ...(f.year ? { year: String(f.year) } : {}) })}`); }}>
+							▶ Play {shortFilmTitle(film.title)}
+						</button>
+						<hr />
+						{#if film.watched}
+							<button type="button" onclick={() => markFilm(film, false)}>Mark as not watched</button>
+						{:else}
+							<button type="button" onclick={() => markFilm(film, true)}>✓ Mark as watched</button>
+						{/if}
+						<hr />
+						<button type="button" onclick={() => { const id = film.id; filmMenu = null; window.location.assign(`/title/tmdb/${encodeURIComponent(`movie:${id}`)}`); }}>
+							View details
+						</button>
+					</div>
+				{/if}
 			{/if}
 
 			<div class="video-area">
@@ -9397,6 +9723,24 @@
 						<div style:top={toastTop} class="quality-toast timing-note">Timing subtitles to the video…</div>
 					{:else if timingLive && subtitlesOn}
 						<div style:top={toastTop} class="quality-toast timing-note">Timing captions to the commentary…</div>
+					{/if}
+					{#if glitchHint && !miniMode}
+						<div class="glitch-hint" role="status">
+							<span>This video file may have visual glitches.</span>
+							{#if listedFiles.length > 1}
+								<button
+									type="button"
+									class="glitch-hint-btn"
+									onclick={() => {
+										glitchHint = false;
+										showControls = true;
+										showFilePicker = true;
+										void sharpnessForMenu();
+									}}
+								>Switch source</button>
+							{/if}
+							<button type="button" class="glitch-hint-close" aria-label="Dismiss" onclick={() => (glitchHint = false)}>×</button>
+						</div>
 					{/if}
 					{#if needsLogin}
 					<div class="login-prompt">
@@ -9411,12 +9755,14 @@
 					{#if extracting}
 						<p class="player-status">Loading video...</p>
 					{/if}
-					<!-- svelte-ignore a11y_missing_attribute -->
-					<webview
-						bind:this={webviewEl}
-						src="https://www.febbox.com/share/{shareKey}"
-						class="hidden-webview"
-					></webview>
+					{#if shareKey}
+						<!-- svelte-ignore a11y_missing_attribute -->
+						<webview
+							bind:this={webviewEl}
+							src="https://www.febbox.com/share/{shareKey}"
+							class="hidden-webview"
+						></webview>
+					{/if}
 				{:else}
 					{#if loadingEpisode}
 						<p class="player-status">Loading episode...</p>
@@ -9485,6 +9831,7 @@
 							if (videoEl && videoEl.readyState >= 2 && !switchingEpisode && !refreshingStream) {
 								if (!userPaused || !pausedAtWall) pausedAtWall = Date.now();
 								userPaused = true;
+								if (!isVideoSeeking) buffering = false;
 							}
 							playing = false;
 							showControls = true;
@@ -9521,6 +9868,10 @@
 							if (!videoEl || videoEl.currentTime > 1) miniStill = '';
 							checkReloadLanding();
 						}}
+						oncanplaythrough={() => {
+							if (videoSlot !== slot) return;
+							buffering = false;
+						}}
 						onplaying={() => {
 							if (videoSlot !== slot) return;
 							if (publisherId && !sentPublisherConfirmation) {
@@ -9528,6 +9879,7 @@
 								void fetch('/api/youtube/play?' + publisherQuery, { method: 'POST' }).catch(() => {});
 							}
 							buffering = false;
+							miniWaiting = false;
 							miniStill = '';
 							clearStallWatch();
 							stopEnded('played');
@@ -10181,6 +10533,12 @@
 						<button type="button" class="season-tab" class:active={creditsTab === 'cast'} aria-pressed={creditsTab === 'cast'} onclick={() => creditsTab = 'cast'} bind:this={creditsChoice}>Cast</button>
 						<button type="button" class="season-tab" class:active={creditsTab === 'music'} aria-pressed={creditsTab === 'music'} onclick={() => creditsTab = 'music'}>Music</button>
 					</div>
+					{#if creditsTab === 'cast' && isAnime}
+						<div class="season-tabs cast-lang-tabs" role="group" aria-label="Voice cast language">
+							<button type="button" class="season-tab" class:active={effectiveCastLang !== 'en'} aria-pressed={effectiveCastLang !== 'en'} onclick={() => (castLang = 'sub')}>Original</button>
+							<button type="button" class="season-tab" class:active={effectiveCastLang === 'en'} aria-pressed={effectiveCastLang === 'en'} onclick={() => (castLang = 'dub')}>English dub</button>
+						</div>
+					{/if}
 					{#if creditsTab === 'music'}
 						{#if songCreditsStatus === 'loading'}
 							<p class="cast-loading" role="status">Loading music credits…</p>
@@ -10214,12 +10572,12 @@
 						<ul class="cast-list">
 							{#each castMembers as member (member.name + member.character)}
 								<li class="cast-item">
-									<a href="/person/tmdb:{member.id}?back={encodeURIComponent(page.url.pathname + page.url.search)}" class="cast-link">
+									<a href="/person/{member.source === 'anilist' ? 'anilist' : 'tmdb'}:{member.id}?back={encodeURIComponent(page.url.pathname + page.url.search)}" class="cast-link">
 										<div class="cast-photo">
 											{#if member.photo}
 												<img src={member.photo} alt="" loading="lazy" />
 											{:else}
-												<span class="cast-fallback">?</span>
+												<span class="cast-fallback" style:background="linear-gradient(135deg, color-mix(in srgb, {letterColor(member.name)} 72%, #181a24), color-mix(in srgb, {letterColor(member.name)} 42%, #0c0d12))">{initialsOf(member.name)}</span>
 											{/if}
 										</div>
 										<div class="cast-info">
@@ -10475,7 +10833,13 @@
 	.more-languages .file-arrow { margin-left: auto; }
 	.language-option { padding-left: 28px; }
 	.file-arrow.open { transform: rotate(180deg); }
-	.popup-files.popup-files { position: absolute; top: calc(100% + 4px); left: auto; right: 0; bottom: auto; min-width: min(180px, calc(100vw - 16px)); max-width: min(420px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto; z-index: 25; }
+	.popup-files.popup-files { position: absolute; top: calc(100% + 4px); left: auto; right: 0; bottom: auto; min-width: min(240px, calc(100vw - 16px)); max-width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto; z-index: 25; }
+	.popup-files .popup-group-sep { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+	.glitch-hint { position: absolute; right: 18px; bottom: 84px; z-index: 22; display: inline-flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 999px; background: rgba(16, 16, 18, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.92); font-size: 0.82rem; backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); pointer-events: auto; }
+	.glitch-hint-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.14); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+	.glitch-hint-btn:hover { background: rgba(255, 255, 255, 0.24); }
+	.glitch-hint-close { border: none; background: transparent; color: rgba(255, 255, 255, 0.65); font-size: 1rem; line-height: 1; padding: 0 2px; cursor: pointer; }
+	.glitch-hint-close:hover { color: #fff; }
 	/* The Download dialog, over the video. */
 	.download-dialog { position: absolute; top: 60px; right: 16px; z-index: 30; width: min(360px, calc(100% - 32px)); max-height: calc(100% - 80px); overflow-y: auto; padding: 16px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; background: rgba(18, 18, 18, 0.97); color: #fff; display: flex; flex-direction: column; gap: 8px; }
 	.download-title { margin: 0 0 4px; font-size: 1rem; font-weight: 700; }
@@ -10551,6 +10915,10 @@
 	.ep-btn:hover { background: rgba(255, 255, 255, 0.06); }
 	.ep-btn.playing { background: rgba(217, 122, 131, 0.15); color: var(--accent); }
 	.ep-btn.watched { color: rgba(255, 255, 255, 0.45); border-left: 3px solid var(--good, #4caf50); background: rgba(76, 175, 80, 0.07); }
+	.ep-btn.ep-extra { text-decoration: none; align-items: baseline; }
+	.ep-extra-tag { flex-shrink: 0; min-width: 2.8em; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.78); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; text-align: center; }
+	.ep-btn.watched .ep-extra-tag { border-color: rgba(76, 175, 80, 0.45); color: rgba(255, 255, 255, 0.5); }
+	.ep-extra-year { flex-shrink: 0; margin-left: auto; font-size: 0.72rem; color: rgba(255, 255, 255, 0.42); }
 	.ep-btn.partial { border-left: 3px solid var(--accent); }
 	.ep-btn:disabled { opacity: 0.5; cursor: wait; }
 	.ep-num { font-weight: 700; min-width: 2.2em; }
@@ -10574,7 +10942,7 @@
 	.cast-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
 	.cast-photo { width: 48px; height: 64px; border-radius: 6px; overflow: hidden; flex: none; background: rgba(255, 255, 255, 0.06); display: grid; place-items: center; }
 	.cast-photo img { width: 100%; height: 100%; object-fit: cover; }
-	.cast-fallback { font-size: 0.9rem; color: rgba(255, 255, 255, 0.25); }
+	.cast-fallback { width: 100%; height: 100%; display: grid; place-items: center; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.04em; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
 	.cast-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 	.cast-name { font-size: 0.88rem; font-weight: 600; color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	/* The name, with the age they were when it came out at the far end. */

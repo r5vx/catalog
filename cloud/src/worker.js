@@ -56,9 +56,21 @@ function lookOf(value) {
 	const font = typeof v.font === 'string' && /^[a-z0-9-]{0,30}$/.test(v.font) ? v.font : '';
 	const effect = v.effect === 'gradient' || v.effect === 'glow' ? v.effect : 'solid';
 	const colors = (Array.isArray(v.colors) ? v.colors : []).filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 2).map((c) => c.toLowerCase());
-	if (!font && !colors.length) return null;
-	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine. Older Catalogs ignore them.
-	return { font, effect, colors, ...(v.glow === true ? { glow: true } : {}), ...(v.shimmer === true ? { shimmer: true } : {}) };
+	const bannerSize = v.bannerSize === 'compact' || v.bannerSize === 'large' || v.bannerSize === 'tall' ? v.bannerSize : null;
+	if (!font && !colors.length && !bannerSize) return null;
+	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine (+ optional shimmerSpeed & bannerSize). Older Catalogs ignore them.
+	const rawSpeed = v.shimmer === true && typeof v.shimmerSpeed === 'number' && Number.isFinite(v.shimmerSpeed)
+		? Math.round(Math.min(3, Math.max(0.5, v.shimmerSpeed)) * 100) / 100
+		: 1;
+	return {
+		font,
+		effect,
+		colors,
+		...(v.glow === true ? { glow: true } : {}),
+		...(v.shimmer === true ? { shimmer: true } : {}),
+		...(v.shimmer === true && rawSpeed !== 1 ? { shimmerSpeed: rawSpeed } : {}),
+		...(bannerSize ? { bannerSize } : {})
+	};
 }
 
 const json = (body, status = 200, headers = {}) =>
@@ -744,9 +756,11 @@ async function answer(request, env, ctx) {
 				poster: /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//.test(i?.poster ?? '') ? text(i.poster, 200) : '',
 				rating: Number.isFinite(Number(i?.rating)) && i.rating !== null ? Math.max(0, Math.min(10, Number(i.rating))) : null,
 				at: whole(i?.at, 0, Date.now() + DAY),
-				// A show's episode watched last (newer Catalogs; 0 when none).
+				// A show's episode watched last (newer Catalogs; 0 when none), plus binge start if multiple watched in one session.
 				season: whole(i?.season, 0, 999),
-				episode: whole(i?.episode, 0, 9999)
+				episode: whole(i?.episode, 0, 9999),
+				fromSeason: whole(i?.fromSeason, 0, 999),
+				fromEpisode: whole(i?.fromEpisode, 0, 9999)
 			}))
 			.filter((i) => SEEN_KEY.test(i.key) && i.title && i.at > 0);
 		await env.DB.prepare('INSERT INTO activity (account, items, updated) VALUES (?, ?, ?) ON CONFLICT (account) DO UPDATE SET items = excluded.items, updated = excluded.updated')

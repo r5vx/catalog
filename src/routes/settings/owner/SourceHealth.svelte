@@ -1,12 +1,14 @@
 <script lang="ts">
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	type Result = { id: string; name: string; status: string; code: number; ms: number };
+	type Result = { id: string; name: string; status: string; level?: 'ok' | 'warn' | 'bad'; detail?: string; code: number; ms: number };
 	let results = $state<Result[]>([]);
 	let at = $state(0);
 	let busy = $state(false);
 	let problem = $state('');
 	let menuAtPoint = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
+	let broken = $derived(results.filter((r) => r.level === 'bad'));
+	let warned = $derived(results.filter((r) => r.level === 'warn'));
 	async function check() {
 		if (busy) return;
 		busy = true;
@@ -27,12 +29,27 @@
 </script>
 <section>
 	<h2>Source health</h2>
-	<p>Check whether source sites and installed add-on hosts respond from this computer. This does not test account access or whether a particular title plays.</p>
+	<p>Tests each source's live API or site from this computer, flagging downed, TLS-broken, parked/hijacked, and Cloudflare-blocked domains.</p>
 	<button class="btn" onclick={check} oncontextmenu={checkMenu} disabled={busy}>{busy ? 'Checking sources…' : 'Check sources'}</button>
 	<div role="status">{problem || (at ? `Last checked ${new Date(at).toLocaleTimeString()}` : '')}</div>
 	{#if results.length}
-		<table><thead><tr><th>Source</th><th>Site response</th><th>Time</th></tr></thead><tbody>
-		{#each results as item (item.id)}<tr><th scope="row">{item.name}</th><td>{item.status}{item.code ? ` (${item.code})` : ''}</td><td>{item.ms} ms</td></tr>{/each}
+		{#if broken.length || warned.length}
+			<div class="summary" class:bad={broken.length > 0}>
+				{#if broken.length}<strong>{broken.length} broken/unreachable:</strong> {broken.map((r) => `${r.name} (${r.status})`).join(', ')}.{/if}
+				{#if warned.length}<span>{broken.length ? ' · ' : ''}{warned.length} limited/challenge: {warned.map((r) => r.name).join(', ')}.</span>{/if}
+			</div>
+		{:else}
+			<div class="summary ok">All {results.length} sources healthy.</div>
+		{/if}
+		<table><thead><tr><th>Source</th><th>Status</th><th>Details</th><th>Time</th></tr></thead><tbody>
+		{#each results as item (item.id)}
+			<tr>
+				<th scope="row">{item.name}</th>
+				<td><span class="pill {item.level ?? 'ok'}">{item.status}{item.code ? ` (${item.code})` : ''}</span></td>
+				<td class="detail">{item.detail ?? ''}</td>
+				<td>{item.ms} ms</td>
+			</tr>
+		{/each}
 		</tbody></table>
 	{/if}
 </section>
@@ -40,6 +57,14 @@
 <style>
 	section { margin-block: 1.5rem; }
 	p, [role="status"] { color: var(--muted); margin-block: .65rem; }
+	.summary { padding: .6rem .8rem; border-radius: 8px; margin-bottom: .75rem; font-size: .88rem; background: color-mix(in srgb, var(--warn, #e6a23c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn, #e6a23c) 35%, transparent); }
+	.summary.bad { background: color-mix(in srgb, var(--danger, #e5534b) 12%, transparent); border-color: color-mix(in srgb, var(--danger, #e5534b) 40%, transparent); }
+	.summary.ok { background: color-mix(in srgb, var(--ok, #3fb950) 12%, transparent); border-color: color-mix(in srgb, var(--ok, #3fb950) 35%, transparent); }
 	table { width:100%; border-collapse: collapse; }
-	th, td { text-align: start; padding: .45rem .2rem; border-bottom: 1px solid var(--border); }
+	th, td { text-align: start; padding: .45rem .3rem; border-bottom: 1px solid var(--border); font-size: .9rem; }
+	.detail { color: var(--muted); font-size: .84rem; }
+	.pill { display: inline-block; padding: .12rem .48rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+	.pill.ok { background: color-mix(in srgb, #3fb950 18%, transparent); color: #3fb950; }
+	.pill.warn { background: color-mix(in srgb, #e6a23c 18%, transparent); color: #e6a23c; }
+	.pill.bad { background: color-mix(in srgb, #e5534b 20%, transparent); color: #f47067; }
 </style>

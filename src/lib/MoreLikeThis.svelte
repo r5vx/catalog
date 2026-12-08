@@ -24,7 +24,7 @@
 		more?: boolean;
 	};
 
-	let { source, sourceId, title = '' }: { source: string; sourceId: string; title?: string } = $props();
+	let { source, sourceId, title = '', heading = 'More like this' }: { source: string; sourceId: string; title?: string; heading?: string } = $props();
 
 	let items = $state<Suggestion[]>([]);
 	let loading = $state(true);
@@ -117,7 +117,7 @@
 {#if loading || items.length}
 	<section class="more-like">
 		<div class="head">
-			<h2>More like this</h2>
+			<h2>{heading}</h2>
 			<button type="button" class="switch" role="switch" aria-checked={showWatched} onclick={toggleWatched}>
 				<span class="track" class:on={showWatched}><span class="knob"></span></span>
 				<span class="switch-label">Show watched</span>

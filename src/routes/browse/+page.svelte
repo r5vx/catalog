@@ -13,12 +13,15 @@
 
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
+	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import BackBar from '$lib/BackBar.svelte';
@@ -405,10 +408,20 @@
 <BackBar />
 
 <header class="masthead">
-	<h1>{pm ? p('alt:Browse everything') : 'Browse everything'}</h1>
-	<p class="muted">
-		{pm ? p('alt:Every film, series and anime the databases know about — not only what you\'ve added.') : 'Every film, series and anime the databases know about — not only what you\'ve added.'}
-	</p>
+	<span class="masthead-eyebrow">Discover</span>
+	<h1 class="masthead-title">
+		{pm
+			? p('alt:Browse everything')
+			: data.cat === 'movies'
+				? 'Movies'
+				: data.cat === 'tv'
+					? 'TV Shows'
+					: data.cat === 'anime'
+						? 'Anime'
+						: data.cat === 'actors'
+							? 'People'
+							: 'Explore Catalog'}
+	</h1>
 </header>
 
 <div class="toolbar">
@@ -428,25 +441,27 @@
 </div>
 
 <nav class="tabs">
-	{#each TABS as tab (tab.value)}
-		<button
-			type="button"
-			class="btn action-chip"
-			class:btn-primary={data.cat === tab.value}
-			aria-pressed={data.cat === tab.value}
-			onclick={() => setParam('cat', tab.value)}
-		>
-			{pm ? p(tab.label) : tab.label}
-		</button>
-	{/each}
+	<div class="cat-tabs">
+		{#each TABS as tab (tab.value)}
+			<button
+				type="button"
+				class="cat-tab"
+				class:active={data.cat === tab.value}
+				aria-pressed={data.cat === tab.value}
+				onclick={() => setParam('cat', tab.value)}
+			>
+				{pm ? p(tab.label) : tab.label}
+			</button>
+		{/each}
+	</div>
 
 	{#if !data.q && data.cat !== 'actors'}
 		<span class="modes">
 			{#each MODES as option (option.value)}
 				<button
 					type="button"
-					class="btn action-chip mode"
-					class:btn-primary={data.mode === option.value}
+					class="mode-btn"
+					class:active={data.mode === option.value}
 					aria-pressed={data.mode === option.value}
 					onclick={() => setParam('mode', option.value === 'trending' ? '' : option.value)}
 				>
@@ -459,14 +474,12 @@
 
 {#if !data.q && data.cat !== 'actors'}
 	<div class="browse-toolbar">
-		<select
-			aria-label="Sort by"
-			onchange={(e) => setParam('sort', (e.target as HTMLSelectElement).value)}
-		>
-			{#each SORTS as opt (opt.value)}
-				<option value={opt.value} selected={data.sort === opt.value || (!data.sort && !opt.value)}>{opt.label}</option>
-			{/each}
-		</select>
+		<SelectMenu
+			ariaLabel="Sort by"
+			options={SORTS}
+			value={data.sort || ''}
+			onchange={(next) => setParam('sort', next)}
+		/>
 
 		<div class="browse-filter-wrap" bind:this={browseFilterPanel}>
 			<button
@@ -482,15 +495,14 @@
 
 			{#if browseFilterOpen}
 				<div class="browse-filter-panel">
-					<label class="browse-filter-label">Genre</label>
-					<select
-						aria-label="Genre"
-						onchange={(e) => setParam('genre', (e.target as HTMLSelectElement).value)}
-					>
-						{#each GENRES as opt (opt.value)}
-							<option value={opt.value} selected={String(data.genre ?? '') === opt.value}>{opt.label}</option>
-						{/each}
-					</select>
+					<span class="browse-filter-label">Genre</span>
+					<SelectMenu
+						ariaLabel="Genre"
+						fullWidth={true}
+						options={GENRES}
+						value={String(data.genre ?? '')}
+						onchange={(next) => setParam('genre', next)}
+					/>
 
 					<label class="browse-filter-label">Year range</label>
 					<div class="browse-year-row">
@@ -503,9 +515,9 @@
 						<input type="checkbox" checked={data.adult} disabled={savingAdult} onchange={(e) => setAdult(e.currentTarget.checked)} />
 						Show 18+
 					</label>
-					<label class="browse-adult">
+					<label class="browse-adult" title="Hide franchise anime movies from browse lists and keep them under their series' Specials tab">
 						<input type="checkbox" checked={data.groupFilms} disabled={savingAdult} onchange={(e) => setGroupFilms(e.currentTarget.checked)} />
-						Anime films under their show
+						Hide franchise anime movies
 					</label>
 
 					{#if browseFilterCount > 0}
@@ -552,7 +564,7 @@
 					{#if person.photo}
 						<img src={person.photo} alt="" loading="lazy" />
 					{:else}
-						<span class="noface" aria-hidden="true">?</span>
+						<span class="noface" style:background="linear-gradient(135deg, color-mix(in srgb, {letterColor(person.name)} 72%, #181a24), color-mix(in srgb, {letterColor(person.name)} 42%, #0c0d12))" style:color="#fff" style:font-weight="700" aria-hidden="true">{initialsOf(person.name)}</span>
 					{/if}
 					<span class="actor-who">
 						<span class="actor-name">
@@ -647,6 +659,10 @@
 					{@render card(result)}
 				{/each}
 			</ul>
+			{#if content.results.length <= 6 && (content.results[0]?.source === 'tmdb' || content.results[0]?.source === 'anilist')}
+				{@const top = content.results[0]}
+				<MoreLikeThis source={top.source} sourceId={top.sourceId} title={top.title} heading={`More like ${top.title}`} />
+			{/if}
 		{/if}
 	{:else if !activeShelf}
 		<p class="empty muted">Nothing to show. Check your connection, or search for a title.</p>
@@ -735,49 +751,115 @@
 
 <style>
 	.masthead {
-		margin-bottom: 18px;
+		margin-bottom: 20px;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
 	}
 
-	h1 {
-		font-size: clamp(1.5rem, 4vw, 2rem);
+	.masthead-eyebrow {
+		font-size: 0.72rem;
+		font-weight: 700;
+		letter-spacing: 0.16em;
+		text-transform: uppercase;
+		color: var(--accent);
 	}
 
-	.muted {
-		margin: 4px 0 0;
-		font-size: 0.92rem;
+	.masthead-title {
+		margin: 0;
+		padding-bottom: 2px;
+		font-family: var(--display);
+		font-size: clamp(1.85rem, 4.4vw, 2.5rem);
+		font-weight: 800;
+		letter-spacing: -0.025em;
+		line-height: 1.22;
+		color: var(--ink);
 	}
 
 	.toolbar {
-		margin-bottom: 12px;
+		margin-bottom: 14px;
 	}
 
 	.tabs {
 		display: flex;
-		gap: 6px;
+		align-items: center;
+		gap: 12px;
 		flex-wrap: wrap;
 		margin-bottom: 22px;
 		border-bottom: 1px solid var(--rule);
-		padding-bottom: 10px;
 	}
 
-	.tabs button {
-		padding: 5px 13px;
-		font-size: 0.86rem;
+	.cat-tabs {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+	}
+
+	.cat-tab {
+		position: relative;
+		border: none;
+		background: transparent;
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.92rem;
+		font-weight: 600;
+		padding: 10px 14px 12px;
+		cursor: pointer;
+		transition: color 0.14s ease;
+	}
+
+	.cat-tab:hover {
+		color: var(--ink);
+	}
+
+	.cat-tab.active {
+		color: var(--ink);
+	}
+
+	.cat-tab.active::after {
+		content: '';
+		position: absolute;
+		left: 10px;
+		right: 10px;
+		bottom: -1px;
+		height: 2.5px;
+		border-radius: 2px 2px 0 0;
+		background: var(--accent);
 	}
 
 	/* Pushed to the far end: a different question from which category. */
 	.modes {
 		margin-left: auto;
+		margin-bottom: 8px;
 		display: inline-flex;
 		gap: 2px;
+		background: var(--surface);
 		border: 1px solid var(--rule);
-		border-radius: 100px;
+		border-radius: 8px;
 		padding: 2px;
 	}
 
-	.mode {
-		padding: 4px 12px;
+	.mode-btn {
+		border: none;
+		background: transparent;
+		color: var(--ink-soft);
+		font: inherit;
 		font-size: 0.82rem;
+		font-weight: 600;
+		padding: 5px 12px;
+		border-radius: 6px;
+		cursor: pointer;
+		transition: background 0.14s ease, color 0.14s ease;
+	}
+
+	.mode-btn:hover {
+		color: var(--ink);
+	}
+
+	.mode-btn.active {
+		background: var(--accent-bg);
+		color: var(--accent);
 	}
 
 	.browse-toolbar {

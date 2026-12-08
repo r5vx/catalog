@@ -10,7 +10,7 @@
 	 * each friend shows at most PER_FRIEND, from the last DAYS days, so one person adding a pile of
 	 * titles at once can't fill it.
 	 */
-	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie'; poster: string; rating: number | null; at: number; season?: number; episode?: number };
+	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie'; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number };
 	type FromFriend = { id: string; name: string; avatar: number; items: Item[] };
 
 	const PER_FRIEND = 3;
@@ -35,6 +35,16 @@
 			.sort((a, b) => b.at - a.at)
 			.slice(0, MOST);
 	});
+
+	function episodeTag(item: Item): string {
+		if (!item.episode) return '';
+		if (item.fromEpisode && (item.fromSeason !== item.season || item.fromEpisode !== item.episode)) {
+			return item.fromSeason === item.season
+				? `S${item.season}E${item.fromEpisode}–E${item.episode}`
+				: `S${item.fromSeason}E${item.fromEpisode}–S${item.season}E${item.episode}`;
+		}
+		return `S${item.season}E${item.episode}`;
+	}
 
 	/** The title's own page: "tmdb:movie:550" opens /title/tmdb/movie:550?back=…. */
 	const href = (key: string) => {
@@ -76,7 +86,7 @@
 					</a>
 					<div class="about">
 						<a class="title" href={href(item.key)}>{item.title}</a>
-						{#if item.episode}<span class="episode tabular">S{item.season}E{item.episode}</span>{/if}
+						{#if item.episode}<span class="episode tabular">{episodeTag(item)}</span>{/if}
 						<span class="faint small">{item.year}</span>
 						<span class="who">
 							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={20} />

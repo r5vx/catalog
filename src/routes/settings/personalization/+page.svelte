@@ -16,7 +16,7 @@
 	import type { PageData, ActionData } from './$types';
 	import { page } from '$app/state';
 	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, type Look } from '$lib/look';
-	import { HOME_SECTIONS } from '$lib/homeSections';
+	import { HOME_HERO_MODES, HOME_HERO_SIZES, HOME_SECTIONS, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -30,6 +30,27 @@
 	let sideNav = $state(untrack(() => data.sideNav));
 	let openOn = $state<'new' | 'library'>(untrack(() => (data.openOn === 'library' ? 'library' : 'new')));
 	let ratingStars = $state(untrack(() => data.ratingStars));
+	let homeHero = $state<HomeHeroMode>(untrack(() => (isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all')));
+	let homeHeroSize = $state<HomeHeroSize>(untrack(() => (isHomeHeroSize(page.data.homeHeroSize) ? page.data.homeHeroSize : 'large')));
+	let homeLogos = $state<boolean>(untrack(() => page.data.homeLogos !== false));
+
+	async function chooseHomeHero(mode: HomeHeroMode) {
+		homeHero = mode;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHero: mode }) }).catch(() => {});
+		await invalidateAll();
+	}
+
+	async function chooseHomeHeroSize(size: HomeHeroSize) {
+		homeHeroSize = size;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHeroSize: size }) }).catch(() => {});
+		await invalidateAll();
+	}
+
+	async function chooseHomeLogos(show: boolean) {
+		homeLogos = show;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: show }) }).catch(() => {});
+		await invalidateAll();
+	}
 
 	async function chooseOpenOn(value: 'new' | 'library') {
 		openOn = value;
@@ -43,6 +64,14 @@
 	let look = $state<Look>(untrack(() => ({ ...data.look })));
 	let openFontMenu = $state<'heading' | 'body' | null>(null);
 	const allFontsHref = `https://fonts.googleapis.com/css2?${FONTS.filter((f) => f.google).map((f) => `family=${f.google}`).join('&')}&display=swap`;
+	$effect(() => {
+		if (typeof document === 'undefined' || document.head.querySelector('link[data-personalization-fonts]')) return;
+		const link = document.createElement('link');
+		link.rel = 'stylesheet';
+		link.href = allFontsHref;
+		link.dataset.personalizationFonts = '1';
+		document.head.appendChild(link);
+	});
 	async function setLook(change: Partial<Look>) {
 		look = { ...look, ...change };
 		applyLook(look);
@@ -426,7 +455,7 @@
 
 <svelte:head>
 	<title>Personalization · Catalog</title>
-	<link rel="stylesheet" href={allFontsHref} />
+	<!-- Font previews load asynchronously via $effect so opening Personalization never waits on Google Fonts. -->
 </svelte:head>
 
 <svelte:window onclick={(e) => { if (openFontMenu && !(e.target as HTMLElement | null)?.closest('.font-picker')) openFontMenu = null; }} />
@@ -855,12 +884,39 @@
 
 <section>
 	<div class="head"><h2>Home</h2></div>
-	<p class="muted">The sections Home shows. You can also right-click a section's heading on Home.</p>
+	<p class="muted">Featured slideshow at the top of Home (you can also right-click the slideshow banner).</p>
+	<div class="hero-modes" role="radiogroup" aria-label="Home slideshow">
+		{#each HOME_HERO_MODES as m (m.key)}
+			<button type="button" class="pill-choice" class:on={homeHero === m.key} role="radio" aria-checked={homeHero === m.key} onclick={() => chooseHomeHero(m.key)}>
+				{m.label}
+			</button>
+		{/each}
+	</div>
+	<p class="muted" style="margin-top: 14px">Slideshow size on Home.</p>
+	<div class="hero-modes" role="radiogroup" aria-label="Home slideshow size">
+		{#each HOME_HERO_SIZES as s (s.key)}
+			<button type="button" class="pill-choice" class:on={homeHeroSize === s.key} role="radio" aria-checked={homeHeroSize === s.key} onclick={() => chooseHomeHeroSize(s.key)}>
+				{s.label}
+			</button>
+		{/each}
+	</div>
+	<p class="muted" style="margin-top: 14px">Title style on Home.</p>
+	<div class="hero-modes" role="radiogroup" aria-label="Home title style">
+		<button type="button" class="pill-choice" class:on={homeLogos} role="radio" aria-checked={homeLogos} onclick={() => chooseHomeLogos(true)}>
+			Custom image titles
+		</button>
+		<button type="button" class="pill-choice" class:on={!homeLogos} role="radio" aria-checked={!homeLogos} onclick={() => chooseHomeLogos(false)}>
+			Plain text titles
+		</button>
+	</div>
+	<p class="muted" style="margin-top: 14px">The sections Home shows. You can also right-click a section's heading on Home.</p>
 	<div class="checks">
 		{#each HOME_SECTIONS as one (one.key)}
-			<label class="check">
-				<input type="checkbox" checked={!hiddenHome.includes(one.key)} onchange={(e) => saveHiddenList(toggleIn(hiddenHome, one.key, e.currentTarget.checked), 'home')} />
-				{one.label}
+			{@const shown = !hiddenHome.includes(one.key)}
+			<label class="chip-check" class:on={shown}>
+				<input type="checkbox" checked={shown} onchange={(e) => saveHiddenList(toggleIn(hiddenHome, one.key, e.currentTarget.checked), 'home')} />
+				<span class="chip-dot" aria-hidden="true"></span>
+				<span>{one.label}</span>
 			</label>
 		{/each}
 	</div>
@@ -871,9 +927,11 @@
 	<p class="muted">The cards at the top of the library. You can also right-click a card. Hiding a tab in the sidebar leaves its card.</p>
 	<div class="checks">
 		{#each tileChoices as one (one.key)}
-			<label class="check">
-				<input type="checkbox" checked={!hiddenTiles.includes(one.key)} onchange={(e) => saveHiddenList(toggleIn(hiddenTiles, one.key, e.currentTarget.checked), 'tiles')} />
-				{one.label}
+			{@const shown = !hiddenTiles.includes(one.key)}
+			<label class="chip-check" class:on={shown}>
+				<input type="checkbox" checked={shown} onchange={(e) => saveHiddenList(toggleIn(hiddenTiles, one.key, e.currentTarget.checked), 'tiles')} />
+				<span class="chip-dot" aria-hidden="true"></span>
+				<span>{one.label}</span>
 			</label>
 		{/each}
 	</div>
@@ -996,29 +1054,33 @@
 		{#each SORT_GROUPS as group (group.key)}
 			<fieldset>
 				<legend>{group.label}</legend>
-				{#each SORTS.filter((one) => one.group === group.key) as option (option.value)}
-					<label class="toggle">
-						<input
-							type="checkbox"
-							value={option.value}
-							checked={!data.hiddenSorts.includes(option.value)}
-							onchange={async (e) => {
-								const checked = e.currentTarget.checked;
-								if (checked) {
-									data.hiddenSorts = data.hiddenSorts.filter((v: string) => v !== option.value);
-								} else {
-									data.hiddenSorts = [...data.hiddenSorts, option.value];
-								}
-								const body = new FormData();
-								for (const s of SORTS) {
-									if (!data.hiddenSorts.includes(s.value)) body.append('sort', s.value);
-								}
-								await fetch('?/saveSorts', { method: 'POST', body });
-							}}
-						/>
-						{option.label}
-					</label>
-				{/each}
+				<div class="sort-chips">
+					{#each SORTS.filter((one) => one.group === group.key) as option (option.value)}
+						{@const shown = !data.hiddenSorts.includes(option.value)}
+						<label class="chip-check" class:on={shown}>
+							<input
+								type="checkbox"
+								value={option.value}
+								checked={shown}
+								onchange={async (e) => {
+									const checked = e.currentTarget.checked;
+									if (checked) {
+										data.hiddenSorts = data.hiddenSorts.filter((v: string) => v !== option.value);
+									} else {
+										data.hiddenSorts = [...data.hiddenSorts, option.value];
+									}
+									const body = new FormData();
+									for (const s of SORTS) {
+										if (!data.hiddenSorts.includes(s.value)) body.append('sort', s.value);
+									}
+									await fetch('?/saveSorts', { method: 'POST', body });
+								}}
+							/>
+							<span class="chip-dot" aria-hidden="true"></span>
+							<span>{option.label}</span>
+						</label>
+					{/each}
+				</div>
 			</fieldset>
 		{/each}
 	</div>
@@ -1167,17 +1229,72 @@
 		width: 100%;
 	}
 
-	.checks {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-		gap: 8px 18px;
+	.checks,
+	.sort-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 		width: 100%;
 	}
-	.check {
-		display: flex;
+	.chip-check {
+		position: relative;
+		display: inline-flex;
 		align-items: center;
 		gap: 8px;
+		padding: 7px 14px;
+		border-radius: 999px;
+		border: 1px solid var(--line);
+		background: var(--surface);
+		color: var(--ink-faint);
+		font-size: 0.87rem;
+		font-weight: 500;
 		cursor: pointer;
+		user-select: none;
+		transition: background 140ms, border-color 140ms, color 140ms, transform 120ms;
+	}
+	.chip-check input {
+		position: absolute;
+		opacity: 0;
+		width: 1px;
+		height: 1px;
+		margin: 0;
+		pointer-events: none;
+	}
+	.chip-check:hover {
+		border-color: var(--line-strong);
+		color: var(--ink);
+	}
+	.chip-check:has(input:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.chip-check.on {
+		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+		border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+		color: var(--ink);
+	}
+	.chip-dot {
+		width: 14px;
+		height: 14px;
+		border-radius: 999px;
+		border: 1.5px solid var(--line-strong);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex: 0 0 auto;
+		transition: background 140ms, border-color 140ms;
+	}
+	.chip-check.on .chip-dot {
+		background: var(--accent);
+		border-color: var(--accent);
+	}
+	.chip-check.on .chip-dot::after {
+		content: '';
+		width: 6px;
+		height: 3.5px;
+		border-left: 1.8px solid var(--accent-ink, #fff);
+		border-bottom: 1.8px solid var(--accent-ink, #fff);
+		transform: rotate(-45deg) translate(0.5px, -0.5px);
 	}
 	.look-grid {
 		display: flex;
@@ -1833,5 +1950,36 @@
 
 	.layout-desc {
 		font-size: 0.72rem;
+	}
+
+	.hero-modes {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 8px;
+	}
+
+	.pill-choice {
+		padding: 6px 12px;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--ink-soft);
+		font-size: 0.84rem;
+		font-weight: 500;
+		cursor: pointer;
+		transition: border-color 140ms, background 140ms, color 140ms;
+	}
+
+	.pill-choice:hover {
+		border-color: var(--ink-faint);
+		color: var(--ink);
+	}
+
+	.pill-choice.on {
+		background: var(--accent-bg);
+		border-color: var(--accent);
+		color: var(--accent);
+		font-weight: 600;
 	}
 </style>

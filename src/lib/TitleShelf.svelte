@@ -10,9 +10,19 @@
 	 * and right-click offers Open, Watch and Add to Want to watch.
 	 */
 	/** `href`: where it opens instead of the title's page (its library page, on your own profile). */
-	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; status?: string; season?: number; episode?: number; href?: string };
+	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; status?: string; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; href?: string };
 
 	let { items, grid = false, onadded }: { items: Item[]; grid?: boolean; onadded?: (title: string, ok: boolean) => void } = $props();
+
+	function episodeTag(item: Item): string {
+		if (!item.episode) return '';
+		if (item.fromEpisode && (item.fromSeason !== item.season || item.fromEpisode !== item.episode)) {
+			return item.fromSeason === item.season
+				? `S${item.season}E${item.fromEpisode}–E${item.episode}`
+				: `S${item.fromSeason}E${item.fromEpisode}–S${item.season}E${item.episode}`;
+		}
+		return `S${item.season}E${item.episode}`;
+	}
 
 	/** Every poster carries the way back here, so the next page's Back returns to this profile. */
 	const here = $derived(page.url.pathname + page.url.search);
@@ -38,7 +48,7 @@
 				{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{:else}<span class="empty">{item.title}</span>{/if}
 				<span class="name">{item.title}</span>
 				<span class="faint small">
-					{#if item.episode}<span class="episode tabular">S{item.season}E{item.episode}</span> · {/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
+					{#if item.episode}<span class="episode tabular">{episodeTag(item)}</span> · {/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
 				</span>
 			</a>
 		</li>

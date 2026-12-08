@@ -14,17 +14,53 @@
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { homeSectionName } from '$lib/homeSections';
+	import { HOME_HERO_MODES, HOME_HERO_SIZES, homeSectionName, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
 
 	let { data }: { data: PageData } = $props();
 
 	/* Sections hidden by right-clicking their heading (or in Settings → Personalization → Home). */
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
+	const homeHero = $derived<HomeHeroMode>(isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all');
+	const homeHeroSize = $derived<HomeHeroSize>(isHomeHeroSize(page.data.homeHeroSize) ? page.data.homeHeroSize : 'large');
+	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	let sectionAt = $state<{ x: number; y: number } | null>(null);
 	let sectionItems = $state<MenuItem[]>([]);
 	async function saveHidden(hidden: string[]) {
 		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, home: true }) }).catch(() => {});
 		await invalidateAll();
+	}
+	async function saveHeroMode(mode: HomeHeroMode) {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHero: mode }) }).catch(() => {});
+		await invalidateAll();
+	}
+	async function saveHeroSize(size: HomeHeroSize) {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHeroSize: size }) }).catch(() => {});
+		await invalidateAll();
+	}
+	async function saveHomeLogos(show: boolean) {
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: show }) }).catch(() => {});
+		await invalidateAll();
+	}
+	function heroMenu(event: MouseEvent) {
+		event.preventDefault();
+		sectionItems = [
+			...HOME_HERO_MODES.map((m) => ({
+				label: `${homeHero === m.key ? '✓ ' : ''}Slideshow: ${m.label}`,
+				run: () => void saveHeroMode(m.key)
+			})),
+			'-' as const,
+			...HOME_HERO_SIZES.map((s) => ({
+				label: `${homeHeroSize === s.key ? '✓ ' : ''}Size: ${s.label}`,
+				run: () => void saveHeroSize(s.key)
+			})),
+			'-' as const,
+			{ label: `${homeLogos ? '✓ ' : ''}Custom title logos`, run: () => void saveHomeLogos(!homeLogos) },
+			...(featured ? ['-' as const, { label: `Hide "${featured.title}" from Home`, run: () => hideHeroTitle(featured.key) }] : []),
+			...(hiddenHeroKeys.length ? [{ label: `Restore hidden Home titles (${hiddenHeroKeys.length})`, run: restoreHiddenHero }] : []),
+			'-' as const,
+			{ label: 'Personalization settings', run: () => void goto('/settings/personalization') }
+		];
+		sectionAt = menuAt(event, sectionItems.length);
 	}
 	function sectionMenu(event: MouseEvent, key: string) {
 		sectionItems = [
@@ -83,9 +119,22 @@
 
 	/* ------------------------------------------------------------ the hero */
 
+	const HIDDEN_HERO_STORAGE = 'catalog:hiddenHeroKeys';
+	let hiddenHeroKeys = $state<string[]>([]);
+	function hideHeroTitle(key: string) {
+		if (hiddenHeroKeys.includes(key)) return;
+		hiddenHeroKeys = [...hiddenHeroKeys, key];
+		try { localStorage.setItem(HIDDEN_HERO_STORAGE, JSON.stringify(hiddenHeroKeys)); } catch {}
+	}
+	function restoreHiddenHero() {
+		hiddenHeroKeys = [];
+		try { localStorage.removeItem(HIDDEN_HERO_STORAGE); } catch {}
+	}
+
 	/** The week's biggest releases with a wide picture, taken in turn from each list. */
 	let hero = $state<(Item & { tag: string })[]>([]);
-	let heroBackdrops = $state<Record<string, string | undefined>>({});
+	let heroBackdrops = $state<Record<string, string | undefined>>(data.initialHeroBackdrops ?? {});
+	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
 	let shown = $state(0);
 	let pending = $state(4);
 	let hovered = $state(false);
@@ -98,6 +147,10 @@
 	}
 	onMount(() => {
 		try {
+			const savedHidden = JSON.parse(localStorage.getItem(HIDDEN_HERO_STORAGE) ?? '[]');
+			if (Array.isArray(savedHidden)) hiddenHeroKeys = savedHidden.filter((k): k is string => typeof k === 'string');
+		} catch {}
+		try {
 			localStorage.setItem('catalog:thisWeekOpened', String(Date.now()));
 			window.dispatchEvent(new Event('catalog:thisWeekSeen'));
 		} catch {}
@@ -108,29 +161,40 @@
 		return () => motion.removeEventListener('change', update);
 	});
 	$effect(() => {
-		const lists = [
-			data.lists.cinemas.then((l) => l.items.map((i) => ({ ...i, tag: 'In cinemas' }))),
-			data.lists.streaming.then((l) => l.items.map((i) => ({ ...i, tag: 'New to stream' }))),
-			data.lists.shows.then((l) => l.items.map((i) => ({ ...i, tag: 'New show' }))),
-			data.lists.anime.then((l) => l.items.map((i) => ({ ...i, tag: i.what })))
-		];
+		const mode = homeHero;
+		const allLists = {
+			cinemas: data.lists.cinemas.then((l) => l.items.map((i) => ({ ...i, tag: 'In cinemas' }))),
+			streaming: data.lists.streaming.then((l) => l.items.map((i) => ({ ...i, tag: 'New to stream' }))),
+			shows: data.lists.shows.then((l) => l.items.map((i) => ({ ...i, tag: 'New show' }))),
+			anime: data.lists.anime.then((l) => l.items.map((i) => ({ ...i, tag: i.what })))
+		};
+		const lists =
+			mode === 'anime' ? [allLists.anime]
+			: mode === 'movies' ? [allLists.cinemas, allLists.streaming]
+			: mode === 'shows' ? [allLists.shows]
+			: mode === 'cinemas' ? [allLists.cinemas]
+			: mode === 'streaming' ? [allLists.streaming]
+			: [allLists.cinemas, allLists.streaming, allLists.shows, allLists.anime];
 		hero = [];
 		shown = 0;
 		pending = lists.length;
 		let gone = false;
 		const buckets: (Item & { tag: string })[][] = lists.map(() => []);
+		const hiddenSet = new Set(hiddenHeroKeys);
 		lists.forEach((list, i) => list.then((items) => {
 			if (gone) return;
-			buckets[i] = items.filter(item => item.backdrop);
+			buckets[i] = items.filter((item) => item.backdrop && !hiddenSet.has(item.key));
 			hero = mixWeekly(buckets, 8);
 			pending -= 1;
 		}));
 		return () => (gone = true);
 	});
 	$effect(() => {
-		heroBackdrops = {};
+		heroBackdrops = data.initialHeroBackdrops ?? {};
+		heroLogos = data.initialHeroLogos ?? {};
 		let gone = false;
-		void data.heroBackdrops.then((backdrops) => { if (!gone) heroBackdrops = backdrops; });
+		void data.heroBackdrops.then((backdrops) => { if (!gone && Object.keys(backdrops).length) heroBackdrops = backdrops; });
+		void data.heroLogos.then((logos) => { if (!gone && Object.keys(logos).length) heroLogos = logos; });
 		return () => (gone = true);
 	});
 	$effect(() => {
@@ -182,7 +246,8 @@
 	<a href={page.data.onlineMe ? '/friends/me' : '/settings/online'} class="btn action-chip" title="My profile"><TabIcon name="profile" /><span>My profile</span></a>
 </nav>
 
-<section class="hero" class:empty={!featured && !pending} aria-label="Home"
+<section class="hero" data-size={homeHeroSize} class:empty={!featured && !pending} aria-label="Home"
+	oncontextmenu={heroMenu}
 	onmouseenter={() => (hovered = true)} onmouseleave={() => (hovered = false)}
 	onfocusin={() => (focused = true)} onfocusout={(event) => { focused = event.currentTarget.contains(event.relatedTarget as Node | null); }}>
 	<div class="backdrops" aria-hidden="true">
@@ -196,42 +261,64 @@
 					     banner's own dark colour beside it. (A blurred copy behind the words was dropped: "get
 					     rid of that massive blur … it still covers maomao".) -->
 					{#if large}
-						<source media="(min-width: 1500px), (min-resolution: 1.5dppx)" srcset={large} />
+						<source media="(min-width: 900px), (min-resolution: 1.5dppx)" srcset={large} />
 					{/if}
-					<img src={backdrop} alt="" loading={i < 2 ? 'eager' : 'lazy'} />
+					<img src={large ?? backdrop} alt="" loading={i < 2 ? 'eager' : 'lazy'} />
 				</picture>
 			{/if}
 		{/each}
 	</div>
 	<div class="hero-shade" aria-hidden="true"></div>
 	<div class="hero-words">
-		<p class="eyebrow">{short(data.week.start)} – {short(data.week.today)}</p>
-		<h1>Home</h1>
 		{#if featured}
 			{#key featured.key}
-				<a class="featured" href={featured.href}>
-					<span class="tag">{featured.tag}</span>
-					<strong>{featured.title}</strong>
-					{#if featured.overview}<span class="blurb">{featured.overview}</span>{/if}
-				</a>
+				<div class="featured">
+					<a class="hero-title-link" href={featured.href}>
+						{#if homeLogos && heroLogos[featured.key]}
+							<img class="hero-logo" src={heroLogos[featured.key]} alt={featured.title} />
+						{:else}
+							<h1>{featured.title}</h1>
+						{/if}
+					</a>
+					<div class="hero-meta">
+						{#if featured.year}<span class="meta-pill">{featured.year}</span>{/if}
+						<span class="meta-pill">{featured.tag}</span>
+						<span class="meta-pill meta-muted">{short(data.week.start)} – {short(data.week.today)}</span>
+					</div>
+					{#if featured.overview}<p class="blurb">{featured.overview}</p>{/if}
+					<div class="hero-actions">
+						<a class="hero-cta" href={featured.href}>
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+							<span>Watch</span>
+						</a>
+						<a class="hero-info-btn" href={featured.href} title="Details for {featured.title}">
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+							<span>Info</span>
+						</a>
+					</div>
+				</div>
 			{/key}
-			{#if hero.length > 1}
-				<div class="slide-controls">
-					<button type="button" aria-label="Previous release" onclick={() => moveTo(shown - 1)}>‹</button>
-				<div class="dots">
-					{#each hero as item, i (item.key)}
-						<button type="button" class:on={i === shown} aria-current={i === shown ? 'true' : undefined} aria-label="Show {item.title}" onclick={() => moveTo(i)}></button>
-					{/each}
-				</div>
-					<button type="button" aria-label="Next release" onclick={() => moveTo(shown + 1)}>›</button>
-				</div>
-			{/if}
 		{:else if pending}
+			<p class="eyebrow">{short(data.week.start)} – {short(data.week.today)}</p>
+			<h1>Home</h1>
 			<p>Loading releases…</p>
 		{:else}
+			<p class="eyebrow">{short(data.week.start)} – {short(data.week.today)}</p>
+			<h1>Home</h1>
 			<p>No featured releases this week.</p>
 		{/if}
 	</div>
+	{#if featured && hero.length > 1}
+		<div class="slide-arrows">
+			<button type="button" aria-label="Previous release" onclick={() => moveTo(shown - 1)}>‹</button>
+			<button type="button" aria-label="Next release" onclick={() => moveTo(shown + 1)}>›</button>
+		</div>
+		<div class="slide-dots">
+			{#each hero as item, i (item.key)}
+				<button type="button" class:on={i === shown} aria-current={i === shown ? 'true' : undefined} aria-label="Show {item.title}" onclick={() => moveTo(i)}></button>
+			{/each}
+		</div>
+	{/if}
 </section>
 </div>
 
@@ -381,10 +468,30 @@
 
 <style>
 	:global(.has-top-nav) .home-back,
-	:global(.has-top-nav) .home-shortcuts {
+	:global(.has-top-nav) .home-shortcuts,
+	:global(.app.beside-nav) .home-back,
+	:global(.app.beside-nav) .home-shortcuts {
 		display: none;
 	}
-	.home-top { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+	.home-top {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		margin-top: -28px;
+		margin-inline: calc(50% - 50vw);
+	}
+	:global(.app.beside-nav) .home-top {
+		margin-inline: -20px;
+	}
+	:global(.app.beside-nav.wide) .home-top {
+		margin-inline: -40px;
+	}
+	:global(body) {
+		overflow-x: clip;
+	}
+	@media (max-width: 640px) {
+		.home-top { margin-top: -16px; }
+	}
 	.home-back { grid-area: 1 / 1 / 2 / -1; }
 	.hero { grid-area: 2 / 1 / 3 / -1; }
 	.home-shortcuts {
@@ -404,31 +511,171 @@
 	}
 	.continue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 20px 16px; }
 	@media (max-width: 560px) { .continue-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; } }
-	.slide-controls { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
-	.slide-controls > button { flex: 0 0 44px; width: 44px; height: 44px; border: 1px solid rgb(255 255 255 / 60%); border-radius: 50%; background: rgb(0 0 0 / 35%); color: #fff; font-size: 1.8rem; cursor: pointer; }
-	.slide-controls .dots { margin-top: 0; flex-wrap: wrap; }
+	.slide-arrows {
+		position: absolute;
+		right: clamp(24px, 3.2vw, 48px);
+		bottom: clamp(84px, 16vh, 156px);
+		z-index: 2;
+		display: flex;
+		gap: 10px;
+	}
+	.slide-arrows button {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 1px solid rgb(255 255 255 / 18%);
+		border-radius: 50%;
+		background: rgb(10 12 18 / 68%);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+		color: #fff;
+		font-size: 1.55rem;
+		line-height: 1;
+		cursor: pointer;
+		transition: background 0.2s, border-color 0.2s, transform 0.15s;
+	}
+	.slide-arrows button:hover {
+		background: rgb(255 255 255 / 22%);
+		border-color: rgb(255 255 255 / 50%);
+		transform: scale(1.06);
+	}
+	.slide-dots {
+		position: absolute;
+		left: 50%;
+		bottom: 22px;
+		transform: translateX(-50%);
+		z-index: 2;
+		display: flex;
+		gap: 7px;
+	}
+	.slide-dots button {
+		width: 8px;
+		height: 8px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		background: rgb(255 255 255 / 36%);
+		cursor: pointer;
+		transition: background 0.3s, width 0.3s;
+	}
+	.slide-dots button.on {
+		width: 28px;
+		background: #fff;
+	}
 	.hero.empty { min-height: 180px; }
 	.failure { color: var(--ink-soft); }
 	.failure button { font: inherit; color: inherit; text-decoration: underline; cursor: pointer; background: none; border: 0; padding: 0 4px; }
 	/* ------------------------------------------------------------ the hero */
 	.hero {
 		position: relative;
-		min-height: clamp(300px, 46vh, 520px);
-		border-radius: 18px;
+		min-height: clamp(520px, 76vh, 760px);
+		border-radius: 0;
 		overflow: hidden;
-		background: #151719;
+		background: var(--paper);
 		isolation: isolate;
 		display: flex;
-		align-items: flex-end;
+		align-items: center;
+		transition: min-height 0.25s ease;
+	}
+	.hero[data-size='compact'] {
+		min-height: clamp(320px, 42vh, 440px);
+	}
+	.hero[data-size='compact'] .hero-logo {
+		max-height: clamp(64px, 11vh, 112px);
+	}
+	.hero[data-size='compact'] .hero-words {
+		padding-block: clamp(28px, 3.6vw, 44px);
+	}
+	.hero[data-size='compact'] .slide-arrows {
+		bottom: clamp(32px, 6vh, 64px);
+	}
+	.hero[data-size='medium'] {
+		min-height: clamp(420px, 58vh, 580px);
+	}
+	.hero[data-size='medium'] .hero-logo {
+		max-height: clamp(78px, 14vh, 142px);
+	}
+	.hero[data-size='medium'] .slide-arrows {
+		bottom: clamp(52px, 10vh, 96px);
+	}
+	.hero[data-size='full'] {
+		min-height: clamp(600px, 90vh, 960px);
+	}
+	.hero[data-size='fade'] {
+		min-height: clamp(540px, 78vh, 820px);
+		overflow: visible;
+	}
+	.hero[data-size='fade'] .backdrops {
+		position: absolute;
+		inset: 0 0 -520px 0;
+		overflow: hidden;
+		pointer-events: none;
+		-webkit-mask-image: linear-gradient(
+			to bottom,
+			#000 0%,
+			#000 32%,
+			rgb(0 0 0 / 70%) 48%,
+			rgb(0 0 0 / 35%) 66%,
+			rgb(0 0 0 / 12%) 84%,
+			transparent 100%
+		);
+		mask-image: linear-gradient(
+			to bottom,
+			#000 0%,
+			#000 32%,
+			rgb(0 0 0 / 70%) 48%,
+			rgb(0 0 0 / 35%) 66%,
+			rgb(0 0 0 / 12%) 84%,
+			transparent 100%
+		);
+	}
+	.hero[data-size='fade'] .backdrops::after {
+		content: '';
+		position: absolute;
+		inset: 42% 0 0 0;
+		backdrop-filter: blur(28px);
+		-webkit-backdrop-filter: blur(28px);
+		-webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 100%);
+		mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 100%);
+		pointer-events: none;
+	}
+	.hero[data-size='fade'] .hero-shade {
+		inset: 0 0 -520px 0;
+		background:
+			linear-gradient(90deg, rgb(0 0 0 / 48%) 0%, rgb(0 0 0 / 14%) 28%, transparent 52%),
+			linear-gradient(
+				to bottom,
+				transparent 0%,
+				transparent 40%,
+				color-mix(in srgb, var(--paper) 38%, transparent) 62%,
+				color-mix(in srgb, var(--paper) 78%, transparent) 82%,
+				var(--paper) 100%
+			);
+	}
+	.hero[data-size='fade'] .slide-dots {
+		bottom: 24px;
+	}
+	.hero[data-size='fade'] .slide-arrows {
+		bottom: clamp(72px, 14vh, 140px);
+	}
+	.home-top ~ :global(section) {
+		position: relative;
+		z-index: 2;
 	}
 
 	.backdrops picture {
 		position: absolute;
 		inset: 0;
 		opacity: 0;
-		transition: opacity 1.4s ease;
+		transform: scale(1.03);
+		transition: opacity 1.1s ease, transform 1.4s cubic-bezier(0.22, 1, 0.36, 1);
 	}
-	.backdrops picture.on { opacity: 1; }
+	.backdrops picture.on {
+		opacity: 1;
+		transform: scale(1);
+	}
 	.backdrops img {
 		position: absolute;
 		inset: 0;
@@ -436,55 +683,112 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		object-position: center 25%;
+		object-position: 62% 20%;
 	}
 
 	.hero-shade {
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
-		background: radial-gradient(ellipse 60% 55% at 15% 100%, rgb(0 0 0 / 36%), transparent 70%);
+		background:
+			linear-gradient(90deg, rgb(0 0 0 / 48%) 0%, rgb(0 0 0 / 18%) 28%, transparent 52%),
+			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 75%, transparent) 12%, transparent 36%);
 	}
 
 	.hero-words {
 		position: relative;
-		padding: clamp(20px, 4vw, 44px);
-		max-width: 720px;
+		z-index: 1;
+		padding: clamp(52px, 6vw, 84px) clamp(32px, 4.8vw, 72px) clamp(36px, 5vw, 56px);
+		max-width: 620px;
 		color: #fff;
-		text-shadow: 0 2px 12px rgb(0 0 0 / 75%), 0 1px 3px rgb(0 0 0 / 85%);
+		text-shadow: 0 2px 14px rgb(0 0 0 / 65%);
 	}
 
 	.eyebrow {
 		display: inline-block;
-		margin: 0 0 6px;
+		margin: 0 0 8px;
 		padding: 3px 10px;
 		border-radius: 999px;
 		background: rgb(0 0 0 / 50%);
 		backdrop-filter: blur(8px);
 		-webkit-backdrop-filter: blur(8px);
 		border: 1px solid rgb(255 255 255 / 16%);
-		font-size: 0.78rem;
+		font-size: 0.76rem;
 		font-weight: 600;
-		letter-spacing: 0.12em;
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		color: #fff;
-		text-shadow: none;
+	}
+
+	.hero-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin-bottom: 14px;
+	}
+
+	.meta-pill {
+		padding: 5px 12px;
+		border-radius: 999px;
+		background: rgb(12 14 20 / 72%);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+		border: 1px solid rgb(255 255 255 / 14%);
+		color: #fff;
+		font-size: 0.78rem;
+		font-weight: 650;
+		letter-spacing: 0.02em;
+	}
+
+	.meta-muted {
+		background: rgb(12 14 20 / 56%);
+		color: rgb(255 255 255 / 82%);
+		font-weight: 500;
+	}
+
+	.hero-title-link {
+		display: block;
+		color: inherit;
+		text-decoration: none;
+		margin-bottom: 16px;
+	}
+	.hero-title-link:hover h1 {
+		text-decoration: underline;
+		text-underline-offset: 6px;
+		text-decoration-thickness: 2px;
+	}
+
+	.hero-logo {
+		display: block;
+		max-height: clamp(92px, 17vh, 178px);
+		max-width: min(460px, 44vw);
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		object-position: left center;
+		filter: drop-shadow(0 8px 28px rgb(0 0 0 / 62%));
 	}
 
 	h1 {
-		margin: 4px 0 18px;
+		margin: 0;
 		font-family: var(--display);
-		font-size: clamp(2.6rem, 7vw, 4.6rem);
-		line-height: 0.95;
-		letter-spacing: -0.02em;
+		font-size: clamp(2.1rem, 4.2vw, 3.5rem);
+		font-weight: 800;
+		line-height: 1.04;
+		letter-spacing: -0.025em;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		text-shadow: 0 4px 24px rgb(0 0 0 / 62%);
 	}
 
 	.featured {
 		display: grid;
-		gap: 4px;
-		color: inherit;
-		text-decoration: none;
-		animation: rise 0.6s ease both;
+		gap: 0;
+		animation: rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
 	}
 
 	@keyframes rise {
@@ -494,60 +798,67 @@
 		}
 	}
 
-	.featured strong {
-		font-size: clamp(1.3rem, 3vw, 1.9rem);
-		font-weight: 650;
-	}
-
-	.featured:hover strong {
-		text-decoration: underline;
-		text-underline-offset: 4px;
-	}
-
-	.tag {
-		justify-self: start;
-		padding: 3px 10px;
-		border-radius: 999px;
-		background: rgb(0 0 0 / 58%);
-		backdrop-filter: blur(8px);
-		-webkit-backdrop-filter: blur(8px);
-		border: 1px solid rgb(255 255 255 / 24%);
-		color: #fff;
-		font-size: 0.75rem;
-		font-weight: 650;
-		text-shadow: none;
-	}
-
 	.blurb {
+		margin: 0 0 22px;
 		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
-		color: rgb(255 255 255 / 82%);
-		max-width: 60ch;
+		color: rgb(255 255 255 / 90%);
+		font-size: 0.96rem;
+		line-height: 1.54;
+		max-width: 52ch;
+		text-shadow: 0 1px 10px rgb(0 0 0 / 75%);
 	}
 
-	.dots {
+	.hero-actions {
 		display: flex;
-		gap: 6px;
-		margin-top: 16px;
+		align-items: center;
+		gap: 12px;
 	}
 
-	.dots button {
-		width: 22px;
-		height: 4px;
-		padding: 0;
-		border: 0;
-		border-radius: 2px;
-		background: rgb(255 255 255 / 35%);
-		cursor: pointer;
-		transition: background 0.3s, width 0.3s;
-	}
-
-	.dots button.on {
-		width: 38px;
+	.hero-cta {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 12px 30px;
+		border-radius: 999px;
 		background: #fff;
+		color: #0b0d12;
+		font-size: 0.98rem;
+		font-weight: 700;
+		text-decoration: none;
+		text-shadow: none;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 38%);
+		transition: transform 0.15s, background 0.15s;
+	}
+	.hero-cta:hover {
+		background: rgb(255 255 255 / 90%);
+		transform: translateY(-1px);
+	}
+
+	.hero-info-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		padding: 12px 22px;
+		border-radius: 999px;
+		background: rgb(12 14 20 / 68%);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+		border: 1px solid rgb(255 255 255 / 22%);
+		color: #fff;
+		font-size: 0.96rem;
+		font-weight: 600;
+		text-decoration: none;
+		text-shadow: none;
+		transition: background 0.15s, border-color 0.15s, transform 0.15s;
+	}
+	.hero-info-btn:hover {
+		background: rgb(255 255 255 / 22%);
+		border-color: rgb(255 255 255 / 50%);
+		transform: translateY(-1px);
 	}
 
 	/* ------------------------------------------------------------ sections */
@@ -832,11 +1143,25 @@
 
 	@media (max-width: 640px) {
 		.hero {
-			border-radius: 12px;
+			min-height: 400px;
+			padding-bottom: 36px;
+		}
+		.hero-logo {
+			max-height: 68px;
+			max-width: 72vw;
+		}
+		.slide-arrows {
+			right: 16px;
+			bottom: 16px;
+		}
+		.slide-arrows button {
+			width: 36px;
+			height: 36px;
+			font-size: 1.3rem;
 		}
 		.backdrops img { object-position: 55% 28%; width: 100%; -webkit-mask-image: none; mask-image: none; }
 		/* (The words are over the picture here: dark behind them.) */
-		.hero-shade { background: linear-gradient(to top, rgb(0 0 0 / 86%), transparent 76%), linear-gradient(to right, rgb(0 0 0 / 55%), transparent 80%); }
+		.hero-shade { background: linear-gradient(to top, var(--paper) 0%, rgb(10 12 18 / 65%) 48%, transparent 86%); }
 
 		.update {
 			grid-template-columns: 1fr;

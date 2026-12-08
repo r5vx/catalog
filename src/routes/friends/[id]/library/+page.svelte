@@ -6,6 +6,7 @@
 	import { wording } from '$lib/altText';
 	import { STATUSES, isWatched } from '$lib/constants';
 	import { onReachBottom } from '$lib/infiniteScroll';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 
 	/**
 	 * A friend's library (their Catalog shares it while "Friends see what's being watched" is on),
@@ -83,19 +84,27 @@
 		<button type="button" role="tab" aria-selected={kind === 'anime'} class:on={kind === 'anime'} onclick={() => (kind = 'anime')}>{t('Anime')}</button>
 	</div>
 	{#if statuses}
-		<select bind:value={status} aria-label="Status">
-			<option value="watched">{t('alt:Watched')}</option>
-			{#each STATUSES.filter((s) => !isWatched(s.value)) as option (option.value)}
-				<option value={option.value}>{t(option.label)}</option>
-			{/each}
-			<option value="all">{t('Everything')}</option>
-		</select>
+		<SelectMenu
+			ariaLabel="Status"
+			value={status}
+			options={[
+				{ value: 'watched', label: t('alt:Watched') },
+				...STATUSES.filter((s) => !isWatched(s.value)).map((option) => ({ value: option.value, label: t(option.label) })),
+				{ value: 'all', label: t('Everything') }
+			]}
+			onchange={(next) => (status = next)}
+		/>
 	{/if}
-	<select bind:value={sort} aria-label="Sort">
-		<option value="rating">{t('Highest rated')}</option>
-		<option value="title">{t('Name')}</option>
-		<option value="year">{t('Newest')}</option>
-	</select>
+	<SelectMenu
+		ariaLabel="Sort"
+		value={sort}
+		options={[
+			{ value: 'rating', label: t('Highest rated') },
+			{ value: 'title', label: t('Name') },
+			{ value: 'year', label: t('Newest') }
+		]}
+		onchange={(next) => (sort = next as typeof sort)}
+	/>
 	<input type="search" value={search} oninput={(e) => lookFor(e.currentTarget.value)} placeholder={t('Search their library')} aria-label="Search" />
 </div>
 

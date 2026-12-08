@@ -17,6 +17,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { electronSitePage, electronSitePass, electronSitePageFetch, electronHurrySitePage, electronAutoSolveCheck } from './electron-fetch';
 import { readSettings } from './settings';
+import { reportProblem } from './online';
 
 /**
  * Page reads asked inside `urgently` go before the rest (the title on screen, Watch): hovering
@@ -32,7 +33,9 @@ export function hurryRead(url: string): void {
 }
 
 const REFUSAL_LASTS = 10 * 60_000;
+const REFUSAL_REPORT_GAP = 60 * 60_000;
 const refused = new Map<string, number>();
+const refusedReported = new Map<string, number>();
 
 /** True when the response is Cloudflare's check or block page. Reads the body only for those statuses. */
 export async function isCloudflareRefusal(response: Response): Promise<boolean> {
@@ -43,9 +46,25 @@ export async function isCloudflareRefusal(response: Response): Promise<boolean> 
 	return /Just a moment|Attention Required|cf-chl|challenge-platform/i.test(text.slice(0, 5000));
 }
 
+function reportRefusal(source: string): void {
+	if (process.env.CATALOG_INVENTORY === '1') return;
+	const now = Date.now();
+	const lastReported = refusedReported.get(source) ?? 0;
+	if (now - lastReported >= REFUSAL_REPORT_GAP) {
+		refusedReported.set(source, now);
+		reportProblem('source refused', `${source} refused (Cloudflare / block)`, { source });
+	}
+}
+
 /** Notes that a source's site refused just now (see above). */
-export function noteRefusal(source: string): void {
+export function noteRefusal(source: string, afterRecovery = false): void {
 	refused.set(source, Date.now());
+	// Sources with automatic browser-session recovery (7Movies, Showbox) always get refused on their
+	// initial plain-fetch probe before seamlessly switching to the browser session — only report them
+	// if browser-session recovery itself gets blocked.
+	if (afterRecovery || (!FETCH_VIA_PAGE[source] && !CHECK_PAGES[source])) {
+		reportRefusal(source);
+	}
 }
 
 /** Notes a refusal when the response is one; true if it was. */
@@ -123,7 +142,7 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 		if (answer.challenged) {
 			viaSession.delete(source);
 			sessionRefusedAt.set(source, Date.now());
-			noteRefusal(source);
+			noteRefusal(source, true);
 		} else if (answer.status) {
 			workedAgain(source);
 		}
@@ -145,7 +164,7 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 	if (answer.challenged) {
 		viaSession.delete(source);
 		sessionRefusedAt.set(source, Date.now());
-		noteRefusal(source);
+		noteRefusal(source, true);
 	} else if (answer.status) {
 		workedAgain(source);
 	}

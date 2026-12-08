@@ -7,6 +7,7 @@ import { parseVidriftShareKey, vidriftStream } from '$lib/server/sources/vidrift
 import { movyStream, parseMovyShareKey } from '$lib/server/sources/movy';
 import { vidfastStream, parseVidfastShareKey, confirmedVidfast } from '$lib/server/sources/vidfast';
 import { riveStream, parseRiveShareKey, confirmedRive } from '$lib/server/sources/rive';
+import { vixsrcStream, parseVixsrcShareKey, confirmedVixsrc } from '$lib/server/sources/vixsrc';
 import type { RequestHandler } from '@sveltejs/kit';
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -40,6 +41,15 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ copy: confirmedRive(riveWhat)[0] ?? null });
 		}
 		riveStream(String(share_key)).catch(() => null);
+		return json({ ok: true });
+	}
+	const vixsrcWhat = parseVixsrcShareKey(String(share_key));
+	if (vixsrcWhat) {
+		if (check === true) {
+			await vixsrcStream(share_key);
+			return json({ copy: confirmedVixsrc(vixsrcWhat)[0] ?? null });
+		}
+		vixsrcStream(String(share_key)).catch(() => null);
 		return json({ ok: true });
 	}
 	// 7Movies' and Movy's next episode too (each keeps its link a while: 20 and 40 minutes).

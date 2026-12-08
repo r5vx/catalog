@@ -10,6 +10,7 @@
 	import TabIcon from '$lib/TabIcon.svelte';
 	import { askText } from '$lib/confirm.svelte';
 	import { onMount } from 'svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -175,11 +176,16 @@
 			aria-label="Search notes"
 			bind:value={query}
 		/>
-		<select aria-label="Sort notes" value={data.sort} onchange={(e) => setSort(e.currentTarget.value)}>
-			<option value="updated">Last edited</option>
-			<option value="created">Date created</option>
-			<option value="title">Name A–Z</option>
-		</select>
+		<SelectMenu
+			ariaLabel="Sort notes"
+			value={data.sort}
+			options={[
+				{ value: 'updated', label: 'Last edited' },
+				{ value: 'created', label: 'Date created' },
+				{ value: 'title', label: 'Name A–Z' }
+			]}
+			onchange={(next) => setSort(next)}
+		/>
 		<div class="view-picker" role="group" aria-label="Notes view">
 			<button type="button" aria-pressed={notesView === 'tiles'} onclick={() => setView('tiles')}>Tiles</button>
 			<button type="button" aria-pressed={notesView === 'list'} onclick={() => setView('list')}>List</button>

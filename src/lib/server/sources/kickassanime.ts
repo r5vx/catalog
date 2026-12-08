@@ -4,6 +4,7 @@
  */
 import type { FileOption } from '../showbox';
 import { trustVideoHost } from '../relayHosts';
+import { noteRefusal } from '../siteRefusals';
 
 const SITE = 'https://kaa.lt';
 const PLAYER_ORIGIN = 'https://krussdomi.com';
@@ -53,9 +54,18 @@ async function kaaJson<T>(path: string, body?: unknown): Promise<T | null> {
 			body: body !== undefined ? JSON.stringify(body) : undefined,
 			signal: AbortSignal.timeout(10_000)
 		});
-		if (!resp.ok) return null;
+		if (!resp.ok) {
+			if (resp.status !== 404) noteRefusal('KickAssAnime');
+			return null;
+		}
+		const ct = resp.headers.get('content-type') ?? '';
+		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
+			noteRefusal('KickAssAnime');
+			return null;
+		}
 		return (await resp.json()) as T;
 	} catch {
+		noteRefusal('KickAssAnime');
 		return null;
 	}
 }

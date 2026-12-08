@@ -15,6 +15,7 @@
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustVideoHost } from '../relayHosts';
+import { noteRefusal } from '../siteRefusals';
 import type { FileOption } from '../showbox';
 
 const PLAYER = 'https://zokoanime.video';
@@ -59,11 +60,20 @@ function findPlaylist(value: unknown): string | null {
 }
 
 async function ask(mal: number, episode: number, kind: HianimeKind): Promise<HianimeStream | null> {
-	const page = await fetch(`${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
-		headers: { 'User-Agent': UA, Accept: 'text/html' },
-		signal: AbortSignal.timeout(15_000)
-	});
-	if (!page.ok) return null;
+	let page: Response;
+	try {
+		page = await fetch(`${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
+			headers: { 'User-Agent': UA, Accept: 'text/html' },
+			signal: AbortSignal.timeout(15_000)
+		});
+	} catch {
+		noteRefusal('HiAnime');
+		return null;
+	}
+	if (!page.ok) {
+		if (page.status !== 404) noteRefusal('HiAnime');
+		return null;
+	}
 	const blob = /window\.__P="([^"]*)"/.exec(await page.text())?.[1];
 	if (!blob) return null;
 	const bytes = Buffer.from(blob, 'base64');

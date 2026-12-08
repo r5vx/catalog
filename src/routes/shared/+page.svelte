@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { statusLabel, sortBadge } from '$lib/constants';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -315,24 +316,26 @@
 	<div class="toolbar">
 		<input type="search" placeholder="Search their titles…" bind:value={search} />
 
-		<select bind:value={category} aria-label="Category">
-			<option value="">Every category</option>
-			{#each categories as one (one)}
-				<option value={one}>{one}</option>
-			{/each}
-		</select>
+		<SelectMenu
+			ariaLabel="Category"
+			value={category}
+			options={[{ value: '', label: 'Every category' }, ...categories.map((one) => ({ value: one, label: one }))]}
+			onchange={(next) => (category = next)}
+		/>
 
-		<select bind:value={show} aria-label="Which titles">
-			{#each SHOW as option (option.value)}
-				<option value={option.value}>{option.label}</option>
-			{/each}
-		</select>
+		<SelectMenu
+			ariaLabel="Which titles"
+			value={show}
+			options={SHOW}
+			onchange={(next) => (show = next as typeof show)}
+		/>
 
-		<select bind:value={sort} aria-label="Sort by">
-			{#each SORTS as option (option.value)}
-				<option value={option.value}>{option.label}</option>
-			{/each}
-		</select>
+		<SelectMenu
+			ariaLabel="Sort by"
+			value={sort}
+			options={SORTS}
+			onchange={(next) => (sort = next as typeof sort)}
+		/>
 	</div>
 
 	{#if rows.length === 0}

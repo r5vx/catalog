@@ -198,7 +198,7 @@ export async function fetchKnownFor(sourceId: string) {
 		}
 
 		// Kept for a week: AniList allows Catalog only thirty questions a minute, for everything.
-		const keyed = `knownfor2|anilist:${id}`;
+		const keyed = `knownfor3|anilist:${id}`;
 		const kept = getOrderCache(keyed);
 		if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as unknown[];
 
@@ -212,10 +212,10 @@ export async function fetchKnownFor(sourceId: string) {
 			body: JSON.stringify({
 				query: `query($id:Int){Staff(id:$id){characterMedia(sort:POPULARITY_DESC,perPage:50){edges{
 					characters{ name{ full } }
-					node{ id type title{ english romaji } startDate{ year } coverImage{ medium } averageScore popularity }
+					node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
 				}} staffMedia(sort:POPULARITY_DESC,perPage:50,type:ANIME){edges{
 					staffRole
-					node{ id type title{ english romaji } startDate{ year } coverImage{ medium } averageScore popularity }
+					node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
 				}}}}`,
 				variables: { id: Number(id) }
 			}),
@@ -249,7 +249,7 @@ export async function fetchKnownFor(sourceId: string) {
 				character: names.join(', ') || null,
 				job: role || null,
 				jobs: role ? [role] : [],
-				poster: media.coverImage?.medium ?? null,
+				poster: media.coverImage?.large ?? media.coverImage?.extraLarge ?? null,
 				source: 'anilist',
 				sourceId: String(media.id),
 				kind: 'Anime',

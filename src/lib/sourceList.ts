@@ -14,6 +14,7 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'Movy', domain: 'movy.sx', color: '#ab65ed', about: 'Films and series' },
 			{ name: 'Vidfast', domain: 'vidfast.vc', color: '#3aade2', about: 'Films and series' },
 			{ name: 'Rive', domain: 'rivestream.st', color: '#e0507a', about: 'Films and series' },
+			{ name: 'Vixsrc', domain: 'vixsrc.to', color: '#22c55e', about: 'Films and series' },
 			{ name: 'YouTube', domain: 'youtube.com', color: '#ff0033', about: 'Full films and episodes uploaded by their own publishers' }
 		]
 	},
@@ -31,7 +32,10 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 		title: 'Anime',
 		sources: [
 			{ name: 'HiAnime', domain: 'hianime.to', color: '#ffa7c4', about: 'Japanese audio and English dub' },
-			{ name: 'Aniwave', domain: 'aniwaves.ru', color: '#a294ff', about: 'Japanese audio and English dub' },
+			{ name: 'AniPM', domain: 'anipm.pk', color: '#6ee7b7', about: 'Japanese audio and English dub (series and films; auto-failover across backup domains, status: anipm.tv)' },
+			{ name: 'AnimeSuge', domain: 'animesuge.cz', color: '#ff9e5e', about: 'Japanese audio and English dub (series and films)' },
+			// Disabled while aniwaves.ru is down/parked — keep aniwave.ts for later if it returns.
+			// { name: 'Aniwave', domain: 'aniwaves.ru', color: '#a294ff', about: 'Japanese audio and English dub' },
 			{ name: 'KickAssAnime', domain: 'kaa.lt', color: '#e44a61', about: 'Japanese audio and English dub' },
 			{ name: 'AllAnime', domain: 'allmanga.to', color: '#61b4cf', about: 'Japanese audio and English dub, used last' },
 			{ name: 'Anime Nexus', domain: 'anime.nexus', color: '#97a7ff', about: 'Subtitles for anime' },

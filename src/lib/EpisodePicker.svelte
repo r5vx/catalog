@@ -74,11 +74,14 @@
 	 * for an anime to be in the anime's specials tab"); Browse leaves them out of its anime shelves.
 	 * Each plays as a film; right-click opens its own page.
 	 */
-	type Film = { id: number; title: string; year: number | null; backdrop: string | null; overview: string };
+	type Film = { id: number; title: string; year: number | null; backdrop: string | null; overview: string; watched?: boolean };
 	let films = $state<Film[]>([]);
+	let specials = $state<Episode[]>([]);
+	let nextSeasonStart = $state<string | null>(null);
 	$effect(() => {
 		const id = show?.showId;
 		films = [];
+		specials = [];
 		if (!id) return;
 		let stale = false;
 		fetch(`/api/tv/films?show=${id}`)
@@ -87,7 +90,93 @@
 				if (!stale) films = list;
 			})
 			.catch(() => {});
+		if (show?.seasons.some((s) => s.number === 0)) {
+			fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: '0', title: untrack(() => playTitle) })}`)
+				.then((r) => (r.ok ? r.json() : null))
+				.then((answer: { episodes?: Episode[] } | null) => {
+					if (!stale) specials = answer?.episodes ?? [];
+				})
+				.catch(() => {});
+		}
 		return () => (stale = true);
+	});
+	$effect(() => {
+		const id = show?.showId;
+		const wanted = season;
+		nextSeasonStart = null;
+		if (!id || wanted <= 0) return;
+		const nextNum = seasons.find((s) => s.number > wanted)?.number;
+		if (!nextNum) return;
+		let stale = false;
+		fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: String(nextNum) })}`)
+			.then((r) => (r.ok ? r.json() : null))
+			.then((answer: { episodes?: Episode[] } | null) => {
+				if (!stale) nextSeasonStart = answer?.episodes?.[0]?.airDate ?? null;
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
+
+	type InlineExtra =
+		| { key: string; kind: 'Movie'; sortDate: string; yearLabel: string; film: Film }
+		| { key: string; kind: 'OVA'; sortDate: string; yearLabel: string; ep: Episode };
+
+	const extrasAfterMap = $derived.by((): Map<number, InlineExtra[]> => {
+		const map = new Map<number, InlineExtra[]>();
+		if (season <= 0 || !episodes.length) return map;
+		const dated = episodes.filter((e) => e.airDate);
+		if (!dated.length) return map;
+		const seasonStart = dated[0].airDate!;
+		const seasonEnd = dated[dated.length - 1].airDate!;
+		const upperMs = nextSeasonStart
+			? Date.parse(`${nextSeasonStart}T00:00:00Z`)
+			: Date.parse(`${seasonEnd}T00:00:00Z`) + 3 * 365 * 86_400_000;
+		const startMs = Date.parse(`${seasonStart}T00:00:00Z`);
+		if (!Number.isFinite(startMs) || !Number.isFinite(upperMs)) return map;
+
+		const lastEp = episodes[episodes.length - 1].episode;
+		const placeDate = (dateStr: string): number | null => {
+			const ms = Date.parse(`${dateStr}T00:00:00Z`);
+			if (!Number.isFinite(ms) || ms < startMs || ms >= upperMs) return null;
+			let after = dated[0].episode;
+			let afterMs = startMs;
+			for (const ep of dated) {
+				const ems = Date.parse(`${ep.airDate!}T00:00:00Z`);
+				if (ems <= ms) {
+					after = ep.episode;
+					afterMs = ems;
+				}
+			}
+			// Guard against missing/gapped TMDB dates on long-running shows (e.g. Doraemon):
+			// mid-season placement must sit within 120 days of that episode's air date; only
+			// post-finale placement (between seasons) spans up to the next season / 3 years.
+			if (after !== lastEp && ms - afterMs > 120 * 86_400_000) return null;
+			return after;
+		};
+
+		const push = (after: number, item: InlineExtra) => {
+			const list = map.get(after) ?? [];
+			list.push(item);
+			map.set(after, list);
+		};
+
+		for (const f of films) {
+			if (!f.year) continue;
+			const approx = `${f.year}-07-01`;
+			const after = placeDate(approx);
+			if (after == null) continue;
+			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: approx, yearLabel: String(f.year), film: f });
+		}
+		for (const sp of specials) {
+			if (!sp.airDate) continue;
+			const after = placeDate(sp.airDate);
+			if (after == null) continue;
+			push(after, { key: `sp-${sp.episode}`, kind: 'OVA', sortDate: sp.airDate, yearLabel: sp.airDate.slice(0, 4), ep: sp });
+		}
+		for (const list of map.values()) {
+			list.sort((a, b) => a.sortDate.localeCompare(b.sortDate));
+		}
+		return map;
 	});
 
 	// The show's seasons, then (a second later, as on the TV) the player's own list.
@@ -192,7 +281,7 @@
 			: [];
 		const offset = whole ? before : 0;
 		const tmdbFor = (episode: number) => tmdb.find((t) => t.episode === episode + offset);
-		return eps.map((e) => ({
+		const out: Episode[] = eps.map((e) => ({
 			episode: e.episode,
 			name: names[e.episode] ?? `Episode ${e.episode}`,
 			still: tmdbFor(e.episode)?.still ?? null,
@@ -202,6 +291,29 @@
 			progress: Math.min(1, watched.find((w) => w.season === wanted && w.episode === e.episode)?.pct ?? 0),
 			missing: !e.available
 		}));
+		// On the latest regular season, append upcoming un-aired TMDB episodes (e.g. Apothecary Diaries
+		// S3 where TMDB puts everything in Season 1) so "Coming out Dec 11" cards still appear.
+		const maxRegular = Math.max(0, ...list.seasons.map((s) => s.number).filter((n) => n > 0));
+		if (wanted > 0 && wanted === maxRegular && tmdb.length) {
+			const maxLocal = out.reduce((m, e) => Math.max(m, e.episode), 0);
+			const cutoff = Date.now() - 30 * 3600 * 1000;
+			for (const t of tmdb) {
+				const localEp = t.episode - offset;
+				if (localEp <= maxLocal) continue;
+				if (!t.airDate || Date.parse(`${t.airDate}T00:00:00Z`) < cutoff) continue;
+				out.push({
+					episode: localEp,
+					name: t.name || `Episode ${localEp}`,
+					still: t.still ?? null,
+					airDate: t.airDate,
+					runtime: t.runtime ?? null,
+					overview: t.overview ?? null,
+					progress: 0,
+					missing: true
+				});
+			}
+		}
+		return out;
 	}
 
 	// The picked season's episodes.
@@ -252,10 +364,30 @@
 		if (row) row.scrollBy({ left: direction * row.clientWidth * 0.8, behavior: 'smooth' });
 	}
 
+	async function toggleFilmWatched(film: Film, watched: boolean) {
+		films = films.map((f) => (f.id === film.id ? { ...f, watched } : f));
+		await fetch('/api/watch/progress', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				title: film.title,
+				type: 'movie',
+				watched,
+				tmdbId: film.id,
+				year: film.year ? String(film.year) : ''
+			})
+		}).catch(() => {});
+	}
+
 	function filmMenu(event: MouseEvent, film: Film) {
 		const href = playHref(film.title, 'movie', film.year ? String(film.year) : null);
 		menuItems = [
 			{ label: `Play ${film.title}`, run: () => window.location.assign(href) },
+			'-',
+			film.watched
+				? { label: 'Mark as not watched', run: () => void toggleFilmWatched(film, false) }
+				: { label: 'Mark as watched', run: () => void toggleFilmWatched(film, true) },
+			'-',
 			{ label: 'View details', run: () => window.location.assign(`/title/tmdb/${encodeURIComponent(`movie:${film.id}`)}`) }
 		];
 		at = menuAt(event, menuItems.length);
@@ -353,6 +485,44 @@
 							</span>
 						{/if}
 					</li>
+					{#each extrasAfterMap.get(ep.episode) ?? [] as extra (extra.key)}
+						<li class="extra-li">
+							{#if extra.kind === 'Movie'}
+								<a
+									class="ep extra-card"
+									href={playHref(extra.film.title, 'movie', extra.film.year ? String(extra.film.year) : null)}
+									title={extra.film.overview || undefined}
+									oncontextmenu={(event) => filmMenu(event, extra.film)}
+								>
+									<span class="still extra-still">
+										{#if extra.film.backdrop}<img src={extra.film.backdrop} alt="" loading="lazy" />{/if}
+										<span class="extra-badge">Movie</span>
+										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+										{#if extra.film.watched}
+											<span class="bar"><span class="fill" style:width="100%"></span></span>
+										{/if}
+									</span>
+									<span class="name">{extra.film.title}</span>
+									<span class="meta extra-meta">Movie · {extra.yearLabel}</span>
+								</a>
+							{:else}
+								<a
+									class="ep extra-card"
+									href={playHref(episodeTitle, 'tv', playYear || null, 0, extra.ep.episode)}
+									title={extra.ep.overview ?? undefined}
+									oncontextmenu={(event) => episodeMenu(event, extra.ep)}
+								>
+									<span class="still extra-still">
+										{#if extra.ep.still}<img src={extra.ep.still} alt="" loading="lazy" />{/if}
+										<span class="extra-badge">OVA</span>
+										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+									</span>
+									<span class="name">{extra.ep.name}</span>
+									<span class="meta extra-meta">OVA / Special · {extra.yearLabel}</span>
+								</a>
+							{/if}
+						</li>
+					{/each}
 				{/each}
 			</ul>
 			{/key}
@@ -416,6 +586,29 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin: 0 0 12px;
+	}
+	.extra-still {
+		border: 1.5px solid color-mix(in srgb, var(--accent) 68%, transparent);
+		box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+	}
+	.extra-badge {
+		position: absolute;
+		top: 7px;
+		left: 7px;
+		z-index: 2;
+		padding: 2px 7px;
+		border-radius: 5px;
+		background: color-mix(in srgb, var(--accent) 88%, #000);
+		color: #fff;
+		font-size: 0.66rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+	}
+	.extra-meta {
+		color: var(--accent);
+		font-weight: 600;
 	}
 	.chip {
 		border: 1px solid var(--rule);

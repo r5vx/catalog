@@ -9,6 +9,7 @@
 	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
 	import StyledName from './StyledName.svelte';
+	import SelectMenu from './SelectMenu.svelte';
 	import { ANIME_GAME_NAME } from './gameNames';
 	import { recentHighScores, streakUnit, type Player } from './gameHighScores';
 	import { scoresCache, type LeaderboardAnswer } from './gamesCache';
@@ -197,11 +198,12 @@
 				{/each}
 			</div>
 		{:else if game === 'catasong'}
-			<select class="genre" bind:value={genre} aria-label="Genre">
-				{#each genreOptions as option (option.key)}
-					<option value={option.key}>{option.label}</option>
-				{/each}
-			</select>
+			<SelectMenu
+				ariaLabel="Genre"
+				value={genre}
+				options={genreOptions.map((option) => ({ value: option.key, label: option.label }))}
+				onchange={(next) => (genre = next)}
+			/>
 		{:else if game === 'freeze' && !daily}
 			<div class="seg" role="group" aria-label="Level">
 				{#each freezeLevels as option (option.value)}

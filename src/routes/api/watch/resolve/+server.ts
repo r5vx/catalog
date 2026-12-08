@@ -31,11 +31,12 @@ import { pickFile, PREFERRED_QUALITY } from '$lib/watch';
 import { fetchAlternativeTitles, tmdbGet } from '$lib/server/metadata/tmdb';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
 import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
-import { aniwaveFilm } from '$lib/server/sources';
+import { aniwaveFilm, hianimeFilm, kaaFilm, anipmFilm, animesugeFilm } from '$lib/server/sources';
 import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { sourceHasNot } from '$lib/server/sourceAnswers';
 import { confirmedVidfast, parseVidfastShareKey, vidfastStream } from '$lib/server/sources/vidfast';
 import { confirmedRive, parseRiveShareKey, riveStream } from '$lib/server/sources/rive';
+import { confirmedVixsrc, vixsrcStream } from '$lib/server/sources/vixsrc';
 import { vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
@@ -101,15 +102,30 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 	const [official, discovered, anime, xumo, tubi, plex, pluto] = await Promise.all([
 		officialMovies(title, year, id),
 		discoveredFilmCopies(id, title, year).catch(() => []),
-		nyaaOn() ? Promise.race([isAnimeFilm(title, year).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]) : null,
+		Promise.race([isAnimeFilm(title, year).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]),
 		xumoFilm(title, year),
 		tubiFilm(title, year),
 		plexFilm(title, year),
 		plutoFilm(title, year)
 	]);
+	const animeCopies = anime
+		? (
+				await Promise.race([
+					Promise.all([
+						hianimeFilm(title, year).catch(() => null),
+						kaaFilm(title, year).catch(() => null),
+						anipmFilm(title, year).catch(() => null),
+						animesugeFilm(title, year).catch(() => null)
+						// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveFilm for later.
+						// aniwaveFilm(title, year).catch(() => null)
+					]).then((lists) => lists.flatMap((l) => l ?? [])),
+					new Promise<FileOption[]>((r) => setTimeout(() => r([]), 6000))
+				])
+			)
+		: [];
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
 	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
-	return [...official, ...archive, ...verified, ...freeCopies, ...(anime ? nyaaCopy(what) : [])];
+	return [...official, ...archive, ...verified, ...animeCopies, ...freeCopies, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
 
 async function findOnShowbox(title: string, type: string, year: string) {
@@ -176,6 +192,7 @@ function warmFilmLinks(title: string, year: string, tmdb: number): void {
 		if (!sourceHasNot('Movy', what)) void movyStream(`movy:movie:${id}:0:0`, false, { start: wanted, keep: wanted }).catch(() => {});
 		if (!sourceHasNot('Vidfast', what)) void vidfastStream(`vidfast:movie:${id}:0:0`).catch(() => {});
 		if (!sourceHasNot('Rive', what)) void riveStream(`rive:movie:${id}:0:0`).catch(() => {});
+		if (!sourceHasNot('Vixsrc', what)) void vixsrcStream(`vixsrc:movie:${id}:0:0`).catch(() => {});
 	}).catch(() => {});
 }
 
@@ -212,6 +229,7 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 			else if (copy.source === 'Movy') movyStream(copy.shareKey, false, { start: stillWanted, keep: stillWanted }).catch(() => null);
 			else if (copy.source === 'Vidfast') vidfastStream(copy.shareKey).catch(() => null);
 			else if (copy.source === 'Rive') riveStream(copy.shareKey).catch(() => null);
+			else if (copy.source === 'Vixsrc') vixsrcStream(copy.shareKey).catch(() => null);
 		}
 		// 7Movies' copy the player will pick: its first minutes fetched onto this computer now, so
 		// Play starts on pieces already here (its server is slow over ones nobody has asked for yet).
@@ -417,10 +435,22 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			// as such, not as "unavailable" (Wednesday, 2026-12-03).
 			const missing = hadShowboxHit ? 'no_link' : refusedLately('Showbox') ? 'refused' : 'not_found';
 			if (!match && fallbackType === 'movie') {
-				// A film Showbox doesn't have: an anime one from Aniwave (Re:Zero's Memory Snow),
-				// any from 7Movies (Thor: Love and Thunder).
-				const [anime, sevenMovies] = await Promise.all([aniwaveFilm(title, year), filmCopies(title, year, knownId)]);
-				const film = [...(anime ?? []), ...sevenMovies];
+				// A film Showbox doesn't have: an anime one from HiAnime/KickAssAnime/Aniwave,
+				// any from 7Movies/Movy/Vidfast/Rive/Vixsrc/free sources.
+				const [hi, kaa, pm, suge, ani, sevenMovies] = await Promise.all([
+					hianimeFilm(title, year).catch(() => null),
+					kaaFilm(title, year).catch(() => null),
+					anipmFilm(title, year).catch(() => null),
+					animesugeFilm(title, year).catch(() => null),
+					// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveFilm for later.
+					Promise.resolve(null as FileOption[] | null),
+					// aniwaveFilm(title, year).catch(() => null),
+					filmCopies(title, year, knownId)
+				]);
+				void aniwaveFilm;
+				const seen = new Set(sevenMovies.map((f) => f.shareKey).filter(Boolean));
+				const extraAnime = [...(hi ?? []), ...(kaa ?? []), ...(pm ?? []), ...(suge ?? []), ...(ani ?? [])].filter((f) => !f.shareKey || !seen.has(f.shareKey));
+				const film = [...extraAnime, ...sevenMovies];
 				if (!film.length) return json({ error: missing });
 				matchTitle = title;
 				matchType = 'movie';
@@ -565,9 +595,9 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const original = episodeData as EpisodeList;
 		const epData = { ...original, episodes: original.episodes.map(ep => {
 			const candidate = parseVidfastShareKey(ep.vidfastCandidate ?? '');
-			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
+			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
 			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
-			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : [])] : files) };
+			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : [])] : files) };
 		}) };
 		// The first episode that can be played, specials aside.
 		const playable = epData.episodes.filter((ep) => ep.available !== false && ep.files.length > 0);
@@ -623,8 +653,8 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	}
 
 	const filmId = (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year);
-	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive');
-	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
+	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc');
+	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedVixsrc({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
 	if (!files.length) return json({ error: 'no_file' });
 	// Showbox's best file first; the player asks for another source's link itself.
 	const showboxFiles = files.filter((f) => !f.source);

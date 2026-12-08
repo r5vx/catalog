@@ -8,6 +8,7 @@
 	import { STATUSES, statusLabel, sortBadge, KEPT_FILTERS } from '$lib/constants';
 	import { whenText } from '$lib/airs';
 	import SortPicker from '$lib/SortPicker.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 
 	/** "S2E6": how far a show's been watched, for its card. */
 	const reachedOf = (entry: { lastSeason: number | null; lastEpisode: number | null }) =>
@@ -337,17 +338,13 @@
 			/>
 		{/if}
 
-		<select
+		<SelectMenu
 			id="status"
-			aria-label="Filter by status"
+			ariaLabel="Filter by status"
+			options={[{ value: '', label: 'Any status' }, ...STATUSES.map((s) => ({ value: s.value, label: s.label }))]}
 			value={data.filters.status}
-			onchange={(e) => setParam('status', e.currentTarget.value)}
-		>
-			<option value="">Any status</option>
-			{#each STATUSES as status (status.value)}
-				<option value={status.value}>{status.label}</option>
-			{/each}
-		</select>
+			onchange={(next) => setParam('status', next)}
+		/>
 
 		<SortPicker
 			value={data.filters.sort}

@@ -10,6 +10,7 @@
 	import StarRating from '$lib/StarRating.svelte';
 	import { STATUSES } from '$lib/constants';
 	import ProgressPicker from '$lib/ProgressPicker.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 
 	type Fields = {
 		rating?: number | null;
@@ -18,6 +19,7 @@
 		rewatches?: number;
 		lastSeason?: number | null;
 		lastEpisode?: number | null;
+		startedOn?: string | null;
 		finishedOn?: string | null;
 	};
 	type Props = {
@@ -63,10 +65,10 @@
 				body: JSON.stringify({ id: start.id, action: 'set', fields })
 			});
 			if (!resp.ok) throw new Error();
-			// (Completed dates it, so the date is passed on too.)
-			const { finishedOn } = (await resp.json()) as { finishedOn?: string | null };
+			// (Watching / Completed date it, so those dates are passed on too.)
+			const { startedOn, finishedOn } = (await resp.json()) as { startedOn?: string | null; finishedOn?: string | null };
 			said = 'Saved';
-			onsaved?.({ ...fields, finishedOn: finishedOn ?? null });
+			onsaved?.({ ...fields, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null });
 		} catch {
 			said = "Couldn't save";
 		}
@@ -93,11 +95,15 @@
 			</svg>
 		</button>
 		<!-- One menu instead of seven buttons: the status takes a line, not a block. -->
-		<select class="status" bind:value={status} aria-label="Status" onchange={() => save({ status })}>
-			{#each STATUSES as option (option.value)}
-				<option value={option.value}>{option.label}</option>
-			{/each}
-		</select>
+		<SelectMenu
+			ariaLabel="Status"
+			value={status}
+			options={STATUSES}
+			onchange={(next) => {
+				status = next as typeof status;
+				save({ status });
+			}}
+		/>
 		{#if said}<span class="said" class:bad={said !== 'Saved'} role="status">{said}</span>{/if}
 	</div>
 
@@ -137,14 +143,13 @@
 </div>
 
 <style>
-	/* Beside the poster, under the buttons: no box of its own, just two short lines. */
+	/* Beside the poster, under the buttons: compact inline controls, no extra top rule. */
 	.quick {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		padding-top: 10px;
-		border-top: 1px solid var(--rule);
-		max-width: 560px;
+		width: fit-content;
+		max-width: 100%;
 	}
 
 	.status {

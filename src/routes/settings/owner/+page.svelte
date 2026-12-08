@@ -14,14 +14,20 @@
 	] as const;
 	type Tab = (typeof TABS)[number]['id'];
 
-	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? 'reports') as Tab;
+	const TAB_KEY = 'catalog.settings.tab:owner';
+	const savedTab = () => (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(TAB_KEY) : null);
+	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? TABS.find((t) => t.id === savedTab())?.id ?? 'reports') as Tab;
 	let tab = $state<Tab>(untrack(urlTab));
 	$effect(() => {
 		const next = page.url.searchParams.get('tab');
-		if (next && TABS.some((t) => t.id === next)) tab = next as Tab;
+		if (next && TABS.some((t) => t.id === next)) {
+			tab = next as Tab;
+			try { sessionStorage.setItem(TAB_KEY, next); } catch {}
+		}
 	});
 	function pickTab(id: Tab) {
 		tab = id;
+		try { sessionStorage.setItem(TAB_KEY, id); } catch {}
 		if (typeof window !== 'undefined') {
 			const url = new URL(window.location.href);
 			url.searchParams.set('tab', id);

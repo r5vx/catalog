@@ -83,6 +83,29 @@ export function entriesWithPerson(personId: number) {
 	);
 }
 
+/** All library entries with their basic display fields, for matching provider credits (e.g. AniList VA → TMDB library show). */
+export function allLibraryEntrySummaries() {
+	return plainAll<{
+		id: number;
+		title: string;
+		year: number | null;
+		posterUrl: string | null;
+		categoryName: string;
+		categoryEmoji: string;
+		categorySlug: string;
+	}>(
+		db
+			.prepare(
+				`SELECT e.id, e.title, e.year, e.poster_url AS posterUrl,
+				        c.name AS categoryName, c.emoji AS categoryEmoji, c.slug AS categorySlug
+				 FROM entries e
+				 JOIN categories c ON c.id = e.category_id
+				 ORDER BY e.year DESC, e.title`
+			)
+			.all()
+	);
+}
+
 /**
  * Find people by name, matching each word separately.
  *

@@ -7,6 +7,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { TITLE_BACKDROP_SIZES } from '$lib/homeSections';
 	import BackBar from '$lib/BackBar.svelte';
 	import EntryForm from '$lib/EntryForm.svelte';
 	import QuickEdit from '$lib/QuickEdit.svelte';
@@ -122,6 +124,24 @@
 			month: 'long',
 			year: 'numeric'
 		})
+	);
+
+	function formatDay(iso: string | null | undefined): string | null {
+		if (!iso) return null;
+		const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+		if (!m) return null;
+		const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+		if (Number.isNaN(d.getTime())) return null;
+		return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+	}
+
+	const watchDates = $derived(
+		[
+			entry.startedOn ? `Started ${formatDay(entry.startedOn)}` : null,
+			entry.finishedOn ? `Finished ${formatDay(entry.finishedOn)}` : null
+		]
+			.filter(Boolean)
+			.join(' · ')
 	);
 
 	/* ------------------------------------- things fetched after the page loads */
@@ -296,6 +316,43 @@
 			busyKey = null;
 		}
 	}
+	let editingEntry = $state(false);
+	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
+	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
+	let backdropAt = $state<{ x: number; y: number } | null>(null);
+	let backdropItems = $state<MenuItem[]>([]);
+	async function saveBackdropSize(size: string) {
+		backdropSize = size;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titleBackdropSize: size }) });
+		await invalidateAll();
+	}
+	async function saveHomeLogos(on: boolean) {
+		homeLogos = on;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: on }) });
+		await invalidateAll();
+	}
+	function openBackdropMenu(event: MouseEvent) {
+		backdropItems = [
+			...TITLE_BACKDROP_SIZES.map((s) => ({
+				label: `${backdropSize === s.key ? '✓ ' : ''}Backdrop: ${s.label}`,
+				run: () => void saveBackdropSize(s.key)
+			})),
+			'-' as const,
+			{ label: `${homeLogos ? '✓ ' : ''}Custom title logos`, run: () => void saveHomeLogos(!homeLogos) }
+		];
+		backdropAt = menuAt(event, backdropItems.length);
+	}
+	let streamedArt = $state<{ url: string | null; logo: string | null } | null>(null);
+	$effect(() => {
+		streamedArt = null;
+		let stale = false;
+		data.heroArt?.then((art) => {
+			if (!stale && art) streamedArt = art;
+		});
+		return () => { stale = true; };
+	});
+	const heroBackdrop = $derived(streamedArt?.url ?? data.heroBackdrop);
+	const heroLogo = $derived((streamedArt?.logo ?? data.titleLogo)?.replace('/t/p/original/', '/t/p/w500/') ?? null);
 </script>
 
 <svelte:head><title>{entry.title} · {pm ? p('alt:Catalog') : 'Catalog'}</title></svelte:head>
@@ -313,8 +370,13 @@
 	</p>
 {/if}
 
-<article>
-	<header>
+<article class:has-backdrop={Boolean(heroBackdrop)} data-backdrop-size={backdropSize}>
+	{#if heroBackdrop}
+		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={openBackdropMenu}>
+			<img src={heroBackdrop} alt="" />
+		</div>
+	{/if}
+	<header oncontextmenu={openBackdropMenu}>
 		<div class="poster">
 			{#if entry.posterUrl}
 				<img src={entry.posterUrl} alt="" />
@@ -324,8 +386,12 @@
 		</div>
 
 		<div class="meta">
-			<h1>{entry.title}</h1>
-			<p class="facts faint tabular">{facts.join(' · ')}</p>
+			{#if page.data.homeLogos !== false && heroLogo}
+				<img class="title-logo" src={heroLogo} alt={entry.title} />
+			{:else}
+				<h1>{entry.title}</h1>
+			{/if}
+			<p class="facts-line tabular">{facts.join(' · ')}</p>
 
 			<ScoreStrip
 				mine={entry.rating}
@@ -345,12 +411,15 @@
 				{#if watchAvailable === true}
 					<a
 						href={watchHref}
-						class="btn action-chip btn-primary"
+						class="btn-hero-watch"
 						onpointerenter={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
 						onpointerleave={watchWarm.stop}
 						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
 						onblur={watchWarm.stop}
-					>{pm ? p('▶ Watch') : '▶ Watch'}</a>
+					>
+						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+						<span>{pm ? p('Watch') : 'Watch'}</span>
+					</a>
 				{:else if watchAvailable === false}
 					<span class="btn action-chip btn-watch unavailable">Not available</span>
 				{:else}
@@ -359,18 +428,21 @@
 				{#if watchAvailable === true}
 					<DownloadTitle title={entry.title} type={watchType} year={entry.year} poster={entry.posterUrl} />
 				{/if}
+				<button type="button" class="btn-glass-pill" class:active={editingEntry} onclick={() => (editingEntry = !editingEntry)}>
+					{editingEntry ? 'Done editing' : pm ? p('Edit entry') : 'Edit entry'}
+				</button>
 			</div>
 
-			<!-- Your rating, status and progress, beside the poster where they're seen at once. -->
-			<details class="library-edit"><summary>Your rating &amp; progress</summary>
-			{#key data.entry.id}
-				<QuickEdit
-					entry={data.entry}
-					series={watchType === 'tv' && category?.slug !== 'movies'}
-					onsaved={(fields) => (changed = { ...changed, ...fields })}
-				/>
-			{/key}
-			</details>
+			<!-- Your rating, status and progress shown directly by default (no dropdown). -->
+			<div class="quick-edit-card">
+				{#key data.entry.id}
+					<QuickEdit
+						entry={data.entry}
+						series={watchType === 'tv' && category?.slug !== 'movies'}
+						onsaved={(fields) => (changed = { ...changed, ...fields })}
+					/>
+				{/key}
+			</div>
 
 			<!-- Below your rating, not above it: these come in a moment after the page opens, and above it they
 			     pushed the rating down while you went to click it (owner, 2026-11-16). -->
@@ -389,6 +461,10 @@
 				<p class="airing muted">{progressSummary(entry)}</p>
 			{/if}
 
+			{#if watchDates}
+				<p class="airing faint tabular">{watchDates}</p>
+			{/if}
+
 			{#if entry.notes}
 				<blockquote class="yours">{entry.notes}</blockquote>
 			{/if}
@@ -404,92 +480,98 @@
 	<CastRow
 		{cast}
 		back={page.url.pathname + page.url.search}
+		animeTitle={category?.slug === 'anime' ? entry.title : null}
 	/>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<EpisodeRatings source={entry.source} sourceId={entry.sourceId} title={entry.title} />
 	{/if}
 
-	<!-- The extras, closed until wanted, so the page shows the title first. -->
+	{#if editingEntry}
+		<section class="editor-card">
+			<div class="editor-head">
+				<div>
+					<h2 class="editor-title">{pm ? p('Edit entry') : 'Edit entry'}</h2>
+					<p class="faint small">Update title details, dates, notes, poster, or match.</p>
+				</div>
+				<button type="button" class="btn-glass-pill" onclick={() => (editingEntry = false)}>Close</button>
+			</div>
+
+			<div class="editor-body">
+				<!-- Made again when a click above dates it (Watching / Completed), or saving this would undo the date. -->
+				{#key `${entry.startedOn ?? ''}|${entry.finishedOn ?? ''}`}
+					<form method="POST" action="?/details">
+						<EntryForm categories={data.categories} {entry} mode="details" submitLabel="Save" />
+					</form>
+				{/key}
+
+				<form method="POST" action="?/refresh" class="sub-tool">
+					<div>
+						<p class="tool-title">Out of date?</p>
+						<p class="faint hint">Fetch the synopsis, tags, cast and scores again.</p>
+					</div>
+					<button type="submit" class="btn action-chip">Refresh from the database</button>
+				</form>
+
+				<div class="sub-tool">
+					<div>
+						<p class="tool-title">Wrong match?</p>
+						<p class="faint hint">Your rating and notes are kept.</p>
+					</div>
+					<TitleSearch
+						initial={entry.title}
+						label="Find the right title"
+						placeholder="Search for the right one…"
+						{busyKey}
+						onpick={useInstead}
+					/>
+				</div>
+
+				<form
+					method="POST"
+					action="?/delete"
+					class="sub-tool danger"
+					onsubmit={async (event) => {
+						if (confirmedDelete) return;
+						event.preventDefault();
+						const form = event.currentTarget;
+						if (await confirmAction({ title: `Remove "${entry.title}" from your library?`, confirmLabel: 'Remove' })) {
+							confirmedDelete = true;
+							form.requestSubmit();
+						}
+					}}
+				>
+					<div>
+						<p class="tool-title">Remove it</p>
+						<p class="faint hint">Added {added}.</p>
+					</div>
+					<button type="submit" class="btn action-chip btn-danger">{pm ? p('Delete this entry') : 'Delete this entry'}</button>
+				</form>
+			</div>
+		</section>
+	{/if}
+
 	{#if entry.sourceId || scores?.awards || tags.length}
-		<Fold title="More about it" sub={aboutSub}>
+		<section class="about-card">
+			<h2 class="label">Details &amp; streaming</h2>
 			{#if entry.sourceId}
 				<WhereToWatch entryId={entry.id} title={entry.title} />
 			{/if}
 			{#if scores?.awards}
-				<section>
-					<h2 class="label">Awards</h2>
+				<div>
+					<h3 class="label">Awards</h3>
 					<p class="awards muted">{scores.awards}</p>
-				</section>
+				</div>
 			{/if}
 			<TagChips {tags} />
-		</Fold>
+		</section>
 	{/if}
-
-	<!-- Closed by default: opening a film should show you the film, not a
-	     wall of text boxes. Rating and status are in the box above it. -->
-	<details class="editor">
-		<summary>
-			<span class="summary-title">{pm ? p('More details') : 'More details'}</span>
-			<span class="summary-sub faint">name, dates, notes, poster, and more</span>
-		</summary>
-
-		<div class="editor-body">
-			<!-- Made again when a click above dates it (Completed), or saving this would undo the date. -->
-			{#key entry.finishedOn}
-				<form method="POST" action="?/details">
-					<EntryForm categories={data.categories} {entry} mode="details" submitLabel="Save" />
-				</form>
-			{/key}
-
-			<form method="POST" action="?/refresh" class="sub-tool">
-				<div>
-					<p class="tool-title">Out of date?</p>
-					<p class="faint hint">Fetch the synopsis, tags, cast and scores again.</p>
-				</div>
-				<button type="submit" class="btn">Refresh from the database</button>
-			</form>
-
-			<div class="sub-tool">
-				<div>
-					<p class="tool-title">Wrong match?</p>
-					<p class="faint hint">Your rating and notes are kept.</p>
-				</div>
-				<TitleSearch
-					initial={entry.title}
-					label="Find the right title"
-					placeholder="Search for the right one…"
-					{busyKey}
-					onpick={useInstead}
-				/>
-			</div>
-
-			<form
-				method="POST"
-				action="?/delete"
-				class="sub-tool danger"
-				onsubmit={async (event) => {
-					if (confirmedDelete) return;
-					event.preventDefault();
-					const form = event.currentTarget;
-					if (await confirmAction({ title: `Remove "${entry.title}" from your library?`, confirmLabel: 'Remove' })) {
-						confirmedDelete = true;
-						form.requestSubmit();
-					}
-				}}
-			>
-				<div>
-					<p class="tool-title">Remove it</p>
-					<p class="faint hint">Added {added}.</p>
-				</div>
-				<button type="submit" class="btn btn-danger">{pm ? p('Delete this entry') : 'Delete this entry'}</button>
-			</form>
-		</div>
-	</details>
 	{#if entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<MoreLikeThis source={entry.source} sourceId={entry.sourceId} title={entry.title} />
 	{/if}
 </article>
+
+{#if backdropAt}<ContextMenu at={backdropAt} items={backdropItems} close={() => (backdropAt = null)} />{/if}
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
@@ -656,25 +738,109 @@
 
 	/* ------------------------------------------------------------- editing */
 
-	/* Right under "More about it": the two closed bars read as one pair. */
-	:global(.fold) + .editor {
-		margin-top: -20px;
+	.facts-line {
+		margin: 0;
+		font-size: 0.9rem;
+		color: var(--ink-soft);
+		letter-spacing: 0.01em;
 	}
 
-	.editor {
+	.btn-hero-watch {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 11px 26px;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: 0.95rem;
+		font-weight: 700;
+		text-decoration: none;
+		box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+		transition: transform 0.15s ease, filter 0.15s ease;
+	}
+	.btn-hero-watch:hover {
+		filter: brightness(1.08);
+		transform: translateY(-1px);
+	}
+
+	.btn-glass-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 10px 18px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--surface) 70%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
 		border: 1px solid var(--rule);
-		border-radius: var(--radius);
-		background: var(--surface);
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.88rem;
+		font-weight: 600;
+		text-decoration: none;
+		cursor: pointer;
+		transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, transform 0.14s ease;
+	}
+	.btn-glass-pill:hover,
+	.btn-glass-pill.active {
+		border-color: var(--accent);
+		background: var(--accent-bg);
+		color: var(--accent);
+		transform: translateY(-1px);
 	}
 
-	.editor summary {
+	.quick-edit-card {
+		width: fit-content;
+		max-width: 100%;
+		padding: 12px 16px;
+		border: 1px solid var(--rule);
+		border-radius: 12px;
+		background: color-mix(in srgb, var(--surface) 74%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+	}
+
+	.about-card,
+	.editor-card {
 		display: flex;
-		align-items: baseline;
-		gap: 10px;
-		flex-wrap: wrap;
-		padding: 14px 18px;
-		cursor: pointer;
-		list-style: none;
+		flex-direction: column;
+		gap: 16px;
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--surface) 82%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+	}
+
+	.editor-head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		padding-bottom: 12px;
+		border-bottom: 1px solid var(--rule);
+	}
+
+	.editor-title {
+		margin: 0 0 2px;
+		font-family: var(--display);
+		font-size: 1.2rem;
+		font-weight: 600;
+	}
+
+	.editor-head .small {
+		margin: 0;
+		font-size: 0.84rem;
+	}
+
+	.editor-body {
+		padding: 0;
+		border: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 24px;
 	}
 
 	.editor summary::-webkit-details-marker {
@@ -759,5 +925,73 @@
 		.editor-body {
 			padding-inline: 14px;
 		}
+	}
+
+	article.has-backdrop {
+		position: relative;
+	}
+
+	.hero-backdrop {
+		position: relative;
+		width: 100vw;
+		margin: 0 0 -170px calc(50% - 50vw);
+		height: clamp(320px, 52vh, 540px);
+		overflow: hidden;
+		z-index: 0;
+	}
+	article[data-backdrop-size='compact'] .hero-backdrop {
+		height: clamp(220px, 34vh, 360px);
+		margin-bottom: -120px;
+	}
+	article[data-backdrop-size='large'] .hero-backdrop {
+		height: clamp(460px, 70vh, 740px);
+		margin-bottom: -210px;
+	}
+	article[data-backdrop-size='full'] .hero-backdrop {
+		height: clamp(600px, 90vh, 960px);
+		margin-bottom: -240px;
+	}
+
+	.hero-backdrop img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		object-position: center 20%;
+		opacity: 0.92;
+		filter: saturate(1.06);
+	}
+
+	.hero-backdrop::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background:
+			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 78%, transparent) 24%, color-mix(in srgb, var(--paper) 22%, transparent) 58%, transparent 88%),
+			linear-gradient(to right, color-mix(in srgb, var(--paper) 72%, transparent) 0%, color-mix(in srgb, var(--paper) 26%, transparent) 34%, transparent 66%);
+	}
+
+	.title-logo {
+		display: block;
+		max-width: min(460px, 90%);
+		max-height: clamp(100px, 16vw, 190px);
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		object-position: left center;
+		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.7));
+		margin: 0 0 4px;
+	}
+
+	article.has-backdrop .facts {
+		color: var(--ink-soft);
+	}
+
+	article.has-backdrop > header {
+		position: relative;
+		z-index: 1;
+	}
+
+	article.has-backdrop .poster {
+		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 	}
 </style>

@@ -3,6 +3,7 @@
 	import { watchTypeOf } from '$lib/watchType';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
+	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { goto } from '$app/navigation';
 	import BackBar from '$lib/BackBar.svelte';
@@ -222,7 +223,7 @@
 	{#if data.person.photo}
 		<img class="portrait" src={data.person.photo} alt="" />
 	{:else}
-		<div class="portrait empty" aria-hidden="true">?</div>
+		<div class="portrait empty" style:background="linear-gradient(135deg, color-mix(in srgb, {letterColor(data.person.name)} 72%, #181a24), color-mix(in srgb, {letterColor(data.person.name)} 42%, #0c0d12))" style:color="#fff" aria-hidden="true">{initialsOf(data.person.name)}</div>
 	{/if}
 	<div class="head-info">
 		<div class="head-title">
@@ -248,7 +249,7 @@
 {#if data.person.biography}
 	<section class="bio">
 		<p class:clamped={!bioOpen}>{data.person.biography}</p>
-		{#if data.person.biography.length > 260}
+		{#if data.person.biography.length > 340 || data.person.biography.split('\n').length > 5}
 			<button type="button" class="bio-toggle" onclick={() => (bioOpen = !bioOpen)}>
 				{bioOpen ? 'Show less' : 'Read full biography'}
 			</button>
@@ -536,8 +537,8 @@
 
 	.bio p.clamped {
 		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 5;
+		line-clamp: 5;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}

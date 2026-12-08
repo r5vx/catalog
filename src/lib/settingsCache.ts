@@ -30,7 +30,6 @@ const today = () => new Date().toLocaleDateString('en-CA');
 export function preloadSettings(isOwner = false): Promise<void> {
 	if (preloading) return preloading;
 	const preloadOwner = () => {
-		const day = today();
 		return Promise.all([
 			fetch('/api/online/reports')
 				.then((r) => (r.ok ? r.json() : null))
@@ -42,12 +41,6 @@ export function preloadSettings(isOwner = false): Promise<void> {
 				.then((r) => (r.ok ? r.json() : null))
 				.then((data) => {
 					if (data) settingsCache.inventoryStatus = data;
-				})
-				.catch(() => {}),
-			fetch(`/api/owner/inventory?view=report&day=${day}`)
-				.then((r) => (r.ok ? r.json() : null))
-				.then((data) => {
-					if (data) settingsCache.inventoryReport = { day, data };
 				})
 				.catch(() => {}),
 			fetch('/api/online/usage')

@@ -16,7 +16,7 @@ import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
 import { watchRegion } from './metadata/providers';
 import { currentProfile, MAIN_PROFILE } from './profile';
 import { normalizeTitle } from './metadata/types';
-import { pickHomeBackdrop, type TmdbBackdrop } from '$lib/homeBackdrop';
+import { pickHomeBackdrop, pickHomeLogo, type TmdbBackdrop, type TmdbLogo } from '$lib/homeBackdrop';
 
 const HOUR = 60 * 60 * 1000;
 const IMAGE = 'https://image.tmdb.org/t/p/';
@@ -85,24 +85,49 @@ type TmdbListItem = {
 	genre_ids?: number[];
 };
 
+function cleanAnimeTitle(title: string): string {
+	return title
+		.replace(/\s*[:\-–—]?\s*(?:season|part|cour|series)\s*\d+.*$/i, '')
+		.replace(/\s*[:\-–—]?\s*\d+(?:st|nd|rd|th)\s*season.*$/i, '')
+		.replace(/\s*[:\-–—]?\s*(?:the\s+)?final\s*season.*$/i, '')
+		.replace(/\s+(?:II|III|IV|V|VI)$/i, '')
+		.trim() || title.trim();
+}
+
 export function homeBackdropFor(item: Pick<WeekItem, 'key' | 'title' | 'year' | 'backdrop'>) {
 	const [source, kind, id] = item.key.split(':');
 	const lookup = source === 'anilist' ? `anilist:${kind}` : `${source}:${kind}:${id}`;
-	return kept(`home-backdrop-v1|${lookup}|${item.backdrop}`, 24, async () => {
+	return kept(`home-backdrop-v4|${lookup}|${item.backdrop}`, 24, async () => {
 		let path: string;
 		if (source === 'anilist') {
-			const query = { query: item.title, ...(item.year ? { first_air_date_year: String(item.year) } : {}) };
-			const result = await tmdbGet<{ results: TmdbListItem[] }>('/search/tv', query);
-			const wanted = normalizeTitle(item.title);
-			const match = result?.results.find((show) => [show.name, show.original_name]
-				.some((name) => name && normalizeTitle(name) === wanted));
+			const base = cleanAnimeTitle(item.title);
+			const result = await tmdbGet<{ results: TmdbListItem[] }>('/search/tv', { query: base });
+			const rows = result?.results ?? [];
+			const wantedBase = normalizeTitle(base);
+			const wantedFull = normalizeTitle(item.title);
+			const isAnim = (s: TmdbListItem) => s.genre_ids?.includes(16) ?? false;
+			const exact = (s: TmdbListItem) => [s.name, s.original_name].some((n) => {
+				if (!n) return false;
+				const norm = normalizeTitle(n);
+				return norm === wantedBase || norm === wantedFull;
+			});
+			const loose = (s: TmdbListItem) => [s.name, s.original_name].some((n) => {
+				if (!n) return false;
+				const norm = normalizeTitle(n);
+				return norm.startsWith(wantedBase) || wantedBase.startsWith(norm);
+			});
+			const match =
+				rows.find((s) => isAnim(s) && exact(s))
+				?? rows.find(exact)
+				?? rows.find((s) => isAnim(s) && loose(s))
+				?? (base.length >= 4 ? rows.find(isAnim) : undefined);
 			if (!match) return null;
 			path = `/tv/${match.id}`;
 		} else if (source === 'tmdb' && (kind === 'movie' || kind === 'tv') && /^\d+$/.test(id)) {
 			path = `/${kind}/${id}`;
 		} else return null;
-		const result = await tmdbGet<{ backdrops: TmdbBackdrop[] }>(`${path}/images`);
-		return result ? { url: pickHomeBackdrop(result.backdrops, item.backdrop) } : null;
+		const result = await tmdbGet<{ backdrops: TmdbBackdrop[]; logos?: TmdbLogo[] }>(`${path}/images`);
+		return result ? { url: pickHomeBackdrop(result.backdrops, item.backdrop), logo: pickHomeLogo(result.logos) } : null;
 	});
 }
 
@@ -290,6 +315,7 @@ type ShowDetails = {
 	poster_path: string | null;
 	backdrop_path: string | null;
 	popularity: number;
+	first_air_date?: string | null;
 	last_episode_to_air: Episode | null;
 	next_episode_to_air: Episode | null;
 };
@@ -310,18 +336,59 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 			failed = true;
 			return;
 		}
-		const item = (e: Episode): WeekItem => ({
-			key: `tmdb:tv:${show.tmdb}:${e.season_number}:${e.episode_number}`,
-			title: show.title,
-			year: null,
-			poster: d.poster_path ? `${IMAGE}w342${d.poster_path}` : null,
-			backdrop: e.still_path ? `${IMAGE}w780${e.still_path}` : d.backdrop_path ? `${IMAGE}w780${d.backdrop_path}` : null,
-			href: `/entry/${show.id}`,
-			date: e.air_date ?? '',
-			what: `S${e.season_number} E${e.episode_number}${e.name && !/^episode \d+$/i.test(e.name) ? ` · ${e.name}` : ''}`,
-			overview: e.overview,
-			popularity: d.popularity
-		});
+		const mapSeasonEp = (seasonNum: number, epNum: number): { season: number; episode: number } => {
+			if (seasonNum !== 1 || epNum <= 26) return { season: seasonNum, episode: epNum };
+			// TMDB numbers some anime as one long Season 1 (e.g. Apothecary Diaries S1E58 = S3E10).
+			// Translate using cached multi-season counts from tv-episodes or anime source placements.
+			const year = d.first_air_date?.slice(0, 4) ?? '';
+			const lowerTitle = show.title.toLowerCase();
+			for (const key of [`tv-episodes|${lowerTitle}|${year}`, `tv-episodes|${lowerTitle}|`]) {
+				const cached = getOrderCache(key)?.value as { seasons?: { number: number; count: number }[] } | undefined;
+				const ordered = (cached?.seasons ?? [])
+					.filter((s) => s.number > 0 && s.count > 0)
+					.sort((a, b) => a.number - b.number);
+				if (ordered.length >= 2) {
+					let rem = epNum;
+					for (let i = 0; i < ordered.length; i++) {
+						const s = ordered[i];
+						if (rem <= s.count || i === ordered.length - 1) return { season: s.number, episode: rem };
+						rem -= s.count;
+					}
+				}
+			}
+			for (const prefix of ['kaa-placed-v3', 'anipm-placed-v5', 'animesuge-placed-v4']) {
+				const cached = getOrderCache(`${prefix}|${show.tmdb}`)?.value as { season: number; count: number }[] | undefined;
+				if (!Array.isArray(cached) || !cached.length) continue;
+				const bySeason = new Map<number, number>();
+				for (const p of cached) {
+					if (p.season > 0) bySeason.set(p.season, Math.max(bySeason.get(p.season) ?? 0, p.count ?? 0));
+				}
+				const ordered = [...bySeason.entries()].sort((a, b) => a[0] - b[0]);
+				if (ordered.length < 2) continue;
+				let rem = epNum;
+				for (let i = 0; i < ordered.length; i++) {
+					const [sNum, cnt] = ordered[i];
+					if (rem <= cnt || i === ordered.length - 1) return { season: sNum, episode: rem };
+					rem -= cnt;
+				}
+			}
+			return { season: seasonNum, episode: epNum };
+		};
+		const item = (e: Episode): WeekItem => {
+			const mapped = mapSeasonEp(e.season_number, e.episode_number);
+			return {
+				key: `tmdb:tv:${show.tmdb}:${mapped.season}:${mapped.episode}`,
+				title: show.title,
+				year: null,
+				poster: d.poster_path ? `${IMAGE}w342${d.poster_path}` : null,
+				backdrop: e.still_path ? `${IMAGE}w780${e.still_path}` : d.backdrop_path ? `${IMAGE}w780${d.backdrop_path}` : null,
+				href: `/entry/${show.id}`,
+				date: e.air_date ?? '',
+				what: `S${mapped.season} E${mapped.episode}${e.name && !/^episode \d+$/i.test(e.name) ? ` · ${e.name}` : ''}`,
+				overview: e.overview,
+				popularity: d.popularity
+			};
+		};
 		const last = d.last_episode_to_air;
 		const next = d.next_episode_to_air;
 		if (last?.air_date && last.air_date >= w.start && last.air_date <= w.today) out.push(item(last));

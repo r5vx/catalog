@@ -21,7 +21,24 @@ export type NameStyle = {
 	glow?: boolean;
 	/** A shine passing across the letters now and then. */
 	shimmer?: boolean;
+	/** Shimmer speed multiplier (0.5 = slow, 1 = default 3.5s, 3 = fast). Omitted when 1. */
+	shimmerSpeed?: number;
+	/** Profile banner height: 'compact' | 'medium' (default) | 'large' | 'tall'. Omitted when 'medium'. */
+	bannerSize?: 'compact' | 'medium' | 'large' | 'tall';
 };
+
+export const BANNER_SIZES = [
+	{ id: 'compact', label: 'Compact' },
+	{ id: 'medium', label: 'Medium' },
+	{ id: 'large', label: 'Large' },
+	{ id: 'tall', label: 'Tall' }
+] as const;
+
+export type BannerSize = (typeof BANNER_SIZES)[number]['id'];
+
+export function readBannerSize(v: unknown): BannerSize | undefined {
+	return v === 'compact' || v === 'large' || v === 'tall' ? v : undefined;
+}
 
 export const NO_STYLE: NameStyle = { font: '', effect: 'solid', colors: [] };
 
@@ -54,6 +71,14 @@ export const GRADIENTS: [string, string][] = [
 ];
 
 const HEX = /^#[0-9a-f]{6}$/i;
+export const SHIMMER_SPEED_MIN = 0.5;
+export const SHIMMER_SPEED_MAX = 3;
+
+export function clampShimmerSpeed(v: unknown): number | undefined {
+	if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+	const clamped = Math.round(Math.min(SHIMMER_SPEED_MAX, Math.max(SHIMMER_SPEED_MIN, v)) * 100) / 100;
+	return clamped === 1 ? undefined : clamped;
+}
 
 /** Whatever came from the server or a form, as a NameStyle (anything odd is left out). */
 export function readNameStyle(value: unknown): NameStyle {
@@ -71,7 +96,13 @@ export function readNameStyle(value: unknown): NameStyle {
 	const font = typeof o.font === 'string' && FONTS.some((f) => f.id === o.font) ? o.font : '';
 	const style: NameStyle = { font, effect, colors };
 	if (o.glow === true || effect === 'glow') style.glow = true;
-	if (o.shimmer === true) style.shimmer = true;
+	if (o.shimmer === true) {
+		style.shimmer = true;
+		const speed = clampShimmerSpeed(o.shimmerSpeed);
+		if (speed !== undefined) style.shimmerSpeed = speed;
+	}
+	const bannerSize = readBannerSize(o.bannerSize);
+	if (bannerSize) style.bannerSize = bannerSize;
 	return style;
 }
 
@@ -81,7 +112,17 @@ export function readNameStyle(value: unknown): NameStyle {
  */
 export function nameStyleToSave(s: NameStyle): NameStyle {
 	const effect = s.effect === 'gradient' ? 'gradient' : s.glow ? 'glow' : 'solid';
-	return { font: s.font, effect, colors: s.colors, ...(s.glow ? { glow: true } : {}), ...(s.shimmer ? { shimmer: true } : {}) };
+	const speed = s.shimmer ? clampShimmerSpeed(s.shimmerSpeed) : undefined;
+	const bannerSize = readBannerSize(s.bannerSize);
+	return {
+		font: s.font,
+		effect,
+		colors: s.colors,
+		...(s.glow ? { glow: true } : {}),
+		...(s.shimmer ? { shimmer: true } : {}),
+		...(speed !== undefined ? { shimmerSpeed: speed } : {}),
+		...(bannerSize ? { bannerSize } : {})
+	};
 }
 
 /** The inline style for a name drawn with `s`. */
@@ -105,7 +146,11 @@ export function nameCss(s: NameStyle): string {
 			'color: transparent',
 			'-webkit-text-fill-color: transparent'
 		);
-		if (s.shimmer) parts.push('background-size: 250% 100%', 'animation: name-shimmer 3.5s ease-in-out infinite');
+		if (s.shimmer) {
+			const speed = clampShimmerSpeed(s.shimmerSpeed) ?? 1;
+			const secs = (3.5 / speed).toFixed(2);
+			parts.push('background-size: 250% 100%', `animation: name-shimmer ${secs}s ease-in-out infinite`);
+		}
 	} else {
 		parts.push(`color: ${a}`);
 	}

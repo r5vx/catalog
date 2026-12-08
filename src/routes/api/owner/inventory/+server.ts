@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { requireOwner } from '$lib/server/ownerSession';
-import { inventoryCsv, inventoryList, inventoryReport, inventoryStatus, recheckSource, startInventory, stopInventory, today } from '$lib/server/inventory';
+import { inventoryCsv, inventoryList, inventoryMissing, inventoryMissingCsv, inventoryReport, inventoryStatus, recheckSource, startInventory, stopInventory, today } from '$lib/server/inventory';
 import type { RequestHandler } from './$types';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,6 +27,17 @@ export const GET: RequestHandler = ({ url, cookies }) => {
 	if (view === 'csv') {
 		const name = `catalog-inventory-${options.source.replace(/[^a-z0-9]+/gi, '-')}-${day}.csv`;
 		return new Response(inventoryCsv(options), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
+	}
+	const missingOptions = {
+		maxRank: Number(url.searchParams.get('maxRank')) || 1000,
+		kind: url.searchParams.get('kind') ?? '',
+		search: url.searchParams.get('search') ?? '',
+		checked: (url.searchParams.get('checked') === 'any' ? 'any' : 'major') as 'major' | 'any'
+	};
+	if (view === 'missing') return json(inventoryMissing({ ...missingOptions, offset: Number(url.searchParams.get('offset')) || 0, limit: 100 }), fresh);
+	if (view === 'missing-csv') {
+		const name = `catalog-missing-top-${missingOptions.maxRank}-${day}.csv`;
+		return new Response(inventoryMissingCsv(missingOptions), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
 	}
 	error(400, 'Unknown view');
 };

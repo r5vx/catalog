@@ -19,12 +19,13 @@ import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, hurryShowboxSea
 import { fetchAlternativeTitles } from './metadata/tmdb';
 import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
-import { aniwaveFiles, aniwaveFilm, kaaFiles } from './sources';
+import { aniwaveFiles, aniwaveFilm, hianimeFilm, kaaFiles, kaaFilm, anipmFiles, anipmFilm, animesugeFiles, animesugeFilm } from './sources';
 import { onVidrift } from './sources/vidrift';
 import { onMovy, type Wanted } from './sources/movy';
 import { hianimeHas } from './sources/hianime';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
 import { confirmedRive, riveShareKey, riveStream } from './sources/rive';
+import { confirmedVixsrc, vixsrcShareKey, vixsrcStream } from './sources/vixsrc';
 import { onXumo, xumoCatalogCounts } from './sources/xumo';
 import { onTubi, tubiFilm, tubiCatalogCounts } from './sources/tubi';
 import { onPlex } from './sources/plex';
@@ -136,7 +137,7 @@ async function onShowbox(title: string, type: string, year: string): Promise<boo
  * a Spider, So What?) came up as Showbox's alone.
  */
 async function onHianime(title: string, type: string, year: string): Promise<boolean> {
-	if (type === 'movie') return false;
+	if (type === 'movie') return Boolean(await hianimeFilm(title, year));
 	const show = await seriesFor(title, year);
 	if (!show?.anime) return false;
 	const spot = await malEpisodeOf(title, 1).catch(() => null);
@@ -152,10 +153,24 @@ async function onAniwave(title: string, type: string, year: string): Promise<boo
 }
 
 async function onKaa(title: string, type: string, year: string): Promise<boolean> {
-	if (type === 'movie') return false;
+	if (type === 'movie') return Boolean(await kaaFilm(title, year));
 	const show = await seriesFor(title, year);
 	if (!show?.anime) return false;
 	return (await kaaFiles(show, title, 8000)).size > 0;
+}
+
+async function onAnipm(title: string, type: string, year: string): Promise<boolean> {
+	if (type === 'movie') return Boolean(await anipmFilm(title, year));
+	const show = await seriesFor(title, year);
+	if (!show?.anime) return false;
+	return (await anipmFiles(show, title, 8000)).size > 0;
+}
+
+async function onAnimesuge(title: string, type: string, year: string): Promise<boolean> {
+	if (type === 'movie') return Boolean(await animesugeFilm(title, year));
+	const show = await seriesFor(title, year);
+	if (!show?.anime) return false;
+	return (await animesugeFiles(show, title, 8000)).size > 0;
 }
 
 function seriesFor(title: string, year: string) {
@@ -221,6 +236,21 @@ async function onRiveToo(title: string, type: string, year: string, wanted: () =
 	return Boolean(await riveStream(riveShareKey(full)));
 }
 
+const checkedEpisodeVixsrc = new Map<string, Parameters<typeof confirmedVixsrc>[0]>();
+function staleVixsrc(key: string, sources: SourceCheck[]) {
+	if (!sources.some(s => s.name === 'Vixsrc' && s.state === 'yes')) return false;
+	const episode = checkedEpisodeVixsrc.get(key);
+	return !episode || !confirmedVixsrc(episode).length;
+}
+
+async function onVixsrcToo(title: string, type: string, year: string, wanted: () => boolean): Promise<boolean> {
+	const what = await byTmdbId(title, type, year);
+	if (!what || !wanted()) return false;
+	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
+	checkedEpisodeVixsrc.set(availabilityKey(title, type, year), full);
+	return Boolean(await vixsrcStream(vixsrcShareKey(full)));
+}
+
 /**
  * Which title's page asked last, and when each was last asked about: Movy's slow check carries
  * on for the title being looked at (so switching to Movy later is quick), and is called off once
@@ -277,7 +307,7 @@ export async function isAvailable(title: string, type: string, year: string): Pr
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH) {
 		const sources = progress.get(key) ?? getOrderCache(sourcesKey(key))?.value as SourceCheck[] | undefined;
-		if (sources && !staleVidfast(key, sources) && !staleRive(key, sources)) return { available: Boolean(known.value) };
+		if (sources && !staleVidfast(key, sources) && !staleRive(key, sources) && !staleVixsrc(key, sources)) return { available: Boolean(known.value) };
 	}
 
 	asked(key);
@@ -299,6 +329,7 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 	let movyHeldBack = false;
 	let vidfastHeldBack = false;
 	let riveHeldBack = false;
+	let vixsrcHeldBack = false;
 	const publisher: SourceCheck = { name: 'YouTube', state: 'checking' };
 	list.push(publisher);
 	function vod(name: string, check: typeof onXumo) {
@@ -334,9 +365,12 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 			noted(list, 'Internet Archive', hasArchiveSeries(title, year) ? Promise.resolve(true) : archiveSeriesFiles(title, year, 6000).then((m) => m.size > 0).catch(() => false))
 		] : []),
 		noted(list, '7Movies', on7Movies(title, type, year)),
-		noted(list, 'Aniwave', onAniwave(title, type, year)),
+		// Aniwave (aniwaves.ru) disabled while domain is down/parked — keep aniwave.ts for later if it returns.
+		// noted(list, 'Aniwave', onAniwave(title, type, year)),
 		noted(list, 'HiAnime', onHianime(title, type, year)),
 		noted(list, 'KickAssAnime', onKaa(title, type, year)),
+		noted(list, 'AniPM', onAnipm(title, type, year)),
+		noted(list, 'AnimeSuge', onAnimesuge(title, type, year)),
 		// Xumo Play, Tubi, Plex, and Pluto TV: free VOD sources (no account needed).
 		vod('Xumo Play', onXumo),
 		noted(list, 'Tubi', onTubi(title, type, year)),
@@ -365,7 +399,12 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 			const go = key === latest || stillOpen(key);
 			if (!go) riveHeldBack = true;
 			return go;
-		}), () => riveHeldBack)
+		}), () => riveHeldBack),
+		noted(list, 'Vixsrc', onVixsrcToo(title, type, year, () => {
+			const go = key === latest || stillOpen(key);
+			if (!go) vixsrcHeldBack = true;
+			return go;
+		}), () => vixsrcHeldBack)
 	];
 	// The sources' progress stays until every one has answered, and a minute more for the page;
 	// their answers are kept with the title's (see sourcesKey).
@@ -397,9 +436,9 @@ export function availabilityNow(title: string, type: string, year: string): { av
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH && !underWay.has(key)) {
 		const live = progress.get(key);
-		if (live && !staleVidfast(key, live) && !staleRive(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
+		if (live && !staleVidfast(key, live) && !staleRive(key, live) && !staleVixsrc(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
 		const kept = getOrderCache(sourcesKey(key));
-		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[]) && !staleRive(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
+		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[]) && !staleRive(key, kept.value as SourceCheck[]) && !staleVixsrc(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
 		// Known, but which sources have it isn't (or is old): asked again, each shown as it goes,
 		// while the button keeps the answer it had.
 	}
@@ -438,15 +477,15 @@ function inCinemasFor(key: string, title: string, type: string, year: string): b
  * so it isn't a "no"; `skip`: the source never has this kind of title (anime sites and non-anime).
  * Movy and Vidfast answer by playing in a desktop window (electronMovyFind): slow but counted.
  */
-export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'YouTube', 'Aniwave', 'HiAnime', 'KickAssAnime'] as const;
+// Aniwave temporarily omitted while aniwaves.ru is down/parked (keep aniwave.ts for later).
+export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge'] as const;
 export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready';
 
 export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = ''): Promise<InventoryAnswer> {
 	const show = () => seriesFor(title, year);
 	let locked = false;
-	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime';
+	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge';
 	if (animeOnly && !anime) return 'skip';
-	if ((source === 'HiAnime' || source === 'KickAssAnime') && kind === 'movie') return 'skip';
 	// Tubi and Xumo answer from their whole list, which takes minutes to make the first time: a
 	// "no" said before it's ready would be wrong, so the scan asks again later.
 	if (source === 'Tubi' && !(await tubiCatalogCounts())) return 'not ready';
@@ -466,6 +505,10 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'Rive': {
 				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
 				return Boolean(await riveStream(riveShareKey(full)));
+			}
+			case 'Vixsrc': {
+				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
+				return Boolean(await vixsrcStream(vixsrcShareKey(full)));
 			}
 			// Films by IMDb id too, when TMDB has one (a same-named film of that year isn't counted).
 			case 'Tubi': return kind === 'movie' ? (await tubiFilm(title, year, 5 * 60_000, imdb || undefined, () => (locked = true))).length > 0 : onTubi(title, kind, year);
@@ -488,6 +531,8 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'Aniwave': return onAniwave(title, kind, year);
 			case 'HiAnime': return onHianime(title, kind, year);
 			case 'KickAssAnime': return onKaa(title, kind, year);
+			case 'AniPM': return onAnipm(title, kind, year);
+			case 'AnimeSuge': return onAnimesuge(title, kind, year);
 		}
 		throw new Error(`unknown source ${source}`);
 	};

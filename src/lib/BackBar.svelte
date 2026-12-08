@@ -43,6 +43,8 @@
 
 <style>
 	.bar {
+		position: relative;
+		z-index: 3;
 		display: flex;
 		align-items: center;
 		gap: 14px;

@@ -1,27 +1,208 @@
 import { json } from '@sveltejs/kit';
 import { requireOwner } from '$lib/server/ownerSession';
 import { savedAddons } from '$lib/server/sources/addons';
-import { probeStatus, SITES } from '$lib/server/reachable';
+import { SITES } from '$lib/server/reachable';
+import { ANIPM_DOMAINS } from '$lib/server/sources/anipm';
 import type { RequestHandler } from './$types';
 
-async function probe({ id, name, url }: { id: string; name: string; url: string }) {
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
+type Expect = 'json' | 'text' | 'html' | 'any';
+interface ProbeSpec {
+	id: string;
+	name: string;
+	url: string;
+	expect?: Expect;
+	contains?: string;
+	headers?: Record<string, string>;
+	acceptCodes?: number[];
+}
+
+/**
+ * Deeper probes for sources whose real API can break, get parked, or return HTML even when
+ * `/robots.txt` still answers 200. Everything else falls back to `SITES` with parked-domain checks.
+ */
+const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
+	'7Movies': {
+		url: 'https://embed.vidrift.net/api/boot/movie/550',
+		expect: 'json',
+		headers: { Referer: 'https://embed.vidrift.net/embed2/play', Origin: 'https://embed.vidrift.net' }
+	},
+	// Aniwave disabled while aniwaves.ru is down/parked — uncomment if it returns.
+	// Aniwave: {
+	// 	url: 'https://aniwaves.ru/ajax/anime/search?keyword=naruto',
+	// 	expect: 'json',
+	// 	headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: 'https://aniwaves.ru/' }
+	// },
+	HiAnime: {
+		url: 'https://zokoanime.video/stream/mal/20/1/sub',
+		expect: 'html',
+		contains: 'window.__P='
+	},
+	AniPM: {
+		url: 'https://anipm.pk/api/anime/search?q=naruto',
+		expect: 'json',
+		headers: { Accept: 'application/json', Referer: 'https://anipm.pk/' }
+	},
+	AnimeSuge: {
+		url: 'https://animesuge.cz/ajax/anime/search?keyword=naruto',
+		expect: 'json',
+		headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: 'https://animesuge.cz/' }
+	},
+	KickAssAnime: {
+		url: 'https://kaa.lt/api/show/naruto-f3cf',
+		expect: 'json',
+		headers: { Accept: 'application/json', Origin: 'https://kaa.lt', Referer: 'https://kaa.lt/' }
+	},
+	Plex: {
+		url: 'https://plex.tv/api/v2/ping',
+		expect: 'json',
+		headers: { Accept: 'application/json', 'X-Plex-Client-Identifier': 'catalog-health' },
+		acceptCodes: [401]
+	},
+	'Pluto TV': {
+		url: 'https://api.pluto.tv/v2/channels.json',
+		expect: 'json'
+	},
+	'Xumo Play': {
+		url: 'https://valencia-app-mds.xumo.com/v2/proxy/channels/list/10006.json',
+		expect: 'json'
+	},
+	Showbox: {
+		url: 'https://www.showbox.media/search?keyword=shrek',
+		expect: 'html'
+	}
+};
+
+const PARKED_RE =
+	/<title>\s*Redirecting\.\.\.\s*<\/title>|ad-overlay|prebid-wrapper|domain\s+(?:is\s+)?for\s+sale|buy\s+this\s+domain|sedoparking|bodis\.com|hugedomains|afternic|parkingcrew|domainmarket/i;
+const CF_RE = /<title>\s*Just a moment\.\.\.\s*<\/title>|Attention Required!\s*\|\s*Cloudflare|cf-browser-verification/i;
+
+function errorReason(err: unknown): string {
+	const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+	const code = cause?.code ?? (err as { code?: string; name?: string })?.code ?? (err as { name?: string })?.name ?? '';
+	if (/CERT|TLS|SSL/i.test(code)) return `TLS certificate error (${code})`;
+	if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'Domain not found (DNS)';
+	if (code === 'ECONNRESET') return 'Connection reset';
+	if (code === 'ECONNREFUSED') return 'Connection refused';
+	if (code === 'TimeoutError' || code === 'AbortError') return 'Timed out';
+	return cause?.message || (err instanceof Error ? err.message : 'Network error');
+}
+
+export interface HealthResult {
+	id: string;
+	name: string;
+	status: string;
+	level: 'ok' | 'warn' | 'bad';
+	detail: string;
+	code: number;
+	ms: number;
+}
+
+async function probe(spec: ProbeSpec): Promise<HealthResult> {
 	const start = Date.now();
-	const code = await probeStatus(url, 5000);
-	const status = !code ? 'Unreachable' : code < 400 ? 'Responding' : [401, 403, 429].includes(code) ? 'Access limited' : code >= 500 ? 'Server error' : 'Endpoint error';
-	return { id, name, status, code, ms: Date.now() - start };
+	const expect: Expect = spec.expect ?? (spec.url.endsWith('/robots.txt') ? 'text' : spec.url.endsWith('.json') ? 'json' : 'any');
+	try {
+		const response = await fetch(spec.url, {
+			redirect: 'follow',
+			headers: { 'User-Agent': UA, ...spec.headers },
+			signal: AbortSignal.timeout(7000)
+		});
+		const code = response.status;
+		const ct = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+		const body = (await response.text()).slice(0, 6000);
+		const ms = Date.now() - start;
+
+		if (response.headers.get('cf-mitigated') === 'challenge' || CF_RE.test(body)) {
+			return { id: spec.id, name: spec.name, status: 'Cloudflare check', level: 'warn', detail: `HTTP ${code} challenge page`, code, ms };
+		}
+		if (PARKED_RE.test(body)) {
+			return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Domain appears parked or redirecting to ads', code, ms };
+		}
+		if (code === 401 || code === 403 || code === 429) {
+			if (spec.acceptCodes?.includes(code)) {
+				return { id: spec.id, name: spec.name, status: 'Healthy', level: 'ok', detail: `API alive (${code})`, code, ms };
+			}
+			return { id: spec.id, name: spec.name, status: 'Access limited', level: 'warn', detail: `HTTP ${code}`, code, ms };
+		}
+		if (code >= 500) {
+			return { id: spec.id, name: spec.name, status: 'Server error', level: 'bad', detail: `HTTP ${code}`, code, ms };
+		}
+		if (code >= 400) {
+			if (spec.acceptCodes?.includes(code)) {
+				return { id: spec.id, name: spec.name, status: 'Healthy', level: 'ok', detail: `API alive (${code})`, code, ms };
+			}
+			return { id: spec.id, name: spec.name, status: 'Endpoint error', level: 'bad', detail: `HTTP ${code}`, code, ms };
+		}
+		if (expect === 'json') {
+			if (ct.includes('html') || /^\s*<!doctype|^\s*<html/i.test(body)) {
+				return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Returned HTML instead of JSON', code, ms };
+			}
+			try {
+				JSON.parse(body);
+			} catch {
+				// Body may have been sliced at 6 KB — only flag if it doesn't even start like JSON.
+				if (!/^\s*[\[{]/.test(body)) {
+					return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Response is not valid JSON', code, ms };
+				}
+			}
+		} else if (expect === 'text' && ct.includes('html') && /<title>.*(redirect|park|sale|error)/i.test(body)) {
+			return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Returned HTML instead of robots.txt', code, ms };
+		}
+		if (spec.contains && !body.includes(spec.contains)) {
+			return { id: spec.id, name: spec.name, status: 'Broken', level: 'bad', detail: 'Expected player/API data missing', code, ms };
+		}
+		return { id: spec.id, name: spec.name, status: 'Healthy', level: 'ok', detail: ct || `HTTP ${code}`, code, ms };
+	} catch (err) {
+		return { id: spec.id, name: spec.name, status: 'Unreachable', level: 'bad', detail: errorReason(err), code: 0, ms: Date.now() - start };
+	}
 }
 
 async function check() {
-	const sites = Object.entries(SITES).map(([name, url]) => ({ id: name, name, url }));
+	// Aniwave disabled while aniwaves.ru is down/parked — remove filter if it returns.
+	const sites: ProbeSpec[] = Object.entries(SITES)
+		.filter(([name]) => name !== 'Aniwave')
+		.map(([name, url]) => {
+			const deep = DEEP_PROBES[name];
+			return deep ? { id: name, name, ...deep } : { id: name, name, url };
+		});
 	for (const addon of savedAddons()) {
 		// Check the installed host only; private configuration can be embedded in the path.
 		try {
 			const url = new URL(addon.base);
-			if (url.protocol === 'https:' || url.protocol === 'http:') sites.push({ id: `addon:${addon.key}`, name: `${addon.name} (add-on)`, url: url.origin });
+			if (url.protocol === 'https:' || url.protocol === 'http:') sites.push({ id: `addon:${addon.key}`, name: `${addon.name} (add-on)`, url: url.origin, expect: 'any' });
 		} catch { /* Invalid saved install. */ }
 	}
-	const results = [];
-	for (let i = 0; i < sites.length; i += 4) results.push(...await Promise.all(sites.slice(i, i + 4).map(probe)));
+	const results: HealthResult[] = [];
+	for (let i = 0; i < sites.length; i += 4) {
+		const batch = await Promise.all(
+			sites.slice(i, i + 4).map(async (spec) => {
+				const res = await probe(spec);
+				if (spec.id === 'AniPM' && res.level !== 'ok') {
+					for (const mirror of ANIPM_DOMAINS.slice(1)) {
+						const alt = await probe({
+							...spec,
+							url: `${mirror}/api/anime/search?q=naruto`,
+							headers: { Accept: 'application/json', Referer: `${mirror}/` }
+						});
+						if (alt.level === 'ok') {
+							return {
+								...res,
+								status: 'Backup active',
+								level: 'warn' as const,
+								detail: `anipm.pk down (${res.detail}) — backup ${new URL(mirror).host} healthy`
+							};
+						}
+					}
+				}
+				return res;
+			})
+		);
+		results.push(...batch);
+	}
+	// Put broken/warned sources first so problems jump out immediately.
+	const order = { bad: 0, warn: 1, ok: 2 };
+	results.sort((a, b) => order[a.level] - order[b.level]);
 	return { at: Date.now(), results };
 }
 

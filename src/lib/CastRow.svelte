@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
+	import { initialsOf, letterColor } from './avatarColor';
 
 	/**
 	 * Who's in it, in billing order.
@@ -12,7 +13,8 @@
 		cast,
 		back = null,
 		heading = 'Cast',
-		note = null
+		note = null,
+		animeTitle = null
 	}: {
 		cast: {
 			id?: number | null;
@@ -26,7 +28,41 @@
 		back?: string | null;
 		heading?: string;
 		note?: string | null;
+		/** When set (anime titles), offers a Sub / Dub cast toggle fetching English dub VAs. */
+		animeTitle?: string | null;
 	} = $props();
+
+	let castMode = $state<'sub' | 'dub'>('sub');
+	let dubCast = $state<typeof cast | null>(null);
+	let dubLoading = $state(false);
+	let dubCheckedTitle = $state('');
+
+	$effect(() => {
+		const t = animeTitle ?? '';
+		if (t !== dubCheckedTitle) {
+			castMode = 'sub';
+			dubCast = null;
+			dubLoading = false;
+			dubCheckedTitle = t;
+		}
+	});
+
+	async function pickCastMode(mode: 'sub' | 'dub') {
+		castMode = mode;
+		if (mode === 'dub' && dubCast === null && animeTitle && !dubLoading) {
+			dubLoading = true;
+			try {
+				const res = await fetch(`/api/watch/cast?${new URLSearchParams({ title: animeTitle, type: 'tv', lang: 'en', strict: '1' })}`);
+				dubCast = res.ok ? await res.json() : [];
+			} catch {
+				dubCast = [];
+			} finally {
+				dubLoading = false;
+			}
+		}
+	}
+
+	const shownCast = $derived(castMode === 'dub' ? (dubCast ?? []) : cast);
 
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
@@ -59,16 +95,29 @@
 
 {#if cast.length > 0}
 	<section class="cast">
-		<h2 class="label">{heading}</h2>
+		<div class="cast-head">
+			<h2 class="label">{heading}</h2>
+			{#if animeTitle}
+				<div class="cast-toggle" role="group" aria-label="Voice cast language">
+					<button type="button" class:on={castMode === 'sub'} onclick={() => pickCastMode('sub')}>Sub</button>
+					<button type="button" class:on={castMode === 'dub'} onclick={() => pickCastMode('dub')}>Dub</button>
+				</div>
+			{/if}
+		</div>
+		{#if castMode === 'dub' && dubLoading}
+			<p class="faint small">Loading English dub cast…</p>
+		{:else if castMode === 'dub' && shownCast.length === 0}
+			<p class="faint small">No English dub cast listed for this title.</p>
+		{:else}
 		<ul>
-			{#each cast as person, index (person.id ?? person.name + index)}
+			{#each shownCast as person, index (`${person.id ?? person.sourceId ?? person.name}:${index}`)}
 				<li oncontextmenu={(event) => personMenu(event, person)}>
 					{#if person.id || person.sourceId}
 						<a href={href(person)} title="Everything else with {person.name}">
 							{#if person.photo}
 								<img src={person.photo} alt="" loading="lazy" />
 							{:else}
-								<span class="noface" aria-hidden="true">?</span>
+								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
 							<span class="who">{person.name}</span>
 							{#if person.character}<span class="role faint">{person.character}</span>{/if}
@@ -78,7 +127,7 @@
 							{#if person.photo}
 								<img src={person.photo} alt="" loading="lazy" />
 							{:else}
-								<span class="noface" aria-hidden="true">?</span>
+								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
 							<span class="who">{person.name}</span>
 							{#if person.character}<span class="role faint">{person.character}</span>{/if}
@@ -87,6 +136,7 @@
 				</li>
 			{/each}
 		</ul>
+		{/if}
 		{#if note}<p class="faint hint">{note}</p>{/if}
 	</section>
 {/if}
@@ -94,6 +144,41 @@
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
+	.cast-head {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin: 0 0 10px;
+	}
+
+	.cast-head .label {
+		margin: 0;
+	}
+
+	.cast-toggle {
+		display: inline-flex;
+		padding: 2px;
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--ink) 7%, transparent);
+		border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+	}
+
+	.cast-toggle button {
+		background: none;
+		border: none;
+		color: var(--ink-soft);
+		font-size: 0.72rem;
+		font-weight: 600;
+		padding: 3px 10px;
+		border-radius: 6px;
+		cursor: pointer;
+	}
+
+	.cast-toggle button.on {
+		background: var(--accent);
+		color: var(--paper);
+	}
+
 	.label {
 		font-family: var(--body);
 		font-size: 0.72rem;
@@ -137,8 +222,13 @@
 	.noface {
 		display: grid;
 		place-items: center;
-		background: var(--surface-2);
-		color: var(--ink-faint);
+		background: linear-gradient(135deg, color-mix(in srgb, var(--tint, var(--accent)) 72%, #181a24), color-mix(in srgb, var(--tint, var(--accent)) 42%, #0c0d12));
+		color: #fff;
+		font-family: var(--display);
+		font-weight: 700;
+		font-size: 1.2rem;
+		letter-spacing: 0.04em;
+		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 	}
 
 	a:hover img,

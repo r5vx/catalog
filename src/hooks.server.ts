@@ -36,7 +36,7 @@ import { noteFireTv } from '$lib/server/fireTvInstall';
 import { tellDesktopIcon } from '$lib/server/appIcon';
 import { checkNyaaWishes } from '$lib/server/sources/nyaa';
 import { db } from '$lib/server/db';
-import { resumeInventory } from '$lib/server/inventory';
+import { closeInventory, resumeInventory, noteUserActivity } from '$lib/server/inventory';
 import { reportMainErrors } from '$lib/server/mainErrors';
 
 if (process.env.CATALOG_DESKTOP === '1' && process.send) {
@@ -45,6 +45,9 @@ if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 		if (draining || (message as { type?: string } | null)?.type !== 'desktop-shutdown') return;
 		draining = true;
 		process.once('sveltekit:shutdown', () => {
+			try {
+				closeInventory();
+			} catch {}
 			try {
 				db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 			} catch {}
@@ -301,6 +304,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Someone is using this Catalog (a page, the player, a TV): online syncing keeps its quick pace.
 	// (The pages' own checks for messages and friends don't count, or they'd keep it awake.)
 	if (!event.url.pathname.startsWith('/api/online')) noteInUse();
+	if (
+		!event.url.pathname.startsWith('/api/online') &&
+		!event.url.pathname.startsWith('/api/owner/inventory') &&
+		!event.url.pathname.startsWith('/api/watch/progress') &&
+		!event.url.pathname.startsWith('/_app/')
+	) {
+		noteUserActivity();
+	}
 	// A Fire TV opening Catalog: remembered, so Settings can install the TV app on it from here.
 	const agent = event.request.headers.get('user-agent') ?? '';
 	if (agent.includes('CatalogTV/')) {

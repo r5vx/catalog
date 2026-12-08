@@ -84,16 +84,25 @@
 		const index = key ? visible.indexOf(key) : -1;
 		items = [];
 		if (key) {
-			if (index > 0) items.push({ label:'Move earlier', run:() => move(key, visible[index - 1]) });
-			if (index + 1 < visible.length) items.push({ label:'Move later', run:() => move(key, visible[index + 2] ?? '') });
-			items.push({ label:'Hide “' + name(key) + '”', run:() => save({ hidden:[...hidden, key] }) });
+			if (index > 0) items.push({ label: 'Move earlier', run: () => move(key, visible[index - 1]) });
+			if (index + 1 < visible.length) items.push({ label: 'Move later', run: () => move(key, visible[index + 2] ?? '') });
+			items.push({ label: 'Hide “' + name(key) + '”', run: () => save({ hidden: [...hidden, key] }) });
+			if (hidden.length) {
+				items.push('-');
+				for (const [id, label] of links) if (hidden.includes(id))
+					items.push({ label: 'Show “' + label + '”', run: () => save({ hidden: hidden.filter((k) => k !== id) }) });
+			}
+		} else {
+			for (const [id, label] of links) {
+				const isHidden = hidden.includes(id);
+				items.push({
+					label: `${isHidden ? '   ' : '✓ '}${label}`,
+					run: () => save({ hidden: isHidden ? hidden.filter((k) => k !== id) : [...hidden, id] })
+				});
+			}
 		}
-		if (!key) for (const id of visible) {
-			items.push({ label:'Customize ' + name(id), run:() => options(event, id) });
-		}
-		for (const [id, label] of links) if (hidden.includes(id))
-			items.push({ label:'Show “' + label + '”', run:() => save({ hidden:hidden.filter(k => k !== id) }) });
-		items.push({ label:'Restore default sections', run:() => save({ order:[], hidden:[] }) });
+		items.push('-');
+		items.push({ label: 'Restore defaults', run: () => save({ order: [], hidden: [] }) });
 		menu = menuAt(event, items.length);
 	}
 </script>

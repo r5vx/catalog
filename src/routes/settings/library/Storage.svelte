@@ -4,7 +4,16 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	const r = $derived(data.report);
+	let resolved = $state<Awaited<PageData['report']> | null>(null);
+	$effect(() => {
+		let stale = false;
+		Promise.resolve(data.report).then((val) => {
+			if (!stale) resolved = val;
+		});
+		return () => { stale = true; };
+	});
+	const r = $derived(resolved ?? { library: 0, backups: 0, previews: 0, subtitles: 0, lookups: 0, appCache: 0, downloadsAhead: 0, limitMb: 500 });
+	const measuring = $derived(resolved === null);
 	/** What counts towards the limit: everything that can be had again. */
 	const kept = $derived(r.previews + r.subtitles + r.lookups + r.appCache);
 
@@ -23,7 +32,7 @@
 
 <div class="sections">
 	<section>
-		<div class="head"><h2>Kept to load faster</h2></div>
+		<div class="head"><h2>Kept to load faster{#if measuring} <span class="faint" style="font-size: 0.78rem; font-weight: 400;">· measuring…</span>{/if}</h2></div>
 		<p class="muted">
 			Saved copies that make things open faster. Clearing them loses nothing.
 		</p>

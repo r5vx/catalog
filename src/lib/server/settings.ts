@@ -59,6 +59,11 @@ export type Settings = {
 	hiddenTiles?: string;
 	hiddenSections?: string;
 	sectionOrder?: string;
+	/** What the Home hero slideshow shows: all, anime, movies, shows, cinemas, streaming. */
+	homeHero?: string;
+	homeHeroSize?: string;
+	homeLogos?: string;
+	titleBackdropSize?: string;
 	/** The library tabs in the order you dragged them into, comma separated. */
 	tabOrder?: string;
 	/** How the notes list is ordered: updated (default), created or title. */
@@ -86,6 +91,8 @@ export type Settings = {
 	febboxMore?: string;
 	/** Taking inventory (Settings → Owner) carries on when Catalog opens: 'top' or 'all' (src/lib/server/inventory.ts). */
 	inventoryOn?: string;
+	/** Last picked Inventory scope ('top' or 'all'), preserved across Stop and app restarts. */
+	inventoryScope?: string;
 	/** Each Febbox account's name or email as Febbox shows it, by account (febboxAccountOf), as JSON. */
 	febboxNames?: string;
 	/** The Random window's choices (src/routes/api/browse/random), as JSON { kind, deep, library }. */

@@ -100,31 +100,35 @@
 
 <style>
 	.scores {
-		display: flex;
+		display: inline-flex;
 		flex-wrap: wrap;
-		gap: 8px;
+		align-items: center;
+		gap: 8px 0;
+		width: fit-content;
+		max-width: 100%;
 	}
 
 	.score {
 		display: flex;
 		flex-direction: column;
 		gap: 1px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-sm);
-		padding: 7px 12px;
-		min-width: 72px;
+		padding: 2px 16px 2px 0;
+	}
+
+	.score + .score {
+		padding-left: 16px;
+		border-left: 1px solid var(--rule);
 	}
 
 	.value {
 		font-family: var(--display);
-		font-size: 1.15rem;
-		font-weight: 600;
+		font-size: 1.2rem;
+		font-weight: 700;
 		line-height: 1.1;
 	}
 
 	.of {
-		font-size: 0.68em;
+		font-size: 0.66em;
 		font-weight: 500;
 		color: var(--ink-faint);
 		margin-left: 1px;
@@ -146,11 +150,6 @@
 	}
 
 	/* Your own score is the one that's actually yours, so it stands out. */
-	.mine {
-		background: var(--accent-bg);
-		border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-	}
-
 	.mine .value {
 		color: var(--accent);
 	}

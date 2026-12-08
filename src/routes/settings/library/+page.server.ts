@@ -4,7 +4,7 @@ import { missingCount } from '$lib/server/backfill';
 import { desktopAvailable } from '$lib/server/pdf';
 import { dbPath, dataDir } from '$lib/server/db';
 import { updateSettings } from '$lib/server/settings';
-import { LIMITS, SHARES, storageReport, keepWithinLimit, tellAppItsShare, clearKept } from '$lib/server/storage';
+import { LIMITS, SHARES, storageReportAsync, keepWithinLimit, tellAppItsShare, clearKept, type StorageReport } from '$lib/server/storage';
 import { DOWNLOAD_LIMITS_GB, downloadsAheadLimitGb } from '$lib/server/episodeDownloads';
 import { onThisComputer } from '$lib/server/profile';
 import type { RequestEvent } from '@sveltejs/kit';
@@ -14,12 +14,21 @@ import type { PageServerLoad, Actions } from './$types';
 const canMoveData = (event: RequestEvent) => process.env.CATALOG_MOVE_DATA === '1' &&
 	Boolean(process.connected && process.send) && onThisComputer(event.request.headers, event.getClientAddress());
 
-let cachedReport: { at: number; value: ReturnType<typeof storageReport> } | null = null;
-function fastStorageReport() {
-	if (cachedReport && Date.now() - cachedReport.at < 30_000) return cachedReport.value;
-	const value = storageReport();
-	cachedReport = { at: Date.now(), value };
-	return value;
+let cachedReport: { at: number; value: StorageReport } | null = null;
+let inflightReport: Promise<StorageReport> | null = null;
+function fastStorageReportAsync(): Promise<StorageReport> {
+	if (cachedReport && Date.now() - cachedReport.at < 5 * 60_000) return Promise.resolve(cachedReport.value);
+	if (!inflightReport) {
+		inflightReport = storageReportAsync()
+			.then((value) => {
+				cachedReport = { at: Date.now(), value };
+				return value;
+			})
+			.finally(() => {
+				inflightReport = null;
+			});
+	}
+	return inflightReport;
 }
 
 export const load: PageServerLoad = async (event) => ({
@@ -33,8 +42,8 @@ export const load: PageServerLoad = async (event) => ({
 	dataDir,
 	canMoveData: canMoveData(event),
 
-	// Storage: what's kept to load faster, and the episodes downloaded ahead.
-	report: fastStorageReport(),
+	// Storage: streamed async so Settings → Library opens immediately without blocking on disk walks.
+	report: fastStorageReportAsync(),
 	limits: LIMITS.map((l) => ({ ...l })),
 	shares: { ...SHARES },
 	downloadLimits: [...DOWNLOAD_LIMITS_GB],

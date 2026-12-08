@@ -4,6 +4,9 @@
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
 	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { TITLE_BACKDROP_SIZES } from '$lib/homeSections';
 	import ScoreStrip from '$lib/ScoreStrip.svelte';
 	import Synopsis from '$lib/Synopsis.svelte';
 	import TagChips from '$lib/TagChips.svelte';
@@ -119,6 +122,42 @@
 			money(data.scores?.boxOffice)
 		].filter(Boolean)
 	);
+	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
+	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
+	let backdropAt = $state<{ x: number; y: number } | null>(null);
+	let backdropItems = $state<MenuItem[]>([]);
+	async function saveBackdropSize(size: string) {
+		backdropSize = size;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titleBackdropSize: size }) });
+		await invalidateAll();
+	}
+	async function saveHomeLogos(on: boolean) {
+		homeLogos = on;
+		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: on }) });
+		await invalidateAll();
+	}
+	function openBackdropMenu(event: MouseEvent) {
+		backdropItems = [
+			...TITLE_BACKDROP_SIZES.map((s) => ({
+				label: `${backdropSize === s.key ? '✓ ' : ''}Backdrop: ${s.label}`,
+				run: () => void saveBackdropSize(s.key)
+			})),
+			'-' as const,
+			{ label: `${homeLogos ? '✓ ' : ''}Custom title logos`, run: () => void saveHomeLogos(!homeLogos) }
+		];
+		backdropAt = menuAt(event, backdropItems.length);
+	}
+	let streamedArt = $state<{ url: string | null; logo: string | null } | null>(null);
+	$effect(() => {
+		streamedArt = null;
+		let stale = false;
+		data.heroArt?.then((art) => {
+			if (!stale && art) streamedArt = art;
+		});
+		return () => { stale = true; };
+	});
+	const heroBackdrop = $derived(streamedArt?.url ?? details.backdropUrl);
+	const heroLogo = $derived((streamedArt?.logo ?? data.titleLogo)?.replace('/t/p/original/', '/t/p/w500/') ?? null);
 </script>
 
 
@@ -126,13 +165,13 @@
 
 <BackBar href={data.back} />
 
-<article class:has-backdrop={Boolean(details.backdropUrl)}>
-	{#if details.backdropUrl}
-		<div class="hero-backdrop" aria-hidden="true">
-			<img src={details.backdropUrl} alt="" />
+<article class:has-backdrop={Boolean(heroBackdrop)} data-backdrop-size={backdropSize}>
+	{#if heroBackdrop}
+		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={openBackdropMenu}>
+			<img src={heroBackdrop} alt="" />
 		</div>
 	{/if}
-	<header>
+	<header oncontextmenu={openBackdropMenu}>
 		<div class="poster">
 			{#if details.posterUrl}
 				<img src={details.posterUrl} alt="" />
@@ -142,19 +181,23 @@
 		</div>
 
 		<div class="meta">
-			{#if data.ownList}
-				<p class="eyebrow" class:faint={!listStatus}>{listStatus ? `On your list · ${listLabel}` : 'Not on your list'}</p>
-			{:else if data.ownedEntryId}
-				<p class="eyebrow">In your library</p>
+			{#if page.data.homeLogos !== false && heroLogo}
+				<img class="title-logo" src={heroLogo} alt={details.title} />
 			{:else}
-				<p class="eyebrow faint">Not in your library</p>
+				<h1>{details.title}</h1>
 			{/if}
-			<h1>{details.title}</h1>
 			{#if details.altTitle && details.altTitle !== details.title}
 				<p class="alt muted">{details.altTitle}</p>
 			{/if}
 
-			<p class="facts faint tabular">{facts.join(' · ')}</p>
+			<div class="facts-row">
+				{#if data.ownList && listStatus}
+					<span class="in-lib-tag">✓ {listLabel}</span>
+				{:else if data.ownedEntryId}
+					<span class="in-lib-tag">✓ In library</span>
+				{/if}
+				<span class="facts-line tabular">{facts.join(' · ')}</span>
+			</div>
 
 			<ScoreStrip
 				site={details.externalRating}
@@ -181,8 +224,11 @@
 							onpointerleave={watchWarm.stop}
 							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
 							onblur={watchWarm.stop}
-							class="btn action-chip btn-primary"
-						>▶ Watch</a>
+							class="btn-hero-watch"
+						>
+							<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+							<span>Watch</span>
+						</a>
 					{:else if watchAvailable === false}
 						<span class="btn action-chip btn-watch unavailable">Not available</span>
 					{:else}
@@ -194,14 +240,14 @@
 				{/if}
 
 				{#if data.ownedEntryId}
-					<a class="btn action-chip library-link" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">View library entry →</a>
+					<a class="btn-glass-pill" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
 				{:else if addedId}
 					<span class="add-done">
-						Added! <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">View entry</a>
+						✓ Added · <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
 					</span>
 				{:else}
 					<details class="library-menu" bind:open={libraryMenu}>
-						<summary class="btn action-chip">{listStatus ? `Change status · ${listLabel}` : data.ownList ? '+ Save to my list' : '+ Save to library'}</summary>
+						<summary class="btn-glass-pill">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'}</summary>
 						<div class="choices" aria-label="Library status">
 							{#each STATUSES as option (option.value)}
 								<button type="button" disabled={addBusy} onclick={async () => { await addToLibrary(option.value); if (!addError) libraryMenu = false; }}>{option.label}</button>
@@ -226,14 +272,23 @@
 	<CastRow
 		cast={data.cast.map((person) => ({ ...person, id: person.entryPersonId }))}
 		back={page.url.pathname + page.url.search}
+		animeTitle={details.categorySlug === 'anime' ? (details.title ?? null) : null}
 	/>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
 		<EpisodeRatings source={data.source} sourceId={data.sourceId} title={details.title ?? ''} />
 	{/if}
 
-	<!-- The extras, closed until wanted, so the page shows the title first. -->
-	<Fold title="More about it" sub={aboutSub}>
+	<section class="about-card">
+		<div class="about-head">
+			<h2 class="label">Details &amp; streaming</h2>
+			{#if details.homepage}
+				<a class="about-link" href={details.homepage} target="_blank" rel="noreferrer">
+					{data.source === 'anilist' ? 'AniList' : 'Official site'} &rarr;
+				</a>
+			{/if}
+		</div>
+
 		<WhereToWatch
 			source={data.source}
 			sourceId={data.sourceId}
@@ -242,24 +297,18 @@
 		/>
 
 		{#if data.scores?.awards}
-			<section class="awards">
-				<h2 class="label">Awards</h2>
+			<div class="awards">
+				<h3 class="label">Awards</h3>
 				<p class="muted">{data.scores.awards}</p>
-			</section>
+			</div>
 		{/if}
 
 		<TagChips tags={details.tags} />
-
-		{#if details.homepage}
-			<p class="away">
-				<a href={details.homepage} target="_blank" rel="noreferrer">Open on
-					{data.source === 'anilist' ? 'AniList' : 'the official site'} &rarr;</a
-				>
-			</p>
-		{/if}
-	</Fold>
+	</section>
 	<MoreLikeThis source={data.source} sourceId={data.sourceId} title={details.title ?? ''} />
 </article>
+
+{#if backdropAt}<ContextMenu at={backdropAt} items={backdropItems} close={() => (backdropAt = null)} />{/if}
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
@@ -326,7 +375,103 @@
 		font-size: 0.87rem;
 	}
 
-	.title-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; }
+	.facts-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.facts-line {
+		font-size: 0.9rem;
+		color: var(--ink-soft);
+	}
+
+	.in-lib-tag {
+		padding: 2px 10px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--good) 15%, transparent);
+		border: 1px solid color-mix(in srgb, var(--good) 40%, transparent);
+		color: var(--good);
+		font-size: 0.76rem;
+		font-weight: 600;
+	}
+
+	.title-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; margin-top: 4px; }
+
+	.btn-hero-watch {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 11px 26px;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: 0.95rem;
+		font-weight: 700;
+		text-decoration: none;
+		box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
+		transition: transform 0.15s ease, filter 0.15s ease;
+	}
+	.btn-hero-watch:hover {
+		filter: brightness(1.08);
+		transform: translateY(-1px);
+	}
+
+	.btn-glass-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 10px 18px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--surface) 82%, transparent);
+		backdrop-filter: blur(10px);
+		-webkit-backdrop-filter: blur(10px);
+		border: 1px solid var(--rule-firm);
+		color: var(--ink);
+		font: inherit;
+		font-size: 0.88rem;
+		font-weight: 600;
+		text-decoration: none;
+		cursor: pointer;
+		list-style: none;
+		transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+	}
+	.btn-glass-pill::-webkit-details-marker { display: none; }
+	.btn-glass-pill:hover {
+		border-color: var(--accent);
+		background: var(--surface-2);
+		transform: translateY(-1px);
+	}
+
+	.about-card {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		padding: 18px 20px;
+		border: 1px solid var(--rule);
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--surface) 80%, transparent);
+		backdrop-filter: blur(8px);
+		-webkit-backdrop-filter: blur(8px);
+	}
+
+	.about-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+	}
+
+	.about-head .label { margin: 0; }
+
+	.about-link {
+		font-size: 0.84rem;
+		font-weight: 600;
+		color: var(--accent);
+		text-decoration: none;
+	}
+	.about-link:hover { text-decoration: underline; text-underline-offset: 2px; }
 
 	.btn-watch {
 		display: inline-flex;
@@ -369,10 +514,9 @@
 
 
 	.library-menu { position:relative; }
-	.library-menu summary, .library-link { font-weight:600; color:var(--ink); }
-	.choices { position:absolute; z-index:3; top:100%; left:0; min-width:9rem; display:grid; padding:.3rem; border:1px solid var(--rule); border-radius:var(--radius); background:var(--surface); }
-	.choices button { text-align:left; padding:.55rem; color:inherit; background:none; border:0; cursor:pointer; }
-	.choices button:hover, .choices button:focus-visible { background:var(--surface-2); }
+	.choices { position:absolute; z-index:4; top:calc(100% + 6px); left:0; min-width:11rem; display:grid; gap:2px; padding:6px; border:1px solid var(--rule-firm); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
+	.choices button { text-align:left; padding:8px 12px; border-radius:8px; color:inherit; font:inherit; font-size:0.86rem; background:none; border:0; cursor:pointer; }
+	.choices button:hover, .choices button:focus-visible { background:var(--accent-bg); color:var(--accent); }
 
 	.add-done {
 		font-size: 0.9rem;
@@ -439,21 +583,32 @@
 
 	.hero-backdrop {
 		position: relative;
-		margin: -18px 0 0;
-		height: clamp(104px, 17vw, 212px);
+		width: 100vw;
+		margin: 0 0 -170px calc(50% - 50vw);
+		height: clamp(320px, 52vh, 540px);
 		overflow: hidden;
-		border-radius: 16px 16px 0 0;
-		pointer-events: none;
 		z-index: 0;
+	}
+	article[data-backdrop-size='compact'] .hero-backdrop {
+		height: clamp(220px, 34vh, 360px);
+		margin-bottom: -120px;
+	}
+	article[data-backdrop-size='large'] .hero-backdrop {
+		height: clamp(460px, 70vh, 740px);
+		margin-bottom: -210px;
+	}
+	article[data-backdrop-size='full'] .hero-backdrop {
+		height: clamp(600px, 90vh, 960px);
+		margin-bottom: -240px;
 	}
 
 	.hero-backdrop img {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		object-position: center 22%;
-		opacity: 0.8;
-		filter: saturate(1.08);
+		object-position: center 20%;
+		opacity: 0.92;
+		filter: saturate(1.06);
 	}
 
 	.hero-backdrop::after {
@@ -461,8 +616,20 @@
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(to bottom, transparent 45%, var(--paper) 100%),
-			linear-gradient(to right, var(--paper) 0%, transparent 18%, transparent 82%, var(--paper) 100%);
+			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 78%, transparent) 24%, color-mix(in srgb, var(--paper) 22%, transparent) 58%, transparent 88%),
+			linear-gradient(to right, color-mix(in srgb, var(--paper) 72%, transparent) 0%, color-mix(in srgb, var(--paper) 26%, transparent) 34%, transparent 66%);
+	}
+
+	.title-logo {
+		display: block;
+		max-width: min(460px, 90%);
+		max-height: clamp(100px, 16vw, 190px);
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		object-position: left center;
+		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.7));
+		margin: 0 0 4px;
 	}
 
 	article.has-backdrop .facts, article.has-backdrop .eyebrow.faint { color: var(--ink-soft); }
@@ -470,6 +637,10 @@
 	article.has-backdrop > header {
 		position: relative;
 		z-index: 1;
+	}
+
+	article.has-backdrop .poster {
+		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 	}
 
 </style>

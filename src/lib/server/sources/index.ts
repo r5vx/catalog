@@ -11,7 +11,10 @@
  * Only anime is looked up (TMDB: Japanese, animation).
  */
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
-import { fetchRomajiTitle } from '../metadata/anilist';
+import { fetchRomajiTitle, fetchAnimeFilmMalId } from '../metadata/anilist';
+import { isAnimeFilm } from '../animeFilm';
+import { searchAnipm, anipmBootstrap, anipmCopies, type AnipmItem } from './anipm';
+import { searchAnimesuge, animesugeShowId, animesugeShowInfo, animesugeEpisodes, animesugeServers, animesugeCopies, type AnimesugeEntry } from './animesuge';
 import { tmdbGet } from '../metadata/tmdb';
 import { anilistResting } from '../metadata/anilistNodes';
 import { timed, type ResolveTiming } from '../resolveTiming';
@@ -288,10 +291,10 @@ function copiesOf(id: number, e: AniwaveEpisode, name: string, picture: AniwaveP
  * Aniwave has nothing that's certainly it.
  */
 export async function aniwaveFilm(title: string, year: string): Promise<FileOption[] | null> {
-	// Only anime is on Aniwave: a film AniList doesn't know isn't looked for.
+	// Only anime is on Aniwave: skip live-action films without hitting Aniwave.
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
-	if (!romaji) return null;
-	const asked = [title, ...(romaji !== title ? [romaji] : [])];
+	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
 	const wanted = new Set(asked.map((t) => words(t).join(' ')));
 	const results = (await Promise.all(asked.map(searchAniwave))).flat();
 	const entry = results.find(
@@ -307,8 +310,111 @@ export async function aniwaveFilm(title: string, year: string): Promise<FileOpti
 	return files.length ? files : null;
 }
 
+/**
+ * An anime film (or one-off OVA/special) on HiAnime, by its MyAnimeList id (Japanese audio + English dub).
+ * Null when AniList doesn't know it as an anime film or HiAnime doesn't have episode 1.
+ */
+export async function hianimeFilm(title: string, year: string): Promise<FileOption[] | null> {
+	const mal = await fetchAnimeFilmMalId(title, year).catch(() => null);
+	if (!mal) return null;
+	const [sub, dub] = await Promise.all([hianimeHas(mal, 'sub'), hianimeHas(mal, 'dub')]);
+	if (!sub && !dub) return null;
+	const files = hianimeCopies(mal, 1, { sub, dub });
+	return files.length ? files : null;
+}
+
+/**
+ * An anime film (or one-off OVA/special) on KickAssAnime, by exact English or Japanese name and year.
+ * Null when AniList doesn't know it or KickAssAnime has no playable copy.
+ */
+export async function kaaFilm(title: string, year: string): Promise<FileOption[] | null> {
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
+	const romaji = await fetchRomajiTitle(title).catch(() => null);
+	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
+	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const results = (await Promise.all(asked.map(searchKaa))).flat();
+	const entry = results.find(
+		(e) =>
+			/^(movie|ova|special|tv special|ona)$/i.test(e.type.trim()) &&
+			[e.name, e.en].some((n) => n && wanted.has(words(n).join(' '))) &&
+			(!year || !e.start || Math.abs(Number(e.start.slice(0, 4)) - Number(year)) <= 1)
+	);
+	if (!entry) return null;
+	const [subEps, dubEps] = await Promise.all([
+		kaaEpisodes(entry.slug, 'ja-JP'),
+		kaaEpisodes(entry.slug, 'en-US')
+	]);
+	const subSlug = subEps[0]?.slug ?? null;
+	const dubSlug = dubEps[0]?.slug ?? null;
+	const files = kaaCopies(entry.slug, subEps[0]?.number ?? dubEps[0]?.number ?? 1, subSlug, dubSlug);
+	return files.length ? files : null;
+}
+
 /** An episode's copies on Aniwave, and its name there (an OVA's own name, for the Specials tab). */
 export type AniwaveCopies = { files: FileOption[]; name?: string };
+
+/**
+ * An anime film (or one-off OVA/special) on AniPM, by exact English or Japanese name and year.
+ */
+export async function anipmFilm(title: string, year: string): Promise<FileOption[] | null> {
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
+	const romaji = await fetchRomajiTitle(title).catch(() => null);
+	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
+	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const results = (await Promise.all(asked.map(searchAnipm))).flat();
+	const seen = new Set<number>();
+	const unique: AnipmItem[] = [];
+	for (const e of results) {
+		if (!seen.has(e.id)) {
+			seen.add(e.id);
+			unique.push(e);
+		}
+	}
+	const entry = unique.find(
+		(e) =>
+			/^(movie|ova|special|ona)$/i.test(e.type.trim()) &&
+			[e.title, e.native].filter(Boolean).some((n) => wanted.has(words(n).join(' '))) &&
+			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
+	);
+	if (!entry) return null;
+	const boot = await anipmBootstrap(entry.id, 1, 'sub', entry.source);
+	if (!boot || (!boot.availability.sub && !boot.availability.dub)) return null;
+	return anipmCopies(entry.id, 1, boot.availability, entry.source);
+}
+
+/**
+ * An anime film (or one-off OVA/special) on AnimeSuge, by exact English or Japanese name and year.
+ */
+export async function animesugeFilm(title: string, year: string): Promise<FileOption[] | null> {
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
+	const romaji = await fetchRomajiTitle(title).catch(() => null);
+	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
+	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const results = (await Promise.all(asked.map(searchAnimesuge))).flat();
+	const seen = new Set<string>();
+	const unique: AnimesugeEntry[] = [];
+	for (const e of results) {
+		if (!seen.has(e.slug)) {
+			seen.add(e.slug);
+			unique.push(e);
+		}
+	}
+	const entry = unique.find(
+		(e) =>
+			(!e.type || /^(movie|ova|special|ona)$/i.test(e.type.trim())) &&
+			[e.name, e.jp].filter(Boolean).some((n) => wanted.has(words(n).join(' '))) &&
+			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
+	);
+	if (!entry) return null;
+	const showId = await animesugeShowId(entry.slug);
+	if (!showId) return null;
+	const eps = await animesugeEpisodes(showId);
+	const dataIds = eps.get(1);
+	if (!dataIds) return null;
+	const servers = await animesugeServers(dataIds);
+	if (!servers.sub && !servers.dub) return null;
+	return animesugeCopies(showId, 1, { sub: Boolean(servers.sub), dub: Boolean(servers.dub) });
+}
 
 /**
  * Aniwave's copies of a show's episodes, by "season-episode": a Japanese-audio file (S-Sub,
@@ -577,10 +683,10 @@ export async function allanimeFiles(show: TmdbShow, title: string, wait: number,
 
 /* ------------------------------------------------ KickAssAnime */
 
-type KaaPlaced = Placed & { slug: string };
+type KaaPlaced = Placed & { slug: string; label?: string; film?: boolean };
 
 async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
-	const key = `kaa-placed|${show.id}`;
+	const key = `kaa-placed-v3|${show.id}`;
 	const known = saved<KaaPlaced[]>(key, 6 * HOUR);
 	if (known?.length) return known;
 
@@ -591,7 +697,7 @@ async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
 		for (const entry of results) found.set(entry.slug, entry);
 	}
 	const series = [...found.values()].filter((e) => /^(tv|ona)$/i.test(e.type.trim()));
-	const detailed = await Promise.all(series.slice(0, 8).map((e) => kaaShowDetails(e.slug)));
+	const detailed = await Promise.all(series.slice(0, 10).map((e) => kaaShowDetails(e.slug)));
 	const items = detailed.filter((d): d is NonNullable<typeof d> => Boolean(d));
 	const candidates: Candidate[] = items.map((e) => ({
 		key: e.slug,
@@ -601,6 +707,25 @@ async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
 		count: async () => (await kaaEpisodes(e.slug, 'ja-JP')).length || (await kaaEpisodes(e.slug, 'en-US')).length
 	}));
 	const placed: KaaPlaced[] = (await place(show, names, candidates)).map((p) => ({ ...p, slug: p.key }));
+
+	// OVAs, specials and films → Season 0 (Specials tab), ordered chronologically.
+	const titleWords = names.map(words);
+	const extras = [...found.values()]
+		.filter((e) => /^(ova|special|tv special|movie)$/i.test(e.type.trim()))
+		.filter((e) => [e.name, e.en].some((n) => n && titleWords.some((t) => startsWith(words(n), t))))
+		.sort((a, b) => Date.parse(a.start ?? '9999-01-01') - Date.parse(b.start ?? '9999-01-01'))
+		.slice(0, 12);
+	const extraCounts = await Promise.all(
+		extras.map(async (e) => (await kaaEpisodes(e.slug, 'ja-JP')).length || (await kaaEpisodes(e.slug, 'en-US')).length)
+	);
+	let next = 0;
+	extras.forEach((e, i) => {
+		if (!extraCounts[i]) return;
+		const film = /^movie$/i.test(e.type.trim());
+		placed.push({ key: e.slug, slug: e.slug, season: 0, offset: next, label: e.en || e.name, ...(film ? { film } : {}) });
+		next += extraCounts[i];
+	});
+
 	if (placed.length && !anilistResting()) saveOrderCache(key, placed, Date.now());
 	return placed;
 }
@@ -632,5 +757,173 @@ export async function kaaFiles(show: TmdbShow, title: string, wait: number, onPe
 		console.warn(`[kaa] timed out after ${wait} ms for "${title}" (${out.size} episodes so far)`);
 		onPending?.();
 	}
+	return new Map(out);
+}
+
+/* ------------------------------------------------ AniPM */
+
+/** Align a year-only release date to the matching TMDB season air date so Spring/Summer/Fall anime fit place()'s 60-day window. */
+function seasonDateForYear(show: TmdbShow, year: number | null): string | null {
+	if (!year) return null;
+	const y = String(year);
+	return show.seasons.find((s) => s.number > 0 && s.airDate?.startsWith(y))?.airDate ?? `${y}-07-01`;
+}
+
+type AnipmPlaced = Placed & { id: number; source: 'anilist' | 'settlar'; label?: string; film?: boolean };
+
+async function placeAnipm(show: TmdbShow, title: string): Promise<AnipmPlaced[]> {
+	const key = `anipm-placed-v5|${show.id}`;
+	const known = saved<AnipmPlaced[]>(key, 6 * HOUR);
+	if (known?.length) return known;
+
+	const found = new Map<string, AnipmItem>();
+	const names = await namesFor(show, title);
+	const terms = searchTerms(show, title, names).slice(0, 6);
+	for (const results of await Promise.all(terms.map(searchAnipm))) {
+		for (const entry of results) found.set(`${entry.source}|${entry.id}`, entry);
+	}
+	const series = [...found.values()].filter((e) => /^(tv|ona)$/i.test(e.type.trim()));
+	const candidates: Candidate[] = series.slice(0, 10).map((e) => ({
+		key: `${e.source}|${e.id}`,
+		names: [e.title, e.native].filter(Boolean),
+		type: e.type,
+		start: seasonDateForYear(show, e.year),
+		count: async () => (await anipmBootstrap(e.id, 1, 'sub', e.source))?.episodes.length ?? 0
+	}));
+	const placed: AnipmPlaced[] = (await place(show, names, candidates)).map((p) => {
+		const [src, idStr] = p.key.split('|');
+		return { ...p, source: src === 'anilist' ? 'anilist' : 'settlar', id: Number(idStr) };
+	});
+
+	// OVAs, specials and films → Season 0 (Specials tab), ordered chronologically.
+	const titleWords = names.map(words);
+	const extras = [...found.values()]
+		.filter((e) => /^(ova|special|tv special|movie)$/i.test(e.type.trim()))
+		.filter((e) => [e.title, e.native].some((n) => n && titleWords.some((t) => startsWith(words(n), t))))
+		.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999))
+		.slice(0, 12);
+	const extraCounts = await Promise.all(
+		extras.map(async (e) => {
+			const boot = await anipmBootstrap(e.id, 1, 'sub', e.source);
+			if (!boot || (!boot.availability.sub && !boot.availability.dub)) return 0;
+			return boot.episodes.length || 1;
+		})
+	);
+	let next = 0;
+	extras.forEach((e, i) => {
+		if (!extraCounts[i]) return;
+		const film = /^movie$/i.test(e.type.trim());
+		placed.push({ key: `${e.source}|${e.id}`, source: e.source, id: e.id, season: 0, offset: next, label: e.title, ...(film ? { film } : {}) });
+		next += extraCounts[i];
+	});
+
+	if (placed.length && !anilistResting()) saveOrderCache(key, placed, Date.now());
+	return placed;
+}
+
+/** AniPM's copies of a show's episodes, by "season-episode": Japanese audio and English dub. */
+export async function anipmFiles(show: TmdbShow, title: string, wait: number, onPending?: () => void): Promise<Map<string, FileOption[]>> {
+	const out = new Map<string, FileOption[]>();
+	if (!show.anime) return out;
+	let done = false;
+	const work = (async () => {
+		const placed = await placeAnipm(show, title);
+		for (const p of placed) {
+			const boot = await anipmBootstrap(p.id, 1, 'sub', p.source);
+			if (!boot || (!boot.availability.sub && !boot.availability.dub)) continue;
+			const nums = boot.episodes.length ? boot.episodes : [1];
+			for (const ep of nums) {
+				const episode = p.offset + ep;
+				const files = anipmCopies(p.id, ep, boot.availability, p.source);
+				if (files.length) out.set(`${p.season}-${episode}`, files);
+			}
+		}
+	})().catch((error) => console.warn('[anipm] could not list:', error)).finally(() => { done = true; });
+	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, wait))]);
+	if (!done) onPending?.();
+	return new Map(out);
+}
+
+/* ------------------------------------------------ AnimeSuge */
+
+type AnimesugePlaced = Placed & { slug: string; showId: number; label?: string; film?: boolean };
+
+async function placeAnimesuge(show: TmdbShow, title: string): Promise<AnimesugePlaced[]> {
+	const key = `animesuge-placed-v4|${show.id}`;
+	const known = saved<AnimesugePlaced[]>(key, 6 * HOUR);
+	if (known?.length) return known;
+
+	const found = new Map<string, AnimesugeEntry>();
+	const names = await namesFor(show, title);
+	const terms = searchTerms(show, title, names).slice(0, 6);
+	for (const results of await Promise.all(terms.map(searchAnimesuge))) {
+		for (const entry of results) found.set(entry.slug, entry);
+	}
+	const series = [...found.values()].filter((e) => !e.type || /^(tv|ona)$/i.test(e.type.trim()));
+	const withInfo = await Promise.all(
+		series.slice(0, 10).map(async (e) => ({ ...e, info: await animesugeShowInfo(e.slug) }))
+	);
+	const valid = withInfo.filter((e): e is AnimesugeEntry & { info: { id: number; start: string | null } } => Boolean(e.info?.id));
+	const candidates: Candidate[] = valid.map((e) => ({
+		key: `${e.info.id}|${e.slug}`,
+		names: [e.name, e.jp].filter(Boolean),
+		type: e.type || 'TV',
+		start: e.info.start ?? seasonDateForYear(show, e.year),
+		count: async () => (await animesugeEpisodes(e.info.id)).size
+	}));
+	const placed: AnimesugePlaced[] = (await place(show, names, candidates)).map((p) => {
+		const [idStr, ...rest] = p.key.split('|');
+		return { ...p, showId: Number(idStr), slug: rest.join('|') };
+	});
+
+	// OVAs, specials and films → Season 0 (Specials tab), ordered chronologically.
+	const titleWords = names.map(words);
+	const extras = [...found.values()]
+		.filter((e) => /^(ova|special|tv special|movie)$/i.test((e.type ?? '').trim()))
+		.filter((e) => [e.name, e.jp].some((n) => n && titleWords.some((t) => startsWith(words(n), t))))
+		.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999))
+		.slice(0, 12);
+	const extraWithInfo = await Promise.all(
+		extras.map(async (e) => {
+			const info = await animesugeShowInfo(e.slug);
+			const count = info?.id ? (await animesugeEpisodes(info.id)).size : 0;
+			return { ...e, info, count };
+		})
+	);
+	let next = 0;
+	for (const e of extraWithInfo) {
+		if (!e.info?.id || !e.count) continue;
+		const film = /^movie$/i.test((e.type ?? '').trim());
+		placed.push({ key: `${e.info.id}|${e.slug}`, showId: e.info.id, slug: e.slug, season: 0, offset: next, label: e.name, ...(film ? { film } : {}) });
+		next += e.count;
+	}
+
+	if (placed.length && !anilistResting()) saveOrderCache(key, placed, Date.now());
+	return placed;
+}
+
+/** AnimeSuge's copies of a show's episodes, by "season-episode": Japanese audio and English dub. */
+export async function animesugeFiles(show: TmdbShow, title: string, wait: number, onPending?: () => void): Promise<Map<string, FileOption[]>> {
+	const out = new Map<string, FileOption[]>();
+	if (!show.anime) return out;
+	let done = false;
+	const work = (async () => {
+		const placed = await placeAnimesuge(show, title);
+		for (const p of placed) {
+			const eps = await animesugeEpisodes(p.showId);
+			const firstData = eps.get(1) ?? eps.values().next().value;
+			if (!firstData) continue;
+			const servers = await animesugeServers(firstData);
+			const avail = { sub: Boolean(servers.sub), dub: Boolean(servers.dub) };
+			if (!avail.sub && !avail.dub) continue;
+			for (const ep of eps.keys()) {
+				const episode = p.offset + ep;
+				const files = animesugeCopies(p.showId, ep, avail);
+				if (files.length) out.set(`${p.season}-${episode}`, files);
+			}
+		}
+	})().catch((error) => console.warn('[animesuge] could not list:', error)).finally(() => { done = true; });
+	await Promise.race([work, new Promise((resolve) => setTimeout(resolve, wait))]);
+	if (!done) onPending?.();
 	return new Map(out);
 }

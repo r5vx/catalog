@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { mixWeekly } from '$lib/mixWeekly';
+	import { isHomeHeroMode, type HomeHeroMode } from '$lib/homeSections';
 	import TvRow from '$lib/tv/TvRow.svelte';
 	import TvCard from '$lib/tv/TvCard.svelte';
 	import { fromContinue, type Tile } from '$lib/tv/tiles';
@@ -23,12 +25,26 @@
 	let lists = $state<Partial<Record<Name, List>>>({});
 	let selected = $state<string | null>(null);
 	let continueTiles = $state<Tile[]>([]);
+	let heroBackdrops = $state<Record<string, string | null | undefined>>(data.initialHeroBackdrops ?? {});
+	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
+	const homeHero = $derived<HomeHeroMode>(isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all');
+	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	const all = $derived(Object.values(lists).flatMap((list) => list?.items ?? []));
-	const hero = $derived(mixWeekly((['streaming', 'shows', 'cinemas', 'anime'] as const).map(key =>
+	const heroBuckets = $derived<readonly ('streaming' | 'shows' | 'cinemas' | 'anime')[]>(
+		homeHero === 'anime' ? ['anime']
+		: homeHero === 'movies' ? ['streaming', 'cinemas']
+		: homeHero === 'shows' ? ['shows']
+		: homeHero === 'cinemas' ? ['cinemas']
+		: homeHero === 'streaming' ? ['streaming']
+		: ['streaming', 'shows', 'cinemas', 'anime']
+	);
+	const hero = $derived(mixWeekly(heroBuckets.map(key =>
 		[...(lists[key]?.items ?? [])].sort((a, b) => b.popularity - a.popularity)), 6));
 	const continuing = $derived(continueTiles.find((item) => item.href === selected));
 	const featured = $derived(continuing ? { ...continuing, backdrop: null, overview: continuing.overview ?? '', date: '', what: continuing.meta }
 		: all.find((item) => item.href === selected) ?? hero[0]);
+	const featuredArt = $derived(featured ? (heroBackdrops[featured.key] ?? featured.backdrop ?? featured.poster) : null);
+	const featuredLogo = $derived(featured && homeLogos ? heroLogos[featured.key] : undefined);
 	const pending = $derived(sections.some((section) => !lists[section.key]));
 
 	$effect(() => {
@@ -39,6 +55,10 @@
 		let stale = false;
 		lists = {};
 		continueTiles = [];
+		heroBackdrops = data.initialHeroBackdrops ?? {};
+		heroLogos = data.initialHeroLogos ?? {};
+		data.heroBackdrops?.then((b) => { if (!stale && Object.keys(b).length) heroBackdrops = b; });
+		data.heroLogos?.then((l) => { if (!stale && Object.keys(l).length) heroLogos = l; });
 		watchList.then((result) => { if (!stale) lists.watchList = result; });
 		resume.then((items) => { if (!stale) continueTiles = items.map((item) => fromContinue(item)); });
 		for (const key of ['anime', 'streaming', 'cinemas', 'shows'] as const) {
@@ -87,14 +107,17 @@
 
 <div class="screen">
 	<header class="hero" data-tv-row>
-		{#if featured?.backdrop || featured?.poster}<img class="art" src={featured.backdrop ?? featured.poster} alt="" />{/if}
+		{#if featuredArt}<img class="art" src={featuredArt} alt="" />{/if}
 		<div class="shade"></div>
 		<button type="button" class="featured" data-tv-item data-tv-autofocus data-tv-carousel={hero.length > 1 || undefined}
 			aria-disabled={!featured} aria-label={featured ? `Open ${featured.title}` : 'Home'}
 			onclick={() => { if (featured) goto(featured.href); }} {@attach carousel}>
 			<span class="eyebrow">{short(data.week.start)} – {short(data.week.today)}</span>
-			<span class="heading">Home</span>
-			<strong>{featured?.title ?? (pending ? 'Loading…' : 'Nothing new this week.')}</strong>
+			{#if featuredLogo}
+				<img class="hero-logo" src={featuredLogo} alt={featured?.title ?? ''} />
+			{:else}
+				<strong>{featured?.title ?? (pending ? 'Loading…' : 'Nothing new this week.')}</strong>
+			{/if}
 			{#if featured}<span class="meta">{featured.date ? `${day(featured.date)} · ` : ''}{featured.what}</span>{/if}
 			{#if featured?.overview}<span class="overview">{featured.overview}</span>{/if}
 			{#if hero.length > 1}
@@ -138,12 +161,12 @@
 <style>
 	.screen { position: absolute; inset: 0; display: flex; flex-direction: column; }
 	.hero { position: relative; flex: none; height: 44vh; overflow: hidden; }
-	.art { position: absolute; inset: 0 0 0 auto; width: 65%; height: 100%; object-fit: cover; opacity: 0.55; }
-	.shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--paper) 25%, transparent 85%), linear-gradient(0deg, var(--paper), transparent 65%); }
+	.art { position: absolute; inset: 0 0 0 auto; width: 78%; height: 100%; object-fit: cover; object-position: center 22%; opacity: 0.82; }
+	.shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--paper) 22%, color-mix(in srgb, var(--paper) 50%, transparent) 46%, transparent 82%), linear-gradient(0deg, var(--paper) 0%, transparent 55%); }
 	.featured { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4vw; width: 64%; margin: 1vh 1vw; padding: 1vw; border: 0.2vw solid transparent; border-radius: 0.6vw; background: transparent; color: var(--ink); text-align: left; }
 	.featured:focus, .featured:global(.tv-focused) { border-color: var(--ink); outline: none; }
-	.eyebrow { font-size: 1.1vw; text-transform: uppercase; letter-spacing: 0.12em; }
-	.heading { font-family: var(--display); font-size: 2.2vw; line-height: 1.1; }
+	.eyebrow { font-size: 1.05vw; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-soft); }
+	.hero-logo { display: block; max-width: min(32vw, 460px); max-height: 11vh; width: auto; height: auto; object-fit: contain; object-position: left center; filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.75)); margin: 0.2vw 0; }
 	strong { font-family: var(--display); font-size: 2.6vw; line-height: 1.1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 	.meta { font-size: 1.1vw; color: var(--ink-soft); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.overview { font-size: 1.15vw; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }

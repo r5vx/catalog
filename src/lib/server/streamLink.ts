@@ -12,6 +12,9 @@ import { movyStream, parseMovyShareKey } from './sources/movy';
 import { hianimeStream, parseHianimeShareKey } from './sources/hianime';
 import { vidfastStream, parseVidfastShareKey } from './sources/vidfast';
 import { riveStream, parseRiveShareKey } from './sources/rive';
+import { vixsrcStream, parseVixsrcShareKey } from './sources/vixsrc';
+import { anipmStream, parseAnipmShareKey } from './sources/anipm';
+import { animesugeStream, parseAnimesugeShareKey } from './sources/animesuge';
 import { xumoStream, parseXumoShareKey } from './sources/xumo';
 import { archiveStream } from './sources/archive';
 import { discoveredArchiveStream } from './sources/freeFilms';
@@ -78,6 +81,13 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 	if (parseRiveShareKey(shareKey)) {
 		const playlist = await riveStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Rive', 'Rive has nothing for this right now') };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
+	}
+
+	// Vixsrc: found by its own page, out of sight (sources/vixsrc.ts); played through the relay.
+	if (parseVixsrcShareKey(shareKey)) {
+		const playlist = await vixsrcStream(shareKey, refresh);
+		if (!playlist) return { url: '', debug: await nothingFrom('Vixsrc', 'Vixsrc has nothing for this right now') };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
 	}
 
@@ -149,6 +159,20 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 	if (parseKaaShareKey(shareKey)) {
 		const found = await kaaStream(shareKey, refresh);
 		if (!found.url) return { url: '', debug: await nothingFrom('KickAssAnime', found.why) };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}` };
+	}
+
+	// AniPM (sources/anipm.ts): JSON API + hidden embed HLS capture through the relay.
+	if (parseAnipmShareKey(shareKey)) {
+		const found = await anipmStream(shareKey, refresh);
+		if (!found.url) return { url: '', debug: await nothingFrom('AniPM', found.why) };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}` };
+	}
+
+	// AnimeSuge (sources/animesuge.ts): AJAX API + hidden embed HLS capture through the relay.
+	if (parseAnimesugeShareKey(shareKey)) {
+		const found = await animesugeStream(shareKey, refresh);
+		if (!found.url) return { url: '', debug: await nothingFrom('AnimeSuge', found.why) };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}` };
 	}
 
