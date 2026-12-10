@@ -14,10 +14,19 @@
  */
 import { hostname, networkInterfaces } from 'node:os';
 import { db } from './db';
-import { readSettings, updateSettings } from './settings';
+import { readSettings, updateSettings, type Settings } from './settings';
 import { listProfiles } from './db/queries';
 import { WATCHED_SQL } from '$lib/constants';
+import { libraryStats } from './profileStats';
 import { appVersion } from './updater';
+import { reportContext } from './reportContext';
+import { readLook } from '$lib/look';
+import { readCustomTheme } from '$lib/customTheme';
+import { DEFAULT_ACCENT } from '$lib/accent';
+import { backgroundFrom } from '$lib/background';
+import { logoFrom } from '$lib/logo';
+import { LOOK_PICTURE_DATA, LOOK_PICTURE_KINDS, LOOK_PICTURE_MOST, type LookPictureKind } from '$lib/lookPictures';
+import { ownLookPictureFile, saveSentLookPictures, sentLookPictures } from './lookPictures';
 
 /** Where the meeting point is. (Changed only if the server is ever moved.) */
 export const ONLINE_URL = 'https://catalog-meeting.catalog-meet-f5725.workers.dev';
@@ -109,8 +118,11 @@ function profileName(profile: number): string {
  */
 const pictures = new Map<string, { bytes: ArrayBuffer; type: string }>();
 
-export async function cloudPicture(account: string, kind: 'avatar' | 'banner' = 'avatar', profile = 0, version = ''): Promise<{ bytes: ArrayBuffer; type: string } | null> {
-	const key = version ? `${kind}|${account}|${version}|${kind === 'banner' ? profile : ''}` : '';
+/** `background`/`logo`: the pictures in someone's look (src/lib/lookPictures.ts), friends only like a banner. */
+type PictureKind = 'avatar' | 'banner' | LookPictureKind;
+
+export async function cloudPicture(account: string, kind: PictureKind = 'avatar', profile = 0, version = ''): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+	const key = version ? `${kind}|${account}|${version}|${kind === 'avatar' ? '' : profile}` : '';
 	const kept = key ? pictures.get(key) : undefined;
 	if (kept) return kept;
 	const picture = await fetchPicture(account, kind, profile);
@@ -121,14 +133,15 @@ export async function cloudPicture(account: string, kind: 'avatar' | 'banner' = 
 	return picture;
 }
 
-async function fetchPicture(account: string, kind: 'avatar' | 'banner', profile: number): Promise<{ bytes: ArrayBuffer; type: string } | null> {
+async function fetchPicture(account: string, kind: PictureKind, profile: number): Promise<{ bytes: ArrayBuffer; type: string } | null> {
 	const who = saved();
 	if (!who || !/^[A-Z0-9]{16}$/.test(account)) return null;
 	try {
 		// (A banner is only for friends: the server asks who is looking, so the profile goes along.)
-		const response = await fetch(`${serverUrl()}/v1/${kind}/${account}`, { headers: { Authorization: `Bearer ${who.house}.${who.key}`, 'X-Catalog-Profile': String(profile) }, signal: AbortSignal.timeout(15_000) });
+		const where = kind === 'background' || kind === 'logo' ? `look-picture/${account}/${kind}` : `${kind}/${account}`;
+		const response = await fetch(`${serverUrl()}/v1/${where}`, { headers: { Authorization: `Bearer ${who.house}.${who.key}`, 'X-Catalog-Profile': String(profile) }, signal: AbortSignal.timeout(15_000) });
 		const type = response.headers.get('content-type') ?? '';
-		if (!response.ok || !(kind === 'banner' ? /^image\/(jpeg|png|webp|gif)$/ : /^image\/(jpeg|png|webp)$/).test(type)) return null;
+		if (!response.ok || !(kind === 'avatar' ? /^image\/(jpeg|png|webp)$/ : /^image\/(jpeg|png|webp|gif)$/).test(type)) return null;
 		return { bytes: await response.arrayBuffer(), type };
 	} catch {
 		return null;
@@ -183,7 +196,7 @@ export function pushAddress(): { url: string; authorization: string } | null {
 
 /* ------------------------------------------------------------ the switches (Settings → Online) */
 
-export type OnlineSwitches = { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean };
+export type OnlineSwitches = { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean; hideButton: boolean };
 
 /**
  * On unless turned off: problem reports, sharing what's watched with friends, shared timings, and
@@ -191,7 +204,7 @@ export type OnlineSwitches = { reports: boolean; share: boolean; shared: boolean
  */
 export function onlineSwitches(): OnlineSwitches {
 	const s = readSettings();
-	return { reports: s.onlineReports !== '0', share: s.onlineShare !== '0', shared: s.onlineShared !== '0', along: s.onlineAlong !== '0', autoJoin: s.onlineAutoJoin === '1', chatButton: s.onlineChatButton !== '0' };
+	return { reports: s.onlineReports !== '0', share: s.onlineShare !== '0', shared: s.onlineShared !== '0', along: s.onlineAlong !== '0', autoJoin: s.onlineAutoJoin !== '0', chatButton: s.onlineChatButton === '1', hideButton: s.onlineHideButton === '1' };
 }
 
 /** A JSON list of profile numbers from a setting ([] when there's none or it can't be read). */
@@ -254,7 +267,7 @@ function scrub(value: unknown, depth = 0): unknown {
  * A problem sent to the owner by itself: a video that stopped to load, subtitles that wouldn't
  * match. One per title and kind every ten minutes. Nothing when reports are switched off.
  */
-export function reportProblem(kind: string, title: string, details: unknown): void {
+export function reportProblem(kind: string, title: string, details: Record<string, unknown>): void {
 	if (!onlineConnected() || !onlineSwitches().reports) return;
 	const key = `${kind}|${title}`;
 	const now = Date.now();
@@ -265,7 +278,93 @@ export function reportProblem(kind: string, title: string, details: unknown): vo
 	try {
 		version = appVersion();
 	} catch {}
-	void cloud('/v1/reports', { body: { kind, title, body: scrub({ version, at: new Date().toISOString(), details }) } });
+	void cloud('/v1/reports', { body: { kind, title, body: scrub({ version, at: new Date().toISOString(), details: { ...reportContext.getStore(), ...details } }) } });
+}
+
+/**
+ * A user-initiated problem report (e.g. "Report page" in the manga reader). Bypasses the automatic
+ * 10-minute dedupe and returns whether the Worker actually accepted it.
+ */
+export async function sendExplicitReport(kind: string, title: string, details: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+	if (!onlineConnected()) return { ok: false, error: 'Connect Catalog Online in Settings → Online to send reports.' };
+	let version = '';
+	try {
+		version = appVersion();
+	} catch {}
+	const res = await cloud('/v1/reports', {
+		body: { kind, title, body: scrub({ version, at: new Date().toISOString(), details: { ...reportContext.getStore(), ...details } }) },
+		timeout: 15_000
+	});
+	return res.ok ? { ok: true } : { ok: false, error: 'Could not reach Catalog Online right now.' };
+}
+
+/* ------------------------------------------------------------ hidden titles (per-profile privacy) */
+
+function normalizeHiddenToken(value: string): string {
+	return value.trim().toLowerCase();
+}
+
+function hiddenMap(): Record<string, string[]> {
+	try {
+		const raw = JSON.parse(readSettings().onlineHiddenTitles ?? '{}');
+		return raw && typeof raw === 'object' ? raw : {};
+	} catch {
+		return {};
+	}
+}
+
+export function hiddenTokensFor(profile: number): string[] {
+	return hiddenMap()[String(profile)] ?? [];
+}
+
+export function isHiddenFromFriends(profile: number, opts: { title?: string | null; key?: string | null }): boolean {
+	const list = hiddenMap()[String(profile)];
+	if (!list?.length) return false;
+	const set = new Set(list);
+	if (opts.key && set.has(`k:${normalizeHiddenToken(opts.key)}`)) return true;
+	if (opts.title && set.has(`t:${normalizeHiddenToken(opts.title)}`)) return true;
+	return false;
+}
+
+export function setHiddenFromFriends(profile: number, opts: { title?: string | null; key?: string | null }, hidden: boolean): void {
+	const map = hiddenMap();
+	const set = new Set(map[String(profile)] ?? []);
+	const tokens: string[] = [];
+	if (opts.title) tokens.push(`t:${normalizeHiddenToken(opts.title)}`);
+	if (opts.key) tokens.push(`k:${normalizeHiddenToken(opts.key)}`);
+	if (!tokens.length) return;
+	for (const tok of tokens) {
+		if (hidden) set.add(tok);
+		else set.delete(tok);
+	}
+	if (set.size) map[String(profile)] = [...set];
+	else delete map[String(profile)];
+	updateSettings({ onlineHiddenTitles: Object.keys(map).length ? JSON.stringify(map) : undefined });
+	// Immediately clear live presence if this title is currently playing, and re-sync seen/activity.
+	if (hidden && onlineConnected()) {
+		const now = playingNow.get(profile);
+		if (!now || (opts.title && now.title.toLowerCase() === opts.title.trim().toLowerCase())) {
+			said.delete(profile);
+			void cloud('/v1/presence', { method: 'DELETE', profile });
+		}
+	}
+	seenSent.delete(profile);
+	activitySent.delete(profile);
+	void shareSeen().catch(() => {});
+	void shareActivity().catch(() => {});
+}
+
+/** Called when a user turns off "Show friends what I'm watching" so their entire library/activity clears immediately. */
+export async function clearSharedVisibility(): Promise<void> {
+	if (!onlineConnected()) return;
+	for (const { id: profile } of listProfiles()) {
+		said.delete(profile);
+		seenSent.delete(profile);
+		activitySent.delete(profile);
+		void cloud('/v1/presence', { method: 'DELETE', profile });
+		void cloud('/v1/seen', { method: 'PUT', profile, body: { reset: true, add: [] }, timeout: 15_000 });
+		void cloud('/v1/activity', { method: 'PUT', profile, body: { items: [] }, timeout: 15_000 });
+	}
 }
 
 /* ------------------------------------------------------------ what's being watched, for friends */
@@ -322,8 +421,13 @@ export function notePaused(profile: number): void {
 export function noteWatching(profile: number, what: { title: string; type: string; season: number; episode: number; poster?: string }): void {
 	pauseSynced.delete(profile);
 	const switches = onlineSwitches();
-	// Invisible: friends see nothing playing.
+	// Invisible or title hidden from friends: friends see nothing playing.
 	if (!onlineConnected() || !switches.share || statusOf(profile) === 'invisible') return;
+	if (isHiddenFromFriends(profile, { title: what.title })) {
+		said.delete(profile);
+		void cloud('/v1/presence', { method: 'DELETE', profile });
+		return;
+	}
 	const now = Date.now();
 	if (now - (said.get(profile) ?? 0) < 60_000) return;
 	said.set(profile, now);
@@ -426,6 +530,7 @@ export async function shareSeen(): Promise<void> {
 		) as { source: string; id: string; title: string; rating: number | null; year: number | null; category: string | null; poster: string | null; status: string }[];
 		// (Year, film or show, poster and status too: a friend's library and profile show them.)
 		const items = rows
+			.filter((r) => !isHiddenFromFriends(profile, { title: r.title, key: `${r.source}:${r.id}` }))
 			.map((r) => ({
 				key: `${r.source}:${r.id}`,
 				title: r.title,
@@ -454,6 +559,16 @@ export async function shareSeen(): Promise<void> {
 /* ------------------------------------------------------------ what's been watched lately, for friends' feed */
 
 const activitySent = new Map<number, string>();
+/**
+ * How many titles watched lately are sent (20 until 2026-12-10): profiles show two rows and Show
+ * more (owner: "I dont see any show more tab for watched lately"). The Friends feed still shows 20.
+ */
+const LATELY_MOST = 48;
+/** The list last made per profile, sent or not: your own profile shows it at once. */
+const latelyKept = new Map<number, unknown[]>();
+export function lastWatchedLately(profile: number): unknown[] | undefined {
+	return latelyKept.get(profile);
+}
 const ACTIVITY_POSTER = /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//;
 
 /**
@@ -463,7 +578,9 @@ const ACTIVITY_POSTER = /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//;
  * list changed, with sharing on.
  */
 export async function shareActivity(): Promise<void> {
-	if (!onlineConnected() || !onlineSwitches().share) return;
+	if (!onlineConnected()) return;
+	await shareAppLook().catch(() => {});
+	if (!onlineSwitches().share) return;
 	for (const { id: profile } of listProfiles()) {
 		// `watched`: when it was finished (entries.watched_at; profiles' titles: their last change, they have no ratings).
 		type Row = { source: string; id: string; title: string; year: number | null; category: string | null; poster: string | null; rating: number | null; finished: string | null; watched: string | null };
@@ -475,14 +592,14 @@ export async function shareActivity(): Promise<void> {
 							 FROM entries e LEFT JOIN categories c ON c.id = e.category_id
 							 WHERE e.source IN ('tmdb', 'anilist') AND e.source_id IS NOT NULL AND e.status IN ${WATCHED_SQL}
 							   AND (e.watched_at IS NOT NULL OR e.finished_on IS NOT NULL)
-							 ORDER BY COALESCE(e.watched_at, e.finished_on || 'T12:00:00Z') DESC LIMIT 20`
+							 ORDER BY COALESCE(e.watched_at, e.finished_on || 'T12:00:00Z') DESC LIMIT ${LATELY_MOST}`
 						)
 						.all()
 				: db
 						.prepare(
 							`SELECT source, source_id AS id, title, year, category, poster_url AS poster, NULL AS rating, NULL AS finished, updated_at AS watched
 							 FROM profile_titles WHERE profile = ? AND source IN ('tmdb', 'anilist') AND status IN ${WATCHED_SQL}
-							 ORDER BY updated_at DESC LIMIT 20`
+							 ORDER BY updated_at DESC LIMIT ${LATELY_MOST}`
 						)
 						.all(profile)
 		) as Row[];
@@ -502,7 +619,12 @@ export async function shareActivity(): Promise<void> {
 				at
 			};
 		};
-		const byTitle = new Map(rows.map(toItem).map((item) => [item.title.toLowerCase(), item]));
+		const byTitle = new Map(
+			rows
+				.filter((r) => !isHiddenFromFriends(profile, { title: r.title, key: `${r.source}:${r.id}` }))
+				.map(toItem)
+				.map((item) => [item.title.toLowerCase(), item])
+		);
 		// Shows and anime: the episode watched last, and when (owner, 2026-11-15: "it should show the
 		// episode they watched instead of just showing the entire anime"). An episode counts once
 		// most of it is watched; a show still being watched comes in this way too.
@@ -529,10 +651,11 @@ export async function shareActivity(): Promise<void> {
 		const BINGE_GAP = 4 * 3_600_000;
 		const byShow = new Map<string, { title: string; season: number; episode: number; at: number }[]>();
 		for (const ep of episodes) {
+			if (isHiddenFromFriends(profile, { title: ep.title })) continue;
 			const name = ep.title.toLowerCase();
 			let list = byShow.get(name);
 			if (!list) {
-				if (byShow.size >= 20) continue;
+				if (byShow.size >= LATELY_MOST) continue;
 				list = [];
 				byShow.set(name, list);
 			}
@@ -569,11 +692,132 @@ export async function shareActivity(): Promise<void> {
 		const items = [...byTitle.values()]
 			.filter((i) => SEEN_KEY.test(i.key) && i.key.length <= 40 && i.at > 0)
 			.sort((a, b) => b.at - a.at)
-			.slice(0, 20);
-		const now = JSON.stringify(items);
+			.slice(0, LATELY_MOST);
+		latelyKept.set(profile, items);
+		// The profile's extra numbers (12 months, top genre, decade, average rating): the main library only.
+		const stats = profile === 0 ? libraryStats((title, key) => isHiddenFromFriends(profile, { title, key })) : undefined;
+		const now = JSON.stringify({ items, stats });
 		if (activitySent.get(profile) === now || (!items.length && !activitySent.has(profile) && profile !== 0)) continue;
-		const answer = await cloud('/v1/activity', { method: 'PUT', profile, body: { items }, timeout: 20_000 });
+		const answer = await cloud('/v1/activity', { method: 'PUT', profile, body: { items, ...(stats ? { stats } : {}) }, timeout: 20_000 });
 		if (answer.ok) activitySent.set(profile, now);
+	}
+}
+
+/**
+ * This computer's look as friends get it, for one account: theme, highlight color, custom theme,
+ * Personalization, and (since 2026-12-10) the logo and the background picture. A picture goes
+ * with the number the meeting point gave it for that account (uploadLookPicture); one not sent
+ * up yet is left out, so friends see Catalog's logo or no background until it is.
+ */
+function appLookOf(s: Settings, account: string) {
+	const sent = sentLookPictures(s);
+	const background = backgroundFrom(s);
+	const backgroundRev = background && sent.background?.file === background.image ? (sent.background.revs[account] ?? 0) : 0;
+	const logo = logoFrom(s);
+	const logoRev = logo.kind === 'picture' && sent.logo?.file === logo.image ? (sent.logo.revs[account] ?? 0) : 0;
+	return {
+		...(s.theme ? { theme: s.theme } : {}),
+		accent: /^#[0-9a-f]{6}$/i.test(s.accentColor ?? '') ? s.accentColor : DEFAULT_ACCENT,
+		...(s.theme === 'custom' ? { customTheme: readCustomTheme(s.customTheme) } : {}),
+		look: readLook(s.look),
+		...(background && backgroundRev ? { background: { rev: backgroundRev, dim: background.dim, blur: background.blur, fit: background.fit } } : {}),
+		logo: { kind: logo.kind, words: logo.kind === 'words' ? logo.words : '', dot: logo.dot, size: logo.size, x: logo.x, y: logo.y, ...(logoRev ? { rev: logoRev } : {}) }
+	};
+}
+
+/** The look a profile save carries (the page doesn't know the pictures' numbers): null when not online. */
+export async function appLookFor(profile: number): Promise<ReturnType<typeof appLookOf> | null> {
+	const me = await myAccount(profile);
+	return me ? appLookOf(readSettings(), me.id) : null;
+}
+
+/** After a profile save that carried `appLookFor`: nothing more to send for it. */
+export function lookSaved(profile: number, appLook: unknown): void {
+	lookSent.set(profile, JSON.stringify(appLook));
+}
+
+/**
+ * A smaller copy of the background or picture logo (made by the page, src/lib/lookPictures.ts
+ * shrinkForSharing) goes up for each profile's account, then the look is sent again with its
+ * number. `file` must still be the picture in use, so a copy that took a while never undoes a
+ * newer pick.
+ */
+const lookUploading = new Set<LookPictureKind>();
+export async function uploadLookPicture(kind: LookPictureKind, file: string, image: string): Promise<boolean> {
+	if (!onlineConnected() || image.length > LOOK_PICTURE_MOST || !LOOK_PICTURE_DATA.test(image)) return false;
+	if (!file || ownLookPictureFile(kind) !== file || lookUploading.has(kind)) return false;
+	lookUploading.add(kind);
+	try {
+		const revs: Record<string, number> = {};
+		for (const { id: profile } of listProfiles()) {
+			const me = await myAccount(profile);
+			if (!me || revs[me.id]) continue;
+			const answer = await cloud<{ rev?: number }>(`/v1/look-picture/${kind}`, { method: 'PUT', profile, body: { image }, timeout: 30_000 });
+			if (answer.ok && typeof answer.data?.rev === 'number') revs[me.id] = answer.data.rev;
+		}
+		// (Nothing went up, e.g. a meeting point from before 4.15: the page tries again next time.)
+		if (!Object.keys(revs).length || ownLookPictureFile(kind) !== file) return false;
+		const sent = sentLookPictures();
+		sent[kind] = { file, revs };
+		saveSentLookPictures(sent);
+		lookSent.clear();
+		void shareAppLook().catch(() => {});
+		return true;
+	} finally {
+		lookUploading.delete(kind);
+	}
+}
+
+/** A picture taken away (background removed, logo no longer a picture): its copy goes from the meeting point too. */
+async function dropUnusedLookPictures(): Promise<void> {
+	const sent = sentLookPictures();
+	let changed = false;
+	for (const kind of LOOK_PICTURE_KINDS) {
+		const one = sent[kind];
+		// (A new picture in its place just goes up over it.)
+		if (!one || ownLookPictureFile(kind)) continue;
+		let left = false;
+		for (const { id: profile } of listProfiles()) {
+			const me = await myAccount(profile);
+			if (!me || !one.revs[me.id]) continue;
+			const answer = await cloud(`/v1/look-picture/${kind}`, { method: 'PUT', profile, body: { image: '' } });
+			if (answer.ok) delete one.revs[me.id];
+			else left = true;
+		}
+		if (!left) delete sent[kind];
+		changed = true;
+	}
+	if (changed) saveSentLookPictures(sent);
+}
+
+/**
+ * This computer's look for friends' "Try their look". It went up only with a profile save, so a
+ * friend who never saved their profile again showed only their profile color, and a theme changed
+ * later stayed old. Now: when it differs from the profile's saved one, the profile is read back and
+ * saved with only the look changed.
+ */
+const lookSent = new Map<number, string>();
+async function shareAppLook(): Promise<void> {
+	const s = readSettings();
+	await dropUnusedLookPictures().catch(() => {});
+	for (const { id: profile } of listProfiles()) {
+		const me = await myAccount(profile);
+		if (!me) continue;
+		const appLook = appLookOf(s, me.id);
+		const want = JSON.stringify(appLook);
+		if (lookSent.get(profile) === want) continue;
+		const mine = await cloud<{ bio?: string; favorites?: unknown[]; color?: string; nameStyle?: Record<string, unknown> | null }>(`/v1/people/${me.id}/profile`, { profile });
+		if (!mine.ok || !mine.data) continue;
+		const style = mine.data.nameStyle ?? {};
+		if (JSON.stringify(style.appLook ?? null) !== want) {
+			const answer = await cloud('/v1/profile', {
+				method: 'PUT',
+				profile,
+				body: { bio: mine.data.bio ?? '', favorites: mine.data.favorites ?? [], color: mine.data.color ?? '', nameStyle: { ...style, appLook } }
+			});
+			if (!answer.ok) continue;
+		}
+		lookSent.set(profile, want);
 	}
 }
 

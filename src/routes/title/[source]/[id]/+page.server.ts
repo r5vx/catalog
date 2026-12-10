@@ -10,6 +10,7 @@ import { showRoots } from '$lib/server/metadata/franchise';
 import { knownPeople } from '$lib/server/db/people';
 import { addFromSource } from '$lib/server/entries';
 import { safeBack } from '$lib/back';
+import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { playsAsFilm } from '$lib/watchType';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { error, redirect } from '@sveltejs/kit';
@@ -100,6 +101,11 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 120).unref?.())])
 	]);
 
+	const isAnime = source === 'anilist' || details.categorySlug === 'anime';
+	const mangaSource = isAnime
+		? mangaForAnime(details.title ?? '', source === 'anilist' ? Number(id) || undefined : undefined)
+		: Promise.resolve(null);
+
 	return {
 		source,
 		sourceId: id,
@@ -108,6 +114,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		heroArt: initialHeroArt ? Promise.resolve(initialHeroArt) : heroArtWork,
 		cast,
 		scores,
+		mangaSource,
 		ownedEntryId: ownedEntryId ?? null,
 		/** Someone else's profile: whether it's on their own list, and as what. */
 		ownList,

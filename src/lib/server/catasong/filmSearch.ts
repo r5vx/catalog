@@ -41,7 +41,57 @@ type Collections = {
 	aliases?: (id: number) => Promise<string[]>;
 };
 
-const titleScore = (needle: string, film: Candidate) => Math.max(titleRank(needle, filmWords(film.title)), titleRank(needle, filmWords(film.original_title ?? '')));
+function editDistance(a: string, b: string, max: number): number {
+	if (a === b) return 0;
+	if (Math.abs(a.length - b.length) > max) return max + 1;
+	let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+	for (let i = 1; i <= a.length; i++) {
+		const curr = [i];
+		let rowMin = i;
+		for (let j = 1; j <= b.length; j++) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+			if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+				val = Math.min(val, prev[j - 2] + 1);
+			}
+			curr.push(val);
+			if (val < rowMin) rowMin = val;
+		}
+		if (rowMin > max) return max + 1;
+		prev = curr;
+	}
+	return prev[b.length];
+}
+
+function fuzzyWordMatch(needle: string, target: string): boolean {
+	if (needle === target) return true;
+	if (needle.length >= 4 && target.startsWith(needle)) return true;
+	const max = needle.length >= 7 ? 2 : needle.length >= 4 ? 1 : 0;
+	return max > 0 && editDistance(needle, target, max) <= max;
+}
+
+function fuzzyTitleScore(needle: string, cand: string): number {
+	if (!cand || !needle) return 0;
+	const exact = titleRank(needle, cand);
+	if (exact >= 2) return exact;
+	const nFlat = needle.replaceAll(' ', '');
+	const cFlat = cand.replaceAll(' ', '');
+	if (nFlat.length >= 5) {
+		if (cFlat === nFlat) return 4;
+		if (cFlat.startsWith(nFlat)) return 3;
+		if (cFlat.includes(nFlat)) return 2.5;
+		const flatMax = nFlat.length >= 9 ? 2 : 1;
+		if (editDistance(nFlat, cFlat, flatMax) <= flatMax) return 3;
+	}
+	const nWords = needle.split(' ');
+	const cWords = cand.split(' ');
+	if (nWords.length >= 2 && nWords.every((w) => cWords.some((cw) => fuzzyWordMatch(w, cw)))) {
+		return 2.5;
+	}
+	return exact;
+}
+
+const titleScore = (needle: string, film: Candidate) => Math.max(fuzzyTitleScore(needle, filmWords(film.title)), fuzzyTitleScore(needle, filmWords(film.original_title ?? '')));
 const votes = (film: Candidate) => film.vote_count ?? 0;
 const crudeTitle = /fuck|\b(?:shit(?:head|face)?|motherfucker|cunt)\b/i;
 const eligible = (film: Candidate, today: string) => Number.isSafeInteger(film.id) && film.id > 0 &&
@@ -118,7 +168,9 @@ export async function filmSearch(query: string, lookup: (query: string, primary?
 	if (!needle) return [];
 	const today = new Date().toISOString().slice(0, 10);
 	const released = (film: Candidate) => eligible(film, today);
-	const score = (film: Candidate) => titleScore(needle, film);
+	// "thedarkknight": also scored without the article, as "The Dark Knight" is ("dark knight").
+	const bare = !needle.includes(' ') && /^(?:the|an?)\w{6,}$/.test(needle) ? needle.replace(/^(?:the|an?)/, '') : '';
+	const score = (film: Candidate) => Math.max(titleScore(needle, film), bare ? titleScore(bare, film) : 0);
 	const primaryWork = lookup(title, true);
 	const franchiseWork = collections ? collectionFilms(title, needle, collections,
 		primaryWork.then((films) => (films ?? []).some((film) => released(film) && score(film) >= 3 && !smallFormat(film) && votes(film) >= 50))) : null;
@@ -135,6 +187,44 @@ export async function filmSearch(query: string, lookup: (query: string, primary?
 		![results, ...extra].some((batch) => batch?.some((film) => released(film) && score(film) === 4 && votes(film) >= 50))) {
 		const alternate = needle === searchWords(title) ? 'the ' + title : title.replace(/^\S+\s+/, '');
 		if (alternate && alternate !== title && !variants.includes(alternate)) extra.push(await lookup(alternate));
+	}
+	// Typo / missing-space recovery: when TMDB returned no strong hit, query a prefix/anchor word
+	// and keep only candidates that fuzzy-match the user's query (e.g. "bladerunner", "pirates of the carribean").
+	const hasStrong = [results, ...extra, franchise?.map(({ film }) => film)]
+		.some((batch) => batch?.some((film) => released(film) && score(film) >= 2));
+	if (!hasStrong) {
+		const words = needle.split(' ');
+		const probes: string[] = [];
+		if (words.length === 1 && needle.length >= 6) {
+			probes.push(needle.slice(0, 5), needle.slice(-5));
+			// Words run together ("darkknight", "thedarkknight": nothing, 2026-12-10): TMDB needs the
+			// space, so try it at the splits nearest the middle (an article in front dropped first).
+			const joined = needle.replace(/^(?:the|an?)(?=\w{5})/, '');
+			if (bare) probes.push(bare);
+			if (joined.length >= 7) {
+				const middle = joined.length / 2;
+				const splits = Array.from({ length: joined.length - 5 }, (_, i) => i + 3)
+					.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
+					.slice(0, 5);
+				for (const at of splits) probes.push(`${joined.slice(0, at)} ${joined.slice(at)}`);
+				// Several words ("backtothefuture"): spaces around the small joining words.
+				const spaced = joined.replace(/(?<=\w{2})(to|the|of|and)(?=\w{3})/g, ' $1 ').replace(/\s+/g, ' ').trim();
+				if (spaced !== joined) probes.push(spaced);
+			}
+		} else if (words.length >= 2) {
+			const head = words.slice(0, -1).join(' ');
+			if (head.length >= 4) probes.push(head);
+			const anchor = words.find((w) => w.length >= 4);
+			if (anchor && anchor !== head) probes.push(anchor);
+		}
+		const uniqueProbes = [...new Set(probes)].filter((p) => p.toLowerCase() !== title.toLowerCase() && !variants.includes(p));
+		if (uniqueProbes.length) {
+			const probed = await Promise.all(uniqueProbes.map((p) => lookup(p)));
+			for (const batch of probed) {
+				const matched = (batch ?? []).filter((film) => released(film) && score(film) >= 2);
+				if (matched.length) extra.push(matched);
+			}
+		}
 	}
 	if (!primary && !literal && !franchise && !extra.some(Boolean)) return null;
 	for (const batch of [results, ...extra, franchise?.map(({ film }) => film)]) {

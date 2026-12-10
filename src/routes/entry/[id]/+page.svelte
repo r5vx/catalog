@@ -1,5 +1,7 @@
 <script lang="ts">
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
+	import CommentsSection from '$lib/CommentsSection.svelte';
+	import RecommendButton from '$lib/RecommendButton.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
@@ -28,6 +30,8 @@
 	import { money } from '$lib/format';
 	import { fullDate } from '$lib/airs';
 	import { p } from '$lib/altText';
+	import { mangaHref } from '$lib/manga';
+	import { withBack } from '$lib/back';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import type { PageData, ActionData } from './$types';
@@ -113,8 +117,9 @@
 	});
 	$effect(() => {
 		if (watchAvailable !== true) return;
-		const item = { title: entry.title, type: watchType, year: entry.year };
-		const timer = setTimeout(() => warmUpTitle(item), 500);
+		const tmdb = entry.source === 'tmdb' && entry.sourceId ? entry.sourceId.replace(/^(?:movie|tv):/, '') : undefined;
+		const item = { title: entry.title, type: watchType, year: entry.year, tmdb };
+		const timer = setTimeout(() => warmUpTitle(item), 100);
 		return () => clearTimeout(timer);
 	});
 
@@ -317,6 +322,31 @@
 		}
 	}
 	let editingEntry = $state(false);
+	let hiddenFromFriends = $state(false);
+	let hidingBusy = $state(false);
+	$effect(() => {
+		hiddenFromFriends = Boolean(data.hiddenFromFriends);
+	});
+	async function toggleHiddenFromFriends() {
+		if (hidingBusy) return;
+		const next = !hiddenFromFriends;
+		hiddenFromFriends = next;
+		hidingBusy = true;
+		try {
+			await fetch('/api/online', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'hideTitle',
+					title: data.entry.title,
+					key: data.entry.sourceId ? `${data.entry.source}:${data.entry.sourceId}` : undefined,
+					hidden: next
+				})
+			});
+		} finally {
+			hidingBusy = false;
+		}
+	}
 	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
 	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
 	let backdropAt = $state<{ x: number; y: number } | null>(null);
@@ -387,7 +417,13 @@
 
 		<div class="meta">
 			{#if page.data.homeLogos !== false && heroLogo}
-				<img class="title-logo" src={heroLogo} alt={entry.title} />
+				<div class="logo-title-row">
+					<img class="title-logo" src={heroLogo} alt={entry.title} />
+					<button type="button" class="copy-title-btn" onclick={() => navigator.clipboard?.writeText(entry.title).catch(() => {})} title="Copy title: {entry.title}" aria-label="Copy title">
+						{entry.title}
+						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+					</button>
+				</div>
 			{:else}
 				<h1>{entry.title}</h1>
 			{/if}
@@ -428,9 +464,43 @@
 				{#if watchAvailable === true}
 					<DownloadTitle title={entry.title} type={watchType} year={entry.year} poster={entry.posterUrl} />
 				{/if}
+				{#if data.mangaSource}
+					{#await data.mangaSource then linkedManga}
+						{#if linkedManga}
+							<a
+								class="btn-glass-pill"
+								href={withBack(
+									mangaHref(linkedManga.title, linkedManga.year, undefined, undefined, undefined, linkedManga.id),
+									`${page.url.pathname}${page.url.search}`
+								)}
+								title={`Read ${linkedManga.title} manga`}
+							>
+								Read manga
+							</a>
+						{/if}
+					{/await}
+				{/if}
 				<button type="button" class="btn-glass-pill" class:active={editingEntry} onclick={() => (editingEntry = !editingEntry)}>
 					{editingEntry ? 'Done editing' : pm ? p('Edit entry') : 'Edit entry'}
 				</button>
+				{#if data.showHideButton}
+					<button
+						type="button"
+						class="btn-glass-pill"
+						class:active={hiddenFromFriends}
+						onclick={toggleHiddenFromFriends}
+						disabled={hidingBusy}
+						title={hiddenFromFriends ? 'Friends cannot see this title in your library or activity. Click to show again.' : 'Hide this title from friends so they cannot see you watched or are watching it.'}
+					>
+						{hiddenFromFriends ? 'Hidden from friends' : 'Hide from friends'}
+					</button>
+				{/if}
+				<RecommendButton
+					tkey={entry.source && entry.sourceId ? `${entry.source}:${entry.sourceId}` : `title:${entry.title.toLowerCase()}`}
+					title={entry.title}
+					href={entry.source && entry.sourceId ? `/title/${entry.source}/${entry.sourceId}` : `/entry/${entry.id}`}
+					poster={entry.posterUrl ?? null}
+				/>
 			</div>
 
 			<!-- Your rating, status and progress shown directly by default (no dropdown). -->
@@ -447,7 +517,7 @@
 			<!-- Below your rating, not above it: these come in a moment after the page opens, and above it they
 			     pushed the rating down while you went to click it (owner, 2026-11-16). -->
 			{#if inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} onretry={() => recheck++} />
+			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} episode={(entry.episodesWatched ?? 0) + 1} tmdb={entry.source === 'tmdb' ? (entry.sourceId ?? '') : ''} onretry={() => recheck++} />
 			{#if scoresSettled && !looking && !entry.sourceId}
 				<p class="faint hint why-none">Not matched to a title on TMDB, so there are no ratings or details. Pick it under More details → Wrong match?</p>
 			{:else if scoresSettled && !looking && entry.externalRating == null && entry.rating == null && scores?.imdbRating == null && scores?.rtScore == null && scores?.metascore == null}
@@ -566,6 +636,15 @@
 			<TagChips {tags} />
 		</section>
 	{/if}
+	<CommentsSection
+		tkey={entry.source && entry.sourceId ? `${entry.source}:${entry.sourceId}` : `title:${entry.title.toLowerCase()}`}
+		title={entry.title}
+		href={entry.source && entry.sourceId ? `/title/${entry.source}/${entry.sourceId}` : `/entry/${entry.id}`}
+		poster={entry.posterUrl ?? null}
+		externalKind={entry.source === 'tmdb' ? (watchType === 'tv' ? 'tv' : 'movie') : entry.source === 'anilist' ? 'anime' : ''}
+		externalId={entry.source === 'tmdb' || entry.source === 'anilist' ? String(entry.sourceId ?? '').replace(/^(?:movie|tv):/, '') : ''}
+		promptRating={entry.rating ?? null}
+	/>
 	{#if entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<MoreLikeThis source={entry.source} sourceId={entry.sourceId} title={entry.title} />
 	{/if}
@@ -749,8 +828,11 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		padding: 11px 26px;
-		border-radius: 999px;
+		height: 42px;
+		box-sizing: border-box;
+		padding: 0 22px;
+		border-radius: var(--radius-sm);
+		white-space: nowrap;
 		background: var(--accent);
 		color: var(--accent-ink);
 		font-size: 0.95rem;
@@ -768,8 +850,11 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		padding: 10px 18px;
-		border-radius: 999px;
+		height: 42px;
+		box-sizing: border-box;
+		padding: 0 18px;
+		border-radius: var(--radius-sm);
+		white-space: nowrap;
 		background: color-mix(in srgb, var(--surface) 70%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
@@ -957,8 +1042,7 @@
 		height: 100%;
 		object-fit: cover;
 		object-position: center 20%;
-		opacity: 0.92;
-		filter: saturate(1.06);
+		opacity: 1;
 	}
 
 	.hero-backdrop::after {
@@ -966,8 +1050,7 @@
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 78%, transparent) 24%, color-mix(in srgb, var(--paper) 22%, transparent) 58%, transparent 88%),
-			linear-gradient(to right, color-mix(in srgb, var(--paper) 72%, transparent) 0%, color-mix(in srgb, var(--paper) 26%, transparent) 34%, transparent 66%);
+			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 55%, transparent) 16%, transparent 42%);
 	}
 
 	.title-logo {
@@ -980,6 +1063,30 @@
 		object-position: left center;
 		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.7));
 		margin: 0 0 4px;
+	}
+	.logo-title-row {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+	}
+	.copy-title-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 2px 7px;
+		border-radius: var(--radius-sm);
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--ink-faint);
+		font: inherit;
+		font-size: 0.76rem;
+		cursor: pointer;
+	}
+	.copy-title-btn:hover {
+		color: var(--ink);
+		border-color: var(--rule);
+		background: color-mix(in srgb, var(--surface) 75%, transparent);
 	}
 
 	article.has-backdrop .facts {

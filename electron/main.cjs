@@ -9,6 +9,7 @@ const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImag
 const { openMini, closeMini, isMiniContents } = require('./miniPlayer.cjs');
 const { DISCORD_CLIENT_ID, createPresence } = require('./discordPresence.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
+const { handleProfileMusic } = require('./profileMusic.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
@@ -22,6 +23,9 @@ const dgram = require('node:dgram');
 const os = require('node:os');
 const { moveToThisAccount } = require('./moveInstall.cjs');
 const { destinationFor, moveData, readLocation } = require('./dataLocation.cjs');
+
+// Allow hidden profile-music & in-app media players to start unmuted without a separate gesture inside the hidden window.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const controlDir = app.getPath('userData');
 const movingOnStart = process.argv.includes('--catalog-move-data');
@@ -496,7 +500,7 @@ async function siteFetch(url, options = {}) {
  * open title's, Watch's, the Pass window's proof) go before the rest, and the server can mark a
  * page urgent before or while it waits (hurrySitePage). Otherwise newest first. Each read ~0.7 s.
  */
-const SITE_PAGE_GAP = 700;
+const SITE_PAGE_GAP = 250;
 const sitePageWaiting = [];
 const sitePageHurried = new Map();
 let sitePageBusy = false;
@@ -1525,7 +1529,7 @@ function findOnRiveNow(pageUrl, onStop) {
 			}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 20000); // Rive's later servers answer up to ~14 s in (2026-12-10).
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			if (!riveWarmBusy) {
@@ -1539,7 +1543,28 @@ function findOnRiveNow(pageUrl, onStop) {
 			} else {
 				win = createRiveWindow();
 			}
+			// Rive's page asks each of its servers in turn (/api/backendfetch?requestID=movieVideoProvider
+			// &service=…) and plays the first copy it gets. Since December 2026 some servers answer with
+			// a plain MP4 file, and when one of those comes first the page never asks for a playlist,
+			// so waiting for one found nothing (Billy Madison: an MP4 on Arcturus, a 1080p playlist on
+			// Ridge). The servers' answers are read too, and the first playlist in any of them is taken.
+			const providerAnswers = new Set();
+			const readAnswer = (requestId) => {
+				win.webContents.debugger
+					.sendCommand('Network.getResponseBody', { requestId })
+					.then(({ body }) => {
+						const sources = JSON.parse(body)?.data?.sources;
+						if (!Array.isArray(sources)) return;
+						const hls = sources.find((s) => typeof s?.url === 'string' && /^https:\/\//.test(s.url) && (s.format === 'hls' || /\.m3u8(\?|$|%3F)|\/m3u8\?url=/i.test(s.url)));
+						if (hls) finish({ url: hls.url });
+					})
+					.catch(() => {});
+			};
 			onMessage = (_event, method, params) => {
+				if (method === 'Network.loadingFinished') {
+					if (providerAnswers.delete(params.requestId)) readAnswer(params.requestId);
+					return;
+				}
 				if (method !== 'Network.responseReceived') return;
 				const { url, status, mimeType } = params.response;
 				if (status !== 200 || !url) return;
@@ -1547,7 +1572,10 @@ function findOnRiveNow(pageUrl, onStop) {
 				try {
 					host = new URL(url).hostname;
 				} catch {}
-				if (RIVE_OWN.test(host)) return;
+				if (RIVE_OWN.test(host)) {
+					if (/\/api\/backendfetch\?.*requestID=(?:movie|tv)VideoProvider/.test(url)) providerAnswers.add(params.requestId);
+					return;
+				}
 				if (/mpegurl/i.test(mimeType) || /\.m3u8(\?|$)|\/m3u8\?url=/i.test(url)) finish({ url });
 			};
 			win.webContents.debugger.on('message', onMessage);
@@ -2071,7 +2099,14 @@ function startServer() {
 		}
 
 		// The app icon chosen in Settings → Personalization (electron/appIcon.cjs).
-		if (message?.type === 'app-icon') useAppIcon(message.file ? String(message.file) : null);
+		if (message?.type === 'app-icon') useAppIcon(message.file ? String(message.file) : null, { force: message.force === true });
+
+		// Hidden YouTube full-song player for Profile Theme Songs (electron/profileMusic.cjs).
+		if (message?.type === 'profile-music') {
+			handleProfileMusic(message, (state) => {
+				try { server?.send({ type: 'profile-music-state', ...state }); } catch {}
+			});
+		}
 
 		if (message?.type === 'print-pdf') makePdf(message.id, message.path);
 

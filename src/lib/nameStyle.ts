@@ -6,6 +6,7 @@
  * To add a font: one more line in FONTS with a Google Fonts family. The server only checks the id's
  * shape, so older Catalogs just show an unknown font in the normal one.
  */
+import { sharedBackgroundFrom, sharedLogoFrom, type SharedBackground, type SharedLogo } from './lookPictures';
 
 export type NameStyle = {
 	/** An id from FONTS ('' = the app's own). */
@@ -25,7 +26,87 @@ export type NameStyle = {
 	shimmerSpeed?: number;
 	/** Profile banner height: 'compact' | 'medium' (default) | 'large' | 'tall'. Omitted when 'medium'. */
 	bannerSize?: 'compact' | 'medium' | 'large' | 'tall';
+	/** Profile banner gradient fade/dimming (0–85%, default 45). */
+	bannerDim?: number;
+	/** Profile banner zoom & position ({ x, y, zoom }). */
+	bannerFit?: { x: number; y: number; zoom: number };
+	/** The color banner without the darker fade toward the right (owner, 2026-12-10). Omitted when faded. */
+	bannerFlat?: boolean;
+	/** The color fills the whole header behind the name, as a picture does. Omitted when only a strip. */
+	bannerFill?: boolean;
+	/** Optional MySpace-style profile theme song (full YouTube track or preview URL + player style, size & position). */
+	profileSong?: {
+		title: string;
+		artist: string;
+		youtubeId?: string;
+		previewUrl?: string;
+		art?: string;
+		style?: SongPlayerStyle;
+		size?: SongPlayerSize;
+		pos?: SongPlayerPos;
+		/**
+		 * Dragged anywhere on the header (owner, 2026-12-09): where it sits, 0–1 across the room it
+		 * can move in (the header plus a little past its edges). Wins over `pos` on wide screens;
+		 * `pos` stays the nearest of the old spots, for older Catalogs and phones.
+		 */
+		x?: number;
+		y?: number;
+		/** Where in the video the song starts, in seconds (owner, 2026-12-10: "play a specific part"). */
+		start?: number;
+	};
+	/** Snapshot of the user's Catalog personalization so friends can temporarily try their look. */
+	appLook?: { theme?: string; accent?: string; customTheme?: Record<string, string>; look?: Record<string, unknown>; background?: SharedBackground; logo?: SharedLogo };
 };
+
+export const SONG_PLAYER_STYLES = [
+	{ id: 'catasong', label: 'Catasong' },
+	{ id: 'wmp', label: 'Y2K Player' },
+	{ id: 'cassette', label: 'Cassette' },
+	{ id: 'vinyl', label: 'Vinyl' },
+	{ id: 'retro', label: 'Retro Deck' },
+	{ id: 'minimal', label: 'Minimal' }
+] as const;
+
+export type SongPlayerStyle = (typeof SONG_PLAYER_STYLES)[number]['id'];
+
+export const SONG_PLAYER_SIZES = [
+	{ id: 'compact', label: 'Small' },
+	{ id: 'normal', label: 'Medium' },
+	{ id: 'large', label: 'Large' }
+] as const;
+
+export type SongPlayerSize = (typeof SONG_PLAYER_SIZES)[number]['id'];
+
+export const SONG_PLAYER_POSITIONS = [
+	{ id: 'right', label: 'Beside name' },
+	{ id: 'left', label: 'Below, left' },
+	{ id: 'center', label: 'Below, center' }
+] as const;
+
+export type SongPlayerPos = (typeof SONG_PLAYER_POSITIONS)[number]['id'];
+
+const VALID_SONG_STYLES = new Set<string>(SONG_PLAYER_STYLES.map((s) => s.id));
+const VALID_SONG_SIZES = new Set<string>(SONG_PLAYER_SIZES.map((s) => s.id));
+const VALID_SONG_POS = new Set<string>(SONG_PLAYER_POSITIONS.map((s) => s.id));
+
+/** A dragged player's spot, both numbers 0–1, or nothing. */
+export function songSpot(x: unknown, y: unknown): { x: number; y: number } | Record<string, never> {
+	const nx = Number(x);
+	const ny = Number(y);
+	if (x === undefined || y === undefined || !Number.isFinite(nx) || !Number.isFinite(ny)) return {};
+	const clamp = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000;
+	return { x: clamp(nx), y: clamp(ny) };
+}
+
+/** Theme songs longer than this aren't used, so nobody's song fills a friend's computer (owner, 2026-12-10). */
+export const SONG_MAX_SECONDS = 10 * 60;
+
+/** Where a song starts, in whole seconds, or nothing when it starts at the beginning. */
+export function songStart(start: unknown): { start: number } | Record<string, never> {
+	const n = Math.round(Number(start));
+	if (!Number.isFinite(n) || n <= 0) return {};
+	return { start: Math.min(SONG_MAX_SECONDS, n) };
+}
 
 export const BANNER_SIZES = [
 	{ id: 'compact', label: 'Compact' },
@@ -103,6 +184,59 @@ export function readNameStyle(value: unknown): NameStyle {
 	}
 	const bannerSize = readBannerSize(o.bannerSize);
 	if (bannerSize) style.bannerSize = bannerSize;
+	if (typeof o.bannerDim === 'number' && Number.isFinite(o.bannerDim)) {
+		style.bannerDim = Math.round(Math.min(85, Math.max(0, o.bannerDim)));
+	}
+	if (o.bannerFlat === true) style.bannerFlat = true;
+	if (o.bannerFill === true) style.bannerFill = true;
+	if (o.bannerFit && typeof o.bannerFit === 'object') {
+		const fx = Number(o.bannerFit.x);
+		const fy = Number(o.bannerFit.y);
+		const fz = Number(o.bannerFit.zoom);
+		if (Number.isFinite(fx) && Number.isFinite(fy) && Number.isFinite(fz)) {
+			style.bannerFit = {
+				x: Math.round(Math.min(100, Math.max(0, fx)) * 10) / 10,
+				y: Math.round(Math.min(100, Math.max(0, fy)) * 10) / 10,
+				zoom: Math.round(Math.min(3, Math.max(1, fz)) * 100) / 100
+			};
+		}
+	}
+	if (o.profileSong && typeof o.profileSong === 'object') {
+		const yt = typeof o.profileSong.youtubeId === 'string' && /^[\w-]{6,20}$/.test(o.profileSong.youtubeId) ? o.profileSong.youtubeId : undefined;
+		const prev = typeof o.profileSong.previewUrl === 'string' && /^https:\/\//i.test(o.profileSong.previewUrl) ? o.profileSong.previewUrl.slice(0, 500) : undefined;
+		if (yt || prev) {
+			const rawStyle = (o.profileSong.style as string | undefined) === 'glow' ? 'cassette' : o.profileSong.style;
+			const ps = typeof rawStyle === 'string' && VALID_SONG_STYLES.has(rawStyle) ? (rawStyle as SongPlayerStyle) : undefined;
+			const psz = typeof o.profileSong.size === 'string' && VALID_SONG_SIZES.has(o.profileSong.size) ? (o.profileSong.size as SongPlayerSize) : undefined;
+			const ppos = typeof o.profileSong.pos === 'string' && VALID_SONG_POS.has(o.profileSong.pos) ? (o.profileSong.pos as SongPlayerPos) : undefined;
+			style.profileSong = {
+				title: String(o.profileSong.title ?? '').slice(0, 120),
+				artist: String(o.profileSong.artist ?? '').slice(0, 120),
+				...(yt ? { youtubeId: yt } : {}),
+				...(prev ? { previewUrl: prev } : {}),
+				...(typeof o.profileSong.art === 'string' && /^https:\/\//i.test(o.profileSong.art) ? { art: o.profileSong.art.slice(0, 500) } : {}),
+				...(ps ? { style: ps } : {}),
+				...(psz ? { size: psz } : {}),
+				...(ppos ? { pos: ppos } : {}),
+				...songSpot(o.profileSong.x, o.profileSong.y),
+				...songStart(o.profileSong.start)
+			};
+		}
+	}
+	if (o.appLook && typeof o.appLook === 'object') {
+		const al = o.appLook;
+		const clean: NonNullable<NameStyle['appLook']> = {};
+		if (typeof al.theme === 'string' && al.theme.length <= 24) clean.theme = al.theme;
+		if (typeof al.accent === 'string' && HEX.test(al.accent)) clean.accent = al.accent.toLowerCase();
+		if (al.customTheme && typeof al.customTheme === 'object') clean.customTheme = al.customTheme;
+		if (al.look && typeof al.look === 'object') clean.look = al.look;
+		// Their background and logo (src/lib/lookPictures.ts).
+		const background = sharedBackgroundFrom(al.background);
+		if (background) clean.background = background;
+		const logo = sharedLogoFrom(al.logo);
+		if (logo) clean.logo = logo;
+		if (Object.keys(clean).length) style.appLook = clean;
+	}
 	return style;
 }
 
@@ -114,6 +248,16 @@ export function nameStyleToSave(s: NameStyle): NameStyle {
 	const effect = s.effect === 'gradient' ? 'gradient' : s.glow ? 'glow' : 'solid';
 	const speed = s.shimmer ? clampShimmerSpeed(s.shimmerSpeed) : undefined;
 	const bannerSize = readBannerSize(s.bannerSize);
+	const bannerDim = typeof s.bannerDim === 'number' && Number.isFinite(s.bannerDim) && Math.round(s.bannerDim) !== 45
+		? Math.round(Math.min(85, Math.max(0, s.bannerDim)))
+		: undefined;
+	const bannerFit = s.bannerFit && (s.bannerFit.x !== 50 || s.bannerFit.y !== 50 || s.bannerFit.zoom !== 1)
+		? {
+			x: Math.round(Math.min(100, Math.max(0, s.bannerFit.x)) * 10) / 10,
+			y: Math.round(Math.min(100, Math.max(0, s.bannerFit.y)) * 10) / 10,
+			zoom: Math.round(Math.min(3, Math.max(1, s.bannerFit.zoom)) * 100) / 100
+		}
+		: undefined;
 	return {
 		font: s.font,
 		effect,
@@ -121,7 +265,13 @@ export function nameStyleToSave(s: NameStyle): NameStyle {
 		...(s.glow ? { glow: true } : {}),
 		...(s.shimmer ? { shimmer: true } : {}),
 		...(speed !== undefined ? { shimmerSpeed: speed } : {}),
-		...(bannerSize ? { bannerSize } : {})
+		...(bannerSize ? { bannerSize } : {}),
+		...(bannerDim !== undefined ? { bannerDim } : {}),
+		...(bannerFit ? { bannerFit } : {}),
+		...(s.bannerFlat ? { bannerFlat: true } : {}),
+		...(s.bannerFill ? { bannerFill: true } : {}),
+		...(s.profileSong && (s.profileSong.youtubeId || s.profileSong.previewUrl) ? { profileSong: s.profileSong } : {}),
+		...(s.appLook && Object.keys(s.appLook).length ? { appLook: s.appLook } : {})
 	};
 }
 

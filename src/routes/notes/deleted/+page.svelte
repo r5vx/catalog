@@ -5,6 +5,7 @@
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
 	import NotesTabs from '$lib/NotesTabs.svelte';
+	import NoteIcon from '$lib/NoteIcon.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import type { PageData } from './$types';
 
@@ -106,7 +107,7 @@
 			<li oncontextmenu={(e) => openMenu(e, note)}>
 				<a href="/notes/{note.id}" class="open" class:locked={note.locked}>
 					<span class="name">
-						{#if note.locked}<span class="padlock" aria-label="Locked">🔒</span>{/if}
+						{#if note.locked}<span class="padlock" aria-label="Locked"><NoteIcon name="lock" size={13} /></span>{/if}
 						{note.title}
 					</span>
 					<span class="when faint tabular">Deleted {when(note.deletedAt)} · {daysLeft(note.deletedAt)}</span>

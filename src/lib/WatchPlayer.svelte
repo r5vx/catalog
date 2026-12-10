@@ -17,7 +17,7 @@
 	import { p, pRandom } from '$lib/altText';
 	import { automaticEpisodeBudget, DISCOVERY_WAIT, episodeFailure, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { bothLanguages, bytesOf, isCinemaRecording, isFourK, isHdr, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
+	import { bothLanguages, bytesOf, hasImaxLabel, isCinemaRecording, isFourK, isHdr, isImaxCopy, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
 	import { isTv, tvPlayer } from '$lib/tv';
 	import { together, attachTogether, rejoinKeptRoom, nowPlaying, holdRoom, playerClosed, roomPaused } from '$lib/watchTogether.svelte';
 	import { matchTvFrameRate } from '$lib/tvFrameRate';
@@ -26,6 +26,7 @@
 	import { splitSigns } from '$lib/subtitleSigns';
 	import { padActive, padPressedAt } from '$lib/gamepad';
 	import { airsText } from '$lib/airs';
+	import { inlineFilmDate } from '$lib/inlineFilmDate';
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
 	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
@@ -287,7 +288,23 @@
 	 * carry it twice.
 	 */
 	const aheadHere = () => typeof location !== 'undefined' && !isTv() && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
-	const aheadParam = () => (aheadHere() ? '&ahead=1' : '');
+	function streamContext() {
+		const params = new URLSearchParams();
+		if (aheadHere()) params.set('ahead', '1');
+		for (const [name, value] of Object.entries(playerReportMedia())) {
+			if (value !== undefined) params.set(name, String(value));
+		}
+		return params.size ? `&${params}` : '';
+	}
+
+	function playerReportMedia() {
+		return {
+			title: lastResolveArgs?.title ?? (videoTitle || startParams.get('title') || undefined),
+			year: lastResolveArgs?.year || startParams.get('year') || undefined,
+			season: activeEpisode?.season,
+			episode: activeEpisode?.episode
+		};
+	}
 	const isPlaylist = (url: string) =>
 		url.includes('.m3u8') ||
 		(url.startsWith('/api/watch/relay') && !url.includes('&direct=1')) ||
@@ -595,7 +612,7 @@
 		const others = currentFiles.filter(
 			(f) => f !== activeFile && playableHere(f) && !knownEmpty(f) && !needsHandoff(f) && !knownForeign(f) && !triedForLanguage.has(copyKey(f))
 		);
-		const next = pickFile(others, preferredQuality, animeAudio(), fourKOk);
+		const next = pickFile(others, preferredQuality, animeAudio(), fourKOk, showType === 'movie');
 		if (!next) {
 			showQualityToast(`Only copies in ${foreignHeard} so far`);
 			return false;
@@ -965,7 +982,8 @@
 		// (7Movies has two copies: the one picked, where it was noted — older notes didn't say.)
 		const same = kept && !(kept.source === 'AllAnime' && hasInstant) && files.find((f) => f.source === kept.source && (f.audio ?? '') === kept.audio && !!f.burnedIn === kept.burnedIn && (kept.hevc === undefined || !!f.hevc === kept.hevc) && playableHere(f));
 		if (same) return same;
-		const showboxPick = keptShowboxCopy(files) ?? pickFile(files, preferredQuality, animeAudio(), fourKOk);
+		const eligible1080 = (f: FileOption) => fourKOk(f) && (showType !== 'movie' || !isImaxCopy(f) || !lowOnly(f.fid));
+		const showboxPick = keptShowboxCopy(files) ?? pickFile(files, preferredQuality, animeAudio(), eligible1080, showType === 'movie' && !sportsMode);
 		// A Showbox file known to come only in 360p (or Febbox's daily limit is used up): another
 		// source's copy instead, if there is one.
 		if (showboxPick && !showboxPick.source && (lowOnly(showboxPick.fid) || febboxOut())) return betterThanShowbox(files) ?? showboxPick;
@@ -1077,7 +1095,7 @@
 		if (embed) return { url: `https://www.youtube-nocookie.com/embed/${embed}?autoplay=1` };
 		if (needsHandoff(copy)) return { url: '', debug: 'This YouTube source does not play in Catalog on this device.' };
 		try {
-			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(shareOf(copy))}&fid=${copy.fid}${aheadParam()}`, { signal: AbortSignal.timeout(GIVE_UP_AFTER) });
+			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(shareOf(copy))}&fid=${copy.fid}${streamContext()}`, { signal: AbortSignal.timeout(GIVE_UP_AFTER) });
 			const answer: { url: string; debug?: string; drm?: { licenseUrl: string } } = resp.ok ? await resp.json() : { url: '' };
 			if (resp.ok) linkAnswers.set(copyId(copy), { at: Date.now(), found: Boolean(answer.url) });
 			if (answer.drm) drmConfigs.set(shareOf(copy), answer.drm);
@@ -1100,7 +1118,7 @@
 		const wantDub = file.audio ? isDub(file) : hearingDub();
 		const eligible = (f: FileOption) => playableHere(f) && !needsHandoff(f) && (loggedIn || !!f.source) && !knownEmpty(f) && isDub(f) === wantDub;
 		const sameAudio = files.filter(f => copyId(f) !== copyId(file) && eligible(f));
-		const showboxBest = file.source ? pickFile(sameAudio.filter(f => !f.source), preferredQuality, '', fourKOk) : null;
+		const showboxBest = file.source ? pickFile(sameAudio.filter(f => !f.source), preferredQuality, '', fourKOk, showType === 'movie') : null;
 		const others = sameAudio.filter(f => f.source || !file.source || f === showboxBest);
 		const got = await resolveCopies(file, others, {
 			onlyPicked, ask: f => early?.key === copyId(f) ? early.answer : askCopy(f), key: copyId, current: () => mine === episodeSwitch,
@@ -1567,7 +1585,7 @@
 
 	const seasonEpisodes = $derived(episodes.filter((ep) => ep.season === activeSeason));
 
-	type ShowFilm = { id: number; title: string; year: number | null; backdrop: string | null; overview: string; watched?: boolean };
+	type ShowFilm = { id: number; title: string; year: number | null; date?: string; backdrop: string | null; overview: string; watched?: boolean };
 	let showFilms = $state<ShowFilm[]>([]);
 	let filmMenu = $state<{ x: number; y: number; film: ShowFilm } | null>(null);
 
@@ -1678,11 +1696,11 @@
 		};
 
 		for (const f of showFilms) {
-			if (!f.year) continue;
-			const approx = `${f.year}-07-01`;
-			const after = placeDate(approx);
+			const date = inlineFilmDate(f);
+			if (!date) continue;
+			const after = placeDate(date);
 			if (after == null) continue;
-			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: approx, yearLabel: String(f.year), film: f });
+			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: date, yearLabel: date.slice(0, 4), film: f });
 		}
 		for (const sp of episodes) {
 			if (sp.season !== 0 || !sp.airDate) continue;
@@ -2248,7 +2266,7 @@
 		checkJump(from, target);
 		if (hlsInstance) hlsInstance.stopLoad();
 		videoEl.currentTime = target;
-		if (hlsInstance) hlsInstance.startLoad(-1);
+		if (hlsInstance) hlsInstance.startLoad(target);
 	}
 
 	/*
@@ -2370,7 +2388,7 @@
 					fetch('/api/online/report', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ kind: 'subtitles', title: videoTitle, details: { subtitles: activeSubFileName, source: activeFile?.source ?? 'Showbox', copy: activeFile?.name ?? '' } })
+						body: JSON.stringify({ kind: 'subtitles', title: videoTitle, details: { ...playerReportMedia(), subtitles: activeSubFileName, source: activeFile?.source ?? 'Showbox', copy: activeFile?.name ?? '' } })
 					}).catch(() => {});
 					timingSubs = false;
 					switchToFittingSubs();
@@ -3229,6 +3247,7 @@
 		addReportContext('player', () => {
 			const now = performance.now();
 			return {
+				...playerReportMedia(),
 				source: activeFile?.source ?? (activeFile ? 'Showbox' : null),
 				copy: activeFile?.name ?? null,
 				webview: useIframe,
@@ -4036,7 +4055,7 @@
 		if (!file) return streamUrl;
 		const ask = async (copy: FileOption) => {
 			try {
-				const resp = await fetch(`/api/watch/stream?share_key=${shareOf(copy)}&fid=${copy.fid}${aheadParam()}`);
+				const resp = await fetch(`/api/watch/stream?share_key=${shareOf(copy)}&fid=${copy.fid}${streamContext()}`);
 				return resp.ok ? ((await resp.json()).url ?? '') : '';
 			} catch {
 				return '';
@@ -4250,7 +4269,7 @@
 		checkJump(videoEl.currentTime, target);
 		if (hlsInstance) hlsInstance.stopLoad();
 		videoEl.currentTime = target;
-		if (hlsInstance) hlsInstance.startLoad(-1);
+		if (hlsInstance) hlsInstance.startLoad(target);
 	}
 
 	function showControlsBriefly() {
@@ -5232,7 +5251,7 @@
 		const savedTime = videoEl.currentTime || seekAfterLoad;
 		reloadingByItself('fresh link', savedTime);
 		try {
-			const resp = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}&refresh=1${aheadParam()}`);
+			const resp = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}&refresh=1${streamContext()}`);
 			if (!resp.ok) throw new Error();
 			const result = await resp.json();
 			if (!result.url) throw new Error();
@@ -5332,8 +5351,9 @@
 
 	function checkStall() {
 		if (!videoEl || loadingEpisode || changingQuality || refreshingStream) return;
-		// Paused on purpose: nothing downloading is normal, and a fresh link would start it playing.
-		if (userPaused) { clearStallWatch(); return; }
+		// Paused on purpose or backgrounded/hidden window (e.g. Fire TV screen off / switched app):
+		// nothing downloading is normal, and a fresh link would start it playing.
+		if (userPaused || (typeof document !== 'undefined' && document.hidden)) { clearStallWatch(); return; }
 		if (videoEl.paused && videoEl.readyState >= 3) {
 			// Ready to play, just sitting paused (e.g. autoplay hadn't started yet after track switch):
 			// try play() instead of treating a buffered paused video as "Stuck loading".
@@ -5378,6 +5398,23 @@
 				mediaRecoveredAt = performance.now();
 				notePlayerEvent('decoder rebuilt after a stalled picture');
 				hlsInstance.recoverMediaError();
+				return;
+			}
+		}
+		// Stuck mid-seek (e.g. HLS fragment after a 10s jump never resolved): restart loading at the
+		// exact seek position after 5 s, and refresh the stream if still stuck seeking at 12 s.
+		if (videoEl.seeking && hlsInstance) {
+			if (!stallReloaded && stuckFor > 5000) {
+				stallReloaded = true;
+				stallSince = now;
+				notePlayerEvent(`seek loading restarted at ${fmt(videoEl.currentTime)} after ${Math.round(stuckFor / 1000)} s`);
+				hlsInstance.stopLoad();
+				hlsInstance.startLoad(videoEl.currentTime);
+				return;
+			}
+			if (stallReloaded && stuckFor > 12_000) {
+				clearStallWatch();
+				refreshStream();
 				return;
 			}
 		}
@@ -5489,7 +5526,7 @@
 	async function keepNextStart(share: string, file: FileOption) {
 		if (file.source === 'AllAnime' || share.startsWith('allanime:')) return;
 		try {
-			const link = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${file.fid}${aheadParam()}`).then((r) => (r.ok ? r.json() : null));
+			const link = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${file.fid}${streamContext()}`).then((r) => (r.ok ? r.json() : null));
 			const masterUrl: string = link?.url ?? '';
 			if (!masterUrl || !/^https?:/.test(masterUrl)) return;
 			const master = await fetch(masterUrl).then((r) => (r.ok ? r.text() : ''));
@@ -7772,7 +7809,10 @@
 			 * 2026-12-06). Not for Start over, a hand-over from the mini player, or a live game.
 			 */
 			const key = `${videoTitle}|${activeEpisode?.season ?? 0}|${activeEpisode?.episode ?? 0}`;
-			if (previous?.key === key && seekAfterLoad <= 0 && !startOver && !skipResume && miniStartAt === null && !liveMode && !replayMode) {
+			// (An episode's number known only after it opened, "Show|0|0" then "Show|7|1", is still the same
+			// one: South Park S7E1 went back to 0:06 after a jump to 16:24, report 167, 2026-12-10.)
+			const sameOne = previous?.key === key || (previous?.key === `${videoTitle}|0|0` && Boolean(activeEpisode));
+			if (sameOne && seekAfterLoad <= 0 && !startOver && !skipResume && miniStartAt === null && !liveMode && !replayMode) {
 				const here = videoEl!.currentTime;
 				const before = performance.now() - previous.at < 30_000 ? previous.resumeAt : 0;
 				const keep = here > 5 ? here : before;
@@ -8830,7 +8870,9 @@
 				problem = iphone ? 'Open this source in YouTube on your device.' : 'Open this source in Catalog on the desktop.';
 				return;
 			}
-			if (film?.source) {
+			const serverFile = currentFiles.find((f) => f.fid === data.fid);
+			const changeImax = film && film.fid !== data.fid && (isImaxCopy(film) || (serverFile && isImaxCopy(serverFile)));
+			if (film && (film.source || changeImax || (isImaxCopy(film) && !data.streamUrl && data.hasToken))) {
 				activeQuality = film.quality;
 				activeFileFid = film.fid;
 				const got = await linkFor(currentFiles, film);
@@ -8842,7 +8884,11 @@
 						showQualityToast(`Playing ${got.file.source}'s copy: sharper than Showbox's (${startedSharper.s.mbps} Mbps)`);
 						debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `started on the sharper copy (${startedSharper.s.mbps} Mbps)`;
 					}
-				} else problem = cantPlay(film.source, got.debug, 'this');
+				} else if (film.source) problem = cantPlay(film.source, got.debug, 'this');
+				else {
+					useIframe = true;
+					iframeFid = film.fid;
+				}
 				return;
 			}
 
@@ -8868,7 +8914,7 @@
 				// Showbox gave no link (or there's no Febbox sign-in): another source's copy, in the
 				// language last picked. Signed out, this used to say "Only Showbox has this" straight
 				// away though other sources had the film (a friend's Catalog, 2026-11-14).
-				const other = pickFile(currentFiles.filter((f) => f.source), preferredQuality, animeAudio());
+				const other = pickFile(currentFiles.filter((f) => f.source), preferredQuality, animeAudio(), undefined, true);
 				const got = other ? await linkFor(currentFiles, other) : null;
 				if (got?.url) {
 					activeQuality = got.file.quality;
@@ -9396,6 +9442,7 @@
 							<span class="sub-name-row">
 								<span class="sub-name-text">{fileRowLabel(f, groupedFiles.length > 1)}{#if copySharp[copyKey(f)]}<span class="copy-mbps"> · {copySharp[copyKey(f)].mbps} Mbps</span>{/if}</span>
 								{#if sharpestKey === copyKey(f)}<span class="sub-source-badge sharpest">Sharpest</span>{/if}
+								{#if hasImaxLabel(f.name)}<span class="sub-source-badge">IMAX</span>{/if}
 								<span class="sub-source-badge">{sourceLabel(f)}</span>
 							</span>
 						</button>

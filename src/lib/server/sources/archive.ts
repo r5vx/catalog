@@ -1,3 +1,4 @@
+import { keepAtMost } from '$lib/server/keepAtMost';
 import type { FileOption } from '../showbox';
 
 type Work = {
@@ -205,7 +206,7 @@ async function fetchSeriesEpisodes(work: SeriesWork, timeoutMs: number, season1C
 	for (const list of map.values()) {
 		list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 	}
-	if (map.size) seriesCache.set(cacheKey, { at: Date.now(), episodes: map });
+	if (map.size) seriesCache.set(cacheKey, { at: Date.now(), episodes: map }); keepAtMost(seriesCache);
 	return map;
 }
 
@@ -250,11 +251,11 @@ async function discoverSeriesEpisodes(title: string, year: string, timeoutMs: nu
 		const episodes = await fetchSeriesEpisodes({ id, title: clean, year: targetYear }, Math.min(timeoutMs, 5000));
 		if (episodes.size >= 2) {
 			allowedSeriesIds.add(id);
-			discoveredSeriesCache.set(cacheKey, { at: Date.now(), episodes });
+			discoveredSeriesCache.set(cacheKey, { at: Date.now(), episodes }); keepAtMost(discoveredSeriesCache);
 			return episodes;
 		}
 	}
-	discoveredSeriesCache.set(cacheKey, { at: Date.now(), episodes: new Map() });
+	discoveredSeriesCache.set(cacheKey, { at: Date.now(), episodes: new Map() }); keepAtMost(discoveredSeriesCache);
 	return new Map();
 }
 

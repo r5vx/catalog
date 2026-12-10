@@ -13,7 +13,7 @@ import type { RequestHandler } from './$types';
  * or a TMDB show that's Japanese and animated (asked once, kept a month). Your own profile doesn't
  * ask this: it has the library's own categories (+page.server.ts).
  */
-type Kind = 'movie' | 'tv' | 'anime';
+type Kind = 'movie' | 'tv' | 'anime' | 'all';
 const MOST = 12;
 
 /** Marked by a newer Catalog, else looked up (friendAnime.ts). */
@@ -21,17 +21,20 @@ const isAnime = async (item: Titled & { anime?: boolean }) => item.anime ?? (awa
 
 export const GET: RequestHandler = async ({ params, url }) => {
 	const kind = url.searchParams.get('kind') as Kind;
-	if (!onlineConnected() || !/^[A-Z0-9]{16}$/.test(params.id) || !['movie', 'tv', 'anime'].includes(kind)) return json({ items: [] });
+	if (!onlineConnected() || !/^[A-Z0-9]{16}$/.test(params.id) || !['movie', 'tv', 'anime', 'all'].includes(kind)) return json({ items: [] });
+	// Show more on their profile asks for more (owner, 2026-12-10); the library answers 120 at most.
+	const most = Math.min(120, Math.max(MOST, Number(url.searchParams.get('count')) || MOST));
 
-	// Their library, best rated first, of films or of shows (anime is among the shows).
-	const answer = await cloud<{ items?: Titled[] }>(`/v1/people/${params.id}/library?type=${kind === 'movie' ? 'movie' : 'tv'}`, { profile: currentProfile() });
+	// Their library, best rated first, of films or of shows (anime is among the shows), or of everything.
+	const type = kind === 'all' ? '' : `?type=${kind === 'movie' ? 'movie' : 'tv'}`;
+	const answer = await cloud<{ items?: Titled[] }>(`/v1/people/${params.id}/library${type}`, { profile: currentProfile() });
 	const rated = (answer.ok ? (answer.data?.items ?? []) : []).filter((item) => item.rating != null);
-	if (kind === 'movie') return json({ items: rated.slice(0, MOST) });
+	if (kind === 'movie' || kind === 'all') return json({ items: rated.slice(0, most) });
 
 	const items: Titled[] = [];
 	for (const item of rated) {
 		if ((await isAnime(item)) === (kind === 'anime')) items.push(item);
-		if (items.length >= MOST) break;
+		if (items.length >= most) break;
 	}
 	return json({ items });
 };

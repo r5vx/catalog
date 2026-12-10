@@ -7,6 +7,7 @@
  * Kept in memory for half a day: it's one small TMDB request per show, asked when its page opens.
  */
 import { tmdbGet } from './tmdb';
+import { catalogSeason } from '../episodeOrder';
 
 export type SeasonCount = { season: number; episodes: number };
 
@@ -26,7 +27,10 @@ export async function seasonsOf(source: string, sourceId: string | null, episode
 	const seasons = show?.seasons
 		? show.seasons
 				.filter((s) => s.season_number > 0 && s.episode_count > 0)
-				.map((s) => ({ season: s.season_number, episodes: s.episode_count }))
+				.flatMap((s) => {
+					const season = catalogSeason(Number(id), s.season_number);
+					return season === null ? [] : [{ season, episodes: s.episode_count }];
+				})
 				.sort((a, b) => a.season - b.season)
 		: null;
 	// (Not kept when TMDB didn't answer: asked again next time.)

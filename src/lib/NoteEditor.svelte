@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import FindBar from '$lib/FindBar.svelte';
+	import NoteIcon from '$lib/NoteIcon.svelte';
 
 	type Props = {
 		initialTitle: string;
@@ -387,10 +388,10 @@
 
 		<span class="sep" aria-hidden="true"></span>
 
-		<button type="button" title="Bulleted list" onclick={() => run('insertUnorderedList')}>•</button>
-		<button type="button" title="Numbered list" onclick={() => run('insertOrderedList')}>1.</button>
-		<button type="button" title="Quote" onclick={() => run('formatBlock', 'blockquote')}>❝</button>
-		<button type="button" title="Divider" onclick={() => run('insertHorizontalRule')}>―</button>
+		<button type="button" title="Bulleted list" aria-label="Bulleted list" onclick={() => run('insertUnorderedList')}><NoteIcon name="bullets" /></button>
+		<button type="button" title="Numbered list" aria-label="Numbered list" onclick={() => run('insertOrderedList')}><NoteIcon name="numbers" /></button>
+		<button type="button" title="Quote" aria-label="Quote" onclick={() => run('formatBlock', 'blockquote')}><NoteIcon name="quote" /></button>
+		<button type="button" title="Divider" aria-label="Divider" onclick={() => run('insertHorizontalRule')}><NoteIcon name="divider" /></button>
 
 		<span class="sep" aria-hidden="true"></span>
 
@@ -407,7 +408,7 @@
 			/>
 		</label>
 
-		<button type="button" title="Clear formatting" onclick={() => run('removeFormat')}>⌫</button>
+		<button type="button" title="Clear formatting" aria-label="Clear formatting" onclick={() => run('removeFormat')}><NoteIcon name="clear" /></button>
 
 		<span class="sep" aria-hidden="true"></span>
 

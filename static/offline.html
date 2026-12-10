@@ -31,6 +31,9 @@
 	.player { position: fixed; inset: 0; background: #000; display: none; flex-direction: column; z-index: 5; }
 	.player.open { display: flex; }
 	.player video { flex: 1; width: 100%; min-height: 0; background: #000; }
+	.manga-view { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: none; flex-direction: column; align-items: center; background: #000; }
+	.manga-view.open { display: flex; }
+	.manga-view img { width: 100%; max-width: 900px; height: auto; display: block; }
 	.player .bar { display: flex; align-items: center; gap: 10px; padding: max(10px, env(safe-area-inset-top)) 12px 10px; }
 	.player .bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ddd; font-size: 0.9rem; }
 	.player .close { display: flex; align-items: center; gap: 4px; font: inherit; font-size: 0.9rem; padding: 6px 12px 6px 8px; border-radius: 8px; border: 1px solid #444; background: #1c1c1c; color: #fff; }
@@ -51,6 +54,7 @@
 			<span id="playing"></span>
 		</div>
 		<video id="video" controls playsinline preload="metadata"></video>
+		<div class="manga-view" id="mangaView"></div>
 	</div>
 
 <script>
@@ -60,6 +64,7 @@
 	const empty = document.getElementById('empty');
 	const player = document.getElementById('player');
 	const video = document.getElementById('video');
+	const mangaView = document.getElementById('mangaView');
 	const playingName = document.getElementById('playing');
 	let current = null;
 	let urls = [];
@@ -96,7 +101,7 @@
 		const dir = await folder();
 		const items = [];
 		for await (const name of dir.keys()) {
-			if (!/^\d+\.json$/.test(name)) continue;
+			if (!/^\d+\.json$/.test(name) && !/^manga-.+\.json$/.test(name)) continue;
 			const file = await fileOf(dir, name);
 			try { items.push(JSON.parse(await file.text())); } catch {}
 		}
@@ -109,7 +114,9 @@
 			button.type = 'button';
 			const poster = document.createElement('span');
 			poster.className = 'poster';
-			const picture = await fileOf(dir, `${item.id}.jpg`);
+			const picture = item.kind === 'manga'
+				? (item.coverFile ? await fileOf(dir, item.coverFile) : null)
+				: await fileOf(dir, `${item.id}.jpg`);
 			if (picture) { const url = URL.createObjectURL(picture); urls.push(url); poster.style.backgroundImage = `url("${url}")`; }
 			const about = document.createElement('span');
 			const name = document.createElement('span');
@@ -117,21 +124,49 @@
 			name.textContent = item.name || item.title;
 			const sub = document.createElement('span');
 			sub.className = 'sub';
-			const place = places[item.id]?.place ?? item.place ?? 0;
-			const parts = [];
-			if (item.episodeName) parts.push(item.episodeName);
-			if (place > 5 && item.duration > 0 && place / item.duration < 0.95) parts.push(`${minutes(item.duration - place)} left`);
-			else if (item.duration > 0) parts.push(minutes(item.duration));
-			sub.textContent = parts.join(' · ');
-			about.append(name, sub);
-			button.append(poster, about);
-			button.onclick = () => play(item, dir);
+			if (item.kind === 'manga') {
+				sub.textContent = `Manga · ${(item.files || []).length} pages · Offline`;
+				about.append(name, sub);
+				button.append(poster, about);
+				button.onclick = () => readManga(item, dir);
+			} else {
+				const place = places[item.id]?.place ?? item.place ?? 0;
+				const parts = [];
+				if (item.episodeName) parts.push(item.episodeName);
+				if (place > 5 && item.duration > 0 && place / item.duration < 0.95) parts.push(`${minutes(item.duration - place)} left`);
+				else if (item.duration > 0) parts.push(minutes(item.duration));
+				sub.textContent = parts.join(' · ');
+				about.append(name, sub);
+				button.append(poster, about);
+				button.onclick = () => play(item, dir);
+			}
 			li.append(button);
 			list.append(li);
 		}
 	}
 
+	async function readManga(item, dir) {
+		current = null;
+		video.style.display = 'none';
+		mangaView.textContent = '';
+		mangaView.classList.add('open');
+		playingName.textContent = item.name || item.title;
+		player.classList.add('open');
+		for (const fname of item.files || []) {
+			const f = await fileOf(dir, fname);
+			if (!f) continue;
+			const img = document.createElement('img');
+			const u = URL.createObjectURL(f);
+			urls.push(u);
+			img.src = u;
+			mangaView.append(img);
+		}
+	}
+
 	async function play(item, dir) {
+		video.style.display = '';
+		mangaView.classList.remove('open');
+		mangaView.textContent = '';
 		const file = await fileOf(dir, `${item.id}.mp4`);
 		if (!file) return;
 		current = item;
@@ -182,6 +217,9 @@
 		video.removeAttribute('src');
 		video.querySelectorAll('track').forEach((t) => t.remove());
 		video.load();
+		video.style.display = '';
+		mangaView.classList.remove('open');
+		mangaView.textContent = '';
 		player.classList.remove('open');
 		current = null;
 		load();

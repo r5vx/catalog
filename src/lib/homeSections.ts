@@ -4,8 +4,10 @@
  */
 export const HOME_SECTIONS = [
 	{ key: 'continue', label: 'Continue watching' },
+	{ key: 'reading', label: 'Continue reading' },
+	{ key: 'comics', label: 'Manga & Webtoons' },
 	{ key: 'watchlist', label: 'From your watch list' },
-	{ key: 'yours', label: 'New episodes of your shows' },
+	{ key: 'yours', label: 'Updates' },
 	{ key: 'streaming', label: 'New movies to stream' },
 	{ key: 'shows', label: 'New TV shows' },
 	{ key: 'cinemas', label: 'Movies in cinemas' },
@@ -18,6 +20,7 @@ export const homeSectionName = (key: string) => HOME_SECTIONS.find((s) => s.key 
 export const HOME_HERO_MODES = [
 	{ key: 'all', label: 'Everything (mix)' },
 	{ key: 'anime', label: 'Anime only' },
+	{ key: 'comics', label: 'Manga & Webtoons only' },
 	{ key: 'movies', label: 'Movies only' },
 	{ key: 'shows', label: 'TV shows only' },
 	{ key: 'cinemas', label: 'In cinemas only' },

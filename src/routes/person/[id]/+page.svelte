@@ -251,7 +251,7 @@
 		<p class:clamped={!bioOpen}>{data.person.biography}</p>
 		{#if data.person.biography.length > 340 || data.person.biography.split('\n').length > 5}
 			<button type="button" class="bio-toggle" onclick={() => (bioOpen = !bioOpen)}>
-				{bioOpen ? 'Show less' : 'Read full biography'}
+				{bioOpen ? 'Show less' : 'Show more'}
 			</button>
 		{/if}
 	</section>
@@ -467,23 +467,27 @@
 
 	header {
 		display: flex;
-		align-items: center;
-		gap: 16px;
-		margin-bottom: 26px;
+		align-items: flex-start;
+		gap: 22px;
+		margin-bottom: 28px;
 	}
 
 	.portrait {
-		width: 72px;
-		height: 72px;
-		border-radius: 50%;
+		width: 140px;
+		height: 186px;
+		border-radius: var(--radius-md);
 		object-fit: cover;
+		object-position: top center;
 		border: 1px solid var(--rule);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
 		flex-shrink: 0;
 	}
 
 	.portrait.empty {
 		display: grid;
 		place-items: center;
+		font-size: 2.2rem;
+		font-weight: 700;
 		background: var(--surface-2);
 		color: var(--ink-faint);
 	}

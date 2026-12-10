@@ -7,6 +7,7 @@ import { updateSettings } from '$lib/server/settings';
 import { LIMITS, SHARES, storageReportAsync, keepWithinLimit, tellAppItsShare, clearKept, type StorageReport } from '$lib/server/storage';
 import { DOWNLOAD_LIMITS_GB, downloadsAheadLimitGb } from '$lib/server/episodeDownloads';
 import { onThisComputer } from '$lib/server/profile';
+import { applyFriendSongsSetting, friendSongsKept, songsKeptSize } from '$lib/server/profileSongs';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
@@ -47,7 +48,9 @@ export const load: PageServerLoad = async (event) => ({
 	limits: LIMITS.map((l) => ({ ...l })),
 	shares: { ...SHARES },
 	downloadLimits: [...DOWNLOAD_LIMITS_GB],
-	downloadLimitGb: downloadsAheadLimitGb()
+	downloadLimitGb: downloadsAheadLimitGb(),
+	// Profile theme songs kept on this computer, and whether friends' are.
+	songs: { ...songsKeptSize(), friends: friendSongsKept() }
 });
 
 /** Storage's forms. */
@@ -73,6 +76,13 @@ export const actions: Actions = {
 		if (!(DOWNLOAD_LIMITS_GB as readonly number[]).includes(gb)) return fail(400, { error: 'Pick one of the sizes.' });
 		updateSettings({ downloadsAheadGb: String(gb) });
 		cachedReport = null;
+		return { saved: true };
+	},
+
+	friendSongs: async ({ request }) => {
+		const on = (await request.formData()).get('on') === '1';
+		updateSettings({ friendSongsAhead: on ? '1' : '0' });
+		applyFriendSongsSetting();
 		return { saved: true };
 	},
 

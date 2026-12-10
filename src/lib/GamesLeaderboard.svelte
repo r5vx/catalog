@@ -9,6 +9,7 @@
 	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
 	import StyledName from './StyledName.svelte';
+	import { shownName } from './profanity';
 	import SelectMenu from './SelectMenu.svelte';
 	import { ANIME_GAME_NAME } from './gameNames';
 	import { recentHighScores, streakUnit, type Player } from './gameHighScores';
@@ -149,8 +150,8 @@
 							{/if}
 						</svg>
 						<span class="score-person">
-							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={40} />
-							<strong><StyledName name={item.friend.name} look={item.friend.nameStyle} /></strong>
+							<Avatar id={item.friend.id} name={shownName(item.friend)} rev={item.friend.avatar} size={40} />
+							<strong><StyledName name={shownName(item.friend)} look={item.friend.nameStyle} /></strong>
 						</span>
 						<span class="score-summary">
 							<strong>{item.game}</strong>
@@ -217,8 +218,8 @@
 		{#each rows as row (row.person.id || 'me')}
 			<li class:me={row.person.me}>
 				<span class="place tabular">{row.best ? row.place : '–'}</span>
-				<Avatar id={row.person.id} name={row.person.name} rev={row.person.avatar} size={30} />
-				<span class="who"><StyledName name={row.person.name} look={row.person.nameStyle} />{#if row.person.me}<span class="you">You</span>{/if}</span>
+				<Avatar id={row.person.id} name={shownName(row.person)} rev={row.person.avatar} size={30} />
+				<span class="who"><StyledName name={shownName(row.person)} look={row.person.nameStyle} />{#if row.person.me}<span class="you">You</span>{/if}</span>
 				<span class="best tabular">{#if row.best}<strong>{row.best}</strong> <span class="unit">{streakUnit(daily)}</span>{:else}<span class="unit">No streak yet</span>{/if}</span>
 			</li>
 		{/each}

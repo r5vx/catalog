@@ -335,10 +335,17 @@
 			</details>
 		{/if}
 
-		{#if report?.extras.length}
-			<h3>Live TV and replays</h3>
+		{#if report?.extras.length || report?.sizes.some((s) => s.source === 'Manga & Webtoons' || s.source === 'Atsumaru')}
+			{@const mangaTotal = report?.sizes.find((s) => s.source === 'Manga & Webtoons' && s.what === 'total')?.n ?? 0}
+			{@const mangaOnly = report?.sizes.find((s) => s.source === 'Manga & Webtoons' && s.what === 'manga')?.n ?? 0}
+			{@const webtoonOnly = report?.sizes.find((s) => s.source === 'Manga & Webtoons' && s.what === 'webtoons')?.n ?? 0}
+			{@const atsuTitles = report?.sizes.find((s) => s.source === 'Atsumaru' && s.what === 'titles')?.n ?? 0}
+			<h3>Live TV, replays &amp; Manga &amp; Webtoons</h3>
 			<ul class="plain">
-				{#each report.extras as extra (extra.source)}<li>{extra.source}s: <strong>{nf(extra.count)}</strong></li>{/each}
+				{#if mangaTotal}
+					<li>Manga &amp; Webtoons: <strong>{nf(mangaTotal)}</strong> ({nf(mangaOnly)} manga · {nf(webtoonOnly)} webtoons &amp; manhua · via Weeb Central, Atsumaru, MangaDot, Toonkotsu{#if atsuTitles} · Atsumaru index: {nf(atsuTitles)}{/if})</li>
+				{/if}
+				{#each report?.extras ?? [] as extra (extra.source)}<li>{extra.source}s: <strong>{nf(extra.count)}</strong></li>{/each}
 			</ul>
 		{/if}
 		{#if report}

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
+	import CommentsSection from '$lib/CommentsSection.svelte';
+	import RecommendButton from '$lib/RecommendButton.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
-	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
@@ -19,6 +20,10 @@
 	import Fold from '$lib/Fold.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
 	import { STATUSES } from '$lib/constants';
+	import { mangaHref } from '$lib/manga';
+	import { withBack } from '$lib/back';
+	import TitleMasthead from '$lib/TitleMasthead.svelte';
+	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import { money } from '$lib/format';
 	import { fullDate } from '$lib/airs';
@@ -94,10 +99,10 @@
 		});
 	});
 	$effect(() => {
-		const tmdb = data.source === 'tmdb' && data.watchType === 'movie' && !details.unreleased ? data.sourceId : undefined;
+		const tmdb = data.source === 'tmdb' && !details.unreleased ? data.sourceId.replace(/^(?:movie|tv):/, '') : undefined;
 		if (!tmdb && watchAvailable !== true) return;
 		const item = { title: details.title ?? '', type: data.watchType, year: details.year, tmdb };
-		const timer = setTimeout(() => warmUpTitle(item), tmdb ? 750 : 500);
+		const timer = setTimeout(() => warmUpTitle(item), watchAvailable === true ? 100 : 250);
 		return () => clearTimeout(timer);
 	});
 
@@ -165,27 +170,9 @@
 
 <BackBar href={data.back} />
 
-<article class:has-backdrop={Boolean(heroBackdrop)} data-backdrop-size={backdropSize}>
-	{#if heroBackdrop}
-		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={openBackdropMenu}>
-			<img src={heroBackdrop} alt="" />
-		</div>
-	{/if}
-	<header oncontextmenu={openBackdropMenu}>
-		<div class="poster">
-			{#if details.posterUrl}
-				<img src={details.posterUrl} alt="" />
-			{:else}
-				<PosterPlaceholder title={details.title ?? 'Untitled'} year={details.year} kind={details.kind} />
-			{/if}
-		</div>
-
-		<div class="meta">
-			{#if page.data.homeLogos !== false && heroLogo}
-				<img class="title-logo" src={heroLogo} alt={details.title} />
-			{:else}
-				<h1>{details.title}</h1>
-			{/if}
+<article>
+	<TitleMasthead title={details.title ?? 'Untitled'} logo={page.data.homeLogos !== false ? heroLogo : null}
+		backdrop={heroBackdrop} {backdropSize} cover={details.posterUrl} year={details.year} kind={details.kind} onartmenu={openBackdropMenu}>
 			{#if details.altTitle && details.altTitle !== details.title}
 				<p class="alt muted">{details.altTitle}</p>
 			{/if}
@@ -218,17 +205,12 @@
 					</span>
 				{:else if !details.unreleased}
 					{#if watchAvailable === true}
-						<a
+						<TitlePrimaryAction
 							href="/watch?title={encodeURIComponent(details.title ?? '')}&type={data.watchType}{details.year ? `&year=${details.year}` : ''}&auto=1"
 							onpointerenter={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
 							onpointerleave={watchWarm.stop}
 							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
-							onblur={watchWarm.stop}
-							class="btn-hero-watch"
-						>
-							<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-							<span>Watch</span>
-						</a>
+							onblur={watchWarm.stop} label="Watch" />
 					{:else if watchAvailable === false}
 						<span class="btn action-chip btn-watch unavailable">Not available</span>
 					{:else}
@@ -247,7 +229,7 @@
 					</span>
 				{:else}
 					<details class="library-menu" bind:open={libraryMenu}>
-						<summary class="btn-glass-pill">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'}</summary>
+						<summary class="btn-glass-pill">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'} <span class="caret" aria-hidden="true">▾</span></summary>
 						<div class="choices" aria-label="Library status">
 							{#each STATUSES as option (option.value)}
 								<button type="button" disabled={addBusy} onclick={async () => { await addToLibrary(option.value); if (!addError) libraryMenu = false; }}>{option.label}</button>
@@ -255,12 +237,24 @@
 						</div>
 					</details>
 				{/if}
+				{#if data.mangaSource}
+					{#await data.mangaSource then linkedManga}
+						{#if linkedManga}
+							<a
+								class="btn-glass-pill"
+								href={withBack(mangaHref(linkedManga.title, linkedManga.year, undefined, undefined, undefined, linkedManga.id), `${page.url.pathname}${page.url.search}`)}
+								title={`Read ${linkedManga.title} manga`}
+							>
+								Read manga
+							</a>
+						{/if}
+					{/await}
+				{/if}
 				{#if addError}<p class="add-error">{addError}</p>{/if}
 			</div>
 			{#if details.inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			{#if !details.unreleased}<SourceChecks sources={watchSources} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} onretry={() => recheck++} />{/if}
-		</div>
-	</header>
+			{#if !details.unreleased}<SourceChecks sources={watchSources} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} tmdb={data.source === 'tmdb' ? data.sourceId : ''} onretry={() => recheck++} />{/if}
+	</TitleMasthead>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
 		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onseasons={(list) => (playerSeasons = list)} />
@@ -304,7 +298,23 @@
 		{/if}
 
 		<TagChips tags={details.tags} />
+		<div style="margin-top: 14px;">
+			<RecommendButton
+				tkey={`${data.source}:${data.sourceId}`}
+				title={details.title ?? ''}
+				href={`/title/${data.source}/${data.sourceId}`}
+				poster={details.posterUrl ?? null}
+			/>
+		</div>
 	</section>
+	<CommentsSection
+		tkey={`${data.source}:${data.sourceId}`}
+		title={details.title ?? ''}
+		href={`/title/${data.source}/${data.sourceId}`}
+		poster={details.posterUrl ?? null}
+		externalKind={data.source === 'tmdb' ? (details.kind === 'movie' ? 'movie' : 'tv') : data.source === 'anilist' ? 'anime' : ''}
+		externalId={data.source === 'tmdb' || data.source === 'anilist' ? String(data.sourceId).replace(/^(?:movie|tv):/, '') : ''}
+	/>
 	<MoreLikeThis source={data.source} sourceId={data.sourceId} title={details.title ?? ''} />
 </article>
 
@@ -321,52 +331,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 30px;
-	}
-
-	@media (min-width:621px) and (max-width:800px) { header { flex-wrap:wrap; } }
-	header {
-		display: flex;
-		gap: 24px;
-		align-items: flex-start;
-	}
-
-	.poster {
-		flex: 0 0 190px;
-		aspect-ratio: 2 / 3;
-		background: var(--surface-2);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius);
-		overflow: hidden;
-		display: grid;
-		place-items: center;
-	}
-
-	.poster img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-
-	.meta {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-
-	.eyebrow {
-		font-size: 0.68rem;
-		font-weight: 600;
-		letter-spacing: 0.09em;
-		text-transform: uppercase;
-		margin: 0;
-	}
-
-	h1 {
-		font-size: clamp(1.6rem, 4.5vw, 2.3rem);
-		margin: -6px 0 0;
 	}
 
 	.alt,
@@ -397,46 +361,30 @@
 		font-weight: 600;
 	}
 
-	.title-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; margin-top: 4px; }
-
-	.btn-hero-watch {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		padding: 11px 26px;
-		border-radius: 999px;
-		background: var(--accent);
-		color: var(--accent-ink);
-		font-size: 0.95rem;
-		font-weight: 700;
-		text-decoration: none;
-		box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
-		transition: transform 0.15s ease, filter 0.15s ease;
-	}
-	.btn-hero-watch:hover {
-		filter: brightness(1.08);
-		transform: translateY(-1px);
-	}
 
 	.btn-glass-pill {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		padding: 10px 18px;
-		border-radius: 999px;
+		height: 42px;
+		box-sizing: border-box;
+		padding: 0 18px;
+		border-radius: var(--radius-sm);
+		white-space: nowrap;
 		background: color-mix(in srgb, var(--surface) 82%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);
 		border: 1px solid var(--rule-firm);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: 0.92rem;
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
 		list-style: none;
 		transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
 	}
+	.btn-glass-pill .caret { font-size: 0.78em; opacity: 0.7; margin-left: 2px; }
 	.btn-glass-pill::-webkit-details-marker { display: none; }
 	.btn-glass-pill:hover {
 		border-color: var(--accent);
@@ -565,82 +513,5 @@
 		text-underline-offset: 2px;
 	}
 
-	@media (max-width: 620px) {
-		header {
-			flex-direction: column;
-			gap: 18px;
-		}
-
-		.poster {
-			flex: none;
-			width: 150px;
-		}
-	}
-
-	article.has-backdrop {
-		position: relative;
-	}
-
-	.hero-backdrop {
-		position: relative;
-		width: 100vw;
-		margin: 0 0 -170px calc(50% - 50vw);
-		height: clamp(320px, 52vh, 540px);
-		overflow: hidden;
-		z-index: 0;
-	}
-	article[data-backdrop-size='compact'] .hero-backdrop {
-		height: clamp(220px, 34vh, 360px);
-		margin-bottom: -120px;
-	}
-	article[data-backdrop-size='large'] .hero-backdrop {
-		height: clamp(460px, 70vh, 740px);
-		margin-bottom: -210px;
-	}
-	article[data-backdrop-size='full'] .hero-backdrop {
-		height: clamp(600px, 90vh, 960px);
-		margin-bottom: -240px;
-	}
-
-	.hero-backdrop img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		object-position: center 20%;
-		opacity: 0.92;
-		filter: saturate(1.06);
-	}
-
-	.hero-backdrop::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background:
-			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 78%, transparent) 24%, color-mix(in srgb, var(--paper) 22%, transparent) 58%, transparent 88%),
-			linear-gradient(to right, color-mix(in srgb, var(--paper) 72%, transparent) 0%, color-mix(in srgb, var(--paper) 26%, transparent) 34%, transparent 66%);
-	}
-
-	.title-logo {
-		display: block;
-		max-width: min(460px, 90%);
-		max-height: clamp(100px, 16vw, 190px);
-		width: auto;
-		height: auto;
-		object-fit: contain;
-		object-position: left center;
-		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.7));
-		margin: 0 0 4px;
-	}
-
-	article.has-backdrop .facts, article.has-backdrop .eyebrow.faint { color: var(--ink-soft); }
-
-	article.has-backdrop > header {
-		position: relative;
-		z-index: 1;
-	}
-
-	article.has-backdrop .poster {
-		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
-	}
 
 </style>

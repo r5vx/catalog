@@ -3,6 +3,7 @@
 	import { askText, confirmAction } from '$lib/confirm.svelte';
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
+	import { checkDisplayName } from '$lib/profanity';
 	import { settingsCache } from '$lib/settingsCache';
 	import Profile from './Profile.svelte';
 
@@ -10,6 +11,12 @@
 
 	/** A line in the alternate wording when it's on (Settings → Personalization → Code), else as it is. */
 	const t = (text: string) => wording(page.data.altMode, text);
+
+	let profileMusicOn = $state(typeof window === 'undefined' ? true : localStorage.getItem('catalog:profile-music') !== '0');
+	function toggleProfileMusic(on: boolean) {
+		profileMusicOn = on;
+		try { localStorage.setItem('catalog:profile-music', on ? '1' : '0'); } catch {}
+	}
 
 	/**
 	 * Settings → Online (src/lib/server/online.ts): this computer joining the meeting point, who the
@@ -24,7 +31,7 @@
 		account: Account | null;
 		computers: number;
 		google: boolean;
-		switches: { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean };
+		switches: { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean; hideButton: boolean };
 		sync: boolean;
 		lastSync: { at: number; sent: number; got: number; error: string } | null;
 		conflicts?: { at: number; title: string; field: string; local: string; remote: string; winner: 'local' | 'remote' }[];
@@ -97,10 +104,26 @@
 	onMount(load);
 	onDestroy(() => clearInterval(googleTimer));
 
+	let nameReportSent = $state(false);
+	const ownNameCheck = $derived(status?.account?.name ? checkDisplayName(status.account.name) : { flagged: false, reason: null, matched: null });
+	async function reportFalsePositiveName() {
+		if (!status?.account?.name || nameReportSent) return;
+		nameReportSent = true;
+		await fetch('/api/online/report', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				kind: 'name-filter',
+				title: status.account.name,
+				note: `Display name "${status.account.name}" flagged as false positive (matched "${ownNameCheck.matched ?? ''}" — ${ownNameCheck.reason ?? 'unknown'})`
+			})
+		}).catch(() => {});
+	}
+
 	async function connect(event: SubmitEvent) {
 		event.preventDefault();
-		working = true;
 		problem = '';
+		working = true;
 		const answer = await post({ action: 'connect', join: joinCode, name: joinName }).catch(() => null);
 		working = false;
 		if (!answer?.ok) {
@@ -154,7 +177,7 @@
 	}
 
 
-	async function setSwitch(which: 'reports' | 'share' | 'shared' | 'along' | 'autoJoin' | 'chatButton', on: boolean) {
+	async function setSwitch(which: 'reports' | 'share' | 'shared' | 'along' | 'autoJoin' | 'chatButton' | 'hideButton', on: boolean) {
 		if (!status) return;
 		status.switches[which] = on;
 		// (The corner's button, drawn by the root layout, goes or comes at once.)
@@ -171,10 +194,16 @@
 
 	async function saveName(event: SubmitEvent) {
 		event.preventDefault();
+		problem = '';
 		naming = true;
-		await cloud('me', 'PUT', { name: newName.trim() });
+		const res = await cloud('me', 'PUT', { name: newName.trim() });
 		naming = false;
+		if (!res.ok) {
+			problem = (res.data as { error?: string } | null)?.error || "Couldn't save that name.";
+			return;
+		}
 		newName = '';
+		nameReportSent = false;
 		await load();
 	}
 
@@ -344,6 +373,17 @@
 {:else}
 	{#if status.problem}<p class="msg bad">{status.problem}</p>{/if}
 
+	{#if status.account && ownNameCheck.flagged}
+		<section class="ask name-warn" role="status">
+			<p>
+				Your display name <strong>{status.account.name}</strong> is hidden as <code>***</code> to other people on leaderboards, in comments and in replies because it contains <code>"{ownNameCheck.matched}"</code> (<strong>{ownNameCheck.reason}</strong>). You still see your own name normally.
+			</p>
+			<button type="button" class="btn" disabled={nameReportSent} onclick={reportFalsePositiveName}>
+				{nameReportSent ? 'Sent to Problem Reports ✓' : 'Report false positive'}
+			</button>
+		</section>
+	{/if}
+
 	{#if status.account && status.account.name === status.computerName}
 		<!-- Still called after the computer (joined before a name was asked for): asked here. -->
 		<section class="ask">
@@ -362,7 +402,7 @@
 			<div>
 				<h2>Account</h2>
 				<p class="muted">
-					Online as <strong>{status.account?.name ?? ''}</strong>{#if status.computers > 1} · {status.computers} computers{/if}
+					Online as <strong>{status.account?.name ?? ''}</strong>{#if status.computers > 1}{' · '}{status.computers} computers{/if}
 				</p>
 			</div>
 			<span class="status-pill"><span class="dot"></span>Connected</span>
@@ -492,8 +532,8 @@
 		<div class="switch-list">
 			<label class="switch-row">
 				<span class="switch-copy">
-					<span class="switch-title">Show friends what I'm watching</span>
-					<span class="switch-sub">Display your current movie or episode on your friends list.</span>
+					<span class="switch-title">Show friends my library &amp; what I'm watching/reading</span>
+					<span class="switch-sub">Turn off to hide your entire library, watch history, and live watching/reading status from friends. (You can also hide single titles on their page.)</span>
 				</span>
 				<span class="switch">
 					<input type="checkbox" checked={status.switches.share} onchange={(e) => setSwitch('share', e.currentTarget.checked)} />
@@ -523,10 +563,20 @@
 			<label class="switch-row">
 				<span class="switch-copy">
 					<span class="switch-title">Show the chat button</span>
-					<span class="switch-sub">Keep the floating chat overlay button available.</span>
+					<span class="switch-sub">Show the floating Whisper button in the corner (press Enter anywhere to open Whispers without it).</span>
 				</span>
 				<span class="switch">
-					<input type="checkbox" checked={status.switches.chatButton !== false} onchange={(e) => setSwitch('chatButton', e.currentTarget.checked)} />
+					<input type="checkbox" checked={status.switches.chatButton === true} onchange={(e) => setSwitch('chatButton', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Play profile theme songs</span>
+					<span class="switch-sub">Automatically play a friend's chosen theme song when visiting their profile (on by default; you can also pause it on any profile).</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={profileMusicOn} onchange={(e) => toggleProfileMusic(e.currentTarget.checked)} />
 					<span class="track"></span>
 				</span>
 			</label>
@@ -558,6 +608,16 @@
 					</span>
 				</label>
 			{/if}
+			<label class="switch-row">
+				<span class="switch-copy">
+					<span class="switch-title">Show "Hide from friends" button on title pages</span>
+					<span class="switch-sub">You can always right-click any title in Library or Continue watching to hide it. Turn this on to also show a button on each title's page.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={status.switches.hideButton} onchange={(e) => setSwitch('hideButton', e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
 			<label class="switch-row">
 				<span class="switch-copy">
 					<span class="switch-title">Share Skip Intro and credits times</span>

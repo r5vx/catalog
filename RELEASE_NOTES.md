@@ -12,6 +12,79 @@ without both.
 
 ## Unreleased
 
+## 4.15.0 — 2026-12-10 — Manga & Webtoons, comments and profile theme songs
+
+### New
+
+- **Manga & Webtoons**
+  - Browse, search and read manga and webtoons from Weeb Central, MangaDot, Toonkotsu and Atsumaru, and switch between them.
+  - Filter by genre, tag, type, status and year, including or leaving out tags.
+  - Series pages list every chapter with English titles, plus details, related series and a Watch anime button.
+  - The reader has single page, double page and long strip, right to left, zoom, auto-scroll, a warm filter and your own click and key controls.
+  - Download chapters, or keep them on your phone to read offline.
+  - Continue reading and a Manga & Webtoons row on Home, and your reading list in Library.
+  - Friends see what you're reading.
+  - On TVs, browse and read with the remote; new chapters show in Updates.
+  - Anime pages have a Read manga button when the manga is available.
+- **Comments:** every title has comments with replies, upvotes and spoiler tags, plus reviews from around the web.
+- **Recommend:** send a title to a friend with a note; it shows on their Home.
+- **Profiles**
+  - Theme songs: pick a song from YouTube to play when friends open your profile, with six player looks to choose from.
+  - Drag the player anywhere on your header and pick where the song starts.
+  - Friends' songs are kept on your computer so they start at once; turn this off in Settings → Library → Storage.
+  - A new header with banner fade, size and position, and a color that can fill the whole header.
+  - Edit profile shows your profile on top and the editor in tabs underneath.
+  - Stats as tiles with each one's share, your average rating, how much you watched in each of the last 12 months, your top genre and favorite decade.
+  - Highest rated and Watched lately in rows with Show more.
+- **Friends**
+  - Try their look: preview a friend's theme across Catalog, with their background picture and logo. Keep this look copies those too.
+  - Hide from friends: right-click any title to keep it out of what friends see.
+- **Games:** top 3 for every game across all Catalog players.
+- **Live TV**
+  - The schedule opens with tonight at a glance: the best game on now, and what else is on and coming up.
+  - New full games from the official sports channels show up in Replays by themselves, sorted by sport.
+- **App icon:** three Cat ears icons, and a Refresh icon button for when Windows still shows the old one.
+- **Notes:** drag notes to put them in your own order.
+- **Settings:** Reset everything to default in Personalization.
+
+### Improved
+
+- **Browse**
+  - Opens on Trending in every tab, and Everything mixes films, shows and anime.
+  - Include or leave out genres on Films, TV Series and Anime.
+  - Actors: sort, role and language filters, bigger photos and endless scrolling.
+  - Pick a heading style in Settings → Personalization, or right-click a heading.
+  - Random can leave out what's in your library.
+- **Actor pages:** main roles come first, with a bigger photo.
+- **Player**
+  - IMAX copies are picked first and marked in the source picker.
+  - Anime films are found on more sites.
+  - Watch together stays in step by speeding up or slowing down slightly instead of jumping.
+  - Starts faster after pressing Watch.
+  - Source buttons under a title open that title on the source's site.
+- **Live TV:** Replays is the second tab, with cleaner tabs and filters.
+- **Catasong:** many more genres to pick from, and Rap and Pop use US hits.
+- **Freeze Frame:** search forgives typos and missing spaces.
+- **Whispers:** the corner button is hidden by default; press Enter to open whispers.
+- **Watch together:** joining a friend's room is on by default.
+- **Sidebar:** Films, TV Series and Anime appear once they have something in them.
+- **App icon:** a new icon shows on the desktop, Start menu and taskbar right away.
+- **Notes:** pinned, locked, version history, Recently deleted and the editor buttons use Catalog's own icons instead of emoji.
+
+### Fixed
+
+- **Rive:** finds many more films and shows, and starts faster.
+- **Episodes:** Demon Slayer's seasons and episode names are in the right order, and anime films sit in the right place.
+- **Subtitles:** tracks for a different episode or arc are hidden.
+- **Player**
+  - An episode no longer goes back to the start after jumping ahead.
+  - Skipping ahead no longer stalls.
+  - Making-of and behind-the-scenes videos no longer match the real film.
+- **YouTube:** no more "Something went wrong" a minute into videos, or a blank Home.
+- **Live TV:** Free TV loads when Pluto is slow.
+- **App icon:** no longer turns blank in Windows after a restart.
+- **Checkboxes:** no longer shrink to a thin line.
+
 ## 4.14.0 — 2026-12-08 — New Home and title pages, more anime sources and player preferences
 
 ### New

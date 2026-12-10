@@ -16,6 +16,8 @@ export type Player = {
 	bests: Record<string, number>;
 	bestAt?: Record<string, number>;
 	me?: boolean;
+	/** The meeting point already masked the name if it needed it (profanity.ts shownName). */
+	nameChecked?: boolean;
 };
 
 export function streakUnit(daily: boolean): string {

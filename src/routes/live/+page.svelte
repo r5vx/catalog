@@ -16,6 +16,7 @@
 	import { goto } from '$app/navigation';
 	import LiveStar from '$lib/LiveStar.svelte';
 	import GameArt from '$lib/GameArt.svelte';
+	import LiveTonight from '$lib/LiveTonight.svelte';
 	import {
 		SPORTS,
 		ESPORTS_GAMES,
@@ -637,19 +638,19 @@
 	{/if}
 
 	<nav class="tabs" aria-label="Live TV">
-		<button type="button" class="btn action-chip" class:btn-primary={tab === 'games'} aria-pressed={tab === 'games'} onclick={() => (tab = 'games')}>
+		<button type="button" class:on={tab === 'games'} aria-pressed={tab === 'games'} onclick={() => (tab = 'games')}>
 			Schedule{#if guide}<span class="count">{gamesFound.length}</span>{/if}
 		</button>
-		<button type="button" class="btn action-chip" class:btn-primary={tab === 'pluto'} aria-pressed={tab === 'pluto'} onclick={() => (tab = 'pluto')}>
-			Free TV (Pluto){#if plutoGuide}<span class="count">{plutoFiltered.length}</span>{/if}
-		</button>
-		<button type="button" class="btn action-chip" class:btn-primary={tab === 'channels'} aria-pressed={tab === 'channels'} onclick={() => (tab = 'channels')}>
-			Channels{#if guide}<span class="count">{channelsFound.length}</span>{/if}
-		</button>
-		<button type="button" class="btn action-chip" class:btn-primary={tab === 'replays'} aria-pressed={tab === 'replays'} onclick={() => (tab = 'replays')}>
+		<button type="button" class:on={tab === 'replays'} aria-pressed={tab === 'replays'} onclick={() => (tab = 'replays')}>
 			Replays
 		</button>
-		<button type="button" class="btn action-chip" class:btn-primary={tab === 'saved'} aria-pressed={tab === 'saved'} onclick={() => (tab = 'saved')}>
+		<button type="button" class:on={tab === 'pluto'} aria-pressed={tab === 'pluto'} onclick={() => (tab = 'pluto')}>
+			Free TV (Pluto){#if plutoGuide}<span class="count">{plutoFiltered.length}</span>{/if}
+		</button>
+		<button type="button" class:on={tab === 'channels'} aria-pressed={tab === 'channels'} onclick={() => (tab = 'channels')}>
+			Channels{#if guide}<span class="count">{channelsFound.length}</span>{/if}
+		</button>
+		<button type="button" class:on={tab === 'saved'} aria-pressed={tab === 'saved'} onclick={() => (tab = 'saved')}>
 			Saved{#if savedCount}<span class="count">{savedCount}</span>{/if}
 		</button>
 	</nav>
@@ -755,7 +756,10 @@
 					{s.label}<span class="count">{replayCount(s.key)}</span>
 				</button>
 			{/each}
-			<button type="button" class="chip add" title="Change which sports show" aria-label="Change which sports show" onclick={() => (picking = true)}>+</button>
+			<button type="button" class="chip add" title="Change which sports show" onclick={() => (picking = true)}>
+				<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+				Sports
+			</button>
 		</div>
 		{#if sport === 'esports'}
 			<div class="sports" role="group" aria-label="Esports game">
@@ -813,19 +817,25 @@
 					{s.label}<span class="count">{counts[s.key] ?? 0}</span>
 				</button>
 			{/each}
-			<button type="button" class="chip add" title="Change which sports show" aria-label="Change which sports show" onclick={() => (picking = true)}>+</button>
+			<button type="button" class="chip add" title="Change which sports show" onclick={() => (picking = true)}>
+				<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+				Sports
+			</button>
 			{#if tab === 'games' && guide.homeCountry}
-				<button type="button" class="chip" class:on={allCountries} aria-pressed={allCountries} onclick={() => keepAllCountries((allCountries = !allCountries))}>Other countries</button>
+				<button type="button" class="country-switch" role="switch" aria-checked={allCountries} onclick={() => keepAllCountries((allCountries = !allCountries))}><span class="switch" aria-hidden="true"></span>Other countries</button>
 			{/if}
 		</div>
 
 		{#if tab === 'games'}
 			{#if sport === 'all'}
+				{#if !searched}
+					<LiveTonight games={gamesFound} {now} {favorites} onMenu={(e, game) => openMenu(e, { game })} />
+				{/if}
 				{#if !searched && (guide.recentReplays?.length || guide.recent.length)}
 					<section>
 						<div class="section-head">
+							<!-- No Clear here (owner, 2026-12-09): each one's x takes it off, and right-click has Clear all. -->
 							<h2>Recently watched</h2>
-							<button type="button" class="see-all" onclick={forgetAll}>Clear</button>
 						</div>
 						{#if guide.recentReplays?.length}
 								<ul class="replays recent">
@@ -988,31 +998,56 @@
 		color: var(--warn);
 	}
 
+	/* Plain words with a line under the one picked (owner, 2026-12-09: no boxy buttons). */
 	.tabs {
 		display: flex;
-		gap: 4px;
+		gap: 26px;
 		border-bottom: 1px solid var(--rule);
-		/* On a phone the four tabs with their counts are wider than the screen: they scroll here,
+		/* On a phone the tabs with their counts are wider than the screen: they scroll here,
 		   not the whole page sideways. */
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
 
 	.tabs button {
+		position: relative;
 		flex: none;
-		padding: 8px 14px;
+		display: inline-flex;
+		align-items: baseline;
+		gap: 7px;
+		padding: 10px 0 12px;
+		border: 0;
+		background: none;
+		color: var(--ink-soft);
+		font: 600 1rem/1 var(--body);
+		cursor: pointer;
+	}
+
+	.tabs button:hover,
+	.tabs button.on {
+		color: var(--ink);
+	}
+
+	.tabs button.on::after {
+		content: '';
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 3px;
+		border-radius: 3px 3px 0 0;
+		background: var(--accent);
 	}
 
 	@media (max-width: 600px) {
-		.tabs button {
-			padding-inline: 9px;
-			gap: 5px;
+		.tabs {
+			gap: 18px;
 		}
 	}
 
 	.tabs button:focus-visible {
 		outline-color: var(--ink);
-		outline-offset: -3px;
+		outline-offset: 2px;
 	}
 
 	.count {
@@ -1024,7 +1059,23 @@
 	.sports {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
+		align-items: center;
+		gap: 2px;
+	}
+
+	/* On a phone the picks stay on one line and scroll sideways, not a block of words. */
+	@media (max-width: 600px) {
+		.sports,
+		.pluto-cats {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+
+		.sports > *,
+		.pluto-cats > * {
+			flex: none;
+		}
 	}
 
 	.picker {
@@ -1088,39 +1139,88 @@
 		flex-wrap: wrap;
 	}
 
-	.chip.add {
-		font-size: 1rem;
-		padding: 4px 13px;
-	}
-
+	/* Sport and category picks: plain words, the picked one lit in the accent color. */
 	.chip {
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 6px 12px;
-		border: 1px solid var(--rule-firm);
-		border-radius: 999px;
-		background: var(--surface);
+		padding: 6px 10px;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.9rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.chip:hover {
+		background: color-mix(in srgb, var(--ink) 7%, transparent);
+		color: var(--ink);
+	}
+
+	.chip.on {
+		background: color-mix(in srgb, var(--accent) 16%, transparent);
+		color: var(--accent);
+	}
+
+	.chip.on .count {
+		color: inherit;
+		opacity: 0.75;
+	}
+
+	.chip.add {
+		color: var(--ink-faint);
+		font-weight: 500;
+	}
+
+	/* Other countries: a small switch at the end of the row. */
+	.country-switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		margin-left: auto;
+		padding: 6px 4px;
+		border: 0;
+		background: none;
 		color: var(--ink-soft);
 		font: inherit;
 		font-size: 0.88rem;
 		cursor: pointer;
 	}
 
-	.chip:hover {
-		border-color: var(--ink-faint);
+	.country-switch .switch {
+		position: relative;
+		width: 30px;
+		height: 18px;
+		border-radius: 9px;
+		background: var(--rule-firm);
+		transition: background 0.15s ease;
+	}
+
+	.country-switch .switch::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		background: #fff;
+		transition: transform 0.15s ease;
+	}
+
+	.country-switch[aria-checked='true'] {
 		color: var(--ink);
 	}
 
-	.chip.on {
-		border-color: var(--ink);
-		background: var(--ink);
-		color: var(--paper);
+	.country-switch[aria-checked='true'] .switch {
+		background: var(--accent);
 	}
 
-	.chip.on .count {
-		color: inherit;
-		opacity: 0.7;
+	.country-switch[aria-checked='true'] .switch::after {
+		transform: translateX(12px);
 	}
 
 	section {
@@ -1531,9 +1631,26 @@
 		background: var(--accent);
 	}
 
+	/* Recently watched: a small picture beside the name, so one or two don't leave a big gap. */
 	.replays.recent {
-		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+		gap: 8px;
 	}
+
+	.replays.recent .replay {
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.replays.recent .replay-art {
+		flex: none;
+		width: 120px;
+	}
+
+	.replays.recent .replay-text {
+		padding: 8px 12px;
+	}
+
 
 	.recent-channels {
 		margin-top: 12px;

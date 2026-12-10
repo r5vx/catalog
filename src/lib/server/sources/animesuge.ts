@@ -12,6 +12,12 @@ const SITE = 'https://animesuge.cz';
 const PLAYER_ORIGIN = 'https://megaplay.buzz';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const MINUTE = 60 * 1000;
+/**
+ * Answers that mean the site is turning lookups away. Until 2026-12-10 any odd answer counted, and
+ * one refusal marks every answer for the next 10 minutes as refused, so the inventory scan rested
+ * AnimeSuge most of the night (298 titles in 7 hours) while the site answered fine.
+ */
+const BLOCKING = new Set([403, 429, 503]);
 const HOUR = 60 * MINUTE;
 
 export const ANIMESUGE_HEADERS: Record<string, string> = {
@@ -44,12 +50,14 @@ async function ajaxJson<T>(path: string, referer = `${SITE}/`): Promise<T | null
 			signal: AbortSignal.timeout(10_000)
 		});
 		if (!resp.ok) {
-			if (resp.status !== 404) noteRefusal('AnimeSuge');
+			if (BLOCKING.has(resp.status)) noteRefusal('AnimeSuge');
 			return null;
 		}
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
-			noteRefusal('AnimeSuge');
+			// A web page instead of an answer: the site's check page is a refusal, anything else
+			// (an empty episode list's page) is only nothing found.
+			if (/Just a moment|cf-chl|challenge-platform/i.test((await resp.text().catch(() => '')).slice(0, 5000))) noteRefusal('AnimeSuge');
 			return null;
 		}
 		return (await resp.json()) as T;
@@ -110,7 +118,7 @@ export async function animesugeShowInfo(slug: string): Promise<{ id: number; sta
 			signal: AbortSignal.timeout(10_000)
 		});
 		if (!resp.ok) {
-			if (resp.status !== 404) noteRefusal('AnimeSuge');
+			if (BLOCKING.has(resp.status)) noteRefusal('AnimeSuge');
 			return null;
 		}
 		const html = await resp.text();

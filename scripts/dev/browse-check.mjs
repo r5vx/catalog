@@ -65,35 +65,119 @@ async function check(label, test) {
 	catch (error) { console.error(`FAIL ${label}: ${error.message}`); process.exitCode = 1; }
 }
 
+const browseScroll = async () => {
+	await until("document.querySelector('.scroll-sentinel')");
+	await run("document.querySelector('.scroll-sentinel').scrollIntoView({ block: 'end' })");
+};
+const pressEnter = async () => {
+	await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+	await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+};
+
 try {
+	await check('Repeated Actor Random picks do not exhaust the movie fixture', async () => {
+		for (let i = 0; i < 8; i++) {
+			const response = await fetch(origin + '/api/browse/random?kind=actors');
+			assert.ok(response.ok, `Actor Random status: ${response.status}`);
+			assert.match((await response.json()).pick?.href ?? '', /^\/person\/42\?/);
+		}
+	});
+	for (const [device, width, height] of [['desktop', 1440, 950], ['phone', 390, 844]]) {
+		await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: device === 'phone' });
+		await check(`${device}: Manga & Webtoons stays out of Everything discovery and search`, async () => {
+			const comicCards = `document.querySelectorAll(".grid a[href^='/manga/']").length`;
+			for (const [query, normalResult] of [['', 'Fixture shelf 0 page 1'], ['q=Fixture', 'Fixture Film']]) {
+				await open('/browse' + (query ? '?' + query : ''));
+				await until(results(normalResult));
+				assert.equal(await run(comicCards), 0);
+				if (screenshot) {
+					const path = screenshot.replace(/\.png$/i, '') + `-${device}-everything-${query ? 'search' : 'discovery'}.png`;
+					writeFileSync(path, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+				}
+				await open('/browse?cat=comics' + (query ? '&' + query : ''));
+				await until(results('Fixture Manga'));
+				assert.ok(await run(comicCards));
+				if (screenshot) {
+					const path = screenshot.replace(/\.png$/i, '') + `-${device}-manga-${query ? 'search' : 'discovery'}.png`;
+					writeFileSync(path, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+				}
+			}
+		});
+		await check(`${device}: Manga shares the toolbar and card menu, and manga and actors roll in the shared Random dialog`, async () => {
+			await open('/browse?cat=movies');
+			const controls = `[...document.querySelector('.browse-toolbar').children].map(node => node.classList[0]).join(',')`;
+			const filmControls = await run(controls);
+			await open('/browse?cat=comics');
+			await until(results('Fixture Manga'));
+			assert.equal(await run(controls), filmControls);
+			assert.equal(await run("document.querySelector('.hero') === null"), true);
+			assert.equal(await run("document.querySelectorAll('.grid').length"), 1);
+			assert.equal(await run("Array.from(document.querySelectorAll('a')).some(a => a.textContent.includes('See all'))"), false);
+			await until(results('Fixture Next Manga'));
+			await run(`document.querySelector('.grid .card-link').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+			await until("document.querySelector('[role=menu]')?.textContent.includes('View details')");
+			assert.equal(await run("document.querySelector('[role=menu]').textContent.includes('▶ Read')"), true);
+			await run("document.querySelector('.ctx-backdrop').click()");
+			const random = async (title, path) => {
+				await click('.random-button');
+				await until("document.querySelector('.crate') || document.querySelector('.prize')");
+				if (await run("Boolean(document.querySelector('.crate'))")) await click('.crate');
+				await until(`document.querySelector('.prize .about .title')?.textContent === '${title}'`);
+				assert.ok((await run("document.querySelector('.prize .about .title').getAttribute('href')")).startsWith(path));
+				if (screenshot) {
+					const out = screenshot.replace(/\.png$/i, '') + `-${device}-random-${title.split(' ').at(-1).toLowerCase()}.png`;
+					writeFileSync(out, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+				}
+			};
+			await random('Fixture Manga', '/manga/');
+			await open('/browse?cat=actors');
+			await random('Fixture Actor', '/person/42');
+		});
+		await check(`${device}: Manga metadata failure is not shown as an empty result`, async () => {
+			await open('/browse?cat=comics&q=Fixture+outage&kind=JP');
+			await until("document.querySelector('.empty')?.textContent.includes(\"Couldn't load manga\")");
+			await until("[...document.querySelectorAll('button.more')].some(button => button.textContent.trim() === 'Try again')");
+		});
+	}
+
 	await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 440, deviceScaleFactor: 1, mobile: false });
-	await check('Show more keeps keyboard focus during loading, after success and after failure', async () => {
+	await send('Page.enable');
+	const { identifier: scrollSetup } = await send('Page.addScriptToEvaluateOnNewDocument', {
+		source: `const observe = IntersectionObserver.prototype.observe;
+		IntersectionObserver.prototype.observe = function (node) {
+			if (node.matches('.shelf .scroll-sentinel')) node.style.marginTop = '3000px';
+			return observe.call(this, node);
+		};`
+	});
+	await check('Infinite scroll loads one batch at a time and a failed batch can be retried by keyboard', async () => {
 		await open('/browse?cat=movies');
 		await run(`window.originalMoreFetch = window.fetch;
-			window.moreRequests = 0;
+			window.moreRequests = [];
+			window.moreGate = new Promise(resolve => window.releaseMore = resolve);
+			window.failMore = true;
 			window.fetch = async (...args) => {
 				if (!String(args[0]).startsWith('/api/browse?')) return window.originalMoreFetch(...args);
-				window.moreRequests++;
+				window.moreRequests.push(Number(new URL(args[0], location.href).searchParams.get('page')));
 				await window.moreGate;
 				return window.failMore ? new Response(null, { status: 503 }) : window.originalMoreFetch(...args);
 			};`);
 		try {
-			for (const fail of [false, true]) {
-				await run(`window.failMore = ${fail}; window.moreRequests = 0;
-					window.moreGate = new Promise(resolve => window.releaseMore = resolve);
-					window.moreButton = document.querySelector('.shelf .btn.more'); window.moreButton.focus();`);
-				await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-				await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-				await until("window.moreButton.getAttribute('aria-disabled') === 'true'");
-				assert.equal(await run('document.activeElement === window.moreButton'), true, 'focus during loading');
-				await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-				await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-				assert.equal(await run('window.moreRequests'), 3, 'repeat activation does not load duplicate pages');
-				await run('window.releaseMore()');
-				await until("window.moreButton.getAttribute('aria-disabled') !== 'true'");
-				assert.equal(await run('document.activeElement === window.moreButton'), true, 'focus after loading');
-				assert.equal(await run("window.moreButton.textContent.includes('Try again')"), fail);
-			}
+			await browseScroll();
+			await until("document.querySelector('.scroll-sentinel').textContent.includes('Finding more')");
+			await run('window.scrollTo(0, 0)');
+			await until('window.scrollY === 0');
+			await browseScroll();
+			assert.deepEqual(await run('window.moreRequests'), [4, 5, 6, 7]);
+			await run('window.releaseMore()');
+			await until("document.querySelector('.shelf .btn.more')?.textContent.includes('Try again')");
+			assert.equal(await run(results('Fixture shelf 0 page 4')), false);
+			await run(`window.failMore = false;
+				document.querySelector('.shelf .btn.more').focus();`);
+			assert.equal(await run("document.activeElement === document.querySelector('.shelf .btn.more')"), true);
+			await pressEnter();
+			await until(results('Fixture shelf 0 page 7'));
+			assert.deepEqual(await run('window.moreRequests.slice(4, 8)'), [4, 5, 6, 7]);
+			assert.equal(await run("[...document.querySelectorAll('.name')].filter(el => el.textContent === 'Fixture shelf 0 page 4').length"), 1);
 		} finally {
 			await run('window.fetch = window.originalMoreFetch; window.releaseMore()');
 		}
@@ -127,22 +211,38 @@ try {
 
 	await check('Returning from View details restores the loaded pages and scroll, then loads the next batch', async () => {
 		await open('/browse?cat=movies&genre=18');
-		await click('.shelf .btn.more');
-		await until(results('Fixture shelf 18 page 4'), 'initial Show more adds page 4');
-		await run('window.scrollTo(0, document.body.scrollHeight)');
-		const scroll = await run('window.scrollY');
-		assert.ok(scroll > 0, 'fixture shelf is scrollable');
+		await run(`window.originalMoreFetch = window.fetch;
+			const gate = new Promise(resolve => window.releaseMore = resolve);
+			window.moreRequests = [];
+			window.fetch = async (...args) => {
+				if (String(args[0]).startsWith('/api/browse?')) {
+					window.moreRequests.push(Number(new URL(args[0], location.href).searchParams.get('page')));
+					await gate;
+				}
+				return window.originalMoreFetch(...args);
+			};`);
+		await browseScroll();
+		await until('window.moreRequests.length === 4');
+		await run('window.scrollTo(0, 120)');
+		await until('window.scrollY === 120');
+		await run('window.releaseMore()');
+		await until(results('Fixture shelf 18 page 5'), 'scroll loads the first additional batch');
+		const loaded = await run("[...document.querySelectorAll('.shelf .name')].map(node => node.textContent)");
 		await run(`document.querySelector('.shelf .card').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
 		await run(`[...document.querySelectorAll('.ctx-menu button')].find(button => button.textContent.trim() === 'View details').click()`);
 		await until("location.pathname.startsWith('/title/')");
 		await click('nav.bar a');
 		await until("location.pathname === '/browse' && location.search.includes('genre=18')");
-		await until(results('Fixture shelf 18 page 4'), 'app Back restores page 4');
-		await until(`window.scrollY === ${scroll}`);
-		await click('.shelf .btn.more');
-		await until(results('Fixture shelf 18 page 7'));
+		await until(results('Fixture shelf 18 page 5'), 'app Back restores the additional batch');
+		await until('window.scrollY === 120');
+		assert.deepEqual(await run("[...document.querySelectorAll('.shelf .name')].map(node => node.textContent)"), loaded);
+		assert.deepEqual(await run('window.moreRequests'), [2, 3, 4, 5]);
+		await browseScroll();
+		await until(results('Fixture shelf 18 page 9'));
+		assert.deepEqual(await run('window.moreRequests.slice(4, 8)'), [6, 7, 8, 9]);
 		if (screenshot) writeFileSync(screenshot, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 	});
+	await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: scrollSetup });
 
 	await check('Add, failed removal, successful removal and re-add keep the Browse card in sync', async () => {
 		await open('/browse?cat=movies&q=Fixture+Film');

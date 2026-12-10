@@ -2,6 +2,8 @@ import { json, error } from '@sveltejs/kit';
 import { fetchEpisodeNames } from '$lib/server/metadata/tmdb';
 import { tmdbShow } from '$lib/server/combinedEpisodes';
 import { episodesBefore } from '$lib/server/sources';
+import { tmdbSeasonEpisodes } from '$lib/server/tvEpisodes';
+import { tmdbSeasonOf } from '$lib/server/episodeOrder';
 import type { RequestHandler } from './$types';
 
 /**
@@ -16,24 +18,26 @@ export const GET: RequestHandler = async ({ url }) => {
 	const count = Number(url.searchParams.get('count')) || 0;
 
 	if (!title || !Number.isInteger(season) || season < 0) return error(400, 'Missing title or season');
-	// Specials are TMDB's season 0 as they are (Doraemon's lost their names to a 400 here, 2026-12-06).
-	if (season === 0) return json(await fetchEpisodeNames(title, 0));
-
-	if (!before || !count) return json(await fetchEpisodeNames(title, season));
+	const show = await tmdbShow(title, '');
+	if (!show) return json(await fetchEpisodeNames(title, season));
+	const tmdbSeason = tmdbSeasonOf(show.id, season);
+	const namesOf = async (number: number) => Object.fromEntries(
+		(await tmdbSeasonEpisodes(show.id, number)).map((e) => [e.episode, e.name])
+	);
+	if (!season || !before || !count || tmdbSeason !== season) return json(await namesOf(tmdbSeason));
 
 	// TMDB's season of the same number is only this one when it starts at the same episode:
 	// Black Clover's Showbox season 2 is episodes 52–102, TMDB's season 2 is the 2026 one.
-	const show = await tmdbShow(title, '');
-	const same = !show || (show.seasons.some((s) => s.number === season) && episodesBefore(show, season) === before);
-	const names: Record<number, string> = same ? await fetchEpisodeNames(title, season) : {};
-	if (!show || Object.keys(names).length) return json(names);
+	const same = show.seasons.some((s) => s.number === season) && episodesBefore(show, season) === before;
+	const names: Record<number, string> = {};
+	if (same && (show.seasons.find((s) => s.number === season)?.count ?? 0) >= count) return json(await namesOf(season));
 	// Walk TMDB's seasons, counting episodes from the first, and take this season's stretch.
 	let passed = 0;
 	for (const s of show.seasons.filter((s) => s.number > 0).sort((a, b) => a.number - b.number)) {
 		const from = passed;
 		passed += s.count;
 		if (passed <= before || from >= before + count) continue;
-		const theirs = await fetchEpisodeNames(title, s.number);
+		const theirs = await namesOf(s.number);
 		for (const [number, name] of Object.entries(theirs)) {
 			const ours = from + Number(number) - before;
 			if (ours >= 1 && ours <= count) names[ours] = name;

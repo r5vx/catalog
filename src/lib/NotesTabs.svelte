@@ -6,6 +6,7 @@
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { confirmAction, askText } from '$lib/confirm.svelte';
+	import NoteIcon from '$lib/NoteIcon.svelte';
 
 	type Tag = { id: number; name: string; count: number };
 
@@ -73,7 +74,7 @@
 	{/each}
 	{#if deletedCount > 0 || active === 'deleted'}
 		<a href="/notes/deleted" class="subtab trash" class:active={active === 'deleted'} aria-current={active === 'deleted' ? 'page' : undefined}>
-			🗑 Recently deleted <span class="n tabular">{deletedCount}</span>
+			<NoteIcon name="trash" size={14} />Recently deleted <span class="n tabular">{deletedCount}</span>
 		</a>
 	{/if}
 </nav>

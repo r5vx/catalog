@@ -15,6 +15,8 @@ export type Look = {
 	/** Text size, percent of the usual. */
 	text: number;
 	corners: string;
+	/** Status badge shape on library cards: match corners ('square') or pill ('pill'). */
+	badges: 'square' | 'pill';
 	/** Poster size, percent of the usual. */
 	posters: number;
 	motion: 'full' | 'reduced';
@@ -61,7 +63,7 @@ export const POSTER_SIZES = [
 	{ value: 150, label: 'Huge' }
 ];
 
-export const DEFAULT_LOOK: Look = { heading: '', body: '', text: 100, corners: '', posters: 100, motion: 'full' };
+export const DEFAULT_LOOK: Look = { heading: '', body: '', text: 100, corners: '', badges: 'square', posters: 100, motion: 'full' };
 
 /** The saved setting, every part checked; anything unknown is the usual. */
 export function readLook(saved: string | undefined): Look {
@@ -77,6 +79,7 @@ export function readLook(saved: string | undefined): Look {
 		body: font(parsed.body),
 		text: TEXT_SIZES.some((s) => s.value === parsed.text) ? (parsed.text as number) : 100,
 		corners: CORNERS.some((c) => c.value === parsed.corners) ? (parsed.corners as string) : '',
+		badges: parsed.badges === 'pill' ? 'pill' : 'square',
 		posters: POSTER_SIZES.some((s) => s.value === parsed.posters) ? (parsed.posters as number) : 100,
 		motion: parsed.motion === 'reduced' ? 'reduced' : 'full'
 	};
@@ -92,12 +95,13 @@ export function lookCss(look: Look): string {
 	if (look.text !== 100) parts.push(`--text-scale: ${look.text / 100}`);
 	const corners = CORNERS.find((c) => c.value === look.corners);
 	if (corners && corners.value) parts.push(`--radius: ${corners.radius}px`, `--radius-sm: ${corners.small}px`, `--radius-scale: ${corners.radius / 6}`);
+	if (look.badges === 'pill') parts.push('--pill-radius: 999px');
 	if (look.posters !== 100) parts.push(`--poster-scale: ${look.posters / 100}`);
 	return parts.join('; ');
 }
 
 /** The names lookCss can set, to take them off again. */
-export const LOOK_PROPERTIES = ['--display', '--body', '--text-scale', '--radius', '--radius-sm', '--radius-scale', '--poster-scale'];
+export const LOOK_PROPERTIES = ['--display', '--body', '--text-scale', '--radius', '--radius-sm', '--radius-scale', '--pill-radius', '--poster-scale'];
 
 /** The Google Fonts address for the picked fonts, or null when none need loading. */
 export function lookFontsUrl(look: Look): string | null {

@@ -18,6 +18,7 @@
  * Later, other sources can fill episodes in the same way.
  */
 import { tmdbGet } from './metadata/tmdb';
+import { catalogSeason, malChainEpisodeOf, overlappingSeasonSlots } from './episodeOrder';
 import { normalizeTitle, withoutQualifier } from './metadata/types';
 import {
 	searchShowbox,
@@ -490,6 +491,18 @@ export async function combineEpisodes(
 
 		// Episodes Showbox numbered from the series' start, moved to their own seasons.
 		const mappedShowbox = timing?.begin('showbox-numbering');
+		const slots = overlappingSeasonSlots(episodes, show.seasons);
+		if (slots.size) {
+			const bySlot = new Map(episodes.map((e) => [`${e.season}-${e.episode}`, e]));
+			for (const [key, slot] of slots) {
+				const from = bySlot.get(key)!;
+				const to = bySlot.get(`${slot.season}-${slot.episode}`)!;
+				const copies = from.files.map((f) => from.shareKey && !f.shareKey ? { ...f, shareKey: from.shareKey } : f);
+				to.files = [...to.files, ...copies.filter((f) => !to.files.some((t) => t.fid === f.fid))];
+				episodes.splice(episodes.indexOf(from), 1);
+				have.delete(key);
+			}
+		}
 		const lengths = wholeSeriesNumbers(episodes, show);
 		if (lengths) {
 			have.clear();
@@ -498,12 +511,16 @@ export async function combineEpisodes(
 
 		// Compare against Showbox before adding anything from another provider.
 		const showboxEpisodes = [...episodes];
-		onShowboxReady?.(showboxEpisodes);
+		const catalogOrder = (list: ListedEpisode[]) => list.flatMap((episode) => {
+			const season = catalogSeason(show.id, episode.season);
+			return season === null ? [] : [{ ...episode, season }];
+		});
 		const count = (n: number) => episodes.filter((e) => e.season === n).length;
 		const sameNumbering = [...new Set(episodes.map((e) => e.season))].every((n) => {
 			const tmdb = show.seasons.find((s) => s.number === n);
 			return n === 0 || Boolean(tmdb && episodes.every((e) => e.season !== n || e.episode <= tmdb.count));
 		});
+		onShowboxReady?.(sameNumbering ? catalogOrder(showboxEpisodes) : showboxEpisodes);
 		mappedShowbox?.();
 		let starts: Promise<number[]> | undefined;
 		// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveSeriesStarts for later.
@@ -636,7 +653,15 @@ export async function combineEpisodes(
 			const last = new Map<number, number>();
 			for (const e of episodes) if (e.season > 0) last.set(e.season, Math.max(last.get(e.season) ?? 0, e.episode));
 			const before = (season: number) => [...last].filter(([s]) => s < season).reduce((n, [, count]) => n + count, 0);
-			const listed = episodes.filter((e) => e.season > 0 && e.files.length > 0).map((e) => ({ season: e.season, episode: e.episode, overall: before(e.season) + e.episode }));
+			const listed = episodes
+				.filter((e) => e.season > 0 && e.files.length > 0 && (!sameNumbering || catalogSeason(show.id, e.season) !== null))
+				.map((e) => ({
+					season: e.season,
+					episode: e.episode,
+					overall: sameNumbering && catalogSeason(show.id, e.season) !== e.season
+						? malChainEpisodeOf(show.id, e.season, episodesBefore(show, e.season) + e.episode)
+						: before(e.season) + e.episode
+				}));
 			const wait = mainShowboxId ? 6000 : 15000;
 			const [hianime, all, kickass, anipmRaw, animesugeRaw] = await Promise.all([
 				timed(timing, 'hianime-list', () => hianimeFiles(show, mainTitle, listed, wait, pending('HiAnime'))),
@@ -691,11 +716,11 @@ export async function combineEpisodes(
 			}
 		}
 
-		episodes.sort(order);
-		const seasons = [...new Set(episodes.map((e) => e.season))].sort((a, b) => (a === 0 ? 1000 : a) - (b === 0 ? 1000 : b));
+		const catalogEpisodes = (sameNumbering ? catalogOrder(episodes) : episodes).sort(order);
+		const seasons = [...new Set(catalogEpisodes.map((e) => e.season))];
 		return {
 			seasons,
-			episodes,
+			episodes: catalogEpisodes,
 			qualities: [...qualities].sort((a, b) => parseInt(b) - parseInt(a)),
 			...(pendingSources.length ? { pendingSources } : {}),
 			...(partial ? { partial } : {})

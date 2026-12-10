@@ -2,6 +2,7 @@ import { tvLibrary, listCategories, listEntries, countsByCategory, completedCoun
 import { friendsSnapshot, onlineConnected } from '$lib/server/online';
 import { countNotes } from '$lib/server/db/notes';
 import { withNextAir } from '$lib/server/nextAirs';
+import { mangaLibraryEntries } from '$lib/server/mangaProgress';
 import { listTags } from '$lib/server/db/tags';
 import { SORTS, KEPT_FILTERS } from '$lib/constants';
 import { readSettings } from '$lib/server/settings';
@@ -11,6 +12,7 @@ import { currentProfile, MAIN_PROFILE, TV_REMEMBER_COOKIE } from '$lib/server/pr
 import { isWatched } from '$lib/constants';
 import type { EntryCard } from '$lib/server/db/types';
 import { savedView } from '$lib/server/libraryView';
+import { hiddenTokensFor } from '$lib/server/online';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -64,11 +66,21 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 
 	// On a phone, someone other than the library's owner: their own list, as the TV shows them.
 	if (currentProfile() !== MAIN_PROFILE) {
-		return { ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching, friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null };
+		return { ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching, friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null, hiddenTokens: hiddenTokensFor(currentProfile()) };
 	}
 
+	const allManga = await mangaLibraryEntries();
+	const mangaItems = (cat === '' || cat === 'manga') && !tagIds.length
+		? allManga.filter((m) =>
+			(!q || m.title.toLowerCase().includes(q.toLowerCase())) &&
+			(!status || m.status === status) &&
+			(!yearFrom || (m.year !== null && m.year >= yearFrom)) &&
+			(!yearTo || (m.year !== null && m.year <= yearTo))
+		) as unknown as EntryCard[]
+		: [];
+
 	// Caught-up shows carry their next episode's air date (their card's countdown).
-	const entries = cat === 'friends' ? [] : withNextAir(listEntries({
+	const dbEntries = cat === 'friends' || cat === 'manga' ? [] : withNextAir(listEntries({
 		search: q,
 		categoryId: activeCategory?.id ?? null,
 		status,
@@ -78,9 +90,28 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		sortColumn: sort.column,
 		sortDir: sort.dir
 	}));
+	const entries = cat === 'manga'
+		? mangaItems
+		: [...dbEntries, ...mangaItems].sort((a, b) => {
+			if (sort.column === 'title') {
+				const cmp = a.title.localeCompare(b.title);
+				return sort.dir === 'asc' ? cmp : -cmp;
+			}
+			if (sort.column === 'year') {
+				const cmp = (a.year ?? 0) - (b.year ?? 0);
+				return sort.dir === 'asc' ? cmp : -cmp;
+			}
+			const ta = String(sort.column === 'updated_at' ? a.updatedAt : a.createdAt ?? '');
+			const tb = String(sort.column === 'updated_at' ? b.updatedAt : b.createdAt ?? '');
+			const cmp = ta.localeCompare(tb);
+			return (sort.dir as string) === 'asc' ? cmp : -cmp;
+		});
 
 	const countByCategory = countsByCategory();
 	const total = Object.values(countByCategory).reduce((sum, n) => sum + n, 0);
+	const mangaPosters = allManga.map((m) => m.posterUrl).filter((u): u is string => Boolean(u)).slice(0, 3);
+	const mangaCompleted = allManga.filter((m) => m.status === 'completed').length;
+	const basePosters = recentlyWatchedPosters();
 
 	return {
 		entries,
@@ -88,9 +119,11 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		countByCategory,
 		total,
 		completed: completedCount(),
+		hiddenTokens: hiddenTokensFor(currentProfile()),
 		completedByCategory: completedByCategory(),
+		mangaStats: { total: allManga.length, completed: mangaCompleted, posters: mangaPosters },
 		// The last few watched posters behind each stat tile (src/lib/LibraryHeader.svelte).
-		tilePosters: recentlyWatchedPosters(),
+		tilePosters: basePosters,
 		noteCount: countNotes(),
 		tags: listTags(),
 		filters: { q, cat, status, sort: sort.value, tags: tagIds, yearFrom, yearTo },
@@ -155,6 +188,7 @@ function ownList(filter: { q: string; category: { id: number; slug: string } | u
 		total: all.length,
 		completed: watched.length,
 		completedByCategory: count(watched),
+		mangaStats: null as { total: number; completed: number; posters: string[] } | null,
 		// This profile's own last three watched posters behind its stat tiles (the list is newest first).
 		tilePosters: tilePostersOf(watched),
 		noteCount: 0,

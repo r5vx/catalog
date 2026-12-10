@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import NoteEditor from '$lib/NoteEditor.svelte';
 	import NoteView from '$lib/NoteView.svelte';
+	import NoteIcon from '$lib/NoteIcon.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import type { PageData, ActionData } from './$types';
 
@@ -70,7 +71,7 @@
 
 {#if data.locked}
 	<div class="gate">
-		<span class="padlock" aria-hidden="true">🔒</span>
+		<span class="padlock" aria-hidden="true"><NoteIcon name="lock" size={34} /></span>
 		<h1>{data.note.title}</h1>
 		<p class="muted">Locked. Enter your PIN to read it.</p>
 
@@ -116,7 +117,7 @@
 		<div class="tools">
 			{#if data.note.locked}
 				<div class="locked-row">
-					<span class="muted">🔒 Locked — the PIN is needed to open this page.</span>
+					<span class="muted with-icon"><NoteIcon name="lock" size={14} />Locked. The PIN is needed to open this page.</span>
 					<form method="POST" action="?/unlockPermanently">
 						<button type="submit" class="btn">Remove the lock</button>
 					</form>
@@ -126,7 +127,7 @@
 				</form>
 			{:else if data.pinSet}
 				<form method="POST" action="?/lock">
-					<button type="submit" class="btn">🔒 Lock this page</button>
+					<button type="submit" class="btn with-icon"><NoteIcon name="lock" size={14} />Lock this page</button>
 				</form>
 			{:else}
 				<p class="faint hint">
@@ -135,7 +136,7 @@
 			{/if}
 
 			<a href="/notes/{data.note.id}/history" class="btn action-chip">
-				🕘 Version history{data.versionCount ? ` (${data.versionCount})` : ''}
+				<NoteIcon name="history" size={14} />Version history{data.versionCount ? ` (${data.versionCount})` : ''}
 			</a>
 
 			<button type="button" class="btn action-chip btn-danger" onclick={remove}>Delete this page</button>
@@ -198,8 +199,14 @@
 	}
 
 	.padlock {
-		font-size: 2.2rem;
 		line-height: 1;
+		color: var(--accent);
+	}
+
+	.with-icon {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 	}
 
 	.gate h1 {

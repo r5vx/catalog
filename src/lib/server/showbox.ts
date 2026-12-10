@@ -5,6 +5,7 @@ import { electronFetch, electronGetVideoUrl } from './electron-fetch';
 import { withoutQualifier } from './metadata/types';
 import { onFebboxAccountChange } from './settings';
 import { accountsToUse, noteHeldBack, type FebboxAccount } from './febboxAccounts';
+import { isImaxCopy } from '../watch';
 
 // (showbox.media sends everything to www. since 2026-12; the search box's POST lost its words
 // on that redirect, so the www. address is asked straight away.)
@@ -527,7 +528,7 @@ export async function listMovieFiles(shareUrl: string): Promise<FileOption[]> {
 			name: f.name,
 			size: f.size
 		}))
-		.sort(compareShowboxFiles);
+		.sort((a, b) => Number(isImaxCopy(b)) - Number(isImaxCopy(a)) || compareShowboxFiles(a, b));
 }
 
 /**
@@ -875,6 +876,15 @@ function extractYear(info: string): string | null {
 	return m ? m[0] : null;
 }
 
+/** Companion/making-of/behind-the-scenes titles must never match a feature film or show unless explicitly requested. */
+const COMPANION_RE = /\b(making\s+of|making\s+|behind\s+the\s+scenes|the\s+story\s+of|inside\s+the\s+making|a\s+look\s+inside|special\s+look|featurette|bonus\s+features?|blooper|gag\s+reel|deleted\s+scenes?|commentary|recap)\b/i;
+
+/** True when a candidate (or previously cached) Showbox title is a making-of/companion title for a normal film/show query. */
+export function isBadCompanionMatch(candidateTitle: string, query: string): boolean {
+	if (!candidateTitle || !query) return false;
+	return !COMPANION_RE.test(query) && COMPANION_RE.test(candidateTitle);
+}
+
 export function bestMatch(
 	items: ShowboxResult[],
 	query: string,
@@ -888,6 +898,7 @@ export function bestMatch(
 	const want = query.toLowerCase().trim();
 	const wantWords = titleWords(query);
 	const wantNum = trailingNumber(want);
+	const wantCompanion = COMPANION_RE.test(want);
 
 	let exactWithYear: ShowboxResult | null = null;
 	let exactNoYear: ShowboxResult | null = null;
@@ -914,6 +925,9 @@ export function bestMatch(
 	for (const r of items) {
 		if (wantType && r.type !== wantType) continue;
 		const t = r.title.toLowerCase();
+		// Reject making-of / behind-the-scenes / featurette titles unless the query asked for one
+		// (e.g. "Turning Red" must never match "Embrace the Panda: Making Turning Red").
+		if (!wantCompanion && COMPANION_RE.test(t)) continue;
 		const rWords = titleWords(r.title);
 
 		if (wantNum) {
@@ -924,7 +938,11 @@ export function bestMatch(
 		const overlap = wordOverlap(wantWords, rWords);
 		const coverage = wantWords.length > 0 ? overlap / wantWords.length : 0;
 		const reverseCoverage = rWords.length > 0 ? overlap / rWords.length : 0;
-		let score = Math.min(coverage, reverseCoverage + 0.2);
+		// Don't let a short title match a much longer unrelated title just because the year matches
+		// (allow direct subtitles like "Title: Subtitle", otherwise require >= 50% of result words to match).
+		const isDirectSubtitle = t.startsWith(`${want}:`) || t.startsWith(`${want} -`);
+		if (rWords.length > wantWords.length && reverseCoverage < 0.5 && !isDirectSubtitle) continue;
+		let score = Math.min(coverage, reverseCoverage + (reverseCoverage >= 0.6 ? 0.2 : 0.05));
 		if (t === want) {
 			score = Math.max(score, 0.95);
 		} else if (want.includes(t) && t.length / want.length > 0.6) {

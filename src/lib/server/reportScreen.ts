@@ -6,9 +6,9 @@ import { listProfiles } from './db/queries';
  * Settings → Online can tell the TVs and phones apart. Read from the asking device's user agent
  * (the Fire TV and iPhone apps mark theirs) and the profile the request runs as.
  */
-export function reportScreen(request: Request): { screen: string; profile: string } {
+export function reportDevice(request: Request): string {
 	const agent = request.headers.get('user-agent') ?? '';
-	const screen = /Roku/i.test(agent)
+	return /Roku/i.test(agent)
 		? 'Roku'
 		: /CatalogTV\//.test(agent)
 			? 'Fire TV app'
@@ -21,10 +21,13 @@ export function reportScreen(request: Request): { screen: string; profile: strin
 						: /Android|iPhone|iPad|Mobile/i.test(agent)
 							? 'phone browser'
 							: 'browser';
+}
+
+export function reportScreen(request: Request): { screen: string; profile: string } {
 	const id = currentProfile();
 	let profile = id === MAIN_PROFILE ? 'main' : `profile ${id}`;
 	try {
 		profile = listProfiles().find((one) => one.id === id)?.name ?? profile;
 	} catch {}
-	return { screen, profile };
+	return { screen: reportDevice(request), profile };
 }

@@ -36,9 +36,17 @@ export const isFourK = (file: { quality: string }) => (parseInt(file.quality) ||
  * sharper source. `fourK` says which 4K files may stand in (the player leaves out ones found to
  * have no 1080p; the Roku, which picks its own quality, none).
  */
-export function pickFile<T extends Pickable>(files: T[], wanted: string, audio = '', fourK: (file: T) => boolean = () => true): T | null {
+export function pickFile<T extends Pickable>(files: T[], wanted: string, audio = '', fourK: (file: T) => boolean = () => true, movie = false): T | null {
 	files = ordinaryCopies(files.filter(playableHere));
 	if (!files.length) return null;
+	if (movie && parseInt(wanted) >= 1080) {
+		// IMAX is highest priority across all sources (even if the IMAX cut is 1080p while wanted is 4K).
+		const named = files.filter((f) => isImaxCopy(f) && parseInt(f.quality) >= 1080 &&
+			(!f.source && wanted.toLowerCase() === '1080p' ? fourK(f) : true) &&
+			f.source !== 'AllAnime' && f.source !== 'Nyaa' &&
+			(!audio || f.audio === audio || !files.some((other) => other.audio === audio)));
+		if (named.length) files = named;
+	}
 	const showbox = files.filter((f) => !f.source);
 	// No Showbox copy: the language asked for; failing that, never the English dub unless it was
 	// asked for (someone watching in Japanese isn't switched to it just because it's listed first).
@@ -108,6 +116,12 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
  */
 export const isCinemaRecording = (name: string | undefined) =>
 	/(^|[^a-z])(hd)?(cam|ts|tc|telesync|telecine|hdts|hdtc|hqcam|scr|dvdscr|screener|r5)([^a-z]|$)|c1nem4|sunscreen/i.test(name ?? '');
+
+export const hasImaxLabel = (name?: string) => /(^|[^a-z0-9])imax([^a-z0-9]|$)/i.test(name ?? '');
+
+/** A named Full HD or better IMAX release, not a cinema recording. */
+export const isImaxCopy = ({ name, quality }: Pick<Pickable, 'name' | 'quality'>) =>
+	parseInt(quality) >= 1080 && hasImaxLabel(name) && !isCinemaRecording(name);
 
 /** A copy whose name says it's HDR or Dolby Vision ("HDR10+", "DV", "DoVi", "HLG"). */
 export const isHdr = (name: string | undefined) => /(^|[^a-z])(hdr\d*\+?|dv|dovi|dolby.?vision|hlg)([^a-z]|$)/i.test(name ?? '');

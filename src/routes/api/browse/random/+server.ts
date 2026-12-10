@@ -1,5 +1,8 @@
 import { json } from '@sveltejs/kit';
-import { randomPick } from '$lib/server/metadata/tmdb';
+import { randomPick, tmdbGet, trendingPeopleTmdb } from '$lib/server/metadata/tmdb';
+import { comicBrowsePage, comicFilters } from '$lib/server/comicsBrowse';
+import { mangaLibraryEntries } from '$lib/server/mangaProgress';
+import { mangaTitleKey } from '$lib/manga';
 import { existingSourceKeysWithIds } from '$lib/server/db/queries';
 import { readSettings, updateSettings } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
@@ -12,9 +15,9 @@ import type { RequestHandler } from './$types';
  *       storage doesn't last, see CATALOG_CONTEXT.md).
  *   POST { kinds, deep, library, quick }   keeps them (`quick`: no box to open, the pick at once).
  */
-type Kind = 'movies' | 'tv' | 'anime';
+type Kind = 'movies' | 'tv' | 'anime' | 'comics';
 type Prefs = { kinds: Kind[]; deep: boolean; library: boolean; quick: boolean };
-const KINDS: Kind[] = ['movies', 'tv', 'anime'];
+const KINDS: Kind[] = ['movies', 'tv', 'anime', 'comics'];
 
 /** The kinds kept: one or more (`kinds`), or the single `kind` kept before 2026-11-16. */
 function kindsOf(sent: { kinds?: unknown; kind?: unknown }): Kind[] {
@@ -36,6 +39,54 @@ function prefs(): Prefs | null {
 export const GET: RequestHandler = async ({ url }) => {
 	if (url.searchParams.get('prefs') === '1') return json({ prefs: prefs() });
 	const asked = url.searchParams.get('kind');
+	if (asked === 'comics') {
+		const typeUrl = new URL(url);
+		typeUrl.searchParams.set('kind', url.searchParams.get('type') ?? '');
+		const filters = comicFilters(typeUrl);
+		const isDeep = url.searchParams.get('deep') === '1';
+		const skipTitles = url.searchParams.get('library') === '1'
+			? new Set<string>()
+			: new Set((await mangaLibraryEntries()).map((m) => mangaTitleKey(m.title)));
+		const hasNarrow = Boolean(
+			filters.query || filters.genre || filters.genres.length || filters.excludeGenres.length ||
+			filters.tags.length || filters.excludeTags.length || filters.kind || filters.status ||
+			filters.yearFrom || filters.yearTo
+		);
+		const maxPage = isDeep ? (hasNarrow ? 30 : 200) : (hasNarrow ? 6 : 25);
+		const candidatePages = [1 + Math.floor(Math.random() * maxPage)];
+		if (candidatePages[0] > 3) candidatePages.push(1 + Math.floor(Math.random() * 3));
+		if (!candidatePages.includes(1)) candidatePages.push(1);
+		let pool: NonNullable<Awaited<ReturnType<typeof comicBrowsePage>>>['results'] = [];
+		for (const p of candidatePages) {
+			const page = await comicBrowsePage({ ...filters, page: p });
+			if (page?.results.length) {
+				const fresh = page.results.filter((r) => !skipTitles.has(mangaTitleKey(r.title)));
+				pool = fresh.length ? fresh : page.results;
+				break;
+			}
+		}
+		if (!pool.length) return json({ pick: null }, { status: 502 });
+		const item = pool[Math.floor(Math.random() * pool.length)];
+		return json({ pick: item ? {
+			title: item.title, href: item.href, posterUrl: item.posterUrl ?? null, year: item.year, kind: item.kind,
+			overview: item.overview, externalRating: item.externalRating
+		} : null });
+	}
+	if (asked === 'actors') {
+		const film = await randomPick('movies', undefined, new Set(), true);
+		const id = film?.sourceId.match(/^movie:(\d+)$/)?.[1];
+		const credits = id ? await tmdbGet<{ cast: { id: number; name: string; profile_path: string | null; character: string; adult?: boolean }[] }>(`/movie/${id}/credits`) : null;
+		const cast = credits?.cast?.filter(person => !person.adult) ?? [];
+		const pool = cast.length ? cast.map(person => ({
+			id: person.id, name: person.name, photo: person.profile_path ? 'https://image.tmdb.org/t/p/w342' + person.profile_path : null,
+			knownFor: film?.title ?? ''
+		})) : await trendingPeopleTmdb();
+		const actor = pool[Math.floor(Math.random() * pool.length)];
+		return json({ pick: actor ? {
+			title: actor.name, href: `/person/${actor.id}?name=${encodeURIComponent(actor.name)}`,
+			posterUrl: actor.photo, kind: 'Actor', overview: actor.knownFor
+		} : null });
+	}
 	const kind = asked === 'tv' || asked === 'anime' ? asked : 'movies';
 	const genre = Number(url.searchParams.get('genre')) || undefined;
 	const skip = url.searchParams.get('library') === '1' ? new Set<string>() : new Set(Object.keys(existingSourceKeysWithIds()));

@@ -75,6 +75,61 @@ export async function refreshKept(): Promise<void> {
 	kept.ids = ids;
 }
 
+/** Save a manga chapter's page images directly into this phone's offline OPFS storage (`kept/`). */
+export async function keepMangaChapter(opts: {
+	key: string;
+	title: string;
+	chapterLabel: string;
+	cover?: string;
+	pages: { url: string }[];
+	onProgress?: (done: number, total: number) => void;
+}): Promise<boolean> {
+	if (!canKeep() || !opts.pages.length) return false;
+	const dir = await folder();
+	if (!dir) return false;
+	const slug = opts.key.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 64);
+	const files: string[] = [];
+	for (let i = 0; i < opts.pages.length; i++) {
+		const res = await fetch(opts.pages[i].url).catch(() => null);
+		if (!res?.ok) continue;
+		const blob = await res.blob();
+		const fname = `manga-${slug}-p${String(i).padStart(3, '0')}.img`;
+		const fh = await dir.getFileHandle(fname, { create: true });
+		const w = await fh.createWritable();
+		await w.write(blob);
+		await w.close();
+		files.push(fname);
+		opts.onProgress?.(i + 1, opts.pages.length);
+	}
+	if (!files.length) return false;
+	let coverFile: string | null = null;
+	if (opts.cover) {
+		const cres = await fetch(opts.cover).catch(() => null);
+		if (cres?.ok) {
+			coverFile = `manga-${slug}-cover.img`;
+			const fh = await dir.getFileHandle(coverFile, { create: true });
+			const w = await fh.createWritable();
+			await w.write(await cres.blob());
+			await w.close();
+		}
+	}
+	const meta = {
+		kind: 'manga',
+		slug,
+		title: opts.title,
+		name: `${opts.title} — ${opts.chapterLabel}`,
+		chapterLabel: opts.chapterLabel,
+		coverFile,
+		files,
+		keptAt: Date.now()
+	};
+	const mf = await dir.getFileHandle(`manga-${slug}.json`, { create: true });
+	const mw = await mf.createWritable();
+	await mw.write(JSON.stringify(meta));
+	await mw.close();
+	return true;
+}
+
 function run(id: number, message: Record<string, unknown>, onProgress?: (bytes: number) => void): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const worker = new Worker(new URL('./phoneKeep.worker.ts', import.meta.url), { type: 'module' });

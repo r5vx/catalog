@@ -449,6 +449,24 @@
 
 	<section>
 		<div class="head">
+			<h2>Manga &amp; Webtoons sources</h2>
+			<span class="pill completed">4 built-in</span>
+		</div>
+
+		<p class="muted">
+			Built in — no keys or accounts needed. Catalog checks these automatically and picks the best healthy source for each title; you can switch sources on any series page or inside the reader.
+		</p>
+
+		<ul class="wishes">
+			<li><span class="wish-name">Weeb Central</span> <span class="muted">weebcentral.com · Primary manga &amp; manhwa source</span></li>
+			<li><span class="wish-name">Atsumaru</span> <span class="muted">atsu.moe · Manga &amp; manhwa via browser session</span></li>
+			<li><span class="wish-name">MangaDot</span> <span class="muted">mangadot.net · Manga, manhwa &amp; manhua</span></li>
+			<li><span class="wish-name">Toonkotsu</span> <span class="muted">toonkotsu.com · Manga &amp; webtoons</span></li>
+		</ul>
+	</section>
+
+	<section>
+		<div class="head">
 			<h2>Where to watch</h2>
 			<span class="pill completed">{data.regionInUse}</span>
 		</div>

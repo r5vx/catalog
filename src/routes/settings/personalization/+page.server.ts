@@ -6,7 +6,7 @@ import { DEFAULT_ACCENT, isHexColour } from '$lib/accent';
 import { readCustomTheme, CUSTOM_COLOURS } from '$lib/customTheme';
 import { SORTS } from '$lib/constants';
 import { appIconFrom, logoFrom, LOGO_WORDS_MOST, type AppIconChoice } from '$lib/logo';
-import { inDesktopApp, saveAppIcon } from '$lib/server/appIcon';
+import { inDesktopApp, saveAppIcon, tellDesktopIcon } from '$lib/server/appIcon';
 import { fail } from '@sveltejs/kit';
 import { fitFrom, isDefaultFit } from '$lib/pictureFit';
 import { createHash } from 'node:crypto';
@@ -42,7 +42,10 @@ export const load: PageServerLoad = async () => {
 		logo: logoFrom(settings),
 		appIcon: appIconFrom(settings.appIcon),
 		// The app icon is the desktop app's (its windows and shortcuts): only offered there.
-		desktopApp: inDesktopApp()
+		desktopApp: inDesktopApp(),
+		allowAdultFilter: settings.allowAdultFilter === '1',
+		browseHeadingStyle: settings.browseHeadingStyle || 'neon',
+		browseHeadingColor: settings.browseHeadingColor || 'accent'
 	};
 };
 
@@ -183,10 +186,17 @@ export const actions: Actions = {
 		const png = pngFrom(String(form.get('png') ?? ''));
 		if (!png) return fail(400, { iconError: 'That icon could not be made.' });
 		const choice: AppIconChoice = appIconFrom(
-			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', fit: String(form.get('fit') ?? '') })
+			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', catStyle: String(form.get('catStyle') ?? ''), fit: String(form.get('fit') ?? '') })
 		);
 		updateSettings({ appIcon: JSON.stringify(choice) });
 		saveAppIcon(png);
+		return { iconOk: true };
+	},
+
+	/** Refresh icon: the desktop app makes the icon again under a new name and tells Windows. */
+	refreshAppIcon: async () => {
+		if (!inDesktopApp()) return fail(400, { iconError: 'Only in the desktop app.' });
+		tellDesktopIcon(true);
 		return { iconOk: true };
 	},
 
@@ -221,5 +231,62 @@ export const actions: Actions = {
 
 		updateSettings({ hiddenSorts: hidden.join(',') || undefined });
 		return { sortOk: 'Sorting updated.' };
+	},
+
+	browseHeadingStyle: async ({ request }) => {
+		const form = await request.formData();
+		const patch: Record<string, string | undefined> = {};
+		if (form.has('style')) {
+			const raw = String(form.get('style') ?? '');
+			const valid = ['neon', 'bespoke', 'chrome', 'editorial', 'slash', 'plain'];
+			const style = valid.includes(raw) ? raw : 'neon';
+			patch.browseHeadingStyle = style === 'neon' ? undefined : style;
+		}
+		if (form.has('color')) {
+			const rawColor = String(form.get('color') ?? '').trim();
+			if (rawColor === 'tab' || /^#[0-9a-f]{6}$/i.test(rawColor)) {
+				patch.browseHeadingColor = rawColor;
+			} else {
+				patch.browseHeadingColor = undefined;
+			}
+		}
+		if (Object.keys(patch).length) updateSettings(patch);
+		return { browseHeadingStyleOk: true };
+	},
+	resetAll: async () => {
+		updateSettings({
+			openOn: undefined,
+			accentColor: DEFAULT_ACCENT,
+			theme: undefined,
+			customTheme: undefined,
+			wideLayout: undefined,
+			sideNav: undefined,
+			ratingStars: undefined,
+			look: undefined,
+			hiddenSorts: undefined,
+			backgroundImage: undefined,
+			backgroundDim: undefined,
+			backgroundBlur: undefined,
+			backgroundFit: undefined,
+			logoKind: undefined,
+			logoWords: undefined,
+			logoImage: undefined,
+			logoSize: undefined,
+			logoX: undefined,
+			logoY: undefined,
+			logoDot: undefined,
+			appIcon: undefined,
+			allowAdultFilter: undefined,
+			browseHeadingStyle: undefined,
+			browseHeadingColor: undefined,
+			browseAdult: undefined,
+			homeHero: undefined,
+			homeHeroSize: undefined,
+			homeLogos: undefined,
+			hiddenHome: undefined,
+			hiddenTiles: undefined,
+			titleBackdropSize: undefined
+		});
+		return { resetAllOk: true };
 	}
 };

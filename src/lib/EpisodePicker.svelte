@@ -6,6 +6,7 @@
 	 */
 	import { untrack } from 'svelte';
 	import { airsText } from '$lib/airs';
+	import { inlineFilmDate } from '$lib/inlineFilmDate';
 	import { playHref } from '$lib/tv/tiles';
 	import { warmWhenResting } from '$lib/watch';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
@@ -74,7 +75,7 @@
 	 * for an anime to be in the anime's specials tab"); Browse leaves them out of its anime shelves.
 	 * Each plays as a film; right-click opens its own page.
 	 */
-	type Film = { id: number; title: string; year: number | null; backdrop: string | null; overview: string; watched?: boolean };
+	type Film = { id: number; title: string; year: number | null; date?: string; backdrop: string | null; overview: string; watched?: boolean };
 	let films = $state<Film[]>([]);
 	let specials = $state<Episode[]>([]);
 	let nextSeasonStart = $state<string | null>(null);
@@ -161,11 +162,11 @@
 		};
 
 		for (const f of films) {
-			if (!f.year) continue;
-			const approx = `${f.year}-07-01`;
-			const after = placeDate(approx);
+			const date = inlineFilmDate(f);
+			if (!date) continue;
+			const after = placeDate(date);
 			if (after == null) continue;
-			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: approx, yearLabel: String(f.year), film: f });
+			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: date, yearLabel: date.slice(0, 4), film: f });
 		}
 		for (const sp of specials) {
 			if (!sp.airDate) continue;

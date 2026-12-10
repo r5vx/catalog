@@ -66,8 +66,10 @@ export type Settings = {
 	titleBackdropSize?: string;
 	/** The library tabs in the order you dragged them into, comma separated. */
 	tabOrder?: string;
-	/** How the notes list is ordered: updated (default), created or title. */
+	/** How the notes list is ordered: updated (default), created, title, or manual (dragged; notesOrder). */
 	notesSort?: string;
+	/** The dragged order of the notes, ids as JSON, first first. */
+	notesOrder?: string;
 	/** Two-letter country for "where to watch". Blank means use this PC's. */
 	watchRegion?: string;
 	/** Theme override: light, dark, black, custom. Empty means follow the OS. */
@@ -109,6 +111,8 @@ export type Settings = {
 	storageLimitMb?: string;
 	/** Settings → Library: how many GB the episodes downloaded ahead may take (episodeDownloads.ts). */
 	downloadsAheadGb?: string;
+	/** '0': friends' profile theme songs aren't kept on this computer (Settings → Storage); your own still is. */
+	friendSongsAhead?: string;
 	/** When '1', the alternate wording is on (src/lib/altText.ts; Settings → Personalization → Code). */
 	altMode?: string;
 	/** A picture behind the pages (Settings → Personalization): its "/media/…" address. */
@@ -161,6 +165,8 @@ export type Settings = {
 	ownerSessionHash?: string;
 	/** The problem reports the owner has looked through: a JSON list of their numbers (kept on this computer). */
 	onlineReportsReviewed?: string;
+	/** Which background/logo picture went up for friends' "Try their look", and its number per account (server/lookPictures.ts). */
+	onlineLookPictures?: string;
 	/** Time of the newest desktop-app error already sent as a problem report (mainErrors.ts). */
 	mainErrorsReported?: string;
 	/** The version whose What's new card was last shown and closed (whatsNewCard.ts). */
@@ -178,6 +184,8 @@ export type Settings = {
 	onlineAutoJoin?: string;
 	/** '0': no round chat button in the corner (owner, 2026-11-18). Messages still pop up. */
 	onlineChatButton?: string;
+	onlineHideButton?: string;
+	onlineHiddenTitles?: string;
 	/** Each profile's status beside My profile, as JSON ({"0":"invisible"}); online when left out (online.ts statusOf). */
 	onlineStatus?: string;
 	/** This computer's key for Fire TVs' developer connection (fireTvInstall.ts). Never leaves the computer. */
@@ -239,6 +247,11 @@ export type Settings = {
 	autoSolve?: string;
 	/** '1': Browse shows 18+ (ecchi, erotic) anime too. Off unless turned on; searching always finds them. */
 	browseAdult?: string;
+	allowAdultFilter?: string;
+	/** Browse tab heading treatment: 'neon' (default) | 'bespoke' | 'chrome' | 'editorial' | 'slash' | 'plain'. */
+	browseHeadingStyle?: string;
+	/** Browse tab heading color: 'accent' (default, uses user's highlight color) | 'tab' (per-tab) | '#rrggbb'. */
+	browseHeadingColor?: string;
 	/** '1': Browse lists an anime's films beside it, not only in its Specials tab. */
 	browseFilmsApart?: string;
 };

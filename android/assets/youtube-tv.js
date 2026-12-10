@@ -158,115 +158,50 @@
 		};
 		setInterval(hurry, 50);
 
-		var NO_ADS = 'eAFgAQ';
-		var plain = {}; // videos YouTube refused when asked without ads: asked the normal way
-		var asked = {}; // videos asked without ads, by id
-		var lastAsked = null;
-		var notShorts = function () { return !/^\/shorts\//.test(location.pathname); };
-		// The video request inside what the page is about to send (the request itself, or the
-		// player part of a page-and-player request).
-		var playerRequest = function (o, depth) {
-			if (!o || typeof o !== 'object' || depth > 3) return null;
-			if (o.playbackContext && typeof o.playbackContext === 'object') return o;
-			for (var k in o) {
-				var found = playerRequest(o[k], depth + 1);
-				if (found) return found;
-			}
-			return null;
-		};
-		var stringify = JSON.stringify;
-		JSON.stringify = function (value) {
-			try {
-				var req = notShorts() && value && typeof value === 'object' && !Array.isArray(value) && playerRequest(value, 0);
-				var id = req && req.videoId;
-				if (id && !plain[id] && !/^YAHI/.test(req.params || '')) {
-					req.params = NO_ADS;
-					req.playbackContext.params = NO_ADS;
-					var content = req.playbackContext.contentPlaybackContext;
-					if (content) content.lactMilliseconds = String(Date.now());
-					var client = (value.context || req.context || {}).client;
-					if (client && client.configInfo) delete client.configInfo.appInstallData;
-					asked[id] = true;
-					lastAsked = id;
+		// When YouTube puts an ad tile in a 3-card Home row, hiding it leaves a 2-card gap on that row.
+		// Remove the hidden ad item and pull the next real video card up so every row stays full (3 cards).
+		var AD_ITEM_SEL = 'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer';
+		var reflowHomeRows = function () {
+			if (location.pathname !== '/') return;
+			var rows = document.querySelectorAll('ytd-rich-grid-renderer ytd-rich-grid-row');
+			if (rows.length < 2) return;
+			for (var i = 0; i < rows.length - 1; i++) {
+				var box = rows[i].querySelector(':scope > #contents');
+				if (!box) continue;
+				var removed = false;
+				var items = box.querySelectorAll(':scope > ytd-rich-item-renderer');
+				for (var j = 0; j < items.length; j++) {
+					if (items[j].querySelector(AD_ITEM_SEL)) {
+						items[j].remove();
+						removed = true;
+					}
 				}
-			} catch (e) {}
-			return stringify.apply(this, arguments);
-		};
-
-		var askAgain = function (id) {
-			var tries = 0;
-			var go = function () {
-				var p = document.getElementById('movie_player');
-				if (p && p.loadVideoById) {
-					var t = new URLSearchParams(location.search).get('t');
-					try { p.loadVideoById({ videoId: id, startSeconds: parseInt(t || '0', 10) || 0 }); } catch (e) {}
-				} else if (++tries < 50) setTimeout(go, 100);
-			};
-			setTimeout(go, 0);
-		};
-		// YouTube's answers about a video: the muted start and the prompt off; a refusal asked again.
-		var answered = function (o) {
-			if (!o || typeof o !== 'object') return;
-			var list = [o, o.playerResponse];
-			if (Array.isArray(o)) for (var i = 0; i < o.length; i++) if (o[i] && o[i].playerResponse) list.push(o[i].playerResponse);
-			for (var n = 0; n < list.length; n++) {
-				var r = list[n];
-				if (!r || typeof r !== 'object' || !r.playabilityStatus) continue;
-				var status = r.playabilityStatus.status;
-				var refused = status === 'UNPLAYABLE' || status === 'ERROR';
-				// A refusal may not say which video: the last one asked.
-				var id = (r.videoDetails && r.videoDetails.videoId) || (refused ? lastAsked : null);
-				if (!id || !asked[id] || plain[id]) continue;
-				if (refused) {
-					plain[id] = true;
-					window.__catalogYouTube.askedAgain = (window.__catalogYouTube.askedAgain || 0) + 1;
-					askAgain(id);
-					continue;
-				}
-				var audio = r.playerConfig && r.playerConfig.audioConfig;
-				if (audio && audio.muteOnStart && (location.pathname === '/watch' || (r.cards && !r.playabilityStatus.miniplayer))) delete audio.muteOnStart;
-				if (r.messages && r.messages[0] && r.messages[0].youThereRenderer) delete r.messages[0].youThereRenderer;
-				window.__catalogYouTube.askedWithoutAds = (window.__catalogYouTube.askedWithoutAds || 0) + 1;
-			}
-		};
-		var parse = JSON.parse;
-		JSON.parse = function () {
-			var out = parse.apply(this, arguments);
-			try { answered(out); } catch (e) {}
-			return out;
-		};
-		if (window.Response && Response.prototype.json) {
-			var readJson = Response.prototype.json;
-			Response.prototype.json = function () {
-				return readJson.call(this).then(function (out) {
-					try { answered(out); } catch (e) {}
-					return out;
-				});
-			};
-		}
-		// A video's page loaded whole (F5, a link from outside) comes with its answer written into the
-		// page, ads and all: that video is asked for again, without ads, as soon as the player is there.
-		try {
-			var first;
-			Object.defineProperty(window, 'ytInitialPlayerResponse', {
-				configurable: true,
-				get: function () { return first; },
-				set: function (v) {
-					first = v;
-					try {
-						var id = v && v.videoDetails && v.videoDetails.videoId;
-						if (id && location.pathname === '/watch' && (v.adPlacements || v.playerAds || v.adSlots) && !asked[id]) {
-							asked[id] = true;
-							askAgain(id);
+				if (!removed) continue;
+				// Pull the first real video card from a subsequent row to fill the missing slot.
+				for (var k = i + 1; k < rows.length; k++) {
+					var nextBox = rows[k].querySelector(':scope > #contents');
+					if (!nextBox) continue;
+					var donor = null;
+					var nextItems = nextBox.querySelectorAll(':scope > ytd-rich-item-renderer');
+					for (var m = 0; m < nextItems.length; m++) {
+						if (!nextItems[m].querySelector(AD_ITEM_SEL)) {
+							donor = nextItems[m];
+							break;
 						}
-					} catch (e) {}
+					}
+					if (donor) {
+						box.appendChild(donor);
+						break;
+					}
 				}
-			});
-		} catch (e) {}
-		// Asked that way, YouTube's player checks the page is in view (AdGuard's rule makes it so too).
-		try {
-			Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
-		} catch (e) {}
+			}
+		};
+		setInterval(reflowHomeRows, 400);
+
+		// NOTE: Do NOT inject `params: "eAFgAQ"` into /youtubei/v1/player — YouTube's server now
+		// detects that spoofed embed parameter and kills playback ~1 minute in with
+		// "Something went wrong. Refresh or try again later." Ad tiles are hidden via CSS above,
+		// and any video ad is covered in black, muted, fast-forwarded at 16x, and auto-skipped.
 	}
 
 

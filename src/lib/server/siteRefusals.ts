@@ -18,6 +18,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { electronSitePage, electronSitePass, electronSitePageFetch, electronHurrySitePage, electronAutoSolveCheck } from './electron-fetch';
 import { readSettings } from './settings';
 import { reportProblem } from './online';
+import { reportContext } from './reportContext';
 
 /**
  * Page reads asked inside `urgently` go before the rest (the title on screen, Watch): hovering
@@ -48,11 +49,16 @@ export async function isCloudflareRefusal(response: Response): Promise<boolean> 
 
 function reportRefusal(source: string): void {
 	if (process.env.CATALOG_INVENTORY === '1') return;
+	const title = reportContext.getStore()?.title;
+	// Only report when a user actually requested a title; background source-health probes
+	// hit Cloudflare blocks routinely and would otherwise flood the owner's reports list.
+	if (!title) return;
+	const reportKey = source;
 	const now = Date.now();
-	const lastReported = refusedReported.get(source) ?? 0;
+	const lastReported = refusedReported.get(reportKey) ?? 0;
 	if (now - lastReported >= REFUSAL_REPORT_GAP) {
-		refusedReported.set(source, now);
-		reportProblem('source refused', `${source} refused (Cloudflare / block)`, { source });
+		refusedReported.set(reportKey, now);
+		reportProblem('source refused', `${source} refused: ${title}`.slice(0, 160), { source });
 	}
 }
 

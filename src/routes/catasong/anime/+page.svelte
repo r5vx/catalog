@@ -652,7 +652,7 @@
 						<div class="answer-glow" aria-hidden="true"></div>
 						{#if answer.cover}<img src={answer.cover} alt="" width="100" height="142" />{/if}
 						<div class="answer-words">
-							<p class="verdict">{won ? (wrong.length ? `Got it on guess ${wrong.length + 1}` : 'First guess') : 'The answer'}</p>
+							<p class="verdict">{won ? 'Got it!' : 'The answer'}</p>
 							<h2>{answer.title}</h2>
 							{#if answer.other}<p class="other">{answer.other}</p>{/if}
 							<p class="theme">

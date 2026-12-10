@@ -16,7 +16,7 @@
 	 * before Downloads, rather than last after Settings.
 	 */
 	const saved = $derived.by(() => {
-		const list: string[] = [...page.data.sectionOrder];
+		const list: string[] = page.data.sectionOrder.filter((key: string) => key !== 'manga');
 		if (list.length && !list.includes('games')) {
 			const at = list.includes('catasong') ? list.indexOf('catasong') : list.indexOf('downloads');
 			list.splice(at >= 0 ? at : list.length, 0, 'games');
@@ -25,8 +25,9 @@
 	});
 	const order = $derived([...new Set([...saved, ...links.map(([key]) => key)])]);
 	/** The section of this page (the games themselves are under Games). */
-	const section = $derived(page.url.pathname.split('/')[1] === 'catasong' ? 'games' : page.url.pathname.split('/')[1]);
-	const hidden = $derived<string[]>(page.data.hiddenSections);
+	const pathSection = $derived(page.url.pathname.split('/')[1]);
+	const section = $derived(pathSection === 'catasong' ? 'games' : pathSection === 'manga' ? 'browse' : pathSection);
+	const hidden = $derived<string[]>(page.data.hiddenSections.filter((key: string) => key !== 'manga'));
 	const visible = $derived(order.filter(key => !hidden.includes(key) && links.some(([id]) => id === key)));
 	const name = (id: string) => links.find(([key]) => key === id)?.[1] ?? id;
 	let menu = $state<{x:number; y:number} | null>(null);
@@ -146,7 +147,7 @@
 				ondragover={e => onDragOver(e, key)}
 				ondrop={onDrop}
 				oncontextmenu={e => options(e, key)}>
-				{#if vertical}<TabIcon name={key} />{/if}{name(key)}
+				<TabIcon name={key} />{name(key)}
 			</a>
 		{/each}
 		{#if moving}
@@ -164,7 +165,7 @@
 {#if problem}<small role="status">{problem}</small>{/if}
 {#if menu}<ContextMenu at={menu} {items} close={() => menu = null} />{/if}
 <style>
-	.sections { display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+	.sections { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 	.shortcut-settings { margin-top: 16px; }
 	.shortcut-settings summary { cursor: pointer; font-weight: 600; }
 	.shortcut-settings ul { list-style: none; padding: 0; max-width: 26rem; }
@@ -172,8 +173,9 @@
 	.shortcut-settings li { justify-content: space-between; flex-wrap: wrap; padding: 5px 0; }
 	.shortcut-settings button:disabled { opacity: 0.5; cursor: default; }
 	.vertical { flex-direction:column; flex-wrap:nowrap; align-items:stretch; }
-	a { display:inline-flex; align-items:center; gap:10px; padding:6px 9px; text-decoration:none; color:var(--ink-soft); font-size:.86rem; }
-	.vertical a { padding:7px 10px; border-radius:var(--radius-sm); }
+	a { display:inline-flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink-soft); }
+	.sections:not(.vertical) a { height: 38px; box-sizing: border-box; padding: 0 14px; gap: 7px; font-size: 0.9rem; font-weight: 500; color: var(--ink); }
+	.vertical a { padding:7px 10px; font-size:.86rem; border-radius:var(--radius-sm); }
 	a.here { color:var(--accent); background:var(--accent-bg); }
 	a.dragging { opacity:0.4; }
 	.drop-before { box-shadow: -4px 0 0 -1px var(--accent); }

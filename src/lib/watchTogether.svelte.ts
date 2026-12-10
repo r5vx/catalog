@@ -94,6 +94,15 @@ const ASK_EVERY_LIVE = 30_000;
 const OUT_OF_STEP = 1.5;
 /** The same, for the look every few seconds while nothing changed: a little drift is left alone. */
 const DRIFTED = 3;
+/**
+ * Closer than this while the room plays, the video catches up by playing a little faster (or waits
+ * by playing a little slower) instead of jumping. Every jump makes a slow TV load again, and the
+ * room has moved on by the time it has: a Fire TV chased 0:43 → 0:18 → 0:55 → 0:58 and kept
+ * stopping (reports 168–176, 2026-12-10).
+ */
+const NUDGE_WITHIN = 10;
+/** Close enough: back to normal speed. */
+const IN_STEP = 0.4;
 
 let rev = 0;
 /** How far the server's clock is ahead of this screen's. */
@@ -118,6 +127,14 @@ let roomSeekAt = 0;
 let seekTakes = 0;
 /** Moves made one after another to catch the room up (a first slow one lands behind it). */
 let chasing = 0;
+/** The speed this file set to catch up (so a speed the person picked is never undone), or 0. */
+let nudgedRate = 0;
+
+/** Normal speed again, if this file changed it. */
+function stopNudging(video: HTMLVideoElement): void {
+	if (nudgedRate && video.playbackRate === nudgedRate) video.playbackRate = 1;
+	nudgedRate = 0;
+}
 
 async function ask<T>(path: string, method = 'GET', body?: unknown): Promise<T | null> {
 	const mine = roomChange;
@@ -274,6 +291,7 @@ export async function joinRoom(code: string, following = ''): Promise<boolean> {
 }
 
 export function leaveRoom(byHand = true): void {
+	if (attached) stopNudging(attached.video);
 	roomChange++;
 	const code = together.code;
 	leftByHand = byHand;
@@ -444,6 +462,14 @@ function apply(before: RoomState | null, steady = false): void {
 		if (moved && follow && state.type === 'tv' && here.type === 'tv' && sameTitle(here, state)) follow(state);
 		return;
 	}
+	// Nobody else in the room: nothing to keep in step with. The room's word is only this screen's
+	// own, often from before its last move (a resume or a skip not yet told), and following it threw
+	// the video back to load again (a Fire TV, Will Trent 0:21 → 0:04, report 174, 2026-12-10).
+	if (!together.people.some((person) => !person.me)) {
+		stopNudging(video);
+		if (!steady) tell();
+		return;
+	}
 	const where = roomPosition(state);
 	const changedHands = !before || before.at !== state.at;
 	if (changedHands || steady) chasing = 0;
@@ -453,8 +479,19 @@ function apply(before: RoomState | null, steady = false): void {
 	// (a TV watching along chased the room 0:11 → 0:16 → 0:33 → 0:44 and kept stopping to load,
 	// report 93). It catches up once it plays again.
 	if (steady && state.playing && video.readyState < 3 && !video.paused) return;
+	// A few seconds apart while both play: a little faster or slower until in step, no jump.
+	const nudging = state.playing && !video.paused && Number.isFinite(where) && apart <= NUDGE_WITHIN && (nudgedRate || video.playbackRate === 1);
+	if (nudging && apart > IN_STEP && (apart > tolerance || nudgedRate)) {
+		const behind = video.currentTime < where;
+		const rate = behind ? (apart > 3 ? 1.25 : 1.1) : apart > 3 ? 0.8 : 0.9;
+		if (video.playbackRate !== rate) video.playbackRate = rate;
+		nudgedRate = rate;
+	} else if (nudgedRate && (apart <= IN_STEP || !state.playing || video.paused)) {
+		stopNudging(video);
+	}
 	// (A move still under way isn't started again: on a slow line that would never let it land.)
-	if (apart > tolerance && Number.isFinite(where) && video.readyState > 0 && !video.seeking) {
+	if (!nudging && apart > tolerance && Number.isFinite(where) && video.readyState > 0 && !video.seeking) {
+		stopNudging(video);
 		roomSeekAt = Date.now();
 		// While the room plays on, aim for where it will be once the move has landed.
 		const aim = where + (state.playing ? seekTakes : 0);
@@ -482,8 +519,12 @@ function heard(event: Event): void {
 		// (Over 20 s it wasn't that move landing: the person moved it since.)
 		if (took < 20) {
 			seekTakes = Math.min(8, took);
-			// A slow move landed behind the room: once or twice more, now aimed ahead by how long it took.
-			if (chasing < 2) {
+			// A slow move landed behind the room: once or twice more, now aimed ahead by how long it
+			// took. Only when it's far behind: closer, playing a little faster catches up without
+			// another wait to load.
+			const state = together.state;
+			const far = !state || !attached || Math.abs(attached.video.currentTime - roomPosition(state)) > NUDGE_WITHIN;
+			if (far && chasing < 2) {
 				chasing++;
 				apply(together.state);
 			}
@@ -536,6 +577,7 @@ export function attachTogether(video: HTMLVideoElement, playing: () => Playing, 
 	const steady = setInterval(() => apply(together.state, true), 5000);
 	return () => {
 		clearInterval(steady);
+		stopNudging(video);
 		for (const event of events) video.removeEventListener(event, heard);
 		if (attached?.video === video) attached = null;
 	};

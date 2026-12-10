@@ -1,6 +1,7 @@
 import { releaseParts } from '../release';
 import { tmdbGet } from './metadata/tmdb';
 import { tmdbShow } from './combinedEpisodes';
+import { catalogSeason, tmdbSeasonOf } from './episodeOrder';
 import { getOrderCache, saveOrderCache } from './db/queries';
 
 /**
@@ -30,6 +31,10 @@ function saved<T>(key: string, maxAge: number): T | undefined {
 
 /** Specials (season 0) after the last season, the rest in order. */
 const specialsLast = (a: { number: number }, b: { number: number }) => Number(a.number === 0) - Number(b.number === 0) || a.number - b.number;
+const catalogSeasons = (showId: number, seasons: TvSeason[]) => seasons.flatMap((season) => {
+	const number = catalogSeason(showId, season.number);
+	return number === null || number < 0 || season.count <= 0 ? [] : [{ ...season, number }];
+}).sort(specialsLast);
 
 /**
  * The show on TMDB and its seasons, Specials (OVAs, films, extras) last. For a TMDB title its id;
@@ -48,16 +53,13 @@ export async function showSeasons(source: string, id: string, title: string): Pr
 			seasons = (details.seasons ?? []).map((s) => ({ number: s.season_number, name: s.name, count: s.episode_count, year: yearOf(s.air_date) }));
 			saveOrderCache(key, seasons, Date.now());
 		}
-		return { showId, seasons: seasons.filter((s) => s.number >= 0 && s.count > 0).sort(specialsLast) };
+		return { showId, seasons: catalogSeasons(showId, seasons) };
 	}
 	const show = await tmdbShow(title, '').catch(() => null);
 	if (!show) return null;
 	return {
 		showId: show.id,
-		seasons: show.seasons
-			.filter((s) => s.number >= 0 && s.count > 0)
-			.map((s) => ({ number: s.number, name: s.name, count: s.count, year: yearOf(s.airDate) }))
-			.sort(specialsLast)
+		seasons: catalogSeasons(show.id, show.seasons.map((s) => ({ ...s, year: yearOf(s.airDate) })))
 	};
 }
 
@@ -79,6 +81,10 @@ async function showBackdrops(showId: number): Promise<string[]> {
 
 /** One season's episodes, with their pictures. */
 export async function seasonEpisodes(showId: number, season: number): Promise<TvEpisode[]> {
+	return tmdbSeasonEpisodes(showId, tmdbSeasonOf(showId, season));
+}
+
+export async function tmdbSeasonEpisodes(showId: number, season: number): Promise<TvEpisode[]> {
 	// ("tv-season2": lists kept before the backdrops stood in for missing stills.)
 	const key = `tv-season2|${showId}|${season}`;
 	const known = saved<TvEpisode[]>(key, DAY);
@@ -127,7 +133,7 @@ const PLAYER_LIST_KEPT = 60 * 24 * 60 * 60 * 1000;
 
 const playerListKey = (label: string, requestedYear: string) => {
 	const { title, year } = releaseParts(label, requestedYear);
-	return `tv-episodes|${title.toLowerCase()}|${year}`;
+	return `tv-episodes2|${title.toLowerCase()}|${year}`;
 };
 
 export function keptPlayerList(title: string, year: string): { list: PlayerList; at: number } | null {
@@ -138,4 +144,3 @@ export function keptPlayerList(title: string, year: string): { list: PlayerList;
 export function keepPlayerList(title: string, year: string, list: PlayerList): void {
 	saveOrderCache(playerListKey(title, year), list, Date.now());
 }
-

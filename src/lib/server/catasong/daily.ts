@@ -59,24 +59,41 @@ const SEARCH_GENRES: Record<string, string> = {
 	phonk: 'Phonk',
 	kpop: 'K-Pop',
 	drill: 'Drill',
+	ukdrill: 'UK Drill',
 	trap: 'Trap',
 	edm: 'EDM',
 	lofi: 'Lo-fi',
 	emo: 'Emo',
 	punk: 'Punk',
+	poppunk: 'Pop Punk',
 	grunge: 'Grunge',
 	hyperpop: 'Hyperpop',
 	disco: 'Disco',
+	synthwave: 'Synthwave',
+	afrobeats: 'Afrobeats',
+	house: 'House Music',
+	dubstep: 'Dubstep',
+	techno: 'Techno',
+	dnb: 'Drum and Bass',
+	indie: 'Indie Rock',
+	shoegaze: 'Shoegaze',
+	metalcore: 'Metalcore',
+	funk: 'Funk',
+	blues: 'Blues',
+	folk: 'Folk',
+	reggaeton: 'Reggaeton',
+	jpop: 'J-Pop',
+	soundtracks: 'Movie Soundtracks',
 	anime: 'Anime songs',
 	'80s': '80s hits',
 	'90s': '90s hits',
-	'2000s': '2000s hits',
-	'2010s': '2010s hits'
+	'2000s': '2000s hits'
 };
 
-export const MAIN_GENRES = ['all', 'rap', 'rock', 'pop'];
+export const MAIN_GENRES = ['rap', 'rock', 'pop'];
+export const DAILY_GENRES = ['rap', 'rock', 'pop'];
 
-const featured = [...MAIN_GENRES, 'rnb', 'metal', 'country', 'kpop', 'phonk', '2010s', 'games'];
+const featured = ['rap', 'rock', 'pop', 'all', 'rnb', 'metal', 'country', 'kpop', 'phonk', 'drill', 'trap', 'edm', 'games'];
 const curated: Record<string, number[]> = {
 	games: [2239340967, 413935242, 3190994161, 3190991591, 3765726752, 3947010221, 1046366092, 4602681, 67770820, 2192588837, 3627500492, 3905421581],
 	phonk: [1617024092, 1655692952, 1776184957, 1670910022, 1413655312, 2309690385, 1449834282, 1526560062, 1826889007, 1425993232],
@@ -87,12 +104,26 @@ export function genreList(): { key: string; label: string }[] {
 	return featured.map(key => ({ key, label: CHART_GENRES[key]?.label ?? ({ games: 'Video Game Music', '2010s': '2010s Pop' }[key] || SEARCH_GENRES[key]) }));
 }
 
+export function allGenres(): { key: string; label: string }[] {
+	const out: { key: string; label: string }[] = [];
+	const seen = new Set<string>();
+	const add = (key: string, label: string) => {
+		if (!key || !label || seen.has(key)) return;
+		seen.add(key);
+		out.push({ key, label });
+	};
+	for (const g of genreList()) add(g.key, g.label);
+	for (const [k, v] of Object.entries(CHART_GENRES)) add(k, v.label);
+	for (const [k, label] of Object.entries(SEARCH_GENRES)) add(k, label);
+	return out;
+}
+
 /** A typed-in genre's key: "q:" and the words, lower case. */
 const typedGenre = (key: string) => (key.startsWith('q:') ? key.slice(2) : null);
 
 export function isGenre(key: unknown): key is string {
 	if (typeof key !== 'string') return false;
-	if (featured.includes(key)) return true;
+	if (featured.includes(key) || key in CHART_GENRES || key in SEARCH_GENRES) return true;
 	const typed = typedGenre(key);
 	return typed !== null && /^[a-z0-9 &'+-]{2,30}$/.test(typed) && typed.trim() === typed;
 }
@@ -100,7 +131,7 @@ export function isGenre(key: unknown): key is string {
 export function genreLabel(key: string): string {
 	const typed = typedGenre(key);
 	if (typed) return typed.replace(/\b\w/g, (letter) => letter.toUpperCase());
-	return genreList().find((g) => g.key === key)?.label ?? key;
+	return allGenres().find((g) => g.key === key)?.label ?? key;
 }
 
 /** What a typed genre's key is (lower case, single spaces), or null when it can't be one. */
@@ -153,6 +184,30 @@ const POOL_SIZE = 120;
 /** How many songs Endless picks from: the daily list's kind of songs, more of them. */
 const WIDE_SIZE = 400;
 
+/** Mainstream US/English hit playlist searches for core chart genres (Deezer's global /chart is heavily French & Latin). */
+const MAINSTREAM_PLAYLISTS: Record<string, string> = {
+	all: 'Billboard Hot 100 Hits',
+	rap: 'US Hip Hop Rap Hits',
+	pop: '2010s Pop Hits Throwback',
+	rock: 'Classic Rock Greatest Hits',
+	rnb: 'Top R&B Hits',
+	country: 'Top Country Hits USA',
+	metal: 'Greatest Metal Hits',
+	alternative: 'Alternative Rock Hits',
+	dance: 'Top Dance Hits',
+	electro: 'Top Electronic Hits'
+};
+
+const FOREIGN_GENRES = new Set(['latin', 'reggaeton', 'kpop', 'asian', 'african', 'brazilian', 'indian', 'anime']);
+
+const NON_ENGLISH_MARKERS = /[¿¡ñÑçÇ]|[^\u0000-\u024F\u2000-\u206F]|\b(?:el|la|los|las|una|del|por|para|con|que|como|pero|sin|más|donde|cuando|noche|amor|corazón|vida|todo|nada|siempre|nunca|estoy|eres|quiero|tengo|contigo|conmigo|beso|perreo|bellaqueo|baila|les|des|avec|pour|dans|mais|tout|plus|toujours|jamais|coeur|cœur|nuit|vie|moi|toi|nous|vous|suis|est|sont|pas)\b/i;
+
+function isLikelyEnglishMainstream(t: DeezerTrack): boolean {
+	const text = `${t.title ?? ''} ${t.artist?.name ?? ''}`;
+	if (NON_ENGLISH_MARKERS.test(text)) return false;
+	return true;
+}
+
 /**
  * A genre's songs to pick from (kept 3 days), or [] when Deezer couldn't be asked. The daily
  * song comes from the 120 most played; Endless (`wide`) from the 400 most played of the chart
@@ -160,19 +215,48 @@ const WIDE_SIZE = 400;
  */
 async function poolFor(key: string, wide = false): Promise<Song[]> {
 	const fixed = curated[key];
-	const cacheKey = fixed ? `catasong-curated1|${key}` : `${wide ? 'catasong-wide2' : 'catasong-pool2'}|${key}`;
+	const cacheKey = key === 'games'
+		? `${wide ? 'catasong-games-wide2' : 'catasong-games2'}|${key}`
+		: fixed
+			? `catasong-curated1|${key}`
+			: `${wide ? 'catasong-wide3' : 'catasong-pool3'}|${key}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < POOL_KEEP && (kept.value as Song[]).length) return kept.value as Song[];
 
 	let tracks: DeezerTrack[] = [];
 	const chart = CHART_GENRES[key];
-	if (fixed) {
+	const mainstreamQuery = MAINSTREAM_PLAYLISTS[key];
+	if (key === 'games') {
+		// Combine iconic Video Game Soundtrack playlists with the curated classics so the pool has 80–150+ varied tracks
+		const queries = ['Video Game Soundtracks', 'Best Video Game Music'];
+		for (const q of queries) {
+			const found = await deezer<{ data: { id: number; nb_tracks: number }[] }>(`/search/playlist?q=${encodeURIComponent(q)}&limit=10`);
+			const lists = (found?.data ?? []).filter((p) => p.nb_tracks >= 25 && p.nb_tracks <= 1500).slice(0, 2);
+			for (const list of lists) {
+				tracks.push(...((await deezer<{ data: DeezerTrack[] }>(`/playlist/${list.id}/tracks?limit=150`))?.data ?? []));
+			}
+		}
+		if (fixed) {
+			const batch = await Promise.all(fixed.slice(0, 12).map((id) => deezer<DeezerTrack>(`/track/${id}`)));
+			tracks.push(...batch.filter((track): track is DeezerTrack => Boolean(track?.artist)));
+		}
+	} else if (fixed) {
 		for (let start = 0; start < fixed.length; start += 6) {
 			const batch = await Promise.all(fixed.slice(start, start + 6).map(id => deezer<DeezerTrack>(`/track/${id}`)));
 			tracks.push(...batch.filter((track): track is DeezerTrack => Boolean(track?.artist)));
 		}
+	} else if (mainstreamQuery) {
+		// Pull from mainstream US/English hit playlists first so French/Latin global charts don't dominate Rap/Pop/All.
+		const found = await deezer<{ data: { id: number; nb_tracks: number }[] }>(`/search/playlist?q=${encodeURIComponent(mainstreamQuery)}&limit=15`);
+		const lists = (found?.data ?? []).filter((p) => p.nb_tracks >= 30 && p.nb_tracks <= 1500).slice(0, wide ? 4 : 3);
+		for (const list of lists) {
+			tracks.push(...((await deezer<{ data: DeezerTrack[] }>(`/playlist/${list.id}/tracks?limit=250`))?.data ?? []));
+		}
+		if (tracks.length < 40 && chart) {
+			tracks.push(...((await deezer<{ data: DeezerTrack[] }>(`/chart/${chart.id}/tracks?limit=200`))?.data ?? []));
+		}
 	} else if (chart) tracks = (await deezer<{ data: DeezerTrack[] }>(`/chart/${chart.id}/tracks?limit=200`))?.data ?? [];
-	if (!fixed && !chart) {
+	if (!fixed && !chart && !mainstreamQuery) {
 		const words = SEARCH_GENRES[key] ?? typedGenre(key) ?? key;
 		const found = await deezer<{ data: { id: number; nb_tracks: number }[] }>(`/search/playlist?q=${encodeURIComponent(words)}&limit=15`);
 		const lists = (found?.data ?? []).filter((p) => p.nb_tracks >= 30 && p.nb_tracks <= 3000).slice(0, wide ? 3 : 2);
@@ -180,13 +264,17 @@ async function poolFor(key: string, wide = false): Promise<Song[]> {
 			tracks.push(...((await deezer<{ data: DeezerTrack[] }>(`/playlist/${list.id}/tracks?limit=300`))?.data ?? []));
 		}
 	}
-	// Only the best known: a chart's lower half is lo-fi instrumentals nobody could name.
+	// Only the best known: filter out non-English tracks on English/mainstream genres, and require mainstream rank.
 	const seen = new Set<number>();
-	const songs = tracks
-		.filter((t) => t.readable !== false && t.preview && !seen.has(t.id) && seen.add(t.id))
-		.sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))
-		.slice(0, wide ? WIDE_SIZE : POOL_SIZE)
-		.map(toSong);
+	const base = tracks.filter((t) => t.readable !== false && t.preview && !seen.has(t.id) && seen.add(t.id));
+	const filtered = !fixed && !FOREIGN_GENRES.has(key)
+		? base.filter(isLikelyEnglishMainstream)
+		: base;
+	const chosen = filtered.length >= 25 ? filtered : base;
+	const sorted = chosen.sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0));
+	// For daily picks, stick to the top 80 most recognizable mainstream hits (vs 120) so niche tracks don't sneak in.
+	const limit = wide ? WIDE_SIZE : Math.min(POOL_SIZE, 80);
+	const songs = sorted.slice(0, limit).map(toSong);
 	if (songs.length) saveOrderCache(cacheKey, songs, Date.now());
 	return songs.length ? songs : ((kept?.value as Song[]) ?? []);
 }
@@ -217,7 +305,7 @@ const picking = new Map<string, Promise<Song | null>>();
 
 /** Today's song for a genre, picked once and kept. */
 export function songOfTheDay(key: string, date = today()): Promise<Song | null> {
-	const dayKey = `${curated[key] ? 'catasong-day2' : 'catasong-day1'}|${date}|${key}`;
+	const dayKey = `${curated[key] ? 'catasong-day2' : 'catasong-day3'}|${date}|${key}`;
 	const kept = getOrderCache(dayKey);
 	if (kept) return Promise.resolve(kept.value as Song);
 	const already = picking.get(dayKey);

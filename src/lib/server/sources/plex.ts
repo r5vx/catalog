@@ -6,6 +6,7 @@
  * non-DRM HLS copies are listed; DRM-only titles are skipped. Video plays through Catalog's relay
  * so phones and TVs play it too.
  */
+import { keepAtMost } from '$lib/server/keepAtMost';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -150,7 +151,7 @@ async function searchDiscover(query: string, type: 'movies' | 'tv'): Promise<Ple
 			if (sr.Metadata?.ratingKey) items.push(sr.Metadata);
 		}
 	}
-	searchCache.set(cacheKey, { at: Date.now(), items });
+	searchCache.set(cacheKey, { at: Date.now(), items }); keepAtMost(searchCache);
 	return items;
 }
 
@@ -159,7 +160,7 @@ async function vodMeta(ratingKey: string, fresh = false): Promise<PlexMeta | nul
 	if (!fresh && hit && Date.now() - hit.at < 6 * HOUR) return hit.meta;
 	const data = await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(ratingKey)}`);
 	const meta = data?.MediaContainer?.Metadata?.[0] ?? null;
-	vodCache.set(ratingKey, { at: Date.now(), meta });
+	vodCache.set(ratingKey, { at: Date.now(), meta }); keepAtMost(vodCache);
 	return meta;
 }
 

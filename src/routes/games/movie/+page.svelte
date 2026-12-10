@@ -789,7 +789,7 @@
 	.arcade-console:has(.answer) .attempts { order: 1; }
 	.attempts summary, .history summary { cursor: pointer; color: var(--ink-soft); font-size: .85rem; }
 	.attempts[open] summary, .history[open] summary { margin-bottom: 10px; }
-	@media (max-width: 690px), (min-width: 901px) and (max-width: 1000px) {
+	@media (max-width: 1120px) {
 		.arcade-desk { grid-template-columns: minmax(0, 1fr); }
 	}
 	.screen::before, .screen::after {
@@ -847,8 +847,8 @@
 		position: absolute;
 		left: 0;
 		right: 0;
-		bottom: calc(100% + 6px);
-		z-index: 5;
+		top: calc(100% + 6px);
+		z-index: 20;
 		list-style: none;
 		margin: 0;
 		padding: 6px;
@@ -856,7 +856,7 @@
 		background: var(--surface);
 		border: 1px solid var(--rule);
 		box-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.6);
-		max-height: 340px;
+		max-height: min(260px, 38vh);
 		overflow-y: auto;
 	}
 	.suggestions button {

@@ -13,6 +13,7 @@
 		countByCategory: Record<number, number>;
 		total: number;
 		noteCount: number;
+		mangaCount?: number;
 		watchingCount?: number;
 		friendCount?: number;
 		active: string;
@@ -21,7 +22,7 @@
 		vertical?: boolean;
 	};
 
-	let { categories, countByCategory, total, noteCount, watchingCount = 0, friendCount = 0, active, altMode = false, vertical = false }: Props = $props();
+	let { categories, countByCategory, total, noteCount, mangaCount = 0, watchingCount = 0, friendCount = 0, active, altMode = false, vertical = false }: Props = $props();
 	const pm = $derived(altMode);
 
 	/**
@@ -42,15 +43,51 @@
 
 	type Tab = { key: string; href: string; emoji: string; label: string; count: number | null };
 
+	// Sections the user explicitly chose to show even when empty (via right-click → Show "…").
+	let pinned = $state<string[]>([]);
+	$effect(() => {
+		try {
+			const raw = localStorage.getItem('catalog-pinned-tabs');
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) pinned = parsed.filter((x): x is string => typeof x === 'string');
+			}
+		} catch {}
+	});
+
+	function setPinned(next: string[]) {
+		pinned = [...new Set(next)];
+		try { localStorage.setItem('catalog-pinned-tabs', JSON.stringify(pinned)); } catch {}
+	}
+
 	const allTabs = $derived<Tab[]>([
 		// Home first, at the very top, then All (owner, 2026-11-23).
 		{ key: 'new', href: '/new', emoji: '', label: 'Home', count: null },
-		{ key: 'all', href: link(''), emoji: '', label: pm ? p('All') : 'All', count: total },
-		...categories.map((c) => ({ key: c.slug, href: link(c.slug), emoji: c.emoji, label: c.name, count: countByCategory[c.id] ?? 0 })),
+		{ key: 'all', href: link(''), emoji: '', label: pm ? p('All') : 'All', count: total + mangaCount },
+		...categories
+			.filter((c) => (countByCategory[c.id] ?? 0) > 0 || active === c.slug || pinned.includes(c.slug))
+			.map((c) => ({ key: c.slug, href: link(c.slug), emoji: c.emoji, label: c.name, count: countByCategory[c.id] ?? 0 })),
+		...(mangaCount > 0 || active === 'manga' || pinned.includes('manga')
+			? [{ key: 'manga', href: link('manga'), emoji: '', label: 'Manga & Webtoons', count: mangaCount }]
+			: []),
 		{ key: 'friends', href: link('friends'), emoji: '👥', label: pm ? p('Friends') : 'Friends', count: friendCount || null },
 		{ key: 'orders', href: '/orders', emoji: '🗂️', label: 'Watch list', count: null },
 		{ key: 'notes', href: '/notes', emoji: '📝', label: pm ? p('Notes') : 'Notes', count: noteCount }
 	]);
+
+	// Sections currently not shown (either manually hidden, or auto-hidden because they are empty).
+	const showableKeys = $derived.by<string[]>(() => {
+		const out: string[] = [...hidden];
+		for (const c of categories) {
+			if ((countByCategory[c.id] ?? 0) === 0 && active !== c.slug && !pinned.includes(c.slug) && !out.includes(c.slug)) {
+				out.push(c.slug);
+			}
+		}
+		if (mangaCount === 0 && active !== 'manga' && !pinned.includes('manga') && !out.includes('manga')) {
+			out.push('manga');
+		}
+		return out;
+	});
 
 	// Drag a tab to move it. The order is saved in settings; a tab it doesn't mention
 	// (a new category, say) keeps its usual place, after the ones that were moved.
@@ -65,7 +102,14 @@
 
 	const rank = (key: string) => {
 		const i = order.indexOf(key);
-		return i === -1 ? 1000 + allTabs.findIndex((t) => t.key === key) : i;
+		if (i !== -1) return i;
+		if (key === 'manga') {
+			for (const anchor of ['anime', 'tv', 'films', 'all']) {
+				const a = order.indexOf(anchor);
+				if (a !== -1) return a + 0.5;
+			}
+		}
+		return 1000 + allTabs.findIndex((t) => t.key === key);
 	};
 
 	const tabs = $derived(
@@ -150,11 +194,50 @@
 
 	const FIXED_NAMES: Record<string, string> = {
 		new: 'Home',
+		manga: 'Manga & Webtoons',
 		friends: 'Friends',
 		orders: 'Watch list',
 		notes: 'Notes'
 	};
 	const nameOf = (key: string) => FIXED_NAMES[key] ?? categories.find((c) => c.slug === key)?.name ?? key;
+
+	async function hideTab(key: string) {
+		const leavingActive = isActive(key);
+		if (pinned.includes(key)) setPinned(pinned.filter((k) => k !== key));
+		const isEmptyCategory =
+			(key === 'manga' && mangaCount === 0) ||
+			categories.some((c) => c.slug === key && (countByCategory[c.id] ?? 0) === 0);
+		if (isEmptyCategory) {
+			menu = null;
+			if (leavingActive) await goto(link(''));
+			return;
+		}
+		await setHidden([...hidden, key]);
+		if (leavingActive) await goto(link(''));
+	}
+
+	async function showTab(key: string) {
+		const isEmptyCategory =
+			(key === 'manga' && mangaCount === 0) ||
+			categories.some((c) => c.slug === key && (countByCategory[c.id] ?? 0) === 0);
+		if (isEmptyCategory && !pinned.includes(key)) setPinned([...pinned, key]);
+		if (hidden.includes(key)) {
+			await setHidden(hidden.filter((k) => k !== key));
+		} else {
+			menu = null;
+		}
+	}
+
+	async function showAllTabs() {
+		const emptyKeys = showableKeys.filter(
+			(key) =>
+				(key === 'manga' && mangaCount === 0) ||
+				categories.some((c) => c.slug === key && (countByCategory[c.id] ?? 0) === 0)
+		);
+		if (emptyKeys.length) setPinned([...pinned, ...emptyKeys]);
+		if (hidden.length) await setHidden([]);
+		else menu = null;
+	}
 
 	async function setHidden(next: string[]) {
 		changedHidden = next;
@@ -239,7 +322,7 @@
 				Set {tab === 'new' ? 'Home' : 'Library'} as start page
 			</button>
 			{#if tab === 'new'}
-				<button type="button" onclick={() => setHidden([...hidden, tab])}>Hide “{nameOf(tab)}”</button>
+				<button type="button" onclick={() => hideTab(tab)}>Hide “{nameOf(tab)}”</button>
 			{/if}
 			{#if vertical}
 				<hr />
@@ -247,20 +330,26 @@
 			{/if}
 			<button type="button" onclick={() => { menu = null; goto('/settings/personalization'); }}>Personalization settings</button>
 		{:else if tab}
-			<button type="button" onclick={() => setHidden([...hidden, tab])}>Hide “{nameOf(tab)}”</button>
-		{:else if hidden.length === 0}
+			<button type="button" onclick={() => hideTab(tab)}>Hide “{nameOf(tab)}”</button>
+		{:else if showableKeys.length === 0}
 			{#if order.length === 0}<span class="ctx-note">Right-click a tab to hide it, or drag it to move it.</span>{/if}
 		{:else}
-			{#each hidden as key (key)}
-				<button type="button" onclick={() => setHidden(hidden.filter((k) => k !== key))}>Show “{nameOf(key)}”</button>
+			{#each showableKeys as key (key)}
+				<button type="button" onclick={() => showTab(key)}>Show “{nameOf(key)}”</button>
 			{/each}
-			{#if hidden.length > 1}
+			{#if showableKeys.length > 1}
 				<hr />
-				<button type="button" onclick={() => setHidden([])}>Show all</button>
+				<button type="button" onclick={showAllTabs}>Show all</button>
 			{/if}
 		{/if}
+		{#if tab && showableKeys.length > 0}
+			<hr />
+			{#each showableKeys as key (key)}
+				<button type="button" onclick={() => showTab(key)}>Show “{nameOf(key)}”</button>
+			{/each}
+		{/if}
 		{#if order.length > 0}
-			{#if tab || hidden.length > 0}<hr />{/if}
+			{#if tab || showableKeys.length > 0}<hr />{/if}
 			<button type="button" onclick={resetOrder}>Reset tab order</button>
 		{/if}
 	</div>

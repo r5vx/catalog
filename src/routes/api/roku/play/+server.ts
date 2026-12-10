@@ -1,7 +1,7 @@
 import { videoFromShare } from '$lib/youtubeDevice';
 import { error, json } from '@sveltejs/kit';
 import { getWatchProgress } from '$lib/server/db/queries';
-import { PREFERRED_QUALITY, pickFile } from '$lib/watch';
+import { PREFERRED_QUALITY, hasImaxLabel, isFourK, pickFile } from '$lib/watch';
 import { readSettings } from '$lib/server/settings';
 import { seasonEpisodes } from '$lib/server/tvEpisodes';
 import { qualitiesAt, rokuScreen } from '$lib/server/rokuQualities';
@@ -86,7 +86,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const pickedFid = url.searchParams.get('fid');
 	const pickedCopy = url.searchParams.get('copy') ?? '';
 	const byHand = pickedFid !== null ? files.find((f) => String(f.fid) === pickedFid && (!pickedCopy || (f.shareKey ?? '') === pickedCopy || !f.source)) : undefined;
-	const first = byHand ?? files.find((f) => found.audioLanguage && f.audio === found.audioLanguage) ?? pickFile(files, PREFERRED_QUALITY, audio, () => false);
+	const first = byHand ?? files.find((f) => found.audioLanguage && f.audio === found.audioLanguage) ?? pickFile(files, PREFERRED_QUALITY, audio, (f) => !isFourK(f), type === 'movie');
 	const order = first ? [first, ...files.filter((f) => f !== first)] : files;
 	// How long the episode is (TMDB), to turn down another source's copy that's some other video:
 	// Movy answered The Odyssey (1968)'s 50-minute first episode with a 2-hour film (2026-11-08).
@@ -98,7 +98,11 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	for (const file of order.slice(0, 4)) {
 		const share = file.shareKey || episode?.shareKey || found.shareKey || '';
 		if (!share) continue;
-		const stream = await ask<{ url?: string; debug?: string }>(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${file.fid}${fresh && file === first ? '&refresh=1' : ''}`);
+		const streamParams = new URLSearchParams(params);
+		streamParams.set('share_key', share);
+		streamParams.set('fid', String(file.fid));
+		if (fresh && file === first) streamParams.set('refresh', '1');
+		const stream = await ask<{ url?: string; debug?: string }>(`/api/watch/stream?${streamParams}`);
 		if (stream?.url) {
 			const address = URL.parse(stream.url, url.origin);
 			if (!address || !['http:', 'https:'].includes(address.protocol)) continue;
@@ -165,7 +169,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const copies = files.map((f) => ({
 		fid: f.fid,
 		copy: f.shareKey ?? '',
-		label: [f.source ?? 'Showbox', f.quality, f.audio, f.size].filter(Boolean).join(' · ')
+		label: [f.source ?? 'Showbox', f.quality, hasImaxLabel(f.name) ? 'IMAX' : '', f.audio, f.size].filter(Boolean).join(' · ')
 	}));
 
 	// What the Roku falls back to when it can't play Showbox's one quality: its playlist with all

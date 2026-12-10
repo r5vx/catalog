@@ -29,7 +29,9 @@ import { createHash } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import { readSettings } from '../settings';
 import { tmdbGet } from '../metadata/tmdb';
+import { imdbEpisodeOf } from '../episodeOrder';
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { isImaxCopy } from '../../watch';
 
 export type DebridService = 'realdebrid' | 'torbox' | 'alldebrid' | 'premiumize';
 
@@ -163,6 +165,7 @@ export function ranked<T extends Release>(releases: T[], wanted: Wanted, kind: '
 		const t = text(r);
 		return (
 			(r.otherLanguages ? -200 : 0) +
+			(kind === 'movie' && isImaxCopy({ name: t, quality: r.quality }) ? 150 : 0) +
 			(GOOD_SOUND.test(t) || YTS.test(t) ? 100 : 0) +
 			(r.quality === wanted ? 50 : r.quality === '' ? -50 : 0) +
 			(H264.test(t) ? 20 : AV1.test(t) ? 0 : 10)
@@ -182,7 +185,8 @@ const torrentioRequests = new Map<string, Promise<Release[] | null>>();
 export async function torrentioReleases(what: What): Promise<Release[] | null> {
 	const imdb = await imdbIdOf(what);
 	if (!imdb) return null;
-	const path = what.type === 'tv' ? `series/${imdb}:${what.season}:${what.episode}` : `movie/${imdb}`;
+	const slot = what.type === 'tv' ? imdbEpisodeOf(what) : null;
+	const path = slot ? `series/${imdb}:${slot.season}:${slot.episode}` : `movie/${imdb}`;
 	const url = `${TORRENTIO}/${TORRENTIO_OPTIONS}/stream/${path}.json`;
 	const under = torrentioRequests.get(url);
 	if (under) return under;

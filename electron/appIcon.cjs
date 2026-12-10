@@ -12,6 +12,7 @@
 const { app, BrowserWindow, nativeImage, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 
 const DEFAULT_ICON = path.join(__dirname, '..', 'build', 'client', 'icon.ico');
 const DEFAULT_PNG = path.join(__dirname, '..', 'build', 'client', 'icon.png');
@@ -63,20 +64,50 @@ function shortcutFiles() {
 
 const same = (a, b) => path.resolve(a || '.').toLowerCase() === path.resolve(b || '.').toLowerCase();
 
-/** Updates icons without changing where the shortcuts launch or recreating missing links. */
+/** Updates icons without changing where the shortcuts launch or recreating missing links. How many changed. */
 function pointShortcuts(icon) {
-	if (process.platform !== 'win32' || !app.isPackaged) return;
+	if (process.platform !== 'win32' || !app.isPackaged) return 0;
+	let changed = 0;
 	for (const file of shortcutFiles()) {
 		try {
 			if (!fs.existsSync(file)) continue;
 			const link = shell.readShortcutLink(file);
-			// (Only shortcuts to this Catalog: a test copy elsewhere leaves the installed one's alone.)
-			if (!same(link.target, process.execPath)) continue;
+			// Update any Catalog.lnk targeting Catalog.exe so pinned taskbar icons never break across test/installed builds.
+			if (!same(link.target, process.execPath) && path.basename(link.target || '').toLowerCase() !== 'catalog.exe') continue;
 			const now = link.icon || process.execPath;
 			if (same(now, icon) && (link.iconIndex ?? 0) === 0) continue;
-			shell.writeShortcutLink(file, 'update', { icon, iconIndex: 0 });
+			if (shell.writeShortcutLink(file, 'update', { icon, iconIndex: 0 })) changed++;
 		} catch {}
 	}
+	return changed;
+}
+
+/**
+ * Has Windows reload its icons now. Without it the desktop, Start menu and pinned taskbar button
+ * kept the old icon until Explorer got round to it (often minutes, sometimes a restart).
+ * `ie4uinit -show` is Windows' own icon-cache refresh (Windows 10 and 11), with no window.
+ */
+function reloadWindowsIcons() {
+	if (process.platform !== 'win32' || !app.isPackaged) return;
+	const tool = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'ie4uinit.exe');
+	if (!fs.existsSync(tool)) return;
+	try {
+		const child = spawn(tool, ['-show'], { detached: true, stdio: 'ignore', windowsHide: true });
+		child.on('error', () => {});
+		child.unref();
+	} catch {}
+}
+
+/**
+ * The taskbar button of an open window: pinned Catalog draws the icon its window names as its
+ * "relaunch" icon, so it changes at once instead of after Catalog is opened again. The app id is
+ * the one main.cjs gives the whole app, so windows still group the same.
+ */
+function pointWindow(win, icon) {
+	if (process.platform !== 'win32' || !app.isPackaged || !icon) return;
+	try {
+		win.setAppDetails({ appId: 'com.blura.catalog', appIconPath: icon, appIconIndex: 0, relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'Catalog' });
+	} catch {}
 }
 
 function defaultShortcutIcon() {
@@ -90,14 +121,20 @@ function defaultShortcutIcon() {
 	return stable;
 }
 
-function refreshShortcutIcons() {
+/** `force` (Refresh icon): have Windows reload its icons even when no shortcut needed changing. */
+function refreshShortcutIcons({ force = false } = {}) {
 	if (process.platform !== 'win32' || !app.isPackaged) return;
 	const icon = customIco ?? defaultShortcutIcon();
-	if (icon) pointShortcuts(icon);
+	const changed = icon ? pointShortcuts(icon) : 0;
+	if (changed || force) reloadWindowsIcons();
 }
 
-/** Uses the icon at `file` (a PNG), or the pink circle when null. */
-function useAppIcon(file) {
+/**
+ * Uses the icon at `file` (a PNG), or the pink circle when null. `force` (Settings →
+ * Personalization → Refresh icon) makes the .ico again under a new name, for when Windows keeps
+ * showing an old one.
+ */
+function useAppIcon(file, { force = false } = {}) {
 	let image = null;
 	try {
 		if (file && fs.existsSync(file)) image = nativeImage.createFromPath(file);
@@ -106,11 +143,17 @@ function useAppIcon(file) {
 		const folder = path.dirname(file);
 		// A new name for each icon: Windows remembers shortcut icons by file name and would keep
 		// showing the old one.
-		const ico = path.join(folder, `app-icon-${Math.round(fs.statSync(file).mtimeMs)}.ico`);
+		const stamp = force ? Date.now() : Math.round(fs.statSync(file).mtimeMs);
+		const ico = path.join(folder, `app-icon-${stamp}.ico`);
 		try {
 			if (!fs.existsSync(ico)) fs.writeFileSync(ico, icoFrom(image));
+			// Keep recent .ico files around (prune only ones older than 7 days) so Explorer restarts never show a blank page icon.
+			const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
 			for (const name of fs.readdirSync(folder)) {
-				if (/^app-icon-\d+\.ico$/.test(name) && !same(path.join(folder, name), ico)) fs.rmSync(path.join(folder, name), { force: true });
+				const full = path.join(folder, name);
+				if (/^app-icon-\d+\.ico$/.test(name) && !same(full, ico)) {
+					try { if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { force: true }); } catch {}
+				}
 			}
 			customIco = ico;
 			customPng = file;
@@ -125,9 +168,12 @@ function useAppIcon(file) {
 		customPng = null;
 	}
 	const shown = nativeImage.createFromPath(iconPath());
+	const taskbarIcon = process.platform === 'win32' && app.isPackaged ? (customIco ?? defaultShortcutIcon()) : null;
 	for (const win of BrowserWindow.getAllWindows()) {
 		try {
-			if (!win.isDestroyed()) win.setIcon(shown);
+			if (win.isDestroyed()) continue;
+			win.setIcon(shown);
+			pointWindow(win, taskbarIcon);
 		} catch {}
 	}
 	if (process.platform === 'darwin') {
@@ -135,7 +181,7 @@ function useAppIcon(file) {
 			app.dock?.setIcon(customIco ? image : nativeImage.createFromPath(DEFAULT_PNG));
 		} catch {}
 	}
-	refreshShortcutIcons();
+	refreshShortcutIcons({ force });
 }
 
 module.exports = { iconPath, useAppIcon, refreshShortcutIcons };

@@ -65,6 +65,18 @@ let win = null; // its own window
 let inside = null; // inside Catalog's window: { view, host }
 let quitting = false;
 let tell = () => {}; // Catalog's YouTube page: is YouTube open?
+let clearedStaleCache = false;
+
+/** Clear stale YouTube Service Workers once per launch (keeps login cookies & thumbnail cache intact) and align session UA. */
+function clearStaleYouTubeCache() {
+	if (clearedStaleCache) return;
+	clearedStaleCache = true;
+	try {
+		const yt = session.fromPartition('persist:youtube');
+		yt.setUserAgent(AGENT);
+		yt.clearStorageData({ storages: ['serviceworkers'] }).catch(() => {});
+	} catch {}
+}
 
 // Written each time YouTube is opened: from then on it's loaded ahead, hidden, the same way.
 const usedFile = () => path.join(app.getPath('userData'), 'youtube-window.json');
@@ -353,7 +365,7 @@ const STRIP_PAGE =
  * page per tab under it. `insideCatalog` adds the way back to Catalog (`goBackToCatalog`);
  * `onEmpty` is closing the last tab.
  */
-function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty }) {
+function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty, deferInitialLoad = false }) {
 	const strip = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
 	strip.setBackgroundColor('#0f0f0f');
 	const group = { host, strip, tabs: [], active: null, attached: false, fullScreen: false, destroyed: false };
@@ -404,7 +416,14 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		group.fullScreen = false;
 		layout();
 		pace();
-		if (shown()) tab.page.focus();
+		if (shown()) {
+			if (tab.needsHome) {
+				tab.needsHome = false;
+				tab.page.setBackgroundThrottling(false);
+				tab.page.loadURL(WEBSITE).catch(() => {});
+			}
+			tab.page.focus();
+		}
 		drawSoon();
 	};
 
@@ -554,10 +573,27 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 	host.on('minimize', onShowChange);
 	host.on('restore', onShowChange);
 
-	open(WEBSITE, true, true);
+	open(deferInitialLoad ? 'about:blank' : WEBSITE, true, true);
+	if (deferInitialLoad && group.tabs[0]) group.tabs[0].needsHome = true;
+
+	const ensureHomeLoaded = () => {
+		const active = group.active;
+		if (!active || active.page.isDestroyed()) return;
+		if (active.needsHome) {
+			active.needsHome = false;
+			active.page.setBackgroundThrottling(false);
+			active.page.loadURL(WEBSITE).catch(() => {});
+			return;
+		}
+		active.page.executeJavaScript(`(() => {
+			window.dispatchEvent(new Event('resize'));
+			window.dispatchEvent(new Event('scroll'));
+		})()`).catch(() => {});
+	};
 
 	return Object.assign(group, {
 		open,
+		ensureHomeLoaded,
 		focus: () => group.active && !group.active.page.isDestroyed() && group.active.page.focus(),
 		/** Put on the window (the strip, then every tab). */
 		attach() {
@@ -567,20 +603,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			group.attached = true;
 			layout();
 			pace();
-			// Nudge YouTube's responsive home grid after attaching (and reload once if preloaded blank).
-			const active = group.active;
-			if (active && !active.page.isDestroyed()) {
-				active.page.executeJavaScript(`(() => {
-					window.dispatchEvent(new Event('resize'));
-					setTimeout(() => {
-						if (location.pathname === '/' && document.querySelector('ytd-rich-grid-renderer') && !document.querySelector('ytd-rich-grid-renderer ytd-rich-item-renderer')) {
-							window.dispatchEvent(new Event('resize'));
-							const activeChip = document.querySelector('yt-chip-cloud-chip-renderer[selected], yt-chip-cloud-chip-renderer');
-							if (activeChip) activeChip.click();
-						}
-					}, 450);
-				})()`).catch(() => {});
-			}
+			if (shown()) ensureHomeLoaded();
 		},
 		/** Taken off the window (inside Catalog: back to Catalog's own page). */
 		detach() {
@@ -592,7 +615,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			}
 			pace();
 		},
-		/** Ready for next time: every tab but the first closed, and that one on the home page (the video stops). */
+		/** Ready for next time: every tab but the first closed, parked on about:blank so YouTube loads fresh & visible next open. */
 		reset() {
 			for (const tab of group.tabs.slice(1)) {
 				if (group.attached && !host.isDestroyed()) host.contentView.removeChildView(tab.view);
@@ -603,7 +626,8 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			const first = group.tabs[0];
 			if (first && !first.page.isDestroyed()) {
 				first.title = 'YouTube';
-				first.page.loadURL(WEBSITE).catch(() => {});
+				first.needsHome = true;
+				first.page.loadURL('about:blank').catch(() => {});
 			}
 			select(first);
 		},
@@ -644,12 +668,12 @@ function makeWindow(icon) {
 	});
 	const shown = win;
 	shown.setMenuBarVisibility(false);
-	const tabs = makeTabs(shown, { onEmpty: () => shown.close() });
+	const tabs = makeTabs(shown, { onEmpty: () => shown.close(), deferInitialLoad: true });
 	shown.tabs = tabs;
 	tabs.attach();
 
-	// Closing hides it, back to one tab on the home page (the video stops, and it's ready for next
-	// time). Catalog quitting closes it for real.
+	// Closing hides it, back to one tab parked on about:blank (the video stops, and it loads fresh when shown again).
+	// Catalog quitting closes it for real.
 	shown.on('close', (event) => {
 		if (quitting) return;
 		event.preventDefault();
@@ -658,6 +682,7 @@ function makeWindow(icon) {
 		tabs.reset();
 	});
 	shown.on('show', () => {
+		tabs.ensureHomeLoaded();
 		tabs.focus();
 		tell(true);
 	});
@@ -686,7 +711,7 @@ function dropWindow() {
 function makeInside(host) {
 	const here = { host, tabs: null, attached: false };
 	inside = here;
-	here.tabs = makeTabs(host, { insideCatalog: true, goBackToCatalog: () => hideInside(), onEmpty: () => hideInside() });
+	here.tabs = makeTabs(host, { insideCatalog: true, goBackToCatalog: () => hideInside(), onEmpty: () => hideInside(), deferInitialLoad: true });
 	host.once('closed', () => {
 		here.tabs.destroy();
 		if (inside === here) inside = null;
@@ -740,6 +765,7 @@ function dropInside() {
  * it starts. `host` is Catalog's window.
  */
 function prepareYouTube(icon, onChange, host) {
+	clearStaleYouTubeCache();
 	if (onChange) tell = onChange;
 	const last = lastWay();
 	if (quitting || !last) return;
@@ -752,6 +778,7 @@ function prepareYouTube(icon, onChange, host) {
 
 /** Opens (shows) YouTube: in its own window, or over all of Catalog's window (`inside`). */
 function openYouTube(icon, onChange, { inside: overCatalog = false, host = null, channel = null } = {}) {
+	clearStaleYouTubeCache();
 	if (onChange) tell = onChange;
 	if (quitting) return;
 	const publisher = typeof channel === 'string' && /^(?:@?[\w.%-]+|channel\/[\w-]+|playlist\?list=[\w-]+)$/.test(channel) ? WEBSITE + channel : null;

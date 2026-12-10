@@ -1,7 +1,9 @@
+import { keepAtMost } from '$lib/server/keepAtMost';
 import { releaseParts, seriesHit, type SeriesHit } from '../../release';
 import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { tmdbSeasonOf } from '../episodeOrder';
 import { plainText, fameScore, normalizeTitle, type SearchResult } from './types';
 
 const BASE = 'https://api.themoviedb.org/3';
@@ -336,6 +338,8 @@ export interface BrowseFilters {
 	yearTo?: number;
 	sort?: BrowseSort;
 	genre?: number;
+	genres?: number[];
+	excludeGenres?: number[];
 }
 
 export async function trendingTmdb(
@@ -349,7 +353,7 @@ export async function trendingTmdb(
 	if (!key) return [];
 
 	try {
-		const hasFilters = filters && (filters.yearFrom || filters.yearTo || filters.sort || filters.genre);
+		const hasFilters = filters && (filters.yearFrom || filters.yearTo || (filters.sort && !(mode === 'trending' && filters.sort === 'popularity')) || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
 		const useDiscover = mode === 'popular' || hasFilters;
 
 		const url = useDiscover
@@ -369,7 +373,7 @@ export async function trendingTmdb(
 			url.searchParams.set('include_adult', 'false');
 
 			if (filters?.sort === 'vote_average') {
-				url.searchParams.set('vote_count.gte', filters?.genre ? '50' : '200');
+				url.searchParams.set('vote_count.gte', filters?.genre ? '100' : '500');
 			} else if (filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc') {
 				url.searchParams.set('vote_count.gte', '5');
 			} else if (!filters?.sort || filters.sort === 'vote_count') {
@@ -380,13 +384,23 @@ export async function trendingTmdb(
 				url.searchParams.set('with_original_language', 'en|ja|ko|fr|es|de|it|pt|hi|zh');
 			}
 
-			if (filters?.genre) {
-				// Series are numbered differently: TV Sci-Fi is "Sci-Fi & Fantasy" (10765), and Thriller
-				// has no series genre at all. Asked with the film numbers, TMDB found no series (2026-11-14).
-				// The TVs' rows ask by the series numbers already (10759, 10765, 10764): those pass as they are.
-				const asSeries = kind === 'tv' ? seriesGenreParams(filters.genre, false, url.searchParams.get('without_genres') ?? '') : null;
+			const includeIds = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
+			if (includeIds.length === 1) {
+				const asSeries = kind === 'tv' ? seriesGenreParams(includeIds[0], false, url.searchParams.get('without_genres') ?? '') : null;
 				if (asSeries) for (const [name, value] of Object.entries(asSeries)) url.searchParams.set(name, value);
-				else url.searchParams.set('with_genres', String(filters.genre));
+				else url.searchParams.set('with_genres', String(includeIds[0]));
+			} else if (includeIds.length > 1) {
+				const mapped = kind === 'tv'
+					? [...new Set(includeIds.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean))]
+					: includeIds.map(String);
+				if (mapped.length) url.searchParams.set('with_genres', mapped.join(','));
+			}
+			if (filters?.excludeGenres?.length) {
+				const existing = (url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean);
+				const mapped = kind === 'tv'
+					? filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean)
+					: filters.excludeGenres.map(String);
+				url.searchParams.set('without_genres', [...new Set([...existing, ...mapped])].join(','));
 			}
 
 			if (filters?.yearFrom) {
@@ -467,8 +481,11 @@ export async function trendingTmdb(
 /** Ecchi, etchi, hentai, hentai adaptation, softcore, erotic, animated porn (also left out of More like this). */
 export const ADULT_TOPICS = [195669, 285672, 198385, 384581, 155477, 256466, 378816];
 const NOT_FOR_BROWSING = ADULT_TOPICS.join('|');
-/** Browse's 18+ switch (Browse → Show 18+, off unless turned on): with it on, ecchi and the rest are shown too. */
-export const browseShowsAdult = () => readSettings().browseAdult === '1';
+/** Browse's 18+ switch (only active when 18+ filtering is allowed in Settings → Personalization). */
+export const browseShowsAdult = () => {
+	const s = readSettings();
+	return s.allowAdultFilter === '1' && s.browseAdult === '1';
+};
 const KIDS_SERIES = '10762';
 
 /**
@@ -684,17 +701,27 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 	series.without_genres = KIDS_SERIES;
 	const films = common('movie');
 	films.with_genres = '16';
-	if (filters?.genre) {
-		films.with_genres = `16,${filters.genre}`;
-		Object.assign(series, seriesGenreParams(filters.genre, true, series.without_genres) ?? {});
+	const includeAnime = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
+	if (includeAnime.length === 1) {
+		films.with_genres = `16,${includeAnime[0]}`;
+		Object.assign(series, seriesGenreParams(includeAnime[0], true, series.without_genres) ?? {});
+	} else if (includeAnime.length > 1) {
+		films.with_genres = ['16', ...includeAnime.map(String)].join(',');
+		const tvIds = [...new Set(['16', ...includeAnime.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean)])];
+		series.with_genres = tvIds.join(',');
 	}
-	// "Trending now" stays recent unless the user picked any filter or sort (including Most popular).
+	if (filters?.excludeGenres?.length) {
+		const filmEx = filters.excludeGenres.filter((id) => id !== 16).map(String);
+		if (filmEx.length) films.without_genres = [...new Set([...(films.without_genres ?? '').split(',').filter(Boolean), ...filmEx])].join(',');
+		const tvEx = filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter((g) => g && g !== '16');
+		if (tvEx.length) series.without_genres = [...new Set([...series.without_genres.split(',').filter(Boolean), ...tvEx])].join(',');
+	}
+	// "Trending now" stays recent when browsing Trending or Trending + Most popular (without explicit year bounds).
 	const browsingNow =
 		mode === 'trending' &&
-		!filters?.genre &&
 		!filters?.yearFrom &&
 		!filters?.yearTo &&
-		!filters?.sort;
+		(!filters?.sort || filters?.sort === 'popularity');
 	if (browsingNow) {
 		series['air_date.gte'] = daysAgo(60);
 		// Known well enough to be what people are watching (Chibi Maruko-chan airs every week too).
@@ -797,7 +824,7 @@ async function animeTrendingThisWeek(): Promise<TmdbItem[]> {
 				const answer = await tmdbGet<{ keywords?: { id: number }[]; results?: { id: number }[] }>(`/${item.media_type}/${item.id}/keywords`);
 				if (!answer) return;
 				const topics = answer.keywords ?? answer.results ?? [];
-				adultChecked.set(key, topics.some((topic) => ADULT_TOPICS.includes(topic.id)));
+				adultChecked.set(key, topics.some((topic) => ADULT_TOPICS.includes(topic.id))); keepAtMost(adultChecked);
 			})
 		);
 		if (items.length) weekKept = { at: Date.now(), items };
@@ -894,6 +921,130 @@ async function workOutTrendingPeople(): Promise<TrendingPerson[]> {
 		.sort((a, b) => b.score - a.score)
 		.slice(0, 40)
 		.map(({ person, titles }) => ({ ...person, knownFor: titles.slice(0, 2).join(', ') }));
+}
+
+/** Paginated popular actors from TMDB for infinite scrolling on Browse → Actors. */
+export async function popularPeoplePage(page: number): Promise<TrendingPerson[]> {
+	if (!tmdbKey()) return [];
+	type RawKnown = { title?: string; name?: string };
+	type RawPerson = { id: number; name: string; profile_path?: string | null; known_for_department?: string; adult?: boolean; known_for?: RawKnown[] };
+	const data = await tmdbGet<{ results?: RawPerson[] }>('/person/popular', { page: String(page) });
+	return (data?.results ?? [])
+		.filter((p) => !p.adult && p.profile_path && (!p.known_for_department || p.known_for_department === 'Acting'))
+		.map((p) => ({
+			id: p.id,
+			name: p.name,
+			photo: `${IMAGE}${p.profile_path}`,
+			knownFor: (p.known_for ?? []).map((k) => k.title ?? k.name ?? '').filter(Boolean).slice(0, 2).join(', ')
+		}));
+}
+
+export type PersonRoleFilter = 'all' | 'live' | 'voice' | 'directing' | 'writing';
+
+const peopleRoleMem = new Map<string, { at: number; value: TrendingPerson[] }>();
+
+/** Discover people filtered by role and language/origin, sorted by recent trending or all-time most-voted hits, cached 12h. */
+export async function peopleByRoleTmdb(
+	role: PersonRoleFilter,
+	page = 1,
+	sort: 'trending' | 'popular' = 'trending',
+	lang = ''
+): Promise<TrendingPerson[]> {
+	if (!tmdbKey()) return [];
+	const cleanLang = /^[a-z]{2}$/.test(lang) ? lang : '';
+	const cacheKey = `people-role4:${role}:${sort}:${cleanLang || 'any'}:p${page}`;
+	const mem = peopleRoleMem.get(cacheKey);
+	if (mem && Date.now() - mem.at < 12 * 60 * 60 * 1000) return mem.value;
+	const kept = getOrderCache(cacheKey);
+	if (kept && Date.now() - kept.at < 12 * 60 * 60 * 1000) {
+		const val = kept.value as TrendingPerson[];
+		peopleRoleMem.set(cacheKey, { at: kept.at, value: val });
+		return val;
+	}
+
+	type Credit = { id: number; name: string; profile_path?: string | null; order?: number; department?: string; job?: string; known_for_department?: string };
+	type Title = { id: number; title?: string; name?: string; vote_count?: number; adult?: boolean; original_language?: string };
+
+	const recentYear = new Date().getFullYear() - 3;
+	const movieParams: Record<string, string> = {
+		sort_by: sort === 'popular' ? 'vote_count.desc' : 'popularity.desc',
+		'vote_count.gte': sort === 'popular' ? (cleanLang && cleanLang !== 'en' ? '150' : '1500') : '40',
+		page: String(page)
+	};
+	const tvParams: Record<string, string> = {
+		sort_by: sort === 'popular' ? 'vote_count.desc' : 'popularity.desc',
+		'vote_count.gte': sort === 'popular' ? (cleanLang && cleanLang !== 'en' ? '100' : '500') : '30',
+		page: String(page)
+	};
+	if (sort === 'trending') {
+		movieParams['primary_release_date.gte'] = `${recentYear}-01-01`;
+		tvParams['first_air_date.gte'] = `${recentYear}-01-01`;
+	}
+	if (cleanLang) {
+		movieParams.with_original_language = cleanLang;
+		tvParams.with_original_language = cleanLang;
+	}
+	if (role === 'voice') {
+		movieParams.with_genres = '16';
+		tvParams.with_genres = '16';
+	} else if (role === 'live') {
+		movieParams.without_genres = '16';
+		tvParams.without_genres = '16';
+	}
+
+	const [films, series] = await Promise.all([
+		tmdbGet<{ results?: Title[] }>('/discover/movie', movieParams),
+		tmdbGet<{ results?: Title[] }>('/discover/tv', tvParams)
+	]);
+	const perKind = sort === 'popular' ? 10 : 8;
+	const titles = [
+		...(films?.results ?? []).slice(0, perKind).map((t, rank) => ({ ...t, kind: 'movie' as const, rank })),
+		...(series?.results ?? []).slice(0, perKind).map((t, rank) => ({ ...t, kind: 'tv' as const, rank }))
+	].filter((t) => !t.adult && (!cleanLang || !t.original_language || t.original_language === cleanLang));
+
+	const people = new Map<number, { person: TrendingPerson; score: number; titles: string[] }>();
+	const creditsList = await Promise.all(
+		titles.map((t) =>
+			tmdbGet<{ cast?: Credit[]; crew?: Credit[] }>(t.kind === 'movie' ? `/movie/${t.id}/credits` : `/tv/${t.id}/aggregate_credits`).then(
+				(credits) => ({ t, cast: credits?.cast ?? [], crew: credits?.crew ?? [] })
+			)
+		)
+	);
+	for (const { t, cast, crew } of creditsList) {
+		const list =
+			role === 'directing'
+				? crew.filter((c) => c.job === 'Director' || c.department === 'Directing' || c.known_for_department === 'Directing').slice(0, 3)
+				: role === 'writing'
+					? crew.filter((c) => c.department === 'Writing' || c.job === 'Writer' || c.job === 'Screenplay' || c.job === 'Creator').slice(0, 3)
+					: cast.filter((c) => !c.known_for_department || c.known_for_department === 'Acting').slice(0, 6);
+		const popWeight = sort === 'popular' ? Math.log10(Math.max(100, t.vote_count ?? 100)) : 1;
+		list.forEach((c, idx) => {
+			if (!c.profile_path) return;
+			const score = (perKind + 6 - t.rank) * (6 - idx) * popWeight;
+			const known = people.get(c.id);
+			const name = t.title ?? t.name ?? '';
+			if (known) {
+				known.score += score;
+				if (name && !known.titles.includes(name)) known.titles.push(name);
+			} else {
+				people.set(c.id, {
+					person: { id: c.id, name: c.name, photo: `${IMAGE}${c.profile_path}`, knownFor: '' },
+					score,
+					titles: name ? [name] : []
+				});
+			}
+		});
+	}
+	const list = [...people.values()]
+		.sort((a, b) => b.score - a.score)
+		.slice(0, 40)
+		.map(({ person, titles: ts }) => ({ ...person, knownFor: ts.slice(0, 2).join(', ') }));
+	const now = Date.now();
+	if (list.length) {
+		peopleRoleMem.set(cacheKey, { at: now, value: list });
+		saveOrderCache(cacheKey, list, now);
+	}
+	return list;
 }
 
 export interface TmdbPersonHit {
@@ -1154,7 +1305,7 @@ export async function fetchEpisodeCast(
 			`/tv/${id}/season/${s}/episode/${e}`,
 			{ append_to_response: 'credits' }
 		);
-		let credits = await answer(season, episode);
+		let credits = await answer(tmdbSeasonOf(id, season), episode);
 		if (date && credits?.air_date !== date) {
 			const show = await tmdbGet<{ seasons?: { season_number: number; air_date?: string }[] }>(`/tv/${id}`);
 			const numbers = (show?.seasons ?? []).filter(s => s.season_number > 0 && s.air_date && s.air_date <= date)

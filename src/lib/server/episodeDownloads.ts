@@ -30,11 +30,11 @@ import { readSettings } from './settings';
 import { fetchSteadily } from './relayPieces';
 import { noteRelayPiece } from './playbackLog';
 
-export type DownloadKind = 'vidrift' | 'movy' | 'showbox';
+export type DownloadKind = 'vidrift' | 'movy' | 'showbox' | 'other';
 
 /** Downloads at once, for all viewers together. Movy refuses a sixth; one is left for the rest. */
 // (Febbox gives each download 2.5-5 Mbps: four at once are well ahead of a 1080p copy's ~3.4 Mbps.)
-const AT_ONCE: Record<DownloadKind, number> = { vidrift: 10, movy: 4, showbox: 4 };
+const AT_ONCE: Record<DownloadKind, number> = { vidrift: 10, movy: 4, showbox: 4, other: 6 };
 const KEEP_MS = 6 * 60 * 60 * 1000;
 /** How much the episodes downloaded ahead may take (Settings → Library), in GB. */
 export const DOWNLOAD_LIMITS_GB = [5, 10, 20, 50, 100] as const;
@@ -74,7 +74,7 @@ type Job = {
 const jobs = new Map<string, Job>();
 /** Which copy and number each piece address is (for the relay's long-piece parts). */
 const addresses = new Map<string, { copy: string; n: number }>();
-const running: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0 };
+const running: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0, other: 0 };
 
 const root = () => join(dataDir, 'downloads-ahead');
 const dirOf = (copy: string) => join(root(), createHash('sha1').update(copy).digest('hex').slice(0, 16));
@@ -88,11 +88,12 @@ function keptUntil(dir: string): number {
 	}
 }
 
-/** The source a copy name belongs to, if it's one downloaded ahead. */
+/** The source a copy name belongs to, if it's one downloaded ahead (all relayed HLS sources, incl. future ones). */
 export function downloadKindOf(copy: string): DownloadKind | null {
 	if (copy.startsWith('vidrift:')) return 'vidrift';
 	if (copy.startsWith('movy:')) return 'movy';
 	if (copy.startsWith('showbox:')) return 'showbox';
+	if (/^[a-z0-9_-]+:/i.test(copy) && !copy.startsWith('debrid:')) return 'other';
 	return null;
 }
 

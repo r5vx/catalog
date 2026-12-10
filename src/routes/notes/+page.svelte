@@ -8,6 +8,7 @@
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
 	import NotesTabs from '$lib/NotesTabs.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
+	import NoteIcon from '$lib/NoteIcon.svelte';
 	import { askText } from '$lib/confirm.svelte';
 	import { onMount } from 'svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
@@ -24,6 +25,8 @@
 	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
 	const viewKey = 'catalog:notesView';
 	let notesView = $state<'tiles' | 'list'>('tiles');
+	let manualOrder = $state<number[] | null>(null);
+	let drag = $state<{ id: number; pointer: number; over: number | null } | null>(null);
 
 	onMount(() => {
 		try {
@@ -36,7 +39,13 @@
 		try { localStorage.setItem(viewKey, view); } catch {}
 	}
 
-	const inTag = $derived(activeTag ? data.notes.filter((note) => note.tagIds.includes(activeTag)) : data.notes);
+	const ordered = $derived.by(() => {
+		if (!manualOrder) return data.notes;
+		const rank = new Map(manualOrder.map((id, index) => [id, index]));
+		return data.notes.slice().sort((a, b) => Number(b.pinned) - Number(a.pinned)
+			|| (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+	});
+	const inTag = $derived(activeTag ? ordered.filter((note) => note.tagIds.includes(activeTag)) : ordered);
 
 	// Every word has to appear somewhere — the same rule as the library search.
 	const shown = $derived(
@@ -70,6 +79,10 @@
 	/* ------------------------------------------------ sorting (remembered) */
 
 	async function setSort(sort: string) {
+		if (sort === 'manual') return;
+		manualOrder = null;
+		drag = null;
+		if (sort === data.sort) return;
 		await fetch('/api/notes/tags', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -83,6 +96,56 @@
 	type Note = (typeof data.notes)[number];
 	let menu = $state<{ x: number; y: number; note: Note } | null>(null);
 	let problem = $state('');
+
+	function moveNote(id: number, target: number) {
+		const source = shown.find(note => note.id === id);
+		const visible = shown.filter(note => note.pinned === source?.pinned).map(note => note.id);
+		const from = visible.indexOf(id);
+		const to = visible.indexOf(target);
+		if (from < 0 || to < 0 || from === to) return;
+		const set = new Set(visible);
+		visible.splice(from, 1);
+		visible.splice(to, 0, id);
+		let next = 0;
+		manualOrder = ordered.map(note => set.has(note.id) ? visible[next++] : note.id);
+		// Kept (it was only while the page stayed open): Notes opens in this order next time.
+		void fetch('/api/notes/tags', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ sort: 'manual', order: manualOrder })
+		}).catch(() => {});
+	}
+
+	function startDrag(event: PointerEvent, note: Note) {
+		if (!event.isPrimary || event.button !== 0) return;
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		drag = { id: note.id, pointer: event.pointerId, over: null };
+	}
+
+	function dragTarget(event: PointerEvent, note: Note, scroll = false) {
+		if (!drag || drag.pointer !== event.pointerId) return null;
+		if (scroll && event.clientY > window.innerHeight - 45) window.scrollBy(0, 18);
+		else if (scroll && event.clientY < 45) window.scrollBy(0, -18);
+		const card = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-note]');
+		const id = Number(card?.dataset.note);
+		return id !== note.id && shown.some(other => other.id === id && other.pinned === note.pinned) ? id : null;
+	}
+
+	function stopDrag(event: PointerEvent, note: Note) {
+		if (drag?.pointer !== event.pointerId) return;
+		const target = dragTarget(event, note);
+		drag = null;
+		if (target !== null) moveNote(note.id, target);
+	}
+
+	function moveWithKey(event: KeyboardEvent, note: Note) {
+		const delta = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : ['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : 0;
+		if (!delta) return;
+		event.preventDefault();
+		const group = shown.filter(other => other.pinned === note.pinned);
+		const next = group[group.findIndex(other => other.id === note.id) + delta];
+		if (next) moveNote(note.id, next.id);
+	}
 
 	function openMenu(e: MouseEvent, note: Note) {
 		e.preventDefault();
@@ -178,8 +241,9 @@
 		/>
 		<SelectMenu
 			ariaLabel="Sort notes"
-			value={data.sort}
+			value={manualOrder || data.sort === 'manual' ? 'manual' : data.sort}
 			options={[
+				...(manualOrder || data.sort === 'manual' ? [{ value: 'manual', label: 'My order' }] : []),
 				{ value: 'updated', label: 'Last edited' },
 				{ value: 'created', label: 'Date created' },
 				{ value: 'title', label: 'Name A–Z' }
@@ -206,11 +270,12 @@
 		<ul class="pages" class:list={notesView === 'list'}>
 			{#each shown as note (note.id)}
 				{@const hit = words.length && !note.locked ? snippet(note.text) : null}
-				<li class="has-more" oncontextmenu={(e) => openMenu(e, note)}>
+				<li class="has-more" data-note={note.id} class:dragging={drag?.id === note.id} class:drop-target={drag?.over === note.id}
+					oncontextmenu={(e) => openMenu(e, note)}>
 					<a href="/notes/{note.id}" class:locked={note.locked} class:pinned={note.pinned}>
 						<span class="name">
-							{#if note.pinned}<span class="pin" title="Pinned" aria-label="Pinned">📌</span>{/if}
-							{#if note.locked}<span class="padlock" aria-label="Locked">🔒</span>{/if}
+							{#if note.pinned}<span class="pin" title="Pinned" aria-label="Pinned"><NoteIcon name="pin" size={13} /></span>{/if}
+							{#if note.locked}<span class="padlock" aria-label="Locked"><NoteIcon name="lock" size={13} /></span>{/if}
 							{note.title}
 						</span>
 						{#if note.tagIds.length}
@@ -226,13 +291,25 @@
 							{:else if hit}
 								{hit.before}<mark>{hit.match}</mark>{hit.after}
 							{:else}
-								{note.text.slice(0, 300) || 'Empty'}
+								{note.text.slice(0, 300) || (note.imageCount ? (note.imageCount === 1 ? 'Image' : `${note.imageCount} images`) : 'Empty')}
 							{/if}
 						</span>
 						<span class="when muted tabular">
 							{data.sort === 'created' ? `Created ${when(note.createdAt)}` : `Edited ${when(note.updatedAt)}`}
 						</span>
 					</a>
+					<button type="button" class="drag-note" aria-label="Move {note.title}" title="Drag to move, or use arrow keys"
+						onpointerdown={(event) => startDrag(event, note)}
+						onpointermove={(event) => { if (drag?.pointer === event.pointerId) drag.over = dragTarget(event, note, true); }}
+						onpointerup={(event) => stopDrag(event, note)}
+						onlostpointercapture={(event) => { if (drag?.pointer === event.pointerId) drag = null; }}
+						onkeydown={(event) => moveWithKey(event, note)}>
+						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+							<circle cx="9" cy="5" r="1.65" /><circle cx="15" cy="5" r="1.65" />
+							<circle cx="9" cy="12" r="1.65" /><circle cx="15" cy="12" r="1.65" />
+							<circle cx="9" cy="19" r="1.65" /><circle cx="15" cy="19" r="1.65" />
+						</svg>
+					</button>
 					<MoreButton label="Options for {note.title}" top={13} onopen={(e) => openMenu(e, note)} />
 				</li>
 			{/each}
@@ -246,12 +323,12 @@
 	<div class="ctx-backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
 		<a href="/notes/{note.id}" onclick={() => (menu = null)}>Open</a>
-		<button type="button" onclick={() => pin(note)}>{note.pinned ? 'Unpin' : '📌 Pin to top'}</button>
+		<button type="button" onclick={() => pin(note)}>{note.pinned ? 'Unpin' : 'Pin to top'}</button>
 		<hr />
 		<span class="ctx-label">Tags</span>
 		{#each data.tags as tag (tag.id)}
 			<button type="button" class="ctx-tag" onclick={() => toggleTag(note, tag.id)}>
-				<span class="check" aria-hidden="true">{note.tagIds.includes(tag.id) ? '✓' : ''}</span>{tag.name}
+				<span class="check" aria-hidden="true">{#if note.tagIds.includes(tag.id)}<NoteIcon name="check" size={13} />{/if}</span>{tag.name}
 			</button>
 		{/each}
 		<button type="button" class="ctx-tag" onclick={() => newTag(note)}><span class="check" aria-hidden="true">+</span>New tag…</button>
@@ -339,8 +416,8 @@
 	}
 
 	.pin {
-		font-size: 0.8em;
 		margin-right: 3px;
+		color: var(--accent);
 	}
 
 	.tag-chip {
@@ -468,7 +545,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
-		padding: 16px;
+		padding: 16px 16px 16px 42px;
 		border: 1px solid var(--rule);
 		border-radius: 12px;
 		background: var(--surface);
@@ -483,6 +560,27 @@
 	.pages a:hover {
 		border-color: var(--accent);
 	}
+
+	.drag-note {
+		position: absolute;
+		top: 9px;
+		left: 6px;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 34px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--ink-soft);
+		cursor: grab;
+		touch-action: none;
+	}
+	.drag-note:hover, .drag-note:focus-visible { background: var(--surface-2); color: var(--ink); }
+	.drag-note:active { cursor: grabbing; }
+	.dragging a { opacity: .55; }
+	.pages .drop-target a { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
 
 	.name {
 		font: 600 1.14rem/1.3 var(--display);
@@ -511,7 +609,8 @@
 	}
 
 	.pages.list { grid-template-columns: minmax(0, 1fr); gap: 7px; }
-	.pages.list a { padding: 10px 38px 10px 14px; }
+	.pages.list a { padding: 10px 38px 10px 42px; }
+	.pages.list .drag-note { top: 5px; }
 	.list .name { padding-right: 0; }
 	.list .when { margin: 0; padding: 0; border: 0; }
 	@media (min-width: 700px) {

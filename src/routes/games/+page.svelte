@@ -149,6 +149,7 @@
 		position: relative;
 		flex: 1;
 		min-height: 140px;
+		overflow: hidden;
 	}
 	.pictures img {
 		position: absolute;
@@ -175,9 +176,10 @@
 		width: 76px;
 	}
 	.wide img {
-		width: 78%;
+		width: 70%;
+		max-height: 76%;
 		aspect-ratio: 16 / 9;
-		transform: translate(calc(-50% + (var(--i) - 1) * 26px), calc(-50% + (var(--i) - 1) * -14px));
+		transform: translate(calc(-50% + (var(--i) - 1) * 22px), calc(-50% + (var(--i) - 1) * -10px));
 		z-index: calc(3 - var(--i));
 	}
 	.game:hover .square img,
@@ -185,9 +187,11 @@
 		transform: translate(calc(-50% + var(--spread) * 56px), calc(-50% - 4px)) rotate(calc(var(--spread) * 9deg));
 	}
 	.game:hover .wide img {
-		transform: translate(calc(-50% + (var(--i) - 1) * 36px), calc(-50% + (var(--i) - 1) * -20px));
+		transform: translate(calc(-50% + (var(--i) - 1) * 30px), calc(-50% + (var(--i) - 1) * -14px));
 	}
 	.words {
+		position: relative;
+		z-index: 6;
 		display: flex;
 		flex-direction: column;
 		gap: 4px;

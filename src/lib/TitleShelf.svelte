@@ -12,7 +12,40 @@
 	/** `href`: where it opens instead of the title's page (its library page, on your own profile). */
 	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; status?: string; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; href?: string };
 
-	let { items, grid = false, onadded }: { items: Item[]; grid?: boolean; onadded?: (title: string, ok: boolean) => void } = $props();
+	let {
+		items,
+		grid = false,
+		rows = 0,
+		hasMore = false,
+		onmore,
+		onadded
+	}: {
+		items: Item[];
+		grid?: boolean;
+		/**
+		 * Rows shown at first, as a grid with Show more under it (owner, 2026-12-10: no sideways
+		 * scroll on profiles). 0 = the old sideways row.
+		 */
+		rows?: number;
+		/** More can be asked for than `items` holds (a friend's list is asked for on Show more). */
+		hasMore?: boolean;
+		onmore?: () => void;
+		onadded?: (title: string, ok: boolean) => void;
+	} = $props();
+
+	/** How many posters fit across: about 140 px each with the gaps. */
+	let width = $state(0);
+	const columns = $derived(Math.max(2, Math.floor((width + 14) / 154)));
+	let rowsShown = $state(0);
+	$effect(() => {
+		rowsShown = rows;
+	});
+	const shown = $derived(rows ? items.slice(0, columns * rowsShown) : items);
+	const canShowMore = $derived(rows > 0 && (items.length > shown.length || hasMore));
+	function showMore() {
+		rowsShown += rows;
+		if (hasMore && items.length < columns * rowsShown) onmore?.();
+	}
 
 	function episodeTag(item: Item): string {
 		if (!item.episode) return '';
@@ -41,8 +74,8 @@
 	}
 </script>
 
-<ul class:grid>
-	{#each items as item (item.key)}
+<ul class:grid class:rows={rows > 0} style:--columns={columns} bind:clientWidth={width}>
+	{#each shown as item (item.key)}
 		<li>
 			<a href={link(item)} oncontextmenu={(e) => open(e, item)} title={item.title}>
 				{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{:else}<span class="empty">{item.title}</span>{/if}
@@ -54,6 +87,13 @@
 		</li>
 	{/each}
 </ul>
+
+{#if canShowMore || (rows > 0 && rowsShown > rows)}
+	<div class="more">
+		{#if canShowMore}<button type="button" class="more-btn" onclick={showMore}>Show more</button>{/if}
+		{#if rows > 0 && rowsShown > rows}<button type="button" class="more-btn quiet" onclick={() => (rowsShown = rows)}>Show less</button>{/if}
+	</div>
+{/if}
 
 {#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 
@@ -73,9 +113,44 @@
 		overflow: visible;
 	}
 
+	ul.rows {
+		display: grid;
+		grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+		row-gap: 18px;
+		overflow: visible;
+	}
+
 	li {
 		flex: 0 0 130px;
 		min-width: 0;
+	}
+
+	.more {
+		display: flex;
+		justify-content: center;
+		gap: 8px;
+		margin-top: 6px;
+	}
+
+	.more-btn {
+		padding: 8px 18px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		background: var(--surface);
+		color: var(--ink);
+		font: 600 0.88rem/1 var(--body);
+		cursor: pointer;
+	}
+
+	.more-btn:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.more-btn.quiet {
+		border-color: transparent;
+		background: none;
+		color: var(--ink-soft);
 	}
 
 	a {

@@ -9,11 +9,14 @@ import { dataDir } from './db';
  */
 export const appIconFile = join(dataDir, 'app-icon.png');
 
-/** Tells the desktop app which icon to use (nothing happens outside it). Also sent once at start. */
-export function tellDesktopIcon(): void {
+/**
+ * Tells the desktop app which icon to use (nothing happens outside it). Also sent once at start.
+ * `force` (Refresh icon): make the .ico again under a new name and have Windows reload its icons.
+ */
+export function tellDesktopIcon(force = false): void {
 	if (typeof process.send !== 'function') return;
 	try {
-		process.send({ type: 'app-icon', file: existsSync(appIconFile) ? appIconFile : null });
+		process.send({ type: 'app-icon', file: existsSync(appIconFile) ? appIconFile : null, ...(force ? { force: true } : {}) });
 	} catch {}
 }
 

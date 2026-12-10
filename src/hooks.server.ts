@@ -1,4 +1,5 @@
 import { error, redirect, type Handle, type HandleServerError, type RequestEvent } from '@sveltejs/kit';
+import { scheduleSongsAhead } from '$lib/server/profileSongs';
 import { pinIsSet, sessionToken, setupNeeded, readSettings, updateSettings } from '$lib/server/settings';
 // Imported for its side effect: it starts listening for update progress from
 // the desktop app at boot, not the first time someone opens Settings.
@@ -15,7 +16,8 @@ import { keepWithinLimit, tellAppItsShare } from '$lib/server/storage';
 import { moveOffAniList } from '$lib/server/offAniList';
 import { scheduleNewEpisodeChecks } from '$lib/server/newEpisodes';
 import { startOnline, noteInUse, noteHere, reportProblem } from '$lib/server/online';
-import { reportScreen } from '$lib/server/reportScreen';
+import { reportDevice, reportScreen } from '$lib/server/reportScreen';
+import { reportContext, reportMedia } from '$lib/server/reportContext';
 import { scheduleNextAirs } from '$lib/server/nextAirs';
 import { installSecureDns } from '$lib/server/secureDns';
 import { noteOwnAddress } from '$lib/server/ownFetch';
@@ -37,6 +39,7 @@ import { tellDesktopIcon } from '$lib/server/appIcon';
 import { checkNyaaWishes } from '$lib/server/sources/nyaa';
 import { db } from '$lib/server/db';
 import { closeInventory, resumeInventory, noteUserActivity } from '$lib/server/inventory';
+import { scheduleNewReplays } from '$lib/server/sources/newReplays';
 import { reportMainErrors } from '$lib/server/mainErrors';
 
 if (process.env.CATALOG_DESKTOP === '1' && process.send) {
@@ -104,6 +107,9 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	startOnline();
 	scheduleNextAirs();
 
+	// New full games from the official replay channels join Live TV → Replays, every 3 hours.
+	scheduleNewReplays();
+
 	// Downloads left unfinished when Catalog closed carry on.
 	resumeDownloads();
 
@@ -152,6 +158,9 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 
 	// Taking inventory carries on if it was going when Catalog closed (Settings → Owner).
 	resumeInventory();
+
+	// Friends' profile songs kept on this computer ahead of time (src/lib/server/profileSongs.ts).
+	scheduleSongsAhead();
 }
 
 // Started by the desktop app: when that app goes — closed, updated, crashed — go with it.
@@ -305,10 +314,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// (The pages' own checks for messages and friends don't count, or they'd keep it awake.)
 	if (!event.url.pathname.startsWith('/api/online')) noteInUse();
 	if (
-		!event.url.pathname.startsWith('/api/online') &&
-		!event.url.pathname.startsWith('/api/owner/inventory') &&
-		!event.url.pathname.startsWith('/api/watch/progress') &&
-		!event.url.pathname.startsWith('/_app/')
+		(event.request.headers.get('accept') ?? '').includes('text/html') &&
+		!event.url.pathname.startsWith('/settings/owner')
 	) {
 		noteUserActivity();
 	}
@@ -336,12 +343,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 		// Someone using Catalog as this profile: friends see them online (online.ts noteHere).
 		if (!e.url.pathname.startsWith('/api/online')) noteHere(who);
 		const response = await withProfile(who, () =>
-			resolve(e, {
+			reportContext.run({ ...reportMedia(e.url), screen: reportDevice(e.request), page: e.route.id ?? e.url.pathname }, () => resolve(e, {
 				transformPageChunk: ({ html }) => {
 					if (themeAttrs) html = html.replace('<html lang="en">', `<html lang="en"${themeAttrs}>`);
 					return fontsLink ? html.replace('</head>', `${fontsLink}</head>`) : html;
 				}
-			})
+			}))
 		);
 		// How long this computer took over a page's data, for a TV's slow-page report (problemReport.ts
 		// watchSlowPages): it tells a slow computer from a slow Wi-Fi.
@@ -407,6 +414,7 @@ export const handleError: HandleServerError = ({ error: err, event, status }) =>
 	try {
 		reportProblem('error', `Server error: ${event.route.id ?? event.url.pathname}`.slice(0, 160), {
 			...reportScreen(event.request),
+			...reportMedia(event.url),
 			status,
 			error: message.slice(0, 500),
 			stack: err instanceof Error ? String(err.stack ?? '').slice(0, 1500) : '',

@@ -81,3 +81,29 @@ export function vixsrcStream(shareKey: string, fresh = false): Promise<string | 
 	asking.set(shareKey, result);
 	return result;
 }
+
+const vixsrcListCache: Record<'movie' | 'tv', { at: number; ids: Set<number> } | null> = { movie: null, tv: null };
+const vixsrcListLoading: Partial<Record<'movie' | 'tv', Promise<Set<number> | null>>> = {};
+
+/** Fast catalog membership check via Vixsrc's official /api/list/{movie,tv} endpoint (cached 6h). */
+export async function vixsrcCatalogHas(kind: 'movie' | 'tv', id: number): Promise<boolean | null> {
+	const cached = vixsrcListCache[kind];
+	if (cached && Date.now() - cached.at < 6 * 60 * MINUTE) return cached.ids.has(id);
+	vixsrcListLoading[kind] ??= fetch(`${SITE}/api/list/${kind}/`, { signal: AbortSignal.timeout(20_000) })
+		.then((r) => (r.ok ? r.json() : null))
+		.then((rows: { tmdb_id?: number }[] | null) => {
+			if (!Array.isArray(rows) || !rows.length) return null;
+			const ids = new Set<number>();
+			for (const row of rows) {
+				if (typeof row?.tmdb_id === 'number' && row.tmdb_id > 0) ids.add(row.tmdb_id);
+			}
+			vixsrcListCache[kind] = { at: Date.now(), ids };
+			return ids;
+		})
+		.catch(() => null)
+		.finally(() => {
+			delete vixsrcListLoading[kind];
+		});
+	const ids = await vixsrcListLoading[kind];
+	return ids ? ids.has(id) : null;
+}

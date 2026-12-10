@@ -5,6 +5,7 @@
  * host, searches VOD titles (service-media-search.clusters.pluto.tv), and plays their HLS master
  * playlists through Catalog's relay so phones and TVs play them too.
  */
+import { keepAtMost } from '$lib/server/keepAtMost';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -138,7 +139,7 @@ async function searchPluto(query: string): Promise<PlutoSearchItem[]> {
 	const params = new URLSearchParams({ q: query, limit: '15' });
 	const data = await ask<{ data?: PlutoSearchItem[] }>(`${SEARCH_URL}?${params}`);
 	const items = data?.data ?? [];
-	searchCache.set(key, { at: Date.now(), items });
+	searchCache.set(key, { at: Date.now(), items }); keepAtMost(searchCache);
 	return items;
 }
 
@@ -147,7 +148,7 @@ async function vodItem(id: string, fresh = false): Promise<PlutoItem | null> {
 	if (!fresh && hit && Date.now() - hit.at < 6 * HOUR) return hit.item;
 	const data = await ask<PlutoItem[]>(`${VOD_URL}/items?ids=${encodeURIComponent(id)}`);
 	const item = Array.isArray(data) ? (data[0] ?? null) : null;
-	itemCache.set(id, { at: Date.now(), item });
+	itemCache.set(id, { at: Date.now(), item }); keepAtMost(itemCache);
 	return item;
 }
 
@@ -396,9 +397,13 @@ export async function plutoLiveGuide(): Promise<PlutoLiveGuide> {
 		const data: PlutoLiveGuide = { categories, channels };
 		liveGuideCache = { at: Date.now(), data };
 		return data;
-	})().finally(() => {
-		liveGuidePending = null;
-	});
+	})()
+		// Pluto slow to answer (a timeout while reading its list) was a server error on the Live TV
+		// page (report 163, 2026-12-10): the last guide is kept instead, or none.
+		.catch((): PlutoLiveGuide => liveGuideCache?.data ?? { categories: [], channels: [] })
+		.finally(() => {
+			liveGuidePending = null;
+		});
 	return liveGuidePending;
 }
 

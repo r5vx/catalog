@@ -15,7 +15,7 @@
 	type Name = 'watchList' | 'yours' | 'soon' | 'anime' | 'streaming' | 'cinemas' | 'shows';
 	const sections: { key: Name; label: string }[] = [
 		{ key: 'watchList', label: 'From your watch list' },
-		{ key: 'yours', label: 'New episodes of your shows' },
+		{ key: 'yours', label: 'Updates' },
 		{ key: 'soon', label: 'Coming up' },
 		{ key: 'streaming', label: 'New to stream' },
 		{ key: 'cinemas', label: 'In cinemas' },

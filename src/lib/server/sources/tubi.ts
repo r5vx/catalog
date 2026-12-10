@@ -15,6 +15,7 @@
  *
  * The Catalog server keeps the index; connected devices play the plain HLS playlist.
  */
+import { keepAtMost } from '$lib/server/keepAtMost';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle } from '../metadata/types';
@@ -165,7 +166,7 @@ async function videosOf(url: string, cacheKey: string, fresh = false): Promise<R
 		const html = await fetchPage(url);
 		const videos = parsePageData(html);
 		if (Object.keys(videos).length) {
-			pageCache.set(cacheKey, { at: Date.now(), videos });
+			pageCache.set(cacheKey, { at: Date.now(), videos }); keepAtMost(pageCache);
 			for (const id of Object.keys(videos)) episodeHome.set(id, cacheKey);
 		}
 		return videos;

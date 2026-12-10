@@ -6,12 +6,15 @@
 	 */
 	import { page } from '$app/state';
 	import type { Logo } from '$lib/logo';
+	import { lookPreview } from '$lib/lookPreview.svelte';
 
 	/** `catalog`: always Catalog's own (Settings' preview of it), with the dot in `dot` when given. */
 	let { height = '1em', label = 'Catalog', catalog = false, dot = '' }: { height?: string; label?: string; catalog?: boolean; dot?: string } = $props();
 
-	// Your own logo, when one is chosen (Settings → Personalization → Logo; src/lib/logo.ts).
-	const chosen = $derived(page.data?.logo as Logo | undefined);
+	// Your own logo, when one is chosen (Settings → Personalization → Logo; src/lib/logo.ts), or a
+	// friend's while trying their look (null: Catalog's own).
+	const previewed = $derived(lookPreview.current?.logo);
+	const chosen = $derived((previewed !== undefined ? (previewed ?? undefined) : page.data?.logo) as Logo | undefined);
 	const logo = $derived(catalog ? { kind: 'catalog', words: '', image: '', dot: dot || chosen?.dot || '', size: 100, x: 0, y: 0 } : chosen);
 </script>
 

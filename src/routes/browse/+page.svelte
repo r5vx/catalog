@@ -1,10 +1,14 @@
 <script module lang="ts">
 	import type { SearchResult } from '$lib/server/metadata/types';
+	import type { MangaBrowseCard } from '$lib/manga';
+
+	type BrowseResult = SearchResult | MangaBrowseCard;
+	type BrowseShelf = { key: string; label: string; results: BrowseResult[]; page: number; next?: boolean };
 
 	let returnToShelf: {
 		href: string;
 		scroll: number;
-		extra: Record<string, SearchResult[]>;
+		extra: Record<string, BrowseResult[]>;
 		at: Record<string, number>;
 		shelfMode: Record<string, string>;
 		ended: Record<string, boolean>;
@@ -14,15 +18,18 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
-	import { fitOnScreen } from '$lib/fitOnScreen';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { mangaGenres, mangaSorts, mangaStatuses, mangaTags } from '$lib/manga';
+	import { withBack } from '$lib/back';
 	import { onReachBottom } from '$lib/infiniteScroll';
-	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
-	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
+	import BrowseCard from '$lib/BrowseCard.svelte';
+	import BrowseLayout from '$lib/BrowseLayout.svelte';
+	import BrowseFilter from '$lib/BrowseFilter.svelte';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
-	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
 	import { page } from '$app/state';
 	import BackBar from '$lib/BackBar.svelte';
 	import RandomPick from '$lib/RandomPick.svelte';
@@ -38,20 +45,41 @@
 		{ value: 'movies', label: 'Films' },
 		{ value: 'tv', label: 'TV Series' },
 		{ value: 'anime', label: 'Anime' },
+		{ value: 'comics', label: 'Manga & Webtoons' },
 		{ value: 'actors', label: 'Actors' }
 	];
 
-	const MODES = [
-		{ value: 'trending', label: 'Trending now' },
-		{ value: 'popular', label: 'All time' }
-	];
-
 	const SORTS = [
-		{ value: '', label: 'Most voted' },
+		{ value: '', label: 'Trending' },
+		{ value: 'vote_count', label: 'Most voted' },
 		{ value: 'vote_average', label: 'Highest rated' },
-		{ value: 'popularity', label: 'Most popular' },
+		{ value: 'popularity', label: 'All-time popular' },
 		{ value: 'release_date_desc', label: 'Newest first' },
 		{ value: 'release_date_asc', label: 'Oldest first' }
+	];
+
+	const ACTOR_SORTS = [
+		{ value: '', label: 'Trending' },
+		{ value: 'popular', label: 'Most popular of all time' }
+	];
+
+	const ACTOR_ROLES = [
+		{ value: '', label: 'All people' },
+		{ value: 'live', label: 'Live-action actors' },
+		{ value: 'voice', label: 'Voice actors' },
+		{ value: 'directing', label: 'Directors' },
+		{ value: 'writing', label: 'Writers' }
+	];
+
+	const ACTOR_LANGS = [
+		{ value: '', label: 'Any language' },
+		{ value: 'en', label: 'English' },
+		{ value: 'ja', label: 'Japanese' },
+		{ value: 'ko', label: 'Korean' },
+		{ value: 'zh', label: 'Chinese' },
+		{ value: 'fr', label: 'French' },
+		{ value: 'es', label: 'Spanish' },
+		{ value: 'hi', label: 'Hindi' }
 	];
 
 	const GENRES = [
@@ -76,15 +104,27 @@
 	];
 
 	/** Filters live in the URL, so a search you liked is a link you can keep. */
-	function setParam(key: string, value: string) {
+	function paramUrl(key: string, value: string) {
 		const params = new URLSearchParams(window.location.search);
+		if (key === 'cat' && (value === 'comics') !== (data.cat === 'comics'))
+			for (const filter of ['mode', 'from', 'to', 'year', 'sort', 'genre', 'genres', 'xgenres', 'tags', 'xtags', 'kind', 'status', 'page']) params.delete(filter);
+		if (key !== 'cat' && data.cat === 'comics') params.delete('page');
 		if (value) params.set(key, value);
 		else params.delete(key);
-		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
+		return `/browse?${params.toString()}`;
+	}
+
+	function setParam(key: string, value: string) {
+		goto(paramUrl(key, value), { keepFocus: true, noScroll: true });
+	}
+
+	function preloadComics() {
+		if (data.cat !== 'comics' && !data.q) void preloadData(paramUrl('cat', 'comics')).catch(() => {});
 	}
 
 	function setParams(pairs: Record<string, string>) {
 		const params = new URLSearchParams(window.location.search);
+		if (data.cat === 'comics') params.delete('page');
 		for (const [k, v] of Object.entries(pairs)) {
 			if (v) params.set(k, v);
 			else params.delete(k);
@@ -92,23 +132,18 @@
 		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
 	}
 
-	let yearFromInput = $state<number | undefined>(untrack(() => data.yearFrom ?? undefined));
-	let yearToInput = $state<number | undefined>(untrack(() => data.yearTo ?? undefined));
-	let browseFilterOpen = $state(false);
-	let browseFilterPanel = $state<HTMLDivElement | null>(null);
+	let yearFromInput = $state<number | undefined>(untrack(() => data.yearFrom ?? (data.comics?.yearFrom || undefined)));
+	let yearToInput = $state<number | undefined>(untrack(() => data.yearTo ?? (data.comics?.yearTo || undefined)));
 
-	$effect(() => { yearFromInput = data.yearFrom ?? undefined; });
-	$effect(() => { yearToInput = data.yearTo ?? undefined; });
+	$effect(() => { yearFromInput = data.yearFrom ?? (data.comics?.yearFrom || undefined); });
+	$effect(() => { yearToInput = data.yearTo ?? (data.comics?.yearTo || undefined); });
 
 	function applyYears() {
-		setParams({ from: String(yearFromInput ?? ''), to: String(yearToInput ?? '') });
+		setParams({ from: String(yearFromInput ?? ''), to: String(yearToInput ?? ''), year: '' });
 	}
 
 	const browseFilterCount = $derived((data.genre ? 1 : 0) + (data.yearFrom || data.yearTo ? 1 : 0));
 
-	function onBrowseFilterClick(e: MouseEvent) {
-		if (browseFilterPanel && !browseFilterPanel.contains(e.target as Node)) browseFilterOpen = false;
-	}
 
 	let searchText = $state(untrack(() => data.q));
 	let searchEl = $state<HTMLInputElement | null>(null);
@@ -126,10 +161,6 @@
 	}
 
 	function onBrowseKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			browseFilterOpen = false;
-			return;
-		}
 		if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
 			const tag = (document.activeElement as HTMLElement | null)?.tagName;
 			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -151,6 +182,62 @@
 	let justAdded = $state<Record<string, number>>({});
 	let justRemoved = $state<Set<number>>(new Set());
 	let problem = $state('');
+	let extraActors = $state<{ id: number; name: string; photo: string; knownFor: string }[]>([]);
+	let actorPage = $state(0);
+	let actorLoading = $state(false);
+	let actorEnded = $state(false);
+	let actorFailed = $state(false);
+
+	function uniqueActors<T extends { id: number }>(base: T[], extra: T[]): T[] {
+		const seen = new Set<number>();
+		const out: T[] = [];
+		for (const p of base) {
+			if (!seen.has(p.id)) { seen.add(p.id); out.push(p); }
+		}
+		for (const p of extra) {
+			if (!seen.has(p.id)) { seen.add(p.id); out.push(p); }
+		}
+		return out;
+	}
+
+	$effect(() => {
+		void data.cat;
+		void data.q;
+		void data.actorRole;
+		void data.actorSort;
+		void data.actorLang;
+		extraActors = [];
+		actorPage = data.cat === 'actors' && !data.q && (data.actorRole || data.actorSort === 'popular' || data.actorLang) ? 1 : 0;
+		actorEnded = false;
+		actorFailed = false;
+	});
+
+	async function moreActors(existingIds: Set<number>) {
+		if (actorLoading || actorEnded) return;
+		actorLoading = true;
+		actorFailed = false;
+		const next = actorPage + 1;
+		try {
+			const roleParam = data.actorRole ? `&role=${encodeURIComponent(data.actorRole)}` : '';
+			const sortParam = data.actorSort === 'popular' ? '&sort=popular' : '';
+			const langParam = data.actorLang ? `&lang=${encodeURIComponent(data.actorLang)}` : '';
+			const res = await fetch(`/api/browse?cat=actors&page=${next}${roleParam}${sortParam}${langParam}`);
+			if (!res.ok) {
+				actorFailed = true;
+				return;
+			}
+			const body = (await res.json()) as { people?: { id: number; name: string; photo: string; knownFor: string }[]; next?: boolean };
+			const seen = new Set([...existingIds, ...extraActors.map((p) => p.id)]);
+			const fresh = (body.people ?? []).filter((p) => !seen.has(p.id));
+			if (fresh.length) extraActors = [...extraActors, ...fresh];
+			actorPage = next;
+			if (!body.next || fresh.length === 0) actorEnded = true;
+		} catch {
+			actorFailed = true;
+		} finally {
+			actorLoading = false;
+		}
+	}
 
 	const have = (result: SearchResult) => entryIdOf(result) !== null;
 
@@ -183,18 +270,86 @@
 		}
 	}
 
-	let ctxMenu = $state<{ x: number; y: number; result: SearchResult } | null>(null);
-
-	function onCardContext(e: MouseEvent, result: SearchResult) {
-		e.preventDefault();
-		const menuW = 200;
-		const menuH = 220;
-		const x = Math.min(e.clientX, window.innerWidth - menuW);
-		const y = Math.min(e.clientY, window.innerHeight - menuH);
-		ctxMenu = { x, y, result };
+	let ctxMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	function showCardMenu(event: MouseEvent, items: MenuItem[]) {
+		ctxMenu = { at: menuAt(event, items.length), items };
 	}
 
-	function closeCtx() { ctxMenu = null; }
+	function onCardContext(event: MouseEvent, result: BrowseResult) {
+		if (result.source === 'manga') {
+			showCardMenu(event, [
+				{ label: '▶ Read', run: () => void goto(withBack(result.href + (result.href.includes('?') ? '&' : '?') + 'read=1', here)) },
+				{ label: 'View details', run: () => void goto(link(result)) }
+			]);
+			return;
+		}
+		const id = entryIdOf(result);
+		const label = (text: string) => pm ? p(text) : text;
+		const items: MenuItem[] = [];
+		if (!result.unreleased) items.push({ label: label('▶ Watch'), run: () => {
+			void goto(`/watch?title=${encodeURIComponent(result.title)}&type=${watchTypeOf(result)}${result.year ? `&year=${result.year}` : ''}&auto=1`);
+		} });
+		items.push({ label: label('View details'), run: () => void goto(link(result)) }, '-');
+		if (id) items.push(
+			{ label: label('View entry'), run: () => void goto(entryLink(id)) }, '-',
+			{ label: label('Remove from library'), danger: true, run: () => void remove(result) }
+		);
+		else items.push(
+			{ label: '✓ ' + label('Add as completed'), run: () => void add(result, 'completed') },
+			{ label: label('Add as watching'), run: () => void add(result, 'watching') },
+			{ label: label('Add to watchlist'), run: () => void add(result, 'planned') }
+		);
+		showCardMenu(event, items);
+	}
+
+	const comics = $derived(data.comics);
+	const options = (label: string, entries: [string, string][]) => [{ value: '', label }, ...entries.map(([value, label]) => ({ value, label }))];
+	const COMIC_GENRES = options('Any genre', mangaGenres.map(genre => [genre, genre]));
+	const COMIC_SORTS = options('Trending', Object.entries(mangaSorts).filter(([value]) => value !== 'trending'));
+	const COMIC_SEARCH_SORTS = options('Best match', Object.entries(mangaSorts));
+	const COMIC_TYPES = options('All types', [['JP', 'Manga'], ['KR', 'Manhwa'], ['CN', 'Manhua'], ['webtoon', 'Webtoon']]);
+	const COMIC_STATUSES = options('All statuses', Object.entries(mangaStatuses));
+	const comicFilterCount = $derived(comics
+		? (comics.genre ? 1 : 0) + comics.genres.length + comics.excludeGenres.length
+			+ comics.tags.length + comics.excludeTags.length
+			+ (comics.kind ? 1 : 0) + (comics.status ? 1 : 0) + (comics.yearFrom || comics.yearTo ? 1 : 0)
+		: 0);
+
+	// Tri-state toggle: neutral -> include -> exclude -> neutral
+	function cycleChip(value: string, incParam: string, excParam: string, incList: string[], excList: string[]) {
+		const isInc = incList.includes(value);
+		const isExc = excList.includes(value);
+		let nextInc = incList.filter((v) => v !== value);
+		let nextExc = excList.filter((v) => v !== value);
+		if (!isInc && !isExc) nextInc = [...nextInc, value];
+		else if (isInc) nextExc = [...nextExc, value];
+		setParams({ [incParam]: nextInc.join(','), [excParam]: nextExc.join(',') });
+	}
+
+	const comicIncludeGenres = $derived(comics ? [...new Set([...(comics.genre ? [comics.genre] : []), ...comics.genres])] : []);
+	const mediaIncludeGenres = $derived([...new Set([...(data.genre ? [String(data.genre)] : []), ...(data.genres ?? []).map(String)])]);
+	const mediaExcludeGenres = $derived((data.excludeGenres ?? []).map(String));
+	const allComicTags = $derived(comics ? [...new Set([...comics.tags, ...comics.excludeTags, ...mangaTags])] : [...mangaTags]);
+	let tagSearch = $state('');
+	let showAllTags = $state(false);
+	const INITIAL_TAG_COUNT = 18;
+	const filteredComicTags = $derived.by(() => {
+		const q = tagSearch.trim().toLowerCase();
+		if (!q) return allComicTags;
+		return allComicTags.filter((t) => {
+			const lower = t.toLowerCase();
+			if (lower.includes(q)) return true;
+			if (q === 'bl' && lower === "boys' love") return true;
+			if (q === 'gl' && lower === 'yuri') return true;
+			if ((q === 'yaoi' || q === 'shounen ai') && lower === "boys' love") return true;
+			if ((q === 'shoujo ai') && lower === 'yuri') return true;
+			return false;
+		});
+	});
+	const visibleComicTags = $derived.by(() => {
+		if (tagSearch.trim() || showAllTags || filteredComicTags.length <= INITIAL_TAG_COUNT) return filteredComicTags;
+		return filteredComicTags.slice(0, INITIAL_TAG_COUNT);
+	});
 
 	async function add(result: SearchResult, status: string) {
 		problem = '';
@@ -218,6 +373,39 @@
 		}
 	}
 
+	type ResolvedContent = Awaited<typeof data.content>;
+	let resolvedContent = $state.raw<ResolvedContent | null>(null);
+	let resolvedCat = $state<string>(data.cat);
+	let contentPending = $state(true);
+	let contentFailed = $state(false);
+	$effect(() => {
+		const req = data.content;
+		const nextCat = data.cat;
+		let cancelled = false;
+		if (nextCat !== resolvedCat) {
+			resolvedContent = null;
+			resolvedCat = nextCat;
+		}
+		contentPending = true;
+		contentFailed = false;
+		Promise.resolve(req).then(
+			(val) => {
+				if (cancelled) return;
+				resolvedContent = val;
+				resolvedCat = nextCat;
+				contentPending = false;
+			},
+			() => {
+				if (cancelled) return;
+				contentFailed = true;
+				contentPending = false;
+			}
+		);
+		return () => {
+			cancelled = true;
+		};
+	});
+
 	/* ------------------------------------------------------- show me more */
 
 	/**
@@ -227,7 +415,7 @@
 	 * "Show more" after that appends rather than reloading, because the whole
 	 * point is to keep going without losing what you were already looking at.
 	 */
-	let extra = $state<Record<string, SearchResult[]>>({});
+	let extra = $state<Record<string, BrowseResult[]>>({});
 	let at = $state<Record<string, number>>({});
 	/** The list a shelf has moved on to (anime: from trending to all-time once trending runs out). */
 	let shelfMode = $state<Record<string, string>>({});
@@ -239,7 +427,7 @@
 
 	// A change of category or trending/all-time replaces the shelves entirely,
 	// so anything loaded on top of the old ones has to go with them.
-	const shelfView = $derived(`${data.q}:${data.cat}:${data.mode}:${data.sort}:${data.yearFrom}:${data.yearTo}:${data.genre}:${data.adult}:${data.groupFilms}`);
+	const shelfView = $derived(JSON.stringify([data.q, data.cat, data.mode, data.sort, data.yearFrom, data.yearTo, data.genre, data.adult, data.groupFilms, comics]));
 
 	/** Browse's 18+ switch (off unless turned on): ecchi and erotic anime in the shelves too. Search always finds them. */
 	let savingAdult = $state(false);
@@ -277,45 +465,112 @@
 	 * "Show more" already added, and the same key twice stopped Browse with a page error (two
 	 * friends' reports, 2026-12-06).
 	 */
-	const onceEach = (list: SearchResult[]) => {
+	const onceEach = (list: BrowseResult[]) => {
 		const seen = new Set<string>();
 		return list.filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key)));
 	};
-	const shelfResults = (shelf: { key: string; results: SearchResult[] }) => onceEach([
+	const shelfResults = (shelf: BrowseShelf) => onceEach([
 		...shelf.results,
 		...(extra[shelf.key] ?? [])
 	]);
+
+	function uniqueShelfLists(shelves: BrowseShelf[]): BrowseResult[][] {
+		// Deduplicate across shelves in round-robin order so titles shared between TV and Anime
+		// never steal slots from one shelf or create unbalanced clusters.
+		const seen = new Set<string>();
+		const ordered = shelves.map((s) => shelfResults(s));
+		const pools: BrowseResult[][] = shelves.map(() => []);
+		const cursors = shelves.map(() => 0);
+		let progressed = true;
+		while (progressed) {
+			progressed = false;
+			for (let s = 0; s < ordered.length; s++) {
+				const src = ordered[s];
+				while (cursors[s] < src.length && seen.has(src[cursors[s]].key)) cursors[s]++;
+				if (cursors[s] < src.length) {
+					const item = src[cursors[s]++];
+					seen.add(item.key);
+					pools[s].push(item);
+					progressed = true;
+				}
+			}
+		}
+		return pools;
+	}
+
+	function interleaveShelves(shelves: BrowseShelf[]): BrowseResult[] {
+		const pools = uniqueShelfLists(shelves);
+		const activeLengths = shelves
+			.map((s, idx) => (!ended[s.key] && !('next' in s && s.next === false) ? pools[idx].length : null))
+			.filter((n): n is number => n !== null && n > 0);
+		// Cap at the shortest active shelf so a denser shelf (e.g. Anime returning ~2x items/page)
+		// never dumps an unbroken wall at the bottom before Films/TV load their next page.
+		const limit = activeLengths.length > 0
+			? Math.min(...activeLengths)
+			: Math.max(0, ...pools.map((p) => p.length));
+		const merged: BrowseResult[] = [];
+		for (let i = 0; i < limit; i++) {
+			for (const pool of pools) {
+				if (i < pool.length) merged.push(pool[i]);
+			}
+		}
+		return merged;
+	}
+
+	async function moreAll(shelves: BrowseShelf[]) {
+		const active = shelves.filter((s) => (!('next' in s) || s.next !== false) && !ended[s.key]);
+		if (!active.length) return;
+		const pools = uniqueShelfLists(shelves);
+		const activeCounts = active.map((s) => pools[shelves.indexOf(s)].length);
+		const minCount = Math.min(...activeCounts);
+		const toFetch = active.filter((s) => pools[shelves.indexOf(s)].length <= minCount + 25);
+		await Promise.all((toFetch.length ? toFetch : active).map((s) => more(s)));
+	}
 
 	/**
 	 * Three pages at a time, asked for together (one after another, a slow site made each click
 	 * wait for all three in turn). Twenty seconds at most: what doesn't come back by then leaves
 	 * the button to try again, rather than saying that's everything.
 	 */
-	async function more(shelf: { key: string; results: SearchResult[]; page: number }) {
+	async function more(shelf: BrowseShelf) {
 		if (pendingPages.has(shelf.key)) return;
 		const request = new AbortController();
 		const view = shelfView;
 		pendingPages.set(shelf.key, request);
 		loading[shelf.key] = true;
 		failed = { ...failed, [shelf.key]: false };
-		const PAGES_PER_CLICK = 4;
+		const PAGES_PER_CLICK = shelf.key === 'comics' ? 1 : 4;
 
-		const pageOf = async (n: number, mode: string): Promise<SearchResult[]> => {
-			let moreUrl = `/api/browse?cat=${encodeURIComponent(shelf.key)}&mode=${mode}&page=${n}`;
-			if (data.sort) moreUrl += `&sort=${data.sort}`;
-			if (data.yearFrom) moreUrl += `&from=${data.yearFrom}`;
-			if (data.yearTo) moreUrl += `&to=${data.yearTo}`;
-			if (data.genre) moreUrl += `&genre=${data.genre}`;
-			const response = await fetch(moreUrl, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]) });
-			if (!response.ok) throw new Error(String(response.status));
-			return (await response.json()).results ?? [];
+		const pageOf = async (n: number, mode: string): Promise<{ results?: BrowseResult[]; next?: boolean }> => {
+			const params = shelf.key === 'comics' ? new URLSearchParams(page.url.search) : new URLSearchParams({ mode });
+			params.set('cat', shelf.key);
+			params.set('page', String(n));
+			if (shelf.key !== 'comics') {
+				if (data.sort) params.set('sort', data.sort);
+				if (data.yearFrom) params.set('from', String(data.yearFrom));
+				if (data.yearTo) params.set('to', String(data.yearTo));
+				if (data.genre) params.set('genre', String(data.genre));
+				if (data.genres?.length) params.set('genres', data.genres.join(','));
+				if (data.excludeGenres?.length) params.set('xgenres', data.excludeGenres.join(','));
+			}
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const response = await fetch('/api/browse?' + params, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]) });
+				if (response.ok) return response.json();
+				if (attempt === 0 && !request.signal.aborted && (response.status === 429 || response.status >= 500)) {
+					await new Promise((r) => setTimeout(r, 1500));
+					continue;
+				}
+				throw new Error(String(response.status));
+			}
+			throw new Error('retry');
 		};
 
 		try {
 			const already = new Set(shelfResults(shelf).map((one) => one.key));
 			let currentPage = at[shelf.key] ?? shelf.page;
 			let mode = shelfMode[shelf.key] ?? data.mode;
-			let fresh: SearchResult[] = [];
+			let fresh: BrowseResult[] = [];
+			let next: boolean | undefined;
 
 			// Anime runs out of what's trending quickly; then it carries on with the all-time list,
 			// from its first page (it went on at trending's page number, so the best-known were skipped).
@@ -324,7 +579,8 @@
 				const pages = await Promise.all(numbers.map((n) => pageOf(n, mode)));
 				if (request.signal.aborted || view !== shelfView) return;
 				currentPage = numbers.at(-1)!;
-				fresh = pages.flat().filter((one) => {
+				next = pages.at(-1)?.next;
+				fresh = pages.flatMap(p => p.results ?? []).filter((one) => {
 					if (already.has(one.key)) return false;
 					already.add(one.key);
 					return true;
@@ -335,11 +591,12 @@
 				} else break;
 			}
 
-			if (fresh.length > 0) {
+			if (fresh.length > 0 || next === true) {
 				extra = { ...extra, [shelf.key]: [...(extra[shelf.key] ?? []), ...fresh] };
 				at = { ...at, [shelf.key]: currentPage };
 				shelfMode = { ...shelfMode, [shelf.key]: mode };
-			} else {
+			}
+			if (next === false || (!fresh.length && next !== true)) {
 				ended = { ...ended, [shelf.key]: true };
 			}
 		} catch {
@@ -370,14 +627,14 @@
 		return () => window.removeEventListener('scroll', onScroll);
 	});
 
-	const link = (result: SearchResult) =>
-		`/title/${result.source}/${encodeURIComponent(result.sourceId)}?back=${encodeURIComponent(here)}`;
+	const link = (result: BrowseResult) => withBack(result.source === 'manga' ? result.href
+		: `/title/${result.source}/${encodeURIComponent(result.sourceId)}`, here);
 	const entryLink = (id: number) => `/entry/${id}?back=${encodeURIComponent(here)}`;
 
 	beforeNavigate(({ to, type }) => {
 		if (type === 'popstate' || to?.route.id !== '/browse') clearTimeout(typing);
 		if (to?.url.searchParams.get('back') === here &&
-			(to.route.id === '/title/[source]/[id]' || to.route.id === '/entry/[id]')) {
+			(to.route.id === '/title/[source]/[id]' || to.route.id === '/entry/[id]' || to.route.id === '/manga/[title]')) {
 			returnToShelf = { href: here, scroll: window.scrollY, extra, at, shelfMode, ended };
 		} else if (to?.route.id !== '/browse') {
 			returnToShelf = undefined;
@@ -389,7 +646,7 @@
 		const saved = returnToShelf;
 		returnToShelf = undefined;
 		if (!saved || !to || saved.href !== to.url.pathname + to.url.search ||
-			(from?.route.id !== '/title/[source]/[id]' && from?.route.id !== '/entry/[id]')) return;
+			(from?.route.id !== '/title/[source]/[id]' && from?.route.id !== '/entry/[id]' && from?.route.id !== '/manga/[title]')) return;
 
 		extra = saved.extra;
 		at = saved.at;
@@ -402,15 +659,17 @@
 	});
 </script>
 
-<svelte:window onmousedown={onBrowseFilterClick} onkeydown={onBrowseKeydown} />
+<svelte:window onkeydown={onBrowseKeydown} />
 <svelte:head><title>{pm ? p('alt:Browse') : 'Browse'} · {pm ? p('alt:Catalog') : 'Catalog'}</title></svelte:head>
 
 <BackBar />
 
-<header class="masthead">
-	<span class="masthead-eyebrow">Discover</span>
-	<h1 class="masthead-title">
-		{pm
+<BrowseLayout
+	accent={data.cat === 'movies' ? '#f59e0b' : data.cat === 'tv' ? '#38bdf8' : data.cat === 'anime' ? '#fb7185' : data.cat === 'comics' ? '#a855f7' : data.cat === 'actors' ? '#34d399' : undefined}
+	headingStyle={data.browseHeadingStyle}
+	headingColor={data.browseHeadingColor}
+	tabKey={data.cat || 'all'}
+	title={data.cat === 'comics' ? 'Manga & Webtoons' : pm
 			? p('alt:Browse everything')
 			: data.cat === 'movies'
 				? 'Movies'
@@ -420,25 +679,21 @@
 						? 'Anime'
 						: data.cat === 'actors'
 							? 'People'
-							: 'Explore Catalog'}
-	</h1>
-</header>
-
-<div class="toolbar">
-	<div class="search-wrap">
+							: 'Explore Catalog'}>
+	{#snippet search()}
 		<input
 			type="search"
-			placeholder={data.cat === 'actors' ? (pm ? p('alt:Search actors…') : "Search actors, directors, composers…") : (pm ? p('alt:Search for anything…') : "Search for anything… (press /)")}
+			placeholder={data.cat === 'comics' ? 'Search manga & webtoons…' : data.cat === 'actors' ? (pm ? p('alt:Search actors…') : "Search actors, directors, composers…") : (pm ? p('alt:Search for anything…') : "Search for anything… (press /)")}
 			bind:this={searchEl}
 			bind:value={searchText}
 			oninput={onSearch}
-			aria-label={data.cat === 'actors' ? "Search actors" : "Search every title"}
+			aria-label={data.cat === 'comics' ? 'Search manga & webtoons' : data.cat === 'actors' ? "Search actors" : "Search every title"}
 		/>
 		{#if !searchText}
 			<kbd class="search-kbd" aria-hidden="true">/</kbd>
 		{/if}
-	</div>
-</div>
+	{/snippet}
+	{#snippet toolbar()}
 
 <nav class="tabs">
 	<div class="cat-tabs">
@@ -448,61 +703,124 @@
 				class="cat-tab"
 				class:active={data.cat === tab.value}
 				aria-pressed={data.cat === tab.value}
+				onpointerenter={tab.value === 'comics' ? preloadComics : undefined}
+				onfocus={tab.value === 'comics' ? preloadComics : undefined}
 				onclick={() => setParam('cat', tab.value)}
 			>
 				{pm ? p(tab.label) : tab.label}
 			</button>
 		{/each}
 	</div>
-
-	{#if !data.q && data.cat !== 'actors'}
-		<span class="modes">
-			{#each MODES as option (option.value)}
-				<button
-					type="button"
-					class="mode-btn"
-					class:active={data.mode === option.value}
-					aria-pressed={data.mode === option.value}
-					onclick={() => setParam('mode', option.value === 'trending' ? '' : option.value)}
-				>
-					{pm ? p(option.label) : option.label}
-				</button>
-			{/each}
-		</span>
-	{/if}
 </nav>
 
-{#if !data.q && data.cat !== 'actors'}
+{#if comics || !data.q || data.cat === 'actors'}
 	<div class="browse-toolbar">
+		{#if data.cat === 'actors'}
+			<SelectMenu
+				ariaLabel="Sort people by"
+				options={ACTOR_SORTS}
+				value={data.actorSort === 'popular' ? 'popular' : ''}
+				onchange={(next) => setParam('sort', next)}
+			/>
+			<SelectMenu
+				ariaLabel="Filter by role"
+				options={ACTOR_ROLES}
+				value={data.actorRole || ''}
+				onchange={(next) => setParam('role', next)}
+			/>
+			<SelectMenu
+				ariaLabel="Filter by language"
+				options={ACTOR_LANGS}
+				value={data.actorLang || ''}
+				onchange={(next) => setParam('lang', next)}
+			/>
+		{:else}
 		<SelectMenu
 			ariaLabel="Sort by"
-			options={SORTS}
-			value={data.sort || ''}
+			options={comics ? (comics.query ? COMIC_SEARCH_SORTS : COMIC_SORTS) : SORTS}
+			value={comics ? (!comics.query && comics.sort === 'trending' ? '' : comics.sort) : (data.sort || '')}
 			onchange={(next) => setParam('sort', next)}
 		/>
 
-		<div class="browse-filter-wrap" bind:this={browseFilterPanel}>
-			<button
-				type="button"
-				class="btn action-chip browse-filter-trigger"
-				class:on={browseFilterCount > 0}
-				aria-expanded={browseFilterOpen}
-				onclick={(e) => { e.stopPropagation(); browseFilterOpen = !browseFilterOpen; }}
-			>
-				{browseFilterCount > 0 ? `${browseFilterCount} filter${browseFilterCount === 1 ? '' : 's'}` : 'Filter'}
-				<span class="caret" aria-hidden="true">▾</span>
-			</button>
+		<BrowseFilter
+			count={comics ? comicFilterCount : browseFilterCount + (data.genres?.length ?? 0) + (data.excludeGenres?.length ?? 0)}
+			clear={() => setParams(comics
+				? { genre: '', genres: '', xgenres: '', tags: '', xtags: '', kind: '', status: '', from: '', to: '', year: '' }
+				: { genre: '', genres: '', xgenres: '', from: '', to: '' })}>
+					<div class="browse-filter-head">
+						<span class="browse-filter-label">Genres</span>
+						<span class="browse-filter-hint">Click once to include · again to exclude</span>
+					</div>
+					<div class="tri-chips" role="group" aria-label="Include or exclude genres">
+						{#if comics}
+							{#each mangaGenres as g (g)}
+								{@const isInc = comicIncludeGenres.includes(g)}
+								{@const isExc = comics.excludeGenres.includes(g)}
+								<button type="button" class="tri-chip" class:inc={isInc} class:exc={isExc}
+									title={isInc ? `Including ${g} (click to exclude)` : isExc ? `Excluding ${g} (click to clear)` : `Include ${g}`}
+									onclick={() => {
+										const baseInc = comicIncludeGenres;
+										const isIncNow = baseInc.includes(g);
+										const isExcNow = comics.excludeGenres.includes(g);
+										let nextInc = baseInc.filter((v) => v !== g);
+										let nextExc = comics.excludeGenres.filter((v) => v !== g);
+										if (!isIncNow && !isExcNow) nextInc = [...nextInc, g];
+										else if (isIncNow) nextExc = [...nextExc, g];
+										setParams({ genre: '', genres: nextInc.join(','), xgenres: nextExc.join(',') });
+									}}>
+									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{g}
+								</button>
+							{/each}
+						{:else}
+							{#each GENRES.filter((g) => g.value) as g (g.value)}
+								{@const isInc = mediaIncludeGenres.includes(g.value)}
+								{@const isExc = mediaExcludeGenres.includes(g.value)}
+								<button type="button" class="tri-chip" class:inc={isInc} class:exc={isExc}
+									title={isInc ? `Including ${g.label} (click to exclude)` : isExc ? `Excluding ${g.label} (click to clear)` : `Include ${g.label}`}
+									onclick={() => {
+										const isIncNow = mediaIncludeGenres.includes(g.value);
+										const isExcNow = mediaExcludeGenres.includes(g.value);
+										let nextInc = mediaIncludeGenres.filter((v) => v !== g.value);
+										let nextExc = mediaExcludeGenres.filter((v) => v !== g.value);
+										if (!isIncNow && !isExcNow) nextInc = [...nextInc, g.value];
+										else if (isIncNow) nextExc = [...nextExc, g.value];
+										setParams({ genre: '', genres: nextInc.join(','), xgenres: nextExc.join(',') });
+									}}>
+									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{g.label}
+								</button>
+							{/each}
+						{/if}
+					</div>
 
-			{#if browseFilterOpen}
-				<div class="browse-filter-panel">
-					<span class="browse-filter-label">Genre</span>
-					<SelectMenu
-						ariaLabel="Genre"
-						fullWidth={true}
-						options={GENRES}
-						value={String(data.genre ?? '')}
-						onchange={(next) => setParam('genre', next)}
-					/>
+					{#if comics}
+						<div class="browse-filter-head">
+							<span class="browse-filter-label">Tags</span>
+							<span class="browse-filter-hint">Click once to include · again to exclude</span>
+						</div>
+						<input
+							type="search"
+							class="tag-search-input"
+							placeholder="Search tags (e.g. BL, Yuri, Villainess, Isekai)…"
+							bind:value={tagSearch}
+							aria-label="Filter tags"
+						/>
+						<div class="tri-chips tags-box" role="group" aria-label="Include or exclude tags">
+							{#each visibleComicTags as t (t)}
+								{@const isInc = comics.tags.includes(t)}
+								{@const isExc = comics.excludeTags.includes(t)}
+								<button type="button" class="tri-chip" class:inc={isInc} class:exc={isExc}
+									title={isInc ? `Including ${t} (click to exclude)` : isExc ? `Excluding ${t} (click to clear)` : `Include ${t}`}
+									onclick={() => cycleChip(t, 'tags', 'xtags', comics.tags, comics.excludeTags)}>
+									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{t}
+								</button>
+							{/each}
+						</div>
+						{#if !tagSearch.trim() && filteredComicTags.length > INITIAL_TAG_COUNT}
+							<button type="button" class="tags-more-btn" onclick={() => (showAllTags = !showAllTags)}>
+								{showAllTags ? 'Show fewer tags' : `Show all ${filteredComicTags.length} tags`}
+							</button>
+						{/if}
+					{/if}
 
 					<label class="browse-filter-label">Year range</label>
 					<div class="browse-year-row">
@@ -511,31 +829,43 @@
 						<input type="number" min="1900" max="2030" placeholder="To" aria-label="To year" bind:value={yearToInput} onchange={applyYears} />
 					</div>
 
-					<label class="browse-adult">
-						<input type="checkbox" checked={data.adult} disabled={savingAdult} onchange={(e) => setAdult(e.currentTarget.checked)} />
-						Show 18+
-					</label>
-					<label class="browse-adult" title="Hide franchise anime movies from browse lists and keep them under their series' Specials tab">
-						<input type="checkbox" checked={data.groupFilms} disabled={savingAdult} onchange={(e) => setGroupFilms(e.currentTarget.checked)} />
-						Hide franchise anime movies
-					</label>
-
-					{#if browseFilterCount > 0}
-						<button type="button" class="browse-filter-clear" onclick={() => setParams({ genre: '', from: '', to: '' })}>
-							Clear all
-						</button>
+					{#if comics}
+						<span class="browse-filter-label">Type</span>
+						<SelectMenu ariaLabel="Type" fullWidth={true} value={comics.kind} options={COMIC_TYPES} onchange={v => setParam('kind', v)} />
+						<span class="browse-filter-label">Status</span>
+						<SelectMenu ariaLabel="Status" fullWidth={true} value={comics.status} options={COMIC_STATUSES} onchange={v => setParam('status', v)} />
 					{/if}
-				</div>
-			{/if}
-		</div>
 
-		{#if data.tmdbEnabled}
-			<RandomPick cat={data.cat} genre={data.genre} genreName={GENRES.find((g) => g.value === String(data.genre ?? ''))?.label ?? ''} />
+					{#if data.allowAdultFilter}
+						<label class="browse-adult">
+							<input type="checkbox" checked={data.adult} disabled={savingAdult} onchange={(e) => setAdult(e.currentTarget.checked)} />
+							Show 18+
+						</label>
+					{/if}
+					{#if !comics}
+						<label class="browse-adult" title="Hide franchise anime movies from browse lists and keep them under their series' Specials tab">
+							<input type="checkbox" checked={data.groupFilms} disabled={savingAdult} onchange={(e) => setGroupFilms(e.currentTarget.checked)} />
+							Hide franchise anime movies
+						</label>
+					{/if}
+		</BrowseFilter>
+		{/if}
+
+		{#if comics || data.tmdbEnabled}
+			<RandomPick
+				cat={data.cat}
+				genre={data.genre}
+				genreName={GENRES.find((g) => g.value === String(data.genre ?? ''))?.label ?? ''}
+				genreOptions={comics ? COMIC_GENRES : GENRES}
+			/>
 		{/if}
 	</div>
 {/if}
 
-{#if !data.tmdbEnabled}
+{/snippet}
+
+{#snippet children()}
+{#if !data.tmdbEnabled && data.cat !== 'comics'}
 	<p class="msg" role="status">
 		Without a TMDB key this only finds anime. <a href="/settings/services">Add one</a> and films
 		and series appear here too.
@@ -583,10 +913,12 @@
 	</ul>
 
 	{#if !data.q && content.trending.length > 0}
+		{@const allActors = uniqueActors(content.trending, extraActors)}
+		{@const baseActorIds = new Set(content.trending.map((p) => p.id))}
 		<section class="trending">
-			<h2 class="trending-label">{pm ? p('alt:Trending this week') : 'Trending this week'}</h2>
+			<h2 class="trending-label">{pm ? p('alt:Trending this week') : 'Popular & trending'}</h2>
 			<ul class="trend-grid">
-				{#each content.trending as person (person.id)}
+				{#each allActors as person (person.id)}
 					<li>
 						<a href="/person/tmdb:{person.id}?back={encodeURIComponent(here)}">
 							<div class="trend-photo">
@@ -600,53 +932,78 @@
 					</li>
 				{/each}
 			</ul>
+			{#if actorFailed}
+				<button type="button" class="btn more" onclick={() => void moreActors(baseActorIds)}>
+					Couldn't load more. Try again
+				</button>
+			{:else if !actorEnded}
+				<div class="scroll-sentinel" use:onReachBottom={actorLoading ? null : () => { void moreActors(baseActorIds); }}>
+					<span class="faint small">{actorLoading ? (pm ? pRandom() : 'Finding more actors…') : ''}</span>
+				</div>
+			{/if}
 		</section>
 	{/if}
 {/snippet}
 
-{#snippet card(result: SearchResult)}
-	<li class="card has-more" class:mine={have(result)} oncontextmenu={(e) => onCardContext(e, result)}>
-		<a href={link(result)} class="card-link" aria-label={result.title}></a>
-		<div class="poster">
-			{#if posterOf(result)}
-				<img src={posterOf(result)} srcset={posterSrcset(posterOf(result))} sizes={POSTER_SIZES} alt="" loading="lazy" />
-			{:else}
-				<PosterPlaceholder title={result.title} year={result.year} kind={result.kind} />
-			{/if}
-			{#if have(result)}<span class="tick" title="In your library">&check;</span>{/if}
-			<MoreButton onopen={(e) => onCardContext(e, result)} top={have(result) ? 36 : 6} />
-			{#if have(result)}
-				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); remove(result); }}>&times;</button>
-			{:else}
+{#snippet card(result: BrowseResult)}
+	{@const film = result.source === 'manga' ? null : result}
+	{@const mine = film ? have(film) : false}
+	<BrowseCard href={link(result)} title={result.title} poster={film ? posterOf(film) : result.posterUrl}
+		fallback={result.source === 'manga' ? result.fallback : undefined} year={result.year} kind={result.kind}
+		{mine} overview={result.overview} oncontextmenu={(e) => onCardContext(e, result)}
+		subtitle={`${result.year ?? '—'} · ${result.kind}${result.externalRating ? ` · ${result.externalRating.toFixed(1)}` : ''}`}>
+		{#snippet actions()}
+			{#if mine}<span class="tick" title="In your library">&check;</span>{/if}
+			<MoreButton onopen={(e) => onCardContext(e, result)} top={mine ? 36 : 6} />
+			{#if film && mine}
+				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); remove(film); }}>&times;</button>
+			{:else if film}
 				<span class="hover-actions">
-					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(result, 'completed'); }}>+ Add</button>
-					<button type="button" title="Add to watchlist" onclick={(e) => { e.stopPropagation(); add(result, 'planned'); }}>♡ Watchlist</button>
+					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(film, 'completed'); }}>+ Add</button>
+					<button type="button" title="Add to watchlist" onclick={(e) => { e.stopPropagation(); add(film, 'planned'); }}>♡ Watchlist</button>
 				</span>
 			{/if}
-		</div>
-
-		<span class="name">{result.title}</span>
-
-		<p class="sub faint tabular">
-			{result.year ?? '—'} · {result.kind}{#if result.externalRating}&nbsp;· {result.externalRating.toFixed(
-					1
-				)}{/if}
-		</p>
-
-		{#if result.overview}
-			<p class="blurb">{result.overview}</p>
-		{/if}
-
-		{#if have(result) && justAdded[keyOf(result)]}
-			<a class="added" href={entryLink(justAdded[keyOf(result)])}>{pm ? p('alt:Added →') : 'Added →'}</a>
-		{:else if have(result)}
+		{/snippet}
+		{#snippet footer()}
+		{#if film && mine && justAdded[keyOf(film)]}
+			<a class="added" href={entryLink(justAdded[keyOf(film)])}>{pm ? p('alt:Added →') : 'Added →'}</a>
+		{:else if mine}
 			<span class="added">{pm ? p('In your library') : 'In your library'}</span>
 		{/if}
-	</li>
+		{/snippet}
+	</BrowseCard>
+{/snippet}
+
+{#snippet grid(results: BrowseResult[])}
+	<ul class="grid">
+		{#each onceEach(results) as result (result.key)}
+			{@render card(result)}
+		{/each}
+	</ul>
+{/snippet}
+
+{#snippet paginatedGrid(shelf: BrowseShelf)}
+	<section class="shelf">
+		{#if shelf.label}<h2>{pm ? p(shelf.label) : shelf.label}</h2>{/if}
+		{@render grid(shelfResults(shelf))}
+		{#if ended[shelf.key]}
+			<p class="faint end">{shelf.key === 'comics' || shelf.key.startsWith('addon~') ? "That's the whole list." : "That's everything TMDB has here."}</p>
+		{:else if failed[shelf.key]}
+			<button type="button" class="btn more" onclick={() => more(shelf)}>
+				Couldn't load more. Try again
+			</button>
+		{:else if shelf.next !== false}
+			<div class="scroll-sentinel" use:onReachBottom={loading[shelf.key] ? null : () => { void more(shelf); }}>
+				<span class="faint small">{loading[shelf.key] ? (pm ? pRandom() : 'Finding more…') : ''}</span>
+			</div>
+		{/if}
+	</section>
 {/snippet}
 
 {#snippet browseTitles(content: Extract<Awaited<PageData['content']>, { kind: 'titles' }>)}
 	{@const activeShelf = content.shelves[0]}
+	{@const coreShelves = content.shelves.filter((s) => !s.key.startsWith('addon~'))}
+	{@const mixedShelves = !data.cat && coreShelves.length > 1 ? coreShelves : null}
 	{#if data.q}
 		{#if content.results.length === 0}
 			<p class="empty muted">Nothing found for "{data.q}".</p>
@@ -654,132 +1011,123 @@
 			<p class="results-meta faint small tabular">
 				{content.results.length} {content.results.length === 1 ? 'result' : 'results'} for "{data.q}"
 			</p>
-			<ul class="grid">
-				{#each onceEach(content.results) as result (result.key)}
-					{@render card(result)}
-				{/each}
-			</ul>
+			{@render grid(onceEach(content.results))}
 			{#if content.results.length <= 6 && (content.results[0]?.source === 'tmdb' || content.results[0]?.source === 'anilist')}
 				{@const top = content.results[0]}
 				<MoreLikeThis source={top.source} sourceId={top.sourceId} title={top.title} heading={`More like ${top.title}`} />
 			{/if}
 		{/if}
-	{:else if !activeShelf}
-		<p class="empty muted">Nothing to show. Check your connection, or search for a title.</p>
-	{:else}
+	{:else if mixedShelves}
+		{@const anyLoading = mixedShelves.some((s) => loading[s.key])}
+		{@const allEnded = mixedShelves.every((s) => ended[s.key] || ('next' in s && s.next === false))}
+		{@const allFailed = !anyLoading && mixedShelves.some((s) => failed[s.key]) && mixedShelves.every((s) => failed[s.key] || ended[s.key] || ('next' in s && s.next === false))}
 		<section class="shelf">
-			<h2>{pm ? p(activeShelf.label) : activeShelf.label}</h2>
-			<ul class="grid">
-				{#each shelfResults(activeShelf) as result (result.key)}
-					{@render card(result)}
-				{/each}
-			</ul>
-
-			{#if ended[activeShelf.key]}
-				<p class="faint end">{activeShelf.key.startsWith('addon~') ? "That's the whole list." : "That's everything TMDB has here."}</p>
-			{:else if failed[activeShelf.key]}
-				<button type="button" class="btn more" onclick={() => more(activeShelf)}>
+			<h2>{data.mode === 'popular' ? 'Popular across Films, TV & Anime' : 'Trending across Films, TV & Anime'}</h2>
+			{@render grid(interleaveShelves(mixedShelves))}
+			{#if allEnded}
+				<p class="faint end">That's everything here.</p>
+			{:else if allFailed}
+				<button type="button" class="btn more" onclick={() => moreAll(mixedShelves)}>
 					Couldn't load more. Try again
 				</button>
 			{:else}
-				<div class="scroll-sentinel" use:onReachBottom={() => !loading[activeShelf.key] && more(activeShelf)}>
-					<span class="faint small">{loading[activeShelf.key] ? (pm ? pRandom() : 'Finding more…') : ''}</span>
+				<div class="scroll-sentinel" use:onReachBottom={anyLoading ? null : () => { void moreAll(mixedShelves); }}>
+					<span class="faint small">{anyLoading ? (pm ? pRandom() : 'Finding more…') : ''}</span>
 				</div>
 			{/if}
 		</section>
+	{:else if !activeShelf}
+		<p class="empty muted">Nothing to show. Check your connection, or search for a title.</p>
+	{:else}
+		{@render paginatedGrid(activeShelf)}
 	{/if}
 {/snippet}
 
-{#await data.content}
-	<p class="empty muted" role="status">Loading…</p>
-{:then content}
-	{#if content.kind === 'people'}
-		{@render browsePeople(content)}
-	{:else}
-		{@render browseTitles(content)}
-	{/if}
-{:catch}
+{#if contentFailed}
 	<p class="empty muted" role="status">Couldn't load Browse.</p>
-{/await}
+{:else if !resolvedContent}
+	<div class="grid browse-skeleton-grid" aria-label="Loading Browse">
+		{#each Array(18) as _, i (i)}
+			<div class="skel-card" aria-hidden="true">
+				<div class="skel-poster"></div>
+				<div class="skel-line"></div>
+				<div class="skel-line short"></div>
+			</div>
+		{/each}
+	</div>
+{:else}
+	{@const content = resolvedContent}
+	<div class="content-wrap" class:content-refreshing={contentPending}>
+	{#if contentPending}
+		<div class="refresh-banner" role="status" aria-live="polite">
+			<span class="refresh-spinner" aria-hidden="true"></span>
+			<span>{data.cat === 'actors' ? 'Loading people…' : 'Updating results…'}</span>
+		</div>
+	{/if}
+	{#if content?.kind === 'people'}
+		{@render browsePeople(content)}
+	{:else if content?.kind === 'titles'}
+		{@render browseTitles(content)}
+	{:else if content?.kind === 'comics'}
+		{#if !content.shelf}
+			<p class="empty muted">Couldn't load manga &amp; webtoons.</p>
+			<button type="button" class="btn more" onclick={() => invalidateAll()}>Try again</button>
+		{:else if !content.shelf.results.length && !content.shelf.next}
+			<p class="empty muted">
+				{data.q ? `Nothing found for "${data.q}".` : 'No matching titles.'}
+				{#if data.q && !data.adult}
+					<span class="adult-hint"> If this is an 18+ title, enable <strong>Allow 18+</strong> in <a href="/settings/personalization">Settings → Personalization</a>.</span>
+				{/if}
+			</p>
+		{:else}
+			{@render paginatedGrid(content.shelf)}
+		{/if}
+	{/if}
+	</div>
+{/if}
+
+{/snippet}
+
+</BrowseLayout>
 
 {#if showBackToTop}
 	<button type="button" class="back-to-top" onclick={scrollToTop}>↑ Back to top</button>
 {/if}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-{#if ctxMenu}
-	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
-	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
-		{#if !ctxMenu.result.unreleased}
-		<button type="button" onclick={() => {
-			const r = ctxMenu!.result;
-			const t = watchTypeOf(r);
-			goto(`/watch?title=${encodeURIComponent(r.title)}&type=${t}${r.year ? `&year=${r.year}` : ''}&auto=1`);
-			closeCtx();
-		}}>
-			{pm ? p('▶ Watch') : '▶ Watch'}
-		</button>
-		{/if}
-		<button type="button" onclick={() => { goto(link(ctxMenu!.result)); closeCtx(); }}>
-			{pm ? p('View details') : 'View details'}
-		</button>
-		<hr />
-		{#if have(ctxMenu.result)}
-			{@const id = entryIdOf(ctxMenu.result)}
-			{#if id}
-				<button type="button" onclick={() => { goto(entryLink(id)); closeCtx(); }}>
-					{pm ? p('View entry') : 'View entry'}
-				</button>
-			{/if}
-			<hr />
-			<button type="button" class="ctx-danger" onclick={() => { remove(ctxMenu!.result); closeCtx(); }}>
-				{pm ? p('Remove from library') : 'Remove from library'}
-			</button>
-		{:else}
-			<button type="button" onclick={() => { add(ctxMenu!.result, 'completed'); closeCtx(); }}>
-				✓ {pm ? p('Add as completed') : 'Add as completed'}
-			</button>
-			<button type="button" onclick={() => { add(ctxMenu!.result, 'watching'); closeCtx(); }}>
-				{pm ? p('Add as watching') : 'Add as watching'}
-			</button>
-			<button type="button" onclick={() => { add(ctxMenu!.result, 'planned'); closeCtx(); }}>
-				{pm ? p('Add to watchlist') : 'Add to watchlist'}
-			</button>
-		{/if}
-	</div>
-{/if}
+{#if ctxMenu}<ContextMenu at={ctxMenu.at} items={ctxMenu.items} close={() => (ctxMenu = null)} />{/if}
 
 <style>
-	.masthead {
-		margin-bottom: 20px;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
+	.content-wrap {
+		position: relative;
 	}
-
-	.masthead-eyebrow {
-		font-size: 0.72rem;
-		font-weight: 700;
-		letter-spacing: 0.16em;
-		text-transform: uppercase;
-		color: var(--accent);
-	}
-
-	.masthead-title {
-		margin: 0;
-		padding-bottom: 2px;
-		font-family: var(--display);
-		font-size: clamp(1.85rem, 4.4vw, 2.5rem);
-		font-weight: 800;
-		letter-spacing: -0.025em;
-		line-height: 1.22;
+	.refresh-banner {
+		position: sticky;
+		top: 16px;
+		z-index: 20;
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		margin: 0 auto 14px;
+		padding: 8px 16px;
+		border-radius: var(--radius-sm);
+		background: var(--surface-2, var(--surface));
+		border: 1px solid var(--accent);
 		color: var(--ink);
+		font-size: 0.85rem;
+		font-weight: 600;
+		box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
 	}
-
-	.toolbar {
-		margin-bottom: 14px;
+	.refresh-spinner {
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+		border-top-color: var(--accent);
+		animation: browse-spin 0.7s linear infinite;
 	}
-
+	@keyframes browse-spin {
+		to { transform: rotate(360deg); }
+	}
 	.tabs {
 		display: flex;
 		align-items: center;
@@ -862,12 +1210,6 @@
 		color: var(--accent);
 	}
 
-	.browse-toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-		margin-bottom: 18px;
-	}
 
 	.browse-toolbar select {
 		width: auto;
@@ -875,58 +1217,7 @@
 		max-width: 220px;
 	}
 
-	.browse-filter-wrap {
-		position: relative;
-	}
 
-	.browse-filter-trigger {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		white-space: nowrap;
-	}
-
-	.browse-filter-trigger.on {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
-	.caret {
-		font-size: 0.7rem;
-		opacity: 0.7;
-	}
-
-	.browse-filter-panel {
-		position: absolute;
-		top: calc(100% + 6px);
-		left: 0;
-		z-index: 20;
-		width: 260px;
-		max-width: calc(100vw - 32px);
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow);
-		padding: 12px;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.browse-filter-panel select {
-		width: 100%;
-		min-width: 0;
-		max-width: none;
-	}
-
-	.browse-filter-label {
-		font-size: 0.7rem;
-		font-weight: 600;
-		letter-spacing: 0.07em;
-		text-transform: uppercase;
-		color: var(--ink-soft);
-		margin: 0;
-	}
 
 	.browse-year-row {
 		display: flex;
@@ -955,16 +1246,6 @@
 		cursor: pointer;
 	}
 
-	.browse-filter-clear {
-		background: none;
-		border: none;
-		border-top: 1px solid var(--rule);
-		padding: 8px 0 0;
-		color: var(--accent);
-		font-size: 0.83rem;
-		text-align: left;
-		cursor: pointer;
-	}
 
 	@media (max-width: 560px) {
 		.browse-toolbar select {
@@ -972,14 +1253,6 @@
 			min-width: 0;
 		}
 
-		/* The panel hangs from the toolbar's left edge: from the Filter button it ran off one side or the other. */
-		.browse-toolbar {
-			position: relative;
-		}
-
-		.browse-filter-wrap {
-			position: static;
-		}
 	}
 
 	.shelf .more {
@@ -1009,80 +1282,15 @@
 		color: var(--accent);
 	}
 
-	.shelf {
-		margin-bottom: 34px;
-	}
 
-	.shelf h2 {
-		font-size: 1.02rem;
-		margin: 0 0 14px;
-	}
 
-	.grid {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--poster-scale, 1)), 1fr));
-		gap: 24px 16px;
-	}
-
-	/* Phones: three across (owner, 2026-11-15: two was too few), the words under each a little smaller. */
-	@media (max-width: 560px) {
-		.grid {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-			gap: 14px 10px;
-		}
-		.grid .name {
-			font-size: 0.86rem;
-		}
-		.grid .sub {
-			font-size: 0.72rem;
-		}
-		.grid .blurb {
-			display: none;
-		}
-	}
-
-	.card {
-		position: relative;
-	}
-
-	.card-link {
-		position: absolute;
-		inset: 0;
-		z-index: 1;
-	}
-
-	.card .added {
+	:global(.card .added) {
 		position: relative;
 		z-index: 2;
 	}
 
-	.poster {
-		position: relative;
-		display: grid;
-		place-items: center;
-		aspect-ratio: 2 / 3;
-		background: var(--surface-2);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius);
-		overflow: hidden;
-		margin-bottom: 7px;
-	}
 
-	.poster img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-
-	.card:hover .poster {
-		border-color: var(--accent);
-	}
-
-	.hover-actions {
+	:global(.hover-actions) {
 		position: absolute;
 		bottom: 0;
 		left: 0;
@@ -1096,11 +1304,11 @@
 		transition: opacity 0.15s;
 	}
 
-	.card:hover .hover-actions {
+	:global(.browse-layout .card:hover .hover-actions) {
 		opacity: 1;
 	}
 
-	.hover-actions button {
+	:global(.hover-actions) button {
 		flex: 1;
 		padding: 5px 4px;
 		border: none;
@@ -1113,12 +1321,12 @@
 		white-space: nowrap;
 	}
 
-	.hover-actions button:hover {
+	:global(.hover-actions) button:hover {
 		background: var(--accent);
 		color: var(--accent-ink);
 	}
 
-	.hover-remove {
+	:global(.hover-remove) {
 		position: absolute;
 		top: 6px;
 		left: 6px;
@@ -1138,20 +1346,16 @@
 		z-index: 2;
 	}
 
-	.card:hover .hover-remove { opacity: 1; }
-	.hover-remove:hover { background: var(--danger, #c33); }
+	:global(.browse-layout .card:hover .hover-remove) { opacity: 1; }
+	:global(.hover-remove):hover { background: var(--danger, #c33); }
 
 	.fallback {
 		font-size: 1.8rem;
 		opacity: 0.4;
 	}
 
-	/* Already yours: still there, but not what you came here to find. */
-	.mine .poster img {
-		opacity: 0.45;
-	}
 
-	.tick {
+	:global(.tick) {
 		position: absolute;
 		top: 6px;
 		right: 6px;
@@ -1166,33 +1370,6 @@
 		font-weight: 700;
 	}
 
-	.name {
-		font-size: 0.9rem;
-		font-weight: 600;
-		line-height: 1.3;
-		overflow-wrap: anywhere;
-	}
-
-	.card:hover .name {
-		color: var(--accent);
-	}
-
-	.sub {
-		font-size: 0.78rem;
-		margin: 2px 0 0;
-	}
-
-	.blurb {
-		font-size: 0.77rem;
-		line-height: 1.5;
-		color: var(--ink-soft);
-		margin: 5px 0 0;
-		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-	}
 
 .added {
 		display: inline-block;
@@ -1232,48 +1409,6 @@
 		border-color: var(--accent);
 	}
 
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 180px;
-		background: var(--surface, #1e1e1e);
-		border: 1px solid var(--rule, #333);
-		border-radius: var(--radius-sm, 6px);
-		padding: 4px 0;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink, #ddd);
-		text-align: left;
-		font-size: 0.84rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule, #333);
-		margin: 4px 0;
-	}
-
-	.ctx-danger { color: var(--danger, #c33) !important; }
-	.ctx-danger:hover { background: var(--danger, #c33) !important; color: #fff !important; }
 
 	/* ---- Actors tab ---- */
 
@@ -1354,45 +1489,54 @@
 
 	.trend-grid {
 		list-style: none;
-		margin: 14px 0 0;
+		margin: 16px 0 0;
 		padding: 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-		gap: 18px 14px;
+		grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+		gap: 24px 20px;
 	}
 
 	.trend-grid a {
 		display: flex;
 		flex-direction: column;
-		align-items: center;
-		gap: 6px;
-		text-align: center;
-		border-radius: var(--radius);
-		padding: 8px 4px;
+		align-items: flex-start;
+		gap: 8px;
+		text-align: left;
+		border-radius: var(--radius-sm);
+		padding: 0;
 	}
 
-	.trend-grid a:hover {
-		background: var(--surface);
+	.trend-grid a:hover .trend-photo {
+		border-color: var(--ink-faint);
+	}
+
+	.trend-grid a:hover .trend-name {
+		color: var(--accent);
 	}
 
 	.trend-photo {
-		width: 90px;
-		height: 90px;
-		border-radius: 50%;
+		width: 100%;
+		aspect-ratio: 3 / 4;
+		border-radius: var(--radius-sm);
 		overflow: hidden;
-		border: 2px solid var(--rule);
+		border: 1px solid var(--rule);
+		background: var(--surface);
+		transition: border-color 0.14s;
 	}
 
 	.trend-photo img {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+		object-position: center top;
 		display: block;
 	}
 
 	.trend-name {
 		font-weight: 600;
-		font-size: 0.88rem;
+		font-size: 0.94rem;
+		line-height: 1.25;
+		transition: color 0.14s;
 	}
 
 	.trend-known {
@@ -1405,17 +1549,6 @@
 		overflow: hidden;
 	}
 
-	.search-wrap {
-		position: relative;
-		width: 100%;
-		display: flex;
-		align-items: center;
-	}
-
-	.search-wrap input {
-		width: 100%;
-		padding-right: 92px;
-	}
 
 	.shelf-pills {
 		display: flex;
@@ -1479,5 +1612,131 @@
 	.scroll-sentinel {
 		padding: 18px 0;
 		text-align: center;
+	}
+
+	.browse-filter-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+		margin-top: 2px;
+	}
+	.browse-filter-hint {
+		font-size: 0.7rem;
+		color: var(--ink-faint);
+	}
+	.tri-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+	}
+	.tag-search-input {
+		width: 100%;
+		padding: 6px 10px;
+		margin-bottom: 6px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--rule);
+		background: var(--sunk);
+		color: var(--ink);
+		font-size: 0.82rem;
+	}
+	.tag-search-input:focus {
+		outline: none;
+		border-color: var(--accent);
+	}
+	.content-refreshing {
+		opacity: 0.65;
+		transition: opacity 0.14s ease;
+	}
+	.tri-chips.tags-box {
+		/* No inner scrollbar — scrolls smoothly with the single filter panel. */
+	}
+	.tags-more-btn {
+		margin-top: 6px;
+		padding: 5px 10px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--rule);
+		background: transparent;
+		color: var(--ink-soft);
+		font-size: 0.78rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.tags-more-btn:hover {
+		border-color: var(--accent);
+		color: var(--ink);
+	}
+	.tri-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 3px 9px;
+		border-radius: 999px;
+		border: 1px solid var(--rule);
+		background: var(--sunk);
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.75rem;
+		cursor: pointer;
+		transition: border-color 0.12s, background 0.12s, color 0.12s;
+	}
+	.tri-chip:hover {
+		border-color: var(--rule-firm);
+		color: var(--ink);
+	}
+	.tri-chip.inc {
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+		color: var(--ink);
+		font-weight: 600;
+	}
+	.tri-chip.exc {
+		border-color: color-mix(in srgb, #e5484d 75%, var(--rule));
+		background: color-mix(in srgb, #e5484d 16%, var(--surface));
+		color: #f38b8f;
+		text-decoration: line-through;
+	}
+	.tri-mark {
+		font-weight: 700;
+		font-size: 0.7rem;
+		text-decoration: none;
+		display: inline-block;
+	}
+	.browse-skeleton-grid {
+		margin-top: 12px;
+	}
+	.skel-card {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.skel-poster {
+		aspect-ratio: 2 / 3;
+		border-radius: var(--radius-md, 10px);
+		background: linear-gradient(110deg, color-mix(in srgb, var(--surface) 90%, transparent) 8%, color-mix(in srgb, var(--ink) 8%, var(--surface)) 18%, color-mix(in srgb, var(--surface) 90%, transparent) 33%);
+		background-size: 200% 100%;
+		animation: skel-shimmer 1.3s ease-in-out infinite;
+	}
+	.skel-line {
+		height: 12px;
+		width: 82%;
+		border-radius: 6px;
+		background: color-mix(in srgb, var(--ink) 8%, var(--surface));
+	}
+	.skel-line.short {
+		width: 52%;
+		height: 10px;
+	}
+	.adult-hint {
+		display: block;
+		margin-top: 6px;
+		font-size: 0.86rem;
+		color: var(--ink-faint);
+	}
+	.adult-hint a {
+		color: var(--accent);
+	}
+	@keyframes skel-shimmer {
+		to { background-position-x: -200%; }
 	}
 </style>

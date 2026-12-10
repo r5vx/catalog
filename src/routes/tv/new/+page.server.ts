@@ -4,6 +4,7 @@ import { hasTmdbKey } from '$lib/server/metadata/tmdb';
 import { readSettings } from '$lib/server/settings';
 import { isHomeHeroMode, type HomeHeroMode } from '$lib/homeSections';
 import { mixWeekly } from '$lib/mixWeekly';
+import { withMangaUpdates } from '$lib/server/mangaUpdates';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => {
@@ -40,6 +41,8 @@ export const load: PageServerLoad = async () => {
 	const heroLogos = initialArt ? Promise.resolve(initialArt.logos) : heroArtWork.then((a) => a.logos);
 	return {
 		...data,
+		// New manga chapters, as on the computer's Home.
+		yours: withMangaUpdates(data.yours),
 		initialHeroBackdrops: initialArt?.backdrops ?? {},
 		initialHeroLogos: initialArt?.logos ?? {},
 		heroBackdrops,

@@ -236,9 +236,13 @@ async function forTmdb(type: 'movie' | 'tv', id: number): Promise<Suggestion[]> 
 	if (!full) return [];
 	const base = profileOf(type, full);
 
-	// How telling each of its topics and studios is.
-	const topicCounts = new Map(await inTurn(base.topics.slice(0, 25), async (t) => [t, await howCommon(type, 'with_keywords', t)] as const));
-	const studioCounts = new Map(await inTurn(base.companies.slice(0, 4), async (c) => [c, await howCommon(type, 'with_companies', c)] as const));
+	// How telling each of its topics and studios is (in parallel).
+	const [topicPairs, studioPairs] = await Promise.all([
+		inTurn(base.topics.slice(0, 15), async (t) => [t, await howCommon(type, 'with_keywords', t)] as const, 12),
+		inTurn(base.companies.slice(0, 4), async (c) => [c, await howCommon(type, 'with_companies', c)] as const, 4)
+	]);
+	const topicCounts = new Map(topicPairs);
+	const studioCounts = new Map(studioPairs);
 	const topicTotal = [...topicCounts.values()].reduce((sum, n) => sum + topicWeight(n), 0) || 1;
 
 	// Candidates, from everywhere — the strongest kinds first, as only so many are looked at.
@@ -280,7 +284,7 @@ async function forTmdb(type: 'movie' | 'tv', id: number): Promise<Suggestion[]> 
 	];
 	const pool = new Set(ordered.filter((c) => c !== id));
 
-	const profiles = (await inTurn([...pool].slice(0, 160), (c) => profile(type, c))).filter((p): p is Profile => Boolean(p));
+	const profiles = (await inTurn([...pool].slice(0, 80), (c) => profile(type, c), 16)).filter((p): p is Profile => Boolean(p));
 	// Obscure titles have obscure neighbours: the floor follows the title's own votes.
 	const floor = Math.min(150, Math.max(10, base.votes * 0.05));
 	// Nothing ecchi beside a title that isn't (Elfen Lied for the X-Men anime, 2026-12-06), as the

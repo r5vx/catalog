@@ -58,6 +58,18 @@ interface Placed {
 
 const words = (title: string) => normalizeTitle(withoutQualifier(title)).split(' ').filter(Boolean);
 
+/** Words a film's name often has on one site and not another ("A Silent Voice: The Movie" / "A Silent Voice"). */
+const FILM_FILLER = new Set(['the', 'movie', 'film', 'gekijouban', 'gekijoban']);
+/**
+ * A film's name as compared: exactly, and without the filler words. Only used where the type
+ * (film, OVA, special) and the year (within one) must match too, so a show's film isn't taken for
+ * the show (2026-12-10: AnimeSuge has A Silent Voice, but its name check said no).
+ */
+const filmKeys = (title: string): string[] => {
+	const all = words(title);
+	return [all.join(' '), all.filter((w) => !FILM_FILLER.has(w)).join(' ')].filter((k) => k.length > 2);
+};
+
 /** Words that say which season, not which show. */
 const SEASON_WORDS = new Set(['season', 'part', 'cour', 'the', 'final', 'tv', 'arc']);
 const isSeasonWord = (w: string) => SEASON_WORDS.has(w) || /^\d+(st|nd|rd|th)?$/.test(w) || /^(i|ii|iii|iv|v)$/.test(w);
@@ -295,12 +307,12 @@ export async function aniwaveFilm(title: string, year: string): Promise<FileOpti
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
 	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const wanted = new Set(asked.flatMap(filmKeys));
 	const results = (await Promise.all(asked.map(searchAniwave))).flat();
 	const entry = results.find(
 		(e) =>
 			/^(movie|ova|special|tv special|ona)$/i.test(e.type.trim()) &&
-			[e.name, e.jp].some((n) => n && wanted.has(words(n).join(' '))) &&
+			[e.name, e.jp].some((n) => n && filmKeys(n).some((k) => wanted.has(k))) &&
 			(!year || !e.start || Math.abs(Number(e.start.slice(0, 4)) - Number(year)) <= 1)
 	);
 	if (!entry) return null;
@@ -331,12 +343,12 @@ export async function kaaFilm(title: string, year: string): Promise<FileOption[]
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
 	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const wanted = new Set(asked.flatMap(filmKeys));
 	const results = (await Promise.all(asked.map(searchKaa))).flat();
 	const entry = results.find(
 		(e) =>
 			/^(movie|ova|special|tv special|ona)$/i.test(e.type.trim()) &&
-			[e.name, e.en].some((n) => n && wanted.has(words(n).join(' '))) &&
+			[e.name, e.en].some((n) => n && filmKeys(n).some((k) => wanted.has(k))) &&
 			(!year || !e.start || Math.abs(Number(e.start.slice(0, 4)) - Number(year)) <= 1)
 	);
 	if (!entry) return null;
@@ -360,7 +372,7 @@ export async function anipmFilm(title: string, year: string): Promise<FileOption
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
 	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const wanted = new Set(asked.flatMap(filmKeys));
 	const results = (await Promise.all(asked.map(searchAnipm))).flat();
 	const seen = new Set<number>();
 	const unique: AnipmItem[] = [];
@@ -373,7 +385,7 @@ export async function anipmFilm(title: string, year: string): Promise<FileOption
 	const entry = unique.find(
 		(e) =>
 			/^(movie|ova|special|ona)$/i.test(e.type.trim()) &&
-			[e.title, e.native].filter(Boolean).some((n) => wanted.has(words(n).join(' '))) &&
+			[e.title, e.native].filter(Boolean).some((n) => filmKeys(n).some((k) => wanted.has(k))) &&
 			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
 	);
 	if (!entry) return null;
@@ -389,7 +401,7 @@ export async function animesugeFilm(title: string, year: string): Promise<FileOp
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
 	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.map((t) => words(t).join(' ')));
+	const wanted = new Set(asked.flatMap(filmKeys));
 	const results = (await Promise.all(asked.map(searchAnimesuge))).flat();
 	const seen = new Set<string>();
 	const unique: AnimesugeEntry[] = [];
@@ -402,7 +414,7 @@ export async function animesugeFilm(title: string, year: string): Promise<FileOp
 	const entry = unique.find(
 		(e) =>
 			(!e.type || /^(movie|ova|special|ona)$/i.test(e.type.trim())) &&
-			[e.name, e.jp].filter(Boolean).some((n) => wanted.has(words(n).join(' '))) &&
+			[e.name, e.jp].filter(Boolean).some((n) => filmKeys(n).some((k) => wanted.has(k))) &&
 			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
 	);
 	if (!entry) return null;

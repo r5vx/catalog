@@ -26,6 +26,7 @@
  * never play here. About 1 in 15 titles is DRM-locked (Widevine/PlayReady, a DASH copy only);
  * those are left out. The video comes through Catalog's relay, so phones and TVs play it too.
  */
+import { keepAtMost } from '$lib/server/keepAtMost';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
@@ -219,7 +220,7 @@ async function assetOf(id: string, fields: string, fresh = false): Promise<Asset
 	if (kept && !fresh && Date.now() - kept.at < 6 * HOUR) return kept.asset;
 	const asset = await ask<Asset>(`/assets/asset/${id}.json?${fields}`);
 	// Not kept when there was no answer, so it's asked again next time.
-	if (asset) assets.set(key, { at: Date.now(), asset });
+	if (asset) assets.set(key, { at: Date.now(), asset }); keepAtMost(assets);
 	return asset;
 }
 

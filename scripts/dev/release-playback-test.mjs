@@ -56,6 +56,8 @@ console.log('Twitch request isolation and stable Catalog shortcut icon passed.')
 for (const file of ['Catalog-Setup-4.9.2.exe', 'Catalog-4.9.2-mac.dmg', 'Catalog-4.9.2-linux-x86_64.AppImage']) {
 	assert.ok(badges.includes(`https://github.com/r5vx/catalog/releases/download/v4.9.2/${file}`));
 }
+assert.equal((badges.match(/<kbd>/g) ?? []).length, 3);
+assert.ok(!badges.includes('img.shields.io'));
 const dir = mkdtempSync(join(tmpdir(), 'catalog-release-test-'));
 process.env.CATALOG_DB = join(dir, 'test.db');
 const lib = new URL('../../src/lib/', import.meta.url);
@@ -78,7 +80,7 @@ const stubs = new Map(Object.entries({
 	'server/downloadAheadAsk':'export const downloadLikelyAhead=()=>{};',
 	'server/sources/aniwave':'export const aniwaveStream=()=>null, parseAniwaveShareKey=()=>null;',
 	'server/sources/nyaa':'export const nyaaCopy=()=>[], nyaaOn=()=>false;',
-	'watch':'export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";',
+	'watch':`export { hasImaxLabel, isFourK, isImaxCopy } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
 	'server/sources': 'const list=(name,episodes)=>globalThis.episodeLookup?.(name,episodes) ?? new Map(); export const aniwaveFiles=async()=>list("Aniwave"), aniwaveFilm=async()=>null, aniwaveSeriesStarts=async()=>[], episodesBefore=()=>0, kaaFiles=async()=>list("KickAssAnime"), hianimeFiles=async(_,title,episodes)=>list("HiAnime",episodes), allanimeFiles=async()=>list("AllAnime");',
 	...Object.fromEntries(['vidrift','movy','xumo','plex','pluto'].map(name=>['server/sources/'+name,`export const on${name[0].toUpperCase()+name.slice(1)}=async()=>false, ${name}Stream=()=>null, ${name}Film=()=>null, with${name[0].toUpperCase()+name.slice(1)}=(list,files)=>globalThis.episodeLookup ? [...list,...files] : list;${name==='movy'?'export const movyDubCopy=()=>null, parseMovyShareKey=()=>null, movyCopy=()=>({source:"Movy"});':name==='vidrift'?'export const vidriftCopies=()=>[];':`export const ${name}Files=async()=>globalThis.episodeLookup?.("${name}") ?? new Map();`}`])),
 	'server/sources/hianime': 'export const hianimeHas=async()=>false;',
@@ -991,6 +993,9 @@ try {
 	assert.deepEqual(automaticEpisodeBudget([movy,yt],()=>true),{});
 	assert.deepEqual(automaticEpisodeBudget([movy,plex,yt],()=>false),{});
 	assert.equal(pickFile([yt,movy,plex],'1080p'),movy);assert.equal(pickFile([yt],'1080p'),yt);
+	const imax={name:'Movie.IMAX.1080p.BluRay',quality:'1080p',size:'4 GB'}, uhd={name:'Movie.2160p.BluRay',quality:'2160p',size:'20 GB'};
+	assert.equal(pickFile([uhd,imax],'1080p','',undefined,true),imax);
+	assert.equal(pickFile([uhd,imax],'1080p'),uhd);
 	const run=(first,rest,ask,opts={})=>resolveCopies(first,rest,{ask,key:f=>f.shareKey,current:()=>true,grace:20,limit:100,burnedWait:1,...opts});
 	let attempts=[];const answer=(success)=>async f=>{attempts.push(f);return {url:f===success?'stream':''}};
 	assert.equal((await run(movy,[yt,plex],answer(plex))).file,plex);assert.ok(!attempts.includes(yt));

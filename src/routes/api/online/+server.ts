@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { cloud, keepMe, myAccount, computerName, connectOnline, disconnectOnline, noteStopped, lastSync, noteWatchingMore, onlineConnected, onlineJoined, onlineSwitches, setStatus, setSyncProfile, syncNow, syncProfiles, tryOwnerKey } from '$lib/server/online';
+import { clearSharedVisibility, cloud, keepMe, myAccount, computerName, connectOnline, disconnectOnline, noteStopped, lastSync, noteWatchingMore, onlineConnected, onlineJoined, onlineSwitches, setHiddenFromFriends, setStatus, setSyncProfile, syncNow, syncProfiles, tryOwnerKey } from '$lib/server/online';
 import { forgetOwner, isOwner, rememberOwner } from '$lib/server/ownerSession';
 import { updateSettings } from '$lib/server/settings';
 import { currentProfile } from '$lib/server/profile';
@@ -92,11 +92,19 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 			...('shared' in body ? { onlineShared: flag(body.shared) } : {}),
 			...('along' in body ? { onlineAlong: flag(body.along) } : {}),
 			// (Sent alone by the "Join?" box; left as it is when a page sends only the others.)
-			...('autoJoin' in body ? { onlineAutoJoin: body.autoJoin === true ? '1' : undefined } : {}),
-			...('chatButton' in body ? { onlineChatButton: body.chatButton === false ? '0' : undefined } : {})
+			...('autoJoin' in body ? { onlineAutoJoin: flag(body.autoJoin) } : {}),
+			...('chatButton' in body ? { onlineChatButton: body.chatButton === true ? '1' : undefined } : {}),
+			...('hideButton' in body ? { onlineHideButton: body.hideButton === true ? '1' : undefined } : {})
 		});
-		if (body.share === false) void cloud('/v1/presence', { method: 'DELETE', profile });
+		if (body.share === false) void clearSharedVisibility();
 		return json({ ok: true });
+	}
+	if (body.action === 'hideTitle') {
+		const title = typeof body.title === 'string' ? body.title.slice(0, 180) : '';
+		const key = typeof body.key === 'string' ? body.key.slice(0, 60) : undefined;
+		if (!title && !key) return error(400, 'Missing title');
+		setHiddenFromFriends(profile, { title, key }, body.hidden === true);
+		return json({ ok: true, hidden: body.hidden === true });
 	}
 	if (body.action === 'status') {
 		const status = ['online', 'away', 'dnd', 'invisible'].includes(body.status) ? body.status : 'online';

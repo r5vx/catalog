@@ -172,6 +172,13 @@
 {/if}
 
 <style>
+	.download-btn {
+		height: 42px;
+		box-sizing: border-box;
+		padding: 0 18px;
+		border-radius: var(--radius-sm);
+		font-size: 0.92rem;
+	}
 	.download-btn svg {
 		width: 16px;
 		height: 16px;

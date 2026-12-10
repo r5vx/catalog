@@ -11,7 +11,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const show = Number(url.searchParams.get('show'));
 	const season = Number(url.searchParams.get('season'));
 	const title = url.searchParams.get('title') ?? '';
-	if (!show || !season) error(400, 'Which season?');
+	if (!show || !Number.isInteger(season) || season < 0 || !url.searchParams.has('season')) error(400, 'Which season?');
 
 	const episodes = await seasonEpisodes(show, season);
 	const watched = title ? watchedEpisodesForTitle(title).filter((w) => w.season === season) : [];

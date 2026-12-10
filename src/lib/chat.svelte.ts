@@ -81,7 +81,7 @@ export const chat = $state({
 	/** This computer is online (asked once at the start). */
 	online: false,
 	/** The round chat button shows (Settings → Online, "Show the chat button"). */
-	button: true,
+	button: false,
 	/** Friends this person has: -1 until known. With none (and no room) there's no chat button. */
 	friends: -1,
 	/** News comes the moment it happens (the line to this computer is open, and its socket to the meeting point). */
@@ -267,7 +267,7 @@ async function checkOnline(): Promise<void> {
 	try {
 		const status = await fetch('/api/online?light=1').then((r) => (r.ok ? r.json() : null));
 		chat.online = Boolean(status?.connected);
-		if (status?.switches) chat.button = status.switches.chatButton !== false;
+		if (status?.switches) chat.button = status.switches.chatButton === true;
 	} catch {}
 }
 

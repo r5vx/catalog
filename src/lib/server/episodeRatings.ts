@@ -1,3 +1,4 @@
+import { tmdbSeasonOf } from './episodeOrder';
 import { tmdbGet } from './metadata/tmdb';
 import { omdbSeason } from './metadata/omdb';
 import { showSeasons } from './tvEpisodes';
@@ -67,7 +68,7 @@ export async function episodeRatings(source: string, id: string, title: string):
 		}
 	}
 	if (!answer) {
-		const asked = await inTurn(seasons, 4, (n) => fromTmdb(show.showId, n));
+		const asked = await inTurn(seasons, 4, (n) => fromTmdb(show.showId, tmdbSeasonOf(show.showId, n)));
 		answer = { from: 'TMDB', seasons: seasons.map((number, i) => ({ number, episodes: asked[i] })) };
 	}
 	answer.seasons = answer.seasons.filter((s) => s.episodes.length);

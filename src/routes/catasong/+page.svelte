@@ -44,10 +44,23 @@
 	/** Multiple choice: four songs to pick from instead of typing (as in Guess the Anime). */
 	let pickFromFour = $state(false);
 	let showGenres = $state(false);
+	let showAllGenres = $state(false);
 	let typedGenre = $state('');
-	let genreMissing = $state(false);
+	let genreHighlight = $state(0);
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
+
+	const genrePool = $derived(data.allGenres ?? data.genres);
+	const filteredGenres = $derived.by(() => {
+		const q = typedGenre.trim().toLowerCase();
+		if (!q) {
+			const base = showAllGenres ? genrePool : data.genres;
+			return base.filter((g) => !data.main.includes(g.key));
+		}
+		const starts = genrePool.filter((g) => g.label.toLowerCase().startsWith(q) || g.key.toLowerCase().startsWith(q));
+		const contains = genrePool.filter((g) => !starts.includes(g) && (g.label.toLowerCase().includes(q) || g.key.toLowerCase().includes(q)));
+		return [...starts, ...contains].slice(0, 14);
+	});
 
 	const endlessMode = $derived(data.mode === 'endless');
 	/** Endless's streak and best for the way of answering picked (a round the other way starts a new streak). */
@@ -126,13 +139,18 @@
 		empty = false;
 		showGenres = false;
 		player.clear();
-		const asking =
+		const fetchOnce = () =>
 			mode === 'endless'
 				? askEndless(genre)
 				: fetch(`/api/catasong?do=today&genre=${encodeURIComponent(genre)}`)
 						.then((r) => (r.ok ? r.json() : null))
 						.catch(() => null);
-		const answer = await asking;
+		let answer = await fetchOnce();
+		if ((!answer || 'empty' in answer) && request === gameRequest) {
+			// Auto-retry once on cold start / Deezer transient hiccup (e.g. Video Game Music Daily)
+			await new Promise((r) => setTimeout(r, 450));
+			if (request === gameRequest) answer = await fetchOnce();
+		}
 		if (request !== gameRequest || genre !== data.genre || mode !== data.mode) return;
 		loading = false;
 		if (!answer || 'empty' in answer) {
@@ -147,8 +165,13 @@
 			today = answer;
 			resetAt = Date.now() + answer.msToNext;
 		}
-		// The song comes now, before Play is pressed, so Play starts at once.
-		return player.load(audioUrl());
+		// The song comes now, before Play is pressed, so Play starts at once (retry once on transient audio failure).
+		const ok = await player.load(audioUrl());
+		if (!ok && request === gameRequest) {
+			await new Promise((r) => setTimeout(r, 350));
+			if (request === gameRequest) return player.load(audioUrl());
+		}
+		return ok;
 	}
 
 	$effect(() => {
@@ -178,7 +201,8 @@
 	function pickGenre(key: string) {
 		showGenres = false;
 		if (key === data.genre) return;
-		void goto(hrefFor(key, data.mode), { replaceState: true, noScroll: true, keepFocus: true });
+		const nextMode = (data.dailyGenres ?? data.main).includes(key) ? data.mode : 'endless';
+		void goto(hrefFor(key, nextMode), { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	function pickMode(mode: string) {
@@ -201,17 +225,24 @@
 		pickFromFour = toChoice;
 	}
 
-	async function pickTyped(event: SubmitEvent) {
+	function pickTyped(event: SubmitEvent) {
 		event.preventDefault();
-		genreMissing = false;
-		const response = await fetch(`/api/catasong?do=genre&q=${encodeURIComponent(typedGenre)}`).catch(() => null);
-		const answer = response?.ok ? ((await response.json()) as { key: string | null }) : { key: null };
-		if (!answer.key) {
-			genreMissing = true;
-			return;
-		}
+		const q = typedGenre.trim().toLowerCase();
+		if (!q || !filteredGenres.length) return;
+		const chosen = filteredGenres[genreHighlight] ?? filteredGenres[0];
 		typedGenre = '';
-		pickGenre(answer.key);
+		genreHighlight = 0;
+		pickGenre(chosen.key);
+	}
+	function onGenreKey(event: KeyboardEvent) {
+		if (!typedGenre.trim() || !filteredGenres.length) return;
+		if (event.key === 'ArrowDown') {
+			event.preventDefault();
+			genreHighlight = (genreHighlight + 1) % filteredGenres.length;
+		} else if (event.key === 'ArrowUp') {
+			event.preventDefault();
+			genreHighlight = (genreHighlight - 1 + filteredGenres.length) % filteredGenres.length;
+		}
 	}
 
 	async function send(guess: Found | null, multiple = false) {
@@ -387,27 +418,67 @@
 
 		{#if showGenres}
 			<div class="genre-panel">
-				<div class="genre-grid">
-					{#each data.genres.filter((g) => !data.main.includes(g.key)) as genre (genre.key)}
-						<button type="button" class="chip small" class:active={data.genre === genre.key} class:phonk={genre.key === 'phonk'} onclick={() => pickGenre(genre.key)}>
-							{genre.label}
-						</button>
-					{/each}
+				<div class="genre-autocomplete">
+					<form class="any-genre" onsubmit={pickTyped}>
+						<input
+							bind:value={typedGenre}
+							oninput={() => (genreHighlight = 0)}
+							onkeydown={onGenreKey}
+							placeholder="Search genres (e.g. Drill, Phonk, Synthwave, Jazz…)"
+							aria-label="Search genres"
+							autocomplete="off"
+							maxlength="30"
+						/>
+						<button type="submit" disabled={!typedGenre.trim() || filteredGenres.length === 0}>Play</button>
+					</form>
+					{#if typedGenre.trim()}
+						{#if filteredGenres.length}
+							<ul class="genre-suggest" role="listbox" aria-label="Matching genres">
+								{#each filteredGenres as g, i (g.key)}
+									<li>
+										<button
+											type="button"
+											class:hi={i === genreHighlight}
+											onmouseenter={() => (genreHighlight = i)}
+											onclick={() => { typedGenre = ''; genreHighlight = 0; pickGenre(g.key); }}
+										>
+											{g.label}
+										</button>
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class="hint">No matching genres found.</p>
+						{/if}
+					{/if}
 				</div>
-				<form class="any-genre" onsubmit={pickTyped}>
-					<input bind:value={typedGenre} placeholder="Any genre" aria-label="Any genre" maxlength="30" />
-					<button type="submit" disabled={typedGenre.trim().length < 2}>Play</button>
-				</form>
-				{#if genreMissing}<p class="hint">That can't be a genre here. Letters and numbers only.</p>{/if}
+				{#if !typedGenre.trim()}
+					<div class="genre-grid">
+						{#each filteredGenres as genre (genre.key)}
+							<button type="button" class="chip small" class:active={data.genre === genre.key} class:phonk={genre.key === 'phonk'} onclick={() => { typedGenre = ''; pickGenre(genre.key); }}>
+								{genre.label}
+							</button>
+						{/each}
+					</div>
+					{#if genrePool.length > data.genres.length}
+						<button type="button" class="show-more-genres" onclick={() => (showAllGenres = !showAllGenres)}>
+							{showAllGenres ? 'Show fewer genres' : `Show all genres (${genrePool.length})`}
+						</button>
+					{/if}
+				{/if}
 			</div>
 		{/if}
 
 		<section class="stage music-glow" class:waiting={loading}>
 			<div class="stage-top">
-				<div class="modes" role="group" aria-label="Mode">
-					<button type="button" class:active={!endlessMode} onclick={() => pickMode('daily')}>Daily</button>
-					<button type="button" class:active={endlessMode} onclick={() => pickMode('endless')}>Endless</button>
-				</div>
+				{#if data.supportsDaily}
+					<div class="modes" role="group" aria-label="Mode">
+						<button type="button" class:active={!endlessMode} onclick={() => pickMode('daily')}>Daily</button>
+						<button type="button" class:active={endlessMode} onclick={() => pickMode('endless')}>Endless</button>
+					</div>
+				{:else}
+					<span class="endless-only-pill">Endless</span>
+				{/if}
 				<div class="modes" role="group" aria-label="How you answer">
 					<button type="button" class:active={pickFromFour} onclick={() => chooseAnswerMode(true)}>Multiple choice</button>
 					<button type="button" class:active={!pickFromFour} disabled={!endlessMode && !done && sawChoicesFor === roundKey} title={!endlessMode && !done && sawChoicesFor === roundKey ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
@@ -564,7 +635,61 @@
 		--arcade-radius: 22px;
 		--arcade-slot: 999px;
 	}
-	.choice-art { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
+	.choice-art { width: 104px; height: 104px; object-fit: cover; border-radius: 10px; flex: none; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
+	.show-more-genres {
+		align-self: flex-start;
+		margin-top: 4px;
+		padding: 5px 12px;
+		border-radius: 999px;
+		border: 1px solid var(--rule);
+		background: transparent;
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: 0.8rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.show-more-genres:hover { border-color: var(--cs-hot); color: var(--cs-hot); }
+	.endless-only-pill {
+		padding: 5px 12px;
+		border-radius: 999px;
+		font-size: 0.8rem;
+		font-weight: 700;
+		background: color-mix(in srgb, var(--cs-hot) 16%, transparent);
+		color: var(--cs-hot);
+	}
+	.genre-autocomplete { position: relative; display: flex; flex-direction: column; gap: 6px; }
+	.genre-suggest {
+		list-style: none;
+		margin: 0;
+		padding: 6px;
+		border-radius: 14px;
+		background: var(--surface);
+		border: 1px solid var(--rule-firm);
+		box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		max-height: 240px;
+		overflow-y: auto;
+	}
+	.genre-suggest button {
+		width: 100%;
+		text-align: left;
+		border: 0;
+		background: transparent;
+		color: var(--ink);
+		padding: 8px 12px;
+		border-radius: 8px;
+		font: inherit;
+		font-size: 0.9rem;
+		cursor: pointer;
+	}
+	.genre-suggest button.hi,
+	.genre-suggest button:hover {
+		background: color-mix(in srgb, var(--cs-hot) 18%, transparent);
+		color: var(--cs-hot);
+	}
 	.choice-rule { font-size: .85rem; }
 	.page {
 		position: relative;
@@ -837,11 +962,12 @@
 		background: linear-gradient(135deg, var(--cs-hot), var(--cs-deep));
 		box-shadow: 0 14px 34px -14px var(--cs-hot);
 		cursor: pointer;
-		transition: transform 0.12s ease;
+		transition: filter 0.14s ease, box-shadow 0.14s ease;
 		animation: reveal 0.4s ease-out;
 	}
 	.next-song:hover {
-		transform: translateY(-2px) scale(1.03);
+		filter: brightness(1.08);
+		box-shadow: 0 18px 38px -12px var(--cs-hot);
 	}
 	.bloodlust-tag {
 		position: relative;
@@ -1130,9 +1256,9 @@
 	}
 	.answer img {
 		flex: none;
-		width: 64px;
-		height: 64px;
-		border-radius: 10px;
+		width: 116px;
+		height: 116px;
+		border-radius: 12px;
 		object-fit: cover;
 		box-shadow: 0 16px 34px -12px rgb(0 0 0 / 70%);
 	}

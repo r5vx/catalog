@@ -17,6 +17,7 @@ import { newEpisodeFetches } from '$lib/server/newEpisodes';
 import { youtubePhoneStatus } from '$lib/server/youtubePhone';
 import { lastLibrarySync, libraryProfiles } from '$lib/server/librarySync';
 import { mainErrors } from '$lib/server/mainErrors';
+import { inventoryStatus } from '$lib/server/inventory';
 
 const describe = (path: string) => {
 	if (!existsSync(path)) return { path, exists: false };
@@ -40,6 +41,8 @@ export const GET: RequestHandler = async () => {
 		graphicsOff: process.env.CATALOG_GRAPHICS_OFF === '1',
 		// Errors the desktop app's main process didn't catch (main-errors.log), newest first.
 		mainErrors: mainErrors(),
+		// Live Inventory scan progress & per-source rates (counts/rates only, no titles or secrets).
+		inventory: inventoryStatus(),
 		// Names looked up over HTTPS (Cloudflare/Google) vs. falling back to the computer's DNS (secureDns.ts).
 		secureDns: secureDnsStats,
 		// News from the meeting point the moment it happens (onlinePush.ts): socket open, screens listening, failed tries.

@@ -4,17 +4,20 @@
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { withBack } from '$lib/back';
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import { STATUSES, statusLabel, sortBadge, KEPT_FILTERS } from '$lib/constants';
 	import { whenText } from '$lib/airs';
 	import SortPicker from '$lib/SortPicker.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 
-	/** "S2E6": how far a show's been watched, for its card. */
-	const reachedOf = (entry: { lastSeason: number | null; lastEpisode: number | null }) =>
-		entry.lastSeason === null && entry.lastEpisode === null
-			? ''
-			: `${entry.lastSeason !== null ? `S${entry.lastSeason}` : ''}${entry.lastEpisode !== null ? `E${entry.lastEpisode}` : ''}`;
+	/** "S2E6" or "Ch. 12": how far a show or manga's been watched/read, for its card. */
+	const reachedOf = (entry: { lastSeason?: number | null; lastEpisode?: number | null; chapterLabel?: string | null }) =>
+		entry.chapterLabel
+			? entry.chapterLabel
+			: entry.lastSeason == null && entry.lastEpisode == null
+				? ''
+				: `${entry.lastSeason != null ? `S${entry.lastSeason}` : ''}${entry.lastEpisode != null ? `E${entry.lastEpisode}` : ''}`;
 	import { page } from '$app/state';
 	import { rememberLibrary } from '$lib/nav';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
@@ -84,8 +87,11 @@
 		}).catch(() => {});
 	});
 
+	const hasSearchOrFilter = $derived(
+		Boolean(data.filters.q || data.filters.status || data.filters.tags.length > 0 || data.filters.yearFrom || data.filters.yearTo)
+	);
 	const isFiltered = $derived(
-		Boolean(data.filters.q || data.filters.cat || data.filters.status || data.filters.tags.length > 0 || data.filters.yearFrom || data.filters.yearTo)
+		Boolean(hasSearchOrFilter || data.filters.cat)
 	);
 
 	/** The filters narrowing the library, in words ("Want to watch", "Comedy", "2010–2019"). */
@@ -176,6 +182,34 @@
 	/* --------------------------------------------------------------- context menu */
 
 	let ctxMenu = $state<{ x: number; y: number; entry: typeof data.entries[0] } | null>(null);
+	let hiddenTokens = $state<string[]>([]);
+	$effect(() => {
+		hiddenTokens = data.hiddenTokens ?? [];
+	});
+	function normTitleToken(title: string): string {
+		return title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+	}
+	function isEntryHidden(title: string, key?: string | null): boolean {
+		const norm = normTitleToken(title);
+		if (norm && hiddenTokens.includes(`t:${norm}`)) return true;
+		if (key && hiddenTokens.includes(`k:${key.toLowerCase()}`)) return true;
+		return false;
+	}
+	async function toggleHideFromFriends(title: string, key?: string | null) {
+		const hidden = !isEntryHidden(title, key);
+		const norm = normTitleToken(title);
+		const next = new Set(hiddenTokens);
+		for (const tok of [norm ? `t:${norm}` : '', key ? `k:${key.toLowerCase()}` : ''].filter(Boolean)) {
+			if (hidden) next.add(tok);
+			else next.delete(tok);
+		}
+		hiddenTokens = [...next];
+		await fetch('/api/online', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'hideTitle', title, key: key ?? undefined, hidden })
+		}).catch(() => {});
+	}
 
 	function onEntryContext(e: MouseEvent, entry: typeof data.entries[0]) {
 		e.preventDefault();
@@ -212,6 +246,15 @@
 		closeCtx();
 	}
 
+	async function removeManga(title: string) {
+		await fetch('/api/manga', {
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ title })
+		}).catch(() => {});
+		invalidateAll();
+	}
+
 	async function removeEntry(id: number) {
 		await fetch('/api/entries', {
 			method: 'DELETE',
@@ -229,6 +272,7 @@
 	categories={data.categories}
 	countByCategory={data.countByCategory}
 	total={data.total}
+	mangaStats={data.mangaStats}
 	completed={data.completed}
 	completedByCategory={data.completedByCategory}
 	posters={data.tilePosters}
@@ -364,14 +408,18 @@
 
 	{#if data.entries.length === 0}
 		<div class="empty">
-			{#if isFiltered}
+			{#if hasSearchOrFilter}
 				<h2>Nothing matches</h2>
 				<p class="muted">Try a different search, or clear the filters.</p>
-				<a href="/?status=&tag=&yearFrom=&yearTo=" class="btn">Clear filters</a>
+				<a href="/?status=&tag=&yearFrom=&yearTo={data.filters.cat ? `&cat=${data.filters.cat}` : ''}" class="btn">Clear filters</a>
+			{:else if data.filters.cat}
+				<h2>Nothing here yet</h2>
+				<p class="muted">Titles you watch, read, or add to this shelf will appear here.</p>
+				<a href="/browse" class="btn action-chip">Browse Catalog</a>
 			{:else}
 				<h2>{pm ? p('alt:Your library is empty') : 'Your library is empty'}</h2>
-				<p class="muted">{pm ? p('alt:Add the first thing you\'ve watched and it starts here.') : "Add the first thing you've watched and it starts here."}</p>
-				<a href="/entry/new" class="btn action-chip">{pm ? p('alt:+ Add your first entry') : '+ Add your first entry'}</a>
+				<p class="muted">{pm ? p('alt:Films, shows, anime, and manga you watch, read, or save will appear here.') : 'Films, shows, anime, and manga you watch, read, or save will appear here.'}</p>
+				<a href="/browse" class="btn action-chip">{pm ? p('alt:Browse Catalog') : 'Browse Catalog'}</a>
 			{/if}
 		</div>
 	{:else}
@@ -380,7 +428,7 @@
 				<!-- A profile's own list (a phone, someone other than the owner): its cards open the title's
 				     page, and the owner's edit and remove aren't offered. -->
 				<li class="has-more" oncontextmenu={(e) => (data.ownList ? undefined : onEntryContext(e, entry))}>
-					<a href={'link' in entry ? String(entry.link) : `/entry/${entry.id}`} class="card">
+					<a href={'link' in entry ? withBack(String(entry.link), `${page.url.pathname}${page.url.search}`) : `/entry/${entry.id}`} class="card">
 						<div class="poster">
 							{#if entry.posterUrl}
 								<img src={entry.posterUrl} srcset={posterSrcset(entry.posterUrl)} sizes={POSTER_SIZES} alt="" loading="lazy" />
@@ -394,7 +442,7 @@
 								<span class="fav" title="Favourite" aria-label="Favourite">★</span>
 							{/if}
 							{#if !data.ownList}
-								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); removeEntry(entry.id); }}>&times;</button>
+								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title); else removeEntry(entry.id); }}>&times;</button>
 							{/if}
 						</div>
 
@@ -414,7 +462,8 @@
 								{#if entry.nextAir}
 									<span class="pill {entry.status}" title="S{entry.nextAir.season}E{entry.nextAir.episode}">New ep {whenText(entry.nextAir.date)}</span>
 								{:else}
-									<span class="pill {entry.status}">{pm ? p(statusLabel(entry.status)) : statusLabel(entry.status)}</span>
+									{@const badgeText = ('categorySlug' in entry && entry.categorySlug === 'manga') && entry.status === 'watching' ? 'Reading' : statusLabel(entry.status)}
+									<span class="pill {entry.status}">{pm ? p(badgeText) : badgeText}</span>
 								{/if}
 							</div>
 						</div>
@@ -427,36 +476,64 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if ctxMenu}
+	{@const isMangaEntry = ctxMenu.entry.id < 0}
+	{@const entryKey = 'source' in ctxMenu.entry && ctxMenu.entry.source && ctxMenu.entry.sourceId ? `${ctxMenu.entry.source}:${ctxMenu.entry.sourceId}` : undefined}
+	{@const entryHidden = isEntryHidden(ctxMenu.entry.title, entryKey)}
 	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
-		<button type="button" onclick={() => { const e = ctxMenu!.entry; const t = watchTypeOf(e); goto(`/watch?title=${encodeURIComponent(e.title)}&type=${t}${e.year ? `&year=${e.year}` : ''}&auto=1`); closeCtx(); }}>
-			{pm ? p('▶ Watch') : '▶ Watch'}
-		</button>
-		<button type="button" onclick={() => { goto(`/entry/${ctxMenu!.entry.id}?edit=1`); closeCtx(); }}>
-			{pm ? p('Edit') : 'Edit'}
-		</button>
-		<hr />
-		{#if ctxMenu.entry.status !== 'completed'}
-			<button type="button" onclick={ctxMarkCompleted}>
-				✓ {pm ? p('Mark completed') : 'Mark completed'}
+		{#if isMangaEntry}
+			{@const mangaLink = 'link' in ctxMenu!.entry ? withBack(String(ctxMenu!.entry.link), `${page.url.pathname}${page.url.search}`) : `/manga/${encodeURIComponent(ctxMenu!.entry.title)}`}
+			<button type="button" onclick={() => { goto(mangaLink + (mangaLink.includes('?') ? '&' : '?') + 'resume=1'); closeCtx(); }}>
+				▶ Continue reading
+			</button>
+			<button type="button" onclick={() => { goto(mangaLink); closeCtx(); }}>
+				View details
+			</button>
+			<hr />
+			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
+				{entryHidden ? 'Show to friends' : 'Hide from friends'}
+			</button>
+			<hr />
+			<button type="button" class="ctx-danger" onclick={() => { removeManga(ctxMenu!.entry.title); closeCtx(); }}>
+				Remove from library
+			</button>
+		{:else}
+			<button type="button" onclick={() => { const e = ctxMenu!.entry; const t = watchTypeOf(e); goto(`/watch?title=${encodeURIComponent(e.title)}&type=${t}${e.year ? `&year=${e.year}` : ''}&auto=1`); closeCtx(); }}>
+				{pm ? p('▶ Watch') : '▶ Watch'}
+			</button>
+			<button type="button" onclick={() => { goto(`/entry/${ctxMenu!.entry.id}?edit=1`); closeCtx(); }}>
+				{pm ? p('Edit') : 'Edit'}
+			</button>
+			<hr />
+			{#if ctxMenu.entry.status !== 'completed'}
+				<button type="button" onclick={ctxMarkCompleted}>
+					✓ {pm ? p('Mark completed') : 'Mark completed'}
+				</button>
+			{/if}
+			<button type="button" onclick={ctxRewatch}>
+				↻ {pm ? p('Rewatched +1') : 'Rewatched +1'}
+			</button>
+			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
+				{entryHidden ? 'Show to friends' : 'Hide from friends'}
+			</button>
+			<hr />
+			<button type="button" class="ctx-danger" onclick={ctxDelete}>
+				{pm ? p('Remove from library') : 'Remove from library'}
 			</button>
 		{/if}
-		<button type="button" onclick={ctxRewatch}>
-			↻ {pm ? p('Rewatched +1') : 'Rewatched +1'}
-		</button>
-		<hr />
-		<button type="button" class="ctx-danger" onclick={ctxDelete}>
-			{pm ? p('Remove from library') : 'Remove from library'}
-		</button>
 	</div>
 {/if}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if cwCtx}
+	{@const cwHidden = isEntryHidden(cwCtx.item.title)}
 	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
 		<button type="button" onclick={() => { goto(resumeHref(cwCtx!.item)); closeCwCtx(); }}>
 			▶ {cwCtx.item.needsRelease ? 'Choose release' : pm ? p('Resume') : 'Resume'}
+		</button>
+		<button type="button" onclick={() => { toggleHideFromFriends(cwCtx!.item.title); closeCwCtx(); }}>
+			{cwHidden ? 'Show to friends' : 'Hide from friends'}
 		</button>
 		<hr />
 		{#if cwCtx.item.type === 'replay' || cwCtx.item.needsRelease}

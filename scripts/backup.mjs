@@ -2,18 +2,14 @@
  * Backs up your library. Run by hand with `npm run backup`, or nightly by the
  * scheduled task.
  *
- * Three layers, in order of how much they protect you:
+ * Two layers, both in the backups folder next to the library:
  *
- *   1. library.json   — a readable export. Every night's version is kept in git
- *                       history, so you can recover a rating you overwrote six
- *                       months ago, and you could read it in Notepad in 20 years.
+ *   1. library.json   — a readable export, which `npm run restore` rebuilds
+ *                       the library from.
  *   2. snapshots/*.db — real database copies. This is the FAST restore: drop one
  *                       back and you're running again in seconds.
- *   3. git push       — the offsite copy, for when the PC itself is gone.
- *                       Only runs once you've set up a remote (see below).
  */
 import { backup, DatabaseSync } from 'node:sqlite';
-import { execFileSync } from 'node:child_process';
 import {
 	mkdirSync,
 	renameSync,
@@ -78,7 +74,7 @@ const snapshot = {
 	people: rows('SELECT * FROM people ORDER BY id'),
 	entryCast: rows('SELECT * FROM entry_cast ORDER BY entry_id, ord')
 	// NOTE: the `settings` table is deliberately NOT exported — it holds your
-	// TMDB key, and this file gets pushed to GitHub.
+	// TMDB key.
 };
 
 db.close();
@@ -110,8 +106,7 @@ writeFileSync(
 
 Written automatically. You should not need to edit anything in here.
 
-- **library.json** — everything you've watched, as readable text. This is the
-  file that goes to GitHub, and its history is your undo button.
+- **library.json** — everything you've watched, as readable text.
 - **snapshots/** — the last ${KEEP_SNAPSHOTS} copies of the database itself.
   To restore: close Catalog, copy one over \`${source}\`, reopen.
 
@@ -121,45 +116,5 @@ folder.
 	'utf8'
 );
 
-// Snapshots are large and binary; git only ever sees the readable export.
-writeFileSync(join(dest, '.gitignore'), 'snapshots/\n', 'utf8');
-
 console.log(`Exported ${snapshot.entries.length} entries to ${join(dest, 'library.json')}`);
 console.log(`Snapshot saved (keeping the last ${KEEP_SNAPSHOTS})`);
-
-/* --------------------------------------------------------- 3. offsite, git */
-
-const git = (...args) =>
-	execFileSync('git', args, { cwd: dest, encoding: 'utf8', stdio: 'pipe' }).trim();
-
-if (!existsSync(join(dest, '.git'))) {
-	console.log('\nOffsite backup is not set up yet — local backups are working.');
-	console.log('To turn it on, see "Backups" in the project README.');
-	process.exit(0);
-}
-
-try {
-	const remotes = git('remote');
-	if (!remotes) {
-		console.log('\nNo git remote set, so nothing was pushed. Local backups are working.');
-		process.exit(0);
-	}
-
-	git('add', '-A');
-
-	// Nothing changed since the last run? Then there is nothing to commit.
-	const pending = git('status', '--porcelain');
-	if (!pending) {
-		console.log('\nNo changes since the last backup.');
-		process.exit(0);
-	}
-
-	git('commit', '-m', `Backup ${snapshot.exportedAt.slice(0, 16).replace('T', ' ')}`);
-	git('push');
-	console.log('\nPushed to your private repo.');
-} catch (error) {
-	// A failed push must never look like a successful backup.
-	console.error('\nLocal backup succeeded, but the push failed:');
-	console.error(String(error.stderr || error.message).trim());
-	process.exit(1);
-}

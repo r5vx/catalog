@@ -63,8 +63,8 @@
 			.slice(0, 6)
 	);
 
-	/** No chat button with nobody to talk to (owner, 2026-11-18), or when turned off in Settings → Online. */
-	const showButton = $derived(chat.button && (chat.friends !== 0 || Boolean(together.code)));
+	/** No chat button with nobody to talk to (owner, 2026-11-18), inside the manga reader, or when turned off (default) in Settings → Online. */
+	const showButton = $derived(chat.button && !page.url.searchParams.has('chapter') && (chat.friends !== 0 || Boolean(together.code)));
 
 	onMount(() => {
 		tv = isTv();
@@ -232,6 +232,10 @@
 
 	function boxKey(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			close();
+		} else if (event.key === 'Enter' && !event.shiftKey && !typed.trim()) {
 			event.preventDefault();
 			event.stopPropagation();
 			close();

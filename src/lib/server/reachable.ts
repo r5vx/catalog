@@ -38,7 +38,11 @@ export const SITES: Record<string, string> = {
 	YouTube: 'https://www.youtube.com/robots.txt',
 	'Football replays': 'https://nfl-video.com/robots.txt',
 	'Basketball replays': 'https://basketball-video.com/robots.txt',
-	'Soccer replays': 'https://soccerfull.net/robots.txt'
+	'Soccer replays': 'https://soccerfull.net/robots.txt',
+	'Weeb Central': 'https://weebcentral.com/robots.txt',
+	MangaDot: 'https://mangadot.net/robots.txt',
+	Toonkotsu: 'https://toonkotsu.com/robots.txt',
+	Atsumaru: 'https://atsu.moe/robots.txt'
 };
 const known = new Map<string, { at: number; ok: boolean }>();
 

@@ -20,9 +20,18 @@ export const DELETE: RequestHandler = async ({ request }) => {
 	return json({ ok: true });
 };
 
-/** Remembers how the notes list is sorted. Body: { sort: 'updated' | 'created' | 'title' }. */
+/**
+ * Remembers how the notes list is sorted. Body: { sort: 'updated' | 'created' | 'title' }, or
+ * { sort: 'manual', order: [ids] } after notes are dragged (kept, not only while the page is open).
+ */
 export const POST: RequestHandler = async ({ request }) => {
-	const { sort } = (await request.json()) as { sort?: string };
+	const { sort, order } = (await request.json()) as { sort?: string; order?: unknown };
+	if (sort === 'manual') {
+		const ids = Array.isArray(order) ? order.filter((id): id is number => Number.isSafeInteger(id) && id > 0).slice(0, 5000) : [];
+		if (!ids.length) error(400, 'No order.');
+		updateSettings({ notesSort: 'manual', notesOrder: JSON.stringify(ids) });
+		return json({ ok: true });
+	}
 	if (sort !== 'updated' && sort !== 'created' && sort !== 'title') error(400, 'Unknown sort.');
 	updateSettings({ notesSort: sort });
 	return json({ ok: true });

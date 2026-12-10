@@ -35,6 +35,7 @@ import { createHash } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import { readSettings, updateSettings } from '../settings';
 import { tmdbGet, toResult, type TmdbItem } from '../metadata/tmdb';
+import { imdbEpisodeOf } from '../episodeOrder';
 import type { SearchResult } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustAddonHost } from '../relayHosts';
@@ -269,7 +270,8 @@ async function streamIdOf(addon: Addon, what: What): Promise<string | null> {
 	const ids = await tmdbGet<{ imdb_id?: string | null }>(`/${what.type === 'tv' ? 'tv' : 'movie'}/${what.id}/external_ids`);
 	const imdb = ids?.imdb_id && /^tt\d+$/.test(ids.imdb_id) ? ids.imdb_id : null;
 	if (!imdb) return null;
-	return what.type === 'tv' ? `${imdb}:${what.season}:${what.episode}` : imdb;
+	const slot = what.type === 'tv' ? imdbEpisodeOf(what) : null;
+	return slot ? `${imdb}:${slot.season}:${slot.episode}` : imdb;
 }
 
 const streamRequests = new Map<string, Promise<AddonStream[] | null>>();

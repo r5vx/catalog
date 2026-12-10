@@ -39,6 +39,41 @@ const ACCOUNT_ID = /^[A-Z0-9]{16}$/;
 const BANNER = /^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 const BANNER_MOST = 700_000;
 
+/** A number between `low` and `high`, or `fallback`. */
+const between = (value, low, high, fallback) => {
+	const n = Math.round(Number(value));
+	return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : fallback;
+};
+/** A look picture's number (the time it went up), or 0. */
+const pictureRev = (value) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0);
+
+/** The background in someone's look for "Try their look" (src/lib/lookPictures.ts in Catalog), or null. */
+function lookBackgroundOf(v) {
+	if (!v || typeof v !== 'object' || !pictureRev(v.rev)) return null;
+	const f = v.fit && typeof v.fit === 'object' ? v.fit : {};
+	return {
+		rev: pictureRev(v.rev),
+		dim: between(v.dim, 0, 90, 55),
+		blur: between(v.blur, 0, 20, 0),
+		fit: { x: between(Number(f.x) * 10, 0, 1000, 500) / 10, y: between(Number(f.y) * 10, 0, 1000, 500) / 10, zoom: between(Number(f.zoom) * 100, 100, 300, 100) / 100 }
+	};
+}
+
+/** The logo in someone's look: Catalog's, words, or a picture (with its number), or null. */
+function lookLogoOf(v) {
+	if (!v || typeof v !== 'object') return null;
+	const kind = v.kind === 'words' || v.kind === 'picture' ? v.kind : 'catalog';
+	return {
+		kind,
+		words: typeof v.words === 'string' ? v.words.slice(0, 24) : '',
+		dot: typeof v.dot === 'string' && /^#[0-9a-f]{6}$/i.test(v.dot) ? v.dot.toLowerCase() : '',
+		size: between(v.size, 50, 250, 100),
+		x: between(v.x, -50, 50, 0),
+		y: between(v.y, -50, 50, 0),
+		...(pictureRev(v.rev) ? { rev: pictureRev(v.rev) } : {})
+	};
+}
+
 /**
  * A name's look (src/lib/nameStyle.ts in Catalog): a font id, an effect and one or two colors.
  * Only its shape is checked, so Catalog can add fonts without a new server. Null when there's none.
@@ -57,8 +92,45 @@ function lookOf(value) {
 	const effect = v.effect === 'gradient' || v.effect === 'glow' ? v.effect : 'solid';
 	const colors = (Array.isArray(v.colors) ? v.colors : []).filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 2).map((c) => c.toLowerCase());
 	const bannerSize = v.bannerSize === 'compact' || v.bannerSize === 'large' || v.bannerSize === 'tall' ? v.bannerSize : null;
-	if (!font && !colors.length && !bannerSize) return null;
-	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine (+ optional shimmerSpeed & bannerSize). Older Catalogs ignore them.
+	const bannerDim = typeof v.bannerDim === 'number' && Number.isFinite(v.bannerDim) ? Math.round(Math.min(85, Math.max(0, v.bannerDim))) : null;
+	const bannerFit = v.bannerFit && typeof v.bannerFit === 'object' && Number.isFinite(Number(v.bannerFit.x)) && Number.isFinite(Number(v.bannerFit.y)) && Number.isFinite(Number(v.bannerFit.zoom))
+		? { x: Math.round(Math.min(100, Math.max(0, Number(v.bannerFit.x))) * 10) / 10, y: Math.round(Math.min(100, Math.max(0, Number(v.bannerFit.y))) * 10) / 10, zoom: Math.round(Math.min(3, Math.max(1, Number(v.bannerFit.zoom))) * 100) / 100 }
+		: null;
+	const profileSong = v.profileSong && typeof v.profileSong === 'object' && ((typeof v.profileSong.youtubeId === 'string' && /^[\w-]{6,20}$/.test(v.profileSong.youtubeId)) || (typeof v.profileSong.previewUrl === 'string' && /^https:\/\//i.test(v.profileSong.previewUrl)))
+		? {
+			title: String(v.profileSong.title || '').slice(0, 120),
+			artist: String(v.profileSong.artist || '').slice(0, 120),
+			...(typeof v.profileSong.youtubeId === 'string' && /^[\w-]{6,20}$/.test(v.profileSong.youtubeId) ? { youtubeId: v.profileSong.youtubeId } : {}),
+			...(typeof v.profileSong.previewUrl === 'string' && /^https:\/\//i.test(v.profileSong.previewUrl) ? { previewUrl: v.profileSong.previewUrl.slice(0, 500) } : {}),
+			...(typeof v.profileSong.art === 'string' && /^https:\/\//i.test(v.profileSong.art) ? { art: v.profileSong.art.slice(0, 500) } : {}),
+			...(typeof v.profileSong.style === 'string' && /^(catasong|wmp|cassette|vinyl|retro|minimal)$/.test(v.profileSong.style) ? { style: v.profileSong.style } : {}),
+			...(typeof v.profileSong.size === 'string' && /^(compact|normal|large)$/.test(v.profileSong.size) ? { size: v.profileSong.size } : {}),
+			...(typeof v.profileSong.pos === 'string' && /^(left|center|right)$/.test(v.profileSong.pos) ? { pos: v.profileSong.pos } : {}),
+			// Dragged anywhere on the header (Catalog 4.15): 0–1 across and down.
+			...(Number.isFinite(Number(v.profileSong.x)) && Number.isFinite(Number(v.profileSong.y)) && v.profileSong.x !== null && v.profileSong.y !== null
+				? { x: Math.round(Math.min(1, Math.max(0, Number(v.profileSong.x))) * 1000) / 1000, y: Math.round(Math.min(1, Math.max(0, Number(v.profileSong.y))) * 1000) / 1000 }
+				: {}),
+			// Where in the video it starts, in seconds (Catalog 4.15).
+			...(Number.isFinite(Number(v.profileSong.start)) && Number(v.profileSong.start) > 0 ? { start: Math.min(600, Math.round(Number(v.profileSong.start))) } : {})
+		}
+		: null;
+	const appLook = v.appLook && typeof v.appLook === 'object' ? (() => {
+		const out = {};
+		if (typeof v.appLook.theme === 'string' && v.appLook.theme.length <= 24) out.theme = v.appLook.theme;
+		if (typeof v.appLook.accent === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.accent)) out.accent = v.appLook.accent.toLowerCase();
+		if (v.appLook.customTheme && typeof v.appLook.customTheme === 'object') out.customTheme = v.appLook.customTheme;
+		if (v.appLook.look && typeof v.appLook.look === 'object') out.look = v.appLook.look;
+		// Their background and logo (Catalog 4.15): the pictures themselves are in look_pictures.
+		const background = lookBackgroundOf(v.appLook.background);
+		if (background) out.background = background;
+		const logo = lookLogoOf(v.appLook.logo);
+		if (logo) out.logo = logo;
+		return Object.keys(out).length ? out : null;
+	})() : null;
+	const bannerFlat = v.bannerFlat === true;
+	const bannerFill = v.bannerFill === true;
+	if (!font && !colors.length && !bannerSize && bannerDim === null && !bannerFit && !bannerFlat && !bannerFill && !profileSong && !appLook) return null;
+	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine (+ optional shimmerSpeed, banner controls, profileSong, appLook). Older Catalogs ignore them.
 	const rawSpeed = v.shimmer === true && typeof v.shimmerSpeed === 'number' && Number.isFinite(v.shimmerSpeed)
 		? Math.round(Math.min(3, Math.max(0.5, v.shimmerSpeed)) * 100) / 100
 		: 1;
@@ -69,7 +141,14 @@ function lookOf(value) {
 		...(v.glow === true ? { glow: true } : {}),
 		...(v.shimmer === true ? { shimmer: true } : {}),
 		...(v.shimmer === true && rawSpeed !== 1 ? { shimmerSpeed: rawSpeed } : {}),
-		...(bannerSize ? { bannerSize } : {})
+		...(bannerSize ? { bannerSize } : {}),
+		...(bannerDim !== null ? { bannerDim } : {}),
+		...(bannerFit ? { bannerFit } : {}),
+		// The color banner without its fade, or filling the whole header (Catalog 4.15).
+		...(bannerFlat ? { bannerFlat: true } : {}),
+		...(bannerFill ? { bannerFill: true } : {}),
+		...(profileSong ? { profileSong } : {}),
+		...(appLook ? { appLook } : {})
 	};
 }
 
@@ -448,6 +527,32 @@ async function answer(request, env, ctx) {
 		return json({ house: id, key, linked: Boolean(linked) });
 	}
 
+	// Owner-managed display-name whitelist (exempts specific approved usernames from the name filter).
+	if (path === '/v1/owner/name-whitelist') {
+		const refused = await notOwner(request, env);
+		if (refused) return refused;
+		await env.DB.prepare('CREATE TABLE IF NOT EXISTS name_whitelist (name TEXT PRIMARY KEY, added INTEGER NOT NULL)').run();
+		if (method === 'GET') {
+			const rows = (await env.DB.prepare('SELECT name, added FROM name_whitelist ORDER BY added DESC').all()).results ?? [];
+			return json({ names: rows });
+		}
+		if (method === 'POST') {
+			const sent = await body(request, 2048);
+			const raw = typeof sent.name === 'string' ? sent.name.trim().slice(0, 60) : '';
+			if (!raw) return bad(400, 'Missing name');
+			await env.DB.prepare('INSERT OR REPLACE INTO name_whitelist (name, added) VALUES (?, ?)').bind(raw.toLowerCase(), Date.now()).run();
+			const rows = (await env.DB.prepare('SELECT name, added FROM name_whitelist ORDER BY added DESC').all()).results ?? [];
+			return json({ names: rows });
+		}
+		if (method === 'DELETE') {
+			const raw = (url.searchParams.get('name') ?? '').trim().toLowerCase();
+			if (!raw) return bad(400, 'Missing name');
+			await env.DB.prepare('DELETE FROM name_whitelist WHERE name = ?').bind(raw).run();
+			const rows = (await env.DB.prepare('SELECT name, added FROM name_whitelist ORDER BY added DESC').all()).results ?? [];
+			return json({ names: rows });
+		}
+	}
+
 	// The owner reading what Catalogs reported.
 	if (path === '/v1/reports' && method === 'GET') {
 		const refused = await notOwner(request, env);
@@ -498,9 +603,10 @@ async function answer(request, env, ctx) {
 		const profile = whole(request.headers.get('X-Catalog-Profile'), 0, 99);
 		const own = 'EXISTS (SELECT 1 FROM members WHERE account = ?1 AND house = ?2 AND profile = ?3)';
 		await statusTable(env.DB);
+		await lookPicturesTable(env.DB);
 		const result = await env.DB.batch([
 			'DELETE FROM friends WHERE (a = ?1 OR b = ?1)',
-			...['seen', 'seen_info', 'profiles', 'looks', 'privacy', 'presence', 'status', 'avatars',
+			...['seen', 'seen_info', 'profiles', 'looks', 'look_pictures', 'privacy', 'presence', 'status', 'avatars',
 				'sync_rows', 'codes', 'friend_codes', 'activity'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
 			"DELETE FROM codes WHERE kind = 'google-yes' AND (house, profile) IN (SELECT house, profile FROM members WHERE account = ?1)",
 			'DELETE FROM messages WHERE (from_account = ?1 OR to_account = ?1)',
@@ -516,7 +622,57 @@ async function answer(request, env, ctx) {
 
 	const account = await accountOf(request, env, house);
 
+// Anti-bypass hate-speech/slur filter for public display names (global leaderboards & friends; casual swears allowed)
+const _HOMOGLYPHS = {
+	'\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x',
+	'\u0456': 'i', '\u0455': 's', '\u0458': 'j', '\u04bb': 'h', '\u0501': 'd', '\u0261': 'g', '\u03b1': 'a',
+	'\u03b5': 'e', '\u03b9': 'i', '\u03bf': 'o', '\u03c1': 'p', '\u03c5': 'u', '\u03c7': 'x', '\u03ba': 'k',
+	'\u03bd': 'v', '\u03c4': 't', '\u03bc': 'm', '\u0131': 'i', '\u00df': 'ss', '\u00f8': 'o', '\u0142': 'l'
+};
+const _LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g', '@': 'a', '$': 's', '!': 'i', '|': 'i', '+': 't', '(': 'c', '<': 'c' };
+const _HATE = ['nigger', 'nigga', 'negro', 'chink', 'gook', 'kike', 'spic', 'wetback', 'beaner', 'coon', 'darkie', 'raghead', 'towelhead', 'paki', 'jigaboo', 'sandnigger', 'faggot', 'fagget', 'fagot', 'fag', 'tranny', 'dyke', 'retard', 'retarded', 'hitler', 'nazi', 'heilhitler', 'whitepower', 'swastika', 'kkk', 'pedophile', 'pedofile', 'rapist', 'childporn', 'cpvideo'];
+const _SAFE = new Set(['class', 'classic', 'classical', 'glass', 'grass', 'brass', 'bass', 'mass', 'pass', 'passing', 'passion', 'compass', 'assist', 'assistant', 'assassin', 'assassins', 'nigeria', 'nigerian', 'niger', 'bigger', 'digger', 'trigger', 'figure', 'finger', 'night', 'knight', 'midnight', 'tonight', 'ignite', 'dignity', 'signal', 'sign', 'design', 'assign', 'benign', 'malign', 'enigma', 'spicy', 'spice', 'spices', 'spicier', 'raccoon', 'racoon', 'cocoon', 'tycoon', 'lagoon', 'balloon', 'cartoon', 'saloon', 'platoon', 'monsoon', 'baboon', 'spoon', 'moon', 'noon', 'soon', 'toon', 'grape', 'grapes', 'drape', 'scrape', 'therapist', 'pakistan', 'pakistani', 'retardant', 'retarder', 'faglord']);
+function _squash(s, n) { return s.replace(new RegExp(`([a-z])\\1{${n},}`, 'g'), (_, c) => c.repeat(n)); }
+function hasBadWord(name) {
+	if (!name || typeof name !== 'string') return false;
+	const raw = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '').toLowerCase();
+	let norm = '';
+	for (const ch of raw) norm += _HOMOGLYPHS[ch] ?? _LEET[ch] ?? ch;
+	const tokens = norm.split(/[^a-z]+/).filter(Boolean);
+	if (tokens.some((t) => t === 'kys')) return true;
+	const stripped = norm.replace(/[^a-z]/g, '');
+	const c2 = _squash(stripped, 2);
+	const c1 = _squash(stripped, 1);
+	const unsafe = tokens.filter((t) => !_SAFE.has(t) && !_SAFE.has(_squash(t, 2))).join('');
+	const u2 = _squash(unsafe, 2);
+	const u1 = _squash(unsafe, 1);
+	const onlySafe = tokens.length > 0 && tokens.every((t) => _SAFE.has(t));
+	for (const s of _HATE) {
+		const s2 = _squash(s, 2);
+		const s1 = _squash(s, 1);
+		if (u2.includes(s2) || u1.includes(s1)) return true;
+		if (s.length >= 4 && !onlySafe && (c2.includes(s2) || c1.includes(s1))) return true;
+	}
+	return false;
+}
+function maskDisplayName(name) { return hasBadWord(name) ? '***' : name; }
+/** Names the owner let through the filter (Settings → Owner → Name whitelist), lowercased. */
+async function nameWhitelist(db) {
+	try {
+		await db.prepare('CREATE TABLE IF NOT EXISTS name_whitelist (name TEXT PRIMARY KEY, added INTEGER NOT NULL)').run();
+		const rows = (await db.prepare('SELECT name FROM name_whitelist').all()).results ?? [];
+		return new Set(rows.map((r) => String(r.name).toLowerCase()));
+	} catch {
+		return new Set();
+	}
+}
+/** A name as other people see it: masked when flagged, unless whitelisted. Answers carry nameChecked so Catalog doesn't mask it again. */
+function shownName(name, allowed) { return allowed.has(String(name ?? '').trim().toLowerCase()) ? name : maskDisplayName(name); }
+/** A link someone else wrote, kept only when it's a page inside Catalog ("javascript:" or another site would run or open from Home). */
+function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/.test(href) && !/[\\\s]/.test(href) ? href : ''; }
+
 	// The name and picture friends see. Either can be sent alone; picture '' takes it away.
+	// Users keep and see their own name; flagged names are only masked to '***' for other users on leaderboards/friends.
 	if (is('PUT', '/v1/me')) {
 		const sent = await body(request, 120 * 1024);
 		const name = text(sent.name, 30);
@@ -667,10 +823,11 @@ async function answer(request, env, ctx) {
 					'EXISTS (SELECT 1 FROM friend_requests r WHERE r.from_account = ?1 AND r.to_account = a.id) AS requested ' +
 					'FROM friends f1 JOIN friends f2 ON f2.a = f1.b JOIN accounts a ON a.id = f2.b JOIN accounts via ON via.id = f1.b LEFT JOIN avatars v ON v.account = a.id ' +
 					'WHERE f1.a = ?1 AND f2.b != ?1 AND f2.b NOT IN (SELECT b FROM friends WHERE a = ?1) ' +
-					// (Not through a friend who keeps their friends to themselves.)
+					// (Not through or to anyone who keeps their friends to themselves.)
 					'AND f1.b NOT IN (SELECT account FROM privacy WHERE hide_friends = 1) ' +
+					'AND f2.b NOT IN (SELECT account FROM privacy WHERE hide_friends = 1) ' +
 					'AND f2.b NOT IN (SELECT from_account FROM friend_requests WHERE to_account = ?1) ' +
-					'GROUP BY a.id ORDER BY mutual DESC, a.name LIMIT 12'
+					'GROUP BY a.id HAVING count(DISTINCT f1.b) >= 2 ORDER BY mutual DESC, a.name LIMIT 12'
 			).bind(account.id)
 		]);
 		// (Codes for friends who never made one, at most a few at a time.)
@@ -743,11 +900,11 @@ async function answer(request, env, ctx) {
 		return json({ ok: true });
 	}
 
-	// What this account watched lately, for its friends' feed: its newest 20, replaced whole.
+	// What this account watched lately, for its friends' feed: its newest 48 (20 before Catalog 4.15), replaced whole.
 	if (is('PUT', '/v1/activity')) {
 		const sent = await body(request, 64 * 1024);
 		const items = (Array.isArray(sent.items) ? sent.items : [])
-			.slice(0, 20)
+			.slice(0, 48)
 			.map((i) => ({
 				key: text(i?.key, 40),
 				title: text(i?.title, 120),
@@ -766,6 +923,14 @@ async function answer(request, env, ctx) {
 		await env.DB.prepare('INSERT INTO activity (account, items, updated) VALUES (?, ?, ?) ON CONFLICT (account) DO UPDATE SET items = excluded.items, updated = excluded.updated')
 			.bind(account.id, JSON.stringify(items), Date.now())
 			.run();
+		// The profile's extra numbers (Catalog 4.15): 12 months, top genre, decade, average rating.
+		const stats = statsOf(sent.stats);
+		if (stats) {
+			await statsTable(env.DB);
+			await env.DB.prepare('INSERT INTO profile_stats (account, stats, updated) VALUES (?, ?, ?) ON CONFLICT (account) DO UPDATE SET stats = excluded.stats, updated = excluded.updated')
+				.bind(account.id, JSON.stringify(stats), Date.now())
+				.run();
+		}
 		return json({ ok: true, kept: items.length });
 	}
 	if (is('GET', '/v1/activity')) {
@@ -774,7 +939,8 @@ async function answer(request, env, ctx) {
 		)
 			.bind(account.id)
 			.all();
-		return json({ friends: rows.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, items: JSON.parse(r.items) })) });
+		// The feed shows each friend's newest 20, as before (profiles show up to 48).
+		return json({ friends: rows.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, items: JSON.parse(r.items).slice(0, 20) })) });
 	}
 	const friendId = path.match(/^\/v1\/friends\/([A-Z0-9]{16})$/);
 	if (friendId && method === 'DELETE') {
@@ -790,11 +956,12 @@ async function answer(request, env, ctx) {
 		const sent = await body(request);
 		const what = {
 			title: text(sent.title, 120),
-			type: sent.type === 'tv' ? 'tv' : 'movie',
+			// Manga too (Catalog 4.15): friends see "Reading", and its cover from the manga sites.
+			type: sent.type === 'tv' || sent.type === 'manga' ? sent.type : 'movie',
 			year: text(String(sent.year ?? ''), 4),
 			season: whole(sent.season, 0, 999),
 			episode: whole(sent.episode, 0, 9999),
-			poster: /^https:\/\/image\.tmdb\.org\//.test(sent.poster ?? '') ? text(sent.poster, 200) : '',
+			poster: /^https:\/\/(image\.tmdb\.org\/|s4\.anilist\.co\/file\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/)/.test(sent.poster ?? '') ? text(sent.poster, 300) : '',
 			// The watch-together room they're in, when they let friends watch along.
 			room: /^[A-Z0-9]{6}$/.test(sent.room ?? '') ? sent.room : ''
 		};
@@ -849,13 +1016,14 @@ async function answer(request, env, ctx) {
 		return json({ ok: true, written: writes.length });
 	}
 
-	// This account's bests and its friends' (only friends who have any).
+	// Global leaderboard across all Catalog users (display-only; offensive names masked to '***').
 	if (is('GET', '/v1/games')) {
 		await gamesTable(env.DB);
 		const [people, rows] = await env.DB.batch([
-			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM friends f JOIN accounts a ON a.id = f.b LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE f.a = ?').bind(account.id),
-			env.DB.prepare("SELECT account, board, best, at FROM game_bests WHERE board != 'freeze|mine' AND (account = ?1 OR account IN (SELECT b FROM friends WHERE a = ?1))").bind(account.id)
+			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM accounts a LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE a.id IN (SELECT DISTINCT account FROM game_bests WHERE board != \'freeze|mine\' AND best > 0)'),
+			env.DB.prepare("SELECT account, board, best, at FROM game_bests WHERE board != 'freeze|mine' AND best > 0")
 		]);
+		const allowed = await nameWhitelist(env.DB);
 		const bests = new Map();
 		const bestAt = new Map();
 		for (const r of rows.results) {
@@ -869,8 +1037,8 @@ async function answer(request, env, ctx) {
 		return json({
 			me: { id: account.id, name: account.name, avatar: account.avatar ?? 0, bests: bests.get(account.id) ?? {} },
 			friends: people.results
-				.filter((r) => bests.has(r.id))
-				.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id), bestAt: bestAt.get(r.id) ?? {} }))
+				.filter((r) => r.id !== account.id && bests.has(r.id))
+				.map((r) => ({ id: r.id, name: shownName(r.name, allowed), nameChecked: true, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id), bestAt: bestAt.get(r.id) ?? {} }))
 		});
 	}
 
@@ -1027,6 +1195,39 @@ async function answer(request, env, ctx) {
 		return json({ ok: true });
 	}
 
+	// The pictures in this account's look for friends' "Try their look" (Catalog 4.15,
+	// src/lib/lookPictures.ts): a background or picture logo as a data: address, '' takes it away.
+	// Answers the number friends ask for it by (the time, like a banner's).
+	const lookPictureUp = path.match(/^\/v1\/look-picture\/(background|logo)$/);
+	if (lookPictureUp && method === 'PUT') {
+		const sent = await body(request, BANNER_MOST + 4 * 1024);
+		const image = typeof sent.image === 'string' ? sent.image : null;
+		if (image === null) return bad(400, 'No picture');
+		await lookPicturesTable(env.DB);
+		if (image === '') {
+			await env.DB.prepare('DELETE FROM look_pictures WHERE account = ? AND kind = ?').bind(account.id, lookPictureUp[1]).run();
+			return json({ ok: true, rev: 0 });
+		}
+		if (image.length > BANNER_MOST || !BANNER.test(image)) return bad(400, "That picture can't be used");
+		const rev = Date.now();
+		await env.DB.prepare('INSERT INTO look_pictures (account, kind, image, rev) VALUES (?, ?, ?, ?) ON CONFLICT (account, kind) DO UPDATE SET image = excluded.image, rev = excluded.rev')
+			.bind(account.id, lookPictureUp[1], image, rev)
+			.run();
+		return json({ ok: true, rev });
+	}
+
+	// Someone's look picture: only for themselves and their friends, like a banner.
+	const lookPictureOf = path.match(/^\/v1\/look-picture\/([A-Z0-9]{16})\/(background|logo)$/);
+	if (lookPictureOf && method === 'GET') {
+		if (!(await knownAs(lookPictureOf[1]))) return bad(403, 'Not a friend');
+		await lookPicturesTable(env.DB);
+		const row = await env.DB.prepare('SELECT image FROM look_pictures WHERE account = ? AND kind = ?').bind(lookPictureOf[1], lookPictureOf[2]).first();
+		const parts = row?.image ? BANNER.exec(row.image) : null;
+		if (!parts) return bad(404, 'No picture');
+		const bytes = Uint8Array.from(atob(parts[2]), (c) => c.charCodeAt(0));
+		return new Response(bytes, { headers: { 'Content-Type': `image/${parts[1]}`, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
+	}
+
 	// Someone's banner: only for themselves and their friends.
 	const bannerOf = path.match(/^\/v1\/banner\/([A-Z0-9]{16})$/);
 	if (bannerOf && method === 'GET') {
@@ -1047,7 +1248,8 @@ async function answer(request, env, ctx) {
 		const hidden = them !== account.id && kept.hideProfile;
 		if (hidden && person[2] === 'library') return bad(403, 'They keep their library to themselves');
 		if (person[2] === 'profile') {
-			const [who, about, counts, top, lately, now, mutual] = await env.DB.batch([
+			await statsTable(env.DB);
+			const [who, about, counts, top, lately, now, mutual, statsRow] = await env.DB.batch([
 				env.DB.prepare(
 					'SELECT a.id, a.name, a.created, v.rev AS avatar, l.name_style, l.banner_rev FROM accounts a LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE a.id = ?'
 				).bind(them),
@@ -1061,7 +1263,14 @@ async function answer(request, env, ctx) {
 				).bind(them),
 				env.DB.prepare('SELECT items FROM activity WHERE account = ?').bind(them),
 				env.DB.prepare('SELECT what FROM presence WHERE account = ? AND at > ?').bind(them, Date.now() - 3 * MINUTE),
-				env.DB.prepare('SELECT count(*) AS n FROM friends f1 JOIN friends f2 ON f2.b = f1.b WHERE f1.a = ? AND f2.a = ?').bind(account.id, them)
+				kept.hideFriends && them !== account.id
+					? env.DB.prepare('SELECT 0 AS n')
+					: env.DB.prepare(
+						'SELECT count(*) AS n FROM friends f1 JOIN friends f2 ON f2.b = f1.b ' +
+							'WHERE f1.a = ? AND f2.a = ? ' +
+							'AND f1.b NOT IN (SELECT account FROM privacy WHERE hide_friends = 1)'
+					).bind(account.id, them),
+				env.DB.prepare('SELECT stats FROM profile_stats WHERE account = ?').bind(them)
 			]);
 			const row = who.results[0];
 			if (!row) return bad(404, 'No such person');
@@ -1073,7 +1282,8 @@ async function answer(request, env, ctx) {
 				favorites = JSON.parse(said?.favorites ?? '[]');
 			} catch {}
 			try {
-				recent = JSON.parse(lately.results[0]?.items ?? '[]').slice(0, 10);
+				// Up to 48 (10 before Catalog 4.15): profiles show two rows and Show more.
+				recent = JSON.parse(lately.results[0]?.items ?? '[]').slice(0, 48);
 			} catch {}
 			// Hidden from friends: who they are, and nothing of what they watch.
 			if (hidden)
@@ -1113,6 +1323,7 @@ async function answer(request, env, ctx) {
 				counts: { total: count.total ?? 0, films: count.films ?? 0, shows: count.shows ?? 0, anime: count.anime ?? 0, rated: count.rated ?? 0 },
 				top: top.results.map((r) => ({ key: r.key, title: r.title, rating: r.rating, year: r.year ?? '', ...typeOut(r), poster: r.poster ?? '' })),
 				recent,
+				stats: statsOf(statsRow.results[0]?.stats),
 				watching: now.results[0] ? JSON.parse(now.results[0].what) : null,
 				mutual: them === account.id ? 0 : (mutual.results[0]?.n ?? 0)
 			});
@@ -1351,6 +1562,152 @@ async function answer(request, env, ctx) {
 		}
 	}
 
+	/* ---- comments (Catalog-wide per title / chapter) & notifications / friend recommendations */
+
+	if (path === '/v1/comments' || path.startsWith('/v1/comments/') || path === '/v1/recommendations' || path === '/v1/notifications' || path === '/v1/notifications/read') {
+		await ensureCommunityTables(env.DB);
+	}
+
+	if (is('GET', '/v1/comments')) {
+		const tkey = text(url.searchParams.get('tkey') ?? '', 180);
+		if (!tkey) return bad(400, 'Missing tkey');
+		const sort = url.searchParams.get('sort') === 'new' ? 'new' : 'top';
+		const rows = await env.DB.prepare(
+			'SELECT c.id, c.tkey, c.parent_id AS parentId, c.account, c.body, c.rating, c.spoiler, c.at, ' +
+				'a.name, v.rev AS avatar, l.name_style, ' +
+				'(SELECT count(*) FROM comment_votes cv WHERE cv.comment_id = c.id) AS votes, ' +
+				'EXISTS (SELECT 1 FROM comment_votes cv WHERE cv.comment_id = c.id AND cv.account = ?2) AS voted ' +
+				'FROM comments c JOIN accounts a ON a.id = c.account ' +
+				'LEFT JOIN avatars v ON v.account = c.account LEFT JOIN looks l ON l.account = c.account ' +
+				'WHERE c.tkey = ?1 AND c.deleted = 0 ' +
+				(sort === 'new' ? 'ORDER BY c.at DESC LIMIT 200' : 'ORDER BY votes DESC, c.at DESC LIMIT 200')
+		).bind(tkey, account.id).all();
+		// Comments are seen by every Catalog user, so flagged names are masked here as on the leaderboards.
+		const allowed = await nameWhitelist(env.DB);
+		return json({
+			comments: (rows.results ?? []).map((r) => ({
+				id: r.id,
+				parentId: r.parentId ?? null,
+				account: r.account,
+				name: r.account === account.id ? r.name : shownName(r.name, allowed),
+				nameChecked: true,
+				avatar: r.avatar ?? 0,
+				nameStyle: lookOf(r.name_style),
+				body: r.body,
+				rating: r.rating ?? null,
+				spoiler: Boolean(r.spoiler),
+				at: r.at,
+				votes: Number(r.votes ?? 0),
+				voted: Boolean(r.voted),
+				mine: r.account === account.id
+			}))
+		});
+	}
+
+	if (is('POST', '/v1/comments')) {
+		const sent = await body(request, 16 * 1024);
+		const tkey = text(sent.tkey ?? '', 180);
+		const commentBody = text(sent.body ?? '', 1200);
+		const parentId = Number.isInteger(Number(sent.parentId)) && Number(sent.parentId) > 0 ? Number(sent.parentId) : null;
+		const rating = typeof sent.rating === 'number' && Number.isFinite(sent.rating) ? Math.max(0, Math.min(10, sent.rating)) : null;
+		const spoiler = sent.spoiler ? 1 : 0;
+		if (!tkey || !commentBody) return bad(400, 'Write a comment first');
+		if (!(await allowed(env, `comment:${account.id}`, 60))) return bad(429, 'Too many comments today');
+		const now = Date.now();
+		const res = await env.DB.prepare(
+			'INSERT INTO comments (tkey, parent_id, account, body, rating, spoiler, at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+		).bind(tkey, parentId, account.id, commentBody, rating, spoiler, now).run();
+		const id = Number(res.meta?.last_row_id ?? 0);
+		if (parentId) {
+			const parent = await env.DB.prepare('SELECT account FROM comments WHERE id = ? AND deleted = 0').bind(parentId).first();
+			if (parent && parent.account !== account.id) {
+				await env.DB.prepare(
+					'INSERT INTO notifications (to_account, from_account, kind, tkey, title, poster, href, note, comment_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+				).bind(
+					parent.account, account.id, 'reply', tkey,
+					text(sent.title ?? '', 160), text(sent.poster ?? '', 300), text(sent.href ?? '', 300),
+					// (A spoiler's words stay out of the card on their Home: the comment hides them.)
+					spoiler ? 'Spoiler' : commentBody.slice(0, 180), id, now
+				).run();
+			}
+		}
+		return json({ ok: true, id, at: now });
+	}
+
+	const voteMatch = path.match(/^\/v1\/comments\/(\d+)\/vote$/);
+	if (voteMatch && method === 'POST') {
+		const cid = Number(voteMatch[1]);
+		const existing = await env.DB.prepare('SELECT 1 FROM comment_votes WHERE comment_id = ? AND account = ?').bind(cid, account.id).first();
+		if (existing) {
+			await env.DB.prepare('DELETE FROM comment_votes WHERE comment_id = ? AND account = ?').bind(cid, account.id).run();
+		} else {
+			await env.DB.prepare('INSERT OR IGNORE INTO comment_votes (comment_id, account, at) VALUES (?, ?, ?)').bind(cid, account.id, Date.now()).run();
+		}
+		const count = await env.DB.prepare('SELECT count(*) AS n FROM comment_votes WHERE comment_id = ?').bind(cid).first();
+		return json({ ok: true, voted: !existing, votes: Number(count?.n ?? 0) });
+	}
+
+	const delComment = path.match(/^\/v1\/comments\/(\d+)$/);
+	if (delComment && method === 'DELETE') {
+		const cid = Number(delComment[1]);
+		await env.DB.prepare('UPDATE comments SET deleted = 1 WHERE id = ? AND account = ?').bind(cid, account.id).run();
+		return json({ ok: true });
+	}
+
+	if (is('POST', '/v1/recommendations')) {
+		const sent = await body(request, 8 * 1024);
+		const to = /^[A-Z0-9]{16}$/.test(sent.to ?? '') ? sent.to : '';
+		const title = text(sent.title ?? '', 160);
+		const href = text(sent.href ?? '', 300);
+		if (!to || to === account.id || !title || !href) return bad(400, 'Missing recommendation details');
+		const isFriend = await env.DB.prepare('SELECT 1 FROM friends WHERE a = ? AND b = ?').bind(account.id, to).first();
+		if (!isFriend) return bad(403, 'You can only recommend to friends');
+		if (!(await allowed(env, `rec:${account.id}`, 40))) return bad(429, 'Too many recommendations today');
+		await env.DB.prepare(
+			'INSERT INTO notifications (to_account, from_account, kind, tkey, title, poster, href, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+		).bind(
+			to, account.id, 'recommend', text(sent.tkey ?? '', 180), title,
+			text(sent.poster ?? '', 300), href, text(sent.note ?? '', 240), Date.now()
+		).run();
+		return json({ ok: true });
+	}
+
+	if (is('GET', '/v1/notifications')) {
+		const rows = await env.DB.prepare(
+			'SELECT n.id, n.kind, n.tkey, n.title, n.poster, n.href, n.note, n.comment_id AS commentId, n.at, n.seen, ' +
+				'a.id AS fromId, a.name AS fromName, v.rev AS fromAvatar, l.name_style ' +
+				'FROM notifications n JOIN accounts a ON a.id = n.from_account ' +
+				'LEFT JOIN avatars v ON v.account = n.from_account LEFT JOIN looks l ON l.account = n.from_account ' +
+				'WHERE n.to_account = ? ORDER BY n.at DESC LIMIT 40'
+		).bind(account.id).all();
+		const allowed = await nameWhitelist(env.DB);
+		const items = (rows.results ?? []).map((r) => ({
+			id: r.id,
+			kind: r.kind,
+			tkey: r.tkey || '',
+			title: r.title || '',
+			poster: /^https:\/\/[^\s"'<>]+$/.test(r.poster ?? '') ? r.poster : null,
+			href: insideCatalog(r.href),
+			note: r.note || '',
+			commentId: r.commentId ?? null,
+			at: r.at,
+			seen: Boolean(r.seen),
+			from: { id: r.fromId, name: shownName(r.fromName, allowed), nameChecked: true, avatar: r.fromAvatar ?? 0, nameStyle: lookOf(r.name_style) }
+		}));
+		return json({ items, unread: items.filter((i) => !i.seen).length });
+	}
+
+	if (is('POST', '/v1/notifications/read')) {
+		const sent = await body(request, 2048);
+		const id = Number(sent.id);
+		if (Number.isInteger(id) && id > 0) {
+			await env.DB.prepare('UPDATE notifications SET seen = 1 WHERE id = ? AND to_account = ?').bind(id, account.id).run();
+		} else {
+			await env.DB.prepare('UPDATE notifications SET seen = 1 WHERE to_account = ?').bind(account.id).run();
+		}
+		return json({ ok: true });
+	}
+
 	/* ---- problem reports */
 
 	if (is('POST', '/v1/reports')) {
@@ -1513,6 +1870,44 @@ const USAGE_FEATURES_TABLE = 'CREATE TABLE IF NOT EXISTS usage_features (day TEX
 
 /** The statuses someone can pick beside My profile. */
 const STATUSES = ['online', 'away', 'dnd', 'invisible'];
+/** A profile's extra numbers (PUT /v1/activity `stats`), made by the worker itself like the status table. */
+const STATS_TABLE = 'CREATE TABLE IF NOT EXISTS profile_stats (account TEXT PRIMARY KEY, stats TEXT NOT NULL, updated INTEGER NOT NULL)';
+let statsTableMade = false;
+async function statsTable(db) {
+	if (statsTableMade) return;
+	await db.prepare(STATS_TABLE).run();
+	statsTableMade = true;
+}
+/** The pictures in someone's look (PUT/GET /v1/look-picture), made by the worker itself like the stats table. */
+const LOOK_PICTURES_TABLE = 'CREATE TABLE IF NOT EXISTS look_pictures (account TEXT NOT NULL, kind TEXT NOT NULL, image TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (account, kind))';
+let lookPicturesTableMade = false;
+async function lookPicturesTable(db) {
+	if (lookPicturesTableMade) return;
+	await db.prepare(LOOK_PICTURES_TABLE).run();
+	lookPicturesTableMade = true;
+}
+/** The stats a Catalog sent, kept to what they should be, or null. */
+function statsOf(value) {
+	let v = value;
+	if (typeof v === 'string') {
+		try {
+			v = JSON.parse(v);
+		} catch {
+			return null;
+		}
+	}
+	if (!v || typeof v !== 'object' || !Array.isArray(v.months) || v.months.length !== 12) return null;
+	if (typeof v.end !== 'string' || !/^\d{4}-\d{2}$/.test(v.end)) return null;
+	const avg = v.avg === null || v.avg === undefined || !Number.isFinite(Number(v.avg)) ? null : Math.round(Math.max(0, Math.min(10, Number(v.avg))) * 10) / 10;
+	return {
+		months: v.months.map((n) => Math.max(0, Math.min(9999, Math.round(Number(n) || 0)))),
+		end: v.end,
+		genre: typeof v.genre === 'string' ? v.genre.slice(0, 30) : '',
+		decade: typeof v.decade === 'string' && /^\d{4}s$/.test(v.decade) ? v.decade : '',
+		avg
+	};
+}
+
 const STATUS_TABLE = 'CREATE TABLE IF NOT EXISTS status (account TEXT PRIMARY KEY, status TEXT NOT NULL, seen INTEGER NOT NULL)';
 let statusTableMade = false;
 /** A server put online before its database had the status table makes it itself (once per copy). */
@@ -1528,6 +1923,18 @@ async function statusTable(db) {
  * "freeze|hard", "freeze-day". Made by the worker itself, like the status table.
  */
 const GAMES_TABLE = 'CREATE TABLE IF NOT EXISTS game_bests (account TEXT NOT NULL, board TEXT NOT NULL, best INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, board))';
+let communityReady = false;
+async function ensureCommunityTables(db) {
+	if (communityReady) return;
+	await db.batch([
+		db.prepare('CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, tkey TEXT NOT NULL, parent_id INTEGER, account TEXT NOT NULL, body TEXT NOT NULL, rating REAL, spoiler INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)'),
+		db.prepare('CREATE INDEX IF NOT EXISTS comments_tkey_at ON comments (tkey, at DESC)'),
+		db.prepare('CREATE TABLE IF NOT EXISTS comment_votes (comment_id INTEGER NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (comment_id, account))'),
+		db.prepare('CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, to_account TEXT NOT NULL, from_account TEXT NOT NULL, kind TEXT NOT NULL, tkey TEXT, title TEXT, poster TEXT, href TEXT, note TEXT, comment_id INTEGER, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)'),
+		db.prepare('CREATE INDEX IF NOT EXISTS notifications_to ON notifications (to_account, seen, at DESC)')
+	]);
+	communityReady = true;
+}
 const GAME_BOARD = /^[a-z][a-z-]{0,20}(\|[a-z0-9 &'+-]{1,30}){0,2}$/;
 let gamesTableMade = false;
 async function gamesTable(db) {

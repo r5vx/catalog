@@ -5,11 +5,13 @@
 	import SourceHealth from './SourceHealth.svelte';
 	import Inventory from './Inventory.svelte';
 	import Reports from './Reports.svelte';
+	import NameWhitelist from './NameWhitelist.svelte';
 
 	const TABS = [
 		{ id: 'reports', label: 'Problem reports' },
 		{ id: 'inventory', label: 'Inventory' },
 		{ id: 'sources', label: 'Sources' },
+		{ id: 'whitelist', label: 'Name whitelist' },
 		{ id: 'server', label: 'Server use' }
 	] as const;
 	type Tab = (typeof TABS)[number]['id'];
@@ -62,6 +64,8 @@
 		<Inventory />
 	{:else if tab === 'sources'}
 		<SourceHealth />
+	{:else if tab === 'whitelist'}
+		<NameWhitelist />
 	{:else}
 		<ServerUse />
 	{/if}

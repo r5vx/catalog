@@ -16,10 +16,13 @@ import { omdbConfigured } from '$lib/server/metadata/omdb';
 import { parseEntryForm } from '$lib/server/form';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { safeBack } from '$lib/back';
+import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { nextAirOf } from '$lib/server/nextAirs';
 import { homeBackdropFor } from '$lib/server/thisWeek';
 import { playsAsFilm } from '$lib/watchType';
+import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
+import { currentProfile } from '$lib/server/profile';
 import type { PageServerLoad, Actions } from './$types';
 
 const verifiedSources = new Set<number>();
@@ -66,11 +69,21 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		? await Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 80).unref?.())])
 		: null;
 
+	const isAnime = entry.source === 'anilist' || cat?.slug === 'anime';
+	const mangaSource = isAnime
+		? mangaForAnime(entry.title, entry.source === 'anilist' && entry.sourceId ? Number(entry.sourceId) || undefined : undefined)
+		: Promise.resolve(null);
+
 	return {
 		// The saved details show straight away; this checks the match meanwhile (the page reloads if it was fixed).
 		rechecked: verifySource(entry),
 		// Set when opened from somewhere other than the library (a watch order, say).
 		back: safeBack(url.searchParams.get('back')),
+		hiddenFromFriends: isHiddenFromFriends(currentProfile(), {
+			title: entry.title,
+			key: entry.sourceId ? `${entry.source}:${entry.sourceId}` : undefined
+		}),
+		showHideButton: onlineSwitches().hideButton,
 		// A caught-up show's next episode as last asked of TMDB (nextAirs.ts), over the stored one.
 		entry: { ...entry, nextAirDate: nextAirOf(entry.title, entry.year)?.date ?? entry.nextAirDate },
 		heroBackdrop: initialHeroArt?.url ?? null,
@@ -79,7 +92,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		categories,
 		cast: castForEntry(entry.id),
 		tags: tagsForEntry(entry.id),
-		scoresAvailable: omdbConfigured()
+		scoresAvailable: omdbConfigured(),
+		mangaSource
 	};
 };
 

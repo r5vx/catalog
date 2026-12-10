@@ -7,20 +7,27 @@ import TvScreen from '$lib/tv/TvScreen.svelte';
 	const KINDS = [
 		{ cat: 'movies', label: 'Movies' },
 		{ cat: 'tv', label: 'TV Shows' },
-		{ cat: 'anime', label: 'Anime' }
+		{ cat: 'anime', label: 'Anime' },
+		{ cat: 'manga', label: 'Manga & Webtoons' }
 	];
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	const rows = $derived<TileRow[]>([
-		{ label: 'Watching', tiles: data.library.filter((item) => item.status === 'watching').map(fromLibrary) },
-		{ label: 'Want to watch', tiles: data.library.filter((item) => item.status === 'planned').map(fromLibrary) },
-		{ label: 'Watched', tiles: data.library.filter((item) => isWatched(item.status)).map(fromLibrary) }
-	]);
+	const rows = $derived<TileRow[]>(
+		data.isManga
+			? (data.mangaReading.length ? [{ label: 'Reading', tiles: data.mangaReading }] : [])
+			: [
+				{ label: 'Watching', tiles: data.library.filter((item) => item.status === 'watching').map(fromLibrary) },
+				{ label: 'Want to watch', tiles: data.library.filter((item) => item.status === 'planned').map(fromLibrary) },
+				{ label: 'Watched', tiles: data.library.filter((item) => isWatched(item.status)).map(fromLibrary) }
+			]
+	);
 
 	const later = $derived(
-		data.shelves.then((shelves) => shelves.map((shelf) => ({ label: shelf.label, tiles: shelf.results.map(fromResult) })))
+		data.isManga
+			? data.mangaShelves
+			: data.shelves.then((shelves) => shelves.map((shelf) => ({ label: shelf.label, tiles: shelf.results.map(fromResult) })))
 	);
 </script>
 

@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
 	import { watchHref } from '$lib/friendLinks';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { SearchResult } from '$lib/server/metadata/types';
 
 	/**
@@ -16,14 +17,17 @@
 	 * random anime (any of TMDB's, not only popular ones; off unless turned on); leave out what's
 	 * in the library (on); only the genre Browse is showing. Those are kept in settings.
 	 */
-	type Kind = 'movies' | 'tv' | 'anime';
+	type Kind = 'movies' | 'tv' | 'anime' | 'comics';
+	type BrowsePick = { href: string; title: string; posterUrl: string | null; year?: number; kind?: string; overview?: string; externalRating?: number };
 	type Phase = 'idle' | 'shaking' | 'opening' | 'shown' | 'failed';
-	let { cat = '', genre = null, genreName = '' }: { cat?: string; genre?: number | null; genreName?: string } = $props();
+	let { cat = '', genre = null, genreName = '', genreOptions = [] }: { cat?: string; genre?: number | null; genreName?: string; genreOptions?: { value: string; label: string }[] } = $props();
+	const fixedKind = $derived(cat === 'actors' ? 'actors' : null);
 
 	const KINDS: { value: Kind; label: string }[] = [
 		{ value: 'movies', label: 'Movie' },
 		{ value: 'tv', label: 'TV show' },
-		{ value: 'anime', label: 'Anime' }
+		{ value: 'anime', label: 'Anime' },
+		{ value: 'comics', label: 'Manga & Webtoons' }
 	];
 
 	let open = $state(false);
@@ -35,8 +39,9 @@
 	let quick = $state(false);
 	let leaveOutLibrary = $state(true);
 	let useGenre = $state(true);
+	let pickedGenre = $state('');
 	// (Raw: a $state object is a proxy, and `pick === found` below was never true, so it never settled.)
-	let pick = $state.raw<SearchResult | null>(null);
+	let pick = $state.raw<SearchResult | BrowsePick | null>(null);
 	let problem = $state('');
 	/** What it was added to the library as ('' not yet), or a problem doing so. */
 	let added = $state('');
@@ -58,7 +63,8 @@
 	});
 
 	const isFilm = (result: SearchResult) => result.sourceId.startsWith('movie:') || (!result.sourceId.startsWith('tv:') && result.categorySlug === 'movies');
-	const link = (result: SearchResult) => `/title/${result.source}/${encodeURIComponent(result.sourceId)}?back=${encodeURIComponent(here)}`;
+	const link = (result: SearchResult | BrowsePick) => 'href' in result ? result.href + (result.href.includes('?') ? '&' : '?') + 'back=' + encodeURIComponent(here)
+		: `/title/${result.source}/${encodeURIComponent(result.sourceId)}?back=${encodeURIComponent(here)}`;
 	const watchLink = (result: SearchResult) => watchHref({ title: result.title, type: isFilm(result) ? 'movie' : 'tv', year: result.year });
 
 	onMount(() => {
@@ -70,15 +76,20 @@
 
 	async function openWindow() {
 		open = true;
-		// The part of Browse you're in (anime while browsing anime), unless the last ones picked have
-		// it among them; else the last ones picked.
-		const here: Kind | null = cat === 'tv' || cat === 'anime' || cat === 'movies' ? cat : null;
+		// On Browse → Everything (!cat or cat === 'all'), default to all 4 categories;
+		// on a specific tab, ensure that tab is included; otherwise restore last selection.
+		const here: Kind | null = cat === 'tv' || cat === 'anime' || cat === 'movies' || cat === 'comics' ? cat : null;
 		const last = saved?.kinds?.length ? saved.kinds : (['movies'] as Kind[]);
-		kinds = here && !last.includes(here) ? [here] : [...last];
+		kinds = !cat || cat === 'all'
+			? (['movies', 'tv', 'anime', 'comics'] as Kind[])
+			: here && !last.includes(here) ? [here] : [...last];
 		deep = saved?.deep ?? false;
 		quick = saved?.quick ?? false;
 		leaveOutLibrary = !(saved?.library ?? false);
 		useGenre = true;
+		pickedGenre = cat === 'comics'
+			? (page.url.searchParams.get('genre') ?? '')
+			: (genre ? String(genre) : '');
 		newBoxColor();
 		newBoxColor();
 		reset();
@@ -134,20 +145,40 @@
 	async function roll() {
 		if (phase === 'shaking' || phase === 'opening') return;
 		if (phase === 'shown') newBoxColor();
-		reset();
+		const keepShown = quick && pick !== null;
+		if (keepShown) {
+			rollAsked++;
+			problem = '';
+			added = '';
+		} else {
+			reset();
+		}
 		const mine = rollAsked;
-		phase = 'shaking';
+		if (!keepShown) phase = 'shaking';
 		// One of the kinds on, each as likely as the others.
 		const kind = kinds[Math.floor(Math.random() * kinds.length)] ?? 'movies';
-		const params = new URLSearchParams({ kind });
-		if (genre && useGenre) params.set('genre', String(genre));
+		const params = new URLSearchParams({ kind: fixedKind ?? kind });
+		if (kind === 'comics') {
+			for (const key of ['q', 'genre', 'genres', 'xgenres', 'tags', 'xtags', 'status', 'from', 'to', 'year', 'sort']) {
+				const value = page.url.searchParams.get(key);
+				if (value) params.set(key, value);
+			}
+			const type = page.url.searchParams.get('kind');
+			if (type) params.set('type', type);
+			if (pickedGenre) params.set('genre', pickedGenre);
+			else params.delete('genre');
+		} else if (pickedGenre) {
+			params.set('genre', pickedGenre);
+		} else if (genre && useGenre) {
+			params.set('genre', String(genre));
+		}
 		if (deep) params.set('deep', '1');
 		if (!leaveOutLibrary) params.set('library', '1');
 		const asked = fetch(`/api/browse/random?${params}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then(async (answer) => {
-				const found = (answer?.pick ?? null) as SearchResult | null;
-				if (found) await preload(found.posterUrl);
+				const found = (answer?.pick ?? null) as SearchResult | BrowsePick | null;
+				if (found && !quick) await preload(found.posterUrl);
 				return found;
 			})
 			.catch(() => null);
@@ -170,7 +201,7 @@
 	}
 
 	async function addAs(status: 'planned' | 'completed') {
-		if (!pick || adding) return;
+		if (!pick || 'href' in pick || adding) return;
 		adding = true;
 		const response = await fetch('/api/add', {
 			method: 'POST',
@@ -296,12 +327,12 @@
 								</span>
 								{#if pick.overview}<p class="overview">{pick.overview}</p>{/if}
 								<div class="row">
-									<a href={watchLink(pick)} class="btn btn-primary" onclick={close}>{t('Watch now')}</a>
+									{#if !('href' in pick)}<a href={watchLink(pick)} class="btn btn-primary" onclick={close}>{t('Watch now')}</a>{/if}
 									<a href={link(pick)} class="btn" onclick={close}>{t('Open')}</a>
 								</div>
-								{#if added}
+								{#if !('href' in pick) && added}
 									<p class="added">{added}</p>
-								{:else}
+								{:else if !('href' in pick)}
 									<div class="row">
 										<button type="button" class="btn" disabled={adding} onclick={() => addAs('planned')}>{t('Want to watch')}</button>
 										<button type="button" class="btn" disabled={adding} onclick={() => addAs('completed')}>{t('Completed')}</button>
@@ -320,6 +351,7 @@
 
 			<div class="choices">
 				<!-- One or more: it picks from all the ones on. -->
+				{#if !fixedKind}
 				<div class="kinds" role="group" aria-label="What kind">
 					{#each KINDS as option (option.value)}
 						<button type="button" class="kind" class:on={kinds.includes(option.value)} aria-pressed={kinds.includes(option.value)} onclick={() => toggleKind(option.value)}>
@@ -327,11 +359,27 @@
 						</button>
 					{/each}
 				</div>
+				{/if}
 				<div class="toggles">
+					{#if !fixedKind}
 					<label><input type="checkbox" bind:checked={deep} onchange={keep} /> {t('Really random (not only popular ones)')}</label>
+					{/if}
 					<label><input type="checkbox" bind:checked={quick} onchange={keep} /> {t('Skip the box')}</label>
+					{#if !fixedKind}
 					<label><input type="checkbox" bind:checked={leaveOutLibrary} onchange={keep} /> {t("Leave out what's in my library")}</label>
-					{#if genre && genreName}
+					{/if}
+					{#if fixedKind !== 'actors' && genreOptions.length > 1}
+						<div class="genre-pick">
+							<span>{t('Genre')}</span>
+							<SelectMenu
+								ariaLabel="Genre"
+								options={genreOptions}
+								value={pickedGenre}
+								direction="up"
+								onchange={(next) => (pickedGenre = next)}
+							/>
+						</div>
+					{:else if !fixedKind && genre && genreName}
 						<label><input type="checkbox" bind:checked={useGenre} /> {t('Only')} {genreName}</label>
 					{/if}
 				</div>
@@ -345,11 +393,15 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		padding: 8px 15px;
+		height: 38px;
+		box-sizing: border-box;
+		padding: 0 14px;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--radius-sm, 8px);
 		font: inherit;
+		font-size: 0.9rem;
 		font-weight: 650;
+		white-space: nowrap;
 		cursor: pointer;
 		color: var(--accent-ink);
 		background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #ffd36e));
@@ -393,7 +445,7 @@
 		position: relative;
 		width: min(640px, 100%);
 		max-height: calc(100vh - 32px);
-		overflow: auto;
+		overflow: visible;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -746,12 +798,8 @@
 	.toggles label {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
+		gap: 8px;
 		cursor: pointer;
-	}
-
-	.toggles input {
-		width: auto;
 	}
 
 	@media (max-width: 560px) {
@@ -862,6 +910,21 @@
 		from {
 			opacity: 0;
 		}
+	}
+
+	.toggles :global(.genre-pick) {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.toggles :global(.genre-pick select) {
+		padding: 4px 10px;
+		border-radius: var(--radius-sm, 6px);
+		border: 1px solid var(--rule);
+		background: var(--surface);
+		color: var(--ink);
+		font: inherit;
+		font-size: 0.85rem;
 	}
 
 	@keyframes spin {

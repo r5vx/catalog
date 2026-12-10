@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { cloud, disconnectOnline, forgetOnlineAccount, forgetProfileAnswers, forgetSyncPlaces, keepFriendsAnswer, keepMe, setSyncProfile, syncSoon } from '$lib/server/online';
+import { appLookFor, cloud, disconnectOnline, forgetOnlineAccount, forgetProfileAnswers, forgetSyncPlaces, keepFriendsAnswer, keepMe, lookSaved, setSyncProfile, syncSoon } from '$lib/server/online';
 import { libraryProfiles, setLibraryProfile, syncLibrary } from '$lib/server/librarySync';
 import { currentProfile } from '$lib/server/profile';
 import { withNicknames } from '$lib/server/friendNicknames';
@@ -40,8 +40,13 @@ const pass: RequestHandler = async ({ request, params, url }) => {
 	if (!ALLOWED.some(([method, shape]) => method === request.method && shape.test(path))) return error(404, 'No such address');
 	const body = request.method === 'GET' || request.method === 'DELETE' ? undefined : await request.json().catch(() => ({}));
 	const profile = currentProfile();
+	// A profile save carries this computer's whole look, pictures' numbers included (the page only
+	// knows its colors and fonts), so it never takes the background or logo away from friends.
+	const look = path === 'profile' && body?.nameStyle?.appLook ? await appLookFor(profile) : null;
+	if (look) body.nameStyle.appLook = look;
 	const answer = await cloud(`/v1/${path}${url.search}`, { method: request.method, body, profile });
 	if (!answer.ok) return json({ error: answer.error }, { status: answer.status || 502 });
+	if (look) lookSaved(profile, look);
 	if (path === 'account/delete') {
 		disconnectOnline(profile);
 		setSyncProfile(profile, false);

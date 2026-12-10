@@ -9,6 +9,7 @@ import {
 	getStreamUrl,
 	FebboxRefused,
 	bestMatch,
+	isBadCompanionMatch,
 	resolveSlugId
 } from '$lib/server/showbox';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
@@ -231,10 +232,10 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 			else if (copy.source === 'Rive') riveStream(copy.shareKey).catch(() => null);
 			else if (copy.source === 'Vixsrc') vixsrcStream(copy.shareKey).catch(() => null);
 		}
-		// 7Movies' copy the player will pick: its first minutes fetched onto this computer now, so
-		// Play starts on pieces already here (its server is slow over ones nobody has asked for yet).
+		// The copy the player will pick (7Movies, Movy, Vidfast, Rive, Vixsrc, anime, or any future HLS source):
+		// its first minutes fetched onto this computer now, so Play starts on pieces already here.
 		const pick = pickFile(target.files, PREFERRED_QUALITY);
-		if (pick?.source === '7Movies' && pick.shareKey) downloadLikelyAhead(pick.shareKey, pick.fid);
+		if (pick?.shareKey && pick.source && pick.source !== 'Debrid') downloadLikelyAhead(pick.shareKey, pick.fid);
 		return;
 	}
 	const { febboxToken } = readSettings();
@@ -283,7 +284,8 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	if (!title) return error(400, 'Missing title');
 	const progress = progressIdentityForRelease(title, type, year);
 	const knownId = progress?.tmdbId || libraryProgressTmdbId(title, type, year);
-	if (warm && type === 'movie') warmFilmLinks(title, year, knownId || Number(url.searchParams.get('tmdb')));
+	const rawTmdbParam = (url.searchParams.get('tmdb') ?? '').replace(/^(?:movie|tv):/, '');
+	if (warm && type === 'movie') warmFilmLinks(title, year, knownId || Number(rawTmdbParam));
 
 	const dated = await timed(timing, 'release-identity', () => ambiguousRelease(title, type, year));
 	const cacheKey = `${title.toLowerCase()}:${type}:${year}${dated ? ':dated' : ''}`;
@@ -336,7 +338,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		// on a new lookup kept the match without its folder, and the show came from other sources
 		// from then on: Bleach's 18 seasons became another source's 2.)
 		const kept = getSavedShowboxMatch(cacheKey);
-		const saved = kept?.shareKey ? kept : null;
+		const saved = kept?.shareKey && !isBadCompanionMatch(kept.title, title) ? kept : null;
 		let restored = false;
 		let discovery: ReturnType<typeof discoverEpisodes> | undefined;
 		/** Playing from another source because Showbox's folder came back empty this time. */
@@ -577,8 +579,8 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const copy = movyDubCopy(movy, dub);
 		return [copy, ...list.filter((file) => file.shareKey !== copy.shareKey)];
 	};
-	const libraryEntry = findEntryByTitle(matchTitle, year, matchType);
-	const progressTitle = (matchType === type ? progress?.title : null) ?? (dated ? `${title} (${year})` : matchTitle);
+	const libraryEntry = findEntryByTitle(title || matchTitle, year, matchType) ?? findEntryByTitle(matchTitle, year, matchType);
+	const progressTitle = (matchType === type ? progress?.title : null) ?? (dated ? `${title} (${year})` : (title || matchTitle));
 	const tmdbSeries = matchType === 'tv' ? await timed(timing, 'tmdb-response', () => tmdbShow(matchTitle, year)) : null;
 	// The library's poster, else TMDB's (Showbox's can be missing or broken, and a show only
 	// another source has has none) — it's what Continue Watching shows.
@@ -658,7 +660,8 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	if (!files.length) return json({ error: 'no_file' });
 	// Showbox's best file first; the player asks for another source's link itself.
 	const showboxFiles = files.filter((f) => !f.source);
-	const defaultFile = pickFile(showboxFiles, PREFERRED_QUALITY) ?? showboxFiles[0] ?? files[0];
+	const defaultFile = pickFile(showboxFiles, PREFERRED_QUALITY, '', undefined, true) ?? showboxFiles[0] ??
+		pickFile(files, PREFERRED_QUALITY, '', undefined, true) ?? files[0];
 
 	let streamUrl = '';
 	let streamDebug: string | undefined;

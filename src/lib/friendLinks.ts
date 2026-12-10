@@ -5,8 +5,14 @@
 
 export type Watchable = { title: string; type: string; year?: string | number | null; season?: number; episode?: number };
 
-/** The player, opening this film or episode by itself. */
+/** The player, opening this film, episode, or manga by itself. */
 export function watchHref(w: Watchable): string {
+	if (w.type === 'manga') {
+		const params = new URLSearchParams();
+		if (w.year) params.set('year', String(w.year));
+		const q = params.toString();
+		return `/manga/${encodeURIComponent(w.title)}${q ? `?${q}` : ''}`;
+	}
 	const params = new URLSearchParams({ title: w.title, type: w.type === 'tv' ? 'tv' : 'movie', year: String(w.year ?? ''), auto: '1' });
 	if (w.type === 'tv' && w.season) {
 		params.set('resume_s', String(w.season));

@@ -71,6 +71,23 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 	Showbox: {
 		url: 'https://www.showbox.media/search?keyword=shrek',
 		expect: 'html'
+	},
+	'Weeb Central': {
+		url: 'https://weebcentral.com/search/simple?location=main&text=one+piece',
+		expect: 'html'
+	},
+	MangaDot: {
+		url: 'https://mangadot.net/search?q=one+piece',
+		expect: 'html'
+	},
+	Toonkotsu: {
+		url: 'https://toonkotsu.com/browse?q=one+piece',
+		expect: 'html'
+	},
+	Atsumaru: {
+		url: 'https://atsu.moe/api/search/page?query=one+piece',
+		expect: 'json',
+		headers: { Accept: 'application/json', Referer: 'https://atsu.moe/' }
 	}
 };
 

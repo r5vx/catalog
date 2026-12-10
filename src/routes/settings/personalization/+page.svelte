@@ -9,7 +9,7 @@
 	import { codeBox } from '$lib/codeBox.svelte';
 	import WordScramble from '$lib/WordScramble.svelte';
 	import { SORTS, SORT_GROUPS } from '$lib/constants';
-	import { LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK } from '$lib/logo';
+	import { catIconSvg, LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK, type CatIconStyle } from '$lib/logo';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
@@ -33,6 +33,44 @@
 	let homeHero = $state<HomeHeroMode>(untrack(() => (isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all')));
 	let homeHeroSize = $state<HomeHeroSize>(untrack(() => (isHomeHeroSize(page.data.homeHeroSize) ? page.data.homeHeroSize : 'large')));
 	let homeLogos = $state<boolean>(untrack(() => page.data.homeLogos !== false));
+	let allowAdultFilter = $state(untrack(() => data.allowAdultFilter));
+	async function setAllowAdultFilter(on: boolean) {
+		allowAdultFilter = on;
+		await fetch('/api/browse-adult', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ allow: on })
+		}).catch(() => {});
+	}
+
+	const HEADING_STYLES = [
+		{ id: 'neon', label: 'Neon glow' },
+		{ id: 'bespoke', label: 'Per-tab' },
+		{ id: 'chrome', label: 'Chrome' },
+		{ id: 'editorial', label: 'Editorial' },
+		{ id: 'slash', label: 'Slash' },
+		{ id: 'plain', label: 'Plain (off)' }
+	] as const;
+	let browseHeadingStyle = $state(untrack(() => data.browseHeadingStyle || 'neon'));
+	async function setBrowseHeadingStyle(style: string) {
+		browseHeadingStyle = style;
+		const body = new FormData();
+		body.set('style', style);
+		await fetch('?/browseHeadingStyle', { method: 'POST', body }).catch(() => {});
+	}
+
+	let confirmResetAll = $state(false);
+	let resettingAll = $state(false);
+	async function resetEverything() {
+		resettingAll = true;
+		try {
+			await fetch('?/resetAll', { method: 'POST', body: new FormData() });
+			window.location.reload();
+		} finally {
+			resettingAll = false;
+			confirmResetAll = false;
+		}
+	}
 
 	async function chooseHomeHero(mode: HomeHeroMode) {
 		homeHero = mode;
@@ -362,12 +400,20 @@
 	let iconColor = $state(untrack(() => data.appIcon.color));
 	let iconImage = $state(untrack(() => data.appIcon.image));
 	let iconRound = $state(untrack(() => data.appIcon.round));
+	let iconCatStyle = $state<CatIconStyle>(untrack(() => data.appIcon.catStyle ?? 'neon'));
 	let iconFit = $state(untrack(() => data.appIcon.fit));
 	let iconError = $state('');
 	let iconBusy = $state(false);
 	let iconSaved = $state(false);
 
-	/** The icon drawn at 256 px: a circle in the color, or the picture cut to a square (round or not). */
+	const CAT_ICON_STYLES: { id: CatIconStyle; label: string }[] = [
+		{ id: 'neon', label: 'Neon Dark' },
+		{ id: 'minimal', label: 'Minimalist' },
+		{ id: 'mochi', label: 'Mochi Pink' }
+	];
+	const catSvgUrl = (style: CatIconStyle) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(catIconSvg(style))}`;
+
+	/** The icon drawn at 256 px: a circle in the color, a cat icon, or the picture cut to a square (round or not). */
 	async function drawIcon(): Promise<string> {
 		const canvas = document.createElement('canvas');
 		canvas.width = canvas.height = 256;
@@ -377,6 +423,11 @@
 			ctx.beginPath();
 			ctx.arc(128, 128, 126, 0, Math.PI * 2);
 			ctx.fill();
+		} else if (iconKind === 'cat') {
+			const img = new Image();
+			img.src = catSvgUrl(iconCatStyle);
+			await img.decode();
+			ctx.drawImage(img, 0, 0, 256, 256);
 		} else {
 			const picture = new Image();
 			picture.src = iconImage;
@@ -404,6 +455,7 @@
 				body.set('color', iconColor);
 				body.set('image', iconImage);
 				body.set('round', iconRound ? '1' : '0');
+				body.set('catStyle', iconCatStyle);
 				body.set('fit', JSON.stringify(iconFit));
 			}
 			const resp = await fetch('?/saveAppIcon', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
@@ -417,10 +469,39 @@
 		}
 	}
 
-	function chooseIconKind(kind: 'pink' | 'color' | 'picture') {
+	/**
+	 * Makes Windows show the icon again: a fresh .ico under a new name, every shortcut pointed at it,
+	 * and Windows' icon cache told to reload (electron/appIcon.cjs). For when the taskbar or desktop
+	 * keeps the old one.
+	 */
+	let iconRefreshing = $state(false);
+	let iconRefreshed = $state(false);
+	async function refreshIcon() {
+		iconRefreshing = true;
+		iconRefreshed = false;
+		iconError = '';
+		try {
+			const resp = await fetch('?/refreshAppIcon', { method: 'POST', body: new FormData(), headers: { 'x-sveltekit-action': 'true' } });
+			const answer = await resp.json().catch(() => null);
+			if (answer?.type === 'success') iconRefreshed = true;
+			else iconError = "The icon couldn't be refreshed.";
+		} catch {
+			iconError = "The icon couldn't be refreshed.";
+		} finally {
+			iconRefreshing = false;
+		}
+	}
+
+	function chooseIconKind(kind: 'pink' | 'color' | 'picture' | 'cat') {
 		iconKind = kind;
 		// A picture is saved once there is one.
 		if (kind !== 'picture' || iconImage) void saveIcon();
+	}
+
+	function chooseCatStyle(style: CatIconStyle) {
+		iconCatStyle = style;
+		iconKind = 'cat';
+		void saveIcon();
 	}
 
 	async function chooseIconPicture(event: Event) {
@@ -762,6 +843,10 @@
 				<span class="icon-preview"><span class="icon-circle" style:background={iconColor}></span></span>
 				<span class="layout-label">Color</span>
 			</button>
+			<button type="button" class="layout-card" class:picked={iconKind === 'cat'} onclick={() => chooseIconKind('cat')}>
+				<span class="icon-preview"><img src={catSvgUrl(iconCatStyle)} alt="" /></span>
+				<span class="layout-label">Cat ears</span>
+			</button>
 			<button type="button" class="layout-card" class:picked={iconKind === 'picture'} onclick={() => chooseIconKind('picture')}>
 				<span class="icon-preview">
 					{#if iconImage}<img src={iconImage} alt="" class:round={iconRound} />{:else}<span class="faint">No picture yet</span>{/if}
@@ -774,6 +859,15 @@
 			<div class="logo-row">
 				<input type="color" aria-label="Pick the icon's color" bind:value={iconColor} onchange={saveIcon} />
 				<span>Circle color</span>
+			</div>
+		{:else if iconKind === 'cat'}
+			<div class="layout-options" style="margin-top: 10px;">
+				{#each CAT_ICON_STYLES as style (style.id)}
+					<button type="button" class="layout-card" class:picked={iconCatStyle === style.id} onclick={() => chooseCatStyle(style.id)}>
+						<span class="icon-preview"><img src={catSvgUrl(style.id)} alt={style.label} /></span>
+						<span class="layout-label">{style.label}</span>
+					</button>
+				{/each}
 			</div>
 		{:else if iconKind === 'picture'}
 			<div class="logo-row">
@@ -794,7 +888,14 @@
 				</div>
 			{/if}
 		{/if}
-		{#if iconSaved}<p class="faint hint" role="status">The taskbar can take a moment to change.</p>{/if}
+		<div class="logo-row">
+			<button type="button" class="btn" onclick={refreshIcon} disabled={iconBusy || iconRefreshing}>
+				{iconRefreshing ? 'Refreshing…' : 'Refresh icon'}
+			</button>
+			<span class="faint" role="status">
+				{iconRefreshed ? 'Refreshed.' : iconSaved ? 'Saved.' : 'If Windows still shows the old icon.'}
+			</span>
+		</div>
 	</section>
 {/if}
 
@@ -938,6 +1039,21 @@
 </section>
 
 <section>
+	<div class="head"><h2>Browse</h2></div>
+	<p class="muted">Choose a visual style for Browse tab headings, or turn styling off with Plain.</p>
+	<div class="segmented heading-style-picker" role="radiogroup" aria-label="Browse tab heading style">
+		{#each HEADING_STYLES as opt (opt.id)}
+			<button type="button" role="radio" aria-checked={browseHeadingStyle === opt.id} class:on={browseHeadingStyle === opt.id} onclick={() => setBrowseHeadingStyle(opt.id)}>{opt.label}</button>
+		{/each}
+	</div>
+	<p class="muted" style="margin-top: 14px;">Allow 18+ content (erotica &amp; adult titles) in Browse.</p>
+	<div class="segmented" role="radiogroup" aria-label="Allow 18+ in Browse">
+		<button type="button" role="radio" aria-checked={!allowAdultFilter} class:on={!allowAdultFilter} onclick={() => setAllowAdultFilter(false)}>Off</button>
+		<button type="button" role="radio" aria-checked={allowAdultFilter} class:on={allowAdultFilter} onclick={() => setAllowAdultFilter(true)}>Allow 18+</button>
+	</div>
+</section>
+
+<section>
 	<div class="head"><h2>Text and shape</h2></div>
 
 	<div class="look-grid">
@@ -1007,6 +1123,12 @@
 		{#each CORNERS as corner (corner.value)}
 			<button type="button" role="radio" aria-checked={look.corners === corner.value} class:on={look.corners === corner.value} style:border-radius="{corner.radius}px" onclick={() => setLook({ corners: corner.value })}>{corner.label}</button>
 		{/each}
+	</div>
+
+	<p class="muted">Status badges</p>
+	<div class="segmented" role="radiogroup" aria-label="Status badges">
+		<button type="button" role="radio" aria-checked={look.badges !== 'pill'} class:on={look.badges !== 'pill'} style:border-radius="var(--radius-sm)" onclick={() => setLook({ badges: 'square' })}>Rectangular</button>
+		<button type="button" role="radio" aria-checked={look.badges === 'pill'} class:on={look.badges === 'pill'} style:border-radius="999px" onclick={() => setLook({ badges: 'pill' })}>Rounded</button>
 	</div>
 
 	<p class="muted">Poster size</p>
@@ -1119,9 +1241,52 @@
 	{/if}
 </section>
 {/if}
+
+<div class="group-label">Reset</div>
+
+<section class="reset-all-card">
+	<div class="head"><h2>Reset everything to default</h2></div>
+	<p class="muted">Restore theme, accent color, background, logo, layout, home sections, library cards, Browse 18+ filter, typography, ratings, and sorting back to Catalog's original defaults.</p>
+	{#if !confirmResetAll}
+		<button type="button" class="btn btn-danger" onclick={() => (confirmResetAll = true)}>Reset everything to default</button>
+	{:else}
+		<div class="confirm-box" role="alertdialog" aria-label="Confirm reset">
+			<p><strong>Are you sure?</strong> This resets every personalization setting back to default.</p>
+			<div class="confirm-actions">
+				<button type="button" class="btn btn-danger" disabled={resettingAll} onclick={resetEverything}>
+					{resettingAll ? 'Resetting…' : 'Yes, reset everything'}
+				</button>
+				<button type="button" class="btn" disabled={resettingAll} onclick={() => (confirmResetAll = false)}>Cancel</button>
+			</div>
+		</div>
+	{/if}
+</section>
 </div>
 
 <style>
+	.reset-all-card {
+		border-color: color-mix(in srgb, var(--danger, #e5534b) 35%, var(--rule));
+	}
+	.confirm-box {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 12px 14px;
+		border-radius: var(--radius-sm);
+		border: 1px solid color-mix(in srgb, var(--danger, #e5534b) 45%, var(--rule));
+		background: color-mix(in srgb, var(--danger, #e5534b) 8%, var(--surface-2));
+		width: 100%;
+		box-sizing: border-box;
+	}
+	.confirm-box p {
+		margin: 0;
+		font-size: 0.9rem;
+	}
+	.confirm-actions {
+		display: flex;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
 	.code-row {
 		display: flex;
 		align-items: center;
@@ -1227,6 +1392,11 @@
 		gap: 14px;
 		align-items: flex-start;
 		width: 100%;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: var(--radius-md);
+		padding: 20px 22px;
+		box-sizing: border-box;
 	}
 
 	.checks,

@@ -4,9 +4,11 @@ import { listCategories, countsByCategory, sharedCatalogCount, continueWatchingL
 import { currentProfile, onThisComputer } from '$lib/server/profile';
 import { discordAvailable, discordPreference } from '$lib/server/discordPresence';
 import { countNotes } from '$lib/server/db/notes';
+import { mangaReadingCount } from '$lib/server/mangaProgress';
 import { DEFAULT_ACCENT, isHexColour } from '$lib/accent';
 import { backgroundFrom } from '$lib/background';
 import { logoFrom } from '$lib/logo';
+import { lookPicturesToShare } from '$lib/server/lookPictures';
 import { readCustomTheme } from '$lib/customTheme';
 import { warmBrowseCache, hasTmdbKey } from '$lib/server/metadata';
 import { warmTubi } from '$lib/server/sources/tubi';
@@ -56,6 +58,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 			countByCategory,
 			total: Object.values(countByCategory).reduce((sum, n) => sum + n, 0),
 			noteCount: countNotes(),
+			mangaCount: mangaReadingCount(),
 			// Shared catalogs and online friends together: the people on the Friends tab.
 			friendCount: sharedCatalogCount() + (onlineConnected() ? (friendCountOf(currentProfile()) ?? 0) : 0),
 			watchingCount: watching.size
@@ -101,6 +104,8 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		background: backgroundFrom(settings),
 		// Your own logo, or Catalog's (Settings → Personalization → Logo).
 		logo: logoFrom(settings),
+		// A background or picture logo friends' "Try their look" doesn't have yet: the page sends a smaller copy (src/lib/lookPictures.ts).
+		lookShare: online ? lookPicturesToShare(settings) : [],
 		showboxSignin: showboxSignin(),
 		whoIsWatching: whoIsWatching(request, getClientAddress),
 		// After an update: a few lines once per device (WhatsNewCard.svelte).

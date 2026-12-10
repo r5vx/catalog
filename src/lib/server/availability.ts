@@ -25,7 +25,7 @@ import { onMovy, type Wanted } from './sources/movy';
 import { hianimeHas } from './sources/hianime';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
 import { confirmedRive, riveShareKey, riveStream } from './sources/rive';
-import { confirmedVixsrc, vixsrcShareKey, vixsrcStream } from './sources/vixsrc';
+import { confirmedVixsrc, vixsrcCatalogHas, vixsrcShareKey, vixsrcStream } from './sources/vixsrc';
 import { onXumo, xumoCatalogCounts } from './sources/xumo';
 import { onTubi, tubiFilm, tubiCatalogCounts } from './sources/tubi';
 import { onPlex } from './sources/plex';
@@ -490,6 +490,11 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	// "no" said before it's ready would be wrong, so the scan asks again later.
 	if (source === 'Tubi' && !(await tubiCatalogCounts())) return 'not ready';
 	if (source === 'Xumo Play' && !(await xumoCatalogCounts())) return 'not ready';
+	if (source === 'Vixsrc') {
+		const fast = await vixsrcCatalogHas(kind, id);
+		if (fast === null) return 'not ready';
+		return fast ? 'yes' : 'no';
+	}
 	const ask = async (): Promise<boolean> => {
 		switch (source) {
 			case 'Showbox': return onShowbox(title, kind, year);
@@ -507,6 +512,8 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 				return Boolean(await riveStream(riveShareKey(full)));
 			}
 			case 'Vixsrc': {
+				const fast = await vixsrcCatalogHas(kind, id);
+				if (fast !== null) return fast;
 				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
 				return Boolean(await vixsrcStream(vixsrcShareKey(full)));
 			}

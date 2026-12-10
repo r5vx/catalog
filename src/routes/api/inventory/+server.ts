@@ -65,19 +65,49 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	}
 
 	if (ask.do === 'extras') {
-		// Things with no TMDB title: live channels and game replays, listed whole, plus each
-		// listing-based source's own catalog size.
-		const [daddy, pluto, replays, tubi, xumo] = await Promise.allSettled([
-			liveChannels(), plutoLiveGuide(), replayList(), tubiCatalogCounts(), xumoCatalogCounts()
+		// Things with no TMDB title: live channels, game replays, and Manga & Webtoons catalog sizes.
+		const mangaTotals = async () => {
+			const mdCount = (qs: string) => fetch(`https://api.mangadex.org/manga?limit=0&contentRating[]=safe&contentRating[]=suggestive&${qs}`, {
+				headers: { 'User-Agent': 'Catalog/4.14' },
+				signal: AbortSignal.timeout(10_000)
+			}).then((r) => (r.ok ? r.json() : null)).then((d) => Number(d?.total) || 0).catch(() => 0);
+			const [mangaCount, krCount, cnCount, atsuCount] = await Promise.all([
+				mdCount('originalLanguage[]=ja'),
+				mdCount('originalLanguage[]=ko'),
+				mdCount('originalLanguage[]=zh&originalLanguage[]=zh-hk'),
+				fetch('https://atsu.moe/collections/manga/documents/search?q=*&query_by=title&filter_by=isAdult:=false&per_page=1', {
+					headers: { Accept: 'application/json' },
+					signal: AbortSignal.timeout(8_000)
+				}).then((r) => (r.ok ? r.json() : null)).then((d) => Number(d?.found) || 0).catch(() => 0)
+			]);
+			const webtoonCount = krCount + cnCount;
+			return { mangaCount, webtoonCount, atsuCount, total: mangaCount + webtoonCount };
+		};
+		const [daddy, pluto, replays, tubi, xumo, mangaStats] = await Promise.allSettled([
+			liveChannels(),
+			plutoLiveGuide(),
+			replayList(),
+			tubiCatalogCounts(),
+			xumoCatalogCounts(),
+			mangaTotals()
 		]);
 		const value = <T>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : undefined);
+		const m = value(mangaStats);
 		return json({
 			items: {
 				'DaddyLive channel': value(daddy)?.map((c) => ({ key: String(c.id), label: c.name, group: c.country })) ?? null,
 				'Pluto TV channel': value(pluto)?.channels.map((c) => ({ key: c.id, label: c.name, group: c.category })) ?? null,
 				'Sports replay': value(replays)?.map((r) => ({ key: r.id, label: r.title, group: r.league || r.sport })) ?? null
 			},
-			catalogs: { Tubi: value(tubi) ?? null, 'Xumo Play': value(xumo) ?? null, YouTube: officialInventoryCounts() }
+			catalogs: {
+				Tubi: value(tubi) ?? null,
+				'Xumo Play': value(xumo) ?? null,
+				YouTube: officialInventoryCounts(),
+				'Manga & Webtoons': m && m.total > 0
+					? { manga: m.mangaCount, webtoons: m.webtoonCount, total: m.total }
+					: null,
+				...(m && m.atsuCount > 0 ? { Atsumaru: { titles: m.atsuCount } } : {})
+			}
 		});
 	}
 

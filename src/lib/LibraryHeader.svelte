@@ -21,12 +21,13 @@
 		total: number;
 		completed: number;
 		completedByCategory: Record<number, number>;
+		mangaStats?: { total: number; completed: number; posters: string[] } | null;
 		altMode?: boolean;
 		/** The last three watched posters, overall and per category (db/queries.ts recentlyWatchedPosters). */
 		posters?: { all: string[]; byCategory: Record<number, string[]> } | null;
 	};
 
-	let { categories, countByCategory, total, completed, completedByCategory, altMode = false, posters = null }: Props = $props();
+	let { categories, countByCategory, total, completed, completedByCategory, mangaStats = null, altMode = false, posters = null }: Props = $props();
 	const pm = $derived(altMode);
 
 	/*
@@ -36,7 +37,7 @@
 	const hiddenTiles = $derived<string[]>(page.data.hiddenTiles ?? []);
 	let menuAtPoint = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
-	const tileName = (key: string) => (key === 'watched' ? 'Watched' : (categories.find((c) => c.slug === key)?.name ?? key));
+	const tileName = (key: string) => (key === 'watched' ? 'Watched' : key === 'manga' ? 'Manga & Webtoons' : (categories.find((c) => c.slug === key)?.name ?? key));
 	async function saveTiles(hidden: string[]) {
 		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, tiles: true }) }).catch(() => {});
 		await invalidateAll();
@@ -83,9 +84,12 @@
 		{#if !hiddenTiles.includes('watched')}
 			{@render tile('watched', pm ? p('alt:Watched') : 'Watched', completed, total, posters?.all ?? [], '/?library=1')}
 		{/if}
-		{#each categories.filter((c) => !hiddenTiles.includes(c.slug)) as cat (cat.id)}
+		{#each categories.filter((c) => !hiddenTiles.includes(c.slug) && (countByCategory[c.id] ?? 0) > 0) as cat (cat.id)}
 			{@render tile(cat.slug, cat.name, completedByCategory[cat.id] ?? 0, countByCategory[cat.id] ?? 0, posters?.byCategory[cat.id] ?? [], `/?cat=${encodeURIComponent(cat.slug)}`)}
 		{/each}
+		{#if mangaStats && mangaStats.total > 0 && !hiddenTiles.includes('manga')}
+			{@render tile('manga', 'Manga & Webtoons', mangaStats.completed, mangaStats.total, mangaStats.posters, '/?cat=manga')}
+		{/if}
 	</div>
 	{/if}
 </header>
@@ -153,9 +157,20 @@
 	.header-actions {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		/* Stays on the right when the logo is in the sidebar instead. */
 		margin-left: auto;
 		gap: 8px;
+	}
+
+	.header-actions > a.action-chip {
+		height: 38px;
+		box-sizing: border-box;
+		padding: 0 14px;
+		gap: 7px;
+		font-size: 0.9rem;
+		font-weight: 500;
+		color: var(--ink);
 	}
 
 	.who {

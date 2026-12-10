@@ -1,0 +1,397 @@
+import { mangaHref, mangaKinds, type MangaBrowseCard } from '$lib/manga';
+
+const API = 'https://api.mangadex.org';
+const UA = 'Catalog/1.0 (+https://github.com/r5vx/catalog)';
+const PER_PAGE = 50;
+
+export type MangaDexBrowseFilters = {
+	query: string;
+	genre: string;
+	genres: string[];
+	excludeGenres: string[];
+	tags: string[];
+	excludeTags: string[];
+	kind: string;
+	status: string;
+	yearFrom: number;
+	yearTo: number;
+	sort: string;
+	page: number;
+	adult: boolean;
+	_prefetch?: boolean;
+};
+
+/** Maps Catalog / AniList genre & tag names to MangaDex's official English tag names. */
+const TAG_ALIASES: Record<string, string> = {
+	'yuri': "girls' love",
+	'gl': "girls' love",
+	'bl': "boys' love",
+	'time manipulation': 'time travel',
+	'office': 'office workers',
+	'school': 'school life',
+	'gender bending': 'genderswap',
+	'ghost': 'ghosts',
+	'zombie': 'zombies',
+	'vampire': 'vampires',
+	'demon': 'demons',
+	'monster': 'monsters',
+	'webtoon': 'long strip',
+	'full color': 'full color',
+	'4-koma': '4-koma',
+	'anthology': 'anthology',
+	'one-shot': 'oneshot',
+	'oneshot': 'oneshot',
+	'post-apocalyptic': 'post-apocalyptic',
+	'reverse harem': 'reverse harem',
+	'martial arts': 'martial arts',
+	'slice of life': 'slice of life',
+	'magical girl': 'magical girls',
+	'mahou shoujo': 'magical girls',
+	'sci-fi': 'sci-fi'
+};
+
+const LANG_TO_KIND: Record<string, string> = {
+	ja: mangaKinds.JP,
+	ko: mangaKinds.KR,
+	zh: mangaKinds.CN,
+	'zh-hk': mangaKinds.TW
+};
+
+const STATUS_MAP: Record<string, string> = {
+	RELEASING: 'ongoing',
+	FINISHED: 'completed',
+	HIATUS: 'hiatus',
+	CANCELLED: 'cancelled'
+};
+
+let tagCache: { at: number; byName: Map<string, string> } | null = null;
+let tagLoading: Promise<Map<string, string> | null> | null = null;
+
+async function mangaDexTags(): Promise<Map<string, string> | null> {
+	if (tagCache && Date.now() - tagCache.at < 24 * 60 * 60_000) return tagCache.byName;
+	tagLoading ??= fetch(`${API}/manga/tag`, {
+		headers: { 'user-agent': UA },
+		signal: AbortSignal.timeout(8_000)
+	})
+		.then((r) => (r.ok ? r.json() : null))
+		.then((j: { data?: { id?: string; attributes?: { name?: { en?: string } } }[] } | null) => {
+			if (!Array.isArray(j?.data) || !j.data.length) return null;
+			const byName = new Map<string, string>();
+			for (const row of j.data) {
+				const en = row?.attributes?.name?.en?.trim().toLowerCase();
+				if (en && row.id) byName.set(en, row.id);
+			}
+			tagCache = { at: Date.now(), byName };
+			return byName;
+		})
+		.catch(() => null)
+		.finally(() => {
+			tagLoading = null;
+		});
+	return tagLoading;
+}
+
+function resolveTagId(name: string, byName: Map<string, string>): string | null {
+	const key = name.trim().toLowerCase();
+	if (byName.has(key)) return byName.get(key)!;
+	const aliased = TAG_ALIASES[key];
+	if (aliased && byName.has(aliased)) return byName.get(aliased)!;
+	return null;
+}
+
+function pickTitle(attr: { title?: Record<string, string>; altTitles?: Record<string, string>[] }): { display: string; canonical: string } {
+	const titleObj = attr.title ?? {};
+	const enAlt = (attr.altTitles ?? []).find((a) => typeof a?.en === 'string' && a.en.trim().length > 0)?.en?.trim();
+	const enMain = titleObj.en?.trim();
+	const romaji = titleObj['ja-ro']?.trim() || titleObj['ko-ro']?.trim() || titleObj['zh-ro']?.trim();
+	const anyTitle = Object.values(titleObj).find((v) => typeof v === 'string' && v.trim().length > 0)?.trim() ?? 'Untitled';
+	// MangaDex stores many manhwa/manga main titles under `ko-ro`/`ja-ro` with the English name in `altTitles`.
+	const display = enMain || enAlt || romaji || anyTitle;
+	return { display, canonical: enMain || enAlt || romaji || anyTitle };
+}
+
+function cleanDescription(desc?: Record<string, string>): string | undefined {
+	const raw = desc?.en?.trim();
+	if (!raw) return undefined;
+	const stripped = raw
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/[*_~`#>]+/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return stripped ? stripped.slice(0, 260) : undefined;
+}
+
+const pageCache = new Map<string, { at: number; value: { results: MangaBrowseCard[]; next: boolean; page: number } }>();
+const vol1CoverCache = new Map<string, { at: number; file: string | null }>();
+const VOL1_TTL = 6 * 60 * 60_000;
+
+/**
+ * MangaDex's default `cover_art` relationship is the *latest* volume cover (e.g. Vol. 15 for Frieren),
+ * whereas series detail pages display the canonical Volume 1 cover. Batch-fetch Volume 1 covers for
+ * a page of manga (2 parallel calls of 25, cached 6 h) so Browse cards match their title pages.
+ */
+async function resolveVol1Covers(
+	rows: { id: string; attributes: { originalLanguage?: string } }[]
+): Promise<Map<string, string>> {
+	const now = Date.now();
+	const out = new Map<string, string>();
+	const missing: { id: string; lang: string }[] = [];
+
+	for (const r of rows) {
+		const hit = vol1CoverCache.get(r.id);
+		if (hit && now - hit.at < VOL1_TTL) {
+			if (hit.file) out.set(r.id, hit.file);
+		} else {
+			missing.push({ id: r.id, lang: r.attributes.originalLanguage ?? 'ja' });
+		}
+	}
+	if (!missing.length) return out;
+
+	const langById = new Map(missing.map((m) => [m.id, m.lang]));
+	const chunks: string[][] = [];
+	for (let i = 0; i < missing.length; i += 25) {
+		chunks.push(missing.slice(i, i + 25).map((m) => m.id));
+	}
+
+	type Candidate = { vol: number; score: number; file: string };
+	const best = new Map<string, Candidate>();
+
+	await Promise.all(
+		chunks.map(async (ids) => {
+			const p = new URLSearchParams();
+			for (const id of ids) p.append('manga[]', id);
+			for (const loc of ['ja', 'ko', 'zh', 'en']) p.append('locales[]', loc);
+			p.set('order[volume]', 'asc');
+			p.set('limit', '100');
+			try {
+				const res = await fetch(`${API}/cover?${p.toString()}`, {
+					headers: { 'user-agent': UA },
+					signal: AbortSignal.timeout(3_500)
+				});
+				if (!res.ok) return;
+				const data = (await res.json()) as {
+					data?: {
+						attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
+						relationships?: { id?: string; type?: string }[];
+					}[];
+				};
+				for (const c of data?.data ?? []) {
+					const file = c.attributes?.fileName;
+					const mangaId = c.relationships?.find((rel) => rel.type === 'manga')?.id;
+					if (!file || !mangaId) continue;
+					const rawVol = c.attributes?.volume;
+					const volNum = rawVol ? Number.parseFloat(rawVol) : Number.NaN;
+					// Ignore unnumbered or > Vol 2 covers so we don't replace the default cover with a random late volume.
+					if (!Number.isFinite(volNum) || volNum <= 0 || volNum > 2) continue;
+					const origLang = langById.get(mangaId) ?? 'ja';
+					const loc = c.attributes?.locale ?? '';
+					const score = loc === origLang ? 3 : loc === 'en' ? 2 : 1;
+					const prev = best.get(mangaId);
+					if (!prev || volNum < prev.vol || (volNum === prev.vol && score > prev.score)) {
+						best.set(mangaId, { vol: volNum, score, file });
+					}
+				}
+			} catch {
+				// Best-effort: fall back to MangaDex's default cover_art.
+			}
+		})
+	);
+
+	for (const m of missing) {
+		const pick = best.get(m.id)?.file ?? null;
+		if (vol1CoverCache.size >= 5000) vol1CoverCache.delete(vol1CoverCache.keys().next().value!);
+		vol1CoverCache.set(m.id, { at: now, file: pick });
+		if (pick) out.set(m.id, pick);
+	}
+	return out;
+}
+
+/**
+ * Primary fast Browse & Search backed by MangaDex (5 req/s, ~85k+ manga/manhwa/manhua/webtoons,
+ * lightweight 256px thumbnails). Returns `null` when a filter requires AniList (e.g. a niche
+ * AniList-only tag or multi-year range) or if MangaDex is unavailable, so the caller can fall back
+ * to AniList seamlessly.
+ */
+export async function mangaDexBrowsePage(
+	filters: MangaDexBrowseFilters
+): Promise<{ results: MangaBrowseCard[]; next: boolean; page: number } | null> {
+	const { query, genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort, page, adult } = filters;
+
+	// Multi-year ranges (e.g. 2015–2020) aren't supported by MangaDex's single `year` param → AniList fallback.
+	if ((yearFrom && yearTo && yearFrom !== yearTo) || (yearFrom && !yearTo) || (!yearFrom && yearTo)) {
+		return null;
+	}
+
+	const includeNames = [...new Set([genre, ...genres, ...tags].filter(Boolean))];
+	const excludeNames = [...new Set([...excludeGenres, ...excludeTags].filter(Boolean))];
+
+	let byName: Map<string, string> | null = null;
+	if (includeNames.length || excludeNames.length || kind === 'webtoon' || !adult) {
+		byName = await mangaDexTags();
+		if (!byName) return null;
+	}
+
+	const includedTagIds: string[] = [];
+	for (const name of includeNames) {
+		const id = resolveTagId(name, byName!);
+		if (!id) return null; // Unmapped AniList-specific tag → let AniList handle it accurately.
+		includedTagIds.push(id);
+	}
+	if (kind === 'webtoon') {
+		const longStrip = byName!.get('long strip');
+		if (longStrip && !includedTagIds.includes(longStrip)) includedTagIds.push(longStrip);
+	}
+
+	const excludedTagIds: string[] = [];
+	for (const name of excludeNames) {
+		const id = resolveTagId(name, byName!);
+		if (id) excludedTagIds.push(id);
+	}
+	if (!adult && byName) {
+		for (const mature of ['sexual violence', 'smut', 'erotica', 'sexual content']) {
+			const id = byName.get(mature);
+			if (id && !includedTagIds.includes(id) && !excludedTagIds.includes(id)) excludedTagIds.push(id);
+		}
+	}
+
+	const params = new URLSearchParams();
+	params.set('limit', String(PER_PAGE));
+	params.set('offset', String((page - 1) * PER_PAGE));
+	params.append('includes[]', 'cover_art');
+
+	if (query) {
+		params.set('title', query);
+	} else {
+		params.set('hasAvailableChapters', 'true');
+	}
+
+	// Content ratings: block erotica/pornographic (hentai) when 18+ is OFF, while keeping mainstream
+	// safe + suggestive titles (like Mushoku Tensei, Chainsaw Man, etc.); include all ratings when 18+ is ON.
+	params.append('contentRating[]', 'safe');
+	params.append('contentRating[]', 'suggestive');
+	if (adult) {
+		params.append('contentRating[]', 'erotica');
+		params.append('contentRating[]', 'pornographic');
+	}
+
+	// Origin / kind
+	if (kind === 'JP') params.append('originalLanguage[]', 'ja');
+	else if (kind === 'KR') params.append('originalLanguage[]', 'ko');
+	else if (kind === 'CN') {
+		params.append('originalLanguage[]', 'zh');
+		params.append('originalLanguage[]', 'zh-hk');
+	} else if (kind === 'TW') params.append('originalLanguage[]', 'zh-hk');
+
+	if (status && STATUS_MAP[status]) params.append('status[]', STATUS_MAP[status]);
+	if (yearFrom && yearFrom === yearTo) params.set('year', String(yearFrom));
+
+	for (const id of includedTagIds) params.append('includedTags[]', id);
+	for (const id of excludedTagIds) params.append('excludedTags[]', id);
+
+	// Sort order (each sort option produces a genuinely distinct ordering)
+	if (sort === 'rating') {
+		params.set('order[rating]', 'desc');
+		params.set('order[followedCount]', 'desc');
+	} else if (sort === 'latest' || sort === 'newest') {
+		// By the year it came out, the most followed first. (createdAt is when it was added to
+		// MangaDex: a 1997 series uploaded this week led "Newest releases", 2026-12-10.)
+		params.set('order[year]', 'desc');
+		params.set('order[followedCount]', 'desc');
+	} else if (sort === 'oldest') {
+		params.set('order[year]', 'asc');
+		params.set('order[followedCount]', 'desc');
+	} else if (sort === 'title') {
+		params.set('order[title]', 'asc');
+	} else if (sort === 'popular') {
+		params.set('order[followedCount]', 'desc');
+	} else if (query) {
+		// Search Best match: popularity-weighted so top hits lead.
+		params.set('order[followedCount]', 'desc');
+	} else {
+		// Default / Trending: actively updated in the last 90 days, ordered by popularity.
+		const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 19);
+		params.set('updatedAtSince', ninetyDaysAgo);
+		params.set('order[followedCount]', 'desc');
+	}
+
+	const cacheKey = params.toString();
+	const cached = pageCache.get(cacheKey);
+	if (cached && Date.now() - cached.at < 15 * 60_000) return cached.value;
+
+	try {
+		const res = await fetch(`${API}/manga?${cacheKey}`, {
+			headers: { 'user-agent': UA },
+			signal: AbortSignal.timeout(7_000)
+		});
+		if (!res.ok) return null;
+		const json = (await res.json()) as {
+			total?: number;
+			data?: {
+				id: string;
+				attributes: {
+					title?: Record<string, string>;
+					altTitles?: Record<string, string>[];
+					description?: Record<string, string>;
+					originalLanguage?: string;
+					contentRating?: string;
+					year?: number | null;
+					links?: { al?: string };
+					tags?: { attributes?: { name?: { en?: string } } }[];
+				};
+				relationships?: { type?: string; attributes?: { fileName?: string } }[];
+			}[];
+		};
+		const rawRows = json?.data;
+		if (!Array.isArray(rawRows)) return null;
+		const rows = adult
+			? rawRows
+			: rawRows.filter((m) => !m.attributes.contentRating || m.attributes.contentRating === 'safe' || m.attributes.contentRating === 'suggestive');
+
+		const vol1Covers = await resolveVol1Covers(rows);
+
+		const results: MangaBrowseCard[] = rows.map((m) => {
+			const { display, canonical } = pickTitle(m.attributes);
+			const year = typeof m.attributes.year === 'number' && m.attributes.year > 1900 ? m.attributes.year : undefined;
+			const alId = Number(m.attributes.links?.al);
+			const metaId = Number.isInteger(alId) && alId > 0 ? alId : undefined;
+			const coverFile =
+				vol1Covers.get(m.id) ||
+				m.relationships?.find((r) => r.type === 'cover_art')?.attributes?.fileName;
+			const posterUrl = coverFile ? `/api/manga/cover?id=${m.id}&file=${encodeURIComponent(coverFile)}&size=256` : undefined;
+			const fallback = coverFile ? `/api/manga/cover?id=${m.id}&file=${encodeURIComponent(coverFile)}&size=512` : undefined;
+			const isLongStrip = (m.attributes.tags ?? []).some((t) => t?.attributes?.name?.en?.toLowerCase() === 'long strip');
+			const kindLabel =
+				m.attributes.originalLanguage === 'ko' && isLongStrip
+					? 'Webtoon'
+					: LANG_TO_KIND[m.attributes.originalLanguage ?? ''] ?? (isLongStrip ? 'Webtoon' : 'Manga');
+			return {
+				key: metaId ? `manga:${metaId}` : `manga:md:${m.id}`,
+				source: 'manga' as const,
+				href: mangaHref(canonical, year, undefined, undefined, undefined, metaId),
+				title: display,
+				year,
+				kind: kindLabel,
+				posterUrl,
+				fallback,
+				overview: cleanDescription(m.attributes.description)
+			};
+		});
+
+		const total = Number(json.total ?? 0);
+		const offset = (page - 1) * PER_PAGE;
+		const value = {
+			results,
+			next: rows.length >= PER_PAGE && offset + rows.length < Math.min(total, 5000) && page < 100,
+			page
+		};
+		if (pageCache.size >= 200) pageCache.delete(pageCache.keys().next().value!);
+		pageCache.set(cacheKey, { at: Date.now(), value });
+		// Silently prefetch the next page into pageCache so fast scrolling hits RAM in 0 ms.
+		if (value.next && !filters._prefetch && page < 20) {
+			void mangaDexBrowsePage({ ...filters, page: page + 1, _prefetch: true }).catch(() => {});
+		}
+		return value;
+	} catch {
+		return null;
+	}
+}

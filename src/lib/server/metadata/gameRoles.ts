@@ -53,7 +53,7 @@ SELECT DISTINCT ?game ?gameLabel ?charLabel ?charName ?year ?article WHERE {
   ?person wdt:${property} "${value}" .
   { ?game p:P725 ?st . ?st ps:P725 ?person . OPTIONAL { ?st pq:P453 ?char } OPTIONAL { ?st pq:P4633 ?charName } }
   UNION
-  { ?char wdt:P725 ?person ; wdt:P1441 ?game . }
+  { ?game p:P161 ?st . ?st ps:P161 ?person . OPTIONAL { ?st pq:P453 ?char } OPTIONAL { ?st pq:P4633 ?charName } }
   ?game wdt:P31/wdt:P279* wd:Q7889 .
   OPTIONAL { ?game wdt:P577 ?date . BIND(YEAR(?date) AS ?year) }
   OPTIONAL { ?article schema:about ?game ; schema:isPartOf <https://en.wikipedia.org/> . }

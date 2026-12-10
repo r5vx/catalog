@@ -1,6 +1,8 @@
 import { json, error } from '@sveltejs/kit';
 import { fetchSubtitlesForTitle, type SubtitleOption } from '$lib/server/showbox-subs';
 import { tmdbShow } from '$lib/server/combinedEpisodes';
+import { imdbEpisodeOf, malChainEpisodeOf, tmdbSeasonOf } from '$lib/server/episodeOrder';
+import { subtitleEpisodeMatches } from '$lib/server/subtitleEpisode';
 import { nexusSubtitlesFor, tmdbEpisodeOfAniwave, episodesBefore, aniwaveExtra } from '$lib/server/sources';
 import { aniwaveStream, aniwaveSubIsClean, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { hianimeStream, parseHianimeShareKey } from '$lib/server/sources/hianime';
@@ -73,7 +75,12 @@ export const GET: RequestHandler = async ({ url }) => {
 	// anime.nexus goes by TMDB's numbering; Showbox's can differ (Re:Zero), so the episode is
 	// found through its Aniwave copy when there is one.
 	const aniwaveRef = share ?? ref;
-	const tmdb = show && aniwaveRef ? await tmdbEpisodeOfAniwave(show, title, aniwaveRef.id, aniwaveRef.episode) : null;
+	const tmdbSeason = show && season ? tmdbSeasonOf(show.id, season) : season;
+	const reordered = show && season && episode && tmdbSeason && tmdbSeason !== season
+		? { season: tmdbSeason, episode }
+		: null;
+	const tmdb = reordered ?? (show && aniwaveRef ? await tmdbEpisodeOfAniwave(show, title, aniwaveRef.id, aniwaveRef.episode) : null);
+	const releaseSlot = show && reordered ? imdbEpisodeOf({ id: show.id, ...reordered }) : { season, episode };
 	const nexusSeason = tmdb?.season ?? season;
 	const nexusEpisode = tmdb?.episode ?? episode;
 	const getNexus = () => show && anime && nexusSeason && nexusEpisode
@@ -96,8 +103,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	const othersSoon = extra?.film
 		? fetchSubtitlesForTitle(extra.name, 'movie')
 		: Promise.all([
-				fetchSubtitlesForTitle(title, type, season, episode),
-				tmdb && (tmdb.season !== season || tmdb.episode !== episode)
+				fetchSubtitlesForTitle(title, type, releaseSlot.season, releaseSlot.episode),
+				!reordered && tmdb && (tmdb.season !== season || tmdb.episode !== episode)
 					? fetchSubtitlesForTitle(title, type, tmdb.season, tmdb.episode).catch(() => [])
 					: Promise.resolve([]),
 				// Not a series anywhere (One Piece Heroines: a one-episode special to AniList, a film
@@ -124,12 +131,14 @@ export const GET: RequestHandler = async ({ url }) => {
 		const names = [...new Set([title, show.name, ...(romaji ? [romaji] : [])])];
 		// Its number counting from the show's first episode, which long shows' releases go by.
 		const overall = tmdb ? episodesBefore(show, tmdb.season) + tmdb.episode : undefined;
-		tosho = await within(toshoSubtitles(names, season, episode, overall), 16000, []);
+		const releaseSeason = releaseSlot.season ?? season;
+		const releaseEpisode = releaseSlot.episode ?? episode;
+		tosho = await within(toshoSubtitles(names, releaseSeason, releaseEpisode, overall), 16000, []);
 		// Only the episodes the season has left (TMDB's count): past the end it searched for two that
 		// don't exist, ~45 AnimeTosho searches as Re:Zero S2E25, the season's last, opened (2026-10-31).
 		const seasonSize = tmdb ? show.seasons.find((s) => s.number === tmdb.season)?.count : undefined;
 		const left = tmdb && seasonSize ? Math.max(0, seasonSize - tmdb.episode) : undefined;
-		keepSeasonSubtitles(title, names, season, episode, overall, left);
+		keepSeasonSubtitles(title, names, releaseSeason, releaseEpisode, overall, left);
 	} else if (animeFilm) {
 		tosho = await within(toshoFilmSubtitles([...new Set([title, ...(filmRomaji ? [filmRomaji] : [])])]), 8000, []);
 	}
@@ -143,10 +152,23 @@ export const GET: RequestHandler = async ({ url }) => {
 		const romaji = await fetchRomajiTitle(title).catch(() => null);
 		const names = [...new Set([title, show.name, ...(romaji ? [romaji] : [])])];
 		const overall = tmdb ? episodesBefore(show, tmdb.season) + tmdb.episode : episodesBefore(show, season) + episode;
-		fromKitsunekko = await within(kitsunekkoSubtitles(names, episode, overall).catch(() => []), 10_000, []);
+		fromKitsunekko = await within(kitsunekkoSubtitles(names, reordered ? overall : episode, overall).catch(() => []), 10_000, []);
 	}
 
 	const [playerTracks, kept] = await Promise.all([playerTracksSoon, othersSoon]);
+	const metadataSlot = tmdb ?? (show && season && episode && show.seasons.some((s) => s.number === season && s.count >= episode)
+		? { season, episode }
+		: null);
+	const imdbSlot = show && metadataSlot ? imdbEpisodeOf({ id: show.id, ...metadataSlot }) : null;
+	const overall = show && metadataSlot && metadataSlot.season > 0
+		? episodesBefore(show, metadataSlot.season) + metadataSlot.episode : null;
+	const absolute = overall !== null && show && metadataSlot
+		? [overall, malChainEpisodeOf(show.id, metadataSlot.season, overall)] : [];
+	const matchesEpisode = ({ fileName }: Option) => {
+		if (!show || !season || !episode || !metadataSlot || !imdbSlot || extra?.film) return true;
+		return subtitleEpisodeMatches(fileName, [{ season, episode }, metadataSlot, imdbSlot], absolute,
+			{ id: show.id, season: metadataSlot.season, arcs: show.seasons });
+	};
 	// Copies: the lists are kept between requests, and marking one `default` here mustn't carry
 	// over to the next (the Japanese-audio pick showed as on for the dub).
 	// Subtitles made for a recording from the cinema (CAM, TS, HDTS…, and c1nem4/SUNSCREEN's
@@ -155,6 +177,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	// (And screeners sent out before release: Deadpool 2's "HQ DVDScr" was second in its list.)
 	const fromCinema = (s: Option) => isCinemaRecording(s.fileName);
 	const others: Option[] = kept
+		.filter(matchesEpisode)
 		.map((s) => ({ ...s, default: undefined }))
 		.sort((a, b) => Number(fromCinema(a)) - Number(fromCinema(b)));
 
@@ -223,7 +246,7 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// Aniwave's own subtitle server often doesn't answer, so its files go last.
 	const list: Option[] = [...askCheck, ...japaneseRelease, ...(dub ? officialCaptions : []), ...markedCaptions,
-		...[...fromTosho, ...fromNexus].filter((s) => !dub || !s.dubTrack), ...fromKitsunekko, ...rest, ...fromPlayer];
+		...[...fromTosho, ...fromNexus].filter((s) => !dub || !s.dubTrack), ...fromKitsunekko.filter(matchesEpisode), ...rest, ...fromPlayer];
 
 	// Anime in Japanese: subtitles on from the start, the best English there is. (The player
 	// moves on to the next English one if this one won't download.)

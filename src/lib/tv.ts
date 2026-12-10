@@ -164,6 +164,20 @@ function onKey(event: KeyboardEvent) {
 	const current = document.activeElement as HTMLElement | null;
 	const nothingFocused = !current || current === document.body || current.tagName === 'VIDEO';
 
+	// The manga reader (src/lib/MangaReader.svelte): left and right turn the page, and in a long
+	// strip up and down scroll it. A highlighted button lets go first, so the reader hears the key
+	// (it ignores keys pressed on a button). Up and down in page mode reach its buttons as usual;
+	// with a panel open, everything moves the highlight.
+	const reader = document.querySelector<HTMLElement>('[data-tv-reader]');
+	const readerMode = reader?.dataset.tvReader;
+	if (readerMode === 'pages' || readerMode === 'strip') {
+		const turning = direction === 'left' || direction === 'right';
+		if (turning || readerMode === 'strip') {
+			if (!nothingFocused && !(current instanceof HTMLInputElement)) current!.blur();
+			return;
+		}
+	}
+
 	// The player handles the arrows itself while nothing in it is highlighted.
 	if (nothingFocused && document.querySelector('[data-tv-player]')) return;
 

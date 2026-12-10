@@ -7,15 +7,21 @@ export function releaseParts(label: string, year = '') {
 
 export type SeriesHit = { id: number; name?: string; original_name?: string; first_air_date?: string };
 const plain = (s: string) => s.trim().toLowerCase();
+const COMPANION_TITLE_RE = /\b(making\s+of|making\s+|behind\s+the\s+scenes|the\s+story\s+of|inside\s+the\s+making|a\s+look\s+inside|special\s+look|featurette|bonus\s+features?|blooper|gag\s+reel|deleted\s+scenes?|commentary|recap)\b/i;
+const notCompanion = (candidate: string | undefined, query: string) =>
+	!candidate || COMPANION_TITLE_RE.test(query) || !COMPANION_TITLE_RE.test(candidate);
+
 export const sameName = (hit: SeriesHit, title: string) => [hit.name, hit.original_name].some(n => n && plain(n) === plain(title));
 export function seriesHit(hits: SeriesHit[], title: string, year: string) {
-	const valid = year ? hits.filter(hit => hit.first_air_date?.slice(0, 4) === year) : hits;
-	return valid.find(hit => sameName(hit, title)) ?? (year && hits.some(hit => sameName(hit, title)) ? null : valid[0] ?? null);
+	const clean = hits.filter(h => notCompanion(h.name, title) && notCompanion(h.original_name, title));
+	const valid = year ? clean.filter(hit => hit.first_air_date?.slice(0, 4) === year) : clean;
+	return valid.find(hit => sameName(hit, title)) ?? (year && clean.some(hit => sameName(hit, title)) ? null : valid[0] ?? null);
 }
 export function filmHit<T extends { title?: string; original_title?: string; release_date?: string }>(hits: T[], title: string, year: string) {
+	const clean = hits.filter(h => notCompanion(h.title, title) && notCompanion(h.original_title, title));
 	const same = (h: T) => [h.title, h.original_title].some(n => n && plain(n) === plain(title));
-	const valid = year ? hits.filter(h => h.release_date?.slice(0, 4) === year) : hits;
-	return valid.find(same) ?? (year && hits.some(same) ? null : valid[0] ?? null);
+	const valid = year ? clean.filter(h => h.release_date?.slice(0, 4) === year) : clean;
+	return valid.find(same) ?? (year && clean.some(same) ? null : valid[0] ?? null);
 }
 export function progressMatches(label: string, names: string[], year: number | null | undefined, ambiguous: boolean, savedYear = '') {
 	const parts = releaseParts(label);

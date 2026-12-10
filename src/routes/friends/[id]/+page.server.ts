@@ -1,10 +1,12 @@
 import { error, redirect } from '@sveltejs/kit';
-import { cloud, keepMe, keepProfileAnswer, keptProfileAnswer, myAccount, onlineConnected } from '$lib/server/online';
+import { cloud, isHiddenFromFriends, keepMe, keepProfileAnswer, keptProfileAnswer, lastWatchedLately, myAccount, onlineConnected } from '$lib/server/online';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import { withNicknames } from '$lib/server/friendNicknames';
 import { tmdbGet } from '$lib/server/metadata/tmdb';
 import { entryIdsByKey, getOrderCache, saveOrderCache, topRatedEntries } from '$lib/server/db/queries';
 import type { NameStyle } from '$lib/nameStyle';
+import { readProfileStats, type ProfileStats } from '$lib/profileStats';
+import { libraryStats } from '$lib/server/profileStats';
 import type { PageServerLoad } from './$types';
 
 /** A friend's profile, or your own (src/routes/friends/[id]/+page.svelte), from the meeting point. */
@@ -25,6 +27,8 @@ export type Profile = {
 	banner?: number;
 	favorites: Titled[];
 	counts: { total: number; films: number; shows: number; rated: number };
+	/** 12 months, top genre, decade and average rating (null: an older Catalog or meeting point). */
+	stats?: ProfileStats | null;
 	top: Titled[];
 	recent: Titled[];
 	watching: { title: string; type: 'tv' | 'movie'; year: string; season: number; episode: number; poster: string; room?: string } | null;
@@ -78,13 +82,16 @@ async function freshProfile(id: string): Promise<Profile> {
 	if (!answer.ok || !answer.data) error(answer.status === 403 ? 403 : answer.status === 404 ? 404 : 502, answer.error || "Couldn't open that profile");
 	if (answer.data.me) keepMe(currentProfile(), answer.data);
 	const profile = withNicknames(currentProfile(), answer.data);
+	profile.stats = readProfileStats(profile.stats);
 	// Your own profile, as the library's owner: Highest rated from the library itself (a new rating
 	// used to show only after the next send, up to 10 minutes), and every title in the library opens
 	// its library page, where it can be rated or changed (owner, 2026-11-16).
 	if (profile.me && currentProfile() === MAIN_PROFILE) {
-		const top = (kind: 'movie' | 'tv' | 'anime' | null) => topRatedEntries(12, kind).map(({ id, ...item }) => ({ ...item, href: `/entry/${id}` }));
+		const top = (kind: 'movie' | 'tv' | 'anime' | null) => topRatedEntries(48, kind).map(({ id, ...item }) => ({ ...item, href: `/entry/${id}` }));
 		profile.top = top(null);
 		profile.topKinds = { movie: top('movie'), tv: top('tv'), anime: top('anime') };
+		// Your own numbers from the library itself, at once (friends get them with Watched lately).
+		profile.stats = libraryStats((title, key) => isHiddenFromFriends(MAIN_PROFILE, { title, key }));
 		const ids = entryIdsByKey();
 		const inLibrary = (list: Titled[] | undefined) =>
 			list?.map((item) => {
@@ -92,7 +99,9 @@ async function freshProfile(id: string): Promise<Profile> {
 				return id ? { ...item, href: `/entry/${id}` } : item;
 			});
 		profile.favorites = inLibrary(profile.favorites) ?? [];
-		profile.recent = inLibrary(profile.recent) ?? [];
+		// Up to 48 from this computer at once (the meeting point gave 10 before Catalog 4.15).
+		const lately = lastWatchedLately(currentProfile()) as Titled[] | undefined;
+		profile.recent = inLibrary(lately?.length ? lately : profile.recent) ?? [];
 	}
 	if (!profile.hidden && profile.counts.total > 0 && !profile.top.length && !profile.recent.length && !profile.favorites.length) {
 		profile.watched = await someWatched(id, currentProfile());

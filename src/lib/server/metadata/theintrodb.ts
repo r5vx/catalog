@@ -13,6 +13,7 @@
  * which opens with clips of E4.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { imdbEpisodeForCatalog } from '../episodeOrder';
 import { imdbIdOf, isWrong } from './introdb';
 import type { SkipSegment } from './skiptimes';
 
@@ -32,6 +33,7 @@ export async function theIntroDbTimes(title: string, season: number, episode: nu
 	if (!season || !episode || !(duration > 60)) return none;
 	const imdb = await imdbIdOf(title);
 	if (!imdb) return none;
+	({ season, episode } = imdbEpisodeForCatalog(imdb, season, episode));
 	const key = `theintrodb|${imdb}|${season}|${episode}|${Math.round(duration / 60)}`;
 	const kept = getOrderCache(key);
 	let answer = kept?.value as Answer | null | undefined;

@@ -47,7 +47,8 @@ export function listNotes(sort: NotesSort = 'updated') {
 		locked: Boolean(note.locked),
 		pinned: Boolean(note.pinned),
 		tagIds: tags.get(note.id) ?? [],
-		text: plainText(body)
+		text: plainText(body),
+		imageCount: (body.match(/<img\b/gi) ?? []).length
 	}));
 }
 

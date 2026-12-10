@@ -82,6 +82,21 @@
 	</section>
 
 	<section>
+		<div class="head"><h2>Profile theme songs</h2></div>
+		<ul class="sizes">
+			<li><span>Songs kept</span><span class="faint">yours{data.songs.friends ? ' and your friends\'' : ''}, so they start at once</span><b class="tabular">{size(data.songs.bytes)} <span class="of faint">{data.songs.count} {data.songs.count === 1 ? 'song' : 'songs'}</span></b></li>
+		</ul>
+		<form method="POST" action="?/friendSongs" use:enhance class="limit">
+			<input type="hidden" name="on" value={data.songs.friends ? '0' : '1'} />
+			<label class="check">
+				<input type="checkbox" checked={data.songs.friends} onchange={(e) => e.currentTarget.form?.requestSubmit()} />
+				<span>Keep friends' songs on this computer</span>
+			</label>
+			<p class="faint hint">About 4 MB a song, up to 10 minutes each. Off: a friend's song plays from YouTube when you open their profile, a little slower to start. Your own is always kept.</p>
+		</form>
+	</section>
+
+	<section>
 		<div class="head"><h2>Never cleared</h2></div>
 		<ul class="sizes">
 			<li><span>Your library</span><span class="faint">titles, ratings, notes, where you're up to</span><b class="tabular">{size(r.library)}</b></li>
@@ -91,6 +106,12 @@
 </div>
 
 <style>
+	.check {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		cursor: pointer;
+	}
 	.sections {
 		display: flex;
 		flex-direction: column;

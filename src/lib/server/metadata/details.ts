@@ -169,10 +169,43 @@ export async function fetchKnownFor(sourceId: string) {
 				if (job && !jobs.get(id)?.includes(job)) jobs.set(id, [...(jobs.get(id) ?? []), job]);
 			}
 
+			// Rank by biggest/main roles rather than raw title vote_count so an uncredited cameo
+			// or 1-episode guest spot on a huge show (e.g. Alan Ritchson uncredited in Supergirl)
+			// never outranks their actual starring roles.
+			const roleScore = (c: Record<string, unknown>): number => {
+				const votes = Number(c.vote_count ?? 0);
+				if (votes <= 20) return 0;
+				const genres = Array.isArray(c.genre_ids) ? (c.genre_ids as number[]) : [];
+				const isTalkOrNews = genres.includes(10767) || genres.includes(10763);
+				let weight = 1;
+				if ('character' in c) {
+					const char = String(c.character ?? '').trim();
+					const isUncreditedOrSelf =
+						/\b(uncredited|self|himself|herself|archive footage|guest|cameo|voice\s*\(uncredited\))\b/i.test(char) ||
+						!char;
+					if (isUncreditedOrSelf) {
+						weight = 0.08;
+					} else if (c.media_type === 'tv') {
+						const eps = Number(c.episode_count ?? 0);
+						weight = eps >= 10 ? 1.7 : eps >= 4 ? 1.0 : eps >= 2 ? 0.45 : 0.15;
+					} else {
+						const order = typeof c.order === 'number' ? c.order : 99;
+						weight = order <= 2 ? 1.6 : order <= 6 ? 1.1 : order <= 14 ? 0.65 : 0.25;
+					}
+				} else {
+					const job = String(c.job ?? '');
+					weight = /^(Director|Writer|Screenplay|Creator|Original Music Composer|Director of Photography|Producer|Executive Producer)$/i.test(job)
+						? 1.15
+						: 0.4;
+				}
+				if (isTalkOrNews) weight *= 0.05;
+				return Math.pow(votes, 0.45) * Math.log10(votes + 10) * weight;
+			};
+
 			return (data.cast ?? [])
 				.concat(data.crew ?? [])
 				.filter((c: Record<string, unknown>) => (c.vote_count as number) > 20)
-				.sort((a: Record<string, number>, b: Record<string, number>) => b.vote_count - a.vote_count)
+				.sort((a: Record<string, unknown>, b: Record<string, unknown>) => roleScore(b) - roleScore(a))
 				.filter((c: Record<string, unknown>) => {
 					const id = `${c.media_type}:${c.id}`;
 					if (seen.has(id)) return false;

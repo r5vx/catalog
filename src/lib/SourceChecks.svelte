@@ -11,6 +11,8 @@
 		title = '',
 		type = '',
 		year = '',
+		episode = 1,
+		tmdb = '',
 		onretry
 	}: {
 		sources: SourceCheck[];
@@ -19,6 +21,8 @@
 		title?: string;
 		type?: string;
 		year?: string;
+		episode?: number;
+		tmdb?: string;
 		onretry?: () => void;
 	} = $props();
 
@@ -98,13 +102,21 @@
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
+	function openHref(source: SourceCheck): string {
+		const params = new URLSearchParams({ source: source.name, title, type: type || (series ? 'tv' : 'movie') });
+		if (year) params.set('year', year);
+		if (series && episode > 0) params.set('episode', String(episode));
+		if (tmdb) params.set('tmdb', tmdb);
+		return `/api/sources/open?${params}`;
+	}
+
 	function sourceMenu(event: MouseEvent, source: SourceCheck) {
 		const info = ALL_SOURCES.find((one) => one.name.toLowerCase() === source.name.toLowerCase());
 		if (!info) return;
-		const href = `https://${info.domain}`;
+		const href = title ? openHref(source) : `https://${info.domain}`;
 		menuItems = [
-			{ label: `Open ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
-			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+			{ label: `Open on ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
+			{ label: 'Copy site link', run: () => void navigator.clipboard.writeText(`https://${info.domain}`).catch(() => {}) }
 		];
 		at = menuAt(event, menuItems.length);
 	}
@@ -140,17 +152,27 @@
 	{/if}
 	<ul class="source-checks" aria-label="Sources">
 		{#each visible as source (source.name)}
-			<li title={sourceTip(source)} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} oncontextmenu={(event) => sourceMenu(event, source)}>
-				{#if source.state === 'checking'}
-					<span class="spin" aria-hidden="true"></span>
-				{:else if listing(source)}
-					<span class="dot" aria-hidden="true"></span>
-				{:else if source.state === 'refused'}
-					<span aria-hidden="true">?</span>
+			{@const canOpen = Boolean(title) && (source.state === 'yes' || source.state === 'listed')}
+			<li title={canOpen ? `Open on ${source.name}` : sourceTip(source)} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} class:clickable={canOpen} oncontextmenu={(event) => sourceMenu(event, source)}>
+				{#if canOpen}
+					<a class="src-link" href={openHref(source)} target="_blank" rel="noopener noreferrer">
+						{#if listing(source)}
+							<span class="dot" aria-hidden="true"></span>
+						{:else}
+							<span aria-hidden="true">✓</span>
+						{/if}
+						{source.name}
+					</a>
 				{:else}
-					<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
+					{#if source.state === 'checking'}
+						<span class="spin" aria-hidden="true"></span>
+					{:else if source.state === 'refused'}
+						<span aria-hidden="true">?</span>
+					{:else}
+						<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
+					{/if}
+					{source.name}{source.state === 'refused' ? ' · refused' : ''}
 				{/if}
-				{source.name}{source.state === 'refused' ? ' · refused' : ''}
 			</li>
 		{/each}
 		{#if hiddenCount > 0}
@@ -249,6 +271,17 @@
 		animation: spin 0.8s linear infinite;
 	}
 
+	.source-checks li.clickable { padding: 0; }
+	.src-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 3px 10px;
+		color: inherit;
+		text-decoration: none;
+		border-radius: inherit;
+	}
+	.src-link:hover { filter: brightness(1.15); }
 	.toggle-wrap {
 		border: none !important;
 		background: transparent !important;

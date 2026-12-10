@@ -6,6 +6,7 @@
  */
 import { caughtUpShows, getOrderCache, saveOrderCache } from './db/queries';
 import { tmdbShow } from './combinedEpisodes';
+import { catalogSeason } from './episodeOrder';
 import { tmdbGet } from './metadata/tmdb';
 import { daysUntil } from '$lib/airs';
 
@@ -35,7 +36,8 @@ async function lookUp(title: string, year: string): Promise<void> {
 	const details = await tmdbGet<Details>(`/tv/${show.id}`).catch(() => null);
 	if (!details) return; // asked again next round
 	const n = details.next_episode_to_air;
-	const next = n?.air_date ? { date: n.air_date, season: n.season_number ?? 0, episode: n.episode_number ?? 0 } : null;
+	const season = catalogSeason(show.id, n?.season_number ?? 0);
+	const next = n?.air_date && season !== null ? { date: n.air_date, season, episode: n.episode_number ?? 0 } : null;
 	saveOrderCache(keyOf(title, year), { next }, Date.now());
 }
 

@@ -37,6 +37,23 @@ import { trustVideoHost } from './relayHosts';
  * it's downloaded ahead onto this computer (episodeDownloads.ts) while Febbox's allowance has room.
  */
 export async function streamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
+	const result = await resolveStreamLink(shareKey, fid, refresh, ahead);
+	// Automatically attach `copy=` to every relayed HLS stream (current & future sources) so
+	// episodeDownloads.ts pre-downloads segments ahead onto disk for fast startup and seeking.
+	if (
+		result.url &&
+		result.url.startsWith('/api/watch/relay?') &&
+		!result.url.includes('&copy=') &&
+		!result.url.includes('&direct=1') &&
+		/^[a-z0-9_-]+:/i.test(shareKey) &&
+		!shareKey.startsWith('debrid:')
+	) {
+		result.url += `&copy=${encodeURIComponent(shareKey)}`;
+	}
+	return result;
+}
+
+async function resolveStreamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
 	if (shareKey.startsWith('archive:')) return { url: archiveStream(shareKey, fid) || discoveredArchiveStream(shareKey, fid) };
 	// Another source's file: its share key says which show, episode and version. Its video
 	// comes through Catalog's relay, so it plays anywhere Catalog does (phone and TV too).

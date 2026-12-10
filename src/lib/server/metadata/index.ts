@@ -1,5 +1,5 @@
-import { searchTmdb, trendingTmdb, trendingAnimeTmdb, trendingPeopleTmdb, searchPeopleTmdb, hasTmdbKey, browseShowsAdult, type BrowseFilters } from './tmdb';
-export { trendingPeopleTmdb, searchPeopleTmdb };
+import { searchTmdb, trendingTmdb, trendingAnimeTmdb, trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, hasTmdbKey, browseShowsAdult, type BrowseFilters, type PersonRoleFilter } from './tmdb';
+export { trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, type PersonRoleFilter };
 import { normalizeTitle, withoutQualifier, type SearchResult } from './types';
 import { watchRegion as getWatchRegion } from './providers';
 import { hasNumberToSwap, numbersAsDigits } from '../../numberWords';
@@ -331,7 +331,7 @@ export async function browsePage(
 	region?: string,
 	filters?: BrowseFilters
 ): Promise<SearchResult[]> {
-	const filterKey = filters ? `${filters.yearFrom ?? ''}-${filters.yearTo ?? ''}-${filters.sort ?? ''}-${filters.genre ?? ''}` : '';
+	const filterKey = filters ? `${filters.yearFrom ?? ''}-${filters.yearTo ?? ''}-${filters.sort ?? ''}-${filters.genre ?? ''}-${(filters.genres ?? []).join(',')}-${(filters.excludeGenres ?? []).join(',')}` : '';
 	const key = `${category}:${mode}:${page}:${region ?? ''}:${filterKey}:${browseShowsAdult() ? 'adult' : ''}:${browseGroupsFilms() ? 'grouped' : ''}`;
 	const cached = browseCache.get(key);
 	if (cached && Date.now() - cached.time < BROWSE_TTL) return cached.data;
@@ -401,7 +401,7 @@ export async function browseShelves(only?: string, mode: BrowseMode = 'trending'
 		? BROWSE_CATEGORIES.filter((one) => one === only)
 		: [...BROWSE_CATEGORIES];
 
-	const hasNarrowingFilter = filters && (filters.yearFrom || filters.yearTo || filters.genre);
+	const hasNarrowingFilter = filters && (filters.yearFrom || filters.yearTo || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
 	const pageCount = hasNarrowingFilter ? 1 : INITIAL_PAGES;
 
 	// A shelf whose site is slow (AniList locks out for a minute when asked too often) is left off

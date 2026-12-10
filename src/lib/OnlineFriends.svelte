@@ -20,7 +20,7 @@
 	 * (src/lib/watchTogether.svelte.ts, src/lib/chat.svelte.ts).
 	 * Nothing shows until this Catalog is online (Settings → Online).
 	 */
-	type Watching = { title: string; type: 'tv' | 'movie'; year: string; season: number; episode: number; poster: string; room?: string };
+	type Watching = { title: string; type: 'tv' | 'movie' | 'manga'; year: string; season: number; episode: number; poster: string; room?: string };
 	type Friend = { id: string; name: string; avatar: number; watching: Watching | null; nameStyle?: NameStyle | null; state?: FriendState | null; banner?: number; code?: string | null };
 	/** The status they picked beside My profile, as the meeting point works it out (null: an older Catalog). */
 	type FriendState = 'online' | 'away' | 'dnd' | 'offline';
@@ -41,7 +41,7 @@
 	let me = $state(kept?.me ?? null);
 	let friends = $state<Friend[]>(kept?.friends ?? []);
 	let requests = $state<Known[]>(kept?.requests ?? []);
-	let suggestions = $state<Known[]>(kept?.suggestions ?? []);
+	let suggestions = $state<Known[]>((kept?.suggestions ?? []).filter((s) => (s.mutual ?? 0) >= 2));
 	let switches = $state<Switches | null>(null);
 	let adding = $state(false);
 	let myCode = $state('');
@@ -83,7 +83,29 @@
 		me = answer.data.me ?? null;
 		friends = answer.data.friends ?? [];
 		requests = answer.data.requests ?? [];
-		suggestions = answer.data.suggestions ?? [];
+		suggestions = ((answer.data.suggestions ?? []) as Known[]).filter((s) => (s.mutual ?? 0) >= 2);
+		fetchSongsAhead();
+	}
+
+	/**
+	 * Every friend's profile song to the computer, which fetches the missing ones while Catalog is
+	 * quiet and deletes ones nobody uses any more (src/lib/server/profileSongs.ts), so opening a
+	 * friend's profile plays their song at once. Sent again only when someone's song changes.
+	 */
+	let songsSent = '';
+	function fetchSongsAhead() {
+		const songs = friends
+			.map((f) => ({ owner: f.id, videoId: f.nameStyle?.profileSong?.youtubeId ?? '' }))
+			.filter((s) => s.videoId);
+		let mine: string | null = null;
+		try {
+			const raw = me?.id ? localStorage.getItem(`catalog:profile-extras:${me.id}`) : null;
+			if (raw) mine = (JSON.parse(raw)?.profileSong?.youtubeId as string | undefined) ?? '';
+		} catch {}
+		const key = JSON.stringify([songs, mine]);
+		if (key === songsSent) return;
+		songsSent = key;
+		void fetch('/api/profile-song/prefetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ songs, mine }) }).catch(() => {});
 	}
 
 	/** Asks someone a friend knows to be friends (friends at once when they'd asked you already). */
@@ -323,7 +345,10 @@
 		void tick().then(() => groupList && (groupList.scrollTop = groupList.scrollHeight));
 	});
 
-	const label = (w: { title: string; type: string; season: number; episode: number }) => (w.type === 'tv' && w.season ? `${w.title} S${w.season}E${w.episode}` : w.title);
+	const label = (w: { title: string; type: string; season: number; episode: number }) =>
+		w.type === 'manga'
+			? (w.episode ? `${w.title} · Ch. ${w.episode}` : w.title)
+			: (w.type === 'tv' && w.season ? `${w.title} S${w.season}E${w.episode}` : w.title);
 	const clock = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 </script>
 
@@ -406,16 +431,20 @@
 						<div class="about">
 							<a class="name" href="/friends/{friend.id}"><StyledName name={friend.name} look={friend.nameStyle ?? null} /></a>
 							{#if watching}
-								<span class="now"><span class="dot" aria-hidden="true"></span>{t('Watching')} <strong>{label(watching)}</strong></span>
+								<span class="now"><span class="dot" aria-hidden="true"></span>{watching.type === 'manga' ? t('Reading') : t('Watching')} <strong>{label(watching)}</strong></span>
 							{/if}
 							{#if watching}
 								<div class="row">
-									{#if watching.room}
+									{#if watching.type === 'manga'}
+										<button type="button" class="btn btn-primary small-btn" onclick={() => startMyself(watching)}>{t('Read it too')}</button>
+									{:else if watching.room}
 										<button type="button" class="btn btn-primary small-btn" onclick={() => watchAlong(watching, friend.name)} disabled={busy}>{t('Watch along')}</button>
 									{:else}
 										<button type="button" class="btn btn-primary small-btn" onclick={() => startMyself(watching)}>{t('Watch it too')}</button>
 									{/if}
-									<button type="button" class="btn small-btn more" onclick={(e) => watchMenu(e, friend)} aria-label="More ways to watch it" title="More">⋯</button>
+									{#if watching.type !== 'manga'}
+										<button type="button" class="btn small-btn more" onclick={(e) => watchMenu(e, friend)} aria-label="More ways to watch it" title="More">⋯</button>
+									{/if}
 								</div>
 							{/if}
 						</div>

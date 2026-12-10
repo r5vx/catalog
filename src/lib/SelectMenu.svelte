@@ -10,6 +10,7 @@
 		ariaLabel = '',
 		id = undefined,
 		fullWidth = false,
+		direction = 'down',
 		onchange
 	}: {
 		options: readonly SelectOption[];
@@ -17,6 +18,7 @@
 		ariaLabel?: string;
 		id?: string;
 		fullWidth?: boolean;
+		direction?: 'down' | 'up';
 		onchange: (next: string) => void;
 	} = $props();
 
@@ -67,7 +69,7 @@
 	</button>
 
 	{#if open}
-		<div class="select-list" role="listbox" aria-label={ariaLabel}>
+		<div class="select-list" class:up={direction === 'up'} role="listbox" aria-label={ariaLabel}>
 			{#each options as opt (opt.value)}
 				<button
 					type="button"
@@ -102,10 +104,11 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
-		min-height: 36px;
-		padding: 6px 12px;
+		height: 38px;
+		box-sizing: border-box;
+		padding: 0 12px;
 		border-radius: var(--radius-sm, 8px);
-		border: 1px solid var(--line);
+		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
@@ -151,6 +154,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.select-list.up {
+		top: auto;
+		bottom: calc(100% + 6px);
 	}
 	.select-opt {
 		display: flex;

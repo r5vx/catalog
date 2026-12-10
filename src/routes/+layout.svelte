@@ -21,6 +21,7 @@
 	import { preloadLive } from '$lib/live';
 	import { preloadSettings } from '$lib/settingsCache';
 	import { onMount, untrack } from 'svelte';
+	import { tellAllMySongs } from '$lib/mySong';
 	import { isTv, startTv } from '$lib/tv';
 	import { startGamepad } from '$lib/gamepad';
 	import { startPhoneApp } from '$lib/phoneApp';
@@ -31,6 +32,9 @@
 	import { inkFor, DEFAULT_ACCENT } from '$lib/accent';
 	import { applyCustomTheme } from '$lib/customTheme';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
+	import { lookPreview } from '$lib/lookPreview.svelte';
+	import { shrinkForSharing } from '$lib/lookPictures';
+	import { invalidateAll } from '$app/navigation';
 	import { sendKeptPlaces } from '$lib/phoneKeep.svelte';
 	import { peekSwaps, startSwaps, stopSwaps } from '$lib/altSwap';
 	import { listenForPeek, peek } from '$lib/altPeek.svelte';
@@ -39,7 +43,32 @@
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
 
-	const accent = $derived(data?.accent ?? DEFAULT_ACCENT);
+	const preview = $derived(lookPreview.current);
+	const accent = $derived(preview?.accent || data?.accent || DEFAULT_ACCENT);
+	let keepingLook = $state(false);
+	async function keepPreviewedLook() {
+		if (!preview || keepingLook) return;
+		keepingLook = true;
+		try {
+			await fetch('/api/personalization/apply-look', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					theme: preview.theme ?? '',
+					accent: preview.accent,
+					customTheme: preview.customTheme,
+					look: preview.look,
+					// Their background and logo, copied onto this computer (left out when their Catalog doesn't send them).
+					...(preview.ownerId && preview.background !== undefined ? { ownerId: preview.ownerId, background: preview.background } : {}),
+					...(preview.ownerId && preview.logo !== undefined ? { ownerId: preview.ownerId, logo: preview.logo } : {})
+				})
+			});
+			lookPreview.clear();
+			await invalidateAll();
+		} finally {
+			keepingLook = false;
+		}
+	}
 
 	// The player is drawn here, not by /watch, so it can stay loaded (hidden, paused) while another
 	// page is open: src/lib/keptPlayer.svelte.ts. Before the first address is followed (the page
@@ -72,9 +101,29 @@
 
 	// The picture behind the pages, if one is picked (Settings → Personalization): not behind the
 	// player or the TV's own layout, which have their own pictures.
+	// While trying a friend's look, theirs (or none) instead of yours.
+	const ownOrPreviewed = $derived(preview && preview.background !== undefined ? preview.background : data?.background);
 	const background = $derived(
-		data?.background && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? data.background : null
+		ownOrPreviewed && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
 	);
+
+	// Your background or picture logo, made smaller and sent up once, for friends' "Try their look"
+	// (src/lib/lookPictures.ts). Once per picture a session, so a server that refuses isn't asked on every page.
+	$effect(() => {
+		const wanted = data?.lookShare ?? [];
+		for (const { kind, file } of wanted) {
+			const tried = `catalog:look-share:${kind}:${file}`;
+			try {
+				if (sessionStorage.getItem(tried)) continue;
+				sessionStorage.setItem(tried, '1');
+			} catch {}
+			void (async () => {
+				const image = await shrinkForSharing(file, kind);
+				if (!image) return;
+				await fetch('/api/online/look-picture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, file, image }) }).catch(() => null);
+			})();
+		}
+	});
 	const backgroundDim = $derived(backgroundPreview.dim ?? background?.dim ?? 0);
 	const backgroundBlur = $derived(backgroundPreview.blur ?? background?.blur ?? 0);
 	// Moved or zoomed in Settings → Personalization (src/lib/pictureFit.ts).
@@ -112,6 +161,11 @@
 	// On a TV (the Fire TV app), the remote's arrows move around the page.
 	onMount(startTv);
 	onMount(startGamepad);
+	// The owner's own profile song, kept on this computer ahead of time.
+	onMount(() => {
+		const t = setTimeout(tellAllMySongs, 8000);
+		return () => clearTimeout(t);
+	});
 	onMount(() => {
 		const update = () => {
 			const idle = document.hidden || !document.hasFocus();
@@ -192,15 +246,17 @@
 	});
 
 	$effect(() => {
-		const t = data?.theme;
+		const t = preview ? (preview.theme ?? '') : data?.theme;
 		if (t) document.documentElement.dataset.theme = t;
 		else delete document.documentElement.dataset.theme;
 		// The Custom theme's own colours (Settings → Personalization → Theme), or none.
-		applyCustomTheme(t === 'custom' ? (data?.customTheme ?? null) : null);
+		const custom = preview ? (preview.customTheme ?? null) : (data?.customTheme ?? null);
+		applyCustomTheme(t === 'custom' ? custom : null);
 	});
 	// Fonts, text size, corners, poster size and motion (Settings → Personalization, look.ts).
 	$effect(() => {
-		if (data?.look) applyLook(data.look);
+		const effective = preview?.look && data?.look ? { ...data.look, ...preview.look } : data?.look;
+		if (effective) applyLook(effective);
 	});
 
 	/**
@@ -286,6 +342,15 @@
 	<ConfirmDialog />
 	<!-- "Rate it" after leaving the player (not over it, nor on a TV's screens). -->
 	{#if !/^\/(watch|tv)(\/|$)/.test(page.url.pathname)}<RatePrompt />{/if}
+	{#if preview}
+		<div class="look-preview-bar" role="status">
+			<span>Previewing <strong>{preview.ownerName}</strong>'s look{#if preview.note} <em class="lp-note">({preview.note})</em>{/if}</span>
+			<button type="button" class="lp-keep" disabled={keepingLook} onclick={keepPreviewedLook}>
+				{keepingLook ? 'Saving…' : 'Keep this look'}
+			</button>
+			<button type="button" class="lp-exit" onclick={() => lookPreview.clear()}>Exit preview</button>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -325,7 +390,7 @@
 
 	.app.wide {
 		max-width: none;
-		padding-inline: 40px;
+		padding-inline: clamp(14px, 2.5vw, 40px);
 	}
 
 	/* Room for the sidebar, and the page centred in what's left. */
@@ -400,6 +465,45 @@
 		from { transform: scaleX(0.05); }
 		to { transform: scaleX(0.92); }
 	}
+
+	.look-preview-bar {
+		position: fixed;
+		left: 50%;
+		bottom: 18px;
+		transform: translateX(-50%);
+		z-index: 90;
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 14px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--surface) 92%, black);
+		border: 1px solid var(--accent);
+		box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+		backdrop-filter: blur(12px);
+		font-size: 0.84rem;
+		color: var(--ink);
+		white-space: nowrap;
+	}
+	.look-preview-bar .lp-keep {
+		padding: 5px 12px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font: 600 0.8rem/1 var(--font-ui);
+		cursor: pointer;
+	}
+	.look-preview-bar .lp-exit {
+		padding: 5px 10px;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--ink-soft);
+		font: 500 0.8rem/1 var(--font-ui);
+		cursor: pointer;
+	}
+	.look-preview-bar .lp-exit:hover { color: var(--ink); border-color: var(--ink-soft); }
 
 	@media (max-width: 520px) {
 		.app {

@@ -1,8 +1,9 @@
 import { json } from '@sveltejs/kit';
-import { browsePage, BROWSE_CATEGORIES, type BrowseMode, type BrowseFilters } from '$lib/server/metadata';
+import { browsePage, BROWSE_CATEGORIES, popularPeoplePage, peopleByRoleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
 import { existingSourceKeysWithIds } from '$lib/server/db/queries';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { addonListPage, isAddonShelf } from '$lib/server/sources/addons';
+import { comicBrowsePage, comicFilters } from '$lib/server/comicsBrowse';
 import type { RequestHandler } from './$types';
 
 const VALID_SORTS = ['vote_count', 'vote_average', 'popularity', 'release_date_desc', 'release_date_asc'];
@@ -11,6 +12,23 @@ export const GET: RequestHandler = async ({ url }) => {
 	const category = url.searchParams.get('cat') ?? '';
 	const mode: BrowseMode = url.searchParams.get('mode') === 'popular' ? 'popular' : 'trending';
 	const page = Math.min(Math.max(Number(url.searchParams.get('page')) || 1, 1), 500);
+
+	if (category === 'comics') {
+		const results = await comicBrowsePage(comicFilters(url));
+		return results ? json(results) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
+	}
+
+	if (category === 'actors') {
+		const roleRaw = url.searchParams.get('role') ?? '';
+		const actorSort = url.searchParams.get('sort') === 'popular' ? 'popular' : 'trending';
+		const actorLang = url.searchParams.get('lang') ?? '';
+		const validRoles: PersonRoleFilter[] = ['live', 'voice', 'directing', 'writing'];
+		const hasFilter = validRoles.includes(roleRaw as PersonRoleFilter) || actorSort === 'popular' || Boolean(actorLang);
+		const people = hasFilter
+			? await peopleByRoleTmdb((validRoles.includes(roleRaw as PersonRoleFilter) ? roleRaw : 'all') as PersonRoleFilter, page, actorSort, actorLang)
+			: await popularPeoplePage(page);
+		return json({ people, page, next: people.length > 0 && page < (hasFilter ? 10 : 50) });
+	}
 
 	// A Stremio addon list's next page (sources/addons.ts); 502 leaves Show more to try again.
 	if (isAddonShelf(category)) {
@@ -28,8 +46,13 @@ export const GET: RequestHandler = async ({ url }) => {
 	const sortRaw = url.searchParams.get('sort') ?? '';
 	const sort = VALID_SORTS.includes(sortRaw) ? sortRaw as BrowseFilters['sort'] : undefined;
 	const genre = Number(url.searchParams.get('genre')) || undefined;
+	const parseNumList = (key: string) => [...new Set((url.searchParams.get(key) ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 12);
+	const genres = parseNumList('genres');
+	const excludeGenres = parseNumList('xgenres');
 	const filters: BrowseFilters | undefined =
-		(yearFrom || yearTo || sort || genre) ? { yearFrom, yearTo, sort, genre } : undefined;
+		(yearFrom || yearTo || sort || genre || genres.length || excludeGenres.length)
+			? { yearFrom, yearTo, sort, genre, genres: genres.length ? genres : undefined, excludeGenres: excludeGenres.length ? excludeGenres : undefined }
+			: undefined;
 
 	return json({
 		results: await browsePage(category, mode, page, watchRegion(), filters),

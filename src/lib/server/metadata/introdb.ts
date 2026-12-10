@@ -10,6 +10,7 @@
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { tmdbShow } from '../combinedEpisodes';
+import { imdbEpisodeForCatalog } from '../episodeOrder';
 import { tmdbGet } from './tmdb';
 import type { SkipSegment } from './skiptimes';
 
@@ -51,6 +52,7 @@ export async function introDbTimes(title: string, season: number, episode: numbe
 	if (!season || !episode) return [];
 	const imdb = await imdbIdOf(title);
 	if (!imdb) return [];
+	({ season, episode } = imdbEpisodeForCatalog(imdb, season, episode));
 	const key = `introdb|${imdb}|${season}|${episode}`;
 	const kept = getOrderCache(key);
 	let answer = kept?.value as Answer | null | undefined;

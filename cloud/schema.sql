@@ -253,3 +253,10 @@ CREATE TABLE IF NOT EXISTS game_bests (
 	at INTEGER NOT NULL,
 	PRIMARY KEY (account, board)
 );
+
+-- A profile's extra numbers (Catalog 4.15; the worker also makes this itself).
+CREATE TABLE IF NOT EXISTS profile_stats (account TEXT PRIMARY KEY, stats TEXT NOT NULL, updated INTEGER NOT NULL);
+
+-- The background and picture logo in someone's look, for friends' "Try their look" (Catalog 4.15;
+-- the worker also makes this itself). `image` is a data: address, `rev` the time it went up.
+CREATE TABLE IF NOT EXISTS look_pictures (account TEXT NOT NULL, kind TEXT NOT NULL, image TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (account, kind));

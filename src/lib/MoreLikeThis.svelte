@@ -117,7 +117,12 @@
 {#if loading || items.length}
 	<section class="more-like">
 		<div class="head">
-			<h2>{heading}</h2>
+			<div class="head-left">
+				<h2>{heading}</h2>
+				{#if loading}
+					<span class="rec-loading"><span class="rec-spin" aria-hidden="true"></span>Loading…</span>
+				{/if}
+			</div>
 			<button type="button" class="switch" role="switch" aria-checked={showWatched} onclick={toggleWatched}>
 				<span class="track" class:on={showWatched}><span class="knob"></span></span>
 				<span class="switch-label">Show watched</span>
@@ -126,7 +131,13 @@
 		{#if problem}<p class="problem">{problem}</p>{/if}
 		{#if loading}
 			<div class="row" aria-hidden="true">
-				{#each Array.from({ length: 6 }) as _, i (i)}<div class="card ghost"><div class="poster"></div></div>{/each}
+				{#each Array.from({ length: 8 }) as _, i (i)}
+					<div class="card ghost">
+						<div class="poster shimmer"></div>
+						<span class="ghost-line shimmer"></span>
+						<span class="ghost-line short shimmer"></span>
+					</div>
+				{/each}
 			</div>
 		{:else}
 			<div class="row" bind:this={rowEl}>
@@ -321,13 +332,65 @@
 		font-size: 0.86rem;
 	}
 
-	.ghost .poster {
-		animation: pulse 1.2s ease-in-out infinite alternate;
+	.head-left {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
 	}
 
-	@keyframes pulse {
+	.rec-loading {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 0.8rem;
+		color: var(--ink-faint);
+	}
+
+	.rec-spin {
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		border: 2px solid var(--rule-firm);
+		border-top-color: var(--accent);
+		animation: rec-spin 0.75s linear infinite;
+	}
+
+	@keyframes rec-spin {
 		to {
-			opacity: 0.5;
+			transform: rotate(360deg);
+		}
+	}
+
+	.shimmer {
+		background: linear-gradient(
+			90deg,
+			var(--surface) 25%,
+			color-mix(in srgb, var(--ink) 8%, var(--surface)) 50%,
+			var(--surface) 75%
+		);
+		background-size: 200% 100%;
+		animation: shimmer 1.25s ease-in-out infinite;
+	}
+
+	.ghost-line {
+		display: block;
+		height: 11px;
+		border-radius: 4px;
+		margin-top: 4px;
+		width: 85%;
+	}
+
+	.ghost-line.short {
+		width: 55%;
+		height: 9px;
+	}
+
+	@keyframes shimmer {
+		0% {
+			background-position: 200% 0;
+		}
+		100% {
+			background-position: -200% 0;
 		}
 	}
 
