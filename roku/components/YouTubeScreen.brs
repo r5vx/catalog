@@ -2,15 +2,15 @@
 ' first rows of the others) comes first, so it opens on videos, not a search box.
 function placeList() as Object
     return [
-        { id: "home", label: "Home" },
-        { id: "search", label: "Search" },
-        { id: "music", label: "Music" },
-        { id: "gaming", label: "Gaming" },
-        { id: "news", label: "News" },
-        { id: "sports", label: "Sports" },
-        { id: "live", label: "Live" },
-        { id: "movies", label: "Movies" },
-        { id: "podcasts", label: "Podcasts" }
+        { id: "home", label: loc("Home") },
+        { id: "search", label: loc("Search") },
+        { id: "music", label: loc("Music") },
+        { id: "gaming", label: loc("Gaming") },
+        { id: "news", label: loc("News") },
+        { id: "sports", label: loc("Sports") },
+        { id: "live", label: loc("Live") },
+        { id: "movies", label: loc("Movies") },
+        { id: "podcasts", label: loc("Podcasts") }
     ]
 end function
 
@@ -20,7 +20,7 @@ sub init()
         where: { color: "soft", font: "MediumBold" }
         places: { color: "soft", font: "Medium", focusedFont: "MediumBold" }
         status: { color: "soft", font: "Small" }
-        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
         found: { color: "soft", font: "Small" }
     })
     m.places = m.top.findNode("places")
@@ -58,6 +58,7 @@ sub init()
     m.tiles = []
     m.wanted = ""
     showPlace()
+    translateLabels(m.top)
 end sub
 
 sub onFocus()
@@ -98,7 +99,7 @@ sub loadRows(place as String, id as String, label as String)
     m.where.text = label
     m.rows.visible = false
     m.status.visible = true
-    m.status.text = "Loading…"
+    m.status.text = loc("Loading…")
     api("/api/youtube/rows", { place: place, id: id }, "onRows")
 end sub
 
@@ -110,7 +111,7 @@ sub onRows(event as Object)
             m.top.action = { go: "connect" }
             return
         end if
-        m.status.text = "YouTube didn't answer. Is Catalog open on the computer?"
+        m.status.text = loc("YouTube didn't answer. Is Catalog open on the computer?")
         return
     end if
     m.tiles = []
@@ -126,7 +127,7 @@ sub onRows(event as Object)
         m.tiles.Push(tiles)
     end for
     if m.tiles.Count() = 0 then
-        m.status.text = "Nothing here right now."
+        m.status.text = loc("Nothing here right now.")
         return
     end if
     m.rows.content = content
@@ -141,8 +142,8 @@ function tileItem(found as Object) as Object
     item.title = found.title
     item.hdPosterUrl = found.thumb
     line = text(found.line)
-    if found.kind = "channel" then line = "Channel"
-    if found.kind = "playlist" then line = "Playlist" + Chr(32) + Chr(183) + Chr(32) + line
+    if found.kind = "channel" then line = loc("Channel")
+    if found.kind = "playlist" then line = loc("Playlist") + Chr(32) + Chr(183) + Chr(32) + line
     if found.length <> invalid and found.length <> "" and found.kind = "video" then line = found.length + Chr(32) + Chr(183) + Chr(32) + line
     item.shortDescriptionLine1 = line
     return item
@@ -198,11 +199,11 @@ sub search()
     if Len(words) < 2 then
         m.results.visible = false
         m.found.visible = true
-        m.found.text = "Search YouTube."
+        m.found.text = loc("Search YouTube.")
         return
     end if
     m.asked = words
-    m.found.text = "Searching…"
+    m.found.text = loc("Searching…")
     m.searchAsk = api("/api/youtube/search", { q: words }, "onResults")
 end sub
 
@@ -213,7 +214,7 @@ sub onResults(event as Object)
     if not answer.ok then
         m.results.visible = false
         m.found.visible = true
-        m.found.text = "YouTube didn't answer. Try again."
+        m.found.text = loc("YouTube didn't answer. Try again.")
         return
     end if
     content = CreateObject("roSGNode", "ContentNode")
@@ -230,7 +231,7 @@ sub onResults(event as Object)
     m.results.content = content
     m.results.visible = content.getChildCount() > 0
     m.found.visible = not m.results.visible
-    if not m.results.visible then m.found.text = "Nothing found for " + Chr(34) + m.asked + Chr(34) + "."
+    if not m.results.visible then m.found.text = loc("Nothing found for ") + Chr(34) + m.asked + Chr(34) + "."
 end sub
 
 sub onPickResult()

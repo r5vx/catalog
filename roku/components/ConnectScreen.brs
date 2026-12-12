@@ -10,6 +10,7 @@ sub init()
     m.choices.observeField("itemSelected", "onChoice")
     m.found = []
     m.top.observeField("focusedChild", "onFocus")
+    translateLabels(m.top)
 end sub
 
 sub onFocus()
@@ -19,7 +20,7 @@ end sub
 ' The last computer first, if there was one; otherwise (or if it doesn't answer) look around.
 sub start()
     if m.global.server <> "" then
-        m.status.text = "Connecting to Catalog…"
+        m.status.text = loc("Connecting to Catalog…")
         m.helloAsk = api("/api/roku/hello", {}, "onHello")
     else
         discover()
@@ -27,7 +28,7 @@ sub start()
 end sub
 
 sub discover()
-    m.status.text = "Looking for Catalog on your computers…"
+    m.status.text = loc("Looking for Catalog on your computers…")
     m.discover = CreateObject("roSGNode", "DiscoverTask")
     m.discover.observeField("found", "onFound")
     m.discover.control = "RUN"
@@ -41,14 +42,14 @@ sub onFound(event as Object)
         item.title = computer.name
     end for
     item = list.createChild("ContentNode")
-    item.title = "Type the computer's address"
+    item.title = loc("Type the computer's address")
     item = list.createChild("ContentNode")
-    item.title = "Look again"
+    item.title = loc("Look again")
     m.choices.content = list
     if m.found.Count() = 0 then
-        m.status.text = "No computer with Catalog open answered. Open Catalog on the computer, then Look again, or type its address."
+        m.status.text = loc("No computer with Catalog open answered. Open Catalog on the computer, then Look again, or type its address.")
     else
-        m.status.text = "Which computer?"
+        m.status.text = loc("Which computer?")
     end if
     m.choices.setFocus(true)
 end sub
@@ -67,7 +68,7 @@ end sub
 sub connectTo(address as String)
     if address <> m.global.server then m.global.token = ""
     m.global.server = address
-    m.status.text = "Connecting to Catalog…"
+    m.status.text = loc("Connecting to Catalog…")
     m.profilesAsk = invalid
     m.loginAsk = invalid
     m.helloAsk = api("/api/roku/hello", {}, "onHello")
@@ -77,7 +78,7 @@ sub onHello(event as Object)
     if not isCurrentRequest(event, m.helloAsk) then return
     answer = event.getData()
     if not answer.ok or answer.data.app <> "catalog" then
-        m.status.text = "Catalog didn't answer at " + m.global.server + "."
+        m.status.text = loc("Catalog didn't answer at ") + m.global.server + "."
         m.global.server = ""
         discover()
         return
@@ -97,7 +98,7 @@ sub onProfiles(event as Object)
         return
     end if
     if not answer.ok then
-        m.status.text = "Catalog didn't answer. Look again?"
+        m.status.text = loc("Catalog didn't answer. Look again?")
         discover()
         return
     end if
@@ -125,9 +126,9 @@ end sub
 
 sub askAddress()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
-    dialog.title = "The computer's address"
+    dialog.title = loc("The computer's address")
     dialog.message = ["Like 192.168.1.20, the address phones use for Catalog."]
-    dialog.buttons = ["Connect", "Cancel"]
+    dialog.buttons = [loc("Connect"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onAddress")
     m.dialog = dialog
     m.top.getScene().dialog = dialog
@@ -146,12 +147,12 @@ end sub
 
 sub askPin(problem as String)
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
-    dialog.title = "Catalog's PIN"
+    dialog.title = loc("Catalog's PIN")
     message = ["The PIN Catalog asks for on phones."]
     if problem <> "" then message = [problem]
     dialog.message = message
     dialog.keyboardDomain = "numeric"
-    dialog.buttons = ["OK", "Cancel"]
+    dialog.buttons = [loc("OK"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onPin")
     m.dialog = dialog
     m.top.getScene().dialog = dialog
@@ -162,7 +163,7 @@ sub onPin()
     chose = m.dialog.buttonSelected
     m.dialog.close = true
     if chose <> 0 then
-        m.status.text = "Catalog needs its PIN."
+        m.status.text = loc("Catalog needs its PIN.")
         discover()
         return
     end if
@@ -173,7 +174,7 @@ sub onLogin(event as Object)
     if not isCurrentRequest(event, m.loginAsk) then return
     answer = event.getData()
     if not answer.ok then
-        askPin("That PIN is not right. Try again.")
+        askPin(loc("That PIN is not right. Try again."))
         return
     end if
     m.global.token = answer.data.token

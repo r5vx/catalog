@@ -6,6 +6,8 @@ export const ordinaryCopies = <T extends Copy>(files: T[]) => {
 };
 
 export const DISCOVERY_WAIT = 12_000;
+/** Only Movy/7Movies listings nobody has played yet: Movy often takes 10–20 s to answer, so 12 s gave up on shows that live only there. */
+export const UNCONFIRMED_WAIT = 30_000;
 
 export function episodeFailure(ep: { season: number; episode: number }, tried: string[], timedOut: boolean, canOpenYouTube: boolean) {
 	const slot = `S${ep.season}E${ep.episode}`;
@@ -19,7 +21,7 @@ export function episodeFailure(ep: { season: number; episode: number }, tried: s
 export function automaticEpisodeBudget<T extends Copy>(files: T[], confirmed: (f: T) => boolean) {
 	const ordinary = files.filter(f => !youtubeCopy(f));
 	if (!ordinary.length || !ordinary.every(f => (f.source === 'Movy' || f.source === '7Movies') && !confirmed(f))) return {};
-	return { grace: 1_000, ...(files.some(youtubeCopy) ? {} : { limit: DISCOVERY_WAIT }) };
+	return { grace: 1_000, ...(files.some(youtubeCopy) ? {} : { limit: UNCONFIRMED_WAIT }) };
 }
 
 type Link = { url: string; debug?: string };

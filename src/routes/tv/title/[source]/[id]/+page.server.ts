@@ -1,3 +1,4 @@
+import { localizedTitle } from '$lib/server/metadata/localized';
 import { progressMatches } from '$lib/release';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
 import { playsAsFilm } from '$lib/watchType';
@@ -64,6 +65,8 @@ export const load: PageServerLoad = async ({ params }) => {
 		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${type === 'movie' ? 'movie' : 'tv'}:${id}`}`;
 	const heroArt = await homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null);
 
+	// The description in the profile's language (Settings → Language), for showing only.
+	const local = await localizedTitle(source, id);
 	return {
 		source,
 		id,
@@ -75,7 +78,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		details: {
 			title: details.title,
 			year: details.year,
-			overview: details.overview,
+			overview: local?.overview ?? details.overview,
 			imdbId: details.imdbId,
 			posterUrl: details.posterUrl,
 			backdropUrl: heroArt?.url ?? details.backdropUrl,

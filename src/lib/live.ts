@@ -414,3 +414,8 @@ export function fetchReplays(): Promise<LiveReplay[]> {
 		.then((answer) => (liveKept.replays = (answer.replays ?? []) as LiveReplay[]))
 		.catch(() => liveKept.replays ?? []);
 }
+
+/** Parts joined with ' · ', each once: a golf event's league is often just "Golf" (cards said "Golf · Golf"). */
+export function joinParts(parts: (string | false | null | undefined)[]): string {
+	return [...new Map(parts.filter((x): x is string => !!x).map((x) => [x.trim().toLowerCase(), x])).values()].join(' · ');
+}

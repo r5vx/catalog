@@ -1,8 +1,13 @@
 name: Build iPhone app
 
 # Catalog's iPhone app (ios/). Built on a Mac here because it can't be built on Windows.
-# The result is an unsigned Catalog.ipa (SideStore signs it on the phone), kept with the run
-# under "Artifacts", plus pictures of the app running in a pretend iPhone.
+#
+# Always: an unsigned Catalog.ipa (SideStore could sign it on the phone), kept with the run under
+# "Artifacts", plus pictures of the app running in a pretend iPhone.
+#
+# Once the six TestFlight secrets are set (ios/TESTFLIGHT.md): also a copy signed for the App Store,
+# sent to App Store Connect, where it shows up in TestFlight for the family after Apple processes it
+# (usually 5–30 minutes). Without the secrets those steps are skipped and the run is as before.
 on:
   workflow_dispatch:
   push:
@@ -14,6 +19,17 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-latest
+    env:
+      # Each build's number (CFBundleVersion): App Store Connect needs a new, higher one every time.
+      BUILD_NUMBER: ${{ github.run_number }}
+      # Which TestFlight secrets are set. Only true/false here, never the secrets themselves.
+      HAS_CERT: ${{ secrets.IOS_DIST_CERT_P12 != '' }}
+      HAS_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD != '' }}
+      HAS_PROFILE: ${{ secrets.IOS_PROFILE != '' }}
+      HAS_KEY_ID: ${{ secrets.ASC_KEY_ID != '' }}
+      HAS_ISSUER: ${{ secrets.ASC_ISSUER_ID != '' }}
+      HAS_KEY: ${{ secrets.ASC_KEY_P8 != '' }}
+      TESTFLIGHT: ${{ secrets.IOS_DIST_CERT_P12 != '' && secrets.IOS_DIST_CERT_PASSWORD != '' && secrets.IOS_PROFILE != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,3 +57,116 @@ jobs:
           name: pictures
           path: build-ios/shots
           if-no-files-found: ignore
+
+      # ---- TestFlight (only with all six secrets) ----
+
+      - name: TestFlight secrets
+        run: |
+          missing=""
+          [ "$HAS_CERT" = true ] || missing="$missing IOS_DIST_CERT_P12"
+          [ "$HAS_CERT_PASSWORD" = true ] || missing="$missing IOS_DIST_CERT_PASSWORD"
+          [ "$HAS_PROFILE" = true ] || missing="$missing IOS_PROFILE"
+          [ "$HAS_KEY_ID" = true ] || missing="$missing ASC_KEY_ID"
+          [ "$HAS_ISSUER" = true ] || missing="$missing ASC_ISSUER_ID"
+          [ "$HAS_KEY" = true ] || missing="$missing ASC_KEY_P8"
+          if [ -z "$missing" ]; then
+            echo "All six are set: this run sends build $BUILD_NUMBER to TestFlight."
+          elif [ "$missing" = " IOS_DIST_CERT_P12 IOS_DIST_CERT_PASSWORD IOS_PROFILE ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8" ]; then
+            echo "No TestFlight secrets: unsigned build only."
+          else
+            echo "::warning::Not sent to TestFlight. Missing secrets:$missing (ios/TESTFLIGHT.md, step 6)"
+          fi
+
+      - name: Pick Xcode 26 or newer
+        if: env.TESTFLIGHT == 'true'
+        run: |
+          # App Store Connect takes only builds made with the iOS 26 SDK or newer (since April 2026).
+          ls -d /Applications/Xcode*.app
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -v -i -E 'beta|release.candidate|_rc' | sort -V | tail -1)"
+          if [ -z "$XCODE" ]; then
+            echo "No Xcode found on this builder."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          MAJOR="$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')"
+          if [ "$MAJOR" -lt 26 ]; then
+            echo "The newest Xcode here is $XCODE; App Store Connect needs 26 or newer."
+            echo "Change runs-on: to a newer macOS image (e.g. macos-26)."
+            exit 1
+          fi
+
+      - name: Signing files into a throwaway keychain
+        if: env.TESTFLIGHT == 'true'
+        env:
+          CERT_P12: ${{ secrets.IOS_DIST_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROFILE }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          SIGNING="$RUNNER_TEMP/signing"
+          mkdir -p "$SIGNING/private_keys"
+          printf '%s' "$CERT_P12" | tr -d ' \r\n' | base64 --decode > "$SIGNING/certificate.p12"
+          printf '%s' "$PROFILE" | tr -d ' \r\n' | base64 --decode > "$SIGNING/catalog.mobileprovision"
+          printf '%s\n' "$KEY_P8" | tr -d '\r' > "$SIGNING/private_keys/AuthKey_$KEY_ID.p8"
+
+          KEYCHAIN="$RUNNER_TEMP/catalog-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          if ! security import "$SIGNING/certificate.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"; then
+            echo "The certificate didn't open: IOS_DIST_CERT_P12 or IOS_DIST_CERT_PASSWORD is wrong (ios/TESTFLIGHT.md, step 3)."
+            exit 1
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          security find-identity -v -p codesigning "$KEYCHAIN"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/(Apple|iPhone) Distribution/ {print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            echo "No Apple Distribution certificate in IOS_DIST_CERT_P12 (ios/TESTFLIGHT.md, step 3)."
+            exit 1
+          fi
+          {
+            echo "IOS_SIGN_IDENTITY=$IDENTITY"
+            echo "IOS_KEYCHAIN=$KEYCHAIN"
+            echo "IOS_PROFILE_PATH=$SIGNING/catalog.mobileprovision"
+            echo "API_PRIVATE_KEYS_DIR=$SIGNING/private_keys"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the App Store copy (signed)
+        if: env.TESTFLIGHT == 'true'
+        run: bash ios/build.sh store
+
+      - name: Send it to TestFlight
+        if: env.TESTFLIGHT == 'true'
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          # No -e: each answer is checked below, so its reason is printed before stopping.
+          set +e -uo pipefail
+          IPA=build-ios/store/Catalog.ipa
+          # altool has been seen to end "successfully" after an error, so its words are checked too.
+          xcrun altool --validate-app -f "$IPA" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER" 2>&1 | tee "$RUNNER_TEMP/validate.txt"
+          status=$?
+          if [ $status -ne 0 ] || ! grep -q -E 'VALIDATION SUCCEEDED|No errors validating' "$RUNNER_TEMP/validate.txt"; then
+            echo "::error::App Store Connect didn't accept the build (its reasons are above)."
+            exit 1
+          fi
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER" 2>&1 | tee "$RUNNER_TEMP/upload.txt"
+          status=$?
+          if [ $status -ne 0 ] || ! grep -q -E 'UPLOAD SUCCEEDED|No errors uploading' "$RUNNER_TEMP/upload.txt"; then
+            echo "::error::The upload failed (the reason is above)."
+            exit 1
+          fi
+          echo "::notice::Build $BUILD_NUMBER sent. It shows in App Store Connect → TestFlight once Apple has processed it."
+
+      - name: Remove the signing files
+        if: always() && env.TESTFLIGHT == 'true'
+        run: |
+          if [ -n "${IOS_KEYCHAIN:-}" ]; then security delete-keychain "$IOS_KEYCHAIN" || true; fi
+          rm -rf "$RUNNER_TEMP/signing"

@@ -103,7 +103,8 @@
 		overflow: hidden;
 		z-index: 0;
 	}
-	:global(.app.wide) .hero-backdrop { --backdrop-gutter: 40px; }
+	/* Same as the layout's .app.wide padding, which shrinks with the window (a fixed 40px pushed the page sideways). */
+	:global(.app.wide) .hero-backdrop { --backdrop-gutter: clamp(14px, 2.5vw, 40px); }
 	@media (max-width: 520px) {
 		.hero-backdrop, :global(.app.wide) .hero-backdrop { --backdrop-gutter: 14px; }
 	}
@@ -134,6 +135,12 @@
 		inset: 0;
 		background:
 			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 55%, transparent) 16%, transparent 42%);
+	}
+
+	/* Over a theme's moving background or your own picture: melts into it, no hard edge. */
+	:global(html:is(.has-scene, .has-background)) .hero-backdrop {
+		-webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
+		mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
 	}
 
 	.title-logo {

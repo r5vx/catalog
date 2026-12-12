@@ -4,7 +4,7 @@
  */
 import type { FileOption } from '../showbox';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal } from '../siteRefusals';
+import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 
 const SITE = 'https://kaa.lt';
 const PLAYER_ORIGIN = 'https://krussdomi.com';
@@ -55,17 +55,18 @@ async function kaaJson<T>(path: string, body?: unknown): Promise<T | null> {
 			signal: AbortSignal.timeout(10_000)
 		});
 		if (!resp.ok) {
-			if (resp.status !== 404) noteRefusal('KickAssAnime');
+			if (REFUSING_STATUS.has(resp.status)) noteRefusal('KickAssAnime');
 			return null;
 		}
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
-			noteRefusal('KickAssAnime');
+			// Only the site's check page is a refusal; any other page is nothing found.
+			if (looksLikeCheck(await resp.text().catch(() => ''))) noteRefusal('KickAssAnime');
 			return null;
 		}
 		return (await resp.json()) as T;
 	} catch {
-		noteRefusal('KickAssAnime');
+		// (A slow or dropped answer isn't a refusal: siteRefusals.ts REFUSING_STATUS.)
 		return null;
 	}
 }
@@ -96,6 +97,22 @@ export async function searchKaa(query: string): Promise<KaaShow[]> {
 		}));
 	searchCache.set(key, { until: Date.now() + 2 * HOUR, items });
 	return items;
+}
+
+/**
+ * How many entries KickAssAnime's own list has (each season, film and special counts once; shows it
+ * only names, with no episodes, aren't in it). Two questions: the first page says how many pages of
+ * 30 there are, the last page how many are on it. For the inventory's "Its whole list".
+ */
+export async function kaaCatalogCount(): Promise<number | null> {
+	type ListPage = { maxPage?: number; result?: unknown[] };
+	const first = await kaaJson<ListPage>('/api/anime?page=1');
+	const pages = Number(first?.maxPage);
+	const per = first?.result?.length ?? 0;
+	if (!Number.isInteger(pages) || pages < 1 || !per) return null;
+	if (pages === 1) return per;
+	const last = await kaaJson<ListPage>(`/api/anime?page=${pages}`);
+	return last?.result ? (pages - 1) * per + last.result.length : null;
 }
 
 export async function kaaShowDetails(slug: string): Promise<KaaShow | null> {
@@ -133,15 +150,19 @@ export async function kaaEpisodes(slug: string, lang: 'ja-JP' | 'en-US' = 'ja-JP
 		pages?: { number: number }[];
 		result?: { slug?: string; episode_number?: number; episode_string?: string }[];
 	};
-	const first = await kaaJson<Page>(`/api/show/${encodeURIComponent(slug)}/episodes?ep=1&lang=${lang}`);
+	// Page 1, not `ep=1`: a film is episode 0 there, and asking from episode 1 gave an empty page,
+	// so no film was ever found on KickAssAnime (Jujutsu Kaisen 0, Suzume; the inventory, 2026-12-11).
+	const first = await kaaJson<Page>(`/api/show/${encodeURIComponent(slug)}/episodes?page=1&lang=${lang}`);
 	if (!first?.result?.length) {
 		epCache.set(key, { until: Date.now() + 30 * MINUTE, items: [] });
 		return [];
 	}
 	const seen = new Map<number, KaaEpisode>();
+	let zero: KaaEpisode | null = null;
 	const add = (rows?: Page['result']) => {
 		for (const r of rows ?? []) {
 			const n = Number(r.episode_number ?? r.episode_string);
+			if (n === 0 && r.slug) zero ??= { number: 0, slug: r.slug };
 			if (Number.isInteger(n) && n > 0 && r.slug && !seen.has(n)) {
 				seen.set(n, { number: n, slug: r.slug });
 			}
@@ -155,7 +176,9 @@ export async function kaaEpisodes(slug: string, lang: 'ja-JP' | 'en-US' = 'ja-JP
 		);
 		for (const page of rest) add(page?.result);
 	}
-	const items = [...seen.values()].sort((a, b) => a.number - b.number);
+	// Episode 0 counts only when it's all there is (a film, a one-off special); a series' episode 0
+	// (a prologue) would shift its numbering.
+	const items = seen.size ? [...seen.values()].sort((a, b) => a.number - b.number) : zero ? [zero] : [];
 	epCache.set(key, { until: Date.now() + 6 * HOUR, items });
 	return items;
 }

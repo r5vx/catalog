@@ -25,15 +25,15 @@ end sub
 function places() as Object
     return [
         { place: "profiles", label: m.top.who, icon: "" },
-        { place: "search", label: "Search", icon: "search" },
-        { place: "home", label: "Home", icon: "home" },
-        { place: "movies", label: "Movies", icon: "movie" },
-        { place: "tv", label: "TV Shows", icon: "tv" },
-        { place: "anime", label: "Anime", icon: "anime" },
-        { place: "library", label: "My Library", icon: "library" },
-        { place: "live", label: "Live TV", icon: "live" },
-        { place: "youtube", label: "YouTube", icon: "youtube" },
-        { place: "settings", label: "Settings", icon: "settings" }
+        { place: "search", label: loc("Search"), icon: "search" },
+        { place: "home", label: loc("Home"), icon: "home" },
+        { place: "movies", label: loc("Movies"), icon: "movie" },
+        { place: "tv", label: loc("TV Shows"), icon: "tv" },
+        { place: "anime", label: loc("Anime"), icon: "anime" },
+        { place: "library", label: loc("My Library"), icon: "library" },
+        { place: "live", label: loc("Live TV"), icon: "live" },
+        { place: "youtube", label: loc("YouTube"), icon: "youtube" },
+        { place: "settings", label: loc("Settings"), icon: "settings" }
     ]
 end function
 
@@ -47,9 +47,9 @@ sub build()
     m.icons = []
     y = 0
     for each one in places()
-        row = m.items.createChild("Group")
+        row = m.items.createChild(loc("Group"))
         row.translation = [0, y]
-        back = row.createChild("Poster")
+        back = row.createChild(loc("Poster"))
         back.uri = "pkg:/images/pill.9.png"
         back.width = 400
         back.height = 76
@@ -57,33 +57,33 @@ sub build()
         back.visible = false
         if one.icon = "" then
             ' Who's watching: their initial on their color.
-            face = row.createChild("Rectangle")
+            face = row.createChild(loc("Rectangle"))
             face.width = 48
             face.height = 48
             face.color = c.accent
             if m.top.whoColor <> "" then face.color = m.top.whoColor
-            initial = row.createChild("Label")
+            initial = row.createChild(loc("Label"))
             initial.width = 48
             initial.height = 48
             initial.horizAlign = "center"
             initial.vertAlign = "center"
-            initial.font = lookFont("MediumBold", c.textSize)
+            initial.font = lookFont(loc("MediumBold"), c.textSize)
             initial.color = c.accentInk
             name = one.label
-            if name = "" then name = "Me"
+            if name = "" then name = loc("Me")
             initial.text = UCase(Left(name, 1))
             icon = invalid
         else
-            icon = row.createChild("Poster")
+            icon = row.createChild(loc("Poster"))
             icon.uri = "pkg:/images/nav_" + one.icon + ".png"
             icon.width = 48
             icon.height = 48
         end if
-        label = row.createChild("Label")
+        label = row.createChild(loc("Label"))
         label.text = one.label
-        if one.icon = "" and one.label = "" then label.text = "Who's watching"
+        if one.icon = "" and one.label = "" then label.text = loc("Who's watching")
         label.translation = [76, 4]
-        label.font = lookFont("MediumBold", c.textSize)
+        label.font = lookFont(loc("MediumBold"), c.textSize)
         m.labels.Push(label)
         m.icons.Push(icon)
         y = y + 92

@@ -5,6 +5,9 @@ import type { RequestHandler } from './$types';
 
 const isKeyList = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.length <= 100 && value.every((key) => typeof key === 'string' && /^[a-z0-9-]{1,40}$/.test(key));
+const FRIENDS_FEED_SIZES = ['small', 'medium', 'large'];
+const isPeopleList = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.length <= 200 && value.every((id) => typeof id === 'string' && /^[A-Z0-9]{16}$/.test(id));
 const isTitleBackdropSize = (value: unknown): value is string =>
 	typeof value === 'string' && TITLE_BACKDROP_SIZES.some((s) => s.key === value);
 
@@ -13,13 +16,15 @@ const isTitleBackdropSize = (value: unknown): value is string =>
  * Either can be sent alone.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const { hidden, order, sectionLinks, tiles, home, homeHero, homeHeroSize, homeLogos, titleBackdropSize } = await request.json();
+	const { hidden, order, sectionLinks, tiles, home, homeHero, homeHeroSize, homeLogos, titleBackdropSize, friendsFeedSize, friendsFeedPeople } = await request.json();
 	if (hidden !== undefined && !isKeyList(hidden)) return error(400, 'Bad list of tabs');
 	if (order !== undefined && !isKeyList(order)) return error(400, 'Bad tab order');
 	if (homeHero !== undefined && !isHomeHeroMode(homeHero)) return error(400, 'Bad home slideshow mode');
 	if (homeHeroSize !== undefined && !isHomeHeroSize(homeHeroSize)) return error(400, 'Bad home slideshow size');
 	if (homeLogos !== undefined && typeof homeLogos !== 'boolean') return error(400, 'Bad home logos setting');
 	if (titleBackdropSize !== undefined && !isTitleBackdropSize(titleBackdropSize)) return error(400, 'Bad title backdrop size');
+	if (friendsFeedSize !== undefined && !FRIENDS_FEED_SIZES.includes(friendsFeedSize)) return error(400, 'Bad poster size');
+	if (friendsFeedPeople !== undefined && !isPeopleList(friendsFeedPeople)) return error(400, 'Bad list of friends');
 	// (`tiles`: the library's stat cards, hidden on their own.)
 	// (`home`: Home's sections.)
 	if (hidden !== undefined) updateSettings({ [home === true ? 'hiddenHome' : tiles === true ? 'hiddenTiles' : sectionLinks === true ? 'hiddenSections' : 'hiddenTabs']: [...new Set(hidden)].join(',') });
@@ -28,5 +33,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (homeHeroSize !== undefined) updateSettings({ homeHeroSize });
 	if (homeLogos !== undefined) updateSettings({ homeLogos: homeLogos ? '1' : '0' });
 	if (titleBackdropSize !== undefined) updateSettings({ titleBackdropSize });
+	// (Friends' "watched lately": its posters' size, and whose it shows.)
+	if (friendsFeedSize !== undefined) updateSettings({ friendsFeedSize });
+	if (friendsFeedPeople !== undefined) updateSettings({ friendsFeedPeople: [...new Set(friendsFeedPeople)].join(',') });
 	return json({ ok: true });
 };

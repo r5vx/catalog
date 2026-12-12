@@ -12,6 +12,101 @@ without both.
 
 ## Unreleased
 
+## 4.16.0 — 2026-12-12 — Languages, Catalog themes, manga in Add and reading progress
+
+### New
+
+- **Languages:** Catalog in Spanish, French, German, Portuguese, Italian, Hindi, Japanese, Korean, Chinese, Arabic, Russian or Filipino, picked per profile in Settings → Language.
+- **Languages:** dubbed copies and audio tracks in your language come first and play by default, and its subtitles come first too.
+- **Languages:** subtitles can turn on by themselves when a film isn't in your language, with English ones when there are none in it.
+- **Languages:** title pages show the name and description in your language, and dates and times are written your language's way.
+- **Languages:** the Roku app follows the profile's language too, and the Fire TV's connect screen follows the TV's.
+- **Catalog themes:** Synthwave, Arcade, Noir, Blueprint, Ember, Sakura and Tactical, each with its own colors, letters, corners, logo and app icon.
+- **Catalog themes:** each has a moving background: a full moon behind swaying cherry branches with falling petals for Sakura, light through blinds for Noir, a sunset grid for Synthwave, a pixel night for Arcade, a drafting sheet for Blueprint, rising sparks for Ember.
+- **Background:** a video can be the moving background behind the pages (GIFs move too).
+- **Personalization:** Preview shows a theme's background, or your own, on the whole window.
+- **Games:** each game has its own moving background; right-click the page to stop it.
+- **Logo:** Cat ears, in the dot's color.
+- **Add:** manga, manhwa and manhua show up when adding, with Reading, Completed, Want to read and the other statuses.
+- **Profiles**
+  - Background tab in Edit profile: pick what sits behind your name (Blur, Glass, Dark, Solid, Color tint, Outline or nothing) and its shape.
+  - A picture behind your whole profile, with darkening, blur and its position, like the background in Settings.
+  - iPod look for theme songs: turn the click wheel for the volume.
+  - Pick the theme song player's color.
+  - Right-click a theme song player to play or stop it, turn off songs playing by themselves, or open it on YouTube.
+  - Reset to default puts a moved theme song player back beside your name.
+- **Themes:** each theme brings its own logo and app icon, picked for you in Logo and App icon.
+- **App icon**
+  - Make your own icon: shape, two colors, fill, ring, a symbol or letter in the middle, cat ears or other things on top, and extras like shine, sparkles and a badge.
+  - Use any Catalog theme's icon, whichever theme is on.
+  - Make your own shows a new random icon every couple of seconds until you pick it.
+- **Profiles:** Let friends try my look, in Settings → Online and Edit profile, turns off Try their look for your profile.
+- **First start:** pick Catalog's language on the welcome page.
+- **Manga & Webtoons**
+  - Add to library on a series page has the same status choices as shows and anime.
+  - Setting a series to Completed marks every chapter read.
+  - Read up to: pick a chapter and it and every chapter before it are marked read. Right-click a chapter to do the same.
+
+- **Friends**
+  - Pick whose titles Friends watched lately shows: one person, a few, or everyone.
+  - Small, Medium or Large posters there.
+
+### Improved
+
+- **PIN lock:** a new look, with number keys and a slow wall of what's popular behind it.
+- **First start:** a new welcome page with the setup as three steps.
+- **Who's watching:** big profile tiles that say what each person watched last.
+- **Page not found:** a clearer page with a search box and a way home.
+- **Add by hand:** a new look: drop or paste a poster, round pickers, status, rating and dates in one card.
+- **TV and phones:** a card for each device, the TV's address and code up top, and set-up steps as numbered tiles.
+- **Languages:** every screen is translated, not only the most used ones.
+- **Add:** a new look, with kind filters and one Add button that picks where it goes and its status.
+- **Personalization:** themes get the whole width, and every set of choices sits in even rows.
+- **Profiles:** the theme song volume shows its percentage while you change it.
+- **Shows and anime:** setting the episode you're on marks every episode before it watched.
+- **Home:** release days say "6 days ago" or "In 3 days" instead of a weekday that could mean last week or next.
+- **Profiles:** Watched lately says when each title was watched.
+- **Profiles:** turn off theme songs playing when a profile opens from the ⋯ menu on any profile, or Settings → Online.
+- **Player:** your audio language (or English) comes first in the Audio and Subtitles lists.
+- **Live TV:** the replays list is only kept in memory while replays are being looked at, so Catalog uses less memory the rest of the time.
+- **Languages:** changing the language happens at once, without the page loading again.
+- **Languages:** Filipino has its own words for the menus, settings and player instead of English ones.
+- **Player:** Credits opens at once, with the cast already fetched while you watch.
+- **Title pages:** open sooner; IMDb and Rotten Tomatoes scores and the title in your language fill in once they arrive.
+- **Watch lists:** series split in two on TMDB are one list: The Hunger Games has its prequels, Alien has Prometheus and Romulus, Rocky has Creed, and The Conjuring, Despicable Me, Harry Potter, The Lord of the Rings and Shrek have their spin-offs.
+
+### Fixed
+
+- **Friends:** manga your friends read shows in Friends watched lately and on their profiles, once they have this version too.
+- **Manga & Webtoons:** chapters you read stay marked when the series is opened from a friend's card or another page.
+- **Pages:** opening Catalog's pages many times in a browser no longer leaves one loading forever.
+- **Manga & Webtoons:** Remove from Continue reading only takes it off that row; it no longer removes the series and its read chapters from your library.
+- **Manga & Webtoons:** series set to On hold, Dropped, Completed or Want to read leave Continue reading, and come back when you read them again.
+- **Player:** if the player's page runs out of memory, it comes back by itself where it was instead of staying blank.
+- **Library:** a title's backdrop no longer shows through the sidebar or makes the page scroll sideways.
+- **Profiles:** friends' names with a "k" in them, like "Alt Rock 2004", are no longer hidden as "***" on leaderboards and in comments.
+- **Updates:** Move to just my account finishes after Catalog closes.
+- **App icon:** Refresh icon now changes the icon on the Windows taskbar, which blinks for a moment.
+- **Friends:** every friend's card is the same size, even when someone is watching something with a long title.
+- **Catalog themes:** the artwork on Home and title pages fades into the moving background without a hard edge.
+- **App icon:** going back to a regular theme puts the pink icon back on the taskbar instead of keeping the theme's.
+- **Anime:** one slow answer from AnimeSuge, Aniwave, HiAnime or KickAssAnime no longer hides it for 10 minutes as if it had refused.
+- **Profiles:** changing a theme song's volume no longer restarts the song.
+- **Profiles:** theme songs are quieter in the lower half of the volume slider.
+- **Player:** Skip Credits shows on films whose credits run longer than 10 minutes or end on studio logos, like The Hunger Games: Mockingjay Part 1.
+- **Home:** on phones and narrow windows, Home has its Browse, Settings, Add and My profile buttons again.
+- **Title pages:** no longer scroll sideways a little in some window sizes.
+- **TV:** Manga & Webtoons no longer shows a broken picture at the top.
+- **TV:** the library fills the width of the screen.
+- **Live TV:** golf events no longer say "Golf · Golf".
+- **Games:** the leaderboard no longer shows empty boxes when there are no scores yet.
+- **Add:** says Favorite, not Favourite.
+- **Settings:** the Updates page is headed Updates.
+- **Settings:** on phones, theme names in Personalization and the choices in Playback are no longer cut off.
+- **Player:** moving the mouse anywhere over the picture brings the controls back, even with something over the video.
+- **Player:** the next episode of a show that only Movy has no longer gives up after 12 seconds.
+- **Anime:** KickAssAnime's films play (they were never found), and anime films named differently on AniPM, AnimeSuge and KickAssAnime are found.
+
 ## 4.15.0 — 2026-12-10 — Manga & Webtoons, comments and profile theme songs
 
 ### New

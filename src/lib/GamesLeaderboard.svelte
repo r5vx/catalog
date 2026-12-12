@@ -164,7 +164,8 @@
 					</button>
 				</li>
 			{/each}
-			{#each Array(Math.max(0, (feedRows === 2 ? feedSlots : Math.min(feedSlots, highScores.length)) - highScores.length)) as _, i (i)}
+			<!-- Placeholders while loading, or to fill out a row; none when there's nothing to show. -->
+			{#each Array(!loading && !highScores.length ? 0 : Math.max(0, (feedRows === 2 ? feedSlots : Math.min(feedSlots, highScores.length)) - highScores.length)) as _, i (i)}
 				<li class="empty-card" aria-hidden="true"></li>
 			{/each}
 		</ul>

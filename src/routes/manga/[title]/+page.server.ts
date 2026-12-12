@@ -1,25 +1,12 @@
 import { error, redirect } from '@sveltejs/kit';
 import { withBack } from '$lib/back';
-import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaChapter, type MangaSource, type MangaTitle } from '$lib/manga';
-import { isMangaSource, mangaCopyLookups, mangaCover, mangaPages, mangaSeries } from '$lib/server/mangaCatalog';
+import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaSource } from '$lib/manga';
+import { isMangaSource, mangaCopyLookups, mangaCover, mangaPages, mangaSeries, pickBestSeries, type SeriesDetail } from '$lib/server/mangaCatalog';
 import { mangaChapterTitles, mangaHeroArt, mangaMetadata } from '$lib/server/mangaMetadata';
-import { mangaProgress } from '$lib/server/mangaProgress';
+import { mangaLibraryStatus, mangaProgress } from '$lib/server/mangaProgress';
 import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import type { PageServerLoad } from './$types';
-
-const sourcePriority: Record<MangaSource, number> = { weebcentral: 4, atsumaru: 3, mangadot: 2, toonkotsu: 1 };
-type SeriesDetail = { title: MangaTitle; chapters: MangaChapter[] };
-
-function pickBestSeries(results: SeriesDetail[]): SeriesDetail | null {
-	if (!results.length) return null;
-	return [...results].sort((a, b) => {
-		const diff = b.chapters.length - a.chapters.length;
-		const max = Math.max(a.chapters.length, b.chapters.length, 1);
-		if (Math.abs(diff) / max > 0.05) return diff;
-		return sourcePriority[b.title.source] - sourcePriority[a.title.source] || diff;
-	})[0];
-}
 
 export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	setHeaders({ 'cache-control': 'private, no-store' });
@@ -38,7 +25,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 			|| returnTo === '/browse' || returnTo.startsWith('/browse?')
 			|| returnTo.startsWith('/manga/') || returnTo.startsWith('/manga?')
 			|| returnTo.startsWith('/title/') || returnTo.startsWith('/entry/')
-			|| returnTo.startsWith('/person/') || returnTo.startsWith('/tv/'));
+			|| returnTo.startsWith('/person/') || returnTo.startsWith('/friends/') || returnTo.startsWith('/tv/'));
 	const back = safeBack ? returnTo : '/browse?cat=comics';
 	const directReturn = url.searchParams.get('direct') === '1';
 	const href = (source?: MangaSource, chapter?: string) => {
@@ -100,7 +87,9 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const chapterTitles = mangaChapterTitles(title, year);
 	const hiddenFromFriends = isHiddenFromFriends(currentProfile(), { title, key: metaId ? `anilist:${metaId}` : undefined });
 	const showHideButton = onlineSwitches().hideButton;
-	const base = { title, year, edition, metaId, back, directReturn, metadata, heroArt, logo, cover, sources, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton };
+	// The status picked in Add to library (null: none picked; reading it is enough to be in the library).
+	const libraryStatus = mangaLibraryStatus(title);
+	const base = { title, year, edition, metaId, back, directReturn, metadata, heroArt, logo, cover, sources, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton, libraryStatus };
 	if (reading) {
 		if (latest) redirect(303, href(latest.source) + '&resume=1&direct=1');
 		const first = await available();

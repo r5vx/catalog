@@ -22,6 +22,36 @@ export const MAX_BLUR = 20;
 /** Only pictures Catalog stored itself. */
 export const isOwnPicture = (url: string) => /^\/media\/[\w.-]+$/.test(url);
 
+/** A moving background: a video (GIFs and animated WebP move by themselves as pictures). */
+export const isVideoBackground = (url: string | null | undefined) => /\.(mp4|webm)$/i.test(url ?? '');
+
+/** The first moment of a background video as a picture, for the thumbnail and Move & zoom. '' if it can't be read. */
+export async function videoStill(url: string): Promise<string> {
+	const video = document.createElement('video');
+	video.muted = true;
+	video.preload = 'auto';
+	video.src = url;
+	try {
+		await new Promise<void>((resolve, reject) => {
+			video.addEventListener('loadeddata', () => resolve(), { once: true });
+			video.addEventListener('error', () => reject(new Error('unreadable')), { once: true });
+		});
+		video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
+		await new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
+		const canvas = document.createElement('canvas');
+		const scale = Math.min(1, 1280 / Math.max(video.videoWidth, 1));
+		canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+		canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+		canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+		return canvas.toDataURL('image/jpeg', 0.85);
+	} catch {
+		return '';
+	} finally {
+		video.removeAttribute('src');
+		video.load();
+	}
+}
+
 /** A whole number from 0 to `max`; `fallback` when it isn't a number. */
 export const clampTo = (value: unknown, max: number, fallback: number) => {
 	const n = Math.round(Number(value));

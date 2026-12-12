@@ -105,7 +105,7 @@ sub showActions(title as String, actions as Object)
     m.tileActions = actions
     labels = []
     for each one in actions
-        labels.Push(one.label)
+        labels.Push(loc(text(one.label)))
     end for
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
     dialog.title = title
@@ -162,3 +162,38 @@ function appVersion() as Integer
     end for
     return parts.major * 10000 + parts.minor * 100 + parts.build
 end function
+
+' A line of the Roku's own words in the profile's language (Settings → Language on the computer,
+' sent by /api/roku/words once the Roku knows who's watching). Spaces and a colon at either end
+' are kept as they were; a line the computer has no words for stays English.
+function loc(s as String) as String
+    words = m.global.words
+    if words = invalid or s = "" then return s
+    if words.Count() = 0 then return s
+    core = s.Trim()
+    if core = "" then return s
+    at = Instr(1, s, core)
+    lead = Left(s, at - 1)
+    trail = Mid(s, at + Len(core))
+    found = words.Lookup(core)
+    if found = invalid and Right(core, 1) = ":" then
+        found = words.Lookup(Left(core, Len(core) - 1))
+        if found <> invalid then found = found + ":"
+    end if
+    if found = invalid and Right(core, 1) = "(" then
+        found = words.Lookup(Left(core, Len(core) - 1).Trim())
+        if found <> invalid then found = found + " ("
+    end if
+    if found = invalid then return s
+    return lead + found + trail
+end function
+
+' The fixed words in a screen's layout file (its Labels' text), in the profile's language: called
+' at the end of each screen's init.
+sub translateLabels(node as Object)
+    if node = invalid then return
+    if node.subtype() = "Label" then node.text = loc(node.text)
+    for i = 0 to node.getChildCount() - 1
+        translateLabels(node.getChild(i))
+    end for
+end sub

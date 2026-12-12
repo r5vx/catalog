@@ -12,12 +12,15 @@
  * its own person there (an "account"); a person on two computers joins them with a code, or by
  * signing in with Google.
  */
+import { createHash } from 'node:crypto';
 import { hostname, networkInterfaces } from 'node:os';
 import { db } from './db';
 import { readSettings, updateSettings, type Settings } from './settings';
-import { listProfiles } from './db/queries';
+import { getOrderCache, listProfiles, saveOrderCache } from './db/queries';
 import { WATCHED_SQL } from '$lib/constants';
 import { libraryStats } from './profileStats';
+import { mangaReadLately } from './mangaProgress';
+import { mangaTitleKey } from '$lib/manga';
 import { appVersion } from './updater';
 import { reportContext } from './reportContext';
 import { readLook } from '$lib/look';
@@ -78,7 +81,7 @@ export async function cloud<T = unknown>(
 	}
 }
 
-type ServerInfo = { seenAll?: number; library?: number; push?: number };
+type ServerInfo = { seenAll?: number; library?: number; push?: number; mangaLately?: number };
 let infoRequest: { url: string; expires: number; result: Promise<ServerInfo | null> } | undefined;
 
 export function onlineServerInfo(): Promise<ServerInfo | null> {
@@ -118,8 +121,11 @@ function profileName(profile: number): string {
  */
 const pictures = new Map<string, { bytes: ArrayBuffer; type: string }>();
 
-/** `background`/`logo`: the pictures in someone's look (src/lib/lookPictures.ts), friends only like a banner. */
-type PictureKind = 'avatar' | 'banner' | LookPictureKind;
+/**
+ * `background`/`logo`: the pictures in someone's look (src/lib/lookPictures.ts), friends only like a
+ * banner; `profile`: the picture behind their profile page (NameStyle.pageBg).
+ */
+type PictureKind = 'avatar' | 'banner' | 'profile' | LookPictureKind;
 
 export async function cloudPicture(account: string, kind: PictureKind = 'avatar', profile = 0, version = ''): Promise<{ bytes: ArrayBuffer; type: string } | null> {
 	const key = version ? `${kind}|${account}|${version}|${kind === 'avatar' ? '' : profile}` : '';
@@ -138,7 +144,7 @@ async function fetchPicture(account: string, kind: PictureKind, profile: number)
 	if (!who || !/^[A-Z0-9]{16}$/.test(account)) return null;
 	try {
 		// (A banner is only for friends: the server asks who is looking, so the profile goes along.)
-		const where = kind === 'background' || kind === 'logo' ? `look-picture/${account}/${kind}` : `${kind}/${account}`;
+		const where = kind === 'background' || kind === 'logo' || kind === 'profile' ? `look-picture/${account}/${kind}` : `${kind}/${account}`;
 		const response = await fetch(`${serverUrl()}/v1/${where}`, { headers: { Authorization: `Bearer ${who.house}.${who.key}`, 'X-Catalog-Profile': String(profile) }, signal: AbortSignal.timeout(15_000) });
 		const type = response.headers.get('content-type') ?? '';
 		if (!response.ok || !(kind === 'avatar' ? /^image\/(jpeg|png|webp)$/ : /^image\/(jpeg|png|webp|gif)$/).test(type)) return null;
@@ -570,6 +576,15 @@ export function lastWatchedLately(profile: number): unknown[] | undefined {
 	return latelyKept.get(profile);
 }
 const ACTIVITY_POSTER = /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//;
+/** Manga covers come from the manga sites too (the meeting point takes the same ones). */
+const MANGA_POSTER = /^https:\/\/(s4\.anilist\.co\/file\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/)/;
+
+/**
+ * Manga's key for friends: "manga:al:<AniList id>", or a short code of its name without one. It opens
+ * by its title and year (src/lib/friendLinks.ts `itemHref`); the key only tells two apart.
+ */
+const mangaKey = (title: string, metadata: number | null) =>
+	metadata ? `manga:al:${metadata}` : `manga:t:${createHash('sha1').update(mangaTitleKey(title)).digest('hex').slice(0, 16)}`;
 
 /**
  * Each profile's 20 titles watched most lately, with the rating given, for the feed on friends'
@@ -581,6 +596,8 @@ export async function shareActivity(): Promise<void> {
 	if (!onlineConnected()) return;
 	await shareAppLook().catch(() => {});
 	if (!onlineSwitches().share) return;
+	// Manga too, once the server knows it (an older one would keep it as a film).
+	const takesManga = (await onlineServerInfo())?.mangaLately === 1;
 	for (const { id: profile } of listProfiles()) {
 		// `watched`: when it was finished (entries.watched_at; profiles' titles: their last change, they have no ratings).
 		type Row = { source: string; id: string; title: string; year: number | null; category: string | null; poster: string | null; rating: number | null; finished: string | null; watched: string | null };
@@ -689,16 +706,33 @@ export async function shareActivity(): Promise<void> {
 			}
 			if (latest.at > item.at) item.at = latest.at;
 		}
-		const items = [...byTitle.values()]
+		// Manga: the chapter finished last, and when (owner, 2026-12-11: none ever showed).
+		const read: Item[] = mangaReadLately(profile, LATELY_MOST * 2)
+			.filter((m) => !isHiddenFromFriends(profile, { title: m.title, key: m.metadata ? `anilist:${m.metadata}` : undefined }))
+			.map((m) => ({
+				key: mangaKey(m.title, m.metadata),
+				title: m.title,
+				year: m.year ?? '',
+				type: 'manga',
+				poster: MANGA_POSTER.test(m.cover ?? '') ? (m.cover ?? '') : '',
+				rating: null,
+				at: m.at,
+				...(m.chapter ? { season: 0, episode: m.chapter } : {}),
+				...(m.fromChapter && m.fromChapter !== m.chapter ? { fromSeason: 0, fromEpisode: m.fromChapter } : {})
+			}));
+		// (Two names of one series share its AniList id: the newer stays.)
+		const readKeys = new Set<string>();
+		const items = [...byTitle.values(), ...read.filter((i) => !readKeys.has(i.key) && readKeys.add(i.key))]
 			.filter((i) => SEEN_KEY.test(i.key) && i.key.length <= 40 && i.at > 0)
 			.sort((a, b) => b.at - a.at)
 			.slice(0, LATELY_MOST);
 		latelyKept.set(profile, items);
 		// The profile's extra numbers (12 months, top genre, decade, average rating): the main library only.
 		const stats = profile === 0 ? libraryStats((title, key) => isHiddenFromFriends(profile, { title, key })) : undefined;
-		const now = JSON.stringify({ items, stats });
-		if (activitySent.get(profile) === now || (!items.length && !activitySent.has(profile) && profile !== 0)) continue;
-		const answer = await cloud('/v1/activity', { method: 'PUT', profile, body: { items, ...(stats ? { stats } : {}) }, timeout: 20_000 });
+		const sending = takesManga ? items : items.filter((i) => i.type !== 'manga');
+		const now = JSON.stringify({ items: sending, stats });
+		if (activitySent.get(profile) === now || (!sending.length && !activitySent.has(profile) && profile !== 0)) continue;
+		const answer = await cloud('/v1/activity', { method: 'PUT', profile, body: { items: sending, ...(stats ? { stats } : {}) }, timeout: 20_000 });
 		if (answer.ok) activitySent.set(profile, now);
 	}
 }
@@ -709,7 +743,21 @@ export async function shareActivity(): Promise<void> {
  * with the number the meeting point gave it for that account (uploadLookPicture); one not sent
  * up yet is left out, so friends see Catalog's logo or no background until it is.
  */
-function appLookOf(s: Settings, account: string) {
+/**
+ * Whether a profile lets friends try its look (Settings → Online, or Edit profile). Off: friends get
+ * `{ closed: true }` instead of the look, and their Catalog hides Try their look (owner, 2026-12-11).
+ */
+export function lookShared(profile: number): boolean {
+	return (getOrderCache(`look-private|${profile}`)?.value as { off?: boolean } | undefined)?.off !== true;
+}
+export function setLookShared(profile: number, on: boolean): void {
+	saveOrderCache(`look-private|${profile}`, { off: !on }, Date.now());
+	lookSent.delete(profile);
+	void shareAppLook().catch(() => {});
+}
+
+function appLookOf(s: Settings, account: string, profile?: number) {
+	if (profile !== undefined && !lookShared(profile)) return { closed: true as const };
 	const sent = sentLookPictures(s);
 	const background = backgroundFrom(s);
 	const backgroundRev = background && sent.background?.file === background.image ? (sent.background.revs[account] ?? 0) : 0;
@@ -728,7 +776,7 @@ function appLookOf(s: Settings, account: string) {
 /** The look a profile save carries (the page doesn't know the pictures' numbers): null when not online. */
 export async function appLookFor(profile: number): Promise<ReturnType<typeof appLookOf> | null> {
 	const me = await myAccount(profile);
-	return me ? appLookOf(readSettings(), me.id) : null;
+	return me ? appLookOf(readSettings(), me.id, profile) : null;
 }
 
 /** After a profile save that carried `appLookFor`: nothing more to send for it. */
@@ -803,7 +851,7 @@ async function shareAppLook(): Promise<void> {
 	for (const { id: profile } of listProfiles()) {
 		const me = await myAccount(profile);
 		if (!me) continue;
-		const appLook = appLookOf(s, me.id);
+		const appLook = appLookOf(s, me.id, profile);
 		const want = JSON.stringify(appLook);
 		if (lookSent.get(profile) === want) continue;
 		const mine = await cloud<{ bio?: string; favorites?: unknown[]; color?: string; nameStyle?: Record<string, unknown> | null }>(`/v1/people/${me.id}/profile`, { profile });

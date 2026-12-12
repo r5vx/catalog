@@ -1,4 +1,4 @@
-import { groupMangaTitles, mangaSources, mangaTitleKey, matchingMangaCopy, type MangaMetadata, type MangaSource, type MangaTitle } from '../manga';
+import { groupMangaTitles, mangaSources, mangaTitleKey, matchingMangaCopy, type MangaMetadata, type MangaChapter, type MangaSource, type MangaTitle } from '../manga';
 import { mangaSourcePages, mangaSourceSeries, searchMangaSource } from './mangaProviders';
 
 function cached<T>(load: (key: string) => Promise<T>, ttl: number) {
@@ -73,6 +73,20 @@ export async function browseManga(query: string) {
 }
 
 export const mangaSeries = (copy: MangaTitle) => series(JSON.stringify(copy));
+
+export type SeriesDetail = { title: MangaTitle; chapters: MangaChapter[] };
+const sourcePriority: Record<MangaSource, number> = { weebcentral: 4, atsumaru: 3, mangadot: 2, toonkotsu: 1 };
+
+/** The site with the most chapters; nearly as many counts as the same, then the preferred site wins. */
+export function pickBestSeries(results: SeriesDetail[]): SeriesDetail | null {
+	if (!results.length) return null;
+	return [...results].sort((a, b) => {
+		const diff = b.chapters.length - a.chapters.length;
+		const max = Math.max(a.chapters.length, b.chapters.length, 1);
+		if (Math.abs(diff) / max > 0.05) return diff;
+		return sourcePriority[b.title.source] - sourcePriority[a.title.source] || diff;
+	})[0];
+}
 
 export async function mangaPages(copy: MangaTitle, chapterId: string) {
 	const { chapters } = await mangaSeries(copy);

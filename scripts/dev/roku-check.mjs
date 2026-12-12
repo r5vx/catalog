@@ -96,7 +96,7 @@ function playback(t, { episodes = [seasonOne, seasonTwo], address = '/api/test/m
 		'$lib/server/online': { reportProblem: () => {} },
 		'$lib/server/reportScreen': { reportScreen: () => ({}) },
 		'$lib/server/db/queries': { getWatchProgress: () => null },
-		'$lib/watch': { pickFile: (files) => files[0] },
+		'$lib/watch': { pickFile: (files) => files[0], hasImaxLabel: () => false, isFourK: () => false, PREFERRED_QUALITY: '1080p' },
 		'$lib/server/settings': { readSettings: () => ({}) },
 		'$lib/server/tvEpisodes': { seasonEpisodes: () => Promise.resolve([{ episode: 1, runtime: 42 }]) },
 		'$lib/server/rokuQualities': {

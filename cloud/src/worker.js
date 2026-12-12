@@ -30,6 +30,9 @@ const CLEAR = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const SHARED_KINDS = ['skips', 'subtiming', 'sharpness'];
 /** A watched title's key: the site and its own id there, "tmdb:movie:550" or "anilist:21". */
 const SEEN_KEY = /^[a-z]+:[\w:-]+$/;
+const MANGA_POSTER = /^https:\/\/(s4\.anilist\.co\/file\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/)/;
+/** Watched lately as the asker can show it: manga only to a Catalog that says it knows it (`?manga=1`, 4.16); an older one would open a page that isn't there. */
+const latelyFor = (url, items) => (url.searchParams.get('manga') === '1' ? items : items.filter((i) => i.type !== 'manga'));
 /** A poster from TMDB or AniList (nothing else is shown to friends). */
 const POSTER = /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//;
 /** The longest message. */
@@ -62,7 +65,7 @@ function lookBackgroundOf(v) {
 /** The logo in someone's look: Catalog's, words, or a picture (with its number), or null. */
 function lookLogoOf(v) {
 	if (!v || typeof v !== 'object') return null;
-	const kind = v.kind === 'words' || v.kind === 'picture' ? v.kind : 'catalog';
+	const kind = v.kind === 'words' || v.kind === 'picture' || v.kind === 'cat' || v.kind === 'theme' ? v.kind : 'catalog';
 	return {
 		kind,
 		words: typeof v.words === 'string' ? v.words.slice(0, 24) : '',
@@ -103,7 +106,7 @@ function lookOf(value) {
 			...(typeof v.profileSong.youtubeId === 'string' && /^[\w-]{6,20}$/.test(v.profileSong.youtubeId) ? { youtubeId: v.profileSong.youtubeId } : {}),
 			...(typeof v.profileSong.previewUrl === 'string' && /^https:\/\//i.test(v.profileSong.previewUrl) ? { previewUrl: v.profileSong.previewUrl.slice(0, 500) } : {}),
 			...(typeof v.profileSong.art === 'string' && /^https:\/\//i.test(v.profileSong.art) ? { art: v.profileSong.art.slice(0, 500) } : {}),
-			...(typeof v.profileSong.style === 'string' && /^(catasong|wmp|cassette|vinyl|retro|minimal)$/.test(v.profileSong.style) ? { style: v.profileSong.style } : {}),
+			...(typeof v.profileSong.style === 'string' && /^(catasong|wmp|cassette|vinyl|retro|minimal|ipod)$/.test(v.profileSong.style) ? { style: v.profileSong.style } : {}),
 			...(typeof v.profileSong.size === 'string' && /^(compact|normal|large)$/.test(v.profileSong.size) ? { size: v.profileSong.size } : {}),
 			...(typeof v.profileSong.pos === 'string' && /^(left|center|right)$/.test(v.profileSong.pos) ? { pos: v.profileSong.pos } : {}),
 			// Dragged anywhere on the header (Catalog 4.15): 0–1 across and down.
@@ -111,10 +114,14 @@ function lookOf(value) {
 				? { x: Math.round(Math.min(1, Math.max(0, Number(v.profileSong.x))) * 1000) / 1000, y: Math.round(Math.min(1, Math.max(0, Number(v.profileSong.y))) * 1000) / 1000 }
 				: {}),
 			// Where in the video it starts, in seconds (Catalog 4.15).
-			...(Number.isFinite(Number(v.profileSong.start)) && Number(v.profileSong.start) > 0 ? { start: Math.min(600, Math.round(Number(v.profileSong.start))) } : {})
+			...(Number.isFinite(Number(v.profileSong.start)) && Number(v.profileSong.start) > 0 ? { start: Math.min(600, Math.round(Number(v.profileSong.start))) } : {}),
+			// The player's own color (Catalog 4.16).
+			...(typeof v.profileSong.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.profileSong.color) ? { color: v.profileSong.color.toLowerCase() } : {})
 		}
 		: null;
 	const appLook = v.appLook && typeof v.appLook === 'object' ? (() => {
+		// They turned off "Let friends try my look" (Catalog 4.16): only that is kept.
+		if (v.appLook.closed === true) return { closed: true };
 		const out = {};
 		if (typeof v.appLook.theme === 'string' && v.appLook.theme.length <= 24) out.theme = v.appLook.theme;
 		if (typeof v.appLook.accent === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.accent)) out.accent = v.appLook.accent.toLowerCase();
@@ -129,7 +136,23 @@ function lookOf(value) {
 	})() : null;
 	const bannerFlat = v.bannerFlat === true;
 	const bannerFill = v.bannerFill === true;
-	if (!font && !colors.length && !bannerSize && bannerDim === null && !bannerFit && !bannerFlat && !bannerFill && !profileSong && !appLook) return null;
+	// What sits behind the name, and its shape (Catalog 4.16).
+	const panel = v.panel && typeof v.panel === 'object' ? (() => {
+		const style = typeof v.panel.style === 'string' && /^(glass|dark|solid|tint|outline|none)$/.test(v.panel.style) ? v.panel.style : null;
+		const shape = typeof v.panel.shape === 'string' && /^(rounded|pill|square|slant|leaf|bubble)$/.test(v.panel.shape) ? v.panel.shape : null;
+		return style || shape ? { ...(style ? { style } : {}), ...(shape ? { shape } : {}) } : null;
+	})() : null;
+	// The picture behind the whole profile page (Catalog 4.16): the picture itself is in look_pictures ('profile').
+	const pageBg = v.pageBg && typeof v.pageBg === 'object' && pictureRev(v.pageBg.rev) ? (() => {
+		const f = v.pageBg.fit && typeof v.pageBg.fit === 'object' ? v.pageBg.fit : {};
+		return {
+			rev: pictureRev(v.pageBg.rev),
+			dim: between(v.pageBg.dim, 0, 90, 45),
+			blur: between(v.pageBg.blur, 0, 20, 0),
+			fit: { x: between(Number(f.x) * 10, 0, 1000, 500) / 10, y: between(Number(f.y) * 10, 0, 1000, 500) / 10, zoom: between(Number(f.zoom) * 100, 100, 300, 100) / 100 }
+		};
+	})() : null;
+	if (!font && !colors.length && !bannerSize && bannerDim === null && !bannerFit && !bannerFlat && !bannerFill && !profileSong && !appLook && !panel && !pageBg) return null;
 	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine (+ optional shimmerSpeed, banner controls, profileSong, appLook). Older Catalogs ignore them.
 	const rawSpeed = v.shimmer === true && typeof v.shimmerSpeed === 'number' && Number.isFinite(v.shimmerSpeed)
 		? Math.round(Math.min(3, Math.max(0.5, v.shimmerSpeed)) * 100) / 100
@@ -148,7 +171,9 @@ function lookOf(value) {
 		...(bannerFlat ? { bannerFlat: true } : {}),
 		...(bannerFill ? { bannerFill: true } : {}),
 		...(profileSong ? { profileSong } : {}),
-		...(appLook ? { appLook } : {})
+		...(appLook ? { appLook } : {}),
+		...(panel ? { panel } : {}),
+		...(pageBg ? { pageBg } : {})
 	};
 }
 
@@ -475,6 +500,58 @@ function ringRoom(env, ctx, code) {
 
 /* ------------------------------------------------------------ everything a house can ask */
 
+// Anti-bypass hate-speech/slur filter for public display names (global leaderboards & friends; casual swears allowed)
+const _HOMOGLYPHS = {
+	'\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x',
+	'\u0456': 'i', '\u0455': 's', '\u0458': 'j', '\u04bb': 'h', '\u0501': 'd', '\u0261': 'g', '\u03b1': 'a',
+	'\u03b5': 'e', '\u03b9': 'i', '\u03bf': 'o', '\u03c1': 'p', '\u03c5': 'u', '\u03c7': 'x', '\u03ba': 'k',
+	'\u03bd': 'v', '\u03c4': 't', '\u03bc': 'm', '\u0131': 'i', '\u00df': 'ss', '\u00f8': 'o', '\u0142': 'l'
+};
+const _LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g', '@': 'a', '$': 's', '!': 'i', '|': 'i', '+': 't', '(': 'c', '<': 'c' };
+const _HATE = ['nigger', 'nigga', 'negro', 'chink', 'gook', 'kike', 'spic', 'wetback', 'beaner', 'coon', 'darkie', 'raghead', 'towelhead', 'paki', 'jigaboo', 'sandnigger', 'faggot', 'fagget', 'fagot', 'fag', 'tranny', 'dyke', 'retard', 'retarded', 'hitler', 'nazi', 'heilhitler', 'whitepower', 'swastika', 'pedophile', 'pedofile', 'rapist', 'childporn', 'cpvideo'];
+const _SAFE = new Set(['class', 'classic', 'classical', 'glass', 'grass', 'brass', 'bass', 'mass', 'pass', 'passing', 'passion', 'compass', 'assist', 'assistant', 'assassin', 'assassins', 'nigeria', 'nigerian', 'niger', 'bigger', 'digger', 'trigger', 'figure', 'finger', 'night', 'knight', 'midnight', 'tonight', 'ignite', 'dignity', 'signal', 'sign', 'design', 'assign', 'benign', 'malign', 'enigma', 'spicy', 'spice', 'spices', 'spicier', 'raccoon', 'racoon', 'cocoon', 'tycoon', 'lagoon', 'balloon', 'cartoon', 'saloon', 'platoon', 'monsoon', 'baboon', 'spoon', 'moon', 'noon', 'soon', 'toon', 'grape', 'grapes', 'drape', 'scrape', 'therapist', 'pakistan', 'pakistani', 'retardant', 'retarder', 'faglord']);
+function _squash(s, n) { return s.replace(new RegExp(`([a-z])\\1{${n},}`, 'g'), (_, c) => c.repeat(n)); }
+function hasBadWord(name) {
+	if (!name || typeof name !== 'string') return false;
+	const raw = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '').toLowerCase();
+	let norm = '';
+	for (const ch of raw) norm += _HOMOGLYPHS[ch] ?? _LEET[ch] ?? ch;
+	const tokens = norm.split(/[^a-z]+/).filter(Boolean);
+	if (tokens.some((t) => t === 'kys')) return true;
+	// "kkk" only with all three letters: squeezed it matched every name with a k (2026-12-11).
+	if (tokens.filter((t) => !_SAFE.has(t)).join('').includes('kkk')) return true;
+	const stripped = norm.replace(/[^a-z]/g, '');
+	const c2 = _squash(stripped, 2);
+	const c1 = _squash(stripped, 1);
+	const unsafe = tokens.filter((t) => !_SAFE.has(t) && !_SAFE.has(_squash(t, 2))).join('');
+	const u2 = _squash(unsafe, 2);
+	const u1 = _squash(unsafe, 1);
+	const anySafe = tokens.some((t) => _SAFE.has(t) || _SAFE.has(_squash(t, 2)));
+	for (const s of _HATE) {
+		const s2 = _squash(s, 2);
+		// The fully squeezed form only while it keeps 4 letters ("coon" → "con" matched "icon").
+		const s1 = _squash(s, 1).length >= 4 ? _squash(s, 1) : s2;
+		if (u2.includes(s2) || u1.includes(s1)) return true;
+		if (s.length >= 4 && !anySafe && (c2.includes(s2) || c1.includes(s1))) return true;
+	}
+	return false;
+}
+function maskDisplayName(name) { return hasBadWord(name) ? '***' : name; }
+/** Names the owner let through the filter (Settings → Owner → Name whitelist), lowercased. */
+async function nameWhitelist(db) {
+	try {
+		await db.prepare('CREATE TABLE IF NOT EXISTS name_whitelist (name TEXT PRIMARY KEY, added INTEGER NOT NULL)').run();
+		const rows = (await db.prepare('SELECT name FROM name_whitelist').all()).results ?? [];
+		return new Set(rows.map((r) => String(r.name).toLowerCase()));
+	} catch {
+		return new Set();
+	}
+}
+/** A name as other people see it: masked when flagged, unless whitelisted. Answers carry nameChecked so Catalog doesn't mask it again. */
+function shownName(name, allowed) { return allowed.has(String(name ?? '').trim().toLowerCase()) ? name : maskDisplayName(name); }
+/** A link someone else wrote, kept only when it's a page inside Catalog ("javascript:" or another site would run or open from Home). */
+function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/.test(href) && !/[\\\s]/.test(href) ? href : ''; }
+
 let nextTidy = 0;
 
 async function answer(request, env, ctx) {
@@ -489,7 +566,7 @@ async function answer(request, env, ctx) {
 	}
 
 	// `library`: this server keeps library rows (kind "entry", up to ENTRY_MOST characters each) and can list one kind.
-	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1 });
+	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1, mangaLately: 1 });
 
 	// A TV with only a short code: where its computer is. Open to anyone, so it's limited per address.
 	const pairCode = path.match(/^\/v1\/pair\/(\d{6})$/);
@@ -551,6 +628,67 @@ async function answer(request, env, ctx) {
 			const rows = (await env.DB.prepare('SELECT name, added FROM name_whitelist ORDER BY added DESC').all()).results ?? [];
 			return json({ names: rows });
 		}
+	}
+
+	// Everyone on the meeting point, for Settings → Owner → Users: newest-used first. Each person's
+	// computers, when they last used Catalog, their status, what they're watching, friends, and
+	// whether the name filter masks their name (and whether it's whitelisted).
+	if (is('GET', '/v1/owner/users')) {
+		const refused = await notOwner(request, env);
+		if (refused) return refused;
+		await statusTable(env.DB);
+		const rows = (await env.DB.prepare(
+			'SELECT a.id, a.name, a.created, a.google_sub IS NOT NULL AS google, v.rev AS avatar, s.status, s.seen, p.what AS watching, p.at AS watchingAt, ' +
+				'(SELECT count(*) FROM members m WHERE m.account = a.id) AS computers, ' +
+				'(SELECT max(h.seen) FROM members m JOIN houses h ON h.id = m.house WHERE m.account = a.id) AS houseSeen, ' +
+				'(SELECT min(h.created) FROM members m JOIN houses h ON h.id = m.house WHERE m.account = a.id) AS firstComputer, ' +
+				"(SELECT group_concat(h.name, ' · ') FROM members m JOIN houses h ON h.id = m.house WHERE m.account = a.id) AS houses, " +
+				'(SELECT count(*) FROM friends f WHERE f.a = a.id) AS friends ' +
+				'FROM accounts a LEFT JOIN avatars v ON v.account = a.id LEFT JOIN status s ON s.account = a.id LEFT JOIN presence p ON p.account = a.id ' +
+				'ORDER BY max(coalesce(s.seen, 0), coalesce(p.at, 0)) DESC, a.created DESC LIMIT 2000'
+		).all()).results ?? [];
+		const allowed = await nameWhitelist(env.DB);
+		return json({
+			now: Date.now(),
+			users: rows.map((r) => {
+				let watching = null;
+				try {
+					const what = r.watching ? JSON.parse(r.watching) : null;
+					if (what?.title) watching = { title: what.title, season: what.season || 0, episode: what.episode || 0, at: r.watchingAt };
+				} catch {}
+				return {
+					id: r.id,
+					name: r.name,
+					joined: r.created,
+					google: Boolean(r.google),
+					avatar: r.avatar ?? 0,
+					status: r.status ?? '',
+					// (active: Catalog said it's in use, every couple of minutes; seen also counts the computer's
+					// hourly note, so it's only for "last seen".)
+					active: Math.max(r.seen ?? 0, r.watchingAt ?? 0),
+					seen: Math.max(r.seen ?? 0, r.houseSeen ?? 0, r.watchingAt ?? 0),
+					watching,
+					computers: r.computers ?? 0,
+					houses: r.houses ?? '',
+					firstComputer: r.firstComputer ?? null,
+					friends: r.friends ?? 0,
+					flagged: hasBadWord(r.name),
+					whitelisted: allowed.has(String(r.name ?? '').trim().toLowerCase())
+				};
+			})
+		});
+	}
+	// The owner correcting when someone joined (people who used Catalog before join dates were kept).
+	const ownerUser = path.match(/^\/v1\/owner\/users\/([A-Z0-9]{16})$/);
+	if (ownerUser && method === 'PUT') {
+		const refused = await notOwner(request, env);
+		if (refused) return refused;
+		const sent = await body(request);
+		const joined = Number(sent.joined);
+		// (Catalog started in 2025; nothing after today.)
+		if (!Number.isFinite(joined) || joined < Date.UTC(2025, 0, 1) || joined > Date.now() + DAY) return bad(400, "That date can't be a join date");
+		const changed = await env.DB.prepare('UPDATE accounts SET created = ? WHERE id = ?').bind(Math.round(joined), ownerUser[1]).run();
+		return changed.meta?.changes ? json({ ok: true, joined: Math.round(joined) }) : bad(404, 'No such person');
 	}
 
 	// The owner reading what Catalogs reported.
@@ -622,54 +760,6 @@ async function answer(request, env, ctx) {
 
 	const account = await accountOf(request, env, house);
 
-// Anti-bypass hate-speech/slur filter for public display names (global leaderboards & friends; casual swears allowed)
-const _HOMOGLYPHS = {
-	'\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x',
-	'\u0456': 'i', '\u0455': 's', '\u0458': 'j', '\u04bb': 'h', '\u0501': 'd', '\u0261': 'g', '\u03b1': 'a',
-	'\u03b5': 'e', '\u03b9': 'i', '\u03bf': 'o', '\u03c1': 'p', '\u03c5': 'u', '\u03c7': 'x', '\u03ba': 'k',
-	'\u03bd': 'v', '\u03c4': 't', '\u03bc': 'm', '\u0131': 'i', '\u00df': 'ss', '\u00f8': 'o', '\u0142': 'l'
-};
-const _LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g', '@': 'a', '$': 's', '!': 'i', '|': 'i', '+': 't', '(': 'c', '<': 'c' };
-const _HATE = ['nigger', 'nigga', 'negro', 'chink', 'gook', 'kike', 'spic', 'wetback', 'beaner', 'coon', 'darkie', 'raghead', 'towelhead', 'paki', 'jigaboo', 'sandnigger', 'faggot', 'fagget', 'fagot', 'fag', 'tranny', 'dyke', 'retard', 'retarded', 'hitler', 'nazi', 'heilhitler', 'whitepower', 'swastika', 'kkk', 'pedophile', 'pedofile', 'rapist', 'childporn', 'cpvideo'];
-const _SAFE = new Set(['class', 'classic', 'classical', 'glass', 'grass', 'brass', 'bass', 'mass', 'pass', 'passing', 'passion', 'compass', 'assist', 'assistant', 'assassin', 'assassins', 'nigeria', 'nigerian', 'niger', 'bigger', 'digger', 'trigger', 'figure', 'finger', 'night', 'knight', 'midnight', 'tonight', 'ignite', 'dignity', 'signal', 'sign', 'design', 'assign', 'benign', 'malign', 'enigma', 'spicy', 'spice', 'spices', 'spicier', 'raccoon', 'racoon', 'cocoon', 'tycoon', 'lagoon', 'balloon', 'cartoon', 'saloon', 'platoon', 'monsoon', 'baboon', 'spoon', 'moon', 'noon', 'soon', 'toon', 'grape', 'grapes', 'drape', 'scrape', 'therapist', 'pakistan', 'pakistani', 'retardant', 'retarder', 'faglord']);
-function _squash(s, n) { return s.replace(new RegExp(`([a-z])\\1{${n},}`, 'g'), (_, c) => c.repeat(n)); }
-function hasBadWord(name) {
-	if (!name || typeof name !== 'string') return false;
-	const raw = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '').toLowerCase();
-	let norm = '';
-	for (const ch of raw) norm += _HOMOGLYPHS[ch] ?? _LEET[ch] ?? ch;
-	const tokens = norm.split(/[^a-z]+/).filter(Boolean);
-	if (tokens.some((t) => t === 'kys')) return true;
-	const stripped = norm.replace(/[^a-z]/g, '');
-	const c2 = _squash(stripped, 2);
-	const c1 = _squash(stripped, 1);
-	const unsafe = tokens.filter((t) => !_SAFE.has(t) && !_SAFE.has(_squash(t, 2))).join('');
-	const u2 = _squash(unsafe, 2);
-	const u1 = _squash(unsafe, 1);
-	const onlySafe = tokens.length > 0 && tokens.every((t) => _SAFE.has(t));
-	for (const s of _HATE) {
-		const s2 = _squash(s, 2);
-		const s1 = _squash(s, 1);
-		if (u2.includes(s2) || u1.includes(s1)) return true;
-		if (s.length >= 4 && !onlySafe && (c2.includes(s2) || c1.includes(s1))) return true;
-	}
-	return false;
-}
-function maskDisplayName(name) { return hasBadWord(name) ? '***' : name; }
-/** Names the owner let through the filter (Settings → Owner → Name whitelist), lowercased. */
-async function nameWhitelist(db) {
-	try {
-		await db.prepare('CREATE TABLE IF NOT EXISTS name_whitelist (name TEXT PRIMARY KEY, added INTEGER NOT NULL)').run();
-		const rows = (await db.prepare('SELECT name FROM name_whitelist').all()).results ?? [];
-		return new Set(rows.map((r) => String(r.name).toLowerCase()));
-	} catch {
-		return new Set();
-	}
-}
-/** A name as other people see it: masked when flagged, unless whitelisted. Answers carry nameChecked so Catalog doesn't mask it again. */
-function shownName(name, allowed) { return allowed.has(String(name ?? '').trim().toLowerCase()) ? name : maskDisplayName(name); }
-/** A link someone else wrote, kept only when it's a page inside Catalog ("javascript:" or another site would run or open from Home). */
-function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/.test(href) && !/[\\\s]/.test(href) ? href : ''; }
 
 	// The name and picture friends see. Either can be sent alone; picture '' takes it away.
 	// Users keep and see their own name; flagged names are only masked to '***' for other users on leaderboards/friends.
@@ -909,8 +999,9 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 				key: text(i?.key, 40),
 				title: text(i?.title, 120),
 				year: text(String(i?.year ?? ''), 4),
-				type: i?.type === 'tv' ? 'tv' : 'movie',
-				poster: /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//.test(i?.poster ?? '') ? text(i.poster, 200) : '',
+				// Manga (Catalog 4.16): `episode` is the chapter. Its covers come from the manga sites too.
+				type: i?.type === 'tv' || i?.type === 'manga' ? i.type : 'movie',
+				poster: (i?.type === 'manga' ? MANGA_POSTER : /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//).test(i?.poster ?? '') ? text(i.poster, 300) : '',
 				rating: Number.isFinite(Number(i?.rating)) && i.rating !== null ? Math.max(0, Math.min(10, Number(i.rating))) : null,
 				at: whole(i?.at, 0, Date.now() + DAY),
 				// A show's episode watched last (newer Catalogs; 0 when none), plus binge start if multiple watched in one session.
@@ -940,7 +1031,7 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 			.bind(account.id)
 			.all();
 		// The feed shows each friend's newest 20, as before (profiles show up to 48).
-		return json({ friends: rows.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, items: JSON.parse(r.items).slice(0, 20) })) });
+		return json({ friends: rows.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, items: latelyFor(url, JSON.parse(r.items)).slice(0, 20) })) });
 	}
 	const friendId = path.match(/^\/v1\/friends\/([A-Z0-9]{16})$/);
 	if (friendId && method === 'DELETE') {
@@ -1161,7 +1252,8 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 	// (Since 2026-11-15 also `nameStyle` and `banner`: a picture as a data: address, '' takes it
 	// away, left out keeps it. Older Catalogs send neither, and nothing of the look changes.)
 	if (is('PUT', '/v1/profile')) {
-		const sent = await body(request, BANNER_MOST + 40 * 1024);
+		// (A banner and a page background can come in one save.)
+		const sent = await body(request, 2 * BANNER_MOST + 40 * 1024);
 		const favorites = (Array.isArray(sent.favorites) ? sent.favorites : [])
 			.map(favoriteFrom)
 			.filter((i) => SEEN_KEY.test(i.key) && i.title)
@@ -1169,13 +1261,33 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 		const color = /^#[0-9a-f]{6}$/i.test(sent.color ?? '') ? sent.color.toLowerCase() : '';
 		const banner = typeof sent.banner === 'string' ? sent.banner : null;
 		if (banner && (banner.length > BANNER_MOST || !BANNER.test(banner))) return bad(400, "That picture can't be used");
+		// The picture behind the profile page (Catalog 4.16): '' takes it away; a new one gets its number
+		// (the time) written into the look, so friends ask for the new one.
+		const pageBackground = typeof sent.pageBackground === 'string' ? sent.pageBackground : null;
+		if (pageBackground && (pageBackground.length > BANNER_MOST || !BANNER.test(pageBackground))) return bad(400, "That picture can't be used");
+		let pageRev = 0;
+		if (pageBackground !== null) {
+			await lookPicturesTable(env.DB);
+			if (pageBackground === '') await env.DB.prepare("DELETE FROM look_pictures WHERE account = ? AND kind = 'profile'").bind(account.id).run();
+			else {
+				pageRev = Date.now();
+				await env.DB.prepare("INSERT INTO look_pictures (account, kind, image, rev) VALUES (?, 'profile', ?, ?) ON CONFLICT (account, kind) DO UPDATE SET image = excluded.image, rev = excluded.rev")
+					.bind(account.id, pageBackground, pageRev)
+					.run();
+			}
+		}
 		const writes = [
 			env.DB.prepare(
 				'INSERT INTO profiles (account, bio, favorites, color, updated) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account) DO UPDATE SET bio = excluded.bio, favorites = excluded.favorites, color = excluded.color, updated = excluded.updated'
 			).bind(account.id, text(sent.bio, 300), JSON.stringify(favorites), color, Date.now())
 		];
 		if ('nameStyle' in sent) {
-			const look = lookOf(sent.nameStyle);
+			let look = lookOf(sent.nameStyle);
+			if (pageBackground === '' && look) delete look.pageBg;
+			if (pageRev) {
+				const asked = sent.nameStyle && typeof sent.nameStyle === 'object' && sent.nameStyle.pageBg && typeof sent.nameStyle.pageBg === 'object' ? sent.nameStyle.pageBg : {};
+				look = lookOf({ ...(sent.nameStyle || {}), pageBg: { ...asked, rev: pageRev } });
+			}
 			writes.push(
 				env.DB.prepare('INSERT INTO looks (account, name_style) VALUES (?, ?) ON CONFLICT (account) DO UPDATE SET name_style = excluded.name_style').bind(account.id, look ? JSON.stringify(look) : '')
 			);
@@ -1217,7 +1329,7 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 	}
 
 	// Someone's look picture: only for themselves and their friends, like a banner.
-	const lookPictureOf = path.match(/^\/v1\/look-picture\/([A-Z0-9]{16})\/(background|logo)$/);
+	const lookPictureOf = path.match(/^\/v1\/look-picture\/([A-Z0-9]{16})\/(background|logo|profile)$/);
 	if (lookPictureOf && method === 'GET') {
 		if (!(await knownAs(lookPictureOf[1]))) return bad(403, 'Not a friend');
 		await lookPicturesTable(env.DB);
@@ -1283,7 +1395,7 @@ function insideCatalog(href) { return typeof href === 'string' && /^\/(?![/\\])/
 			} catch {}
 			try {
 				// Up to 48 (10 before Catalog 4.15): profiles show two rows and Show more.
-				recent = JSON.parse(lately.results[0]?.items ?? '[]').slice(0, 48);
+				recent = latelyFor(url, JSON.parse(lately.results[0]?.items ?? '[]')).slice(0, 48);
 			} catch {}
 			// Hidden from friends: who they are, and nothing of what they watch.
 			if (hidden)

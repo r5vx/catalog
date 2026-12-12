@@ -18,6 +18,7 @@ sub init()
     ' The card a game was played from: back from the player, the highlight is on it again (-1: none).
     m.restore = -1
     m.restoreView = 0
+    translateLabels(m.top)
 end sub
 
 sub onFocus()
@@ -32,7 +33,7 @@ end sub
 sub onLive(event as Object)
     answer = event.getData()
     if not answer.ok then
-        m.status.text = "Live TV can't be reached right now."
+        m.status.text = loc("Live TV can't be reached right now.")
         return
     end if
     ' The view picked stays picked when it's loaded again (after a game, or saving one).
@@ -56,7 +57,7 @@ sub onLive(event as Object)
         end if
     end for
     if m.rows.Count() = 0 then
-        m.status.text = "No games on the schedule right now."
+        m.status.text = loc("No games on the schedule right now.")
         return
     end if
     showChips()
@@ -67,12 +68,12 @@ sub showChips()
     content = CreateObject("roSGNode", "ContentNode")
     ' First: Search (what was searched for, once there is something).
     find = contentItem({ kind: "chip", selected: m.view = -1 })
-    find.title = "Search"
+    find.title = loc("Search")
     if m.searched <> "" then find.title = Chr(34) + m.searched + Chr(34)
     content.appendChild(find)
     for i = 0 to m.rows.Count() - 1
         item = contentItem({ kind: "chip", selected: i = m.view })
-        item.title = m.rows[i].label
+        item.title = loc(text(m.rows[i].label))
         content.appendChild(item)
     end for
     at = m.chips.itemFocused
@@ -93,9 +94,9 @@ sub showView()
         m.grid.visible = false
         m.status.visible = true
         if m.view = -1 then
-            m.status.text = "Nothing on Live TV matches " + Chr(34) + m.searched + Chr(34) + "."
+            m.status.text = loc("Nothing on Live TV matches ") + Chr(34) + m.searched + Chr(34) + "."
         else
-            m.status.text = "Nothing here right now."
+            m.status.text = loc("Nothing here right now.")
         end if
         return
     end if
@@ -148,10 +149,10 @@ end sub
 ' (a team, a league, a channel), from every view at once.
 sub askSearch()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
-    dialog.title = "Search Live TV"
+    dialog.title = loc("Search Live TV")
     dialog.message = ["A team, a league or a channel"]
     dialog.text = m.searched
-    dialog.buttons = ["Search", "Cancel"]
+    dialog.buttons = [loc("Search"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onSearch")
     m.keyboard = dialog
     m.top.getScene().dialog = dialog
@@ -212,7 +213,7 @@ function searchRows(words as String) as Object
             end for
         end if
     end for
-    return { label: "Search: " + words, items: items }
+    return { label: loc("Search: ") + words, items: items }
 end function
 
 ' OK plays: a channel, a replay, or a game on its best channel (one click, as on the Fire TV;
@@ -253,7 +254,7 @@ sub openBox()
     m.channels = []
     for each channel in m.game.channels
         m.channels.Push(channel)
-        names.Push("Watch on " + channel.name)
+        names.Push(loc("Watch on ") + channel.name)
         if m.channels.Count() = 8 then exit for
     end for
     m.isSaved = m.saved.DoesExist(m.game.id)
@@ -290,7 +291,7 @@ sub openForgetBox()
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
     dialog.title = m.game.label
     dialog.message = [m.game.sub]
-    dialog.buttons = ["Remove from Recently watched", "Clear Recently watched"]
+    dialog.buttons = [loc("Remove from Recently watched"), loc("Clear Recently watched")]
     dialog.observeField("buttonSelected", "onForget")
     m.dialog = dialog
     m.top.getScene().dialog = dialog

@@ -282,7 +282,7 @@
 </script>
 
 <svelte:head>
-	<title>Freeze Frame</title>
+	<title>Freeze Frame · Catalog</title>
 </svelte:head>
 
 <svelte:window onkeydown={(event) => { showLeader = false; onPageKey(event); }} onpointerdown={() => (showLeader = false)} />

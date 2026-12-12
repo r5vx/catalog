@@ -3,7 +3,12 @@
 <!--
 	Catalog for iPhone: what iOS needs to know about the app. ios/build.sh copies this into the app.
 	CFBundleShortVersionString is the version people see; CFBundleVersion must go up with every build
-	that's handed out, or the phone won't take it as an update.
+	that's handed out, or the phone won't take it as an update. On GitHub's builder, build.sh sets
+	CFBundleVersion to the run's number by itself (BUILD_NUMBER), so only raise the version you see.
+
+	CFBundleIdentifier below is for the unsigned and pretend-iPhone builds. The TestFlight build takes
+	its bundle id from the provisioning profile instead (ios/TESTFLIGHT.md), so there's nothing to
+	change here when the App ID is made.
 -->
 <plist version="1.0">
 <dict>
@@ -44,22 +49,23 @@
 		<string>arm64</string>
 	</array>
 
-	<!-- The icon: plain picture files beside this one (made from static/icon-phone.png). -->
-	<key>CFBundleIcons</key>
+	<!-- The icon isn't listed here: build.sh compiles ios/Assets.xcassets (from static/icon-phone.png)
+	     and adds CFBundleIcons itself, the way Xcode does. -->
+
+	<!-- The opening screen: Catalog's pink circle on Catalog's page color, light or dark like the phone
+	     (both in ios/Assets.xcassets). Without this key iOS draws the app small, with black bars. -->
+	<key>UILaunchScreen</key>
 	<dict>
-		<key>CFBundlePrimaryIcon</key>
-		<dict>
-			<key>CFBundleIconFiles</key>
-			<array>
-				<string>AppIcon60x60</string>
-			</array>
-		</dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchIcon</string>
 	</dict>
 
-	<!-- An empty opening screen in the phone's own light or dark color (without this key iOS draws
-	     the app small, with black bars). -->
-	<key>UILaunchScreen</key>
-	<dict/>
+	<!-- The app only uses the iPhone's own https (no encryption of its own), which is exempt: App Store
+	     Connect stops asking about export rules for each build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 
 	<key>UIApplicationSceneManifest</key>
 	<dict>
@@ -86,16 +92,24 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 
-	<!-- Catalog at home is a plain http:// address on the Wi-Fi. -->
+	<!-- Catalog is a plain http:// address: the computer's Tailscale address (100.x.x.x:4173) or its
+	     address on the home Wi-Fi. Only the Tailscale https name (…ts.net) is secure.
+	     Don't add NSAllowsLocalNetworking or NSAllowsArbitraryLoadsInWebContent beside this: when either
+	     is there, iOS ignores NSAllowsArbitraryLoads, and plain http to a typed name would stop.
+	     Fine for TestFlight's internal testers (no review); App Review would ask why (ios/TESTFLIGHT.md). -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<!-- Asked only when the address is on the home Wi-Fi; the Tailscale address doesn't need it. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Catalog opens your library from the computer it runs on, over your Wi-Fi.</string>
+	<string>Catalog opens your library from the computer it runs on, at home over your Wi-Fi.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>To read the code on the computer's Settings, Phones page.</string>
+	<!-- Holding a picture on a page offers "Save to Photos"; without this sentence that tap closes the app. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To save a picture you picked to your Photos.</string>
 
 	<!-- Files saved from Catalog's Downloads page show in the Files app, under On My iPhone, Catalog. -->
 	<key>UIFileSharingEnabled</key>

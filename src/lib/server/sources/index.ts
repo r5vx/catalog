@@ -70,6 +70,48 @@ const filmKeys = (title: string): string[] => {
 	return [all.join(' '), all.filter((w) => !FILM_FILLER.has(w)).join(' ')].filter((k) => k.length > 2);
 };
 
+/**
+ * Shorter names to search a film by when its whole name finds nothing: sites' searches are strict,
+ * and "A Silent Voice: The Movie" or "Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train" found
+ * nothing on KickAssAnime though it has both as "A Silent Voice" and "Demon Slayer - The Movie:
+ * Mugen Train" (the inventory, 2026-12-11). The part before the colon (dash asides and filler
+ * dropped), and the part after it.
+ */
+function shorterFilmNames(title: string): string[] {
+	const clean = (text: string) => text.replace(/\s-[^-]+-\s?/g, ' ').replace(/\b(the movie|movie|film|gekijouban|gekijoban)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+	const parts = title.split(/:\s+/);
+	const names = parts.length > 1 ? [clean(parts[0]), parts.slice(1).join(': ')] : [clean(title)];
+	return [...new Set(names)].filter((n) => n.length > 2 && words(n).length >= 2 && n.toLowerCase() !== title.toLowerCase());
+}
+
+/**
+ * Whether a site's film name is the film asked for: the same name (with or without filler words),
+ * or a name of 3+ words that are all in the asked names ("Demon Slayer Mugen Train" in "Demon
+ * Slayer Kimetsu no Yaiba The Movie Mugen Train"). Used only with the type and year checked too.
+ */
+function filmNameFits(name: string, asked: string[]): boolean {
+	const wanted = new Set(asked.flatMap(filmKeys));
+	if (filmKeys(name).some((k) => wanted.has(k))) return true;
+	const askedWords = new Set(asked.flatMap(words));
+	const own = words(name).filter((w) => !FILM_FILLER.has(w));
+	return own.length >= 3 && own.every((w) => askedWords.has(w));
+}
+
+/** A film's entry on a site that searches by name: the whole name (and AniList's romaji) first, then shorter names. */
+async function findFilm<T>(
+	title: string,
+	search: (query: string) => Promise<T[]>,
+	fits: (entry: T, asked: string[]) => boolean
+): Promise<T | null> {
+	const romaji = await fetchRomajiTitle(title).catch(() => null);
+	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
+	const first = (await Promise.all(asked.map(search))).flat().find((e) => fits(e, asked));
+	if (first) return first;
+	const shorter = shorterFilmNames(title).filter((n) => !asked.includes(n));
+	if (!shorter.length) return null;
+	return (await Promise.all(shorter.map(search))).flat().find((e) => fits(e, asked)) ?? null;
+}
+
 /** Words that say which season, not which show. */
 const SEASON_WORDS = new Set(['season', 'part', 'cour', 'the', 'final', 'tv', 'arc']);
 const isSeasonWord = (w: string) => SEASON_WORDS.has(w) || /^\d+(st|nd|rd|th)?$/.test(w) || /^(i|ii|iii|iv|v)$/.test(w);
@@ -341,15 +383,10 @@ export async function hianimeFilm(title: string, year: string): Promise<FileOpti
  */
 export async function kaaFilm(title: string, year: string): Promise<FileOption[] | null> {
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
-	const romaji = await fetchRomajiTitle(title).catch(() => null);
-	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.flatMap(filmKeys));
-	const results = (await Promise.all(asked.map(searchKaa))).flat();
-	const entry = results.find(
-		(e) =>
-			/^(movie|ova|special|tv special|ona)$/i.test(e.type.trim()) &&
-			[e.name, e.en].some((n) => n && filmKeys(n).some((k) => wanted.has(k))) &&
-			(!year || !e.start || Math.abs(Number(e.start.slice(0, 4)) - Number(year)) <= 1)
+	const entry = await findFilm(title, searchKaa, (e, asked) =>
+		/^(movie|ova|special|tv special|ona)$/i.test(e.type.trim()) &&
+		[e.name, e.en].some((n) => n && filmNameFits(n, asked)) &&
+		(!year || !e.start || Math.abs(Number(e.start.slice(0, 4)) - Number(year)) <= 1)
 	);
 	if (!entry) return null;
 	const [subEps, dubEps] = await Promise.all([
@@ -370,23 +407,10 @@ export type AniwaveCopies = { files: FileOption[]; name?: string };
  */
 export async function anipmFilm(title: string, year: string): Promise<FileOption[] | null> {
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
-	const romaji = await fetchRomajiTitle(title).catch(() => null);
-	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.flatMap(filmKeys));
-	const results = (await Promise.all(asked.map(searchAnipm))).flat();
-	const seen = new Set<number>();
-	const unique: AnipmItem[] = [];
-	for (const e of results) {
-		if (!seen.has(e.id)) {
-			seen.add(e.id);
-			unique.push(e);
-		}
-	}
-	const entry = unique.find(
-		(e) =>
-			/^(movie|ova|special|ona)$/i.test(e.type.trim()) &&
-			[e.title, e.native].filter(Boolean).some((n) => filmKeys(n).some((k) => wanted.has(k))) &&
-			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
+	const entry = await findFilm(title, searchAnipm, (e, asked) =>
+		/^(movie|ova|special|ona)$/i.test(e.type.trim()) &&
+		[e.title, e.native].filter(Boolean).some((n) => filmNameFits(n, asked)) &&
+		(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
 	);
 	if (!entry) return null;
 	const boot = await anipmBootstrap(entry.id, 1, 'sub', entry.source);
@@ -399,23 +423,10 @@ export async function anipmFilm(title: string, year: string): Promise<FileOption
  */
 export async function animesugeFilm(title: string, year: string): Promise<FileOption[] | null> {
 	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
-	const romaji = await fetchRomajiTitle(title).catch(() => null);
-	const asked = [title, ...(romaji && romaji !== title ? [romaji] : [])];
-	const wanted = new Set(asked.flatMap(filmKeys));
-	const results = (await Promise.all(asked.map(searchAnimesuge))).flat();
-	const seen = new Set<string>();
-	const unique: AnimesugeEntry[] = [];
-	for (const e of results) {
-		if (!seen.has(e.slug)) {
-			seen.add(e.slug);
-			unique.push(e);
-		}
-	}
-	const entry = unique.find(
-		(e) =>
-			(!e.type || /^(movie|ova|special|ona)$/i.test(e.type.trim())) &&
-			[e.name, e.jp].filter(Boolean).some((n) => filmKeys(n).some((k) => wanted.has(k))) &&
-			(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
+	const entry = await findFilm(title, searchAnimesuge, (e, asked) =>
+		(!e.type || /^(movie|ova|special|ona)$/i.test(e.type.trim())) &&
+		[e.name, e.jp].filter(Boolean).some((n) => filmNameFits(n, asked)) &&
+		(!year || !e.year || Math.abs(e.year - Number(year)) <= 1)
 	);
 	if (!entry) return null;
 	const showId = await animesugeShowId(entry.slug);

@@ -348,6 +348,8 @@
 		}
 	}
 	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
+	/** Goes up each time "up to S2E3" marks episodes watched (redraws the episode list). */
+	let episodesMarked = $state(0);
 	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
 	let backdropAt = $state<{ x: number; y: number } | null>(null);
 	let backdropItems = $state<MenuItem[]>([]);
@@ -509,7 +511,10 @@
 					<QuickEdit
 						entry={data.entry}
 						series={watchType === 'tv' && category?.slug !== 'movies'}
-						onsaved={(fields) => (changed = { ...changed, ...fields })}
+						onsaved={({ marked, ...fields }) => {
+							changed = { ...changed, ...fields };
+							if (marked) episodesMarked++;
+						}}
 					/>
 				{/key}
 			</div>
@@ -542,7 +547,10 @@
 	</header>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
-		<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onseasons={(list) => (playerSeasons = { id: entry.id, list })} />
+		<!-- Drawn again when "up to S2E3" marked episodes watched, so their ticks show. -->
+		{#key episodesMarked}
+			<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onseasons={(list) => (playerSeasons = { id: entry.id, list })} />
+		{/key}
 	{/if}
 
 	<Synopsis trailer={released?.id === entry.id ? released.trailers : null} title={entry.title} text={overview} pending={looking} />
@@ -1024,6 +1032,22 @@
 		overflow: hidden;
 		z-index: 0;
 	}
+	/* With the sidebar, the picture starts at the sidebar's edge instead of under it (it showed
+	   through the sidebar when a background picture makes the sidebar see-through). The page's
+	   left edge here is worked out the same way as .app.beside-nav in src/routes/+layout.svelte. */
+	/* The picture runs to the window's edge, under the scrollbar: no sideways scrolling for it (as on Home). */
+	:global(body:has(article.has-backdrop)) {
+		overflow-x: clip;
+	}
+	@media (min-width: 901px) {
+		:global(.app.beside-nav) .hero-backdrop {
+			width: calc(100vw - 236px);
+			margin-left: calc(216px - max(256px, (100vw - 944px) / 2));
+		}
+		:global(.app.beside-nav.wide) .hero-backdrop {
+			margin-left: calc(-1 * clamp(14px, 2.5vw, 40px));
+		}
+	}
 	article[data-backdrop-size='compact'] .hero-backdrop {
 		height: clamp(220px, 34vh, 360px);
 		margin-bottom: -120px;
@@ -1051,6 +1075,12 @@
 		inset: 0;
 		background:
 			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 55%, transparent) 16%, transparent 42%);
+	}
+
+	/* Over a theme's moving background or your own picture: melts into it, no hard edge. */
+	:global(html:is(.has-scene, .has-background)) .hero-backdrop {
+		-webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
+		mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
 	}
 
 	.title-logo {

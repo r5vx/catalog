@@ -69,11 +69,11 @@
 </script>
 
 <svelte:head>
-	<title>Games</title>
+	<title>Games · Catalog</title>
 </svelte:head>
 
 <h1>Games</h1>
-{#if tv}<a class="btn action-chip" href="/tv">Back to TV Home</a>{/if}
+{#if tv}<a class="btn action-chip tv-home" href="/tv">Back to TV Home</a>{/if}
 
 <div class="games">
 	{#each games as game (game.href)}
@@ -100,6 +100,11 @@
 {/key}
 
 <style>
+	.tv-home {
+		display: inline-flex;
+		margin-bottom: 18px;
+	}
+
 	h1 {
 		margin: 0 0 18px;
 	}

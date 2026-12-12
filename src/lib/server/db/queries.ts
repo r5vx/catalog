@@ -1526,6 +1526,23 @@ export function listProfiles(): Profile[] {
 	return rows;
 }
 
+/**
+ * What each profile watched last (for "Who's watching?": "Re:Zero · S3E13" under the picture).
+ * Only places from the last 30 days, so an old film doesn't sit there for good.
+ */
+export function lastWatchedByProfile(): Record<number, { title: string; season: number; episode: number }> {
+	const rows = db
+		.prepare(
+			`SELECT w.profile, w.title, w.season, w.episode FROM watch_progress w
+			 WHERE w.updated_at >= datetime('now', '-30 days')
+			   AND w.updated_at = (SELECT max(x.updated_at) FROM watch_progress x WHERE x.profile = w.profile)`
+		)
+		.all() as { profile: number; title: string; season: number; episode: number }[];
+	const out: Record<number, { title: string; season: number; episode: number }> = {};
+	for (const row of rows) out[row.profile] ??= { title: row.title, season: row.season, episode: row.episode };
+	return out;
+}
+
 export function profileExists(id: number): boolean {
 	return id === MAIN_PROFILE || Boolean(db.prepare('SELECT 1 FROM profiles WHERE id = ?').get(id));
 }

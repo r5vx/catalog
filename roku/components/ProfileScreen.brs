@@ -5,6 +5,7 @@ sub init()
     m.people = m.top.findNode("people")
     m.people.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
+    translateLabels(m.top)
 end sub
 
 sub onFocus()
@@ -37,7 +38,7 @@ sub onProfiles(event as Object)
     ' Add profile, at the end (Catalog keeps eight at most).
     m.canAdd = m.list.Count() < 8
     if m.canAdd then
-        item = contentItem({ kind: "profile", color: lookPalette().rule, under: "Add profile", progress: 0.0 })
+        item = contentItem({ kind: "profile", color: lookPalette().rule, under: loc("Add profile"), progress: 0.0 })
         item.title = "+"
         content.appendChild(item)
     end if
@@ -77,9 +78,9 @@ end sub
 ' Add profile: a name with the Roku's keyboard, then watching as them.
 sub askName()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
-    dialog.title = "Add profile"
+    dialog.title = loc("Add profile")
     dialog.message = ["Their name"]
-    dialog.buttons = ["Add", "Cancel"]
+    dialog.buttons = [loc("Add"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onName")
     m.nameDialog = dialog
     m.top.getScene().dialog = dialog

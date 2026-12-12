@@ -12,6 +12,7 @@
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import { p } from '$lib/altText';
+	import { themePack } from '$lib/themePacks';
 	import { page } from '$app/state';
 
 	const tabs = $derived(page.data.sideTabs);
@@ -28,7 +29,10 @@
 </script>
 
 <nav class="side" aria-label="Sections">
-	{#if page.data.altMode}
+	{#if page.data.altMode && themePack(page.data.theme)}
+		<!-- The Code's words in the Catalog theme's letters (Tactical: drawn, like the word behind the page). -->
+		<a href="/?library=1" class="brand"><Wordmark height="1.75rem" text={p('Catalog')} /></a>
+	{:else if page.data.altMode}
 		<a href="/?library=1" class="brand-words">{p('Catalog')}</a>
 	{:else}
 		<a href="/?library=1" class="brand" aria-label="Catalog, the library"><Wordmark height="1.75rem" /></a>

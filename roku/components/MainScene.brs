@@ -8,7 +8,7 @@
 
 sub init()
     m.top.backgroundURI = ""
-    m.global.addFields({ server: "", token: "", profile: 0, profileName: "", profileColor: "", captions: true, autoSkip: true, autoplay: true, autoTiming: true, captionBox: false, captionSize: "medium", rokuOutdated: false, rokuAppHow: "" })
+    m.global.addFields({ server: "", token: "", profile: 0, profileName: "", profileColor: "", captions: true, autoSkip: true, autoplay: true, autoTiming: true, captionBox: false, captionSize: "medium", rokuOutdated: false, rokuAppHow: "", words: {} })
     saved = CreateObject("roRegistrySection", "catalog")
     initLook(saved)
     if saved.Exists("server") then m.global.server = saved.Read("server")
@@ -81,6 +81,9 @@ sub showMenuScreen(place as String)
     if not m.checkedVersion then
         m.checkedVersion = true
         api("/api/roku/hello", {}, "onHello")
+        ' The words in the profile's language, and again whenever someone else starts watching.
+        loadWords()
+        m.global.observeField("profile", "loadWords")
     end if
 end sub
 
@@ -95,7 +98,7 @@ sub onHello(event as Object)
     if answer.data.updating <> invalid then
         if answer.data.updating then
             dialog = CreateObject("roSGNode", "StandardMessageDialog")
-            dialog.title = "Updating Catalog"
+            dialog.title = loc("Updating Catalog")
             dialog.message = ["A newer version of this app is being installed from the computer. Catalog reopens by itself in a moment."]
             m.top.dialog = dialog
             return
@@ -106,10 +109,10 @@ sub onHello(event as Object)
     m.global.rokuOutdated = true
     ' The steps come from the computer, so their words can change without a new Roku app.
     how = text(answer.data.rokuAppHow)
-    if how = "" then how = "On the computer Catalog runs on, open Settings, then TV and phones. Under Catalog on a Roku, choose Find Rokus, pick this Roku, type its developer password, then choose Install."
+    if how = "" then how = loc("On the computer Catalog runs on, open Settings, then TV and phones. Under Catalog on a Roku, choose Find Rokus, pick this Roku, type its developer password, then choose Install.")
     m.global.rokuAppHow = how
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
-    dialog.title = "A new Catalog app for this Roku"
+    dialog.title = loc("A new Catalog app for this Roku")
     dialog.message = ["The computer Catalog runs on has a newer version of this app.", how]
     dialog.buttons = ["OK"]
     dialog.observeField("buttonSelected", "onHelloClosed")
@@ -228,3 +231,23 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     return false
 end function
+
+' The Roku's words in the profile's language (/api/roku/words). The menu and the screen open now
+' are drawn again with them; other screens use them when they open.
+sub loadWords()
+    api("/api/roku/words", {}, "onWords")
+end sub
+
+sub onWords(event as Object)
+    answer = event.getData()
+    if not answer.ok or answer.data = invalid then return
+    words = answer.data.words
+    if type(words) <> "roAssociativeArray" then words = {}
+    m.global.words = words
+    m.nav.words = words
+    if m.menuScreen <> invalid and m.place <> invalid and m.menuScreenGroup.visible then
+        place = m.place
+        m.place = ""
+        showMenuScreen(place)
+    end if
+end sub

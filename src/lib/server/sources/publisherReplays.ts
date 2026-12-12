@@ -1,13 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Sport } from '../../live';
 import { works, type OfficialWork } from './official';
 import { videoListing } from './videoListing';
-import inventory from './sports-replays.json';
 import { prepareReplays, type FeedItem, type PreparedReplays } from './replayFeed.js';
 import { isPublisherReplay, notAGame, sports, type SportsReplay } from './replayRules';
 import { newReplays } from './newReplays';
 
 export { isPublisherReplay, notAGame };
-const sportsReplays = inventory as SportsReplay[];
 const KINDS: Record<string, string> = {
 	'BLAST Premier': 'Counter-Strike 2',
 	'BLAST Premier CS2 Highlights': 'Counter-Strike 2',
@@ -48,41 +48,65 @@ const KINDS: Record<string, string> = {
 const kindOf = (channel: string, game?: string) => game ?? KINDS[channel] ?? (sports[channel] === 'esports' ? 'Other esports' : channel);
 
 type ReplayRecord = SportsReplay & { work: OfficialWork };
-const records = new Map<string, ReplayRecord>();
-for (const w of works.filter(isPublisherReplay).sort((a,b) => Number(!!b.desktopVerified)-Number(!!a.desktopVerified) || b.title.slice(0,10).localeCompare(a.title.slice(0,10)) || a.videoId.localeCompare(b.videoId))) {
-	records.set(w.videoId, { videoId: w.videoId, channel: w.channel, uploadTitle: w.uploadTitle, date: w.title.slice(0, 10), sport: sports[w.channel], work: w });
-}
+
 /**
- * The same match uploaded once per language ("FULL REPLAY (हिंदी): FC Goa vs Kerala Blasters FC" and
- * "(English)"): one card, the English one or the one without a language. Only titles that name a
- * language are joined, so a tournament day's separate parts with one title stay apart.
+ * The channels' full games: the big list (data/sports-replays.json: 28 MB, 124,000 games, made
+ * once up to 2026-11-29) with the official ones and the new ones found since. Read the first time
+ * Live TV's replays or a replay need it, and let go again after DROP_MS unused: it was built into
+ * the server and kept from the first YouTube play until Catalog closed, about 90 MB of the
+ * server's memory (2026-12-10, "the app sits around 1,050 MB").
  */
-const LANGUAGE = /\s*\((?:english|hindi|हिंदी|bengali|malayalam|tamil|telugu|kannada|español|spanish|portuguese|português|french|français|arabic|korean|japanese)\)/i;
-const languageCopies = new Map<string, SportsReplay>();
-/** English or no language named beats another language. */
-const rank = (title: string) => (!LANGUAGE.test(title) ? 2 : /\(english\)/i.test(title) ? 1 : 0);
-function languageCopy(row: SportsReplay): boolean {
-	// (Only the first 60 letters: YouTube cuts long titles at 100 characters, and a Hindi name in
-	// front ends the copy's title sooner — "… | MG ISL 2026-2" beside "… | MG ISL 2026-27".)
-	const key = `${row.channel}|${row.date}|${row.uploadTitle.replace(LANGUAGE, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60)}`;
-	const kept = languageCopies.get(key);
-	if (!kept) {
-		languageCopies.set(key, row);
-		return false;
-	}
-	// (Two uploads with the same title and no language named are separate parts: both stay.)
-	if (!LANGUAGE.test(row.uploadTitle) && !LANGUAGE.test(kept.uploadTitle)) return false;
-	if (rank(row.uploadTitle) > rank(kept.uploadTitle)) {
-		// This one wins: the one kept before goes.
-		records.delete(kept.videoId);
-		languageCopies.set(key, row);
-		return false;
-	}
-	return true;
+type ReplayList = {
+	records: Map<string, ReplayRecord>;
+	languageCopies: Map<string, SportsReplay>;
+	replays: ReplayRecord[];
+	ids: Map<string, OfficialWork>;
+	/** Live TV's feed of them, made and sorted once (replayFeed.js). */
+	feed: PreparedReplays | null;
+	/** Which version of newReplays.ts's list was taken in. */
+	newSeen: number;
+};
+const DROP_MS = 10 * 60 * 1000;
+let loaded: ReplayList | null = null;
+let dropTimer: ReturnType<typeof setTimeout> | undefined;
+
+function replayList(): ReplayList {
+	clearTimeout(dropTimer);
+	dropTimer = setTimeout(() => (loaded = null), DROP_MS);
+	dropTimer.unref?.();
+	loaded ??= buildList();
+	takeInNew(loaded);
+	return loaded;
 }
 
-for (const row of sportsReplays) {
-	if (notAGame(row) || languageCopy(row)) continue;
+/** The big list from the data folder (beside the app; `data/` in the project). */
+function readBigList(): SportsReplay[] {
+	const dir = process.env.CATALOG_DATA ?? join(process.cwd(), 'data');
+	try {
+		return JSON.parse(readFileSync(join(dir, 'sports-replays.json'), 'utf8')) as SportsReplay[];
+	} catch (error) {
+		console.error('[replays] list not read', error);
+		return [];
+	}
+}
+
+function buildList(): ReplayList {
+	const list: ReplayList = { records: new Map(), languageCopies: new Map(), replays: [], ids: new Map(), feed: null, newSeen: -1 };
+	for (const w of works.filter(isPublisherReplay).sort((a,b) => Number(!!b.desktopVerified)-Number(!!a.desktopVerified) || b.title.slice(0,10).localeCompare(a.title.slice(0,10)) || a.videoId.localeCompare(b.videoId))) {
+		list.records.set(w.videoId, { videoId: w.videoId, channel: w.channel, uploadTitle: w.uploadTitle, date: w.title.slice(0, 10), sport: sports[w.channel], work: w });
+	}
+	for (const row of readBigList()) addRow(list, row, false);
+	list.replays = [...list.records.values()];
+	list.ids = new Map(list.replays.map((row) => [row.videoId, row.work]));
+	return list;
+}
+
+/**
+ * One game from the lists, unless it isn't a game or is another language's copy of one kept. The
+ * big list's row replaces an official one with the same video; a new one never does (`onlyNew`).
+ */
+function addRow(list: ReplayList, row: SportsReplay, onlyNew = true): boolean {
+	if ((onlyNew && list.records.has(row.videoId)) || notAGame(row) || languageCopy(list, row)) return false;
 	const work: OfficialWork = {
 		videoId: row.videoId,
 		title: `${row.date} — ${row.uploadTitle}`,
@@ -91,45 +115,56 @@ for (const row of sportsReplays) {
 		channel: row.channel,
 		uploadTitle: row.uploadTitle
 	};
-	records.set(row.videoId, { ...row, work });
+	list.records.set(row.videoId, { ...row, work });
+	return true;
 }
-let replays = [...records.values()];
-let ids = new Map(replays.map((row) => [row.videoId, row.work]));
+
+/**
+ * The same match uploaded once per language ("FULL REPLAY (हिंदी): FC Goa vs Kerala Blasters FC" and
+ * "(English)"): one card, the English one or the one without a language. Only titles that name a
+ * language are joined, so a tournament day's separate parts with one title stay apart.
+ */
+const LANGUAGE = /\s*\((?:english|hindi|हिंदी|bengali|malayalam|tamil|telugu|kannada|español|spanish|portuguese|português|french|français|arabic|korean|japanese)\)/i;
+/** English or no language named beats another language. */
+const rank = (title: string) => (!LANGUAGE.test(title) ? 2 : /\(english\)/i.test(title) ? 1 : 0);
+function languageCopy(list: ReplayList, row: SportsReplay): boolean {
+	// (Only the first 60 letters: YouTube cuts long titles at 100 characters, and a Hindi name in
+	// front ends the copy's title sooner — "… | MG ISL 2026-2" beside "… | MG ISL 2026-27".)
+	const key = `${row.channel}|${row.date}|${row.uploadTitle.replace(LANGUAGE, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60)}`;
+	const kept = list.languageCopies.get(key);
+	if (!kept) {
+		list.languageCopies.set(key, row);
+		return false;
+	}
+	// (Two uploads with the same title and no language named are separate parts: both stay.)
+	if (!LANGUAGE.test(row.uploadTitle) && !LANGUAGE.test(kept.uploadTitle)) return false;
+	if (rank(row.uploadTitle) > rank(kept.uploadTitle)) {
+		// This one wins: the one kept before goes.
+		list.records.delete(kept.videoId);
+		list.languageCopies.set(key, row);
+		return false;
+	}
+	return true;
+}
 
 /**
  * New full games from the same channels, found by newReplays.ts since the list was made (owner,
  * 2026-12-10: "auto add the replays with like a title filter"). Taken in when that list changes;
  * they go through the same not-a-game and language checks as the list itself.
  */
-let newSeen = -1;
-function takeInNew(): void {
+function takeInNew(list: ReplayList): void {
 	const { version, rows } = newReplays();
-	if (version === newSeen) return;
-	newSeen = version;
+	if (version === list.newSeen) return;
+	list.newSeen = version;
 	let added = 0;
-	for (const row of rows) {
-		if (records.has(row.videoId) || notAGame(row) || languageCopy(row)) continue;
-		const work: OfficialWork = {
-			videoId: row.videoId,
-			title: `${row.date} — ${row.uploadTitle}`,
-			year: Number(row.date.slice(0, 4)),
-			type: 'replay',
-			channel: row.channel,
-			uploadTitle: row.uploadTitle
-		};
-		records.set(row.videoId, { ...row, work });
-		added++;
-	}
+	for (const row of rows) if (addRow(list, row)) added++;
 	if (!added) return;
-	replays = [...records.values()];
-	ids = new Map(replays.map((row) => [row.videoId, row.work]));
-	feed = null;
+	list.replays = [...list.records.values()];
+	list.ids = new Map(list.replays.map((row) => [row.videoId, row.work]));
+	list.feed = null;
 }
 
-export const publisherReplay = (id: string) => {
-	takeInNew();
-	return ids.get(id);
-};
+export const publisherReplay = (id: string) => replayList().ids.get(id);
 
 /**
  * What a channel's videos are, shown on each card: "Other" mixed esports, the Olympics and
@@ -199,7 +234,7 @@ export function cardTitle(upload: string): { title: string; event: string } {
  * A removed or private video is skipped and kept skipped for a day.
  */
 export async function publisherReplayPage(params: URLSearchParams) {
-	takeInNew();
+	const { replays } = replayList();
 	const allowed = (params.get('sports') || '').split(',').filter(Boolean);
 	const sport = params.get('sport') || 'all';
 	const words = (params.get('q') || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -227,13 +262,12 @@ export async function publisherReplayPage(params: URLSearchParams) {
 }
 
 /** The channels' replays as Live TV's feed lists them, made and sorted once (replayFeed.js). */
-let feed: PreparedReplays | null = null;
 export function publisherReplayFeed(): PreparedReplays {
-	takeInNew();
-	return (feed ??= prepareReplays(publisherReplayItems()));
+	const list = replayList();
+	return (list.feed ??= prepareReplays(publisherReplayItems(list.replays)));
 }
 
-function publisherReplayItems(): FeedItem[] {
+function publisherReplayItems(replays: ReplayRecord[]): FeedItem[] {
 	return replays.map((row) => {
 		const { title, event } = cardTitle(row.uploadTitle);
 		return {

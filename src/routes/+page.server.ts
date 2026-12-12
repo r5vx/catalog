@@ -136,7 +136,7 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		ownList: false,
 		// The Friends tab shows straight away: friends' files from here, and the last answers about
 		// friends online (asked again by the page). Read only; nothing is asked of the meeting point here.
-		friendsStart: cat === 'friends' ? { online: onlineConnected(), ...friendsSnapshot(MAIN_PROFILE), files: listSharedCatalogs() } : null
+		friendsStart: cat === 'friends' ? { online: onlineConnected(), ...friendsSnapshot(MAIN_PROFILE), files: listSharedCatalogs(), feedSize: readSettings().friendsFeedSize ?? 'small', feedPeople: (readSettings().friendsFeedPeople ?? '').split(',').filter(Boolean) } : null
 	};
 };
 

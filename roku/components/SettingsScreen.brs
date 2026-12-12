@@ -9,6 +9,7 @@ sub init()
     m.options.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
     m.looking = false
+    translateLabels(m.top)
 end sub
 
 sub onFocus()
@@ -16,42 +17,42 @@ sub onFocus()
 end sub
 
 function onOff(on as Boolean) as String
-    if on then return "On"
-    return "Off"
+    if on then return loc("On")
+    return loc("Off")
 end function
 
 sub show()
     who = m.global.profileName
-    if who = "" then who = "Me"
-    sizes = { small: "Small", medium: "Medium", large: "Large", huge: "Extra large" }
+    if who = "" then who = loc("Me")
+    sizes = { small: loc("Small"), medium: loc("Medium"), large: loc("Large"), huge: loc("Extra large") }
     size = sizes[m.global.captionSize]
-    if size = invalid then size = "Medium"
-    look = "Shadow"
-    if m.global.captionBox then look = "Dark box"
+    if size = invalid then size = loc("Medium")
+    look = loc("Shadow")
+    if m.global.captionBox then look = loc("Dark box")
     m.lines = [
-        { label: "Who's watching: " + who, act: "profiles" },
-        { label: "Captions: " + onOff(m.global.captions), act: "captions" },
-        { label: "Auto-timing captions: " + onOff(m.global.autoTiming), act: "autoTiming" },
-        { label: "Caption size: " + size, act: "size" },
-        { label: "Caption look: " + look, act: "captionBox" },
-        { label: "Skip intros, recaps and credits by itself: " + onOff(m.global.autoSkip), act: "autoSkip" },
-        { label: "Play the next episode by itself: " + onOff(m.global.autoplay), act: "autoplay" },
-        { label: "Look", act: "look" },
-        { label: "Change computer", act: "computer" }
+        { label: loc("Who's watching: ") + who, act: "profiles" },
+        { label: loc("Captions: ") + onOff(m.global.captions), act: "captions" },
+        { label: loc("Auto-timing captions: ") + onOff(m.global.autoTiming), act: "autoTiming" },
+        { label: loc("Caption size: ") + size, act: "size" },
+        { label: loc("Caption look: ") + look, act: "captionBox" },
+        { label: loc("Skip intros, recaps and credits by itself: ") + onOff(m.global.autoSkip), act: "autoSkip" },
+        { label: loc("Play the next episode by itself: ") + onOff(m.global.autoplay), act: "autoplay" },
+        { label: loc("Look"), act: "look" },
+        { label: loc("Change computer"), act: "computer" }
     ]
-    m.top.findNode("heading").text = "Settings"
+    m.top.findNode("heading").text = loc("Settings")
     if m.looking then
-        m.top.findNode("heading").text = "Look"
+        m.top.findNode("heading").text = loc("Look")
         prefs = m.global.lookPrefs
         choices = lookChoices()
-        m.lines = [{ label: "Same as the computer: " + onOff(prefs.computer), act: "computerLook" }]
+        m.lines = [{ label: loc("Same as the computer: ") + onOff(prefs.computer), act: "computerLook" }]
         if not prefs.computer then
-            m.lines.Push({ label: "Background: " + choices.background[prefs.background], act: "background" })
-            m.lines.Push({ label: "Accent colour: " + choices.accent[prefs.accent], act: "accent" })
+            m.lines.Push({ label: loc("Background: ") + choices.background[prefs.background], act: "background" })
+            m.lines.Push({ label: loc("Accent color: ") + choices.accent[prefs.accent], act: "accent" })
         end if
-        m.lines.Push({ label: "Text size: " + choices.textSize[prefs.textSize], act: "textSize" })
-        m.lines.Push({ label: "Poster size: " + choices.posterSize[prefs.posterSize], act: "posterSize" })
-        m.lines.Push({ label: "Banner fade: " + choices.bannerFade[prefs.bannerFade], act: "bannerFade" })
+        m.lines.Push({ label: loc("Text size: ") + choices.textSize[prefs.textSize], act: "textSize" })
+        m.lines.Push({ label: loc("Poster size: ") + choices.posterSize[prefs.posterSize], act: "posterSize" })
+        m.lines.Push({ label: loc("Banner fade: ") + choices.bannerFade[prefs.bannerFade], act: "bannerFade" })
     end if
     lines = []
     for each line in m.lines
@@ -67,13 +68,13 @@ sub show()
     if m.jumpTo <> invalid then at = m.jumpTo
     m.jumpTo = invalid
     if at >= 0 and at < m.lines.Count() then m.options.jumpToItem = at
-    m.about.text = "Catalog on " + m.global.server + Chr(10) + "While watching, Down opens the player's menu: captions, their timing and size, the source and the sound."
-    if m.global.rokuOutdated then m.about.text = m.about.text + Chr(10) + "A newer version of this app is ready. " + m.global.rokuAppHow
+    m.about.text = loc("Catalog on ") + m.global.server + Chr(10) + loc("While watching, Down opens the player's menu: captions, their timing and size, the source and the sound.")
+    if m.global.rokuOutdated then m.about.text = m.about.text + Chr(10) + loc("A newer version of this app is ready. ") + m.global.rokuAppHow
     if m.looking then
-        m.about.text = "Press OK to change a choice. These settings are saved on this Roku."
+        m.about.text = loc("Press OK to change a choice. These settings are saved on this Roku.")
         if m.global.lookPrefs.computer then
-            m.about.text = "Uses the computer's theme and accent. Text size, poster size and banner fade are saved on this Roku."
-            if m.global.desktopLook.Count() = 0 then m.about.text = "The computer hasn't supplied its look. This Roku's own background and accent are used for now."
+            m.about.text = loc("Uses the computer's theme and accent. Text size, poster size and banner fade are saved on this Roku.")
+            if m.global.desktopLook.Count() = 0 then m.about.text = loc("The computer hasn't supplied its look. This Roku's own background and accent are used for now.")
         end if
     end if
 end sub

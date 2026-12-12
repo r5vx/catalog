@@ -12,9 +12,11 @@
 	import ProfileSongPlayer from '$lib/ProfileSongPlayer.svelte';
 	import { coverFor } from '$lib/songCover';
 	import { letterColor } from '$lib/avatarColor';
-	import { BANNER_SIZES, FONTS, GRADIENTS, NO_STYLE, SHIMMER_SPEED_MAX, SHIMMER_SPEED_MIN, SONG_MAX_SECONDS, SONG_PLAYER_SIZES, SONG_PLAYER_STYLES, loadFont, songStart, nameStyleToSave, readNameStyle, type NameStyle, type SongPlayerPos, type SongPlayerSize, type SongPlayerStyle } from '$lib/nameStyle';
+	import { BANNER_SIZES, FONTS, GRADIENTS, NO_STYLE, SHIMMER_SPEED_MAX, SHIMMER_SPEED_MIN, SONG_MAX_SECONDS, SONG_PLAYER_SIZES, SONG_PLAYER_STYLES, PANEL_STYLES, PANEL_SHAPES, PAGE_BG_DIM_MOST, PAGE_BG_BLUR_MOST, loadFont, songStart, nameStyleToSave, readNameStyle, type NameStyle, type SongPlayerPos, type SongPlayerSize, type SongPlayerStyle } from '$lib/nameStyle';
 	import PictureCropDialog from '$lib/PictureCropDialog.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
+	import { profileBackdrop } from '$lib/profileBackdrop.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { DEFAULT_FIT, fitStyle, squarePicture, type Fit } from '$lib/pictureFit';
 	import { lookPreview } from '$lib/lookPreview.svelte';
 	import { friendBackground, friendLogo } from '$lib/lookPictures';
@@ -132,6 +134,13 @@
 	let bannerRemoved = $state(false);
 	let bannerNote = $state('');
 	let bannerBox = $state<HTMLInputElement | null>(null);
+	/** Edit profile → Background: a new picture behind the page (a copy for the meeting point, and the file here). */
+	let newPageBg = $state<string | null>(null);
+	let newPageBgLocal = $state<string | null>(null);
+	let pageBgRemoved = $state(false);
+	let pageBgNote = $state('');
+	let pageBgBusy = $state(false);
+	let pageBgBox = $state<HTMLInputElement | null>(null);
 	let nameDraft = $state<NameStyle>({ ...NO_STYLE });
 	let bannerFitDraft = $state<Fit>({ ...DEFAULT_FIT });
 	let songQuery = $state('');
@@ -142,7 +151,14 @@
 	let songPreviewLoading = $state('');
 	let profileAudio: HTMLAudioElement | null = null;
 	let songPlaying = $state(false);
-	let songVolume = $state(typeof window === 'undefined' ? 35 : Math.max(0, Math.min(100, Number(localStorage.getItem('catalog:profile-music-vol') ?? 35) || 35)));
+	let songVolume = $state(typeof window === 'undefined' ? 30 : Math.max(0, Math.min(100, Number(localStorage.getItem('catalog:profile-music-vol') ?? 30) || 30)));
+	/**
+	 * How loud the slider plays: on a curve (half way is a quarter as loud), as ears hear it. Straight,
+	 * the lower half was still "really loud" (owner, 2026-12-10). 0–1 for <audio>, 1–100 for the
+	 * hidden YouTube player (0 only when the slider is at 0).
+	 */
+	const songGain = () => (songVolume / 100) ** 2;
+	const songGain100 = () => (songVolume > 0 ? Math.max(1, Math.round(songGain() * 100)) : 0);
 	let moreMenuOpen = $state(false);
 	let localExtrasVersion = $state(0);
 
@@ -165,7 +181,9 @@
 				profileSong: style.profileSong,
 				appLook: style.appLook,
 				bannerFlat: style.bannerFlat,
-				bannerFill: style.bannerFill
+				bannerFill: style.bannerFill,
+				panel: style.panel,
+				pageBg: style.pageBg
 			}));
 			localExtrasVersion++;
 		} catch {}
@@ -345,7 +363,7 @@
 		a.loop = true;
 		startFrom(a, start);
 		a.muted = songVolume <= 0;
-		a.volume = songVolume / 100;
+		a.volume = songGain();
 		a.onplaying = () => {
 			songCached = true;
 			songPlaying = true;
@@ -400,13 +418,13 @@
 		try { localStorage.setItem('catalog:profile-music-vol', String(songVolume)); } catch {}
 		if (profileAudio) {
 			profileAudio.muted = songVolume <= 0;
-			profileAudio.volume = songVolume / 100;
+			profileAudio.volume = songGain();
 		}
 		if (songPreviewAudio) {
 			songPreviewAudio.muted = songVolume <= 0;
-			songPreviewAudio.volume = songVolume / 100;
+			songPreviewAudio.volume = songGain();
 		}
-		if ((songPlaying && !profileAudio) || songPreviewKey) void controlDesktopMusic({ action: 'volume', volume: songVolume });
+		if ((songPlaying && !profileAudio) || songPreviewKey) void controlDesktopMusic({ action: 'volume', volume: songGain100() });
 	}
 
 	function stopProfileAudio() {
@@ -487,7 +505,7 @@
 			const a = new Audio(fastSrc);
 			if (song.start) a.addEventListener('loadedmetadata', () => { if (a.duration && (song.start ?? 0) < a.duration - 1) a.currentTime = song.start ?? 0; }, { once: true });
 			a.muted = songVolume <= 0;
-			a.volume = songVolume / 100;
+			a.volume = songGain();
 			a.onplaying = () => { if (songPreviewLoading === key) songPreviewLoading = ''; };
 			a.onended = () => { songPreviewKey = ''; songPreviewLoading = ''; };
 			songPreviewAudio = a;
@@ -500,7 +518,7 @@
 			}
 		}
 		if (song.youtubeId) {
-			const res = await controlDesktopMusic({ action: 'play', videoId: song.youtubeId, volume: songVolume, start: song.start });
+			const res = await controlDesktopMusic({ action: 'play', videoId: song.youtubeId, volume: songGain100(), start: song.start });
 			if (res?.desktop) {
 				if (songPreviewLoading === key) songPreviewLoading = '';
 				return;
@@ -526,7 +544,7 @@
 		// Resume existing local cached <audio> instantaneously (0ms)!
 		if (profileAudio && profileAudio.src) {
 			profileAudio.muted = songVolume <= 0;
-			profileAudio.volume = songVolume / 100;
+			profileAudio.volume = songGain();
 			void profileAudio.play().then(() => {
 				songPlaying = true;
 				songStatus = 'playing';
@@ -541,7 +559,7 @@
 			songPlaying = true;
 			songStatus = 'loading';
 			songStartAt = song.start ?? 0;
-			const res = await controlDesktopMusic({ action: 'play', videoId: song.youtubeId, volume: songVolume, start: song.start });
+			const res = await controlDesktopMusic({ action: 'play', videoId: song.youtubeId, volume: songGain100(), start: song.start });
 			void fetch(`/api/profile-song/cache/${encodeURIComponent(song.youtubeId)}${person.me ? '?mine=1' : ''}`, { method: 'POST' }).catch(() => {});
 			if (res?.desktop) {
 				if (res.status === 'playing') songStatus = 'playing';
@@ -554,7 +572,7 @@
 		const a = new Audio(src);
 		a.loop = true;
 		a.muted = songVolume <= 0;
-		a.volume = songVolume / 100;
+		a.volume = songGain();
 		a.onplaying = () => { songStatus = 'playing'; songPlaying = true; attachAnalyser(a); };
 		a.onwaiting = () => { if (songPlaying) songStatus = 'loading'; };
 		profileAudio = a;
@@ -717,9 +735,81 @@
 			profileSong: remote.profileSong ?? local.profileSong,
 			appLook: remote.appLook ?? local.appLook,
 			bannerFlat: remote.bannerFlat ?? local.bannerFlat,
-			bannerFill: remote.bannerFill ?? local.bannerFill
+			bannerFill: remote.bannerFill ?? local.bannerFill,
+			panel: remote.panel ?? local.panel,
+			// (Your own picture from this computer, its settings from the meeting point once it has them.)
+			pageBg: remote.pageBg || local.pageBg ? { ...(local.pageBg ?? { dim: 45, blur: 0 }), ...(remote.pageBg ?? {}), local: local.pageBg?.local } : undefined
 		};
 	});
+
+	/** The picture behind the page: being picked, your own from this computer, or theirs from the meeting point. */
+	const savedPageBg = $derived.by(() => {
+		const bg = mergedLook.pageBg;
+		if (!bg) return '';
+		if (person.me && bg.local) return bg.local;
+		return bg.rev ? `/api/online/look-picture/${person.id}/profile?v=${bg.rev}` : '';
+	});
+	const pageBgShown = $derived(editing ? (newPageBgLocal ?? (pageBgRemoved ? '' : savedPageBg)) : savedPageBg);
+	$effect(() => {
+		const image = pageBgShown;
+		const bg = (editing ? nameDraft : mergedLook).pageBg;
+		profileBackdrop.current = image ? { image, dim: bg?.dim ?? 45, blur: bg?.blur ?? 0, fit: bg?.fit ?? null } : null;
+	});
+	onDestroy(() => (profileBackdrop.current = null));
+
+	/** A copy small enough for the meeting point (up to 1920 wide, as a JPEG under its limit). */
+	async function pageBgCopy(file: File): Promise<string> {
+		const image = await createImageBitmap(file);
+		const scale = Math.min(1, 1920 / image.width);
+		const canvas = document.createElement('canvas');
+		canvas.width = Math.round(image.width * scale);
+		canvas.height = Math.round(image.height * scale);
+		const pen = canvas.getContext('2d')!;
+		pen.imageSmoothingQuality = 'high';
+		pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+		for (const quality of [0.82, 0.7, 0.58, 0.45, 0.35]) {
+			const data = canvas.toDataURL('image/jpeg', quality);
+			if (data.length <= BANNER_MOST) return data;
+		}
+		throw new Error('too big');
+	}
+
+	async function pickPageBg(event: Event) {
+		const file = (event.currentTarget as HTMLInputElement).files?.[0];
+		if (pageBgBox) pageBgBox.value = '';
+		if (!file) return;
+		pageBgNote = '';
+		pageBgBusy = true;
+		try {
+			const body = new FormData();
+			body.set('file', file);
+			const [copy, kept] = await Promise.all([
+				pageBgCopy(file),
+				fetch('/api/media', { method: 'POST', body }).then((r) => (r.ok ? (r.json() as Promise<{ url: string }>) : null))
+			]);
+			if (!kept?.url) throw new Error('not kept');
+			newPageBg = copy;
+			newPageBgLocal = kept.url;
+			pageBgRemoved = false;
+			// A new picture starts in the middle, not zoomed.
+			nameDraft = { ...nameDraft, pageBg: { dim: nameDraft.pageBg?.dim ?? 45, blur: nameDraft.pageBg?.blur ?? 0 } };
+		} catch {
+			pageBgNote = t("That file isn't a picture Catalog can read.");
+		} finally {
+			pageBgBusy = false;
+		}
+	}
+
+	function removePageBg() {
+		newPageBg = null;
+		newPageBgLocal = null;
+		pageBgRemoved = true;
+		pageBgNote = '';
+		nameDraft = { ...nameDraft, pageBg: undefined };
+	}
+	function setPageBg(change: Partial<NonNullable<NameStyle['pageBg']>>) {
+		nameDraft = { ...nameDraft, pageBg: { dim: 45, blur: 0, ...(nameDraft.pageBg ?? {}), ...change } };
+	}
 	const look = $derived(editing ? nameDraft : mergedLook);
 	// Your own song, kept on this computer so it plays at once.
 	$effect(() => {
@@ -740,10 +830,21 @@
 		{ id: 'about', label: 'About' },
 		{ id: 'name', label: 'Name' },
 		{ id: 'banner', label: 'Banner' },
+		{ id: 'background', label: 'Page background' },
 		{ id: 'song', label: 'Theme song' },
 		{ id: 'favorites', label: 'Favorites' }
 	] as const;
 	let editTab = $state<(typeof EDIT_TABS)[number]['id']>('about');
+	/** Whether friends can try this profile's look (also in Settings → Online); changes at once, not on Save. */
+	let lookShared = $state(true);
+	$effect(() => {
+		if (!editing) return;
+		void fetch('/api/online/look-sharing').then((r) => (r.ok ? r.json() : null)).then((a) => { if (a) lookShared = a.on !== false; }).catch(() => {});
+	});
+	async function setLookShared(on: boolean) {
+		lookShared = on;
+		await fetch('/api/online/look-sharing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
+	}
 
 	const SONG_OVERHANG = 24;
 	/** How far under the name row the player's top can go. */
@@ -919,17 +1020,51 @@
 	const activeBannerFit = $derived(editing ? bannerFitDraft : (look?.bannerFit ?? null));
 	const activeBannerDim = $derived(look?.bannerDim ?? 45);
 
-	// Auto-play a friend's MySpace theme song when visiting their profile (on by default; disable in Settings → Online).
+	// Auto-play a friend's MySpace theme song when visiting their profile (on by default; turned off in
+	// this page's ⋯ menu or Settings → Online, then it plays only when Play is pressed).
 	// Local disk cache makes playback ~0ms instant with real Web Audio bars; if uncached, caches silently in background.
-	const profileAutoPlay = $derived(typeof window !== 'undefined' && localStorage.getItem('catalog:profile-music') !== '0');
+	let profileAutoPlay = $state(typeof window !== 'undefined' && localStorage.getItem('catalog:profile-music') !== '0');
+	function setProfileAutoPlay(on: boolean) {
+		profileAutoPlay = on;
+		try { localStorage.setItem('catalog:profile-music', on ? '1' : '0'); } catch {}
+	}
+
+	/** Right-click on a profile's song player: play or stop it, songs playing by themselves, YouTube. */
+	let songMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	function openSongMenu(event: MouseEvent, song: NonNullable<NameStyle['profileSong']>) {
+		if (editing) return;
+		const going = songPlaying || songStatus === 'loading' || songStatus === 'playing';
+		const items: MenuItem[] = [
+			going ? { label: t('Stop the song'), run: stopProfileAudio } : { label: t('Play the song'), run: () => void toggleProfileSong() },
+			...(person.me
+				? []
+				: [{ label: profileAutoPlay ? t("Don't play songs when a profile opens") : t('Play songs when a profile opens'), run: () => setProfileAutoPlay(!profileAutoPlay) }]),
+			...(song.youtubeId
+				? [
+						'-' as const,
+						{
+							label: t('Open on YouTube'),
+							run: () => window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(song.youtubeId!)}${song.start ? `&t=${song.start}s` : ''}`, '_blank', 'noopener,noreferrer')
+						}
+					]
+				: [])
+		];
+		songMenu = { at: menuAt(event, items.length), items };
+	}
 	const songActive = $derived(songStatus === 'playing' && songVolume > 0);
 	const songBusy = $derived(songStatus === 'loading' && songPlaying);
+	// Only another song (or editing) starts this again. The rest is untracked: the volume read while
+	// starting made every volume change restart the song (2026-12-10).
 	$effect(() => {
 		const song = !editing ? look?.profileSong : undefined;
+		const me = person.me;
+		return untrack(() => startProfileSong(song, me));
+	});
+	function startProfileSong(song: NonNullable<NameStyle['profileSong']> | undefined, me: boolean | undefined): (() => void) | undefined {
 		stopProfileAudio();
 		songCached = false;
 		if (!song || typeof window === 'undefined') return;
-		const shouldAutoPlay = !person.me && profileAutoPlay;
+		const shouldAutoPlay = !me && profileAutoPlay;
 		let cancelled = false;
 		if (song.youtubeId) {
 			const vid = song.youtubeId;
@@ -943,7 +1078,7 @@
 					songPlaying = true;
 					songStatus = 'loading';
 					songStartAt = song.start ?? 0;
-					const res = await controlDesktopMusic({ action: 'play', videoId: vid, volume: songVolume, start: song.start });
+					const res = await controlDesktopMusic({ action: 'play', videoId: vid, volume: songGain100(), start: song.start });
 					void fetch(`/api/profile-song/cache/${encodeURIComponent(vid)}`, { method: 'POST' }).catch(() => {});
 					if (cancelled) return;
 					if (res?.desktop) {
@@ -953,7 +1088,7 @@
 					return;
 				}
 				// Your own profile (or auto-play off): fetched to keep while Catalog is quiet, so Play is instant.
-				const r = await fetch(`/api/profile-song/cache/${encodeURIComponent(vid)}${person.me ? '?mine=1' : ''}`, { method: 'POST' }).then((x) => x.json().catch(() => null)).catch(() => null);
+				const r = await fetch(`/api/profile-song/cache/${encodeURIComponent(vid)}${me ? '?mine=1' : ''}`, { method: 'POST' }).then((x) => x.json().catch(() => null)).catch(() => null);
 				if (!cancelled && r?.cached) songCached = true;
 			})();
 			return () => { cancelled = true; stopProfileAudio(); };
@@ -964,13 +1099,13 @@
 		const a = new Audio(src);
 		a.loop = true;
 		a.muted = songVolume <= 0;
-		a.volume = songVolume / 100;
+		a.volume = songGain();
 		a.onplaying = () => { if (!cancelled) { songPlaying = true; songStatus = 'playing'; attachAnalyser(a); } };
 		profileAudio = a;
 		songStatus = 'loading';
 		void a.play().then(() => { if (!cancelled) { songPlaying = true; songStatus = 'playing'; attachAnalyser(a); } }).catch(() => { songPlaying = false; songStatus = 'idle'; });
 		return () => { cancelled = true; stopProfileAudio(); };
-	});
+	}
 
 	function startEditing() {
 		stopProfileAudio();
@@ -982,6 +1117,10 @@
 		newBanner = null;
 		bannerRemoved = false;
 		bannerNote = '';
+		newPageBg = null;
+		newPageBgLocal = null;
+		pageBgRemoved = false;
+		pageBgNote = '';
 		newAvatar = null;
 		const parsed = mergedLook;
 		bannerFitDraft = parsed.bannerFit ? { ...parsed.bannerFit } : { ...DEFAULT_FIT };
@@ -1124,7 +1263,8 @@
 		const draftToSave: NameStyle = {
 			...nameDraft,
 			bannerFit: bannerRemoved ? undefined : bannerFitDraft,
-			appLook: currentAppLook
+			appLook: currentAppLook,
+			pageBg: pageBgRemoved || !nameDraft.pageBg ? undefined : { ...nameDraft.pageBg, local: newPageBgLocal ?? nameDraft.pageBg.local }
 		};
 		saveLocalExtras(person.id, draftToSave);
 		tellMySong(person.id, draftToSave.profileSong?.youtubeId);
@@ -1137,7 +1277,8 @@
 				favorites,
 				nameStyle: nameStyleToSave(draftToSave),
 				// (Left out when it didn't change, so the picture isn't sent again.)
-				...(newBanner ? { banner: newBanner } : bannerRemoved ? { banner: '' } : {})
+				...(newBanner ? { banner: newBanner } : bannerRemoved ? { banner: '' } : {}),
+				...(newPageBg ? { pageBackground: newPageBg } : pageBgRemoved ? { pageBackground: '' } : {})
 			})
 		}).catch(() => null);
 		saving = false;
@@ -1156,6 +1297,10 @@
 
 <svelte:head><title>{person.name} · Catalog</title></svelte:head>
 
+{#if songMenu}
+	<ContextMenu at={songMenu.at} items={songMenu.items} close={() => (songMenu = null)} />
+{/if}
+
 {#snippet songSlot(song: NonNullable<NameStyle['profileSong']>)}
 	<div
 		class="song-slot pos-{song.pos ?? 'right'}"
@@ -1165,6 +1310,9 @@
 		style:top={songSpotPx && (songFree || songDrag) ? `${songSpotPx.top}px` : undefined}
 		bind:offsetWidth={songW}
 		bind:offsetHeight={songH}
+		oncontextmenu={(e) => openSongMenu(e, song)}
+		role="group"
+		aria-label={t('Theme song')}
 	>
 		{#if editing}
 			<!-- While editing: picked up and put anywhere on the header (owner, 2026-12-09). -->
@@ -1231,7 +1379,15 @@
 		</div>
 		<div class="who" bind:this={whoBox} bind:offsetHeight={whoH}>
 			<!-- While editing, the picture being picked (or the letter, when it's taken away). -->
-			<div class="id-box" bind:this={idBox} bind:offsetWidth={idW} bind:offsetHeight={idH}>
+			<div
+				class="id-box"
+				data-panel={look?.panel?.style ?? 'blur'}
+				data-shape={look?.panel?.shape ?? 'side'}
+				style:--panel-color={look?.colors?.[0] || (pickedColor && editing ? pickedColor : person.color) || null}
+				bind:this={idBox}
+				bind:offsetWidth={idW}
+				bind:offsetHeight={idH}
+			>
 			<Avatar id={person.id} name={person.name} rev={editing && avatarRemoved ? 0 : person.avatar} src={editing ? (newAvatar ?? '') : ''} size={112} />
 			<div class="names">
 				<h1><StyledName name={person.name} {look} /></h1>
@@ -1298,10 +1454,12 @@
 					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
 					{t('Whisper')}
 				</button>
+				{#if look?.appLook && !look.appLook.closed}
 				<button type="button" class="pill-btn" onclick={tryTheirLook}>
 					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/></svg>
 					{t('Try their look')}
 				</button>
+				{/if}
 				<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 				<div class="more-wrap" onclick={(e) => e.stopPropagation()}>
 					<button type="button" class="pill-btn icon-only" aria-label="More friend actions" aria-expanded={moreMenuOpen} onclick={() => (moreMenuOpen = !moreMenuOpen)}>
@@ -1311,6 +1469,10 @@
 						<div class="more-menu" role="menu">
 							<button type="button" role="menuitem" onclick={() => { moreMenuOpen = false; startNickname(); }}>
 								{t('Set nickname')}
+							</button>
+							<button type="button" role="menuitemcheckbox" aria-checked={profileAutoPlay} class="check-item" onclick={() => { moreMenuOpen = false; setProfileAutoPlay(!profileAutoPlay); }}>
+								<span class="check-box" aria-hidden="true">{#if profileAutoPlay}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>
+								{t('Play theme songs when a profile opens')}
 							</button>
 							<button type="button" role="menuitem" class="danger" onclick={() => { moreMenuOpen = false; removing = true; }}>
 								{t('Remove friend')}
@@ -1443,11 +1605,74 @@
 						</div>
 					{/if}
 
+					<div class="sub-head">
+						<span class="label">{t('Behind your name')}</span>
+					</div>
+					{#if bannerShown || nameDraft.bannerFill}
+					<div class="sub-field">
+						<span class="faint small">{t('Look')}</span>
+						<div class="banner-sizes" role="radiogroup" aria-label="What sits behind your name">
+							{#each PANEL_STYLES as ps (ps.id)}
+								{@const on = (nameDraft.panel?.style ?? 'blur') === ps.id}
+								<button type="button" class="size-pill" class:on role="radio" aria-checked={on} onclick={() => (nameDraft = { ...nameDraft, panel: { ...nameDraft.panel, style: ps.id } })}>{t(ps.label)}</button>
+							{/each}
+						</div>
+					</div>
+					<div class="sub-field">
+						<span class="faint small">{t('Shape')}</span>
+						<div class="shape-options" role="radiogroup" aria-label="Its shape">
+							{#each PANEL_SHAPES as sh (sh.id)}
+								{@const on = (nameDraft.panel?.shape ?? 'side') === sh.id}
+								<button type="button" class="shape-option" class:on role="radio" aria-checked={on} title={t(sh.label)} onclick={() => (nameDraft = { ...nameDraft, panel: { ...nameDraft.panel, shape: sh.id } })}>
+									<span class="shape-sample" data-shape={sh.id} aria-hidden="true"><i></i></span>
+									<span class="shape-name">{t(sh.label)}</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+					{:else}
+						<p class="faint small hint">{t('Choose a banner, or set the color to Whole background, to pick what sits behind your name and its shape.')}</p>
+					{/if}
 					<label class="color sub-field">
 						<span class="faint small">{bannerShown ? t('Color (behind the picture)') : t('Accent color')}</span>
 						<input type="color" value={pickedColor || '#e994c2'} oninput={(e) => (pickedColor = e.currentTarget.value)} />
 						{#if pickedColor}<button type="button" class="link" onclick={() => (pickedColor = '')}>{t('Use the accent')}</button>{/if}
 					</label>
+				</section>
+				{/if}
+
+				{#if editTab === 'background'}
+				<section class="edit-section">
+					<span class="label">{t('Page background')}</span>
+					<div class="color">
+						<button type="button" class="btn action-chip" disabled={pageBgBusy} onclick={() => pageBgBox?.click()}>{pageBgBusy ? t('Getting it ready…') : pageBgShown ? t('Change picture') : t('Choose a picture')}</button>
+						{#if pageBgShown}<button type="button" class="link" onclick={removePageBg}>{t('Remove')}</button>{/if}
+						<input bind:this={pageBgBox} type="file" accept="image/*" hidden onchange={pickPageBg} />
+					</div>
+					<p class="faint small hint">{t('Behind your whole profile when friends open it, like the background in Settings.')}</p>
+					{#if pageBgNote}<p class="small hint">{pageBgNote}</p>{/if}
+					{#if pageBgShown}
+						<div class="sub-field">
+							<span class="faint small">{t('Darken')} ({nameDraft.pageBg?.dim ?? 45}%)</span>
+							<input type="range" min="0" max={PAGE_BG_DIM_MOST} step="5" value={nameDraft.pageBg?.dim ?? 45} aria-label="Darken the page background" oninput={(e) => setPageBg({ dim: Number(e.currentTarget.value) })} />
+						</div>
+						<div class="sub-field">
+							<span class="faint small">{t('Blur')} ({nameDraft.pageBg?.blur ?? 0})</span>
+							<input type="range" min="0" max={PAGE_BG_BLUR_MOST} step="1" value={nameDraft.pageBg?.blur ?? 0} aria-label="Blur the page background" oninput={(e) => setPageBg({ blur: Number(e.currentTarget.value) })} />
+						</div>
+						<div class="sub-field">
+							<span class="faint small">{t('Zoom & position')}</span>
+							<PictureAdjust src={pageBgShown} fit={nameDraft.pageBg?.fit ?? { ...DEFAULT_FIT }} aspect={16 / 9} width={300} onchange={(fit) => setPageBg({ fit })} />
+						</div>
+					{/if}
+				</section>
+				<section class="edit-section">
+					<span class="label">{t('Try my look')}</span>
+					<label class="look-share">
+						<input type="checkbox" checked={lookShared} onchange={(e) => setLookShared(e.currentTarget.checked)} />
+						<span>{t('Let friends try my look')}</span>
+					</label>
+					<p class="faint small hint">{t('Friends can put on your theme, colors, background and logo for a while from your profile.')}</p>
 				</section>
 				{/if}
 
@@ -1506,6 +1731,25 @@
 
 						<div class="song-layout">
 							<div class="layout-group">
+								<span class="layout-name">{t('Player color')}</span>
+								<div class="player-color">
+									<input
+										type="color"
+										value={ps.color ?? (typeof page.data.accent === 'string' ? page.data.accent : '#e994c2')}
+										aria-label="The player's color"
+										oninput={(e) => {
+											if (!nameDraft.profileSong) return;
+											nameDraft = { ...nameDraft, profileSong: { ...nameDraft.profileSong, color: e.currentTarget.value } };
+										}}
+									/>
+									{#if ps.color}
+										<button type="button" class="link" onclick={() => { if (nameDraft.profileSong) nameDraft = { ...nameDraft, profileSong: { ...nameDraft.profileSong, color: undefined } }; }}>{t('Use the theme color')}</button>
+									{:else}
+										<span class="faint small">{t('The theme color')}</span>
+									{/if}
+								</div>
+							</div>
+							<div class="layout-group">
 								<span class="layout-name">{t('Size')}</span>
 								<div class="segmented" role="radiogroup" aria-label="Player size">
 									{#each SONG_PLAYER_SIZES as sz (sz.id)}
@@ -1540,12 +1784,10 @@
 							</div>
 							<div class="layout-group">
 								<span class="layout-name">{t('Place')}</span>
-								<p class="place-hint">
-									{t('Drag the player anywhere on your header above.')}
-									{#if typeof ps.x === 'number'}
-										<button type="button" class="link" onclick={resetSongSpot}>{t('Put it back beside my name')}</button>
-									{/if}
-								</p>
+								<!-- Back beside the name, where a new player starts (owner, 2026-12-11). -->
+								<div class="place-row">
+									<button type="button" class="btn" disabled={typeof ps.x !== 'number' && (ps.pos ?? 'right') === 'right'} onclick={resetSongSpot}>{t('Reset to default')}</button>
+								</div>
 							</div>
 						</div>
 					{/if}
@@ -1811,7 +2053,7 @@
 	{#if person.recent.length}
 		<section>
 			<h2 class="shelf-title">{t('Watched lately')}</h2>
-			<TitleShelf items={person.recent} rows={2} onadded={added} />
+			<TitleShelf items={person.recent} rows={2} when onadded={added} />
 		</section>
 	{/if}
 
@@ -2038,6 +2280,19 @@
 	.more-menu button:hover { background: var(--bg); }
 	.more-menu button.danger { color: #f87171; }
 	.more-menu button.danger:hover { background: rgb(248 113 113 / 12%); }
+	.more-menu { min-width: 240px; }
+	.more-menu button.check-item { display: flex; align-items: center; gap: 9px; }
+	.check-box {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		border-radius: 4px;
+		border: 1.5px solid var(--rule);
+		display: grid;
+		place-items: center;
+		color: var(--accent-ink, #fff);
+	}
+	.check-item[aria-checked='true'] .check-box { background: var(--accent); border-color: var(--accent); }
 
 	.yt-hidden {
 		position: fixed;
@@ -2119,7 +2374,7 @@
 		pointer-events: none;
 		z-index: 5;
 	}
-	.place-hint { margin: 2px 0 0; font-size: 0.85rem; color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+	.place-row { margin-top: 2px; display: flex; }
 	.song-slot.pos-right { margin-left: auto; justify-content: flex-end; }
 	.song-slot.pos-left,
 	.song-slot.pos-center { flex-basis: 100%; }
@@ -2188,6 +2443,7 @@
 	.look-mini.look-vinyl { padding-bottom: 8px; }
 	.look-mini.look-cassette { width: 380px; }
 	.look-mini.look-minimal { zoom: 0.5; }
+	.look-mini.look-ipod { zoom: 0.32; }
 	.look-name { padding: 8px 12px; font-size: 0.84rem; font-weight: 600; }
 	.look-card.on .look-name::after {
 		content: '';
@@ -2468,6 +2724,119 @@
 	}
 	@media (max-width: 560px) {
 		header.has-banner .id-box { border-radius: 18px; }
+	}
+
+	/* What sits behind the name (Edit profile → Background): blur is the usual one above. */
+	header.has-banner .id-box[data-panel='glass'] {
+		background: rgb(255 255 255 / 14%);
+		backdrop-filter: blur(16px) saturate(1.5);
+		box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%), 0 8px 24px rgb(0 0 0 / 25%);
+	}
+	header.has-banner .id-box[data-panel='dark'] {
+		background: rgb(8 9 12 / 72%);
+		backdrop-filter: blur(4px);
+	}
+	header.has-banner .id-box[data-panel='solid'] {
+		background: var(--surface);
+		backdrop-filter: none;
+		box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+	}
+	header.has-banner .id-box[data-panel='tint'] {
+		background: linear-gradient(100deg, color-mix(in srgb, var(--panel-color, var(--accent)) 62%, rgb(10 12 16 / 55%)), color-mix(in srgb, var(--panel-color, var(--accent)) 18%, rgb(10 12 16 / 35%)));
+		backdrop-filter: blur(8px);
+	}
+	header.has-banner .id-box[data-panel='outline'] {
+		background: transparent;
+		backdrop-filter: none;
+		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--panel-color, var(--accent)) 85%, white);
+	}
+	header.has-banner .id-box[data-panel='none'] {
+		background: transparent;
+		backdrop-filter: none;
+	}
+	header.has-banner .id-box:is([data-panel='outline'], [data-panel='none']) .names {
+		text-shadow: 0 1px 3px rgb(0 0 0 / 85%), 0 0 14px rgb(0 0 0 / 55%);
+	}
+
+	/* Its shape: round by the picture is the usual one above. */
+	header.has-banner .id-box[data-shape='rounded'] { border-radius: 18px; }
+	header.has-banner .id-box[data-shape='pill'] { border-radius: 999px; padding-right: 26px; }
+	header.has-banner .id-box[data-shape='square'] { border-radius: 0; }
+	header.has-banner .id-box[data-shape='leaf'] { border-radius: 36px 4px 36px 4px; }
+	header.has-banner .id-box[data-shape='slant'] {
+		border-radius: 0;
+		padding-right: 40px;
+		clip-path: polygon(0 0, 100% 0, calc(100% - 26px) 100%, 0 100%);
+	}
+	header.has-banner .id-box[data-shape='bubble'] {
+		position: relative;
+		border-radius: 26px;
+		overflow: visible;
+	}
+	header.has-banner .id-box[data-shape='bubble']::after {
+		content: '';
+		position: absolute;
+		left: 36px;
+		bottom: -13px;
+		width: 22px;
+		height: 14px;
+		background: inherit;
+		backdrop-filter: inherit;
+		clip-path: polygon(0 0, 100% 0, 10% 100%);
+	}
+	header.has-banner .id-box[data-shape='bubble'][data-panel='outline']::after,
+	header.has-banner .id-box[data-shape='bubble'][data-panel='none']::after { display: none; }
+
+	.player-color { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+	.player-color input[type='color'] { width: 40px; height: 30px; padding: 0; border: 1px solid var(--rule); border-radius: 8px; background: none; cursor: pointer; }
+	.sub-head {
+		margin-top: 20px;
+		padding-top: 14px;
+		border-top: 1px solid var(--rule);
+	}
+	/* Edit profile's shape picker: a small sample of each. */
+	.shape-options {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+		gap: 8px;
+	}
+	.shape-option {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		padding: 10px 6px 8px;
+		border-radius: 10px;
+		border: 1px solid var(--rule);
+		background: var(--surface);
+		color: var(--ink-soft);
+		cursor: pointer;
+		font: 600 0.74rem/1.2 var(--font-ui);
+		text-align: center;
+	}
+	.shape-option.on { border-color: var(--accent); color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+	.shape-sample { display: block; width: 72px; height: 26px; position: relative; }
+	.shape-sample i {
+		position: absolute;
+		inset: 0;
+		background: color-mix(in srgb, var(--accent) 55%, var(--surface-2));
+		border-radius: 999px 7px 7px 999px;
+	}
+	.shape-sample[data-shape='rounded'] i { border-radius: 7px; }
+	.shape-sample[data-shape='pill'] i { border-radius: 999px; }
+	.shape-sample[data-shape='square'] i { border-radius: 0; }
+	.shape-sample[data-shape='leaf'] i { border-radius: 13px 2px 13px 2px; }
+	.shape-sample[data-shape='slant'] i { border-radius: 0; clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%); }
+	.shape-sample[data-shape='bubble'] i { border-radius: 10px; bottom: 5px; }
+	.shape-sample[data-shape='bubble']::after {
+		content: '';
+		position: absolute;
+		left: 12px;
+		bottom: 0;
+		width: 9px;
+		height: 6px;
+		background: color-mix(in srgb, var(--accent) 55%, var(--surface-2));
+		clip-path: polygon(0 0, 100% 0, 10% 100%);
 	}
 
 	.who :global(.avatar) {
@@ -2822,6 +3191,7 @@
 	.edit-sub { margin: 0; }
 	.studio-bio { margin: 0; }
 
+	.look-share { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 	.edit-tabs {
 		display: flex;
 		gap: 4px;

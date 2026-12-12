@@ -8,7 +8,7 @@ sub init()
         left: { color: "soft", font: "Small" }
         about: { color: "ink", font: "Small" }
         status: { color: "faint", font: "Small" }
-        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
     })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")
@@ -33,6 +33,7 @@ sub init()
     m.inList = false
     artLook()
     m.global.observeFieldScoped("look", "artLook")
+    translateLabels(m.top)
 end sub
 
 sub artLook()
@@ -54,7 +55,7 @@ end sub
 sub onTitle(event as Object)
     answer = event.getData()
     if not answer.ok then
-        m.status.text = "Catalog couldn't find that just now."
+        m.status.text = loc("Catalog couldn't find that just now.")
         return
     end if
     first = m.title = invalid
@@ -109,7 +110,7 @@ end sub
 sub loadSeason(season as Integer)
     m.again.control = "stop"
     m.askedSeason = season
-    if m.seasonData = invalid then m.status.text = "Loading episodes…"
+    if m.seasonData = invalid then m.status.text = loc("Loading episodes…")
     m.seasonAsk = api("/api/roku/season", { source: m.title.source, id: m.title.id, title: m.title.playTitle, year: m.title.playYear, season: season }, "onSeason")
 end sub
 
@@ -172,10 +173,10 @@ sub build()
     ' The buttons.
     buttons = []
     if title.unreleased = true then
-        buttons.Push({ label: "Not out yet", act: "" })
+        buttons.Push({ label: loc("Not out yet"), act: "" })
     else
         buttons.Push({ label: "▶  " + title.playLabel, act: "play", primary: true })
-        if title.continuing <> invalid and title.type = "tv" then buttons.Push({ label: "From the start", act: "start" })
+        if title.continuing <> invalid and title.type = "tv" then buttons.Push({ label: loc("From the start"), act: "start" })
     end if
     if m.inList then buttons.Push({ label: "✓ My List", act: "" }) else buttons.Push({ label: "+ My List", act: "list" })
     addRow(content, "buttons", "", buttons, sizes, heights, labels, [380, 80], 120)
@@ -185,15 +186,15 @@ sub build()
         if seasons.Count() > 1 then
             chips = []
             for each one in seasons
-                chips.Push({ label: "Season " + text(one.number), act: "season", season: one.number })
+                chips.Push({ label: loc("Season ") + text(one.number), act: "season", season: one.number })
             end for
             addRow(content, "seasons", "", chips, sizes, heights, labels, [220, 64], 100)
         end if
         episodeSize = posterDimensions(400, 330)
-        if m.seasonData.episodes.Count() > 0 then addRow(content, "episodes", "Episodes", m.seasonData.episodes, sizes, heights, labels, episodeSize, episodeSize[1] + 80)
+        if m.seasonData.episodes.Count() > 0 then addRow(content, "episodes", loc("Episodes"), m.seasonData.episodes, sizes, heights, labels, episodeSize, episodeSize[1] + 80)
     end if
     moreSize = posterDimensions(180, 270)
-    if m.more.Count() > 0 then addRow(content, "more", "More like this", m.more, sizes, heights, labels, moreSize, moreSize[1] + 80)
+    if m.more.Count() > 0 then addRow(content, "more", loc("More like this"), m.more, sizes, heights, labels, moreSize, moreSize[1] + 80)
 
     m.rows.rowItemSize = sizes
     m.rows.rowHeights = heights
@@ -221,8 +222,8 @@ sub addRow(content as Object, kind as String, label as String, list as Object, s
             if one.progress <> invalid then progress = one.progress
             line = ""
             if one.available <> true then
-                line = "Not available"
-                if one.airDate <> invalid then line = "Out " + text(one.airDate)
+                line = loc("Not available")
+                if one.airDate <> invalid then line = loc("Out ") + text(one.airDate)
             else if one.runtime <> invalid then
                 line = text(one.runtime) + "m"
             end if
@@ -233,9 +234,9 @@ sub addRow(content as Object, kind as String, label as String, list as Object, s
         else
             note = ""
             if one.watched = true then
-                note = "Watched"
+                note = loc("Watched")
             else if one.watching = true then
-                note = "Watching"
+                note = loc("Watching")
             end if
             item = contentItem({ kind: "poster", note: note, progress: 0.0 })
             item.title = one.title

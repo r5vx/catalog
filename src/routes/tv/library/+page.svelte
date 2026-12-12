@@ -86,7 +86,8 @@
 	.grid {
 		flex: 1;
 		display: grid;
-		grid-template-columns: repeat(5, 12.5vw);
+		/* Six across fills the screen beside the menu (five left a fifth of it empty). */
+		grid-template-columns: repeat(6, 12.5vw);
 		gap: 2.2vw 2vw;
 		padding: 2vw 0.8vw 30vh;
 		overflow: hidden;

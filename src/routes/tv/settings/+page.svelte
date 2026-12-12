@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { LANGUAGES as ALL_LANGUAGES } from '$lib/i18n/languages';
 	import { onMount } from 'svelte';
 	import { tvBridge } from '$lib/tvFrameRate';
 
@@ -24,14 +25,8 @@
 		window.location.href = '/';
 	}
 
-	/* This profile's audio language (audioLanguage.ts): OK steps to the next one. */
-	const LANGUAGES = [
-		{ code: '', name: 'Original' },
-		{ code: 'es', name: 'Spanish' },
-		{ code: 'fr', name: 'French' },
-		{ code: 'de', name: 'German' },
-		{ code: 'hi', name: 'Hindi' }
-	];
+	/* This profile's dub language (audioLanguage.ts, Settings → Language): OK steps to the next one. */
+	const LANGUAGES = [{ code: '', name: 'Original' }, ...ALL_LANGUAGES.filter((l) => l.code !== 'en').map((l) => ({ code: l.code as string, name: l.name }))];
 	let audioLanguage = $state('');
 	onMount(() => {
 		fetch('/api/profile-audio')

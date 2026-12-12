@@ -1,7 +1,11 @@
 import { markSetupDone, updateSettings } from '$lib/server/settings';
 import { verifyTmdbKey } from '$lib/server/metadata/tmdb';
 import { fail, redirect } from '@sveltejs/kit';
-import type { Actions } from './$types';
+import { wallPosters } from '$lib/server/posterWall';
+import type { Actions, PageServerLoad } from './$types';
+
+/** Anime posters behind the first start (no key is needed for those), sent after the page. */
+export const load: PageServerLoad = () => ({ posters: wallPosters() });
 
 export const actions: Actions = {
 	saveKey: async ({ request }) => {

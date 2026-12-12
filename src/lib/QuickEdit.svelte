@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The parts of a title you change most, right on its page, saved the moment they change: your
-	 * rating, the status, favourite, how many times you've watched it, and how far into a series
+	 * rating, the status, favorite, how many times you've watched it, and how far into a series
 	 * you are. (They used to be in the Edit form: open it, scroll, change, Save.)
 	 *
 	 * `onsaved` hears what changed, so the page around it can show it too.
@@ -21,6 +21,8 @@
 		lastEpisode?: number | null;
 		startedOn?: string | null;
 		finishedOn?: string | null;
+		/** How many episodes "up to S2E3" just marked watched (the episode list shows them). */
+		marked?: number;
 	};
 	type Props = {
 		entry: { id: number; rating: number | null; status: string; favorite: boolean; rewatches: number; lastSeason: number | null; lastEpisode: number | null };
@@ -66,9 +68,9 @@
 			});
 			if (!resp.ok) throw new Error();
 			// (Watching / Completed date it, so those dates are passed on too.)
-			const { startedOn, finishedOn } = (await resp.json()) as { startedOn?: string | null; finishedOn?: string | null };
-			said = 'Saved';
-			onsaved?.({ ...fields, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null });
+			const { startedOn, finishedOn, marked } = (await resp.json()) as { startedOn?: string | null; finishedOn?: string | null; marked?: number };
+			said = marked ? `Saved · ${marked} episode${marked === 1 ? '' : 's'} marked watched` : 'Saved';
+			onsaved?.({ ...fields, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null, marked: marked ?? 0 });
 		} catch {
 			said = "Couldn't save";
 		}
@@ -84,7 +86,7 @@
 			class="fav"
 			class:on={favorite}
 			aria-pressed={favorite}
-			title={favorite ? 'Favourite' : 'Mark as a favourite'}
+			title={favorite ? 'Favorite' : 'Mark as a favorite'}
 			onclick={() => {
 				favorite = !favorite;
 				save({ favorite });
@@ -104,7 +106,7 @@
 				save({ status });
 			}}
 		/>
-		{#if said}<span class="said" class:bad={said !== 'Saved'} role="status">{said}</span>{/if}
+		{#if said}<span class="said" class:bad={!said.startsWith('Saved')} role="status">{said}</span>{/if}
 	</div>
 
 	<div class="line">

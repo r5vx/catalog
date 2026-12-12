@@ -13,6 +13,7 @@ const { app, BrowserWindow, nativeImage, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { runHidden } = require('./hiddenPowerShell.cjs');
 
 const DEFAULT_ICON = path.join(__dirname, '..', 'build', 'client', 'icon.ico');
 const DEFAULT_PNG = path.join(__dirname, '..', 'build', 'client', 'icon.png');
@@ -23,6 +24,12 @@ const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 /** The chosen icon's .ico / .png, or null for the pink circle. */
 let customIco = null;
 let customPng = null;
+/**
+ * The pink circle under a new name, made when going back to it from another icon. With the one
+ * fixed name (catalog-default.ico) the pinned taskbar button kept the last theme's icon (owner,
+ * 2026-12-11: back to Dark, the Tactical icon stayed): Windows only redraws for a new file name.
+ */
+let defaultIco = null;
 
 /** The icon file for a new window (Linux X11/Wayland requires PNG, Windows uses multi-size ICO). */
 function iconPath() {
@@ -99,14 +106,78 @@ function reloadWindowsIcons() {
 }
 
 /**
+ * Restarts the Windows taskbar (Explorer), for Refresh icon.
+ *
+ * A pinned button's picture is kept in Windows' saved icon list (%LOCALAPPDATA%\\IconCache.db)
+ * under the *shortcut's* own path, not the .ico's, so a new .ico name never reaches it, and the
+ * list is read back after a restart (found 2026-12-11: the owner's taskbar restarted and still
+ * showed the old theme's icon, with every shortcut already pointing at the new one). So the saved
+ * list is deleted first, and Explorer is ended rather than asked to close: closing nicely writes
+ * the old list back, and waiting for it left the owner without a taskbar for 30 seconds. Windows
+ * starts Explorer again by itself within a second or two and makes a new list.
+ *
+ * Folders that were open are opened again after.
+ */
+const RESTART_TASKBAR = `
+Add-Type -Namespace CatalogIcon -Name Taskbar -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string w);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+public static uint TrayProcess() {
+	IntPtr bar = FindWindow("Shell_TrayWnd", null);
+	if (bar == IntPtr.Zero) return 0;
+	uint id;
+	GetWindowThreadProcessId(bar, out id);
+	return id;
+}
+'@
+function Get-OpenFolder {
+	try { @((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { try { $_.Document.Folder.Self.Path } catch {} } | Where-Object { $_ }) } catch { @() }
+}
+$trayPid = [CatalogIcon.Taskbar]::TrayProcess()
+if ($trayPid -eq 0) { exit }
+$open = @(Get-OpenFolder)
+$list = Join-Path $env:LOCALAPPDATA 'IconCache.db'
+Remove-Item -LiteralPath $list -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $trayPid -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $list -Force -ErrorAction SilentlyContinue
+$back = $false
+for ($i = 0; $i -lt 25 -and -not $back; $i++) {
+	Start-Sleep -Milliseconds 200
+	$now = [CatalogIcon.Taskbar]::TrayProcess()
+	$back = $now -ne 0 -and $now -ne $trayPid
+}
+if (-not $back) { Start-Process explorer.exe; Start-Sleep -Seconds 2 }
+if ($open.Count) {
+	Start-Sleep -Milliseconds 800
+	$still = @(Get-OpenFolder)
+	foreach ($folder in $open) { if ($still -notcontains $folder) { Start-Process explorer.exe -ArgumentList ('"' + $folder + '"') } }
+}
+`;
+
+function restartTaskbar() {
+	if (process.platform !== 'win32' || !app.isPackaged) return;
+	// Not detached: PowerShell started that way quits without running (electron/hiddenPowerShell.cjs).
+	runHidden(RESTART_TASKBAR);
+}
+
+/**
  * The taskbar button of an open window: pinned Catalog draws the icon its window names as its
  * "relaunch" icon, so it changes at once instead of after Catalog is opened again. The app id is
  * the one main.cjs gives the whole app, so windows still group the same.
  */
 function pointWindow(win, icon) {
 	if (process.platform !== 'win32' || !app.isPackaged || !icon) return;
+	const details = { appId: 'com.blura.catalog', appIconIndex: 0, relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'Catalog' };
 	try {
-		win.setAppDetails({ appId: 'com.blura.catalog', appIconPath: icon, appIconIndex: 0, relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'Catalog' });
+		// The button took the first new icon at once but not the next (owner, 2026-12-10, changing
+		// themes twice): Windows only redraws it when the icon is taken away and given again, so it
+		// is cleared first and the new one set a moment later.
+		win.setAppDetails({ ...details, appIconPath: '' });
+		setTimeout(() => {
+			try {
+				if (!win.isDestroyed()) win.setAppDetails({ ...details, appIconPath: icon });
+			} catch {}
+		}, 150);
 	} catch {}
 }
 
@@ -124,9 +195,11 @@ function defaultShortcutIcon() {
 /** `force` (Refresh icon): have Windows reload its icons even when no shortcut needed changing. */
 function refreshShortcutIcons({ force = false } = {}) {
 	if (process.platform !== 'win32' || !app.isPackaged) return;
-	const icon = customIco ?? defaultShortcutIcon();
+	const icon = customIco ?? defaultIco ?? defaultShortcutIcon();
 	const changed = icon ? pointShortcuts(icon) : 0;
 	if (changed || force) reloadWindowsIcons();
+	// (Only from the button: the shortcuts are written first, so Explorer reads the new icon when it starts again.)
+	if (force) setTimeout(restartTaskbar, 600);
 }
 
 /**
@@ -162,13 +235,36 @@ function useAppIcon(file, { force = false } = {}) {
 			customPng = null;
 		}
 	} else {
-		// (Back to the pink circle: the .ico made for the last icon isn't needed.)
-		if (customIco) fs.rmSync(customIco, { force: true });
+		// Back to the pink circle. Coming from another icon (or Refresh icon), the pink one gets a
+		// new name too, so Windows draws it again; the last icon's .ico is kept a while (pruned with
+		// the others) in case Explorer still shows it while restarting.
+		if ((customIco || force) && process.platform === 'win32' && app.isPackaged) {
+			try {
+				const folder = app.getPath('userData');
+				const ico = path.join(folder, `app-icon-default-${Date.now()}.ico`);
+				fs.copyFileSync(DEFAULT_ICON, ico);
+				for (const name of fs.readdirSync(folder)) {
+					const full = path.join(folder, name);
+					if (/^app-icon-default-\d+\.ico$/.test(name) && !same(full, ico)) fs.rmSync(full, { force: true });
+				}
+				defaultIco = ico;
+			} catch {
+				defaultIco = null;
+			}
+		} else if (!defaultIco && process.platform === 'win32' && app.isPackaged) {
+			// (At start: keep using the pink one made last time, so the shortcuts don't change again.)
+			try {
+				const folder = app.getPath('userData');
+				const made = fs.readdirSync(folder).filter((name) => /^app-icon-default-\d+\.ico$/.test(name)).sort();
+				if (made.length) defaultIco = path.join(folder, made[made.length - 1]);
+			} catch {}
+		}
 		customIco = null;
 		customPng = null;
 	}
+	if (customIco) defaultIco = null;
 	const shown = nativeImage.createFromPath(iconPath());
-	const taskbarIcon = process.platform === 'win32' && app.isPackaged ? (customIco ?? defaultShortcutIcon()) : null;
+	const taskbarIcon = process.platform === 'win32' && app.isPackaged ? (customIco ?? defaultIco ?? defaultShortcutIcon()) : null;
 	for (const win of BrowserWindow.getAllWindows()) {
 		try {
 			if (win.isDestroyed()) continue;

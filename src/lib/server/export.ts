@@ -68,7 +68,7 @@ const CSV_COLUMNS = [
 	'My rating',
 	'Public rating',
 	'Rewatches',
-	'Favourite',
+	'Favorite',
 	'Left off',
 	'Started',
 	'Finished',

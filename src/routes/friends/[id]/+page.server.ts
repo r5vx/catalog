@@ -10,7 +10,7 @@ import { libraryStats } from '$lib/server/profileStats';
 import type { PageServerLoad } from './$types';
 
 /** A friend's profile, or your own (src/routes/friends/[id]/+page.svelte), from the meeting point. */
-export type Titled = { key: string; title: string; year: string; type: string; poster: string; rating?: number | null; at?: number; season?: number; episode?: number; /** Where it opens instead of the title's page: its library page, on your own profile. */ href?: string };
+export type Titled = { key: string; title: string; year: string; type: string; poster: string; rating?: number | null; at?: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; /** Where it opens instead of the title's page: its library page, on your own profile. */ href?: string };
 export type Profile = {
 	id: string;
 	name: string;
@@ -78,7 +78,7 @@ async function someWatched(id: string, profile: number): Promise<Titled[]> {
 
 /** The profile as the meeting point has it, made ready for this page; throws the page's error when it can't be had. */
 async function freshProfile(id: string): Promise<Profile> {
-	const answer = await cloud<Profile>(`/v1/people/${id}/profile`, { profile: currentProfile() });
+	const answer = await cloud<Profile>(`/v1/people/${id}/profile?manga=1`, { profile: currentProfile() });
 	if (!answer.ok || !answer.data) error(answer.status === 403 ? 403 : answer.status === 404 ? 404 : 502, answer.error || "Couldn't open that profile");
 	if (answer.data.me) keepMe(currentProfile(), answer.data);
 	const profile = withNicknames(currentProfile(), answer.data);

@@ -10,6 +10,7 @@
         <field id="whoColor" type="string" onChange="build" />
         <field id="chosen" type="string" alwaysNotify="true" />
         <field id="look" type="assocarray" onChange="build" />
+        <field id="words" type="assocarray" onChange="build" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/NavMenu.brs" />
     <script type="text/brightscript" uri="pkg:/components/common.brs" />

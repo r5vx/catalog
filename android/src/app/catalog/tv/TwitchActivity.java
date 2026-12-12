@@ -15,12 +15,31 @@ public class TwitchActivity extends Activity {
 	private String filter = "";
 	private static String store;
 
+	/** "Close Twitch and reopen it for this profile" in the TV's own language (English otherwise). */
+	private static String reopenWords() {
+		switch (java.util.Locale.getDefault().getLanguage()) {
+			case "es": return "Cierra Twitch y vuelve a abrirlo para este perfil";
+			case "fr": return "Fermez Twitch et rouvrez-le pour ce profil";
+			case "de": return "Schließe Twitch und öffne es für dieses Profil neu";
+			case "pt": return "Feche o Twitch e abra de novo para este perfil";
+			case "it": return "Chiudi Twitch e riaprilo per questo profilo";
+			case "hi": return "Twitch बंद करें और इस प्रोफ़ाइल के लिए फिर से खोलें";
+			case "ja": return "Twitch を閉じて、このプロフィールで開き直してください";
+			case "ko": return "Twitch를 닫고 이 프로필로 다시 여세요";
+			case "zh": return "请关闭 Twitch，然后为此个人资料重新打开";
+			case "ar": return "أغلق Twitch وأعد فتحه لهذا الملف الشخصي";
+			case "ru": return "Закройте Twitch и откройте его снова для этого профиля";
+			case "fil": case "tl": return "Isara ang Twitch at buksan ulit para sa profile na ito";
+			default: return "Close Twitch and reopen it for this profile";
+		}
+	}
+
 	@Override public void onCreate(Bundle state) {
 		super.onCreate(state);
 		String key = getIntent().getStringExtra("store");
 		if (android.os.Build.VERSION.SDK_INT < 28 || key == null || !key.matches("[a-f0-9-]{36}")) { finish(); return; }
 		if (store != null && !store.equals(key)) {
-			Toast.makeText(this, "Close Twitch and reopen it for this profile", Toast.LENGTH_LONG).show();
+			Toast.makeText(this, reopenWords(), Toast.LENGTH_LONG).show();
 			finish();
 			return;
 		}

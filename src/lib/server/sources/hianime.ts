@@ -15,7 +15,7 @@
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal } from '../siteRefusals';
+import { noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 import type { FileOption } from '../showbox';
 
 const PLAYER = 'https://zokoanime.video';
@@ -67,11 +67,11 @@ async function ask(mal: number, episode: number, kind: HianimeKind): Promise<Hia
 			signal: AbortSignal.timeout(15_000)
 		});
 	} catch {
-		noteRefusal('HiAnime');
+		// (A slow or dropped answer isn't a refusal: siteRefusals.ts REFUSING_STATUS.)
 		return null;
 	}
 	if (!page.ok) {
-		if (page.status !== 404) noteRefusal('HiAnime');
+		if (REFUSING_STATUS.has(page.status)) noteRefusal('HiAnime');
 		return null;
 	}
 	const blob = /window\.__P="([^"]*)"/.exec(await page.text())?.[1];

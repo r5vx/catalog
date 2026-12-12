@@ -387,7 +387,7 @@
 						{:else if row.externalRating != null}
 							<span class="faint">{row.externalRating.toFixed(1)}</span>
 						{/if}
-						{#if row.favorite}<span class="star" title="A favourite of theirs">★</span>{/if}
+						{#if row.favorite}<span class="star" title="A favorite of theirs">★</span>{/if}
 					</p>
 
 					{#if row.notes}

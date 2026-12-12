@@ -33,6 +33,15 @@ export function hurryRead(url: string): void {
 	electronHurrySitePage(url);
 }
 
+/**
+ * Answers that mean a site is turning lookups away. A timeout, a dropped connection or a server
+ * error is not that: counting those hid a source for 10 minutes and sent "refused" problem reports
+ * while the site answered fine (AnimeSuge, 2026-12-11).
+ */
+export const REFUSING_STATUS = new Set([403, 429, 503]);
+/** A page that is Cloudflare's check instead of what was asked. */
+export const looksLikeCheck = (text: string) => /Just a moment|Attention Required|cf-chl|challenge-platform/i.test(text.slice(0, 5000));
+
 const REFUSAL_LASTS = 10 * 60_000;
 const REFUSAL_REPORT_GAP = 60 * 60_000;
 const refused = new Map<string, number>();
@@ -68,7 +77,11 @@ export function noteRefusal(source: string, afterRecovery = false): void {
 	// Sources with automatic browser-session recovery (7Movies, Showbox) always get refused on their
 	// initial plain-fetch probe before seamlessly switching to the browser session — only report them
 	// if browser-session recovery itself gets blocked.
-	if (afterRecovery || (!FETCH_VIA_PAGE[source] && !CHECK_PAGES[source])) {
+	// Showbox's check is passed by the person, with the Pass button its title page shows
+	// (SourceChecks.svelte): the site asking for it isn't a fault in Catalog, so it isn't sent to the
+	// owner as a problem report (two a day from friends, 2026-12-10).
+	if (CHECK_PAGES[source]) return;
+	if (afterRecovery || !FETCH_VIA_PAGE[source]) {
 		reportRefusal(source);
 	}
 }

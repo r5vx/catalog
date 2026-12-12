@@ -5,4 +5,4 @@
  * itself when its developer password is remembered there (rokuInstall.ts updateRokuIfOld).
  * `npm run roku` refuses to pack when this and the manifest disagree, so bump both together.
  */
-export const ROKU_APP_VERSION = 10105;
+export const ROKU_APP_VERSION = 10106;

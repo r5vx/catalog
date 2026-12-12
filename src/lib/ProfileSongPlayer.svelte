@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { NameStyle } from '$lib/nameStyle';
 	import { coverFor, isAlbumCover } from '$lib/songCover';
+	import { flashVolumeTip, volumeTip } from '$lib/volumeTip';
 
 	/**
 	 * A profile theme song's player, in the look its owner picked (Edit profile → Profile theme
@@ -15,6 +16,8 @@
 	 * - Vinyl: the record sliding out of its sleeve.
 	 * - Retro Deck: a hi-fi receiver: walnut cheeks, brushed metal, a glowing display, a real knob.
 	 * - Minimal: a small glass pill, the cover turning, a ring for how far through.
+ * - iPod: a white iPod classic, Now Playing on its screen; the click wheel turns the volume like
+ *   the real one, the center button plays and pauses (owner's friend, 2026-12-10).
 	 * Colors follow the theme's accent. Sizes scale the whole thing (font-size, everything in em).
 	 */
 	type Song = NonNullable<NameStyle['profileSong']>;
@@ -157,19 +160,25 @@
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 	}
 	function knobMove(e: PointerEvent) {
-		if (knobFrom) onVolume(clamp(knobFrom.v + (knobFrom.y - e.clientY) * 0.9));
+		if (!knobFrom) return;
+		const value = clamp(knobFrom.v + (knobFrom.y - e.clientY) * 0.9);
+		onVolume(value);
+		flashVolumeTip(e.currentTarget as Element, value);
 	}
 	function knobKey(e: KeyboardEvent) {
 		const step = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 5 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -5 : 0;
 		if (!step) return;
 		e.preventDefault();
 		onVolume(clamp(volume + step));
+		flashVolumeTip(e.currentTarget as Element, clamp(volume + step));
 	}
 	/** Wheel turns the knob without scrolling the page (a passive listener can't stop that). */
 	function wheelKnob(node: HTMLElement) {
 		const turn = (e: WheelEvent) => {
 			e.preventDefault();
-			onVolume(clamp(volume + (e.deltaY < 0 ? 5 : -5)));
+			const value = clamp(volume + (e.deltaY < 0 ? 5 : -5));
+			onVolume(value);
+			flashVolumeTip(node, value);
 		};
 		node.addEventListener('wheel', turn, { passive: false });
 		return () => node.removeEventListener('wheel', turn);
@@ -177,6 +186,86 @@
 
 	/** Minimal's ring: how far through, drawn round the play button. */
 	const RING = 2 * Math.PI * 21;
+
+	/*
+	 * The iPod's click wheel: a finger going round it turns the volume (5 for every 18°), as on the
+	 * real one; a press without turning is a press of the button under it. While the volume moves,
+	 * the screen shows it in place of the progress bar for a moment.
+	 */
+	let podTurned = false;
+	let podVolumeShown = $state(false);
+	let podVolumeTimer: ReturnType<typeof setTimeout> | undefined;
+	function showPodVolume() {
+		podVolumeShown = true;
+		clearTimeout(podVolumeTimer);
+		podVolumeTimer = setTimeout(() => (podVolumeShown = false), 1500);
+	}
+	function podVolume(value: number, anchor?: Element | null) {
+		onVolume(clamp(value));
+		showPodVolume();
+		flashVolumeTip(anchor, clamp(value));
+	}
+	function clickWheel(node: HTMLElement) {
+		if (preview) return;
+		let last: number | null = null;
+		let turned = 0;
+		let start = 0;
+		const angle = (e: PointerEvent) => {
+			const box = node.getBoundingClientRect();
+			return (Math.atan2(e.clientY - (box.top + box.height / 2), e.clientX - (box.left + box.width / 2)) * 180) / Math.PI;
+		};
+		const down = (e: PointerEvent) => {
+			if (e.button !== 0) return;
+			last = angle(e);
+			turned = 0;
+			start = volume;
+			podTurned = false;
+		};
+		const move = (e: PointerEvent) => {
+			if (last === null) return;
+			const now = angle(e);
+			let delta = now - last;
+			if (delta > 180) delta -= 360;
+			if (delta < -180) delta += 360;
+			last = now;
+			turned += delta;
+			if (!podTurned && Math.abs(turned) > 12) {
+				podTurned = true;
+				node.setPointerCapture(e.pointerId);
+			}
+			if (podTurned) podVolume(start + Math.round(turned / 18) * 5, node);
+		};
+		const up = () => {
+			last = null;
+			// (The click that follows a turn isn't a press of a button.)
+			setTimeout(() => (podTurned = false), 0);
+		};
+		const wheel = (e: WheelEvent) => {
+			e.preventDefault();
+			podVolume(volume + (e.deltaY < 0 ? 5 : -5), node);
+		};
+		node.addEventListener('pointerdown', down);
+		node.addEventListener('pointermove', move);
+		node.addEventListener('pointerup', up);
+		node.addEventListener('pointercancel', up);
+		node.addEventListener('wheel', wheel, { passive: false });
+		return () => {
+			node.removeEventListener('pointerdown', down);
+			node.removeEventListener('pointermove', move);
+			node.removeEventListener('pointerup', up);
+			node.removeEventListener('pointercancel', up);
+			node.removeEventListener('wheel', wheel);
+		};
+	}
+	const pod = (press: () => void) => () => {
+		if (!podTurned) press();
+	};
+	function podKey(e: KeyboardEvent) {
+		const step = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 5 : e.key === 'ArrowDown' || e.key === 'ArrowLeft' ? -5 : 0;
+		if (!step) return;
+		e.preventDefault();
+		podVolume(volume + step, e.currentTarget as Element);
+	}
 </script>
 
 {#snippet playIcon(sizePx = 18)}
@@ -213,12 +302,13 @@
 {#snippet volumeSlider(extra = '')}
 	<label class="song-vol {extra}" title={volume === 0 ? 'Muted' : `Volume ${volume}%`}>
 		{@render speakerIcon()}
-		<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} />
+		<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} use:volumeTip />
 	</label>
 {/snippet}
 
 <div
 	class="song-player style-{look} size-{size}"
+	style:--accent={song.color || null}
 	class:playing={active}
 	class:loading={busy}
 	class:live-audio={Boolean(liveBars)}
@@ -303,7 +393,7 @@
 					<button type="button" class="y2k-pill" title={volume === 0 ? 'Unmute' : 'Mute'} onclick={() => onVolume(volume === 0 ? 40 : 0)} aria-label="Toggle mute">{@render speakerIcon(12)}</button>
 				</div>
 				<label class="y2k-vol" title={`Volume ${volume}%`}>
-					<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} />
+					<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} use:volumeTip />
 				</label>
 			</div>
 		</div>
@@ -401,6 +491,66 @@
 			</div>
 			<span class="hifi-cheek right" aria-hidden="true"></span>
 		</div>
+	{:else if look === 'ipod'}
+		<!-- iPod: a white iPod classic, Now Playing on the screen. -->
+		<div class="pod">
+			<div class="pod-screen">
+				<div class="pod-head">
+					<span class="pod-head-state" aria-hidden="true">{#if busy}{@render spinIcon(9)}{:else if playing}{@render playIcon(9)}{:else}{@render pauseIcon(9)}{/if}</span>
+					<span>Now Playing</span>
+					<span class="pod-battery" aria-hidden="true"><i></i></span>
+				</div>
+				<div class="pod-now">
+					<span class="pod-art">
+						{#if picture}<img src={picture} alt="" class:boxed />{:else}<span class="pod-art-plain"></span>{/if}
+					</span>
+					<div class="pod-words">
+						<strong title={song.title}>{song.title}</strong>
+						<span>{song.artist}</span>
+						<em>{busy ? 'Loading' : active ? 'Playing' : playing ? 'Muted' : 'Paused'}</em>
+					</div>
+				</div>
+				{#if podVolumeShown}
+					<div class="pod-volume" aria-hidden="true">
+						{@render speakerIcon(10)}
+						<span class="pod-track"><b style:width={`${volume}%`}></b></span>
+					</div>
+				{:else}
+					<div class="pod-progress">
+						<span
+							class="pod-track seek-hit"
+							class:seekable={canSeek}
+							role={canSeek ? 'slider' : undefined}
+							tabindex={canSeek ? 0 : undefined}
+							aria-label={canSeek ? 'Song position' : undefined}
+							aria-valuenow={canSeek ? Math.round(progress) : undefined}
+							aria-valuemin={canSeek ? 0 : undefined}
+							aria-valuemax={canSeek ? 100 : undefined}
+							aria-hidden={canSeek ? undefined : 'true'}
+							{@attach seekable}
+						><b style:width={`${progress}%`}></b></span>
+					</div>
+				{/if}
+			</div>
+			<div
+				class="pod-wheel"
+				role="slider"
+				tabindex={preview ? undefined : 0}
+				aria-label="Profile song volume (turn the wheel)"
+				aria-valuemin="0"
+				aria-valuemax="100"
+				aria-valuenow={volume}
+				title={`Volume ${volume}% (turn the wheel)`}
+				onkeydown={podKey}
+				{@attach clickWheel}
+			>
+				<button type="button" class="pod-btn pod-menu" onclick={pod(onStop)} aria-label="Stop song">MENU</button>
+				<button type="button" class="pod-btn pod-prev" onclick={pod(onRestart)} aria-label="Restart song"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true"><rect x="3" y="5" width="2.4" height="14" rx="0.8" /><path d="M13 6.4v11.2c0 .7-.8 1.1-1.4.7L5.8 12.7a.8.8 0 0 1 0-1.4l5.8-5.6c.6-.4 1.4 0 1.4.7Z" /><path d="M21 6.4v11.2c0 .7-.8 1.1-1.4.7l-5.8-5.6a.8.8 0 0 1 0-1.4l5.8-5.6c.6-.4 1.4 0 1.4.7Z" /></svg></button>
+				<button type="button" class="pod-btn pod-next" onclick={pod(() => onSeek?.(Math.min(0.99, progress / 100 + 0.1)))} aria-label="Skip ahead"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true"><path d="M3 6.4v11.2c0 .7.8 1.1 1.4.7l5.8-5.6a.8.8 0 0 0 0-1.4L4.4 5.7C3.8 5.3 3 5.7 3 6.4Z" /><path d="M11 6.4v11.2c0 .7.8 1.1 1.4.7l5.8-5.6a.8.8 0 0 0 0-1.4l-5.8-5.6c-.6-.4-1.4 0-1.4.7Z" /><rect x="18.6" y="5" width="2.4" height="14" rx="0.8" /></svg></button>
+				<button type="button" class="pod-btn pod-pp" onclick={pod(onToggle)} aria-label={playLabel}><svg viewBox="0 0 30 16" width="1.6em" height="0.85em" fill="currentColor" aria-hidden="true"><path d="M1 2.2v11.6c0 .8.9 1.2 1.5.8l8.6-5.8a1 1 0 0 0 0-1.6L2.5 1.4C1.9 1 1 1.4 1 2.2Z" /><rect x="16" y="1.5" width="4" height="13" rx="1" /><rect x="23" y="1.5" width="4" height="13" rx="1" /></svg></button>
+				<button type="button" class="pod-center" onclick={pod(onToggle)} aria-label={playLabel}></button>
+			</div>
+		</div>
 	{:else if look === 'minimal'}
 		<!-- Minimal: a glass pill, the cover turning. -->
 		<div class="mini">
@@ -419,7 +569,7 @@
 			</span>
 			<label class="mini-vol" title={volume === 0 ? 'Muted' : `Volume ${volume}%`}>
 				{@render speakerIcon(13)}
-				<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} />
+				<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} use:volumeTip />
 			</label>
 			<button type="button" class="mini-play" onclick={onToggle} aria-label={playLabel}>
 				<svg class="mini-ring" viewBox="0 0 48 48" aria-hidden="true">
@@ -464,7 +614,7 @@
 					<span class="deck-lamp" class:on={active} aria-hidden="true"></span>
 					<label class="deck-volume" title={volume === 0 ? 'Muted' : `Volume ${volume}%`}>
 						<span>VOLUME</span>
-						<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} />
+						<input type="range" min="0" max="100" step="5" value={volume} aria-label="Profile song volume" oninput={vol} use:volumeTip />
 					</label>
 				</div>
 			</div>
@@ -479,7 +629,7 @@
 		font-size: 16px;
 		max-width: 100%;
 	}
-	.song-player.size-compact { font-size: 13.5px; }
+	.song-player.size-compact { font-size: 14px; }
 	.song-player.size-large { font-size: 19px; }
 	.song-player.preview { pointer-events: none; }
 	@keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -1524,4 +1674,159 @@
 		accent-color: var(--accent);
 		cursor: pointer;
 	}
+
+	/* ---- iPod: a white iPod classic ---- */
+	/* Smaller than the rest at each size: it's tall, and grew the profile's header (owner, 2026-12-10). */
+	.style-ipod { width: 13.5em; }
+	.song-player.style-ipod { font-size: 12px; }
+	.song-player.style-ipod.size-compact { font-size: 10.5px; }
+	.song-player.style-ipod.size-large { font-size: 14.5px; }
+	.pod {
+		position: relative;
+		padding: 0.95em 0.95em 1.25em;
+		border-radius: 1.5em;
+		background: linear-gradient(160deg, #ffffff 0%, #eef0f2 45%, #d9dce0 100%);
+		box-shadow:
+			inset 0 1px 0 #fff,
+			inset 0 -0.2em 0.5em rgb(0 0 0 / 10%),
+			0 0 0 0.18em #b8bcc3,
+			0 0 0 0.24em #8e939b,
+			0 0.8em 1.8em rgb(0 0 0 / 45%);
+		user-select: none;
+	}
+	.pod-screen {
+		height: 9.4em;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		border-radius: 0.4em;
+		border: 0.32em solid #1b1d20;
+		background: linear-gradient(180deg, #ffffff, #f1f3f5);
+		color: #111;
+		font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+		box-shadow: 0 0 0 1px #6f747b;
+	}
+	.pod-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4em;
+		padding: 0.22em 0.45em;
+		/* (Never smaller than can be read, at Small.) */
+		font-size: max(0.62em, 8.5px);
+		font-weight: 700;
+		background: linear-gradient(180deg, #fbfcfd, #c9d0d9);
+		border-bottom: 1px solid #8d97a3;
+	}
+	.pod-head-state { display: inline-flex; width: 1.1em; color: #3b4048; }
+	.pod-battery {
+		position: relative;
+		width: 1.9em;
+		height: 0.85em;
+		border: 1px solid #4a4f57;
+		border-radius: 0.15em;
+		padding: 1px;
+	}
+	.pod-battery::after {
+		content: '';
+		position: absolute;
+		right: -0.22em;
+		top: 0.22em;
+		width: 0.15em;
+		height: 0.35em;
+		background: #4a4f57;
+		border-radius: 0 1px 1px 0;
+	}
+	.pod-battery i {
+		display: block;
+		height: 100%;
+		width: 80%;
+		border-radius: 1px;
+		background: linear-gradient(180deg, #a6e98a, #3fae2a);
+	}
+	.pod-now {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.55em;
+		padding: 0.5em 0.55em 0.3em;
+	}
+	.pod-art {
+		flex: none;
+		width: 4.4em;
+		height: 4.4em;
+		overflow: hidden;
+		background: #d4d7db;
+		box-shadow: 0 0.15em 0.4em rgb(0 0 0 / 35%);
+	}
+	.pod-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+	.pod-art-plain { display: block; width: 100%; height: 100%; background: linear-gradient(135deg, var(--accent), #333); }
+	.pod-words { min-width: 0; display: flex; flex-direction: column; gap: 0.15em; }
+	.pod-words strong,
+	.pod-words span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.pod-words strong { font-size: max(0.78em, 11px); line-height: 1.2; }
+	.pod-words span { font-size: max(0.66em, 9.5px); color: #333; }
+	.pod-words em { font-size: max(0.58em, 9px); font-style: normal; color: #5f6670; }
+	.pod-progress,
+	.pod-volume { display: flex; align-items: center; gap: 0.4em; padding: 0.15em 0.55em 0.55em; color: #3b4048; }
+	.pod-track {
+		position: relative;
+		flex: 1;
+		height: 0.55em;
+		border: 1px solid #6d7783;
+		background: linear-gradient(180deg, #ffffff, #dde2e7);
+		overflow: hidden;
+	}
+	.pod-track b {
+		position: absolute;
+		inset: 0 auto 0 0;
+		background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 55%, #fff), var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, #000));
+	}
+	.pod-track.seekable { cursor: pointer; }
+	.pod-wheel {
+		position: relative;
+		width: 10.2em;
+		height: 10.2em;
+		margin: 1.15em auto 0;
+		border-radius: 50%;
+		background: radial-gradient(circle at 50% 30%, #ffffff, #f0f1f3 55%, #e0e3e7);
+		box-shadow: inset 0 1px 2px rgb(0 0 0 / 22%), inset 0 -2px 4px rgb(255 255 255 / 85%), 0 1px 0 #fff;
+		touch-action: none;
+		cursor: grab;
+		outline: none;
+	}
+	.pod-wheel:focus-visible { box-shadow: 0 0 0 0.15em var(--accent), inset 0 1px 2px rgb(0 0 0 / 22%); }
+	.pod-btn {
+		position: absolute;
+		border: 0;
+		padding: 0.4em;
+		background: transparent;
+		color: #a3a8b0;
+		cursor: pointer;
+		display: grid;
+		place-items: center;
+		font: 700 max(0.62em, 8.5px)/1 'Helvetica Neue', Helvetica, Arial, sans-serif;
+		letter-spacing: 0.08em;
+	}
+	.pod-btn:hover { color: #6c7179; }
+	.pod-menu { top: 0.55em; left: 50%; transform: translateX(-50%); }
+	.pod-prev { left: 0.45em; top: 50%; transform: translateY(-50%); font-size: 0.95em; }
+	.pod-next { right: 0.45em; top: 50%; transform: translateY(-50%); font-size: 0.95em; }
+	.pod-pp { bottom: 0.5em; left: 50%; transform: translateX(-50%); font-size: 0.95em; }
+	.pod-center {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: 3.8em;
+		height: 3.8em;
+		transform: translate(-50%, -50%);
+		border-radius: 50%;
+		border: 0;
+		cursor: pointer;
+		background: linear-gradient(180deg, #f7f8f9, #d8dbdf);
+		box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 28%);
+	}
+	.pod-center:active { background: linear-gradient(180deg, #e2e5e8, #f4f5f6); }
+	.style-ipod.playing .pod-center { box-shadow: inset 0 1px 0 #fff, 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 0 0.8em color-mix(in srgb, var(--accent) 45%, transparent); }
 </style>

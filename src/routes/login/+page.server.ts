@@ -1,6 +1,10 @@
 import { checkPin, sessionToken } from '$lib/server/settings';
 import { fail, redirect } from '@sveltejs/kit';
-import type { Actions } from './$types';
+import { wallPosters } from '$lib/server/posterWall';
+import type { Actions, PageServerLoad } from './$types';
+
+/** The wall behind the lock: sent after the page, so the PIN box never waits on it. */
+export const load: PageServerLoad = () => ({ posters: wallPosters() });
 
 export const actions: Actions = {
 	default: async ({ request, cookies, url }) => {

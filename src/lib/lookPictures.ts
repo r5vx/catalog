@@ -44,7 +44,7 @@ export function sharedBackgroundFrom(value: unknown): SharedBackground | null {
 export function sharedLogoFrom(value: unknown): SharedLogo | null {
 	if (!value || typeof value !== 'object') return null;
 	const v = value as Record<string, unknown>;
-	const kind = v.kind === 'words' || v.kind === 'picture' ? v.kind : 'catalog';
+	const kind = v.kind === 'words' || v.kind === 'picture' || v.kind === 'cat' || v.kind === 'theme' ? v.kind : 'catalog';
 	return {
 		kind,
 		words: typeof v.words === 'string' ? v.words.slice(0, LOGO_WORDS_MOST) : '',

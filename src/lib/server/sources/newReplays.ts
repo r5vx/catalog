@@ -6,7 +6,7 @@ import channelIds from './replay-channels.json';
 /**
  * New full games from the official replay channels, added to Live TV → Replays by themselves
  * (owner, 2026-12-10: "if it says full game replay or something it auto gets added to the replays
- * section and gets sorted"). The big list (sports-replays.json) was made once, up to 2026-11-29.
+ * section and gets sorted"). The big list (data/sports-replays.json) was made once, up to 2026-11-29.
  *
  * Every 3 hours each channel's newest-uploads feed is read (YouTube's own feed of a channel's last
  * 15 uploads: no key, one small request each; busy channels like the NBA's upload 15 in under a day,

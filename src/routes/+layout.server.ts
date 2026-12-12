@@ -15,6 +15,7 @@ import { warmTubi } from '$lib/server/sources/tubi';
 import { showboxSignin } from '$lib/server/showboxSignin';
 import { onlineConnected, keptMe, warmMe, statusOf, friendCountOf } from '$lib/server/online';
 import { whatsNewCard, whatsNewSeen, WHATS_NEW_SEEN } from '$lib/server/whatsNewCard';
+import { languagePrefs } from '$lib/server/audioLanguage';
 import type { LayoutServerLoad } from './$types';
 
 let browseWarmed = false;
@@ -71,6 +72,8 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 	const onlineMe = online ? (keptMe(currentProfile()) ?? { id: '', name: '', avatar: 0 }) : null;
 
 	return {
+		// The profile's language (Settings → Language): the root layout translates the page with it.
+		language: languagePrefs(),
 		playbackProfile: currentProfile(),
 		discordPresence: !cookies.get('catalog_tv_preview') && discordAvailable(request, getClientAddress) ? discordPreference() : null,
 		onlineMe,

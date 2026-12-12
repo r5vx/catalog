@@ -39,6 +39,7 @@
 		sendForget,
 		sendTeam,
 		sportLabel,
+		joinParts,
 		timeGroup,
 		watchHref,
 		whenText,
@@ -528,7 +529,7 @@
 		</a>
 		<a class="what" href={play}>
 			<span class="title">{game.title}</span>
-			<span class="league">{[withSport && sportLabel(game.sport), game.league].filter(Boolean).join(' · ')}</span>
+			<span class="league">{joinParts([withSport && sportLabel(game.sport), game.league])}</span>
 		</a>
 		<div class="watch-on">
 			{#each all ? channelsBestFirst(game) : channelsBestFirst(game).slice(0, 3) as channel (channel.id)}

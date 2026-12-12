@@ -1,3 +1,4 @@
+import { THEME_PACK_VALUES } from '$lib/themePacks';
 import { json } from '@sveltejs/kit';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import { currentProfile } from '$lib/server/profile';
 import { readSettings, updateSettings } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
 
-const VALID_THEMES = new Set(['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape', 'sepia', 'custom']);
+const VALID_THEMES = new Set(['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape', 'sepia', 'custom', ...THEME_PACK_VALUES]);
 const EXTENSION: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
 
 /** A friend's background or logo picture, kept in this computer's pictures folder like one picked here. */
@@ -87,7 +88,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		const logo = body.logo ?? { kind: 'catalog' };
 		const image = logo.kind === 'picture' ? await copyFriendPicture(owner, 'logo') : null;
 		const words = typeof logo.words === 'string' ? logo.words.slice(0, LOGO_WORDS_MOST) : '';
-		const kind = logo.kind === 'picture' && image ? 'picture' : logo.kind === 'words' && words.trim() ? 'words' : '';
+		const kind = logo.kind === 'picture' && image ? 'picture' : logo.kind === 'words' && words.trim() ? 'words' : logo.kind === 'cat' || logo.kind === 'theme' ? logo.kind : '';
 		const size = whole(logo.size, LOGO_SIZE.least, LOGO_SIZE.most, 100);
 		const x = whole(logo.x, -LOGO_MOVE_MOST, LOGO_MOVE_MOST, 0);
 		const y = whole(logo.y, -LOGO_MOVE_MOST, LOGO_MOVE_MOST, 0);

@@ -8,11 +8,12 @@ sub init()
     m.chips.observeField("itemSelected", "onChip")
     m.grid.observeField("itemSelected", "onPick")
     m.top.observeField("focusedChild", "onFocus")
-    m.filters = [["", "All"], ["watching", "Watching"], ["planned", "Want to watch"], ["completed", "Watched"]]
+    m.filters = [["", loc("All")], ["watching", loc("Watching")], ["planned", loc("Want to watch")], ["completed", loc("Watched")]]
     m.status_ = ""
     m.tiles = []
     gridLook()
     m.global.observeFieldScoped("look", "gridLook")
+    translateLabels(m.top)
 end sub
 
 sub gridLook()
@@ -62,7 +63,7 @@ sub onRows(event as Object)
         end if
         m.grid.visible = false
         m.status.visible = true
-        m.status.text = "Catalog didn't answer. Is it open on the computer?"
+        m.status.text = loc("Catalog didn't answer. Is it open on the computer?")
         return
     end if
     m.tiles = []
@@ -79,7 +80,7 @@ sub onRows(event as Object)
     m.grid.content = content
     m.grid.visible = m.tiles.Count() > 0
     m.status.visible = not m.grid.visible
-    m.status.text = "Nothing here yet."
+    m.status.text = loc("Nothing here yet.")
 end sub
 
 sub onPick()

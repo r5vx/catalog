@@ -64,6 +64,9 @@ export type Settings = {
 	homeHeroSize?: string;
 	homeLogos?: string;
 	titleBackdropSize?: string;
+	/** Friends' "watched lately" (FriendsFeed.svelte): its posters' size (small, medium, large), and whose it shows (account ids, comma separated; empty: everyone's). */
+	friendsFeedSize?: string;
+	friendsFeedPeople?: string;
 	/** The library tabs in the order you dragged them into, comma separated. */
 	tabOrder?: string;
 	/** How the notes list is ordered: updated (default), created, title, or manual (dragged; notesOrder). */
@@ -115,6 +118,8 @@ export type Settings = {
 	friendSongsAhead?: string;
 	/** When '1', the alternate wording is on (src/lib/altText.ts; Settings → Personalization → Code). */
 	altMode?: string;
+	/** '1' once the Code has ever been put in: Tactical stays offered (src/lib/themePacks.ts). */
+	themeUnlocked?: string;
 	/** A picture behind the pages (Settings → Personalization): its "/media/…" address. */
 	backgroundImage?: string;
 	/** How far the picture fades toward the theme's background, 0–90 (%). 55 when unset. */
@@ -262,7 +267,10 @@ export function readSettings(): Settings {
 		value: string;
 	}[];
 
-	return Object.fromEntries(rows.map((row) => [row.key, row.value])) as Settings;
+	const settings = Object.fromEntries(rows.map((row) => [row.key, row.value])) as Settings;
+	// Matcha (test builds only) became Blueprint: read as the new name, so the page isn't left with no theme's colors.
+	if (settings.theme === 'matcha') settings.theme = 'blueprint';
+	return settings;
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {

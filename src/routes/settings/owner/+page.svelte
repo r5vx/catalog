@@ -5,20 +5,21 @@
 	import SourceHealth from './SourceHealth.svelte';
 	import Inventory from './Inventory.svelte';
 	import Reports from './Reports.svelte';
-	import NameWhitelist from './NameWhitelist.svelte';
+	import Users from './Users.svelte';
 
 	const TABS = [
 		{ id: 'reports', label: 'Problem reports' },
+		{ id: 'users', label: 'Users' },
 		{ id: 'inventory', label: 'Inventory' },
 		{ id: 'sources', label: 'Sources' },
-		{ id: 'whitelist', label: 'Name whitelist' },
 		{ id: 'server', label: 'Server use' }
 	] as const;
 	type Tab = (typeof TABS)[number]['id'];
 
 	const TAB_KEY = 'catalog.settings.tab:owner';
 	const savedTab = () => (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(TAB_KEY) : null);
-	const urlTab = () => (TABS.find((t) => t.id === page.url.searchParams.get('tab'))?.id ?? TABS.find((t) => t.id === savedTab())?.id ?? 'reports') as Tab;
+	const asked = () => (page.url.searchParams.get('tab') === 'whitelist' ? 'users' : page.url.searchParams.get('tab'));
+	const urlTab = () => (TABS.find((t) => t.id === asked())?.id ?? TABS.find((t) => t.id === savedTab())?.id ?? 'reports') as Tab;
 	let tab = $state<Tab>(untrack(urlTab));
 	$effect(() => {
 		const next = page.url.searchParams.get('tab');
@@ -64,8 +65,8 @@
 		<Inventory />
 	{:else if tab === 'sources'}
 		<SourceHealth />
-	{:else if tab === 'whitelist'}
-		<NameWhitelist />
+	{:else if tab === 'users'}
+		<Users />
 	{:else}
 		<ServerUse />
 	{/if}

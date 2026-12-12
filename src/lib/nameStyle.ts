@@ -34,6 +34,18 @@ export type NameStyle = {
 	bannerFlat?: boolean;
 	/** The color fills the whole header behind the name, as a picture does. Omitted when only a strip. */
 	bannerFill?: boolean;
+	/**
+	 * What sits behind the name and picture on a banner, and its shape (owner, 2026-12-10: "blur is
+	 * just the default option … not just a rectangle and a semicircle"). Omitted when blur, round on
+	 * the picture's side.
+	 */
+	panel?: { style?: PanelStyle; shape?: PanelShape };
+	/**
+	 * A picture behind the whole profile page, as Settings' background is behind Catalog: its
+	 * darkening and blur (0–90, 0–20) and how it sits. `rev`: the meeting point's copy (friends see it
+	 * through it); `local`: the picture on this computer, for your own profile (never sent).
+	 */
+	pageBg?: { rev?: number; local?: string; dim: number; blur: number; fit?: { x: number; y: number; zoom: number } };
 	/** Optional MySpace-style profile theme song (full YouTube track or preview URL + player style, size & position). */
 	profileSong?: {
 		title: string;
@@ -53,10 +65,73 @@ export type NameStyle = {
 		y?: number;
 		/** Where in the video the song starts, in seconds (owner, 2026-12-10: "play a specific part"). */
 		start?: number;
+		/** The player's own color (its highlight), instead of the theme's. */
+		color?: string;
 	};
 	/** Snapshot of the user's Catalog personalization so friends can temporarily try their look. */
-	appLook?: { theme?: string; accent?: string; customTheme?: Record<string, string>; look?: Record<string, unknown>; background?: SharedBackground; logo?: SharedLogo };
+	appLook?: { theme?: string; accent?: string; customTheme?: Record<string, string>; look?: Record<string, unknown>; background?: SharedBackground; logo?: SharedLogo; /** They turned off "Let friends try my look". */ closed?: boolean };
 };
+
+export const PANEL_STYLES = [
+	{ id: 'blur', label: 'Blur' },
+	{ id: 'glass', label: 'Glass' },
+	{ id: 'dark', label: 'Dark' },
+	{ id: 'solid', label: 'Solid' },
+	{ id: 'tint', label: 'Color tint' },
+	{ id: 'outline', label: 'Outline' },
+	{ id: 'none', label: 'Nothing' }
+] as const;
+export type PanelStyle = (typeof PANEL_STYLES)[number]['id'];
+
+export const PANEL_SHAPES = [
+	{ id: 'side', label: 'Round by the picture' },
+	{ id: 'rounded', label: 'Rounded' },
+	{ id: 'pill', label: 'Pill' },
+	{ id: 'square', label: 'Square' },
+	{ id: 'slant', label: 'Slanted' },
+	{ id: 'leaf', label: 'Leaf' },
+	{ id: 'bubble', label: 'Speech bubble' }
+] as const;
+export type PanelShape = (typeof PANEL_SHAPES)[number]['id'];
+
+/** A profile background's darkening and blur, at most (Settings' background uses the same). */
+export const PAGE_BG_DIM_MOST = 90;
+export const PAGE_BG_BLUR_MOST = 20;
+const PANEL_STYLE_IDS = new Set<string>(PANEL_STYLES.map((s) => s.id));
+const PANEL_SHAPE_IDS = new Set<string>(PANEL_SHAPES.map((s) => s.id));
+const within = (v: unknown, low: number, high: number, fallback: number) => {
+	const n = Number(v);
+	return Number.isFinite(n) && v !== null && v !== '' ? Math.min(high, Math.max(low, n)) : fallback;
+};
+/** A profile's panel, kept to what it can be (undefined when it's the usual blur, round by the picture). */
+export function panelFrom(v: unknown): NameStyle['panel'] {
+	if (!v || typeof v !== 'object') return undefined;
+	const o = v as Record<string, unknown>;
+	const style = typeof o.style === 'string' && PANEL_STYLE_IDS.has(o.style) && o.style !== 'blur' ? (o.style as PanelStyle) : undefined;
+	const shape = typeof o.shape === 'string' && PANEL_SHAPE_IDS.has(o.shape) && o.shape !== 'side' ? (o.shape as PanelShape) : undefined;
+	return style || shape ? { ...(style ? { style } : {}), ...(shape ? { shape } : {}) } : undefined;
+}
+/**
+ * A profile background, kept to what it can be; `local` only when `keepLocal` (this computer's own
+ * copy). `needPicture` false keeps the settings of a picture that has no number yet (a new one going
+ * up with the save: the meeting point gives it its number).
+ */
+export function pageBgFrom(v: unknown, keepLocal = false, needPicture = true): NameStyle['pageBg'] {
+	if (!v || typeof v !== 'object') return undefined;
+	const o = v as Record<string, unknown>;
+	const rev = typeof o.rev === 'number' && Number.isFinite(o.rev) && o.rev > 0 ? Math.round(o.rev) : undefined;
+	const local = keepLocal && typeof o.local === 'string' && /^\/media\/[\w.-]+$/.test(o.local) ? o.local : undefined;
+	if (needPicture && !rev && !local) return undefined;
+	const f = o.fit && typeof o.fit === 'object' ? (o.fit as Record<string, unknown>) : null;
+	const fit = f ? { x: Math.round(within(f.x, 0, 100, 50) * 10) / 10, y: Math.round(within(f.y, 0, 100, 50) * 10) / 10, zoom: Math.round(within(f.zoom, 1, 3, 1) * 100) / 100 } : undefined;
+	return {
+		...(rev ? { rev } : {}),
+		...(local ? { local } : {}),
+		dim: Math.round(within(o.dim, 0, PAGE_BG_DIM_MOST, 45)),
+		blur: Math.round(within(o.blur, 0, PAGE_BG_BLUR_MOST, 0)),
+		...(fit && (fit.x !== 50 || fit.y !== 50 || fit.zoom !== 1) ? { fit } : {})
+	};
+}
 
 export const SONG_PLAYER_STYLES = [
 	{ id: 'catasong', label: 'Catasong' },
@@ -64,7 +139,9 @@ export const SONG_PLAYER_STYLES = [
 	{ id: 'cassette', label: 'Cassette' },
 	{ id: 'vinyl', label: 'Vinyl' },
 	{ id: 'retro', label: 'Retro Deck' },
-	{ id: 'minimal', label: 'Minimal' }
+	{ id: 'minimal', label: 'Minimal' },
+
+	{ id: 'ipod', label: 'iPod' }
 ] as const;
 
 export type SongPlayerStyle = (typeof SONG_PLAYER_STYLES)[number]['id'];
@@ -189,6 +266,10 @@ export function readNameStyle(value: unknown): NameStyle {
 	}
 	if (o.bannerFlat === true) style.bannerFlat = true;
 	if (o.bannerFill === true) style.bannerFill = true;
+	const panel = panelFrom(o.panel);
+	if (panel) style.panel = panel;
+	const pageBg = pageBgFrom(o.pageBg, true);
+	if (pageBg) style.pageBg = pageBg;
 	if (o.bannerFit && typeof o.bannerFit === 'object') {
 		const fx = Number(o.bannerFit.x);
 		const fy = Number(o.bannerFit.y);
@@ -219,7 +300,8 @@ export function readNameStyle(value: unknown): NameStyle {
 				...(psz ? { size: psz } : {}),
 				...(ppos ? { pos: ppos } : {}),
 				...songSpot(o.profileSong.x, o.profileSong.y),
-				...songStart(o.profileSong.start)
+				...songStart(o.profileSong.start),
+				...(typeof o.profileSong.color === 'string' && HEX.test(o.profileSong.color) ? { color: o.profileSong.color.toLowerCase() } : {})
 			};
 		}
 	}
@@ -235,7 +317,9 @@ export function readNameStyle(value: unknown): NameStyle {
 		if (background) clean.background = background;
 		const logo = sharedLogoFrom(al.logo);
 		if (logo) clean.logo = logo;
-		if (Object.keys(clean).length) style.appLook = clean;
+		// They turned off "Let friends try my look": nothing else comes with it.
+		if (al.closed === true) style.appLook = { closed: true };
+		else if (Object.keys(clean).length) style.appLook = clean;
 	}
 	return style;
 }
@@ -270,6 +354,9 @@ export function nameStyleToSave(s: NameStyle): NameStyle {
 		...(bannerFit ? { bannerFit } : {}),
 		...(s.bannerFlat ? { bannerFlat: true } : {}),
 		...(s.bannerFill ? { bannerFill: true } : {}),
+		...(panelFrom(s.panel) ? { panel: panelFrom(s.panel) } : {}),
+		// (Its picture on this computer stays here: friends get the meeting point's copy.)
+		...(s.pageBg ? { pageBg: pageBgFrom(s.pageBg, false, false) } : {}),
 		...(s.profileSong && (s.profileSong.youtubeId || s.profileSong.previewUrl) ? { profileSong: s.profileSong } : {}),
 		...(s.appLook && Object.keys(s.appLook).length ? { appLook: s.appLook } : {})
 	};

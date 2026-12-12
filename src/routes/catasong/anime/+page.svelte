@@ -465,7 +465,7 @@
 </script>
 
 <svelte:head>
-	<title>{ANIME_GAME_NAME}</title>
+	<title>{ANIME_GAME_NAME} · Catalog</title>
 </svelte:head>
 
 <svelte:window onkeydown={onPageKey} />

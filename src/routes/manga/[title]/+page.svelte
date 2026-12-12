@@ -65,10 +65,28 @@
 	let showAllSeriesTags = $state(false);
 	let inLibrary = $state(false);
 	let libraryBusy = $state(false);
+	let libraryMenu = $state(false);
+	/** The status picked for it (Reading, Completed…); null: none picked. */
+	let libraryStatus = $state<string | null>(null);
 	$effect(() => {
-		inLibrary = data.history.length > 0;
+		libraryStatus = data.libraryStatus;
+		inLibrary = data.history.length > 0 || Boolean(data.libraryStatus);
 		showAllSeriesTags = false;
 	});
+
+	/** The library's statuses in reading words (the library itself keeps its own values). */
+	const MANGA_STATUSES = [
+		{ value: 'watching', label: 'Reading' },
+		{ value: 'caught_up', label: 'Caught up' },
+		{ value: 'completed', label: 'Completed' },
+		{ value: 'planned', label: 'Want to read' },
+		{ value: 'paused', label: 'On hold' },
+		{ value: 'dropped', label: 'Dropped' }
+	] as const;
+	const shownStatus = $derived(
+		MANGA_STATUSES.find((s) => s.value === libraryStatus)?.label ??
+			(data.history[0]?.finished ? 'Completed' : 'Reading')
+	);
 
 	// Silently warm the first/resume chapter's page list + first 4 images while viewing the series page
 	// so clicking "Start reading" or "Continue reading" opens Page 1 immediately.
@@ -153,46 +171,95 @@
 		sourceMenuAt = menuAt(event, items.length);
 	}
 
-	async function toggleLibrary(item: MangaMetadata | null, cover?: string) {
+	/** Add to library with a status, or change it (owner, 2026-12-10: the same choices as shows and anime). */
+	async function setLibraryStatus(status: string, item: MangaMetadata | null, cover?: string) {
 		if (libraryBusy) return;
 		libraryBusy = true;
 		try {
-			if (inLibrary) {
-				await fetch('/api/manga', {
-					method: 'DELETE',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ title: data.title })
-				});
-				inLibrary = false;
-			} else {
-				const detail = await data.chapters.catch(() => null);
-				const first = detail?.chapters?.[0];
-				const src = detail?.title.source ?? 'weebcentral';
-				const chKey = first ? mangaChapterKey(first) : 'number:1';
-				const edition = detail?.title.id || data.edition || data.title;
-				await fetch('/api/manga', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						title: data.title,
-						year: item?.year ?? data.year,
-						scope: data.edition,
-						chapter: chKey,
-						source: src,
-						edition,
-						page: 0,
-						finished: false,
-						cover: cover ?? item?.cover,
-						label: first?.label ?? 'Ch. 1',
-						metaId: item?.id ?? data.metaId
-					})
-				});
+			const resp = await fetch('/api/manga/library', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ title: data.title, year: item?.year ?? data.year, scope: data.edition, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId, status, wait: true })
+			});
+			if (resp.ok) {
+				libraryStatus = status;
 				inLibrary = true;
+				libraryMenu = false;
+				await invalidateAll();
+				// Completed marks every chapter read; a slow site's are still on the way, so look again.
+				if ((await resp.json().catch(() => null))?.marked === null) setTimeout(() => void invalidateAll(), 8000);
 			}
+		} finally {
+			libraryBusy = false;
+		}
+	}
+
+	/** Out of the library: its status and what was read here. */
+	async function removeFromLibrary() {
+		if (libraryBusy) return;
+		libraryBusy = true;
+		try {
+			await fetch('/api/manga', {
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ title: data.title })
+			});
+			inLibrary = false;
+			libraryStatus = null;
+			libraryMenu = false;
 			await invalidateAll();
 		} finally {
 			libraryBusy = false;
 		}
+	}
+
+	/**
+	 * "Read up to chapter N": every numbered chapter up to N marked read, the ones after it that were
+	 * marked lose it (owner, 2026-12-10: "you should be able to change what chapter you have read up to").
+	 */
+	let upToOpen = $state(false);
+	let upToValue = $state('');
+	let upToBusy = $state(false);
+	let upToSaid = $state('');
+	async function readUpTo(detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[] }, upTo: number, item: MangaMetadata | null, cover?: string) {
+		if (upToBusy || !Number.isFinite(upTo) || upTo < 0) return;
+		upToBusy = true;
+		upToSaid = '';
+		try {
+			const numbered = detail.chapters
+				.filter((c) => c.number !== null && Number.isFinite(c.number))
+				.sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+			const read = numbered.filter((c) => (c.number ?? 0) <= upTo).map((c) => ({ chapter: mangaChapterKey(c), label: c.label }));
+			const readKeys = new Set(read.map((r) => r.chapter));
+			const unread = numbered.map((c) => mangaChapterKey(c)).filter((key) => !readKeys.has(key) && readState.has(key));
+			const resp = await fetch('/api/manga/read-up-to', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					title: data.title, year: item?.year ?? data.year, scope: data.edition,
+					source: detail.title.source, edition: detail.title.id || data.edition || data.title,
+					read, unread, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId
+				})
+			});
+			if (!resp.ok) throw new Error();
+			// In the library from now on, as Reading unless a status was picked.
+			if (!libraryStatus && read.length) await setLibraryStatus('watching', item, cover);
+			upToSaid = read.length ? `Read up to ${read[read.length - 1].label}` : 'Marks cleared';
+			upToOpen = false;
+			await invalidateAll();
+		} catch {
+			upToSaid = "Couldn't save";
+		} finally {
+			upToBusy = false;
+		}
+	}
+
+	let chapterMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	function openChapterMenu(event: MouseEvent, chapter: MangaChapter, detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[] }) {
+		if (chapter.number === null || !Number.isFinite(chapter.number)) return;
+		event.preventDefault();
+		const items: MenuItem[] = [{ label: `Read up to ${chapter.label}`, run: () => void readUpTo(detail, chapter.number ?? 0, null) }];
+		chapterMenu = { at: menuAt(event, items.length), items };
 	}
 
 	const readState = $derived(new Map(data.history.map(row => [row.chapter, row])));
@@ -350,6 +417,9 @@
 	</main>
 {/if}
 
+{#if chapterMenu}
+	<ContextMenu at={chapterMenu.at} items={chapterMenu.items} close={() => (chapterMenu = null)} />
+{/if}
 {#if sourceMenuAt}
 	<ContextMenu at={sourceMenuAt} items={sourceMenuItems} close={() => (sourceMenuAt = null)} />
 {/if}
@@ -457,6 +527,29 @@
 								</div>
 							{/if}
 						</div>
+						<div class="picker-wrap">
+							<button type="button" class="btn action-chip" class:on={upToOpen} aria-expanded={upToOpen}
+								onclick={() => {
+									upToOpen = !upToOpen;
+									const last = [...data.history].filter((h) => h.finished && h.chapter.startsWith('number:')).map((h) => Number(h.chapter.slice(7))).filter(Number.isFinite);
+									upToValue = last.length ? String(Math.max(...last)) : '';
+								}}>
+								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+								<span>Read up to</span>
+							</button>
+							{#if upToOpen}
+								<form class="picker-panel upto-panel" aria-label="Read up to a chapter"
+									onsubmit={(event) => { event.preventDefault(); void readUpTo(detail, Number(upToValue), null); }}>
+									<label>
+										<span>Chapter</span>
+										<input type="number" min="0" step="any" bind:value={upToValue} placeholder="0" />
+									</label>
+									<button type="submit" class="btn btn-primary" disabled={upToBusy || upToValue === ''}>{upToBusy ? 'Saving…' : 'Save'}</button>
+									<p class="faint">Every chapter up to it is marked read. 0 clears them.</p>
+								</form>
+							{/if}
+						</div>
+						{#if upToSaid}<span class="faint upto-said" role="status">{upToSaid}</span>{/if}
 						<button type="button" class="btn action-chip sort-toggle" aria-label="Reverse chapter order"
 							onclick={() => { newestFirst = !newestFirst; }}>
 							<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -478,6 +571,7 @@
 							{@const sub = chapterSubtitle(chapter)}
 							<li class="ch-item">
 								<a class="ch-tile" class:read={progress?.finished} class:in-progress={progress && !progress.finished}
+									oncontextmenu={(event) => openChapterMenu(event, chapter, detail)}
 									href={link(source, chapter.id)} title={sub && !chapter.label.includes(sub) ? `${chapter.label} — ${sub}` : chapter.label}>
 									<span class="ch-top">
 										<span class="ch-num">{shortNumber(chapter)}</span>
@@ -667,16 +761,21 @@
 					{/if}
 				{/await}
 			{/if}
-			<button
-				type="button"
-				class="btn action-chip anime-link"
-				class:is-hidden={inLibrary}
-				onclick={() => toggleLibrary(item, cover)}
-				disabled={libraryBusy}
-				title={inLibrary ? 'Remove from your Library' : 'Add to your Library'}
-			>
-				<span>{inLibrary ? '✓ In library' : '+ Add to library'}</span>
-			</button>
+			<details class="library-menu" bind:open={libraryMenu}>
+				<summary class="btn action-chip anime-link" class:is-hidden={inLibrary}>
+					<span>{inLibrary ? `✓ ${shownStatus}` : '+ Add to library'}</span>
+					<span class="caret" aria-hidden="true">▾</span>
+				</summary>
+				<div class="choices" aria-label="Library status">
+					{#each MANGA_STATUSES as option (option.value)}
+						<button type="button" class:on={inLibrary && libraryStatus === option.value} disabled={libraryBusy} onclick={() => setLibraryStatus(option.value, item, cover)}>{option.label}</button>
+					{/each}
+					{#if inLibrary}
+						<hr />
+						<button type="button" class="remove" disabled={libraryBusy} onclick={removeFromLibrary}>Remove from library</button>
+					{/if}
+				</div>
+			</details>
 			{#if item?.anime?.id}
 				<a class="btn action-chip anime-link" href={withBack(`/title/anilist/${item.anime.id}`, here)} title={`Open ${item.anime.title} anime page`}>
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>
@@ -1270,4 +1369,23 @@
 		.poster-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
 		.picker-panel { left: 0; right: auto; }
 	}
+
+	/* Add to library: a status menu, like shows and anime. */
+	.library-menu { position: relative; }
+	.library-menu summary { list-style: none; cursor: pointer; }
+	.library-menu summary::-webkit-details-marker { display: none; }
+	.library-menu .caret { font-size: 0.7em; opacity: 0.7; margin-left: 2px; }
+	.choices { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 11rem; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--rule-firm); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+	.choices button { text-align: left; padding: 8px 12px; border-radius: 8px; color: inherit; font: inherit; font-size: 0.86rem; background: none; border: 0; cursor: pointer; }
+	.choices button:hover, .choices button:focus-visible { background: var(--accent-bg); color: var(--accent); }
+	.choices button.on { color: var(--accent); font-weight: 600; }
+	.choices hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 6px; }
+	.choices button.remove { color: var(--ink-soft); }
+
+	/* Read up to. */
+	.upto-panel { display: grid; gap: 10px; padding: 12px; width: 240px; }
+	.upto-panel label { display: flex; align-items: center; gap: 10px; font-size: 0.88rem; }
+	.upto-panel input { flex: 1; min-width: 0; }
+	.upto-panel p { margin: 0; font-size: 0.78rem; line-height: 1.4; }
+	.upto-said { font-size: 0.8rem; align-self: center; }
 </style>

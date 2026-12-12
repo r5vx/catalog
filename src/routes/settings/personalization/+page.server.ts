@@ -1,3 +1,4 @@
+import { THEME_PACK_VALUES } from '$lib/themePacks';
 import { readLook } from '$lib/look';
 import { listCategories } from '$lib/server/db/queries';
 import { readSettings, updateSettings, type Settings } from '$lib/server/settings';
@@ -12,10 +13,19 @@ import { fitFrom, isDefaultFit } from '$lib/pictureFit';
 import { createHash } from 'node:crypto';
 import type { PageServerLoad, Actions } from './$types';
 
+/** The icon maker's design, as sent (checked again by appIconFrom). */
+function designFrom(value: FormDataEntryValue | null): unknown {
+	try {
+		return JSON.parse(String(value ?? 'null'));
+	} catch {
+		return null;
+	}
+}
+
 /** The code's fingerprint (Settings → Personalization → Code): the code itself isn't kept here. */
 const CODE_PRINT = '2ebac9f3e63b470d9091c1a7c751d9cd4ff9397bda3a75d284f950bdf9f2ed4a';
 
-const VALID_THEMES = ['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape', 'sepia', 'custom'];
+const VALID_THEMES = ['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape', 'sepia', 'custom', ...THEME_PACK_VALUES];
 
 export const load: PageServerLoad = async () => {
 	const settings = readSettings();
@@ -162,7 +172,7 @@ export const actions: Actions = {
 		if (kind === 'picture' && !isOwnPicture(image)) return fail(400, { logoError: 'That picture could not be used.' });
 		if (dot && !isHexColour(dot)) return fail(400, { logoError: 'That is not a color.' });
 		updateSettings({
-			logoKind: kind === 'words' || kind === 'picture' ? kind : undefined,
+			logoKind: kind === 'words' || kind === 'picture' || kind === 'cat' || kind === 'theme' ? kind : undefined,
 			logoWords: words || undefined,
 			logoImage: isOwnPicture(image) ? image : undefined,
 			logoDot: dot || undefined,
@@ -186,7 +196,7 @@ export const actions: Actions = {
 		const png = pngFrom(String(form.get('png') ?? ''));
 		if (!png) return fail(400, { iconError: 'That icon could not be made.' });
 		const choice: AppIconChoice = appIconFrom(
-			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', catStyle: String(form.get('catStyle') ?? ''), fit: String(form.get('fit') ?? '') })
+			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', pack: String(form.get('pack') ?? ''), design: designFrom(form.get('design')), fit: String(form.get('fit') ?? '') })
 		);
 		updateSettings({ appIcon: JSON.stringify(choice) });
 		saveAppIcon(png);
@@ -285,7 +295,9 @@ export const actions: Actions = {
 			homeLogos: undefined,
 			hiddenHome: undefined,
 			hiddenTiles: undefined,
-			titleBackdropSize: undefined
+			titleBackdropSize: undefined,
+			friendsFeedSize: undefined,
+			friendsFeedPeople: undefined
 		});
 		return { resetAllOk: true };
 	}

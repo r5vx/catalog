@@ -6,6 +6,7 @@
 	import { watchHref } from '$lib/friendLinks';
 	import TvMenu from '$lib/tv/TvMenu.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
+	import { themePack } from '$lib/themePacks';
 	import ThisWeekDot from '$lib/ThisWeekDot.svelte';
 	import { p } from '$lib/altText';
 	import { onMount, tick, type Snippet } from 'svelte';
@@ -104,7 +105,9 @@
 		<!-- The logo: the pink dot while the menu is shut, the whole name once it opens. Not a stop for the remote. -->
 		<div class="brand" aria-hidden="true">
 			<span class="brand-dot" style:--logo-dot={page.data.logo?.dot || null}></span>
-			{#if page.data.altMode}
+			{#if page.data.altMode && themePack(page.data.theme)}
+				<span class="brand-full"><Wordmark height="2.1vw" text={p('Catalog')} /></span>
+			{:else if page.data.altMode}
 				<span class="brand-full brand-words">{p('Catalog')}</span>
 			{:else}
 				<span class="brand-full"><Wordmark height="2.1vw" /></span>

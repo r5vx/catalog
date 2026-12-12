@@ -7,6 +7,8 @@
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap');
 /* The handwriting on the cassette profile player's tape label (src/lib/ProfileSongPlayer.svelte). */
 @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap');
+/* Catalog themes' letters (src/lib/themePacks.ts); a font's files only load once a theme uses it. */
+@import url('https://fonts.googleapis.com/css2?family=Kaisei+Decol:wght@500;700&family=Zen+Maru+Gothic:wght@400;500;700&family=Teko:wght@500;600&family=Barlow:wght@400;500;600;700&family=Orbitron:wght@600;800&family=Exo+2:wght@400;500;600;700&family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,600;1,600&family=Inter:wght@400;500;600;700&family=Saira+Stencil+One&family=IBM+Plex+Sans:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap');
 
 :root {
 	/* --- light theme --- */
@@ -65,7 +67,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']) {
+	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']):not([data-theme='tactical']):not([data-theme='synthwave']):not([data-theme='pixel']):not([data-theme='noir']):not([data-theme='blueprint']):not([data-theme='ember']):not([data-theme='sakura']) {
 		--paper: #111614;
 		--surface: #181f1c;
 		--surface-2: #1f2724;
@@ -214,6 +216,470 @@
 	--logo-dot: #c25f8f;
 	--shadow: 0 1px 2px rgb(46 36 24 / 8%), 0 6px 20px -12px rgb(46 36 24 / 28%);
 	color-scheme: light;
+}
+
+/* ==========================================================================
+   Catalog themes (src/lib/themePacks.ts): a whole look each. Colors first, then the
+   letters, corners, a drawn background and the logo. Fonts or corners picked in
+   Personalization still win (they sit on the page itself).
+   ========================================================================== */
+
+/* Tactical: red on navy, square and cut corners, tall condensed capitals. */
+:root[data-theme='tactical'] {
+	--paper: #0f1923;
+	--surface: #172430;
+	--surface-2: #1f2f3d;
+	--sunk: #0a121a;
+	--ink: #ece8e1;
+	--ink-soft: #a9b3bb;
+	--ink-faint: #6f7d88;
+	--rule: #253645;
+	--rule-firm: #36495b;
+	--good: #4fd1a5;
+	--good-bg: #12292a;
+	--warn: #f2c14e;
+	--warn-bg: #2a2416;
+	--logo-dot: #ff4655;
+	--display: 'Teko', 'Barlow', Impact, sans-serif;
+	--body: 'Barlow', system-ui, sans-serif;
+	--radius: 0px;
+	--radius-sm: 0px;
+	--shadow: 0 1px 0 rgb(0 0 0 / 40%), 0 10px 26px -14px rgb(0 0 0 / 85%);
+	color-scheme: dark;
+}
+:root[data-theme='tactical'] body {
+	background-image:
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 620 100' fill='%236fe3c6' fill-opacity='0.05'%3E%3Cpath transform='translate(0 0)' d='M20 0H76V17H27L17 27V73L27 83H76V100H20L0 80V20Z'/%3E%3Cpath transform='translate(88 0)' d='M0 100L31 0H49L18 100Z'/%3E%3Cpath transform='translate(88 0)' d='M53 0L84 100H66L44 29Z'/%3E%3Cpath transform='translate(184 0)' d='M0 0H76L70 17H6Z'/%3E%3Cpath transform='translate(184 0)' d='M29 17H47V100H29Z'/%3E%3Cpath transform='translate(272 0)' d='M0 100L31 0H49L18 100Z'/%3E%3Cpath transform='translate(272 0)' d='M53 0L84 100H66L44 29Z'/%3E%3Cpath transform='translate(368 0)' d='M0 0H18V83H64L58 100H0Z'/%3E%3Cpath transform='translate(444 0)' d='M0 0H64L84 20V100H20L0 80ZM17 17V73L27 83H67V27L57 17Z'/%3E%3Cpath transform='translate(540 0)' d='M20 0H80V17H27L17 27V73L27 83H63V62H44V46H80V100H20L0 80V20Z'/%3E%3C/svg%3E"),
+		radial-gradient(ellipse 80% 55% at 75% -10%, rgb(79 209 165 / 14%), transparent 70%),
+		linear-gradient(115deg, transparent 0 62%, rgb(255 70 85 / 7%) 62% 63.5%, transparent 63.5%),
+		linear-gradient(115deg, transparent 0 66%, rgb(255 70 85 / 4%) 66% 66.6%, transparent 66.6%),
+		repeating-linear-gradient(135deg, rgb(236 232 225 / 2.2%) 0 1px, transparent 1px 16px);
+	/* The big word sits low across the page, like the score screen's VICTORY behind the players. */
+	background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+	background-size: min(1400px, 92vw) auto, auto, auto, auto, auto;
+	background-position: center 92%, 0 0, 0 0, 0 0, 0 0;
+	background-attachment: fixed;
+}
+/* Beside the sidebar it fits the space right of it, so no letter hides under it (owner, 2026-12-10). */
+@media (min-width: 901px) {
+	:root[data-theme='tactical'] body:has(.app.beside-nav) {
+		background-size: min(1300px, calc(100vw - 300px)) auto, auto, auto, auto, auto;
+		background-position: right 32px bottom 8vh, 0 0, 0 0, 0 0, 0 0;
+	}
+}
+/* Thin marks down the right edge, as on a game's screen. */
+:root[data-theme='tactical'] body::after {
+	content: '';
+	position: fixed;
+	top: 0;
+	right: 6px;
+	width: 8px;
+	height: 100%;
+	pointer-events: none;
+	z-index: 1;
+	background: repeating-linear-gradient(to bottom, transparent 0 70px, rgb(236 232 225 / 22%) 70px 72px);
+}
+:root[data-theme='tactical'] h1 {
+	color: #6fe3c6;
+}
+:root[data-theme='tactical'] ::selection {
+	background: #ff4655;
+	color: #fff;
+}
+:root[data-theme='tactical'] :is(h1, h2, h3) {
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	font-weight: 600;
+	line-height: 1;
+}
+:root[data-theme='tactical'] .btn {
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	font-weight: 600;
+}
+/* The main button: off-white with a thin frame round it; red when pointed at. */
+:root[data-theme='tactical'] .btn-primary {
+	background: #ece8e1;
+	border-color: #ece8e1;
+	color: #0f1923;
+	outline: 1px solid rgb(236 232 225 / 35%);
+	outline-offset: 3px;
+}
+:root[data-theme='tactical'] .btn-primary:hover {
+	background: #ff4655;
+	border-color: #ff4655;
+	color: #fff;
+	outline-color: rgb(255 70 85 / 45%);
+}
+:root[data-theme='tactical'] .card {
+	border-top: 2px solid rgb(236 232 225 / 45%);
+}
+
+/* Synthwave: neon on a night grid, round corners, glowing headings. */
+:root[data-theme='synthwave'] {
+	--paper: #160b2e;
+	--surface: #1f1240;
+	--surface-2: #2a1a52;
+	--sunk: #0f0721;
+	--ink: #f6ecff;
+	--ink-soft: #c4b2e6;
+	--ink-faint: #8b78b3;
+	--rule: #33215e;
+	--rule-firm: #4a3280;
+	--good: #2de2e6;
+	--good-bg: #10263a;
+	--warn: #ffcc4d;
+	--warn-bg: #2d2214;
+	--logo-dot: #2de2e6;
+	--display: 'Orbitron', 'Exo 2', sans-serif;
+	--body: 'Exo 2', system-ui, sans-serif;
+	--radius: 12px;
+	--radius-sm: 8px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 30px -14px rgb(255 79 216 / 35%);
+	color-scheme: dark;
+}
+:root[data-theme='synthwave'] body {
+	background-image:
+		radial-gradient(ellipse 60% 40% at 50% -6%, rgb(255 79 216 / 18%), transparent 70%),
+		linear-gradient(to top, rgb(45 226 230 / 7%) 1px, transparent 1px),
+		linear-gradient(to right, rgb(255 79 216 / 6%) 1px, transparent 1px);
+	background-size: 100% 100%, 56px 56px, 56px 56px;
+	background-attachment: fixed;
+}
+/* With the moving scene on (src/lib/themeScenes.ts), its own grid floor instead of squares over the sky. */
+:root.has-scene[data-theme='synthwave'] body {
+	background-image: radial-gradient(ellipse 60% 40% at 50% -6%, rgb(255 79 216 / 18%), transparent 70%);
+	background-size: auto;
+}
+:root[data-theme='synthwave'] :is(h1, h2) {
+	letter-spacing: 0.02em;
+	text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+:root[data-theme='synthwave'] .btn-primary {
+	box-shadow: 0 0 18px -4px var(--accent);
+}
+
+/* Arcade: green screen, pixel letters, scanlines. */
+:root[data-theme='pixel'] {
+	--paper: #050a06;
+	--surface: #0b140d;
+	--surface-2: #112015;
+	--sunk: #020503;
+	--ink: #c8ffd0;
+	--ink-soft: #84d494;
+	--ink-faint: #4f8a5c;
+	--rule: #173320;
+	--rule-firm: #24502f;
+	--good: #3dff6e;
+	--good-bg: #0c2413;
+	--warn: #ffd23d;
+	--warn-bg: #241f0c;
+	--logo-dot: #3dff6e;
+	--display: 'VT323', 'Share Tech Mono', ui-monospace, monospace;
+	--body: 'Share Tech Mono', ui-monospace, Consolas, monospace;
+	--radius: 0px;
+	--radius-sm: 0px;
+	--shadow: 0 0 0 1px rgb(61 255 110 / 8%), 0 10px 26px -16px rgb(61 255 110 / 30%);
+	color-scheme: dark;
+}
+:root[data-theme='pixel'] body {
+	background-image:
+		repeating-linear-gradient(0deg, rgb(0 0 0 / 28%) 0 1px, transparent 1px 3px),
+		radial-gradient(ellipse at center, rgb(61 255 110 / 5%), transparent 75%);
+	background-attachment: fixed;
+}
+:root[data-theme='pixel'] :is(h1, h2, h3) {
+	font-weight: 400;
+	letter-spacing: 0.04em;
+	text-shadow: 0 0 10px rgb(61 255 110 / 35%);
+}
+:root[data-theme='pixel'] h1 {
+	font-size-adjust: 0.62;
+}
+
+/* Noir: black and white film, gold, grain; pictures in grey until you point at them. */
+:root[data-theme='noir'] {
+	--paper: #0b0b0b;
+	--surface: #151515;
+	--surface-2: #1d1d1d;
+	--sunk: #050505;
+	--ink: #f2f0ea;
+	--ink-soft: #b5b2aa;
+	--ink-faint: #7a776f;
+	--rule: #262626;
+	--rule-firm: #3a3a3a;
+	--good: #cfc6a8;
+	--good-bg: #1d1b14;
+	--warn: #d4af37;
+	--warn-bg: #241f10;
+	--logo-dot: #d4af37;
+	--display: 'Playfair Display', Georgia, serif;
+	--body: 'Inter', system-ui, sans-serif;
+	--radius: 2px;
+	--radius-sm: 1px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 50%), 0 10px 28px -14px rgb(0 0 0 / 90%);
+	color-scheme: dark;
+}
+:root[data-theme='noir'] body {
+	background-image:
+		radial-gradient(ellipse at center, transparent 55%, rgb(0 0 0 / 55%)),
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
+	background-attachment: fixed;
+}
+:root[data-theme='noir'] :is(h1, h2) {
+	font-style: italic;
+	letter-spacing: 0;
+}
+:root[data-theme='noir'] .app img {
+	filter: grayscale(1);
+	transition: filter 0.3s ease;
+}
+:root[data-theme='noir'] .app :is(a, button, li):hover img {
+	filter: none;
+}
+
+/* Blueprint: white lines on drafting blue, stencil letters, a fine and a coarse grid; square corners. */
+:root[data-theme='blueprint'] {
+	--paper: #0f3460;
+	--surface: #143d6e;
+	--surface-2: #1a4a82;
+	--sunk: #0b2a4f;
+	--ink: #e8f1ff;
+	--ink-soft: #b4c8e6;
+	--ink-faint: #7f9cc4;
+	--rule: #2a5a92;
+	--rule-firm: #3f72ad;
+	--good: #7ee0b5;
+	--good-bg: #12405a;
+	--warn: #ffd23f;
+	--warn-bg: #2b3a4a;
+	--logo-dot: #ffd23f;
+	--display: 'Saira Stencil One', 'IBM Plex Sans', Impact, sans-serif;
+	--body: 'IBM Plex Sans', system-ui, sans-serif;
+	--radius: 3px;
+	--radius-sm: 2px;
+	--shadow: 0 0 0 1px rgb(232 241 255 / 10%), 0 10px 24px -14px rgb(0 0 0 / 60%);
+	color-scheme: dark;
+}
+:root[data-theme='blueprint'] body {
+	background-image:
+		linear-gradient(rgb(232 241 255 / 9%) 1px, transparent 1px),
+		linear-gradient(90deg, rgb(232 241 255 / 9%) 1px, transparent 1px),
+		linear-gradient(rgb(232 241 255 / 4%) 1px, transparent 1px),
+		linear-gradient(90deg, rgb(232 241 255 / 4%) 1px, transparent 1px),
+		radial-gradient(ellipse 90% 70% at 50% 30%, rgb(60 120 200 / 25%), transparent 75%);
+	background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px, auto;
+	background-attachment: fixed;
+}
+:root[data-theme='blueprint'] :is(h1, h2, h3) {
+	font-weight: 400;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+/* Cards drawn like a part on the sheet: a faint dashed outline. */
+:root[data-theme='blueprint'] .card {
+	border-style: dashed;
+	border-color: rgb(232 241 255 / 22%);
+}
+:root[data-theme='blueprint'] .btn-primary {
+	color: #0f3460;
+}
+:root[data-theme='blueprint'] ::selection {
+	background: #ffd23f;
+	color: #0f3460;
+}
+
+/* Ember: glowing orange on charcoal, sparks rising from the bottom, warm rounded corners. */
+:root[data-theme='ember'] {
+	--paper: #140d0a;
+	--surface: #1e1410;
+	--surface-2: #2a1c15;
+	--sunk: #0d0806;
+	--ink: #fff1e6;
+	--ink-soft: #d6b8a3;
+	--ink-faint: #9a7a66;
+	--rule: #33231a;
+	--rule-firm: #4d3324;
+	--good: #ffc15e;
+	--good-bg: #2b1d0e;
+	--warn: #ffd166;
+	--warn-bg: #2b2110;
+	--logo-dot: #ff7a1a;
+	--display: 'Bricolage Grotesque', system-ui, sans-serif;
+	--body: 'Bricolage Grotesque', system-ui, sans-serif;
+	--radius: 12px;
+	--radius-sm: 8px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 45%), 0 12px 30px -16px rgb(255 90 20 / 30%);
+	color-scheme: dark;
+}
+:root[data-theme='ember'] body {
+	background-image:
+		radial-gradient(circle at 18% 88%, rgb(255 140 40 / 55%) 0 1.5px, transparent 2.5px),
+		radial-gradient(circle at 63% 72%, rgb(255 190 90 / 45%) 0 1px, transparent 2px),
+		radial-gradient(circle at 82% 94%, rgb(255 110 30 / 50%) 0 1.5px, transparent 2.5px),
+		radial-gradient(circle at 41% 60%, rgb(255 170 70 / 30%) 0 1px, transparent 2px),
+		radial-gradient(ellipse 120% 55% at 50% 110%, rgb(255 90 20 / 22%), transparent 70%);
+	background-size: 230px 230px, 310px 310px, 190px 190px, 270px 270px, auto;
+	background-attachment: fixed;
+}
+/* With the moving scene on, the sparks rise there instead. */
+:root.has-scene[data-theme='ember'] body {
+	background-image: radial-gradient(ellipse 120% 55% at 50% 110%, rgb(255 90 20 / 22%), transparent 70%);
+	background-size: auto;
+}
+:root[data-theme='ember'] :is(h1, h2) {
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	background: linear-gradient(180deg, #ffd9a8 0%, #ff8a2a 60%, #ff4d1a 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+:root[data-theme='ember'] .btn-primary {
+	background: linear-gradient(180deg, #ff9a3c, #ff6a14);
+	border-color: #ff7a1a;
+	box-shadow: 0 0 20px -6px #ff7a1a;
+}
+:root[data-theme='ember'] ::selection {
+	background: #ff7a1a;
+	color: #140d0a;
+}
+
+/* Sakura: a purple night, a pale moon behind a cherry branch, soft rounded shapes. */
+:root[data-theme='sakura'] {
+	--paper: #190d22;
+	--surface: #25142f;
+	--surface-2: #321c3d;
+	--sunk: #12091a;
+	--ink: #fdebf1;
+	--ink-soft: #dabccd;
+	--ink-faint: #bd9db1;
+	--rule: #3d2448;
+	--rule-firm: #5a3866;
+	--good: #8fd0ac;
+	--good-bg: #182c25;
+	--warn: #ecbb6c;
+	--warn-bg: #332513;
+	--logo-dot: #ff9ab8;
+	--display: 'Kaisei Decol', Georgia, serif;
+	--body: 'Zen Maru Gothic', system-ui, sans-serif;
+	--radius: 16px;
+	--radius-sm: 11px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 14px 32px -16px rgb(0 0 0 / 75%);
+	/* Over the moving scene behind pages, so words over the moon stay easy to read. */
+	--scene-veil: linear-gradient(to bottom, rgb(25 12 34 / 36%) 0%, rgb(25 12 34 / 46%) 28%, rgb(25 12 34 / 76%) 56%, rgb(25 12 34 / 76%) 100%);
+	color-scheme: dark;
+}
+/* The same sky without the moving scene (the TV, the player, before it has loaded). */
+:root[data-theme='sakura'] body {
+	background-image: linear-gradient(to bottom, #140a22 0%, #2a1033 50%, #4b1a3f 100%);
+	background-attachment: fixed;
+}
+:root[data-theme='sakura'] .side {
+	background: linear-gradient(to bottom, rgb(22 11 33 / 90%) 0%, rgb(34 15 43 / 90%) 55%, rgb(50 20 50 / 90%) 100%);
+}
+:root[data-theme='sakura'] :is(h1, h2, h3) {
+	font-weight: 700;
+	letter-spacing: 0.01em;
+}
+:root[data-theme='sakura'] ::selection {
+	background: #ff9ab8;
+	color: #2a0f1c;
+}
+
+/* Each theme's Catalog logo, set in its own letters (src/lib/Wordmark.svelte). */
+.pack-logo {
+	display: inline-flex;
+	align-items: center;
+	white-space: nowrap;
+	color: var(--ink);
+	font-family: var(--display);
+	line-height: 1;
+}
+.pack-logo[data-pack='synthwave'] {
+	font-family: 'Orbitron', sans-serif;
+	font-weight: 800;
+	font-style: italic;
+	font-size: calc(var(--logo-h) * 0.82);
+	letter-spacing: 0.02em;
+	background: linear-gradient(180deg, #ffd6f6 0%, #ff4fd8 55%, #2de2e6 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	filter: drop-shadow(0 0 6px rgb(255 79 216 / 45%));
+}
+.pack-logo[data-pack='pixel'] {
+	font-family: 'Press Start 2P', monospace;
+	font-size: calc(var(--logo-h) * 0.6);
+	color: var(--logo-dot);
+	text-shadow: 0 0 8px rgb(61 255 110 / 55%);
+}
+.pack-logo[data-pack='pixel']::after {
+	content: '';
+	width: 0.6em;
+	height: 0.9em;
+	margin-left: 0.25em;
+	background: var(--logo-dot);
+	animation: pack-blink 1.1s steps(1) infinite;
+}
+@keyframes pack-blink {
+	50% { opacity: 0; }
+}
+.pack-logo[data-pack='noir'] {
+	font-family: 'Playfair Display', Georgia, serif;
+	font-style: italic;
+	font-weight: 600;
+	font-size: calc(var(--logo-h) * 1.02);
+	border-bottom: 0.06em solid var(--logo-dot);
+	padding-bottom: 0.04em;
+}
+.pack-logo[data-pack='sakura'] {
+	font-family: 'Kaisei Decol', Georgia, serif;
+	font-weight: 700;
+	font-size: calc(var(--logo-h) * 1.02);
+	color: var(--ink);
+	text-shadow: 0 0 3px rgb(25 12 34 / 85%), 0 1px 12px rgb(25 12 34 / 90%);
+}
+.pack-logo[data-pack='sakura']::after {
+	content: '';
+	width: 0.36em;
+	height: 0.36em;
+	margin-left: 0.1em;
+	margin-top: -0.5em;
+	border-radius: 70% 0 70% 0;
+	background: var(--logo-dot);
+	transform: rotate(-20deg);
+}
+.pack-logo[data-pack='blueprint'] {
+	position: relative;
+	font-family: 'Saira Stencil One', Impact, sans-serif;
+	font-size: calc(var(--logo-h) * 0.86);
+	letter-spacing: 0.08em;
+	color: var(--ink);
+	padding-bottom: 0.2em;
+}
+/* A dimension line under the word, with its end ticks, as on a drawing. */
+.pack-logo[data-pack='blueprint']::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0.08em;
+	bottom: 0;
+	height: 0.16em;
+	border-left: 0.06em solid var(--logo-dot);
+	border-right: 0.06em solid var(--logo-dot);
+	background: linear-gradient(var(--logo-dot), var(--logo-dot)) center / 100% 0.05em no-repeat;
+}
+.pack-logo[data-pack='ember'] {
+	font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+	font-weight: 800;
+	font-size: calc(var(--logo-h) * 1.02);
+	letter-spacing: -0.04em;
+	background: linear-gradient(180deg, #ffe0b0 0%, #ff8a2a 55%, #ff3d12 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	filter: drop-shadow(0 0 6px rgb(255 110 30 / 45%));
 }
 
 /* Text size (look.ts): everything sized in rem follows the page's own size. */
@@ -558,4 +1024,17 @@ html.pad .has-more:focus-within .more {
  */
 html.window-away {
 	--decor-play: paused;
+}
+
+/* Another language (Settings → Language): the page waits hidden until the root layout has put its
+   words in that language (src/lib/i18n/translate.ts takes data-translating off), and never longer
+   than 0.8 s, so a page whose script didn't run still shows. */
+@keyframes i18n-show {
+	to {
+		visibility: visible;
+	}
+}
+html[data-translating] body {
+	visibility: hidden;
+	animation: i18n-show 0s 0.8s forwards;
 }

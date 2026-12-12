@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { LANGUAGES as ALL_LANGUAGES } from '$lib/i18n/languages';
 	import { untrack } from 'svelte';
 	import WatchProgress from './WatchProgress.svelte';
 	import { page } from '$app/state';
@@ -244,13 +245,7 @@
 	 * This profile's audio language (src/lib/server/audioLanguage.ts): films and shows come dubbed
 	 * in it where Movy has a copy, the original otherwise.
 	 */
-	const LANGUAGES = [
-		{ code: '', name: 'Original' },
-		{ code: 'es', name: 'Spanish' },
-		{ code: 'fr', name: 'French' },
-		{ code: 'de', name: 'German' },
-		{ code: 'hi', name: 'Hindi' }
-	];
+	const LANGUAGES = [{ code: '', name: 'Original' }, ...ALL_LANGUAGES.filter((l) => l.code !== 'en').map((l) => ({ code: l.code as string, name: l.name }))];
 	let audioLanguage = $state('');
 	let audioSaved = $state(false);
 	$effect(() => {
@@ -370,7 +365,7 @@
 	<section class="card">
 		<div class="head"><h2>Audio language</h2></div>
 		<p class="muted">
-			For this profile. Plays dubbed where there's a copy in this language (often lower quality).
+			For this profile. Plays dubbed where there's a copy in this language (often lower quality). Subtitles and Catalog's own language are in Settings → Language.
 		</p>
 		<div class="inline-form">
 			<select bind:value={audioLanguage} onchange={saveAudioLanguage} aria-label="Audio language">
@@ -581,6 +576,27 @@
 		padding: 11px 0;
 		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
 		cursor: pointer;
+	}
+
+	/* Every dropdown the same width, so they line up down the card (they started wherever their
+	   row's words ended). */
+	.switch-row > select {
+		flex: 0 0 15rem;
+		width: 15rem;
+	}
+
+	/* A phone: the words over the dropdown, which gets the whole width ("1080p (Recommer" was cut). */
+	@media (max-width: 560px) {
+		.switch-row:has(> select) {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 8px;
+		}
+
+		.switch-row > select {
+			flex: none;
+			width: 100%;
+		}
 	}
 
 	.switch-row:first-child {

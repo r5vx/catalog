@@ -7,6 +7,7 @@
 	import TvRow from '$lib/tv/TvRow.svelte';
 	import TvCard from '$lib/tv/TvCard.svelte';
 	import { fromContinue, type Tile } from '$lib/tv/tiles';
+	import { relativeDay } from '$lib/relativeDay';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -83,8 +84,8 @@
 		el.addEventListener('catalog:tv-slide', move);
 		return () => el.removeEventListener('catalog:tv-slide', move);
 	};
-	const day = (date: string) => date === data.week.today ? 'Today'
-		: new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short' });
+	/** "Today", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts): a weekday alone read as last or next week. */
+	const day = (date: string) => relativeDay(date, data.week.today);
 	const short = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	function itemsFor(key: Name): Item[] {
 		const items = lists[key]?.items ?? [];

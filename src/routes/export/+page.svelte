@@ -60,7 +60,7 @@
 							<td class="num faint">{index + 1}</td>
 							<td>
 								{row.title}
-								{#if row.favorite}<span class="star" title="Favourite">★</span>{/if}
+								{#if row.favorite}<span class="star" title="Favorite">★</span>{/if}
 								{#if episode(row)}<span class="mark">{episode(row)}</span>{/if}
 							</td>
 							<td class="num">{row.year ?? '—'}</td>

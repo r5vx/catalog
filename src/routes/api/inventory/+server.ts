@@ -7,6 +7,7 @@ import { replayList } from '$lib/server/sources/replays';
 import { officialInventoryCounts } from '$lib/server/sources/official';
 import { tubiCatalogCounts } from '$lib/server/sources/tubi';
 import { xumoCatalogCounts } from '$lib/server/sources/xumo';
+import { kaaCatalogCount } from '$lib/server/sources/kickassanime';
 import type { RequestHandler } from './$types';
 
 /**
@@ -83,13 +84,14 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			const webtoonCount = krCount + cnCount;
 			return { mangaCount, webtoonCount, atsuCount, total: mangaCount + webtoonCount };
 		};
-		const [daddy, pluto, replays, tubi, xumo, mangaStats] = await Promise.allSettled([
+		const [daddy, pluto, replays, tubi, xumo, mangaStats, kaa] = await Promise.allSettled([
 			liveChannels(),
 			plutoLiveGuide(),
 			replayList(),
 			tubiCatalogCounts(),
 			xumoCatalogCounts(),
-			mangaTotals()
+			mangaTotals(),
+			kaaCatalogCount()
 		]);
 		const value = <T>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : undefined);
 		const m = value(mangaStats);
@@ -106,7 +108,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				'Manga & Webtoons': m && m.total > 0
 					? { manga: m.mangaCount, webtoons: m.webtoonCount, total: m.total }
 					: null,
-				...(m && m.atsuCount > 0 ? { Atsumaru: { titles: m.atsuCount } } : {})
+				...(m && m.atsuCount > 0 ? { Atsumaru: { titles: m.atsuCount } } : {}),
+				...(value(kaa) ? { KickAssAnime: { entries: value(kaa)! } } : {})
 			}
 		});
 	}

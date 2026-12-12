@@ -19,7 +19,7 @@
  * Each step is written to update.log.
  */
 const { net } = require('electron');
-const { spawn } = require('node:child_process');
+const { startHiddenFile } = require('./hiddenPowerShell.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -108,12 +108,10 @@ async function moveToThisAccount({ log, say, quit }) {
 
 		const logFile = path.join(require('electron').app.getPath('userData'), 'update.log');
 		log(`move: moving from ${dir} to just this account (${newExePath()}) with ${file}`);
-		spawn(
-			'powershell.exe',
-			['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', helper,
-				'-AppPid', String(process.pid), '-Dir', dir, '-Installer', installer, '-NewExe', newExePath(), '-Elevated', elevated, '-Log', logFile],
-			{ detached: true, stdio: 'ignore', windowsHide: true }
-		).unref();
+		// Started so it keeps going once Catalog has closed, and never `detached` (PowerShell started that
+		// way quits without running: electron/hiddenPowerShell.cjs).
+		const started = startHiddenFile(helper, ['-AppPid', String(process.pid), '-Dir', dir, '-Installer', installer, '-NewExe', newExePath(), '-Elevated', elevated, '-Log', logFile]);
+		if (!started) throw new Error("PowerShell couldn't be started");
 		say({ status: 'closing' });
 		setTimeout(quit, 1500);
 	} catch (error) {

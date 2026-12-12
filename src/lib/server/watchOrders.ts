@@ -297,11 +297,41 @@ async function askCollection(id: number): Promise<Collection | null | undefined>
 	return value;
 }
 
+/**
+ * Series TMDB keeps in more than one collection: prequels and spin-offs have their own, so The
+ * Hunger Games list had only the 4 main films (owner, 2026-12-11: "it should show all of them by
+ * default"). Each is one list, under its first collection's id, so a list already added picks up
+ * the rest by itself. The parts still open on their own, but aren't offered apart in searches.
+ */
+const JOINED: { name: string; ids: number[] }[] = [
+	{ name: 'The Hunger Games', ids: [131635, 1701563] }, // + The Hunger Games Prequel
+	{ name: 'Alien', ids: [8091, 135416, 1434946] }, // + Prometheus, Alien: Romulus
+	{ name: 'The Conjuring Universe', ids: [313086, 402074, 968052] }, // + Annabelle, The Nun
+	{ name: 'Rocky & Creed', ids: [1575, 553717] },
+	{ name: 'Despicable Me & Minions', ids: [86066, 544669] },
+	{ name: 'Harry Potter & Fantastic Beasts', ids: [1241, 435259] },
+	{ name: 'The Lord of the Rings & The Hobbit', ids: [119, 121938] },
+	{ name: 'Shrek & Puss in Boots', ids: [2150, 94602] }
+];
+/** The id a collection is listed under: its series' first collection when it's part of one. */
+const listedAs = (id: number) => JOINED.find((j) => j.ids.includes(id))?.ids[0] ?? id;
+
+/** A collection with the rest of its series (JOINED), in one list. */
+async function getSeries(id: number): Promise<Collection | null> {
+	const joined = JOINED.find((j) => j.ids[0] === id);
+	if (!joined) return getCollection(id);
+	const parts = await Promise.all(joined.ids.map(getCollection));
+	if (!parts[0]) return null;
+	const seen = new Set<string>();
+	const items = parts.flatMap((p) => p?.items ?? []).filter((item) => !seen.has(item.key) && seen.add(item.key));
+	return { name: joined.name, posterUrl: parts[0].posterUrl, votes: parts.reduce((sum, p) => sum + (p?.votes ?? 0), 0), items };
+}
+
 /** "mcu" for a hand-made list, "collection-10" for a TMDB collection. */
 export async function resolveOrder(id: string): Promise<{ name: string; items: ResolvedItem[] } | null> {
 	const collection = id.match(/^collection-(\d+)$/);
 	if (collection) {
-		const found = await getCollection(Number(collection[1]));
+		const found = await getSeries(Number(collection[1]));
 		return found ? { name: found.name, items: finish(found.items) } : null;
 	}
 	const list = orderBySlug(id);
@@ -330,7 +360,7 @@ async function listHits(lists: typeof WATCH_ORDERS): Promise<FranchiseHit[]> {
 
 /** Collections, most popular first. Ones with a single film, or hardly anyone's seen, are left out. */
 async function collectionHits(ids: number[]): Promise<FranchiseHit[]> {
-	const found = await inBatches(ids, 10, async (id) => ({ id, c: await getCollection(id) }));
+	const found = await inBatches([...new Set(ids.map(listedAs))], 10, async (id) => ({ id, c: await getSeries(id) }));
 	const curatedNames = new Set(WATCH_ORDERS.map((o) => normalizeTitle(o.name)));
 	return found
 		.filter(({ c }) => c && c.items.length > 1 && c.votes >= 30 && !curatedNames.has(normalizeTitle(c.name)))

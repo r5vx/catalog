@@ -14,7 +14,7 @@
  * passes it on (`/api/watch/relay`). That works the same on the desktop, a phone and the TV.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
-import { noteRefusal } from '../siteRefusals';
+import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 
 const BASE = 'https://aniwaves.ru';
 const PLAYER = 'https://play.echovideo.ru/';
@@ -69,17 +69,18 @@ async function ask<T>(path: string, referer = `${BASE}/`): Promise<T | null> {
 			signal: AbortSignal.timeout(12000)
 		});
 		if (!resp.ok) {
-			if (resp.status !== 404) noteRefusal('Aniwave');
+			if (REFUSING_STATUS.has(resp.status)) noteRefusal('Aniwave');
 			return null;
 		}
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
-			noteRefusal('Aniwave');
+			// Only the site's check page is a refusal; any other page is nothing found.
+			if (looksLikeCheck(await resp.text().catch(() => ''))) noteRefusal('Aniwave');
 			return null;
 		}
 		return (await resp.json()) as T;
 	} catch {
-		noteRefusal('Aniwave');
+		// (A slow or dropped answer isn't a refusal: siteRefusals.ts REFUSING_STATUS.)
 		return null;
 	}
 }

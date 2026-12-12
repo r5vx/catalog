@@ -378,7 +378,7 @@
 </script>
 
 <svelte:head>
-	<title>Catasong</title>
+	<title>Catasong · Catalog</title>
 </svelte:head>
 
 <svelte:window onkeydown={onPageKey} />

@@ -3,7 +3,7 @@
 // Run: node scripts/dev/replay-channel-ids.mjs  → writes src/lib/server/sources/replay-channels.json
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 const dir = new URL('../../src/lib/server/sources/', import.meta.url);
-const replays = JSON.parse(readFileSync(new URL('sports-replays.json', dir)));
+const replays = JSON.parse(readFileSync(new URL('../../data/sports-replays.json', import.meta.url)));
 const works = JSON.parse(readFileSync(new URL('official-works.json', dir))).filter((w) => w.type === 'replay');
 const src = readFileSync(new URL('replayRules.ts', dir), 'utf8');
 const groups = src.slice(src.indexOf('export const CHANNEL_GROUPS'), src.indexOf('export const sports ='));

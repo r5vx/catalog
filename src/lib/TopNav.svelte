@@ -8,6 +8,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { p } from '$lib/altText';
 	import Wordmark from '$lib/Wordmark.svelte';
+	import { themePack } from '$lib/themePacks';
 	import SectionNav from '$lib/SectionNav.svelte';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
@@ -50,7 +51,9 @@
 <header class="topnav" aria-label="Main navigation">
 	<div class="topnav-inner" class:wide>
 		<div class="topnav-left">
-			{#if pm}
+			{#if pm && themePack(page.data.theme)}
+				<a href="/?library=1" class="brand"><Wordmark height="1.55rem" text={p('Catalog')} /></a>
+			{:else if pm}
 				<a href="/?library=1" class="brand-words">{p('Catalog')}</a>
 			{:else}
 				<a href="/?library=1" class="brand" aria-label="Catalog"><Wordmark height="1.55rem" /></a>

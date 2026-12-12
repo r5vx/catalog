@@ -60,6 +60,7 @@
 
 	const SECTIONS: Section[] = [
 		{ href: '/settings/personalization', label: 'Personalization' },
+		{ href: '/settings/language', label: 'Language' },
 		{ href: '/settings/library', label: 'Library' },
 		{ href: '/settings/playback', label: 'Playback' },
 		{
@@ -84,7 +85,7 @@
 	 */
 	const atIndex = $derived(page.url.pathname === '/settings');
 
-	const current = $derived(sections.find((one) => page.url.pathname.startsWith(one.href)));
+	const current = $derived(SECTIONS.find((one) => page.url.pathname.startsWith(one.href)));
 
 	/**
 	 * With the menu beside the page, picking a section keeps the scroll where it is (the menu is
@@ -549,6 +550,15 @@
 		.panel.wide :global(.sections > .group-label) {
 			column-span: all;
 			break-after: avoid;
+		}
+		/*
+		 * The boxes in the columns lose their bottom margin where the columns end, so a full-width
+		 * box after them touched the one above (Personalization's Color and Theme, 2026-12-11):
+		 * it keeps the same gap above instead.
+		 */
+		.panel.wide :global(.sections > section:not(.wide-full) + section.wide-full),
+		.panel.wide :global(.sections > .card:not(.wide-full) + .wide-full) {
+			margin-top: 18px;
 		}
 	}
 

@@ -30,13 +30,21 @@
 	import { reportPageErrors, sendProblemReport, watchSlowPages } from '$lib/problemReport';
 	import { noteTvReopened } from '$lib/tvPlayback';
 	import { inkFor, DEFAULT_ACCENT } from '$lib/accent';
+	import { themePack } from '$lib/themePacks';
+	import ThemeScene from '$lib/ThemeScene.svelte';
+	import { isVideoBackground } from '$lib/background';
+	import { closeScenePreview, scenePreview } from '$lib/scenePreview.svelte';
+	import { gameSceneFor, hasScene } from '$lib/themeScenes';
+	import ContextMenu, { menuAt } from '$lib/ContextMenu.svelte';
 	import { applyCustomTheme } from '$lib/customTheme';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
+	import { profileBackdrop } from '$lib/profileBackdrop.svelte';
 	import { lookPreview } from '$lib/lookPreview.svelte';
 	import { shrinkForSharing } from '$lib/lookPictures';
 	import { invalidateAll } from '$app/navigation';
 	import { sendKeptPlaces } from '$lib/phoneKeep.svelte';
 	import { peekSwaps, startSwaps, stopSwaps } from '$lib/altSwap';
+	import { startTranslating, switchLanguage, translatingTo } from '$lib/i18n/translate';
 	import { listenForPeek, peek } from '$lib/altPeek.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -44,7 +52,8 @@
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
 
 	const preview = $derived(lookPreview.current);
-	const accent = $derived(preview?.accent || data?.accent || DEFAULT_ACCENT);
+	// A Catalog theme brings its own accent (src/lib/themePacks.ts); otherwise the one picked.
+	const accent = $derived(themePack(preview ? preview.theme : data?.theme)?.accent || preview?.accent || data?.accent || DEFAULT_ACCENT);
 	let keepingLook = $state(false);
 	async function keepPreviewedLook() {
 		if (!preview || keepingLook) return;
@@ -96,13 +105,18 @@
 	// The sidebar, when turned on: not over the player, the TV's own layout, or the pages before
 	// signing in.
 	const sideNav = $derived(
-		Boolean(data?.sideNav) && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker|login|welcome)(\/|$)/.test(page.url.pathname)
+		Boolean(data?.sideNav) && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles)(\/|$)/.test(page.url.pathname)
 	);
+	// The PIN lock, the first start and "Who's watching?" are whole screens of their own: no menus.
+	const bare = $derived(/^\/(login|welcome|profiles)(\/|$)/.test(page.url.pathname));
 
 	// The picture behind the pages, if one is picked (Settings → Personalization): not behind the
 	// player or the TV's own layout, which have their own pictures.
 	// While trying a friend's look, theirs (or none) instead of yours.
-	const ownOrPreviewed = $derived(preview && preview.background !== undefined ? preview.background : data?.background);
+	// A profile page with its own picture shows that one instead (src/lib/profileBackdrop.svelte.ts).
+	const ownOrPreviewed = $derived(
+		profileBackdrop.current ?? (preview && preview.background !== undefined ? preview.background : data?.background)
+	);
 	const background = $derived(
 		ownOrPreviewed && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
 	);
@@ -124,12 +138,111 @@
 			})();
 		}
 	});
-	const backgroundDim = $derived(backgroundPreview.dim ?? background?.dim ?? 0);
-	const backgroundBlur = $derived(backgroundPreview.blur ?? background?.blur ?? 0);
+	const backdrop = $derived(profileBackdrop.current);
+	const backgroundDim = $derived(backdrop ? backdrop.dim : (backgroundPreview.dim ?? background?.dim ?? 0));
+	const backgroundBlur = $derived(backdrop ? backdrop.blur : (backgroundPreview.blur ?? background?.blur ?? 0));
 	// Moved or zoomed in Settings → Personalization (src/lib/pictureFit.ts).
-	const backgroundFit = $derived(backgroundPreview.fit ?? background?.fit ?? null);
+	const backgroundFit = $derived(backdrop ? backdrop.fit : (backgroundPreview.fit ?? background?.fit ?? null));
 	$effect(() => {
 		document.documentElement.classList.toggle('has-background', Boolean(background));
+	});
+
+	/**
+	 * A background video plays only while it can be seen and motion isn't turned down
+	 * (Settings → Personalization, or the system's setting): paused, it shows its current picture.
+	 */
+	function pauseWhenStill(video: HTMLVideoElement) {
+		const root = document.documentElement;
+		const system = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const update = () => {
+			const still = document.hidden || system.matches || root.dataset.motion === 'reduced';
+			if (still) video.pause();
+			else void video.play().catch(() => {});
+		};
+		update();
+		document.addEventListener('visibilitychange', update);
+		system.addEventListener('change', update);
+		const watcher = new MutationObserver(update);
+		watcher.observe(root, { attributes: true, attributeFilter: ['data-motion'] });
+		return () => {
+			document.removeEventListener('visibilitychange', update);
+			system.removeEventListener('change', update);
+			watcher.disconnect();
+		};
+	}
+
+	// A Catalog theme's moving background (src/lib/themeScenes.ts): only in the browser, not on a
+	// TV (the Fire TV's page is slow to draw), and not where the picture behind the pages goes
+	// either (behind the player, the TV's own layout), nor over a picked background picture.
+	let sceneReady = $state(false);
+	// The theme the page shows right now: Settings switches it on the page at once, before saving
+	// (it took about 2 s to reach the saved data, owner 2026-12-11), so the scene follows the page.
+	let shownTheme = $state('');
+	onMount(() => {
+		sceneReady = !isTv();
+		const root = document.documentElement;
+		const follow = () => (shownTheme = root.dataset.theme ?? '');
+		follow();
+		const watcher = new MutationObserver(follow);
+		watcher.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+		return () => watcher.disconnect();
+	});
+	// The games' own moving backgrounds (src/lib/themeScenes.ts), over the theme's or your picture;
+	// right-click an empty part of a game's page to stop or start them (kept on this device).
+	const GAME_SCENES_KEY = 'catalog:game-scenes';
+	let gameScenesOff = $state(false);
+	let gameMenu = $state<{ x: number; y: number } | null>(null);
+	onMount(() => {
+		try {
+			gameScenesOff = localStorage.getItem(GAME_SCENES_KEY) === 'off';
+		} catch {}
+		const onMenu = (event: MouseEvent) => {
+			if (event.defaultPrevented || !gameSceneFor(location.pathname) || !sceneReady) return;
+			const target = event.target as Element | null;
+			if (target?.closest('a, button, input, textarea, select, img, video, [contenteditable], [role="menu"], .ctx-backdrop')) return;
+			gameMenu = menuAt(event, 1);
+		};
+		window.addEventListener('contextmenu', onMenu);
+		return () => window.removeEventListener('contextmenu', onMenu);
+	});
+	function setGameScenes(on: boolean) {
+		gameScenesOff = !on;
+		try {
+			if (on) localStorage.removeItem(GAME_SCENES_KEY);
+			else localStorage.setItem(GAME_SCENES_KEY, 'off');
+		} catch {}
+	}
+	const gameScene = $derived(sceneReady && !gameScenesOff && !scenePreview.active ? gameSceneFor(page.url.pathname) : null);
+	const sceneTheme = $derived.by(() => {
+		if (gameScene) return gameScene;
+		const t = shownTheme;
+		// Previewing a theme from Settings: its scene, even over your own background picture.
+		if (sceneReady && scenePreview.active && scenePreview.theme && hasScene(t)) return t;
+		if (!sceneReady || ownOrPreviewed || !hasScene(t)) return null;
+		return /^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? null : t;
+	});
+	// Settings' Preview (src/lib/scenePreview.svelte.ts): the theme put on the page for a moment,
+	// everything but the background hidden, and the page's own theme back afterwards.
+	$effect(() => {
+		if (!scenePreview.active) return;
+		const root = document.documentElement;
+		const before = root.dataset.theme;
+		if (scenePreview.theme) root.dataset.theme = scenePreview.theme;
+		root.classList.add('scene-preview');
+		root.classList.toggle('scene-preview-theme', Boolean(scenePreview.theme));
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') closeScenePreview();
+		};
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			root.classList.remove('scene-preview', 'scene-preview-theme');
+			if (before) root.dataset.theme = before;
+			else delete root.dataset.theme;
+		};
+	});
+	$effect(() => {
+		document.documentElement.classList.toggle('has-scene', Boolean(sceneTheme));
 	});
 
 	/** Written to the stop log (Settings → Playback) and sent as a problem report, to be looked into. */
@@ -156,6 +269,16 @@
 	$effect(() => {
 		const held = peek.held;
 		untrack(() => peekSwaps(held));
+	});
+
+	// The profile's language (Settings → Language): every line of every page in it (src/lib/i18n/translate.ts).
+	$effect(() => {
+		const words = page.data.language;
+		if (!words) return;
+		const app = words.app;
+		const dates = words.dates;
+		// Another language than the one on the page (a profile with its own): changed in place.
+		untrack(() => void (translatingTo() === app ? startTranslating(app, { dates }) : switchLanguage(app, { dates })));
 	});
 
 	// On a TV (the Fire TV app), the remote's arrows move around the page.
@@ -289,20 +412,37 @@
 		class="page-background"
 		class:blurred={backgroundBlur > 0}
 		aria-hidden="true"
-		style:background-image="url('{background.image}')"
+		style:background-image={isVideoBackground(background.image) ? null : `url('${background.image}')`}
 		style:filter={backgroundBlur > 0 ? `blur(${backgroundBlur}px)` : null}
 		style:--dim={backgroundDim / 100}
 		style:background-position={backgroundFit ? `${backgroundFit.x}% ${backgroundFit.y}%` : null}
 		style:transform={backgroundFit && backgroundFit.zoom !== 1 ? `scale(${backgroundFit.zoom})` : null}
 		style:transform-origin={backgroundFit ? `${backgroundFit.x}% ${backgroundFit.y}%` : null}
-	></div>
+	>
+		{#if isVideoBackground(background.image)}
+			<video
+				class="page-background-video"
+				src={background.image}
+				muted
+				loop
+				autoplay
+				playsinline
+				disablepictureinpicture
+				style:object-position={backgroundFit ? `${backgroundFit.x}% ${backgroundFit.y}%` : null}
+				{@attach pauseWhenStill}
+			></video>
+		{/if}
+	</div>
+{/if}
+{#if sceneTheme}
+	<ThemeScene theme={sceneTheme} />
 {/if}
 {#if sideNav}
 	<div style={accentCss}><SideNav /></div>
-{:else if !onWatch && !/^\/tv(\/|$)/.test(page.url.pathname)}
+{:else if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
 	<div style={accentCss}><TopNav wide={!!data?.wideLayout} /></div>
 {/if}
-<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:has-top-nav={!sideNav && !onWatch && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
+<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!sideNav && !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
 	<!-- Shows a click was heard while the next page loads; hidden for quick ones. -->
 	{#if navigating.to}
 		<div class="nav-progress" aria-hidden="true"></div>
@@ -340,6 +480,21 @@
 	<!-- Messages from friends and the room, bottom right, and "Ann started …: Join?" (lib/ChatOverlay.svelte). -->
 	<ChatOverlay />
 	<ConfirmDialog />
+	{#if gameMenu}
+		<ContextMenu
+			at={gameMenu}
+			items={[gameScenesOff ? { label: 'Play the moving background', run: () => setGameScenes(true) } : { label: 'Stop the moving background', run: () => setGameScenes(false) }]}
+			close={() => (gameMenu = null)}
+		/>
+	{/if}
+	{#if scenePreview.active}
+		<!-- Settings' Preview: a click anywhere, Esc or Close puts the pages back. -->
+		<button type="button" class="scene-preview-cover" aria-label="Close the preview" onclick={closeScenePreview}></button>
+		<div class="scene-preview-bar" role="status">
+			<span>{scenePreview.label}</span>
+			<button type="button" class="btn" onclick={closeScenePreview}>Close</button>
+		</div>
+	{/if}
 	<!-- "Rate it" after leaving the player (not over it, nor on a TV's screens). -->
 	{#if !/^\/(watch|tv)(\/|$)/.test(page.url.pathname)}<RatePrompt />{/if}
 	{#if preview}
@@ -373,6 +528,50 @@
 		inset: -48px;
 	}
 
+	/* Settings' Preview: only the background shows (the cover catches the click that closes it). */
+	:global(:root.scene-preview .app > :not(.scene-preview-cover):not(.scene-preview-bar)),
+	:global(:root.scene-preview nav.side),
+	:global(:root.scene-preview header.topnav) {
+		visibility: hidden;
+	}
+	:global(:root.scene-preview-theme .page-background) {
+		display: none;
+	}
+	.scene-preview-cover {
+		position: fixed;
+		inset: 0;
+		z-index: 900;
+		border: 0;
+		background: transparent;
+		cursor: zoom-out;
+	}
+	.scene-preview-bar {
+		position: fixed;
+		left: 50%;
+		bottom: 24px;
+		transform: translateX(-50%);
+		z-index: 901;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		padding: 8px 8px 8px 18px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--surface) 82%, transparent);
+		backdrop-filter: blur(10px);
+		border: 1px solid var(--rule);
+		box-shadow: var(--shadow);
+		color: var(--ink);
+		font-weight: 600;
+	}
+
+	.page-background-video {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
 	.page-background::after {
 		content: '';
 		position: absolute;
@@ -391,6 +590,13 @@
 	.app.wide {
 		max-width: none;
 		padding-inline: clamp(14px, 2.5vw, 40px);
+	}
+
+	/* The PIN lock, first start and "Who's watching?": the whole window, edge to edge. */
+	.app.bare,
+	.app.bare.wide {
+		max-width: none;
+		padding: 0;
 	}
 
 	/* Room for the sidebar, and the page centred in what's left. */

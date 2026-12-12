@@ -10,13 +10,13 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
  * Settings → Owner's inventory. ?view=status (the scan as it goes), report (counts, ?day=),
  * list (?source=&day=&kind=&search=&offset=), csv (the same list as a file).
  */
-export const GET: RequestHandler = ({ url, cookies }) => {
+export const GET: RequestHandler = async ({ url, cookies }) => {
 	requireOwner(cookies);
 	const view = url.searchParams.get('view') ?? 'status';
 	const asked = url.searchParams.get('day') ?? '';
 	const day = DAY.test(asked) ? asked : today();
 	if (view === 'status') return json(inventoryStatus(), fresh);
-	if (view === 'report') return json(inventoryReport(day), fresh);
+	if (view === 'report') return json(await inventoryReport(day), fresh);
 	const options = {
 		source: url.searchParams.get('source') ?? 'any',
 		day,

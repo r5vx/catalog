@@ -5,12 +5,14 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 </script>
 
-<svelte:head><title>Manual add · Catalog</title></svelte:head>
+<svelte:head><title>Add by hand · Catalog</title></svelte:head>
 
 <header>
-	<a href="/entry/new" class="back faint">&larr; Search instead</a>
-	<h1>Manual add</h1>
-	<p class="muted sub">Only the title is required.</p>
+	<div class="heading">
+		<h1>Add by hand</h1>
+		<a href="/entry/new" class="search-instead">Search instead</a>
+	</div>
+	<p class="sub">Only the title is needed.</p>
 </header>
 
 {#if form?.error}
@@ -26,25 +28,46 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		margin-bottom: 26px;
+		margin-bottom: 22px;
 	}
 
-	.back {
-		font-size: 0.85rem;
-		width: fit-content;
-	}
-
-	.back:hover {
-		color: var(--accent);
+	.heading {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px 16px;
 	}
 
 	h1 {
-		font-size: clamp(1.6rem, 4vw, 2.1rem);
+		margin: 0;
+		font-family: var(--display);
+		font-size: clamp(1.8rem, 4vw, 2.3rem);
+		font-weight: 700;
+	}
+
+	.search-instead {
+		display: inline-flex;
+		align-items: center;
+		height: 36px;
+		padding: 0 16px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		color: var(--ink-soft);
+		font-size: 0.85rem;
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	.search-instead:hover {
+		color: var(--ink);
+		border-color: var(--ink-soft);
 	}
 
 	.sub {
-		font-size: 0.92rem;
-		max-width: 58ch;
+		margin: 0;
+		font-size: 0.9rem;
+		color: var(--ink-faint);
 	}
 
 	.error {

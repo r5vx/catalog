@@ -41,7 +41,7 @@ import { confirmedVixsrc, vixsrcStream } from '$lib/server/sources/vixsrc';
 import { vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
-import { audioLanguage, audioLanguageName } from '$lib/server/audioLanguage';
+import { audioLanguage, audioLanguageName, dubLanguage, languagePrefs, subtitleLanguageName } from '$lib/server/audioLanguage';
 import type { FileOption } from '$lib/server/showbox';
 import { nyaaCopy, nyaaOn } from '$lib/server/sources/nyaa';
 import { xumoFilm, withXumo } from '$lib/server/sources/xumo';
@@ -639,7 +639,10 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			febboxAccount: febboxAccountsName(),
 			...(resumeShareKey ? { resumeShareKey, ...(resumeFid ? { resumeFid } : {}) } : {}),
 			episodes: epData,
-			audioLanguage: audioLanguageName(dub),
+			audioLanguage: audioLanguageName(dubLanguage()),
+			subtitleLanguage: subtitleLanguageName(),
+			subtitlesWhenForeign: languagePrefs().subtitlesWhenForeign,
+			subtitlesEnglishToo: languagePrefs().subtitlesEnglishToo,
 			debug: streamDebug,
 			posterUrl,
 			libraryEntry,
@@ -690,7 +693,10 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		hasToken: Boolean(febboxToken),
 		febboxAccount: febboxAccountsName(),
 		files,
-		audioLanguage: audioLanguageName(dub),
+		audioLanguage: audioLanguageName(dubLanguage()),
+			subtitleLanguage: subtitleLanguageName(),
+			subtitlesWhenForeign: languagePrefs().subtitlesWhenForeign,
+			subtitlesEnglishToo: languagePrefs().subtitlesEnglishToo,
 		debug: streamDebug,
 		posterUrl,
 		libraryEntry,

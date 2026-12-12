@@ -6,7 +6,7 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal } from '../siteRefusals';
+import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 
 const SITE = 'https://animesuge.cz';
 const PLAYER_ORIGIN = 'https://megaplay.buzz';
@@ -17,7 +17,7 @@ const MINUTE = 60 * 1000;
  * one refusal marks every answer for the next 10 minutes as refused, so the inventory scan rested
  * AnimeSuge most of the night (298 titles in 7 hours) while the site answered fine.
  */
-const BLOCKING = new Set([403, 429, 503]);
+const BLOCKING = REFUSING_STATUS;
 const HOUR = 60 * MINUTE;
 
 export const ANIMESUGE_HEADERS: Record<string, string> = {
@@ -57,12 +57,13 @@ async function ajaxJson<T>(path: string, referer = `${SITE}/`): Promise<T | null
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
 			// A web page instead of an answer: the site's check page is a refusal, anything else
 			// (an empty episode list's page) is only nothing found.
-			if (/Just a moment|cf-chl|challenge-platform/i.test((await resp.text().catch(() => '')).slice(0, 5000))) noteRefusal('AnimeSuge');
+			if (looksLikeCheck(await resp.text().catch(() => ''))) noteRefusal('AnimeSuge');
 			return null;
 		}
 		return (await resp.json()) as T;
 	} catch {
-		noteRefusal('AnimeSuge');
+		// A dropped connection or a slow answer isn't the site turning Catalog away: counting it as
+		// one hid AnimeSuge for the next 10 minutes and sent a "refused" problem report (2026-12-11).
 		return null;
 	}
 }
@@ -127,7 +128,8 @@ export async function animesugeShowInfo(slug: string): Promise<{ id: number; sta
 		showInfoCache.set(slug, { until: Date.now() + 7 * 24 * HOUR, info });
 		return info;
 	} catch {
-		noteRefusal('AnimeSuge');
+		// A dropped connection or a slow answer isn't the site turning Catalog away: counting it as
+		// one hid AnimeSuge for the next 10 minutes and sent a "refused" problem report (2026-12-11).
 		return null;
 	}
 }

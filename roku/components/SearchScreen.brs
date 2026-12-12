@@ -14,6 +14,7 @@ sub init()
     m.asked = ""
     gridLook()
     m.global.observeFieldScoped("look", "gridLook")
+    translateLabels(m.top)
 end sub
 
 sub gridLook()
@@ -40,11 +41,11 @@ sub search()
     if Len(words) < 2 then
         m.results.visible = false
         m.status.visible = true
-        m.status.text = "Type a film, show or anime."
+        m.status.text = loc("Type a film, show or anime.")
         return
     end if
     m.asked = words
-    m.status.text = "Searching…"
+    m.status.text = loc("Searching…")
     m.searchAsk = api("/api/search", { q: words }, "onResults")
 end sub
 
@@ -56,7 +57,7 @@ sub onResults(event as Object)
     if not answer.ok then
         m.results.visible = false
         m.status.visible = true
-        m.status.text = "Catalog didn't answer. Try again."
+        m.status.text = loc("Catalog didn't answer. Try again.")
         return
     end if
     content = CreateObject("roSGNode", "ContentNode")
@@ -71,7 +72,7 @@ sub onResults(event as Object)
     m.results.content = content
     m.results.visible = content.getChildCount() > 0
     m.status.visible = not m.results.visible
-    if not m.results.visible then m.status.text = "Nothing found for " + Chr(34) + m.asked + Chr(34) + "."
+    if not m.results.visible then m.status.text = loc("Nothing found for ") + Chr(34) + m.asked + Chr(34) + "."
 end sub
 
 sub onPick()

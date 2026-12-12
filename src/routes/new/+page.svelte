@@ -15,6 +15,7 @@
 	import type { ContinueItem } from '$lib/server/db/queries';
 	import { onMount, type ComponentProps } from 'svelte';
 	import type { PageData } from './$types';
+	import { relativeDay } from '$lib/relativeDay';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, homeSectionName, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
 
@@ -95,12 +96,13 @@
 	};
 	const short = (d: string) => asDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	const daysFrom = (d: string) => Math.round((asDate(d).getTime() - asDate(data.week.today).getTime()) / 86_400_000);
-	/** "Today", "Yesterday", "Tomorrow", else the weekday ("Tuesday"). */
-	function dayName(d: string): string {
+	/** On a poster or a list: "Today", "Yesterday", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts). */
+	const dayName = (d: string) => relativeDay(d, data.week.today);
+	/** A day of the anime week strip, which shows its date beside it: "Today", "Yesterday", else the weekday. */
+	function stripDay(d: string): string {
 		const n = daysFrom(d);
 		if (n === 0) return 'Today';
 		if (n === -1) return 'Yesterday';
-		if (n === 1) return 'Tomorrow';
 		return asDate(d).toLocaleDateString('en-US', { weekday: 'long' });
 	}
 
@@ -210,10 +212,19 @@
 			body: JSON.stringify({ action: 'hideTitle', title, hidden })
 		}).catch(() => {});
 	}
-	let readingCtx = $state<{ x: number; y: number; title: string; href: string } | null>(null);
-	function openReadingCtx(e: MouseEvent, title: string, href: string) {
+	let readingCtx = $state<{ x: number; y: number; key: string; title: string; href: string } | null>(null);
+	/** Off this row only: it stays in the library with its status and read chapters. */
+	async function removeReading(series: string) {
+		await fetch('/api/manga/reading', {
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ series })
+		}).catch(() => {});
+		invalidateAll();
+	}
+	function openReadingCtx(e: MouseEvent, key: string, title: string, href: string) {
 		e.preventDefault();
-		readingCtx = { x: e.clientX, y: e.clientY, title, href };
+		readingCtx = { x: e.clientX, y: e.clientY, key, title, href };
 	}
 	function closeReadingCtx() {
 		readingCtx = null;
@@ -286,7 +297,7 @@
 		{#each reading as item (item.key)}
 			{@const href = withBack(item.href, '/new')}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div oncontextmenu={(e) => openReadingCtx(e, item.title, href)}>
+			<div oncontextmenu={(e) => openReadingCtx(e, item.key, item.title, href)}>
 				<MangaCard title={item.title} cover={item.cover} fallbackCover={item.fallbackCover} {href} subtitle={item.subtitle} progress={item.progress} />
 			</div>
 		{/each}
@@ -324,7 +335,7 @@
 			{rHidden ? 'Show to friends' : 'Hide from friends'}
 		</button>
 		<hr />
-		<button type="button" class="cw-ctx-danger" onclick={async () => { const t = readingCtx!.title; closeReadingCtx(); await fetch('/api/manga', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: t }) }).catch(() => {}); invalidateAll(); }}>
+		<button type="button" class="cw-ctx-danger" onclick={() => { void removeReading(readingCtx!.key); closeReadingCtx(); }}>
 			Remove from Continue reading
 		</button>
 	</div>
@@ -395,7 +406,7 @@
 				{#each days as d (d)}
 					{@const that = anime.filter((a) => a.date === d)}
 					<div class="day" class:today={d === data.week.today}>
-						<p class="day-name">{dayName(d)}<span>{short(d)}</span></p>
+						<p class="day-name">{stripDay(d)}<span>{short(d)}</span></p>
 						{#each openDays.includes(d) ? that : that.slice(0, 6) as item (item.key)}
 							<a class="ep" href={item.href} title={item.title}>
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{/if}
@@ -463,10 +474,16 @@
 
 <style>
 	:global(.has-top-nav) .home-back,
-	:global(.has-top-nav) .home-shortcuts,
-	:global(.app.beside-nav) .home-back,
-	:global(.app.beside-nav) .home-shortcuts {
+	:global(.has-top-nav) .home-shortcuts {
 		display: none;
+	}
+	/* The sidebar is only there from 901px; below that (phones, small windows) Home needs its own
+	   shortcuts, or it had no way to anywhere else. */
+	@media (min-width: 901px) {
+		:global(.app.beside-nav) .home-back,
+		:global(.app.beside-nav) .home-shortcuts {
+			display: none;
+		}
 	}
 	.home-top {
 		position: relative;
@@ -482,8 +499,9 @@
 	:global(.app.beside-nav) .home-top {
 		margin-inline: -20px;
 	}
+	/* The layout's .app.wide padding, which shrinks with the window. */
 	:global(.app.beside-nav.wide) .home-top {
-		margin-inline: -40px;
+		margin-inline: calc(-1 * clamp(14px, 2.5vw, 40px));
 	}
 	:global(body) {
 		overflow-x: clip;
@@ -506,7 +524,7 @@
 	.home-shortcuts .btn { min-height: 36px; padding: 5px 10px; font-size: 0.85rem; }
 	@media (max-width: 900px) {
 		.home-back { grid-column: 1; }
-		.home-shortcuts { grid-area: 1 / 2; position: relative; inset: auto; align-self: start; margin-block: -5px; }
+		.home-shortcuts { grid-area: 1 / 2; position: relative; inset: auto; align-self: center; margin-block: 4px 0; }
 		.home-shortcuts .btn { width: 38px; min-height: 38px; padding: 0; }
 		.home-shortcuts .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	}

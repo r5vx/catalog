@@ -30,7 +30,8 @@ export function rollPicture(data: Uint8ClampedArray): 'names' | 'black' | null {
 
 /**
  * Where the roll begins (seconds), from pictures in time order with whether each looks like one:
- * the run of them that reaches the end, at least 30 s long, with no gap in the pictures over 25 s
+ * the run of them that reaches the end (or a minute of logos before it), at least 30 s and at most
+ * ROLL_LONGEST long, with no gap in the pictures over 25 s (45 s between two with names)
  * (where nothing is known), names in at least three, and at most one picture in a row that
  * doesn't look like one (a logo in colour), and only between two with names or in the last 40 s
  * (a studio logo closing the roll). It starts at its
@@ -45,13 +46,21 @@ export function rollStart(pictures: { at: number; kind: 'names' | 'black' | null
 	if (!pictures.length || duration <= 0) return null;
 	const last = pictures[pictures.length - 1];
 	if (duration - last.at > 30) return null;
+	// Studio logos in colour after the names, in the last minute: Mockingjay Part 1's roll ends at
+	// 2:02:03 and 40 s of logos follow (2026-12-10). Looked past, the roll is found before them.
+	let end = pictures.length - 1;
+	while (end > 0 && !pictures[end].kind && duration - pictures[end].at <= TAIL_LOGOS) end--;
 	let start: number | null = null;
 	let misses = 0;
 	let names = 0;
-	for (let i = pictures.length - 1; i >= 0; i--) {
+	for (let i = end; i >= 0; i--) {
 		const picture = pictures[i];
 		const after = pictures[i + 1];
-		if (after && after.at - picture.at > 25) break;
+		// (Names a little further apart are still one roll: Mockingjay's strip had none between
+		// 1:51:17 and 1:51:48, and 32 s from 1:53:11 to a picture with a speck of colour, then names.)
+		const gap = after ? after.at - picture.at : 0;
+		const namesAround = picture.kind === 'names' && (after?.kind === 'names' || pictures[i + 2]?.kind === 'names');
+		if (gap > 25 && !(gap <= 45 && namesAround)) break;
 		if (picture.kind) {
 			// Past one that doesn't look like a roll: only if it sat between two with names, or in the
 			// last 40 s (a studio's logo after the names).
@@ -65,6 +74,11 @@ export function rollStart(pictures: { at: number; kind: 'names' | 'black' | null
 	// Black before the first names is the story fading out.
 	if (start !== null) start = pictures.find((p) => p.at >= start! && p.kind === 'names')?.at ?? start;
 	// (Names in a few of them: a run of black alone is a dark scene, or the end of the file.)
-	if (start === null || names < 3 || duration - start < 30 || duration - start > 10 * 60) return null;
+	if (start === null || names < 3 || duration - start < 30 || duration - start > ROLL_LONGEST) return null;
 	return start;
 }
+
+/** A film's roll can run 12 minutes or more (Mockingjay Part 1: 11:38, then logos). */
+export const ROLL_LONGEST = 16 * 60;
+/** Colour pictures (logos) after the names, at most this close to the end, are looked past. */
+const TAIL_LOGOS = 60;

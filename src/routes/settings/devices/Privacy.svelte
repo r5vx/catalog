@@ -1,17 +1,21 @@
 <script lang="ts">
 	import type { PageData, ActionData } from './$types';
 
+	/** PIN lock: one card with its state, and the PIN box (to set, change or remove it). */
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	let changing = $state(false);
 </script>
 
-
-<section>
+<section class="card">
 	<div class="head">
-		<h2>PIN lock</h2>
-		<span class="pill" class:completed={data.pinSet}>{data.pinSet ? 'On' : 'Off'}</span>
+		<span class="lock" class:on={data.pinSet} aria-hidden="true">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" />{#if data.pinSet}<path d="M8 11V8a4 4 0 0 1 8 0v3" />{:else}<path d="M8 11V8a4 4 0 0 1 7.5-2" />{/if}</svg>
+		</span>
+		<div class="words">
+			<h2>PIN lock <span class="state" class:good={data.pinSet}>{data.pinSet ? 'On' : 'Off'}</span></h2>
+			<p class="muted">Asks for a PIN before another device can open Catalog.</p>
+		</div>
 	</div>
-
-	<p class="muted">Asks for a PIN before another device can open Catalog.</p>
 
 	{#if form?.pinError}
 		<p class="msg bad" role="alert">{form.pinError}</p>
@@ -20,101 +24,158 @@
 	{/if}
 
 	{#if data.pinSet}
-		<div class="saved-row">
-			<span class="muted">A PIN is set.</span>
+		<div class="row">
+			<button type="button" class="ghost" aria-expanded={changing} onclick={() => (changing = !changing)}>Change PIN</button>
 			<form method="POST" action="?/removePin">
-				<button type="submit" class="btn btn-danger">Remove PIN</button>
+				<button type="submit" class="danger">Remove PIN</button>
 			</form>
 		</div>
-		<details>
-			<summary>Change it</summary>
-			<form method="POST" action="?/savePin" class="inline-form">
-				<input type="password" name="pin" placeholder="New PIN" autocomplete="off" />
-				<button type="submit" class="btn btn-primary">Save</button>
+		{#if changing}
+			<form method="POST" action="?/savePin" class="pin-form">
+				<input type="password" name="pin" placeholder="New PIN" autocomplete="off" aria-label="New PIN" />
+				<button type="submit" class="primary">Save</button>
 			</form>
-		</details>
+		{/if}
 	{:else}
-		<form method="POST" action="?/savePin" class="inline-form">
-			<input
-				type="password"
-				name="pin"
-				placeholder="Choose a PIN (4+ characters)"
-				autocomplete="off"
-			/>
-			<button type="submit" class="btn">Set PIN</button>
+		<form method="POST" action="?/savePin" class="pin-form">
+			<input type="password" name="pin" placeholder="Choose a PIN (4+ characters)" autocomplete="off" aria-label="New PIN" />
+			<button type="submit" class="primary">Set PIN</button>
 		</form>
 	{/if}
 </section>
 
 <style>
-	section {
+	.card {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: 16px;
+		padding: 20px 22px;
+		border-radius: 16px;
+		border: 1px solid var(--rule);
+		background: var(--surface);
 	}
 
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		border-bottom: 1px solid var(--rule);
-		padding-bottom: 8px;
+		gap: 16px;
 	}
 
-	h2 {
-		font-size: 1.1rem;
-	}
-
-	.muted {
-		font-size: 0.93rem;
-		margin: 0;
-	}
-
-	.inline-form {
-		display: flex;
-		gap: 8px;
-		align-items: stretch;
-	}
-
-	.inline-form input {
-		flex: 1;
-		min-width: 0;
-	}
-
-	.saved-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-sm);
-		padding: 10px 14px;
-	}
-
-	.saved-row .muted {
-		font-size: 0.9rem;
-	}
-
-	details summary {
-		font-size: 0.87rem;
+	.lock {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		border-radius: 16px;
+		background: var(--surface-2);
 		color: var(--ink-soft);
-		cursor: pointer;
-		padding: 4px 0;
 	}
 
-	details summary:hover {
+	.lock.on {
+		background: var(--accent-bg);
 		color: var(--accent);
 	}
 
-	details .inline-form {
-		margin-top: 10px;
+	.lock svg {
+		width: 28px;
+		height: 28px;
+	}
+
+	.words {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	h2 {
+		margin: 0;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 1.1rem;
+	}
+
+	.state {
+		display: inline-flex;
+		align-items: center;
+		height: 22px;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		color: var(--ink-soft);
+		font-size: 0.74rem;
+		font-weight: 700;
+	}
+
+	.state.good {
+		color: var(--good);
+		background: color-mix(in srgb, var(--good) 14%, transparent);
+	}
+
+	.muted {
+		margin: 0;
+		color: var(--ink-soft);
+		font-size: 0.9rem;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+
+	.pin-form {
+		display: flex;
+		gap: 10px;
+		max-width: 480px;
+	}
+
+	.pin-form input {
+		flex: 1;
+		min-width: 0;
+		height: 44px;
+		padding: 0 18px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		background: var(--sunk);
+		color: var(--ink);
+		font: inherit;
+	}
+
+	.primary,
+	.ghost,
+	.danger {
+		height: 44px;
+		padding: 0 20px;
+		border-radius: 999px;
+		font: 600 0.9rem var(--body);
+		cursor: pointer;
+	}
+
+	.primary {
+		border: 0;
+		background: var(--accent);
+		color: var(--accent-ink, #141414);
+		font-weight: 700;
+	}
+
+	.ghost {
+		border: 1px solid var(--rule-firm);
+		background: none;
+		color: var(--ink);
+	}
+
+	.danger {
+		border: 1px solid color-mix(in srgb, #e5484d 60%, transparent);
+		background: none;
+		color: #e5484d;
 	}
 
 	.msg {
-		border-radius: var(--radius-sm);
-		padding: 9px 13px;
 		margin: 0;
+		border-radius: 12px;
+		padding: 9px 13px;
 		font-size: 0.89rem;
 	}
 
@@ -128,5 +189,9 @@
 		background: var(--good-bg);
 		border: 1px solid var(--good);
 		color: var(--good);
+	}
+
+	.state.good {
+		border: 0;
 	}
 </style>

@@ -349,6 +349,9 @@
 		w.type === 'manga'
 			? (w.episode ? `${w.title} · Ch. ${w.episode}` : w.title)
 			: (w.type === 'tv' && w.season ? `${w.title} S${w.season}E${w.episode}` : w.title);
+	/** The same in two parts: a card shortens a long title but always shows the chapter or episode. */
+	const place = (w: { type: string; season: number; episode: number }) =>
+		w.type === 'manga' ? (w.episode ? `Ch. ${w.episode}` : '') : w.type === 'tv' && w.season ? `S${w.season}E${w.episode}` : '';
 	const clock = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 </script>
 
@@ -431,7 +434,12 @@
 						<div class="about">
 							<a class="name" href="/friends/{friend.id}"><StyledName name={friend.name} look={friend.nameStyle ?? null} /></a>
 							{#if watching}
-								<span class="now"><span class="dot" aria-hidden="true"></span>{watching.type === 'manga' ? t('Reading') : t('Watching')} <strong>{label(watching)}</strong></span>
+								<span class="now" title={label(watching)}>
+									<span class="dot" aria-hidden="true"></span>
+									<span class="doing">{watching.type === 'manga' ? t('Reading') : t('Watching')}</span>
+									<strong class="now-title">{watching.title}</strong>
+									{#if place(watching)}<strong class="now-place">{place(watching)}</strong>{/if}
+								</span>
 							{/if}
 							{#if watching}
 								<div class="row">
@@ -661,6 +669,9 @@
 	.cards {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+		/* Every card the same height, whatever somebody is watching (owner, 2026-12-11: a friend
+		   reading something with a long title made their whole row nearly twice as tall). */
+		grid-auto-rows: 1fr;
 		gap: 12px;
 	}
 
@@ -669,8 +680,8 @@
 		display: flex;
 		align-items: center;
 		gap: 16px;
-		min-height: 104px;
-		padding: 14px 16px;
+		min-height: 124px;
+		padding: 12px 16px;
 		border: 1px solid var(--rule);
 		border-radius: var(--radius);
 		background: var(--sunk);
@@ -784,8 +795,40 @@
 		color: var(--accent);
 	}
 
+	/* On a card the name keeps clear of the invite button, and what they're watching is one line. */
+	.card .name {
+		padding-right: 36px;
+	}
+	/* (Cut only at the sides, so a name's glow still shows above and below it.) */
+	.card .name :global(.styled-name) {
+		margin-inline: -6px;
+		padding-inline: 6px;
+		max-width: calc(100% + 12px);
+		white-space: nowrap;
+		overflow-x: clip;
+		text-overflow: ellipsis;
+		vertical-align: bottom;
+	}
+
 	.now {
+		display: flex;
+		align-items: baseline;
+		gap: 5px;
+		min-width: 0;
 		font-size: 0.92rem;
+		white-space: nowrap;
+	}
+	.now > * {
+		flex: none;
+	}
+	.now .now-title {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.now .now-place::before {
+		content: '· ';
 	}
 
 	.dot {

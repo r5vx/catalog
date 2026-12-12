@@ -5,7 +5,7 @@
  * file starts the server quietly in the background, waits for it to answer,
  * and shows the window — so from your side it opens like any other program.
  */
-const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain, webContents } = require('electron');
 const { openMini, closeMini, isMiniContents } = require('./miniPlayer.cjs');
 const { DISCORD_CLIENT_ID, createPresence } = require('./discordPresence.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
@@ -105,13 +105,90 @@ app.on('child-process-gone', (_event, details) => {
 	if (details.reason === 'clean-exit' || quittingSafe()) return;
 	noteMainError(`${details.type} process gone: ${details.reason} (code ${details.exitCode})${details.name ? ` ${details.name}` : ''}`);
 });
+/**
+ * Each page's last real address: two out-of-memory crashes on 2026-12-10 said only "blank" (the
+ * page was parked on about:blank), so which hidden window it was couldn't be told.
+ */
+const lastAddress = new WeakMap();
+app.on('web-contents-created', (_event, contents) => {
+	const note = (_e, url) => {
+		try {
+			const u = new URL(url);
+			if (u.protocol === 'about:') return;
+			lastAddress.set(contents, u.protocol === 'file:' ? u.pathname.split('/').pop() : u.host + u.pathname);
+		} catch {}
+	};
+	contents.on('did-navigate', note);
+	contents.on('did-navigate-in-page', note);
+});
+/**
+ * Where a page is, for the log: Catalog's own pages by path, with what the player was playing
+ * (its title, channel or replay), other sites by host and path.
+ */
+function pagePlace(contents) {
+	try {
+		const url = new URL(contents.getURL());
+		if (url.protocol === 'about:') return `blank (last ${lastAddress.get(contents) ?? 'nothing'})`;
+		if (!/^(127\.0\.0\.1|localhost)$/.test(url.hostname)) return url.host + url.pathname;
+		if (url.pathname !== '/watch') return url.pathname;
+		const what = ['title', 'name', 'live', 'channel', 'replay', 'season', 'episode', 'source']
+			.map((key) => (url.searchParams.get(key) ? `${key}=${url.searchParams.get(key).slice(0, 60)}` : ''))
+			.filter(Boolean)
+			.join(' ');
+		return what ? `/watch (${what})` : '/watch';
+	} catch {
+		return '';
+	}
+}
+
+/*
+ * How much memory each page holds, looked at once a minute. The owner's player page ran out of
+ * memory 8 times in one night (2026-12-11, every 40 to 80 minutes) and nothing said how big it
+ * had grown or what it was playing. A page past 2.5 GB is written down (once per address), and
+ * a crash line says how big that page last was.
+ */
+const BIG_PAGE_KB = 2.5 * 1024 * 1024;
+const lastPageKb = new Map();
+const bigNoted = new Set();
+setInterval(() => {
+	try {
+		const byPid = new Map(webContents.getAllWebContents().map((c) => [c.getOSProcessId(), c]));
+		for (const metric of app.getAppMetrics()) {
+			if (metric.type !== 'Tab') continue;
+			const kb = metric.memory?.privateBytes || metric.memory?.workingSetSize || 0;
+			const contents = byPid.get(metric.pid);
+			if (!contents) continue;
+			lastPageKb.set(contents.id, kb);
+			const place = pagePlace(contents);
+			if (kb > BIG_PAGE_KB && !bigNoted.has(place)) {
+				bigNoted.add(place);
+				noteMainError(`page using ${(kb / 1048576).toFixed(1)} GB: ${place} · ${Math.round(os.freemem() / 1048576)} MB free`);
+			}
+		}
+	} catch {}
+}, 60_000).unref?.();
+
+/** The main window's page put back after a crash (at most 3 times in 10 minutes), so it isn't left blank. */
+const pageReloads = [];
 app.on('render-process-gone', (_event, contents, details) => {
 	if (details.reason === 'clean-exit' || quittingSafe()) return;
-	let where = '';
-	try {
-		where = new URL(contents.getURL()).pathname;
-	} catch {}
-	noteMainError(`page process gone: ${details.reason} (code ${details.exitCode}) ${where}`);
+	const where = pagePlace(contents);
+	// How full the computer was: an "oom" can be the whole computer out of memory, not only this page.
+	const free = `${Math.round(os.freemem() / 1048576)} MB free of ${Math.round(os.totalmem() / 1048576)}`;
+	const win = BrowserWindow.fromWebContents(contents);
+	const kind = win ? (win.isVisible() ? 'shown window' : 'hidden window') : contents.getType();
+	const size = lastPageKb.get(contents.id) ? ` · page was ${(lastPageKb.get(contents.id) / 1048576).toFixed(1)} GB a minute before` : '';
+	noteMainError(`page process gone: ${details.reason} (code ${details.exitCode}) ${where} · ${kind} · ${free}${size}`);
+	if (win && win === window && !win.isDestroyed()) {
+		const now = Date.now();
+		while (pageReloads.length && now - pageReloads[0] > 10 * 60_000) pageReloads.shift();
+		if (pageReloads.length < 3) {
+			pageReloads.push(now);
+			setTimeout(() => {
+				if (!contents.isDestroyed()) contents.reload();
+			}, 800);
+		}
+	}
 });
 
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,PlatformHEVCEncoderSupport');
@@ -2047,7 +2124,7 @@ function startServer() {
 			CATALOG_UPDATE_MODE: SOURCE_MODE ? 'source' : 'release',
 			// Packed alongside the app, so "what's new" works with no connection.
 			CATALOG_NOTES: path.join(__dirname, '..', 'RELEASE_NOTES.md'),
-			// "More like this" film data (data/README.md).
+			// "More like this" film data and the channels' replays list (data/README.md).
 			CATALOG_DATA: path.join(__dirname, '..', 'data'),
 			CATALOG_VERSION: app.getVersion(),
 			// Installed for all users: Windows asks before each install, so it can't happen by itself.

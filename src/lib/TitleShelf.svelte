@@ -1,16 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { wording } from '$lib/altText';
 	import { withBack } from '$lib/back';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { titleHref, watchHref, wantToWatch } from '$lib/friendLinks';
+	import { itemHref, placeTag, watchedDay, watchHref, wantToWatch } from '$lib/friendLinks';
 
 	/**
 	 * A row (or grid) of posters from a friend's profile or library: each opens the title's page,
 	 * and right-click offers Open, Watch and Add to Want to watch.
 	 */
 	/** `href`: where it opens instead of the title's page (its library page, on your own profile). */
-	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; status?: string; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; href?: string };
+	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; at?: number; status?: string; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; href?: string };
 
 	let {
 		items,
@@ -18,7 +19,8 @@
 		rows = 0,
 		hasMore = false,
 		onmore,
-		onadded
+		onadded,
+		when = false
 	}: {
 		items: Item[];
 		grid?: boolean;
@@ -31,6 +33,8 @@
 		hasMore?: boolean;
 		onmore?: () => void;
 		onadded?: (title: string, ok: boolean) => void;
+		/** Show when each was watched (Watched lately): Today, Yesterday, Nov 12. */
+		when?: boolean;
 	} = $props();
 
 	/** How many posters fit across: about 140 px each with the gaps. */
@@ -47,28 +51,18 @@
 		if (hasMore && items.length < columns * rowsShown) onmore?.();
 	}
 
-	function episodeTag(item: Item): string {
-		if (!item.episode) return '';
-		if (item.fromEpisode && (item.fromSeason !== item.season || item.fromEpisode !== item.episode)) {
-			return item.fromSeason === item.season
-				? `S${item.season}E${item.fromEpisode}–E${item.episode}`
-				: `S${item.fromSeason}E${item.fromEpisode}–S${item.season}E${item.episode}`;
-		}
-		return `S${item.season}E${item.episode}`;
-	}
-
 	/** Every poster carries the way back here, so the next page's Back returns to this profile. */
 	const here = $derived(page.url.pathname + page.url.search);
-	const link = (item: Item) => withBack(item.href ?? titleHref(item.key), here);
+	const link = (item: Item) => withBack(item.href ?? itemHref(item), here);
 
 	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
 
 	function open(event: MouseEvent, item: Item) {
 		const list: MenuItem[] = [
 			...(item.href ? [{ label: 'Open in library', run: () => goto(withBack(item.href!, here)) }] : []),
-			{ label: item.href ? 'Open title page' : 'Open', run: () => goto(withBack(titleHref(item.key), here)) },
-			...(item.type ? [{ label: 'Watch', run: () => goto(watchHref({ title: item.title, type: item.type!, year: item.year, season: item.season, episode: item.episode })) }] : []),
-			{ label: 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item.title, ok)) }
+			{ label: item.href ? 'Open title page' : 'Open', run: () => goto(withBack(itemHref(item), here)) },
+			...(item.type && item.type !== 'manga' ? [{ label: 'Watch', run: () => goto(watchHref({ title: item.title, type: item.type!, year: item.year, season: item.season, episode: item.episode })) }] : []),
+			{ label: item.type === 'manga' ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item.title, ok)) }
 		];
 		menu = { at: menuAt(event, list.length), items: list };
 	}
@@ -78,11 +72,12 @@
 	{#each shown as item (item.key)}
 		<li>
 			<a href={link(item)} oncontextmenu={(e) => open(e, item)} title={item.title}>
-				{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{:else}<span class="empty">{item.title}</span>{/if}
+				{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty">{item.title}</span>{/if}
 				<span class="name">{item.title}</span>
 				<span class="faint small">
-					{#if item.episode}<span class="episode tabular">{episodeTag(item)}</span> · {/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
+					{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{item.year ? ' · ' : ''}{/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
 				</span>
+				{#if when && item.at}<span class="faint small when">{watchedDay(item.at, (words) => wording(page.data.altMode, words))}</span>{/if}
 			</a>
 		</li>
 	{/each}
@@ -203,6 +198,10 @@
 
 	.rating {
 		color: var(--ink-soft);
+	}
+
+	.when {
+		margin-top: -2px;
 	}
 
 	.episode {

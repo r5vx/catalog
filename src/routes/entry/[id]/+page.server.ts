@@ -14,6 +14,7 @@ import { fetchDetails } from '$lib/server/metadata/details';
 import { searchAll } from '$lib/server/metadata';
 import { omdbConfigured } from '$lib/server/metadata/omdb';
 import { parseEntryForm } from '$lib/server/form';
+import { markEpisodesUpTo } from '$lib/server/episodesReached';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { safeBack } from '$lib/back';
 import { mangaForAnime } from '$lib/server/mangaMetadata';
@@ -109,6 +110,8 @@ export const actions: Actions = {
 		if (problem) return fail(400, { error: problem });
 
 		updateEntryDetails(Number(params.id), values);
+		// "Up to S2E3" marks the episodes before it watched (src/lib/server/episodesReached.ts).
+		if (values.lastSeason && values.lastEpisode) await markEpisodesUpTo(Number(params.id), values.lastSeason, values.lastEpisode).catch(() => 0);
 		return { saved: true };
 	},
 

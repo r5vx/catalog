@@ -4,12 +4,16 @@
 	import { enhance } from '$app/forms';
 	import { ACCENT_PRESETS } from '$lib/accent';
 	import { CUSTOM_COLOURS, THEME_COLOURS, applyCustomTheme, type CustomTheme } from '$lib/customTheme';
-	import { DEFAULT_DIM, MAX_DIM, MAX_BLUR } from '$lib/background';
+	import { DEFAULT_DIM, MAX_DIM, MAX_BLUR, isVideoBackground, videoStill } from '$lib/background';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
 	import { codeBox } from '$lib/codeBox.svelte';
 	import WordScramble from '$lib/WordScramble.svelte';
 	import { SORTS, SORT_GROUPS } from '$lib/constants';
-	import { catIconSvg, LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK, type CatIconStyle } from '$lib/logo';
+	import { LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK } from '$lib/logo';
+	import { DEFAULT_DESIGN, ICON_EXTRAS, ICON_FILLS, ICON_MARKS, ICON_RINGS, ICON_SHAPES, ICON_TOPPERS, iconSvgUrl, randomDesign, themeIconDesign, type IconDesign, type IconExtra } from '$lib/iconMaker';
+	import { THEME_PACKS, themePack, type ThemePack } from '$lib/themePacks';
+	import { paintPreview } from '$lib/themeScenes';
+	import { openScenePreview } from '$lib/scenePreview.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
@@ -188,8 +192,38 @@
 		const body = new FormData();
 		body.set('theme', value);
 		await fetch('?/saveTheme', { method: 'POST', body });
+		await followTheme(value);
 		await invalidateAll();
 	}
+
+	/**
+	 * A Catalog theme brings its logo and app icon: Logo and App icon switch to Theme logo and Theme
+	 * icon (owner, 2026-12-10: "make sure that the logo and app icons settings also change"). Any
+	 * other theme puts back Catalog's logo and the pink icon if the theme's were showing.
+	 */
+	async function followTheme(value: string) {
+		const pack = themePack(value);
+		if (pack) {
+			logoKind = 'theme';
+			await saveLogo({ kind: 'theme' }, false);
+			if (data.desktopApp) {
+				iconKind = 'theme';
+				iconPack = pack.value;
+				await saveIcon();
+			}
+			return;
+		}
+		if (logoKind === 'theme') {
+			logoKind = 'catalog';
+			await saveLogo({ kind: 'catalog' }, false);
+		}
+		if (data.desktopApp && iconKind === 'theme') {
+			iconKind = 'pink';
+			await saveIcon();
+		}
+	}
+	/** The Catalog themes (src/lib/themePacks.ts). */
+	const packs = THEME_PACKS;
 
 	/* ----------------------------------------------------------- custom theme */
 
@@ -281,6 +315,13 @@
 		return () => (backgroundPreview.fit = null);
 	});
 	let uploading = $state(false);
+	/** A background video's first moment as a picture, for Move & zoom. */
+	let bgStill = $state('');
+	$effect(() => {
+		const image = data.background?.image;
+		bgStill = '';
+		if (image && isVideoBackground(image)) void videoStill(image).then((still) => (bgStill = still));
+	});
 	let backgroundError = $state('');
 
 	async function saveBackground(fields: Record<string, string>) {
@@ -299,15 +340,22 @@
 		input.value = '';
 		if (!file) return;
 		backgroundError = '';
+		// A video makes a moving background (60 MB at most: the server takes 64 MB a request).
+		const video = /\.(mp4|webm)$/i.test(file.name);
 		// Checked here, so the message is about the picture's real size.
-		if (file.size > 20 * 1024 * 1024) {
+		if (!video && file.size > 20 * 1024 * 1024) {
 			backgroundError = 'That picture is larger than 20 MB.';
+			return;
+		}
+		if (video && file.size > 60 * 1024 * 1024) {
+			backgroundError = 'That video is larger than 60 MB.';
 			return;
 		}
 		uploading = true;
 		try {
 			const body = new FormData();
 			body.set('file', file);
+			if (video) body.set('video', '1');
 			const resp = await fetch('/api/media', { method: 'POST', body });
 			if (!resp.ok) {
 				backgroundError = 'That picture could not be used.';
@@ -345,7 +393,7 @@
 	let logoDrag: { x: number; y: number; fromX: number; fromY: number; width: number; height: number } | null = null;
 
 	/** Saves the logo with any of its parts changed, then every page shows it. */
-	async function saveLogo(change: { kind?: string; words?: string; image?: string; dot?: string }) {
+	async function saveLogo(change: { kind?: string; words?: string; image?: string; dot?: string }, refresh = true) {
 		logoError = '';
 		const body = new FormData();
 		body.set('kind', change.kind ?? logoKind);
@@ -358,13 +406,13 @@
 		const resp = await fetch('?/saveLogo', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
 		const answer = await resp.json().catch(() => null);
 		if (answer?.type !== 'success') logoError = "That logo couldn't be saved.";
-		await invalidateAll();
+		if (refresh) await invalidateAll();
 	}
 
-	function chooseLogoKind(kind: 'catalog' | 'words' | 'picture') {
+	function chooseLogoKind(kind: 'catalog' | 'cat' | 'words' | 'picture' | 'theme') {
 		logoKind = kind;
 		// Words and a picture are saved once there are words or a picture to show.
-		if (kind === 'catalog' || (kind === 'words' && logoWords.trim()) || (kind === 'picture' && data.logo.image)) void saveLogo({ kind });
+		if (kind === 'catalog' || kind === 'cat' || kind === 'theme' || (kind === 'words' && logoWords.trim()) || (kind === 'picture' && data.logo.image)) void saveLogo({ kind });
 	}
 
 	/** A picture of your own, stored on this computer like the background. */
@@ -400,32 +448,57 @@
 	let iconColor = $state(untrack(() => data.appIcon.color));
 	let iconImage = $state(untrack(() => data.appIcon.image));
 	let iconRound = $state(untrack(() => data.appIcon.round));
-	let iconCatStyle = $state<CatIconStyle>(untrack(() => data.appIcon.catStyle ?? 'neon'));
 	let iconFit = $state(untrack(() => data.appIcon.fit));
+	let iconPack = $state(untrack(() => data.appIcon.pack ?? ''));
+	/** The theme whose icon Theme icon draws: the one picked, else the one in use. */
+	const iconTheme = $derived(themePack(iconPack) ?? themePack(theme));
 	let iconError = $state('');
 	let iconBusy = $state(false);
 	let iconSaved = $state(false);
 
-	const CAT_ICON_STYLES: { id: CatIconStyle; label: string }[] = [
-		{ id: 'neon', label: 'Neon Dark' },
-		{ id: 'minimal', label: 'Minimalist' },
-		{ id: 'mochi', label: 'Mochi Pink' }
-	];
-	const catSvgUrl = (style: CatIconStyle) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(catIconSvg(style))}`;
+	/*
+	 * The icon maker (src/lib/iconMaker.ts). Changes show at once in the preview; "Use this icon"
+	 * saves it, so trying things out doesn't make Windows redraw the taskbar each time.
+	 */
+	let design = $state<IconDesign>(untrack(() => ({ ...(data.appIcon.design ?? DEFAULT_DESIGN), extras: [...(data.appIcon.design?.extras ?? [])] })));
+	/** The design as last saved, to tell whether there's anything to use. */
+	let savedDesign = $state(untrack(() => JSON.stringify(data.appIcon.kind === 'made' ? data.appIcon.design : null)));
+	const designChanged = $derived(iconKind !== 'made' || JSON.stringify(design) !== savedDesign);
+	function setDesign(change: Partial<IconDesign>) {
+		design = { ...design, ...change };
+		iconSaved = false;
+	}
+	function toggleExtra(extra: IconExtra) {
+		setDesign({ extras: design.extras.includes(extra) ? design.extras.filter((e) => e !== extra) : [...design.extras, extra] });
+	}
+	/** Each option's own little picture: the icon as it is, with that one choice changed. */
+	const tryIt = (change: Partial<IconDesign>) => iconSvgUrl({ ...design, ...change });
+	const packsForIcons = THEME_PACKS;
 
-	/** The icon drawn at 256 px: a circle in the color, a cat icon, or the picture cut to a square (round or not). */
+	/**
+	 * The Make your own card shows a new random icon every couple of seconds (like Surprise me)
+	 * until it's picked; then it shows your icon. Picking it the first time starts from the one on show.
+	 */
+	let showcase = $state<IconDesign | null>(null);
+	const ownDesign = $derived(JSON.stringify(design) !== JSON.stringify({ ...DEFAULT_DESIGN, extras: [] }));
+	$effect(() => {
+		if (!data.desktopApp || iconKind === 'made') return;
+		showcase = randomDesign();
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced') return;
+		const timer = setInterval(() => {
+			if (!document.hidden) showcase = randomDesign();
+		}, 1800);
+		return () => clearInterval(timer);
+	});
+
+	/** The icon drawn at 256 px: the maker's design, a theme's icon, or the picture cut to a square (round or not). */
 	async function drawIcon(): Promise<string> {
 		const canvas = document.createElement('canvas');
 		canvas.width = canvas.height = 256;
 		const ctx = canvas.getContext('2d')!;
-		if (iconKind === 'color') {
-			ctx.fillStyle = iconColor;
-			ctx.beginPath();
-			ctx.arc(128, 128, 126, 0, Math.PI * 2);
-			ctx.fill();
-		} else if (iconKind === 'cat') {
+		if (iconKind === 'made' || (iconKind === 'theme' && iconTheme)) {
 			const img = new Image();
-			img.src = catSvgUrl(iconCatStyle);
+			img.src = iconSvgUrl(iconKind === 'made' ? design : themeIconDesign(iconTheme!.icon));
 			await img.decode();
 			ctx.drawImage(img, 0, 0, 256, 256);
 		} else {
@@ -455,13 +528,16 @@
 				body.set('color', iconColor);
 				body.set('image', iconImage);
 				body.set('round', iconRound ? '1' : '0');
-				body.set('catStyle', iconCatStyle);
 				body.set('fit', JSON.stringify(iconFit));
+				if (iconKind === 'theme' && iconTheme) body.set('pack', iconTheme.value);
+				if (iconKind === 'made') body.set('design', JSON.stringify(design));
 			}
 			const resp = await fetch('?/saveAppIcon', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
 			const answer = await resp.json().catch(() => null);
-			if (answer?.type === 'success') iconSaved = true;
-			else iconError = "That icon couldn't be saved.";
+			if (answer?.type === 'success') {
+				iconSaved = true;
+				savedDesign = JSON.stringify(iconKind === 'made' ? design : null);
+			} else iconError = "That icon couldn't be saved.";
 		} catch {
 			iconError = 'That picture could not be used.';
 		} finally {
@@ -471,8 +547,8 @@
 
 	/**
 	 * Makes Windows show the icon again: a fresh .ico under a new name, every shortcut pointed at it,
-	 * and Windows' icon cache told to reload (electron/appIcon.cjs). For when the taskbar or desktop
-	 * keeps the old one.
+	 * Windows' icon cache told to reload, then the taskbar restarted, since a pinned button keeps its
+	 * old picture until Explorer starts again (electron/appIcon.cjs).
 	 */
 	let iconRefreshing = $state(false);
 	let iconRefreshed = $state(false);
@@ -492,16 +568,13 @@
 		}
 	}
 
-	function chooseIconKind(kind: 'pink' | 'color' | 'picture' | 'cat') {
+	/** Pink and a theme's icon are used at once; the maker waits for Use this icon, a picture for a picture. */
+	function chooseIconKind(kind: 'pink' | 'picture' | 'theme' | 'made', pack = '') {
+		if (kind === 'made' && iconKind !== 'made' && !ownDesign && showcase) design = { ...showcase, extras: [...showcase.extras] };
 		iconKind = kind;
-		// A picture is saved once there is one.
-		if (kind !== 'picture' || iconImage) void saveIcon();
-	}
-
-	function chooseCatStyle(style: CatIconStyle) {
-		iconCatStyle = style;
-		iconKind = 'cat';
-		void saveIcon();
+		if (kind === 'theme') iconPack = pack || iconTheme?.value || '';
+		if (kind === 'pink' || kind === 'theme' || (kind === 'picture' && iconImage)) void saveIcon();
+		else iconSaved = false;
 	}
 
 	async function chooseIconPicture(event: Event) {
@@ -543,68 +616,12 @@
 
 <div class="sections">
 <div class="group-label">Appearance</div>
-<section style="--accent: {accent}">
-	<div class="head"><h2>Color</h2></div>
-	<p class="muted">Buttons, links and highlights.</p>
-
-	{#if form?.accentError}
-		<p class="msg bad" role="alert">{form.accentError}</p>
-	{:else if form?.accentOk}
-		<p class="msg good" role="status">{form.accentOk}</p>
-	{/if}
-
-	<form method="POST" action="?/saveAccent" class="accent-form">
-		<div class="swatches">
-			{#each ACCENT_PRESETS as preset (preset.value)}
-				<button
-					type="button"
-					class="swatch"
-					class:picked={accent.toLowerCase() === preset.value}
-					style="background: {preset.value}"
-					title={preset.name}
-					aria-label={preset.name}
-					onclick={() => pick(preset.value)}
-				></button>
-			{/each}
-		</div>
-
-		<div class="accent-row">
-			<input
-				type="color"
-				aria-label="Pick a color"
-				value={accent}
-				oninput={(e) => pick(e.currentTarget.value)}
-			/>
-
-			<!-- The submitted value: type or paste a hex here, or use the picker. -->
-			<input
-				type="text"
-				id="accentColor"
-				name="accentColor"
-				class="hex"
-				value={typed}
-				oninput={onHexInput}
-				spellcheck="false"
-				autocomplete="off"
-				maxlength="7"
-				placeholder="#e994c2"
-				aria-label="Color hex code"
-			/>
-
-			<button type="submit" class="btn btn-primary" disabled={!isHex(typed)}>Save color</button>
-		</div>
-
-		{#if typed && !isHex(typed)}
-			<p class="faint hint">Needs six characters, like <code>#7a5af5</code>.</p>
-		{/if}
-	</form>
-
-	<form method="POST" action="?/resetAccent">
-		<button type="submit" class="btn btn-danger">Back to the original</button>
-	</form>
-</section>
-
-<section>
+<!--
+	The whole width, first in Appearance (owner, 2026-12-11: the themes squeezed beside Color, with
+	the two boxes touching while everything else was spaced). Every card in a row is the same size
+	and every gap the same, the basic themes in one even row, the Catalog themes three a row.
+-->
+<section class="wide-full theme-section">
 	<div class="head"><h2>Theme</h2></div>
 	<p class="muted">Pick the background style.</p>
 
@@ -675,26 +692,125 @@
 			</div>
 		</div>
 	{/if}
+
+	<!-- Whole looks: colors, letters, corners, a drawn background and the logo (src/lib/themePacks.ts). -->
+	<p class="pack-title">Catalog themes</p>
+	<div class="pack-options">
+		{#each packs as t (t.value)}
+			{@render packCard(t)}
+		{/each}
+	</div>
+	{#if themePack(theme)}
+		<p class="faint pack-note">The theme brings its own highlight color, fonts, corners, logo and app icon; fonts or corners picked below, or another logo or icon, still win.</p>
+	{/if}
+</section>
+
+{#snippet packCard(t: ThemePack)}
+	<div class="pack-card-wrap">
+	<button type="button" class="pack-card" class:picked={theme === t.value} onclick={() => pickTheme(t.value)}>
+		<span class="pack-swatch" style:background={t.bg} style:color={t.ink} style:--ink={t.ink} style:--logo-dot={t.accent}>
+			<!-- A still of the theme's moving background (src/lib/themeScenes.ts). -->
+			<canvas class="pack-scene" width="320" height="184" aria-hidden="true" {@attach (c) => paintPreview(t.value, c)}></canvas>
+			{#if t.drawn}
+				<span class="pack-word pack-drawn-word" style:color={t.accent}><Wordmark height="1.5rem" themeLogo={t.value} /></span>
+			{:else}
+				<span class="pack-word"><Wordmark height="1.6rem" themeLogo={t.value} /></span>
+			{/if}
+			<span class="pack-bar" style:background={t.accent}></span>
+		</span>
+		<span class="pack-text">
+			<span class="theme-label">{t.label}</span>
+			<span class="theme-desc faint">{t.desc}</span>
+		</span>
+	</button>
+	<!-- The whole background on the whole window (src/lib/scenePreview.svelte.ts). -->
+	<button type="button" class="pack-preview" onclick={() => openScenePreview(t.value, t.label)}>Preview</button>
+	</div>
+{/snippet}
+
+<section style="--accent: {accent}">
+	<div class="head"><h2>Color</h2></div>
+	<p class="muted">Buttons, links and highlights.</p>
+
+	{#if form?.accentError}
+		<p class="msg bad" role="alert">{form.accentError}</p>
+	{:else if form?.accentOk}
+		<p class="msg good" role="status">{form.accentOk}</p>
+	{/if}
+
+	<form method="POST" action="?/saveAccent" class="accent-form">
+		<div class="swatches">
+			{#each ACCENT_PRESETS as preset (preset.value)}
+				<button
+					type="button"
+					class="swatch"
+					class:picked={accent.toLowerCase() === preset.value}
+					style="background: {preset.value}"
+					title={preset.name}
+					aria-label={preset.name}
+					onclick={() => pick(preset.value)}
+				></button>
+			{/each}
+		</div>
+
+		<div class="accent-row">
+			<input
+				type="color"
+				aria-label="Pick a color"
+				value={accent}
+				oninput={(e) => pick(e.currentTarget.value)}
+			/>
+
+			<!-- The submitted value: type or paste a hex here, or use the picker. -->
+			<input
+				type="text"
+				id="accentColor"
+				name="accentColor"
+				class="hex"
+				value={typed}
+				oninput={onHexInput}
+				spellcheck="false"
+				autocomplete="off"
+				maxlength="7"
+				placeholder="#e994c2"
+				aria-label="Color hex code"
+			/>
+
+			<button type="submit" class="btn btn-primary" disabled={!isHex(typed)}>Save color</button>
+		</div>
+
+		{#if typed && !isHex(typed)}
+			<p class="faint hint">Needs six characters, like <code>#7a5af5</code>.</p>
+		{/if}
+	</form>
+
+	<form method="POST" action="?/resetAccent">
+		<button type="submit" class="btn btn-danger">Back to the original</button>
+	</form>
 </section>
 
 <section>
 	<div class="head"><h2>Background</h2></div>
-	<p class="muted">A picture behind every page except the player.</p>
+	<p class="muted">A picture, GIF or video behind every page except the player.</p>
 
 	{#if backgroundError}<p class="msg bad" role="alert">{backgroundError}</p>{/if}
 
 	<div class="background-row">
 		{#if data.background}
-			<span class="background-thumb" style:background-image="url('{data.background.image}')">
+			<span class="background-thumb" style:background-image={isVideoBackground(data.background.image) ? null : `url('${data.background.image}')`}>
+				{#if isVideoBackground(data.background.image)}
+					<video class="background-thumb-video" src={data.background.image} muted loop autoplay playsinline></video>
+				{/if}
 				<span class="background-thumb-dim" style:opacity={dim / 100}></span>
 			</span>
 		{/if}
 		<div class="background-actions">
 			<label class="btn" class:disabled={uploading}>
 				{uploading ? 'Uploading…' : data.background ? 'Change picture' : 'Choose picture'}
-				<input type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.avif" onchange={choosePicture} disabled={uploading} hidden />
+				<input type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.mp4,.webm" onchange={choosePicture} disabled={uploading} hidden />
 			</label>
 			{#if data.background}
+				<button type="button" class="btn" onclick={() => openScenePreview(null, 'Background')}>Preview</button>
 				<button type="button" class="btn btn-danger" onclick={removeBackground}>Remove</button>
 			{/if}
 		</div>
@@ -728,7 +844,7 @@
 			</label>
 		</div>
 		<div class="adjust-row">
-			<PictureAdjust src={data.background.image} bind:fit={bgFit} aspect={screenAspect} width={280} onchange={(fit) => saveBackground({ fit: JSON.stringify(fit) })} />
+			<PictureAdjust src={isVideoBackground(data.background.image) ? bgStill : data.background.image} bind:fit={bgFit} aspect={screenAspect} width={280} onchange={(fit) => saveBackground({ fit: JSON.stringify(fit) })} />
 		</div>
 	{/if}
 </section>
@@ -744,6 +860,18 @@
 			<span class="logo-preview"><Wordmark height="1.4rem" catalog dot={logoDot} /></span>
 			<span class="layout-label">Catalog</span>
 		</button>
+		<button type="button" class="layout-card" class:picked={logoKind === 'cat'} onclick={() => chooseLogoKind('cat')}>
+			<span class="logo-preview"><Wordmark height="1.4rem" catalog ears dot={logoDot} /></span>
+			<span class="layout-label">Cat ears</span>
+		</button>
+		{#if themePack(theme) || logoKind === 'theme'}
+			<button type="button" class="layout-card" class:picked={logoKind === 'theme'} onclick={() => chooseLogoKind('theme')}>
+				<span class="logo-preview">
+					{#if themePack(theme)}<Wordmark height="1.4rem" themeLogo={theme} />{:else}<Wordmark height="1.4rem" catalog dot={logoDot} />{/if}
+				</span>
+				<span class="layout-label">Theme logo</span>
+			</button>
+		{/if}
 		<button type="button" class="layout-card" class:picked={logoKind === 'words'} onclick={() => chooseLogoKind('words')}>
 			<span class="logo-preview logo-words">{logoWords.trim() || 'Your words'}</span>
 			<span class="layout-label">Words</span>
@@ -756,10 +884,10 @@
 		</button>
 	</div>
 
-	{#if logoKind === 'catalog'}
+	{#if logoKind === 'catalog' || logoKind === 'cat'}
 		<div class="logo-row">
 			<input type="color" aria-label="Pick the dot's color" bind:value={logoDot} onchange={() => saveLogo({ dot: logoDot })} />
-			<span>Dot color</span>
+			<span>{logoKind === 'cat' ? 'Dot and ears color' : 'Dot color'}</span>
 			{#if data.logo.dot}
 				<button type="button" class="btn" onclick={() => { logoDot = PINK; void saveLogo({ dot: '' }); }}>Reset</button>
 			{/if}
@@ -828,46 +956,170 @@
 </section>
 
 {#if data.desktopApp}
-	<section>
+	<!-- The whole width: the maker needs room for its preview beside its choices. -->
+	<section class="wide-full icon-section">
 		<div class="head"><h2>App icon</h2></div>
 		<p class="muted">On the desktop shortcut, the Start menu, the taskbar and Catalog's windows.</p>
 
 		{#if iconError}<p class="msg bad" role="alert">{iconError}</p>{/if}
 
-		<div class="layout-options">
-			<button type="button" class="layout-card" class:picked={iconKind === 'pink'} onclick={() => chooseIconKind('pink')}>
-				<span class="icon-preview"><span class="icon-circle" style:background={PINK}></span></span>
-				<span class="layout-label">Pink circle</span>
+		<div class="icon-kinds">
+			<button type="button" class="icon-kind" class:picked={iconKind === 'pink'} onclick={() => chooseIconKind('pink')}>
+				<span class="icon-kind-pic"><span class="icon-circle" style:background={PINK}></span></span>
+				<span class="layout-label">Catalog</span>
 			</button>
-			<button type="button" class="layout-card" class:picked={iconKind === 'color'} onclick={() => chooseIconKind('color')}>
-				<span class="icon-preview"><span class="icon-circle" style:background={iconColor}></span></span>
-				<span class="layout-label">Color</span>
+			<button type="button" class="icon-kind" class:picked={iconKind === 'made'} onclick={() => chooseIconKind('made')}>
+				<span class="icon-kind-pic"><img src={iconSvgUrl(iconKind === 'made' ? design : (showcase ?? design))} alt="" /></span>
+				<span class="layout-label">Make your own</span>
 			</button>
-			<button type="button" class="layout-card" class:picked={iconKind === 'cat'} onclick={() => chooseIconKind('cat')}>
-				<span class="icon-preview"><img src={catSvgUrl(iconCatStyle)} alt="" /></span>
-				<span class="layout-label">Cat ears</span>
-			</button>
-			<button type="button" class="layout-card" class:picked={iconKind === 'picture'} onclick={() => chooseIconKind('picture')}>
-				<span class="icon-preview">
-					{#if iconImage}<img src={iconImage} alt="" class:round={iconRound} />{:else}<span class="faint">No picture yet</span>{/if}
+			<button type="button" class="icon-kind" class:picked={iconKind === 'picture'} onclick={() => chooseIconKind('picture')}>
+				<span class="icon-kind-pic">
+					{#if iconImage}<img src={iconImage} alt="" class:round={iconRound} />{:else}<span class="faint small">No picture</span>{/if}
 				</span>
 				<span class="layout-label">Picture</span>
 			</button>
 		</div>
 
-		{#if iconKind === 'color'}
-			<div class="logo-row">
-				<input type="color" aria-label="Pick the icon's color" bind:value={iconColor} onchange={saveIcon} />
-				<span>Circle color</span>
-			</div>
-		{:else if iconKind === 'cat'}
-			<div class="layout-options" style="margin-top: 10px;">
-				{#each CAT_ICON_STYLES as style (style.id)}
-					<button type="button" class="layout-card" class:picked={iconCatStyle === style.id} onclick={() => chooseCatStyle(style.id)}>
-						<span class="icon-preview"><img src={catSvgUrl(style.id)} alt={style.label} /></span>
-						<span class="layout-label">{style.label}</span>
-					</button>
-				{/each}
+		<!-- Any Catalog theme's icon, whichever theme is on. -->
+		<p class="pack-title">Theme icons</p>
+		<div class="theme-icons">
+			{#each packsForIcons as t (t.value)}
+				<button type="button" class="theme-icon" class:picked={iconKind === 'theme' && iconPack === t.value} onclick={() => chooseIconKind('theme', t.value)} title="{t.label}'s icon">
+					<img src={iconSvgUrl(themeIconDesign(t.icon))} alt="" />
+					<span class="theme-desc">{t.label}</span>
+				</button>
+			{/each}
+		</div>
+
+		{#if iconKind === 'made'}
+			<div class="maker">
+				<div class="maker-show">
+					<div class="maker-big"><img src={iconSvgUrl(design)} alt="Your icon" /></div>
+					<!-- As small as Windows shows it, on a dark and a light taskbar. -->
+					<div class="maker-sizes dark">
+						{#each [48, 32, 24, 16] as size (size)}<img src={iconSvgUrl(design)} alt="" width={size} height={size} />{/each}
+					</div>
+					<div class="maker-sizes light">
+						{#each [48, 32, 24, 16] as size (size)}<img src={iconSvgUrl(design)} alt="" width={size} height={size} />{/each}
+					</div>
+					<div class="maker-actions">
+						<button type="button" class="btn btn-primary" disabled={iconBusy || !designChanged} onclick={saveIcon}>
+							{iconBusy ? 'Saving…' : designChanged ? 'Use this icon' : 'In use'}
+						</button>
+						<button type="button" class="btn" onclick={() => { design = randomDesign(); iconSaved = false; }}>Surprise me</button>
+						<button type="button" class="btn" onclick={() => { design = { ...DEFAULT_DESIGN, extras: [] }; iconSaved = false; }}>Start over</button>
+					</div>
+				</div>
+
+				<div class="maker-controls">
+					<div class="maker-group">
+						<span class="maker-name">Shape</span>
+						<div class="maker-chips">
+							{#each ICON_SHAPES as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.shape === o.id} onclick={() => setDesign({ shape: o.id })} title={o.label}>
+									<img src={tryIt({ shape: o.id, mark: 'none', topper: 'none', extras: [] })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">Colors</span>
+						<div class="maker-colors">
+							<label class="maker-color"><input type="color" value={design.color} oninput={(e) => setDesign({ color: e.currentTarget.value, ...(design.topperColor === design.color ? { topperColor: e.currentTarget.value } : {}) })} />Main</label>
+							<label class="maker-color"><input type="color" value={design.color2} oninput={(e) => setDesign({ color2: e.currentTarget.value })} />Second</label>
+							<button type="button" class="btn small-btn" onclick={() => setDesign({ color: design.color2, color2: design.color })}>Swap</button>
+						</div>
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">Fill</span>
+						<div class="maker-chips">
+							{#each ICON_FILLS as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.fill === o.id} onclick={() => setDesign({ fill: o.id })} title={o.label}>
+									<img src={tryIt({ fill: o.id, mark: 'none', topper: 'none', extras: [] })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">Ring</span>
+						<div class="maker-chips">
+							{#each ICON_RINGS as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.ring === o.id} onclick={() => setDesign({ ring: o.id })} title={o.label}>
+									<img src={tryIt({ ring: o.id, mark: 'none', topper: 'none', extras: [] })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+						{#if design.ring !== 'none'}
+							<label class="maker-color"><input type="color" value={design.ringColor} oninput={(e) => setDesign({ ringColor: e.currentTarget.value })} />Ring color</label>
+						{/if}
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">In the middle</span>
+						<div class="maker-chips">
+							{#each ICON_MARKS as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.mark === o.id} onclick={() => setDesign({ mark: o.id })} title={o.label}>
+									<img src={tryIt({ mark: o.id, topper: 'none', extras: [] })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+						{#if design.mark !== 'none'}
+							<div class="maker-colors">
+								<label class="maker-color"><input type="color" value={design.markColor} oninput={(e) => setDesign({ markColor: e.currentTarget.value })} />Color</label>
+								{#if design.mark === 'letter'}
+									<input type="text" class="maker-letter" value={design.letter} maxlength="2" aria-label="The letter" oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) setDesign({ letter: [...v].slice(0, 2).join('') }); }} />
+								{/if}
+								<label class="maker-slider">Size<input type="range" min="40" max="140" step="5" value={design.markSize} oninput={(e) => setDesign({ markSize: Number(e.currentTarget.value) })} /></label>
+								<label class="maker-slider">Turn<input type="range" min="-45" max="45" step="5" value={design.markTurn} oninput={(e) => setDesign({ markTurn: Number(e.currentTarget.value) })} /></label>
+							</div>
+						{/if}
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">On top</span>
+						<div class="maker-chips">
+							{#each ICON_TOPPERS as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.topper === o.id} onclick={() => setDesign({ topper: o.id })} title={o.label}>
+									<img src={tryIt({ topper: o.id, mark: 'none', extras: [] })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+						{#if design.topper !== 'none'}
+							<label class="maker-color"><input type="color" value={design.topperColor} oninput={(e) => setDesign({ topperColor: e.currentTarget.value })} />Color</label>
+						{/if}
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">Extras</span>
+						<div class="maker-chips">
+							{#each ICON_EXTRAS as o (o.id)}
+								<button type="button" class="maker-chip" class:picked={design.extras.includes(o.id)} aria-pressed={design.extras.includes(o.id)} onclick={() => toggleExtra(o.id)} title={o.label}>
+									<img src={tryIt({ extras: [o.id], mark: 'none', topper: 'none' })} alt="" /><span>{o.label}</span>
+								</button>
+							{/each}
+						</div>
+						{#if design.extras.includes('badge')}
+							<label class="maker-color"><input type="color" value={design.badgeColor} oninput={(e) => setDesign({ badgeColor: e.currentTarget.value })} />Badge color</label>
+						{/if}
+					</div>
+
+					<div class="maker-group">
+						<span class="maker-name">Start from</span>
+						<div class="maker-chips">
+							<button type="button" class="maker-chip" onclick={() => { design = { ...DEFAULT_DESIGN, extras: [] }; iconSaved = false; }} title="Catalog">
+								<img src={iconSvgUrl(DEFAULT_DESIGN)} alt="" /><span>Catalog</span>
+							</button>
+							{#each packsForIcons as t (t.value)}
+								<button type="button" class="maker-chip" onclick={() => { design = themeIconDesign(t.icon); iconSaved = false; }} title={t.label}>
+									<img src={iconSvgUrl(themeIconDesign(t.icon))} alt="" /><span>{t.label}</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+				</div>
 			</div>
 		{:else if iconKind === 'picture'}
 			<div class="logo-row">
@@ -893,7 +1145,7 @@
 				{iconRefreshing ? 'Refreshing…' : 'Refresh icon'}
 			</button>
 			<span class="faint" role="status">
-				{iconRefreshed ? 'Refreshed.' : iconSaved ? 'Saved.' : 'If Windows still shows the old icon.'}
+				{iconRefreshed ? 'The taskbar restarts in a moment.' : iconSaved ? 'Saved.' : 'If Windows still shows the old icon. The taskbar goes away for a few seconds.'}
 			</span>
 		</div>
 	</section>
@@ -1655,11 +1907,52 @@
 		font-size: 0.85em;
 	}
 
+	/*
+	 * Theme cards: one size and one gap everywhere. The basic themes share the row evenly, and so
+	 * do the seven Catalog themes.
+	 */
+	.theme-section {
+		container-type: inline-size;
+	}
+
 	.theme-options {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-		margin-bottom: 14px;
+		display: grid;
+		width: 100%;
+		grid-template-columns: repeat(9, minmax(0, 1fr));
+		gap: 12px;
+	}
+	/* Not room for nine across: three rows of three, each card on its side. */
+	@container (max-width: 900px) {
+		.theme-options {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.theme-options .theme-card {
+			display: grid;
+			grid-template-columns: auto 1fr;
+			grid-template-rows: auto auto;
+			column-gap: 12px;
+			row-gap: 2px;
+			align-items: center;
+			padding: 10px 12px;
+			text-align: left;
+		}
+		.theme-options .theme-card > :first-child {
+			grid-row: span 2;
+		}
+	}
+	/* A phone: on their side the names were cut off ("Syster", "Midni"). Standing up, name only. */
+	@container (max-width: 520px) {
+		.theme-options .theme-card {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 6px;
+			padding: 12px 6px 10px;
+			text-align: center;
+		}
+		.theme-options .theme-desc {
+			display: none;
+		}
 	}
 
 	.theme-card {
@@ -1667,16 +1960,151 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 6px;
-		padding: 12px 16px;
+		padding: 14px 10px 12px;
 		border: 2px solid var(--rule);
 		border-radius: var(--radius);
 		background: var(--surface);
 		cursor: pointer;
-		min-width: 90px;
+		min-width: 0;
+		text-align: center;
 	}
 
 	.theme-card.picked {
 		border-color: var(--accent);
+	}
+
+	.pack-title {
+		margin: 26px 0 12px;
+		font-family: var(--body);
+		font-size: 0.85rem;
+		font-weight: 600;
+		letter-spacing: 0;
+		text-transform: none;
+		color: var(--ink-soft);
+	}
+
+	/* Seven Catalog themes: one row of seven when there's room, like the basic themes' row. */
+	.pack-options {
+		display: grid;
+		width: 100%;
+		grid-template-columns: repeat(7, minmax(0, 1fr));
+		gap: 12px;
+	}
+	@container (max-width: 900px) {
+		.pack-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+	}
+	@media (max-width: 560px) {
+		.pack-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	}
+
+	.pack-card {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+		padding: 10px;
+		border: 2px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		cursor: pointer;
+		text-align: left;
+		color: inherit;
+		font: inherit;
+		min-width: 0;
+	}
+
+	.pack-card-wrap {
+		position: relative;
+		display: grid;
+		min-width: 0;
+	}
+
+	/* Preview, over the corner of the card's picture; shown when the card is pointed at or reached by keyboard. */
+	.pack-preview {
+		position: absolute;
+		top: 16px;
+		right: 16px;
+		padding: 3px 9px;
+		border: 0;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 62%);
+		color: #fff;
+		font: inherit;
+		font-size: 0.72rem;
+		font-weight: 600;
+		cursor: pointer;
+		opacity: 0;
+		transition: opacity 0.15s ease;
+	}
+	.pack-card-wrap:hover .pack-preview,
+	.pack-preview:focus-visible {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.pack-preview {
+			opacity: 1;
+		}
+	}
+
+	.pack-card:hover {
+		border-color: var(--ink-faint);
+	}
+
+	.pack-card.picked {
+		border-color: var(--accent);
+	}
+
+	.pack-swatch {
+		position: relative;
+		width: 100%;
+		height: 92px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--rule-firm);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+	}
+
+	.pack-text {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 0 4px 2px;
+		min-width: 0;
+	}
+
+	.pack-scene {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+
+	.pack-word {
+		position: relative;
+		display: flex;
+		justify-content: center;
+		line-height: 1;
+		white-space: nowrap;
+		max-width: 86%;
+	}
+
+	.pack-bar {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 5px;
+	}
+
+	.pack-note {
+		margin: 14px 0 0;
+		font-size: 0.82rem;
+	}
+
+	.custom {
+		margin-top: 14px;
 	}
 
 	.theme-card:hover {
@@ -1823,6 +2251,7 @@
 		height: 36px;
 		border-radius: 50%;
 	}
+	.pack-drawn-word :global(.pack-drawn) { fill: currentColor; }
 
 	.icon-preview img {
 		width: 36px;
@@ -1834,6 +2263,180 @@
 	.icon-preview img.round {
 		border-radius: 50%;
 	}
+
+	/* App icon: the three kinds, the theme icons, then the maker. Same sizes and gaps as the themes. */
+	.icon-kinds {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 12px;
+		width: 100%;
+	}
+	.icon-kind {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		padding: 12px 14px;
+		border: 2px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		text-align: left;
+		min-width: 0;
+	}
+	.icon-kind:hover { border-color: var(--ink-faint); }
+	.icon-kind.picked { border-color: var(--accent); }
+	.icon-kind-pic {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 48px;
+		height: 48px;
+		flex: none;
+	}
+	.icon-kind-pic img,
+	.icon-kind-pic .icon-circle {
+		width: 44px;
+		height: 44px;
+		object-fit: cover;
+	}
+	.icon-kind-pic img.round { border-radius: 50%; }
+
+	.theme-icons {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+		gap: 12px;
+		width: 100%;
+	}
+	.theme-icon {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		padding: 12px 6px 10px;
+		border: 2px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		min-width: 0;
+	}
+	.theme-icon:hover { border-color: var(--ink-faint); }
+	.theme-icon.picked { border-color: var(--accent); }
+	.theme-icon img { width: 40px; height: 40px; }
+
+	.maker {
+		display: grid;
+		grid-template-columns: 260px minmax(0, 1fr);
+		gap: 24px;
+		margin-top: 22px;
+		padding-top: 22px;
+		border-top: 1px solid var(--rule);
+		width: 100%;
+	}
+	@media (max-width: 760px) {
+		.maker { grid-template-columns: 1fr; }
+	}
+	.maker-show {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 12px;
+		position: sticky;
+		top: 16px;
+		align-self: start;
+	}
+	/* A checkerboard behind the big one, so see-through parts show. */
+	.maker-big {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		aspect-ratio: 1;
+		border-radius: var(--radius);
+		border: 1px solid var(--rule);
+		background:
+			repeating-conic-gradient(color-mix(in srgb, var(--ink) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 20px 20px,
+			var(--sunk);
+	}
+	.maker-big img { width: 78%; height: 78%; }
+	.maker-sizes {
+		display: flex;
+		align-items: center;
+		justify-content: space-around;
+		padding: 10px;
+		border-radius: var(--radius-sm);
+	}
+	.maker-sizes.dark { background: #1c1c1c; }
+	.maker-sizes.light { background: #f0f0f0; }
+	.maker-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.maker-actions .btn-primary { flex: 1 1 100%; }
+
+	.maker-controls {
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+		min-width: 0;
+	}
+	.maker-group {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.maker-name {
+		font-size: 0.85rem;
+		font-weight: 600;
+		color: var(--ink-soft);
+	}
+	.maker-chips {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+		gap: 8px;
+	}
+	.maker-chip {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 4px;
+		padding: 8px 4px 6px;
+		border: 2px solid var(--rule);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		font-size: 0.72rem;
+		cursor: pointer;
+		min-width: 0;
+	}
+	.maker-chip:hover { border-color: var(--ink-faint); }
+	.maker-chip.picked { border-color: var(--accent); background: var(--accent-bg, var(--surface)); }
+	.maker-chip img { width: 38px; height: 38px; }
+	.maker-chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+	.maker-colors {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 14px;
+	}
+	.maker-color,
+	.maker-slider {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 0.85rem;
+	}
+	.maker-slider input { width: 120px; }
+	.maker-letter {
+		width: 4em;
+		text-align: center;
+		font-weight: 700;
+	}
+	.small-btn { padding: 4px 12px; font-size: 0.82rem; }
 
 	.logo-row {
 		display: flex;
@@ -1926,6 +2529,14 @@
 		overflow: hidden;
 	}
 
+	.background-thumb-video {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
 	.background-thumb-dim {
 		position: absolute;
 		inset: 0;
@@ -1961,9 +2572,10 @@
 		accent-color: var(--accent);
 	}
 
+	/* Choice cards fill the row in even columns, one size each (a single column was a wall of cards). */
 	.layout-options {
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
 		gap: 12px;
 		margin-bottom: 14px;
 		width: 100%;
@@ -1979,8 +2591,8 @@
 		border-radius: var(--radius);
 		background: var(--surface);
 		cursor: pointer;
-		min-width: 170px;
-		flex: 0 1 220px;
+		min-width: 0;
+		padding-inline: 12px;
 		text-align: center;
 		transition: border-color 0.14s ease, background 0.14s ease;
 	}

@@ -5,7 +5,7 @@ sub init()
         meta: { color: "soft", font: "Small" }
         about: { color: "ink", font: "Small" }
         status: { color: "faint", font: "Medium" }
-        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
+        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
     })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")
@@ -21,6 +21,7 @@ sub init()
     m.tiles = []
     artLook()
     m.global.observeFieldScoped("look", "artLook")
+    translateLabels(m.top)
 end sub
 
 sub artLook()
@@ -47,7 +48,7 @@ sub onRows(event as Object)
             m.top.action = { go: "connect" }
             return
         end if
-        m.status.text = "Catalog didn't answer. Is it open on the computer?"
+        m.status.text = loc("Catalog didn't answer. Is it open on the computer?")
         m.status.visible = true
         return
     end if
@@ -56,7 +57,7 @@ sub onRows(event as Object)
     content = CreateObject("roSGNode", "ContentNode")
     for each row in answer.data.rows
         node = content.createChild("ContentNode")
-        node.title = row.label
+        node.title = loc(text(row.label))
         tiles = []
         for each tile in row.tiles
             progress = 0.0
@@ -70,7 +71,7 @@ sub onRows(event as Object)
         m.tiles.Push(tiles)
     end for
     if m.tiles.Count() = 0 then
-        m.status.text = "Nothing here yet."
+        m.status.text = loc("Nothing here yet.")
         m.status.visible = true
         m.rows.visible = false
         return

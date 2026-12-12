@@ -19,6 +19,7 @@
 		bands: { from: number; to: number | null; asked: number; has: number }[];
 		extras: { source: string; count: number }[];
 		sizes: { source: string; what: string; n: number }[];
+		counting?: boolean;
 	};
 	type Row = { kind: string; id: number; title: string; year: string; votes: number; rank: number | null; sources: string; firstSeen: string | null; lastSeen: string | null };
 	type MissingRow = { kind: string; id: number; title: string; year: string; votes: number; rank: number; checkedCount: number; checkedSources: string };
@@ -54,6 +55,8 @@
 			report = answer;
 			settingsCache.inventoryReport = { day, data: answer };
 			problem = '';
+			// Counting for the first time (it takes ~30 s once): look again in a few seconds.
+			if (answer.counting) setTimeout(() => void loadReport(), 4000);
 		} else if (!report) problem = "The inventory couldn't be read.";
 	}
 
@@ -104,9 +107,9 @@
 	const scopeTotal = $derived(scope === 'all' ? (report?.titles.ranked ?? 0) : Math.min(200_000, report?.titles.ranked || 200_000));
 	const checked = $derived(catalog?.asked ?? 0);
 
-	/** A source's own whole list (films and shows), where it publishes one. */
+	/** A source's own whole list (films and shows; for an anime site its entries, each season apart), where it publishes one. */
 	function wholeList(source: string): number | null {
-		const parts = (report?.sizes ?? []).filter((s) => s.source === source && (s.what === 'movies' || s.what === 'shows'));
+		const parts = (report?.sizes ?? []).filter((s) => s.source === source && (s.what === 'movies' || s.what === 'shows' || s.what === 'entries'));
 		return parts.length ? parts.reduce((a, s) => a + s.n, 0) : null;
 	}
 	function eligibleLabel(source: string, asked: number | null): string {
@@ -315,7 +318,7 @@
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="5" class="faint">{report ? 'Nothing checked yet.' : 'Loading…'}</td></tr>
+					<tr><td colspan="5" class="faint">{report?.counting ? 'Counting…' : report ? 'Nothing checked yet.' : 'Loading…'}</td></tr>
 				{/each}
 			</tbody>
 		</table>

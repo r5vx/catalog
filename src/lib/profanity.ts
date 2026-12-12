@@ -21,7 +21,7 @@ const LEET: Record<string, string> = {
 	'@': 'a', '$': 's', '!': 'i', '|': 'i', '+': 't', '(': 'c', '<': 'c', '£': 'e', '€': 'e'
 };
 
-const CATEGORIES: { reason: string; terms: string[]; wordOnly?: boolean }[] = [
+const CATEGORIES: { reason: string; terms: string[]; wordOnly?: boolean; exact?: boolean }[] = [
 	{
 		reason: 'racial or ethnic slur',
 		terms: ['nigger', 'nigga', 'negro', 'chink', 'gook', 'kike', 'spic', 'wetback', 'beaner', 'coon', 'darkie', 'raghead', 'towelhead', 'paki', 'jigaboo', 'sandnigger']
@@ -36,7 +36,14 @@ const CATEGORIES: { reason: string; terms: string[]; wordOnly?: boolean }[] = [
 	},
 	{
 		reason: 'extremist hate term',
-		terms: ['hitler', 'nazi', 'heilhitler', 'whitepower', 'swastika', 'kkk']
+		terms: ['hitler', 'nazi', 'heilhitler', 'whitepower', 'swastika']
+	},
+	{
+		// Only with all three letters: squeezed to "kk" or "k" it matched every name with a k in it
+		// ("Tuff Dark Dragon", "Alt Rock 2004", 2026-12-11).
+		reason: 'extremist hate term',
+		terms: ['kkk'],
+		exact: true
 	},
 	{
 		reason: 'sexual violence or CSAM term',
@@ -88,12 +95,20 @@ export function checkDisplayName(name: string): { flagged: boolean; reason: stri
 		.join('');
 	const unsafe2 = squash(unsafeJoined, 2);
 	const unsafe1 = squash(unsafeJoined, 1);
-	const onlySafe = rawTokens.length > 0 && rawTokens.every((t) => SAFE_WORDS.has(t));
+	// The whole name run together (for "n i g g e r") only when none of its words is a safe one:
+	// otherwise "Spicy boi" and "Niger Delta" matched across the safe word.
+	const anySafe = rawTokens.some((t) => SAFE_WORDS.has(t) || SAFE_WORDS.has(squash(t, 2)));
 
 	for (const cat of CATEGORIES) {
 		for (const term of cat.terms) {
+			if (cat.exact) {
+				if (unsafeJoined.includes(term)) return { flagged: true, reason: cat.reason, matched: term };
+				continue;
+			}
 			const s2 = squash(term, 2);
-			const s1 = squash(term, 1);
+			// Squeezing every double letter catches "niiigger", but a short result matches ordinary
+			// words ("coon" → "con" in "icon"), so it's only used while it still has 4 letters.
+			const s1 = squash(term, 1).length >= 4 ? squash(term, 1) : s2;
 			if (cat.wordOnly) {
 				if (rawTokens.some((t) => t === term || squash(t, 1) === s1)) {
 					return { flagged: true, reason: cat.reason, matched: term };
@@ -103,7 +118,7 @@ export function checkDisplayName(name: string): { flagged: boolean; reason: stri
 			if (unsafe2.includes(s2) || unsafe1.includes(s1)) {
 				return { flagged: true, reason: cat.reason, matched: term };
 			}
-			if (term.length >= 4 && !onlySafe && (compact2.includes(s2) || compact1.includes(s1))) {
+			if (term.length >= 4 && !anySafe && (compact2.includes(s2) || compact1.includes(s1))) {
 				return { flagged: true, reason: cat.reason, matched: term };
 			}
 		}

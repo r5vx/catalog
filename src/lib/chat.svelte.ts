@@ -210,6 +210,7 @@ function lookNow(): void {
 }
 
 let news: EventSource | null = null;
+let leftListening = false;
 
 /** The line for news from this computer (once). EventSource opens it again by itself when it drops. */
 function listenForNews(): void {
@@ -241,6 +242,24 @@ function listenForNews(): void {
 	});
 	news.addEventListener('open', () => {
 		if (chat.known) lookNow();
+	});
+}
+
+/**
+ * The line closed when the page is left, and opened again when Back brings it back. Browsers keep a
+ * left page whole for a while, line included, and allow six to one computer: after six page loads
+ * the next page never opened (2026-12-11).
+ */
+if (typeof window !== 'undefined') {
+	window.addEventListener('pagehide', () => {
+		news?.close();
+		leftListening = leftListening || news !== null;
+		news = null;
+	});
+	window.addEventListener('pageshow', (event) => {
+		if (!event.persisted || !leftListening) return;
+		leftListening = false;
+		listenForNews();
 	});
 }
 

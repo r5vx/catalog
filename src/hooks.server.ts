@@ -1,3 +1,5 @@
+import { languagePrefs } from '$lib/server/audioLanguage';
+import { languageByCode } from '$lib/i18n/languages';
 import { error, redirect, type Handle, type HandleServerError, type RequestEvent } from '@sveltejs/kit';
 import { scheduleSongsAhead } from '$lib/server/profileSongs';
 import { pinIsSet, sessionToken, setupNeeded, readSettings, updateSettings } from '$lib/server/settings';
@@ -346,6 +348,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 			reportContext.run({ ...reportMedia(e.url), screen: reportDevice(e.request), page: e.route.id ?? e.url.pathname }, () => resolve(e, {
 				transformPageChunk: ({ html }) => {
 					if (themeAttrs) html = html.replace('<html lang="en">', `<html lang="en"${themeAttrs}>`);
+					// The profile's language (Settings → Language): the page says so, Arabic reads right to left, and
+					// the words wait hidden (at most a moment, app.css) until the root layout has put them in it.
+					const words = languagePrefs();
+					if (words.app !== 'en') {
+						const rtl = languageByCode(words.app)?.rtl && words.rtlLayout ? ' dir="rtl"' : '';
+						html = html.replace('<html lang="en"', `<html lang="${words.app}" data-translating${rtl}`);
+					}
 					return fontsLink ? html.replace('</head>', `${fontsLink}</head>`) : html;
 				}
 			}))

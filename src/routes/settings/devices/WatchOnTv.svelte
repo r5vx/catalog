@@ -6,6 +6,11 @@
 	import { FIRE_TV_CODE } from '$lib/tvInstall';
 	import type { PageData } from './$types';
 
+	/**
+	 * Watch on TV: this computer's address and the TV code in one big card, then a card each for
+	 * the Fire TV and the Roku (set-up steps as numbered tiles, the install button under them),
+	 * then the TV layout switch.
+	 */
 	let { data }: { data: PageData } = $props();
 
 	const home = $derived(data.addresses.find((a) => !a.tailscale) ?? data.addresses[0] ?? null);
@@ -46,129 +51,152 @@
 		// On the TV itself, switch straight away.
 		if (onTv && on) window.location.href = '/tv';
 	}
-</script>
 
+	let copied = $state(false);
+	async function copyAddress() {
+		if (!where) return;
+		try {
+			await navigator.clipboard.writeText(where);
+			copied = true;
+			setTimeout(() => (copied = false), 1600);
+		} catch {}
+	}
+
+	let showSteps = $state(false);
+</script>
 
 {#await data.publicNetwork then network}<NetworkBanner {network} />{/await}
 
-<section>
-	<h2>On the Fire TV</h2>
-	<label class="toggle">
-		<input type="checkbox" checked={tvLayout} onchange={(e) => setTvLayout(e.currentTarget.checked)} />
-		Use the TV layout on the TV app
-	</label>
-	<p class="muted">
-		Big rows made for the remote. Off, the TV shows the same screens as this computer.
-	</p>
-	{#if !onTv}
-		<p class="muted">
-			<a href="/tv">Try the TV layout here</a> — the arrow keys move, Enter picks, Esc goes back.
-		</p>
-	{/if}
-</section>
-
 {#if onTv}
-	<section>
+	<section class="card">
 		<h2>This TV</h2>
 		<p class="muted">It's showing Catalog from <strong>{data.name}</strong>.</p>
-		<button type="button" class="btn" onclick={changeComputer}>Use a different computer</button>
+		<button type="button" class="pill-btn" onclick={changeComputer}>Use a different computer</button>
 	</section>
 {:else}
-	<section>
-		<h2>Catalog on a Fire TV</h2>
-		<p class="muted">
-			The TV plays from this computer, so keep it on with Catalog open, on the same Wi-Fi as the TV.
-		</p>
-
+	<section class="connect">
 		{#if where}
-			<div class="address">
-				<span class="faint">This computer</span>
-				<strong class="tabular">{where}</strong>
-				<span class="faint">{data.name}</span>
+			<div class="connect-part">
+				<span class="kicker">This computer</span>
+				<div class="address-row">
+					<strong class="address tabular">{where}</strong>
+					<button type="button" class="copy" onclick={copyAddress} aria-label="Copy the address">
+						{#if copied}
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
+						{:else}
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
+						{/if}
+					</button>
+				</div>
+				<span class="faint">{data.name} · keep it on with Catalog open, on the same Wi-Fi as the TV</span>
 			</div>
 			{#if pairCode}
-				<p class="muted">
-					Or type this code on the TV instead: <strong class="tabular pair">{pairCode.slice(0, 3)} {pairCode.slice(3)}</strong>
-					<span class="faint">(for 15 minutes; the TV needs the internet)</span>
-				</p>
+				<div class="connect-part code-part">
+					<span class="kicker">Or type this code on the TV</span>
+					<div class="code tabular" aria-label="Code {pairCode}">
+						{#each pairCode.split('') as digit, i (i)}
+							<span class="digit" class:gap={i === 3}>{digit}</span>
+						{/each}
+					</div>
+					<span class="faint">For 15 minutes · the TV needs the internet</span>
+				</div>
 			{/if}
 		{:else}
 			<p class="msg bad">This computer doesn't seem to be on a network right now.</p>
 		{/if}
 	</section>
 
-	<section>
-		<h2>Setting it up (once)</h2>
-		<ol class="steps">
-			<li>
-				On the Fire TV, install <strong>Downloader</strong> from the Amazon Appstore (search for it, it's free).
-			</li>
-			<li>
-				Let it install apps: <strong>Settings → My Fire TV → Developer options → Install unknown apps</strong>,
-				and turn it on for Downloader. (If there's no Developer options, open <em>About</em> and press OK on the
-				device name seven times.)
-			</li>
-			<li>
-				{#if FIRE_TV_CODE}
-					In Downloader, type the code <strong class="tabular">{FIRE_TV_CODE}</strong> and press Go, then Install.
-					(Or type
-					{#if where}<strong class="tabular">http://{where}/catalog-tv.apk</strong>{:else}this computer's address followed by <strong>/catalog-tv.apk</strong>{/if}.)
-				{:else}
-					In Downloader, type
-					{#if where}<strong class="tabular">http://{where}/catalog-tv.apk</strong>{:else}this computer's address followed by <strong>/catalog-tv.apk</strong>{/if}
-					and press Go, then Install.
-				{/if}
-			</li>
-			<li>
-				Open <strong>Catalog</strong> from the TV's apps. It finds this computer by itself; if it doesn't, type
-				{#if where}<strong class="tabular">{where}</strong>{:else}the address above{/if}.
-			</li>
-		</ol>
-		<p class="faint small">
-			If Windows asks whether Catalog may use the network, allow it on private networks — otherwise the TV can't
-			reach it.
-		</p>
-	</section>
+	<div class="tvs">
+		<section class="card">
+			<div class="card-head">
+				<span class="logo" aria-hidden="true">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="12" rx="2" /><path d="M7 20h10" /></svg>
+				</span>
+				<div>
+					<h2>Fire TV</h2>
+					<p class="muted">Installs and updates from here once ADB debugging is on.</p>
+				</div>
+			</div>
+			<FireTvInstall />
+			<button type="button" class="link" aria-expanded={showSteps} onclick={() => (showSteps = !showSteps)}>
+				{showSteps ? 'Hide' : 'Install it on the TV itself instead'}
+			</button>
+			{#if showSteps}
+				<ol class="steps">
+					<li>
+						<span class="num">1</span>
+						<span>Install <strong>Downloader</strong> from the Amazon Appstore.</span>
+					</li>
+					<li>
+						<span class="num">2</span>
+						<span>
+							<strong>Settings → My Fire TV → Developer options → Install unknown apps</strong>, on for Downloader.
+							No Developer options? Press OK on <em>About</em>'s device name seven times.
+						</span>
+					</li>
+					<li>
+						<span class="num">3</span>
+						<span>
+							{#if FIRE_TV_CODE}
+								In Downloader, type <strong class="tabular">{FIRE_TV_CODE}</strong>, then Go and Install.
+							{:else}
+								In Downloader, type
+								{#if where}<strong class="tabular">http://{where}/catalog-tv.apk</strong>{:else}this computer's address followed by <strong>/catalog-tv.apk</strong>{/if},
+								then Go and Install.
+							{/if}
+						</span>
+					</li>
+					<li>
+						<span class="num">4</span>
+						<span>Open <strong>Catalog</strong>. It finds this computer by itself, or type the address above.</span>
+					</li>
+				</ol>
+				<p class="faint small">If Windows asks whether Catalog may use the network, allow it on private networks.</p>
+			{/if}
+		</section>
 
-	<section>
-		<h2>Install or update on a Fire TV from here</h2>
-		<p class="muted">
-			Installs and updates the Fire TV app from here. Turn on ADB debugging on the TV once first.
-		</p>
-		<FireTvInstall />
-	</section>
-
-	<section>
-		<h2>Catalog on a Roku</h2>
-		<p class="muted">
-			The Roku plays from this computer too. Catalog installs the app on it from here.
-		</p>
-		<RokuInstall />
-	</section>
+		<section class="card">
+			<div class="card-head">
+				<span class="logo" aria-hidden="true">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 12h.01M17 12h.01" /></svg>
+				</span>
+				<div>
+					<h2>Roku</h2>
+					<p class="muted">Plays from this computer too. Catalog installs the app on it from here.</p>
+				</div>
+			</div>
+			<RokuInstall />
+		</section>
+	</div>
 
 	{#if data.addresses.length > 1}
-		<section>
+		<section class="card slim">
 			<h2>Other addresses</h2>
-			<ul class="others tabular">
+			<div class="chips">
 				{#each data.addresses as a (a.address)}
-					<li>{a.address}:{data.port}{a.tailscale ? ' — Tailscale (only for a TV that has Tailscale too)' : ''}</li>
+					<span class="chip tabular">{a.address}:{data.port}{#if a.tailscale}<span class="faint">{' · '}Tailscale</span>{/if}</span>
 				{/each}
-			</ul>
+			</div>
+			<p class="faint small">The Tailscale one only helps a TV that has Tailscale too.</p>
 		</section>
 	{/if}
 {/if}
 
-<style>
-	section {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		margin-bottom: 28px;
-	}
+<section class="card slim layout-row">
+	<div>
+		<h2>TV layout on the Fire TV</h2>
+		<p class="muted">Big rows made for the remote. Off, the TV shows the same screens as this computer.</p>
+		{#if !onTv}<a class="link" href="/tv">Try the TV layout here</a>{/if}
+	</div>
+	<label class="switch">
+		<input type="checkbox" checked={tvLayout} onchange={(e) => setTvLayout(e.currentTarget.checked)} aria-label="Use the TV layout on the TV app" />
+	</label>
+</section>
 
+<style>
 	h2 {
-		font-size: 1.1rem;
 		margin: 0;
+		font-size: 1.05rem;
 	}
 
 	p {
@@ -176,66 +204,293 @@
 		max-width: 62ch;
 	}
 
-	.address {
+	.muted {
+		color: var(--ink-soft);
+		font-size: 0.9rem;
+	}
+
+	.faint {
+		color: var(--ink-faint);
+		font-size: 0.8rem;
+	}
+
+	.small {
+		font-size: 0.8rem;
+	}
+
+	.card {
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
-		padding: 14px 16px;
+		gap: 14px;
+		padding: 18px 20px;
 		border: 1px solid var(--rule);
-		border-radius: var(--radius);
+		border-radius: 16px;
 		background: var(--surface);
-		max-width: 420px;
+		margin-bottom: 14px;
 	}
 
-	.pair {
-		font-size: 1.2rem;
-		letter-spacing: 0.06em;
+	.card.slim {
+		gap: 10px;
 	}
 
-	.address strong {
+	/* The big card: where the TV finds this computer. */
+	.connect {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+
+	.connect-part {
+		flex: 1 1 300px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 20px 22px;
+		border-radius: 16px;
+		border: 1px solid var(--rule);
+		background: linear-gradient(135deg, color-mix(in srgb, var(--accent-bg) 70%, var(--surface)), var(--surface) 70%);
+	}
+
+	.code-part {
+		background: var(--surface);
+	}
+
+	.kicker {
+		color: var(--ink-soft);
+		font-size: 0.82rem;
+		font-weight: 600;
+	}
+
+	.address-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.address {
+		font-size: clamp(1.5rem, 3vw, 2.1rem);
+		letter-spacing: 0.01em;
+		word-break: break-all;
+	}
+
+	.copy {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border-radius: 50%;
+		border: 1px solid var(--rule-firm);
+		background: var(--surface);
+		color: var(--ink-soft);
+		cursor: pointer;
+	}
+
+	.copy:hover {
+		color: var(--ink);
+	}
+
+	.code {
+		display: flex;
+		gap: 6px;
+	}
+
+	.digit {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 50px;
+		border-radius: 10px;
+		background: var(--sunk);
+		border: 1px solid var(--rule);
 		font-size: 1.5rem;
+		font-weight: 700;
 	}
 
-	.address span {
-		font-size: 0.8rem;
+	.digit.gap {
+		margin-left: 10px;
+	}
+
+	.tvs {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+
+	.tvs .card {
+		margin-bottom: 0;
+	}
+
+	.card-head {
+		display: flex;
+		align-items: flex-start;
+		gap: 14px;
+	}
+
+	.card-head > div {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.logo {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 42px;
+		height: 42px;
+		border-radius: 12px;
+		background: var(--accent-bg);
+		color: var(--accent);
+	}
+
+	.logo svg {
+		width: 22px;
+		height: 22px;
 	}
 
 	.steps {
 		margin: 0;
-		padding-left: 1.3em;
+		padding: 0;
+		list-style: none;
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		max-width: 62ch;
-		line-height: 1.5;
 	}
 
-	.small {
+	.steps li {
+		display: flex;
+		align-items: flex-start;
+		gap: 12px;
+		padding: 10px 12px;
+		border-radius: 12px;
+		background: var(--sunk);
+		font-size: 0.88rem;
+		line-height: 1.45;
+		color: var(--ink-soft);
+	}
+
+	.steps strong {
+		color: var(--ink);
+	}
+
+	.num {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: var(--accent-bg);
+		color: var(--accent);
+		font-weight: 700;
+		font-size: 0.8rem;
+	}
+
+	.link {
+		align-self: flex-start;
+		border: 0;
+		background: none;
+		padding: 0;
+		color: var(--accent);
+		font: inherit;
+		font-size: 0.86rem;
+		font-weight: 600;
+		cursor: pointer;
+		text-decoration: none;
+	}
+
+	.link:hover {
+		text-decoration: underline;
+	}
+
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		height: 32px;
+		padding: 0 12px;
+		border-radius: 999px;
+		background: var(--sunk);
+		border: 1px solid var(--rule);
 		font-size: 0.85rem;
 	}
 
-	.toggle {
-		display: inline-flex;
-		/* Only the box and its words take a click (a stretched row turned "Keep my friends list private" off from the far right, 2026-11-18). */
-		align-self: flex-start;
-		max-width: 100%;
+	.layout-row {
+		flex-direction: row;
 		align-items: center;
-		gap: 8px;
-		font-size: 0.95rem;
+		justify-content: space-between;
+		gap: 18px;
+	}
+
+	.layout-row > div {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	/* A sliding switch made from the page's own checkbox. */
+	.switch input {
+		appearance: none;
+		-webkit-appearance: none;
+		position: relative;
+		width: 46px;
+		height: 26px;
+		min-width: 46px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		border: 1px solid var(--rule-firm);
+		cursor: pointer;
+		transition: background 0.15s ease;
+	}
+
+	.switch input::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 20px;
+		height: 20px;
+		border-radius: 50%;
+		background: var(--ink-soft);
+		transition: transform 0.15s ease, background 0.15s ease;
+	}
+
+	.switch input:checked {
+		background: var(--accent);
+		border-color: var(--accent);
+	}
+
+	.switch input:checked::after {
+		transform: translateX(20px);
+		background: var(--accent-ink, #141414);
+	}
+
+	.pill-btn {
+		align-self: flex-start;
+		height: 40px;
+		padding: 0 18px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		background: none;
+		color: var(--ink);
+		font: 600 0.9rem var(--body);
 		cursor: pointer;
 	}
 
-	.toggle input {
-		width: auto;
-	}
-
-	.others {
+	.msg.bad {
 		margin: 0;
-		padding-left: 1.2em;
-		font-size: 0.9rem;
-	}
-
-	button {
-		align-self: flex-start;
+		padding: 12px 14px;
+		border-radius: 12px;
+		background: var(--accent-bg);
+		border: 1px solid var(--accent);
+		color: var(--accent);
 	}
 </style>

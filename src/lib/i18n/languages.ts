@@ -1,0 +1,112 @@
+/**
+ * The languages Catalog can be shown in (Settings → Language), and what each one means for
+ * playback: the names copies, audio tracks and subtitles use for it, its TMDB code for titles
+ * and descriptions, and whether Movy has a dubbed copy in it.
+ *
+ * Used on the page and on the server, so nothing here may import either side.
+ */
+
+export type LanguageCode = 'en' | 'es' | 'fr' | 'de' | 'pt' | 'it' | 'hi' | 'ja' | 'ko' | 'zh' | 'ar' | 'ru' | 'tl';
+
+export type Language = {
+	code: LanguageCode;
+	/** Its English name, the way copies and subtitle lists name it ("Spanish"). */
+	name: string;
+	/** Its own name for itself ("Español"), shown in the language picker. */
+	native: string;
+	/** Written right to left. */
+	rtl?: boolean;
+	/** TMDB's language code for titles and descriptions. */
+	tmdb: string;
+	/** The locale dates and numbers are written in. */
+	locale: string;
+	/** Other ways copies and tracks name it (lower case), besides its name, native name and code. */
+	aliases: string[];
+	/** Movy has a dubbed copy in it (sources/movy.ts). */
+	movy?: boolean;
+};
+
+export const LANGUAGES: Language[] = [
+	{ code: 'en', name: 'English', native: 'English', tmdb: 'en-US', locale: 'en-US', aliases: ['eng'] },
+	{ code: 'es', name: 'Spanish', native: 'Español', tmdb: 'es-MX', locale: 'es-MX', aliases: ['spa', 'castellano', 'latino', 'latin american spanish', 'esp'], movy: true },
+	{ code: 'fr', name: 'French', native: 'Français', tmdb: 'fr-FR', locale: 'fr-FR', aliases: ['fre', 'fra', 'vf', 'vff', 'truefrench'], movy: true },
+	{ code: 'de', name: 'German', native: 'Deutsch', tmdb: 'de-DE', locale: 'de-DE', aliases: ['ger', 'deu'], movy: true },
+	{ code: 'pt', name: 'Portuguese', native: 'Português', tmdb: 'pt-BR', locale: 'pt-BR', aliases: ['por', 'brazilian portuguese', 'pt-br', 'dublado'] },
+	{ code: 'it', name: 'Italian', native: 'Italiano', tmdb: 'it-IT', locale: 'it-IT', aliases: ['ita'] },
+	{ code: 'hi', name: 'Hindi', native: 'हिन्दी', tmdb: 'hi-IN', locale: 'hi-IN', aliases: ['hin'], movy: true },
+	{ code: 'ja', name: 'Japanese', native: '日本語', tmdb: 'ja-JP', locale: 'ja-JP', aliases: ['jpn', 'jap'] },
+	{ code: 'ko', name: 'Korean', native: '한국어', tmdb: 'ko-KR', locale: 'ko-KR', aliases: ['kor'] },
+	{ code: 'zh', name: 'Chinese', native: '中文', tmdb: 'zh-CN', locale: 'zh-CN', aliases: ['chi', 'zho', 'mandarin', 'chinese (simplified)', 'cantonese'] },
+	{ code: 'ar', name: 'Arabic', native: 'العربية', rtl: true, tmdb: 'ar-SA', locale: 'ar', aliases: ['ara'] },
+	{ code: 'ru', name: 'Russian', native: 'Русский', tmdb: 'ru-RU', locale: 'ru-RU', aliases: ['rus'] },
+	{ code: 'tl', name: 'Filipino', native: 'Filipino', tmdb: 'tl-PH', locale: 'fil-PH', aliases: ['tagalog', 'fil', 'tgl'] }
+];
+
+export const languageByCode = (code: string | null | undefined): Language | undefined => LANGUAGES.find((l) => l.code === code);
+
+/** The language a name, code or track label means ("Spanish", "spa", "Español", "es-419"), if one of these. */
+export function languageFromLabel(label: string | null | undefined): Language | undefined {
+	const text = (label ?? '').trim().toLowerCase();
+	if (!text) return undefined;
+	const head = text.split(/[-_ (]/)[0];
+	return LANGUAGES.find(
+		(l) => l.code === head || l.name.toLowerCase() === text || l.native.toLowerCase() === text || text.startsWith(l.name.toLowerCase()) || l.aliases.includes(text) || l.aliases.includes(head)
+	);
+}
+
+/** A copy's file name mentions this language ("…HINDI.Dual.Audio…", "[Latino]"), so it likely has it. */
+export function nameMentions(language: Language, fileName: string | null | undefined): boolean {
+	if (!fileName || language.code === 'en') return false;
+	const words = [language.name, ...language.aliases.filter((a) => a.length >= 3 && !/\s/.test(a))].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+	return new RegExp(`(^|[^a-z])(${words.join('|')})([^a-z]|$)`, 'i').test(fileName);
+}
+
+/** What a profile chose in Settings → Language. */
+export type LanguagePrefs = {
+	/** The words on screen. */
+	app: LanguageCode;
+	/** Dubbed copies and audio tracks in `dub` come first and play by default. '' = original audio. */
+	dub: LanguageCode | '';
+	/** Subtitles in this language come first; '' = follow the app language. */
+	subtitles: LanguageCode | '';
+	/** When there are none in that language, English ones instead. */
+	subtitlesEnglishToo: boolean;
+	/** Subtitles turn on by themselves when what you hear isn't your subtitle language. */
+	subtitlesWhenForeign: boolean;
+	/** Titles and descriptions from TMDB in the app language, where TMDB has them. */
+	titles: boolean;
+	/** Dates and times written the way the language writes them. */
+	dates: boolean;
+	/** Right to left for Arabic (some people prefer the usual layout with Arabic words). */
+	rtlLayout: boolean;
+};
+
+export const DEFAULT_PREFS: LanguagePrefs = {
+	app: 'en',
+	dub: '',
+	subtitles: '',
+	subtitlesEnglishToo: true,
+	subtitlesWhenForeign: false,
+	titles: true,
+	dates: true,
+	rtlLayout: true
+};
+
+/** Prefs from what was kept (anything missing or wrong falls back to the defaults). */
+export function readPrefs(raw: unknown): LanguagePrefs {
+	const kept = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof LanguagePrefs, unknown>>;
+	const code = (v: unknown, empty: boolean) => (typeof v === 'string' && (languageByCode(v) || (empty && v === '')) ? v : null);
+	return {
+		app: (code(kept.app, false) as LanguageCode) ?? DEFAULT_PREFS.app,
+		dub: (code(kept.dub, true) as LanguageCode | '') ?? DEFAULT_PREFS.dub,
+		subtitles: (code(kept.subtitles, true) as LanguageCode | '') ?? DEFAULT_PREFS.subtitles,
+		subtitlesEnglishToo: typeof kept.subtitlesEnglishToo === 'boolean' ? kept.subtitlesEnglishToo : DEFAULT_PREFS.subtitlesEnglishToo,
+		subtitlesWhenForeign: typeof kept.subtitlesWhenForeign === 'boolean' ? kept.subtitlesWhenForeign : DEFAULT_PREFS.subtitlesWhenForeign,
+		titles: typeof kept.titles === 'boolean' ? kept.titles : DEFAULT_PREFS.titles,
+		dates: typeof kept.dates === 'boolean' ? kept.dates : DEFAULT_PREFS.dates,
+		rtlLayout: typeof kept.rtlLayout === 'boolean' ? kept.rtlLayout : DEFAULT_PREFS.rtlLayout
+	};
+}
+
+/** The subtitle language in effect: the one picked, else the app language. */
+export const subtitleLanguage = (prefs: LanguagePrefs): LanguageCode => prefs.subtitles || prefs.app;

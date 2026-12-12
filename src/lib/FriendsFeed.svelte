@@ -3,26 +3,61 @@
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import { wording } from '$lib/altText';
+	import { withBack } from '$lib/back';
+	import { itemHref, placeTag, watchedDay } from '$lib/friendLinks';
 
 	/**
-	 * What friends watched lately, newest first, with the rating they gave (the library's Friends,
-	 * under Friends online). Each Catalog sends its own newest 20 (online.ts `shareActivity`); here
-	 * each friend shows at most PER_FRIEND, from the last DAYS days, so one person adding a pile of
-	 * titles at once can't fill it.
+	 * What friends watched and read lately, newest first, with the rating they gave (the library's
+	 * Friends, under Friends online). Each Catalog sends its own list (online.ts `shareActivity`), the
+	 * newest 20 of each come here. With everyone on show, each friend has at most PER_FRIEND, from the
+	 * last DAYS days, so one person adding a pile of titles at once can't fill it. With people picked,
+	 * theirs show whole. The size and the people picked are kept (/api/tabs).
 	 */
-	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie'; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number };
+	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie' | 'manga'; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number };
 	type FromFriend = { id: string; name: string; avatar: number; items: Item[] };
 
 	const PER_FRIEND = 3;
 	const MOST = 18;
 	const DAYS = 60;
 
-	let { start = null }: { start?: unknown } = $props();
+	const SIZES = [
+		{ value: 'small', label: 'Small' },
+		{ value: 'medium', label: 'Medium' },
+		{ value: 'large', label: 'Large' }
+	];
+
+	let { start = null, startSize = 'small', startPeople = [] }: { start?: unknown; startSize?: string; startPeople?: string[] } = $props();
 	let friends = $state<FromFriend[]>(untrack(() => ((start as { friends?: FromFriend[] } | null)?.friends ?? [])));
 
 	const t = (text: string) => wording(page.data.altMode, text);
 
+	let size = $state(untrack(() => startSize));
+	let people = $state<string[]>(untrack(() => startPeople));
+
+	/** Friends with something to show, by name; the ones picked that are still among them. */
+	const withItems = $derived(friends.filter((friend) => friend.items.length).sort((a, b) => a.name.localeCompare(b.name)));
+	const picked = $derived(people.filter((id) => withItems.some((friend) => friend.id === id)));
+
+	const save = (what: { friendsFeedSize?: string; friendsFeedPeople?: string[] }) =>
+		void fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what) }).catch(() => {});
+
+	function setSize(next: string) {
+		size = next;
+		save({ friendsFeedSize: next });
+	}
+	/** From everyone, a click shows only that friend; more clicks add others or take them out again. */
+	function pick(id: string | null) {
+		people = id === null ? [] : picked.includes(id) ? picked.filter((one) => one !== id) : [...picked, id];
+		save({ friendsFeedPeople: people });
+	}
+
 	const feed = $derived.by(() => {
+		if (picked.length) {
+			return friends
+				.filter((friend) => picked.includes(friend.id))
+				.flatMap((friend) => friend.items.map((item) => ({ ...item, friend })))
+				.sort((a, b) => b.at - a.at);
+		}
 		const since = Date.now() - DAYS * 86_400_000;
 		return friends
 			.flatMap((friend) =>
@@ -36,37 +71,14 @@
 			.slice(0, MOST);
 	});
 
-	function episodeTag(item: Item): string {
-		if (!item.episode) return '';
-		if (item.fromEpisode && (item.fromSeason !== item.season || item.fromEpisode !== item.episode)) {
-			return item.fromSeason === item.season
-				? `S${item.season}E${item.fromEpisode}–E${item.episode}`
-				: `S${item.fromSeason}E${item.fromEpisode}–S${item.season}E${item.episode}`;
-		}
-		return `S${item.season}E${item.episode}`;
-	}
+	/** The title's own page, with the way back, so its Back returns to Friends rather than the library. */
+	const href = (item: Item) => withBack(itemHref(item), page.url.pathname + page.url.search);
 
-	/** The title's own page: "tmdb:movie:550" opens /title/tmdb/movie:550?back=…. */
-	const href = (key: string) => {
-		const at = key.indexOf(':');
-		// With the way back, so the title page's Back returns to Friends rather than the library.
-		const back = encodeURIComponent(page.url.pathname + page.url.search);
-		return `/title/${key.slice(0, at)}/${encodeURIComponent(key.slice(at + 1))}?back=${back}`;
-	};
-
-	/** Today, Yesterday, then the date itself ("Nov 12"; with the year when it isn't this year). Owner, 2026-11-15. */
-	function ago(at: number): string {
-		const then = new Date(at);
-		const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-		const days = Math.round((start(new Date()) - start(then)) / 86_400_000);
-		if (days <= 0) return t('Today');
-		if (days === 1) return t('Yesterday');
-		const sameYear = then.getFullYear() === new Date().getFullYear();
-		return then.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
-	}
+	/** Today, Yesterday, then the date itself (src/lib/friendLinks.ts). */
+	const ago = (at: number) => watchedDay(at, t);
 
 	onMount(() => {
-		fetch('/api/online/c/activity')
+		fetch('/api/online/c/activity?manga=1')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => {
 				if (answer?.friends) friends = answer.friends;
@@ -75,25 +87,44 @@
 	});
 </script>
 
-{#if feed.length}
+{#if feed.length || picked.length}
 	<section class="feed">
-		<h2>{t('Friends watched lately')}</h2>
-		<ul>
+		<header>
+			<h2>{t('Friends watched lately')}</h2>
+			<div class="sizes" role="group" aria-label="Poster size">
+				{#each SIZES as one (one.value)}
+					<button type="button" class:on={size === one.value} aria-pressed={size === one.value} onclick={() => setSize(one.value)}>{one.label}</button>
+				{/each}
+			</div>
+		</header>
+		{#if withItems.length > 1}
+			<div class="people" role="group" aria-label="Show only these friends">
+				<button type="button" class="person all" class:on={!picked.length} aria-pressed={!picked.length} onclick={() => pick(null)}>Everyone</button>
+				{#each withItems as friend (friend.id)}
+					{@const on = picked.includes(friend.id)}
+					<button type="button" class="person" class:on aria-pressed={on} onclick={() => pick(friend.id)}>
+						<Avatar id={friend.id} name={friend.name} rev={friend.avatar} size={22} />
+						<span class="person-name" data-no-translate>{friend.name}</span>
+					</button>
+				{/each}
+			</div>
+		{/if}
+		<ul class={size}>
 			{#each feed as item (`${item.friend.id}|${item.key}`)}
 				<li>
-					<a class="poster" href={href(item.key)} aria-label={item.title}>
-						{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{:else}<span class="empty" aria-hidden="true"></span>{/if}
+					<a class="poster" href={href(item)} aria-label={item.title}>
+						{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty" aria-hidden="true"></span>{/if}
 					</a>
 					<div class="about">
-						<a class="title" href={href(item.key)}>{item.title}</a>
-						{#if item.episode}<span class="episode tabular">{episodeTag(item)}</span>{/if}
-						<span class="faint small">{item.year}</span>
+						<a class="title" href={href(item)} title={item.title}>{item.title}</a>
+						{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{/if}
+						{#if item.year}<span class="faint small">{item.year}</span>{/if}
 						<span class="who">
 							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={20} />
-							{item.friend.name}
+							<span class="person-name">{item.friend.name}</span>
 						</span>
 						<span class="small">
-							{#if item.rating != null}<span class="rating tabular">★ {item.rating}/10</span> · {/if}<span class="faint">{ago(item.at)}</span>
+							{#if item.rating != null}<span class="rating tabular">★ {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
 						</span>
 					</div>
 				</li>
@@ -111,8 +142,88 @@
 		background: var(--surface);
 	}
 
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 16px;
+		margin-bottom: 12px;
+	}
+
 	h2 {
-		margin: 0 0 12px;
+		margin: 0;
+	}
+
+	.sizes {
+		display: inline-flex;
+		padding: 3px;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: var(--sunk);
+	}
+
+	.sizes button {
+		padding: 6px 12px;
+		border: 0;
+		border-radius: 999px;
+		background: none;
+		color: var(--ink-soft);
+		font: 600 0.8rem/1 var(--body);
+		cursor: pointer;
+	}
+
+	.sizes button:hover {
+		color: var(--ink);
+	}
+
+	.sizes button.on {
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+
+	.people {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-bottom: 14px;
+	}
+
+	.person {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		max-width: 200px;
+		min-height: 34px;
+		padding: 5px 13px 5px 6px;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--ink-soft);
+		font: 500 0.85rem/1.2 var(--body);
+		cursor: pointer;
+	}
+
+	.person.all {
+		padding-left: 13px;
+	}
+
+	.person:hover {
+		border-color: var(--rule-firm);
+		color: var(--ink);
+	}
+
+	.person.on {
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+		color: var(--ink);
+	}
+
+	.person-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	ul {
@@ -138,6 +249,35 @@
 		border-radius: var(--radius-sm);
 		object-fit: cover;
 		background: var(--rule);
+	}
+
+	/* Medium: the same rows with a bigger poster. */
+	ul.medium {
+		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+		gap: 16px;
+	}
+
+	.medium .poster img,
+	.medium .poster .empty {
+		width: 92px;
+		height: 138px;
+	}
+
+	/* Large: posters side by side, the words under them. */
+	ul.large {
+		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+		gap: 20px 16px;
+	}
+
+	.large li {
+		flex-direction: column;
+	}
+
+	.large .poster img,
+	.large .poster .empty {
+		width: 100%;
+		height: auto;
+		aspect-ratio: 2 / 3;
 	}
 
 	.about {
@@ -169,6 +309,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
+		min-width: 0;
 		font-size: 0.85rem;
 	}
 

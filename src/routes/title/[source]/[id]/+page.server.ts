@@ -13,6 +13,7 @@ import { safeBack } from '$lib/back';
 import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { playsAsFilm } from '$lib/watchType';
 import { startMoreLikeThis } from '$lib/server/recommendations';
+import { localizedTitle } from '$lib/server/metadata/localized';
 import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
@@ -67,7 +68,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	if (!details.cast.length && !details.unreleased) {
 		const names = [details.title, details.altTitle].filter((n): n is string => Boolean(n));
 		for (const name of names) {
-			const found = await fetchCast(name, watchType).catch(() => []);
+			const found = await fetchCast(name, watchType, undefined, false).catch(() => []);
 			if (found.length) {
 				details = {
 					...details,
@@ -89,17 +90,22 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		? `anilist:${id}`
 		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${watchType === 'movie' ? 'movie' : 'tv'}:${id}`}`;
 	const heroArtWork = homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null);
-	const [scores, initialHeroArt] = await Promise.all([
-		omdbConfigured()
-			? quickScores({
-					imdbId: details.imdbId,
-					title: details.title,
-					year: details.year,
-					isSeries: details.categorySlug === 'tv'
-				}).then((s) => s ?? null)
-			: Promise.resolve(null),
-		Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 120).unref?.())])
-	]);
+	// Scores (OMDb, up to 2 s) and the profile's language (TMDB, up to 1.5 s) don't hold the page
+	// back: whatever isn't ready in a moment arrives after it shows. Waiting for both made a title
+	// from Browse take ~5 s to open (Songbirds & Snakes, 2026-12-11).
+	const scoresWork = omdbConfigured()
+		? quickScores({
+				imdbId: details.imdbId,
+				title: details.title,
+				year: details.year,
+				isSeries: details.categorySlug === 'tv'
+			}).then((s) => s ?? null).catch(() => null)
+		: Promise.resolve(null);
+	const localWork = localizedTitle(source, id).catch(() => null);
+	const soon = <T>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms).unref?.())]);
+	const [scoresNow, initialHeroArt, localNow] = await Promise.all([soon(scoresWork, 150), soon(heroArtWork, 120), soon(localWork, 150)]);
+	const scores = scoresNow ?? null;
+	const local = localNow ?? null;
 
 	const isAnime = source === 'anilist' || details.categorySlug === 'anime';
 	const mangaSource = isAnime
@@ -109,11 +115,21 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	return {
 		source,
 		sourceId: id,
-		details: { ...details, backdropUrl: initialHeroArt?.url ?? details.backdropUrl, cast: [] },
+		details: {
+			...details,
+			backdropUrl: initialHeroArt?.url ?? details.backdropUrl,
+			cast: [],
+			...(local?.overview ? { overview: local.overview } : {}),
+			...(local?.title && local.title !== details.title ? { altTitle: local.title } : {})
+		},
 		titleLogo: initialHeroArt?.logo ?? null,
 		heroArt: initialHeroArt ? Promise.resolve(initialHeroArt) : heroArtWork,
 		cast,
 		scores,
+		/** Scores still on their way when the page was sent (null when they came in time). */
+		lateScores: scoresNow === undefined ? scoresWork : null,
+		/** The name and description in the profile's language (Settings → Language), when they came too late to be in `details`. */
+		lateLocal: localNow === undefined ? localWork : null,
 		mangaSource,
 		ownedEntryId: ownedEntryId ?? null,
 		/** Someone else's profile: whether it's on their own list, and as what. */

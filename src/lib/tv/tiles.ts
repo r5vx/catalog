@@ -37,7 +37,8 @@ export function bigPicture(url: string | null): string | null {
 	if (!url) return url;
 	return url
 		.replace(/(image\.tmdb\.org\/t\/p\/)w\d+\//, '$1w780/')
-		.replace(/\/cover\/(small|medium|large)\//, '/cover/extraLarge/');
+		// (large, not extraLarge: AniList has no extraLarge for some covers, e.g. Chainsaw Man's, and the TV showed a broken picture.)
+		.replace(/\/cover\/(small|medium)\//, '/cover/large/');
 }
 
 /** A title's own TV page. */

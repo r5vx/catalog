@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The app's privacy manifest, which App Store Connect reads. build.sh puts it in the app beside Info.plist.
+
+	- No tracking, and no tracking addresses.
+	- Collected data: none. Everything the pages keep goes to the family's own computer (Catalog), not to
+	  the app's maker, and YouTube/Twitch are their own websites opened as in Safari.
+	- The one "needs a reason" API the app's own code uses: UserDefaults (Store.swift keeps the computer's
+	  address; MainViewController keeps a storage id). CA92.1 = read and written only by the app itself.
+	  If new Swift code reads file dates, free disk space or the time since start, add its reason here.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -984,12 +984,12 @@ try {
 	const bundle=works.find(w=>w.videoId==='Fej4TJzR4uw');
 	assert.equal(placeEpisode(bundle,['The Caped Avenger','Shy Fly Guy','Green Thumbs Down'].map((name,i)=>({name,season:1,episode:34+i}))),undefined);
 	assert.deepEqual(await publisherMatches(hot.name,2015,'tv','tv:1'),[]);
-	const {resolveCopies,automaticEpisodeBudget,DISCOVERY_WAIT,episodeFailure}=await get('sourceFallback');
+	const {resolveCopies,automaticEpisodeBudget,UNCONFIRMED_WAIT,episodeFailure}=await get('sourceFallback');
 	const {pickFile}=await import(source('watch')+'?real');
 	const copy=source=>({source,quality:'HD',size:'',shareKey:source});
 	const movy=copy('Movy'), plex=copy('Plex'), vidfast=copy('Vidfast');
 	assert.deepEqual(automaticEpisodeBudget([movy,yt],()=>false),{grace:1000});
-	assert.deepEqual(automaticEpisodeBudget([movy,copy('7Movies')],()=>false),{grace:1000,limit:DISCOVERY_WAIT});
+	assert.deepEqual(automaticEpisodeBudget([movy,copy('7Movies')],()=>false),{grace:1000,limit:UNCONFIRMED_WAIT});
 	assert.deepEqual(automaticEpisodeBudget([movy,yt],()=>true),{});
 	assert.deepEqual(automaticEpisodeBudget([movy,plex,yt],()=>false),{});
 	assert.equal(pickFile([yt,movy,plex],'1080p'),movy);assert.equal(pickFile([yt],'1080p'),yt);

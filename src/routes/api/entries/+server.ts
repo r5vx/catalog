@@ -3,6 +3,7 @@ import { createFromResult } from '$lib/server/entries';
 import { findOnTmdb } from '$lib/server/linkEntry';
 import { entryIdForSource, entryBasics, setEntryStatus, markEntryCompleted, markEntryCaughtUp, markEntryStarted, incrementRewatches, updateSeasonEpisodeReached, deleteEntry, completeProfileTitle, hideCompletedFromContinueWatching, profileTitleReached, deleteProfileTitle, setEntryFields, type QuickFields } from '$lib/server/db/queries';
 import { STATUSES } from '$lib/constants';
+import { markEpisodesUpTo } from '$lib/server/episodesReached';
 import { showStillAiring } from '$lib/server/stillAiring';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import type { SearchResult } from '$lib/server/metadata';
@@ -94,7 +95,13 @@ export const PATCH: RequestHandler = async ({ request }) => {
 		// The clicks on an entry's page, and the player's "Rate it": only the fields sent change.
 		const fields = quickFields(body.fields ?? {});
 		if (!fields) return error(400, 'Nothing to change');
-		return json({ ok: true, ...setEntryFields(body.id, fields) });
+		const saved = setEntryFields(body.id, fields);
+		// "Up to S2E3": the episodes before it count as watched too (src/lib/server/episodesReached.ts).
+		const marked =
+			currentProfile() === MAIN_PROFILE && fields.lastSeason && fields.lastEpisode
+				? await markEpisodesUpTo(Number(body.id), fields.lastSeason, fields.lastEpisode).catch(() => 0)
+				: 0;
+		return json({ ok: true, ...saved, marked });
 	}
 	else if (body.action === 'update_progress') {
 		if (body.season == null || body.episode == null) return error(400, 'Missing season/episode');

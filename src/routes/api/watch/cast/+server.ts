@@ -53,7 +53,22 @@ async function fetchAnilistDubCast(title: string): Promise<DubCastMember[]> {
 	}
 }
 
+/** Answers kept for 6 hours (by the whole question): a second look at the cast needs no birthday lookups. */
+const castAnswers = new Map<string, { until: number; list: unknown[] }>();
+
 export const GET: RequestHandler = async ({ url }) => {
+	const asked = url.searchParams.toString();
+	const kept = castAnswers.get(asked);
+	if (kept && kept.until > Date.now()) return json(kept.list);
+	const list = await castFor(url);
+	if (list.length) {
+		if (castAnswers.size > 300) castAnswers.delete(castAnswers.keys().next().value!);
+		castAnswers.set(asked, { until: Date.now() + 6 * 3600 * 1000, list });
+	}
+	return json(list);
+};
+
+async function castFor(url: URL): Promise<unknown[]> {
 	const title = url.searchParams.get('title')?.trim();
 	const type = (url.searchParams.get('type') ?? 'movie') as 'movie' | 'tv';
 	const season = Number(url.searchParams.get('season') ?? 0);
@@ -64,15 +79,14 @@ export const GET: RequestHandler = async ({ url }) => {
 	const lang = url.searchParams.get('lang') ?? '';
 	const strict = url.searchParams.get('strict') === '1';
 
-	if (!title) return error(400, 'Missing title');
+	if (!title) error(400, 'Missing title');
 
 	if (lang === 'en') {
 		const dub = await fetchAnilistDubCast(title);
-		if (dub.length || strict) return json(dub);
+		if (dub.length || strict) return dub;
 	}
 
-	const cast = type === 'tv' && season > 0 && episode > 0
+	return type === 'tv' && season > 0 && episode > 0
 		? await fetchEpisodeCast(title, season, episode, tmdbId, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '')
 		: await fetchCast(title, type, tmdbId);
-	return json(cast);
-};
+}

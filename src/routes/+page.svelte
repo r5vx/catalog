@@ -350,7 +350,7 @@
 	{/if}
 {:else if data.filters.cat === 'friends'}
 	<OnlineFriends initial={data.friendsStart} />
-	{#if data.friendsStart?.online}<FriendsFeed start={data.friendsStart.activity} />{/if}
+	{#if data.friendsStart?.online}<FriendsFeed start={data.friendsStart.activity} startSize={data.friendsStart.feedSize} startPeople={data.friendsStart.feedPeople} />{/if}
 	<FriendsView owned={new Set(data.ownedKeys)} ownedMap={data.ownedMap} altMode={pm} files={data.friendsStart?.files ?? null} />
 {:else}
 	<FillingIn />
@@ -439,7 +439,7 @@
 								<MoreButton onopen={(e) => onEntryContext(e, entry)} top={entry.favorite ? 30 : 6} />
 							{/if}
 							{#if entry.favorite}
-								<span class="fav" title="Favourite" aria-label="Favourite">★</span>
+								<span class="fav" title="Favorite" aria-label="Favorite">★</span>
 							{/if}
 							{#if !data.ownList}
 								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title); else removeEntry(entry.id); }}>&times;</button>

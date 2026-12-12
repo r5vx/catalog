@@ -1,10 +1,10 @@
 function lookChoices() as Object
     return {
-        background: ["Normal", "Darker", "Black"],
-        accent: ["Catalog pink", "Rose", "Purple", "Blue", "Teal", "Green", "Amber"],
-        textSize: ["Small", "Normal", "Large"],
-        posterSize: ["Small", "Normal", "Large"],
-        bannerFade: ["Low", "Normal", "High"]
+        background: [loc("Normal"), loc("Darker"), loc("Black")],
+        accent: [loc("Catalog pink"), loc("Rose"), loc("Purple"), loc("Blue"), loc("Teal"), loc("Green"), loc("Amber")],
+        textSize: [loc("Small"), loc("Normal"), loc("Large")],
+        posterSize: [loc("Small"), loc("Normal"), loc("Large")],
+        bannerFade: [loc("Low"), loc("Normal"), loc("High")]
     }
 end function
 

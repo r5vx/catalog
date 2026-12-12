@@ -1245,7 +1245,9 @@ export async function withAges(cast: CastMember[], date: string | undefined): Pr
 export async function fetchCast(
 	title: string,
 	type: 'movie' | 'tv',
-	id?: number
+	id?: number,
+	/** false: no birthday lookups (callers that don't show ages; they can take 4 s). */
+	ages = true
 ): Promise<CastMember[]> {
 	const key = tmdbKey();
 	if (!key) return [];
@@ -1274,7 +1276,7 @@ export async function fetchCast(
 				photo: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : null
 			}));
 		// (A whole show's cast has no one day: ages go with an episode's, fetchEpisodeCast.)
-		return type === 'movie' ? withAges(cast, found.release_date) : cast;
+		return type === 'movie' && ages ? withAges(cast, found.release_date) : cast;
 	} catch {
 		return [];
 	}

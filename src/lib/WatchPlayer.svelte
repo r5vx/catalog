@@ -38,12 +38,13 @@
 	import { findAndKeepSkips, skipKeyOf, type Found } from '$lib/skipFinder';
 	import { DownloadedSound } from '$lib/downloadedSound';
 	import { withCreditRoll, withFound } from '$lib/skipMerge';
-	import { rollPicture, rollStart } from '$lib/creditRoll';
+	import { rollPicture, rollStart, ROLL_LONGEST } from '$lib/creditRoll';
 	import { ratePrompt } from '$lib/rateLater.svelte';
 	import { keptPlayer, showKept } from '$lib/keptPlayer.svelte';
 	import { signInOutcome } from '$lib/signInWindow';
 	import LiveStar from '$lib/LiveStar.svelte';
 	import { EARLY_MS, bestChannel, channelsBestFirst, sendSaved, whenText, type LiveGame } from '$lib/live';
+	import { languageFromLabel, nameMentions } from '$lib/i18n/languages';
 
 	const pm = $derived(page.data.altMode);
 
@@ -318,9 +319,21 @@
 
 	/** Another source's English dub (Aniwave's "Dub"). */
 	const isDub = (f: { audio?: string }) => f.audio === 'English';
-	/** This profile's audio language (Settings → Playback): its dubbed copy ("Movy · Spanish") goes first. '' = original. */
+	/** This profile's dub language (Settings → Language), as copies name it ("Spanish"): its dubbed copies go first. '' = original. */
 	let profileAudio = $state('');
-	const isLanguageDub = (f: { audio?: string }) => Boolean(profileAudio) && f.audio === profileAudio;
+	/** This profile's subtitle language ("Hindi"; Settings → Language), and whether they turn on by themselves when the audio isn't it. */
+	let profileSubtitle = $state('English');
+	let subtitlesWhenForeign = $state(false);
+	let subtitlesEnglishToo = $state(true);
+	/** A copy in the profile's dub language: labelled so ("Movy · Hindi"), or its file name says so ("…HINDI.Dual.Audio…"). */
+	const isLanguageDub = (f: { audio?: string; name?: string }) => {
+		if (!profileAudio) return false;
+		if (f.audio === profileAudio) return true;
+		const language = languageFromLabel(profileAudio);
+		return Boolean(language && !f.audio && nameMentions(language, f.name));
+	};
+	/** A track or subtitle label ("hin", "Hindi", "Español") in the profile's dub language. */
+	const inDubLanguage = (label: string | undefined) => Boolean(profileAudio) && languageFromLabel(label)?.name === profileAudio;
 
 	/*
 	 * This show's own choice first, then the last one picked for any anime. One choice for every
@@ -572,9 +585,8 @@
 	 * Such copies are skipped for the rest of the visit, and known ones (copy-audio) from the start.
 	 */
 	const foreignOnly = new Set<string>();
-	const PROFILE_CODES: Record<string, string> = { Spanish: 'es', French: 'fr', German: 'de', Hindi: 'hi' };
 	/** The languages a copy may be in, as two-letter codes. */
-	const fineLanguages = () => new Set([originalLanguage, 'en', PROFILE_CODES[profileAudio] ?? ''].filter(Boolean));
+	const fineLanguages = () => new Set([originalLanguage, 'en', languageFromLabel(profileAudio)?.code ?? ''].filter(Boolean));
 	const unknownLanguage = (code: string) => !code || /^(und|unk|unknown|mul|zxx|qaa|none|other)(\b|$)/i.test(code.trim());
 	/** Known (from before) to be only in other languages: its tracks' names, as noted by noteCopyAudio. */
 	function knownForeign(f: FileOption): boolean {
@@ -1084,6 +1096,12 @@
 		return answer && Date.now() - answer.at < 30 * 60 * 1000 ? answer.found : undefined;
 	}
 	const knownEmpty = (f: FileOption) => recentLink(f) === false;
+	/*
+	 * Sources that gave a link for this title (`<share key>|<source>`): their episode lists are no longer
+	 * guesses, so the next episode waits for them as long as for any source. Alice (2020) was only on
+	 * Movy, which takes 10–20 s to answer, and every next episode gave up after 12 s (a friend, 2026-12-11).
+	 */
+	const sourcesThatPlayed = new Set<string>();
 	const playingCopy = (f: FileOption) => !!streamUrl && !oldPicture && !loadingEpisode && !problem && (activeFile ? copyId(activeFile) === copyId(f) : activeFileFid === f.fid);
 	const needsLookup = (f: FileOption) => !playingCopy(f) && (f.source === '7Movies' || f.source === 'Movy') && recentLink(f) === undefined;
 
@@ -1098,6 +1116,7 @@
 			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(shareOf(copy))}&fid=${copy.fid}${streamContext()}`, { signal: AbortSignal.timeout(GIVE_UP_AFTER) });
 			const answer: { url: string; debug?: string; drm?: { licenseUrl: string } } = resp.ok ? await resp.json() : { url: '' };
 			if (resp.ok) linkAnswers.set(copyId(copy), { at: Date.now(), found: Boolean(answer.url) });
+			if (answer.url && copy.source) sourcesThatPlayed.add(`${mainShareKey}|${copy.source}`);
 			if (answer.drm) drmConfigs.set(shareOf(copy), answer.drm);
 			return answer;
 		} catch {
@@ -1125,7 +1144,7 @@
 			late: probe?.then(f => f && eligible(f) ? f : null),
 			grace: file.source === 'Nyaa' ? NYAA_WAIT : isLanguageDub(file) ? LANGUAGE_DUB_WAIT : PICKED_SOURCE_WAIT,
 			limit: GIVE_UP_AFTER, burnedWait: BURNED_IN_WAIT,
-			...(probe && !onlyPicked && !isLanguageDub(file) ? automaticEpisodeBudget([file, ...others], f => recentLink(f) === true) : {})
+			...(probe && !onlyPicked && !isLanguageDub(file) ? automaticEpisodeBudget([file, ...others], f => recentLink(f) === true || sourcesThatPlayed.has(`${mainShareKey}|${f.source}`)) : {})
 		});
 		if (got.url && mine === episodeSwitch && isLanguageDub(file) && got.file !== file) showQualityToast(`No ${file.audio} copy of this: playing it in its own language`);
 		return got;
@@ -2133,7 +2152,24 @@
 		try { localStorage.setItem(SUB_LANGUAGES, JSON.stringify(subLanguages)); } catch {}
 	}
 
-	/** Every language this video has subtitles in, English first. */
+	/**
+	 * The language the Audio and Subtitles lists lead with: this profile's audio language (Settings →
+	 * Playback), else English; English comes next either way (owner, 2026-12-10: "english should be at
+	 * the top … or whatever language they are set to"). Only the order: what plays is unchanged.
+	 */
+	const leadLanguage = $derived(profileAudio || 'English');
+	/** Subtitles lead with the profile's subtitle language (Settings → Language), else as audio does. */
+	const leadSubLanguage = $derived(profileSubtitle && profileSubtitle !== 'English' ? profileSubtitle : leadLanguage);
+	function languageRank(name: string, lead = leadLanguage): number {
+		const words = name.toLowerCase();
+		if (words.startsWith(lead.toLowerCase()) || languageFromLabel(name)?.name === lead) return 0;
+		if (words.startsWith('english') || /(^|[^a-z])(eng|en)([^a-z]|$)/.test(words)) return 1;
+		return 2;
+	}
+	/** The audio tracks in that order (a stable sort: the rest keep the copy's own order). */
+	const orderedAudioTracks = $derived([...hlsAudioTracks].sort((a, b) => languageRank(a.name) - languageRank(b.name)));
+
+	/** Every language this video has subtitles in, the lead language and English first. */
 	const subsByLanguageAll = $derived.by(() => {
 		const groups: Record<string, SubOption[]> = {};
 		for (const sub of orderByLyrics(febboxSubs)) {
@@ -2142,19 +2178,15 @@
 			groups[language].push(sub);
 		}
 		const entries = Object.entries(groups);
-		entries.sort((a, b) => {
-			const aEng = a[0].toLowerCase().startsWith('english') ? 0 : 1;
-			const bEng = b[0].toLowerCase().startsWith('english') ? 0 : 1;
-			return aEng - bEng || a[0].localeCompare(b[0]);
-		});
+		entries.sort((a, b) => languageRank(a[0], leadSubLanguage) - languageRank(b[0], leadSubLanguage) || a[0].localeCompare(b[0]));
 		return Object.fromEntries(entries);
 	});
 
-	/** The ones shown: English, and any languages you've added. */
+	/** The ones shown: English, the profile's own language, and any languages you've added. */
 	const subsByLanguage = $derived(
-		Object.fromEntries(Object.entries(subsByLanguageAll).filter(([language]) => subLanguages.includes(language)))
+		Object.fromEntries(Object.entries(subsByLanguageAll).filter(([language]) => subLanguages.includes(language) || language === leadLanguage || language === leadSubLanguage))
 	);
-	const otherLanguages = $derived(Object.keys(subsByLanguageAll).filter((l) => l !== 'English'));
+	const otherLanguages = $derived(Object.keys(subsByLanguageAll).filter((l) => l !== 'English' && l !== leadLanguage && l !== leadSubLanguage));
 
 	/* --------------------------------------------------------------- player control functions */
 
@@ -4097,7 +4129,7 @@
 		const length = duration;
 		if (!s || !(length > 0) || sportsMode || typeof OffscreenCanvas === 'undefined') return;
 		// (Not pictures past its end: a few kept for a longer copy can be in the strip, within ±10 s of its length.)
-		const times = [...s.frames.keys()].filter((t) => t >= length - 11 * 60 && t <= length).sort((a, b) => a - b);
+		const times = [...s.frames.keys()].filter((t) => t >= length - ROLL_LONGEST - 60 && t <= length).sort((a, b) => a - b);
 		if (!times.length || length - times[times.length - 1] > 30) return;
 		rollCanvas ??= new OffscreenCanvas(192, 108);
 		const context = rollCanvas.getContext('2d', { willReadFrequently: true });
@@ -4155,7 +4187,7 @@
 		s.onFrame = (t) => {
 			drawThumb();
 			// A picture of the last minutes: the credit roll looked for again.
-			if (duration - t < 11 * 60) lookForRoll();
+			if (duration - t < ROLL_LONGEST + 60) lookForRoll();
 			if (++sinceKept >= 15) {
 				sinceKept = 0;
 				keepGathered();
@@ -4283,6 +4315,24 @@
 		if (cursorTimer) clearTimeout(cursorTimer);
 		cursorTimer = setTimeout(() => { cursorIdle = true; }, 3000);
 	}
+
+	// Any movement in the window wakes the controls, not only movement over the player's own body:
+	// a friend's controls and subtitles didn't come up at the start of The Signal until the mouse
+	// reached the timeline (2026-12-11), so something over the picture was taking the movement.
+	// (The top bar and the controls keep their own handling: resting on them keeps them up.)
+	$effect(() => {
+		if (away || miniMode || tvMode || !playerPageEl) return;
+		const page = playerPageEl;
+		const moved = (event: PointerEvent) => {
+			if (event.pointerType === 'touch') return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target && page.contains(target) && target.closest('.player-bar, .controls, .popup, .sidebar')) return;
+			wakeCursor();
+			showControlsBriefly();
+		};
+		window.addEventListener('pointermove', moved, { passive: true, capture: true });
+		return () => window.removeEventListener('pointermove', moved, { capture: true });
+	});
 
 	function scheduleHide() {
 		if (controlsTimer) clearTimeout(controlsTimer);
@@ -5211,11 +5261,15 @@
 					switchLiveChannel(next);
 					return;
 				}
-				problem = liveMode
+				const said = liveMode
 					? neverPlayed
 						? "This channel isn't on right now. Try another channel, or try again later."
 						: "This channel can't be played right now."
 					: "This replay can't be played right now. Try another version.";
+				// A channel that's off the air on the site's end isn't Catalog's fault: shown, not
+				// sent as a problem report (owner, 2026-12-11, UFC Fight Pass off).
+				if (liveMode && neverPlayed) notAFault = said;
+				problem = said;
 				stalledOut = true;
 				return;
 			}
@@ -6929,13 +6983,21 @@
 			}
 			const english = orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === 'English' && (!dubCaptions || s.dubTrack || s.default));
 			const withLyrics = (s: SubOption) => lyricScores?.key === key && (lyricScores.scores[s.url] ?? 0) > 0;
+			// The profile's subtitle language (Settings → Language), when "turn subtitles on when the
+			// audio isn't it" is on and what's heard is another language: the dub playing, else the
+			// title's own language. English ones when there are none in it, if that's on too.
+			const heard = activeFile && isLanguageDub(activeFile) ? profileAudio : (languageFromLabel(originalLanguage)?.name ?? '');
+			const wantOwn = subtitlesWhenForeign && Boolean(heard) && heard !== profileSubtitle;
+			const own = wantOwn ? orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === profileSubtitle) : [];
+			const ownPick = wantOwn ? (own[0] ?? (subtitlesEnglishToo ? english[0] : undefined)) : undefined;
 			const pick =
+				ownPick ??
 				febboxSubs.find((s) => s.default) ??
 				(tvMode ? (english.find(withLyrics) ?? english.find((s) => /\bCC\b|SDH/i.test(s.fileName)) ?? english[0]) : undefined);
 			if (pick) {
 				// The other captions files first on the TV (they cover sounds too), then the rest.
 				const captions = (s: SubOption) => tvMode && (withLyrics(s) || /\bCC\b|SDH/i.test(s.fileName));
-				const others = english.filter((s) => s !== pick);
+				const others = (own.length ? own : english).filter((s) => s !== pick);
 				const tries = [pick, ...others.filter(captions), ...others.filter((s) => !captions(s))].slice(0, 4);
 				// Subtitles that run on well past the end of the video were timed for a longer copy
 				// of it (Bleach's DVD ones on the TV version): they fall further behind as it plays,
@@ -7256,10 +7318,10 @@
 		// its next copy with both languages starts in Japanese too (unless the dub was picked for it).
 		if (isAnime && tracks.length && tracks.every(isJapaneseTrack) && !keptShowAudio()) keepShowAudio('Japanese');
 		if (tracks.length < 2) return;
-		// A dubbed copy in the profile's language (Movy's French one also has English): that language.
-		if (activeFile && isLanguageDub(activeFile)) {
-			const code = ({ Spanish: 'es', French: 'fr', German: 'de', Hindi: 'hi' } as Record<string, string>)[profileAudio] ?? '';
-			const inLanguage = tracks.findIndex((t) => (t.lang ?? '').toLowerCase().startsWith(code) || (t.name ?? '').toLowerCase() === profileAudio.toLowerCase());
+		// The profile's dub language (Settings → Language), in any copy that has a track in it (Movy's
+		// French one also has English; a Showbox "Dual Audio" copy has Hindi beside the original).
+		if (profileAudio) {
+			const inLanguage = tracks.findIndex((t) => inDubLanguage(t.lang) || inDubLanguage(t.name));
 			if (inLanguage >= 0) {
 				if (inLanguage !== (hlsInstance?.audioTrack ?? hlsActiveAudio)) switchAudioTrack(inLanguage);
 				return;
@@ -8384,6 +8446,26 @@
 		}
 	});
 
+	// The cast is fetched 8 s into each title or episode, so Credits opens at once: asked only on
+	// opening, it took 3–4 s (every actor's birthday is looked up for their age), Mockingjay 2, 2026-12-11.
+	$effect(() => {
+		if (castOpen || miniMode || sportsMode || !(streamUrl || useIframe) || !videoTitle) return;
+		const baseTitle = videoTitle.replace(/ S\d+E\d+$/, '');
+		const s = activeEpisode?.season ?? 0;
+		const e = activeEpisode?.episode ?? 0;
+		const date = activeEpisode?.airDate ?? '';
+		const type = showType;
+		const lang = effectiveCastLang;
+		const timer = setTimeout(() => untrack(() => {
+			if (castOpen) return;
+			// …and the first faces, so the list doesn't open on empty circles.
+			void loadCast(baseTitle, type, s, e, date, lang).then(() => {
+				for (const member of castMembers.slice(0, 12)) if (member.photo) new Image().src = member.photo;
+			});
+		}), 8000);
+		return () => clearTimeout(timer);
+	});
+
 	$effect(() => {
 		if (seekTarget >= 0 && Math.abs(progressPct - seekTarget) <= 1) seekTarget = -1;
 	});
@@ -8759,6 +8841,9 @@
 
 			loggedIn = Boolean(data.hasToken);
 			profileAudio = typeof data.audioLanguage === 'string' ? data.audioLanguage : '';
+			profileSubtitle = typeof data.subtitleLanguage === 'string' && data.subtitleLanguage ? data.subtitleLanguage : 'English';
+			subtitlesWhenForeign = data.subtitlesWhenForeign === true;
+			subtitlesEnglishToo = data.subtitlesEnglishToo !== false;
 			if (typeof data.febboxAccount === 'string') {
 				febboxAccount = data.febboxAccount;
 				// Another account than last time: files noted "360p only" may have been the last
@@ -10381,7 +10466,7 @@
 					{#if showAudioPicker && hlsAudioTracks.length > 1}
 						<div class="popup popup-audio">
 							<p class="popup-label">Audio Track</p>
-							{#each hlsAudioTracks as t (t.id)}
+							{#each orderedAudioTracks as t (t.id)}
 								<button
 									class="popup-item"
 									class:active={hlsActiveAudio === t.id}
@@ -10403,7 +10488,7 @@
 							-->
 							{#if hlsAudioTracks.length > 1}
 								<p class="popup-label">Audio</p>
-								{#each hlsAudioTracks as t (t.id)}
+								{#each orderedAudioTracks as t (t.id)}
 									<button class="popup-item" class:active={hlsActiveAudio === t.id} onclick={() => setAudioTrack(t.id)}>
 										{#if hlsActiveAudio === t.id}<span class="popup-check">&#10003;</span>{/if}
 										{t.name}

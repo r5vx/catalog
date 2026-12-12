@@ -37,7 +37,22 @@
 
 	let { data }: { data: PageData } = $props();
 
-	const details = $derived(data.details);
+	// Scores and the profile's language can come after the page shows (+page.server.ts).
+	let lateScores = $state<PageData['scores']>(null);
+	let lateLocal = $state<{ title?: string | null; overview?: string | null } | null>(null);
+	$effect(() => {
+		const page = data;
+		lateScores = null;
+		lateLocal = null;
+		page.lateScores?.then((s) => { if (data === page) lateScores = s; }).catch(() => {});
+		page.lateLocal?.then((l) => { if (data === page) lateLocal = l ?? null; }).catch(() => {});
+	});
+	const scores = $derived(data.scores ?? lateScores);
+	const details = $derived(lateLocal ? {
+		...data.details,
+		...(lateLocal.overview ? { overview: lateLocal.overview } : {}),
+		...(lateLocal.title && lateLocal.title !== data.details.title ? { altTitle: lateLocal.title } : {})
+	} : data.details);
 
 	let addedId = $state<number | null>(null);
 	let addBusy = $state(false);
@@ -108,7 +123,7 @@
 
 	/** What's inside "More about it", said on its closed line. */
 	const aboutSub = $derived(
-		['where to watch', data.scores?.awards ? 'awards' : null, details.tags?.length ? 'tags' : null, details.homepage ? 'official site' : null]
+		['where to watch', scores?.awards ? 'awards' : null, details.tags?.length ? 'tags' : null, details.homepage ? 'official site' : null]
 			.filter(Boolean)
 			.join(', ')
 	);
@@ -124,7 +139,7 @@
 			details.episodesTotal ? `${details.episodesTotal} episodes` : null,
 			details.runtimeMinutes ? `${details.runtimeMinutes} min` : null,
 			details.status,
-			money(data.scores?.boxOffice)
+			money(scores?.boxOffice)
 		].filter(Boolean)
 	);
 	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
@@ -190,11 +205,11 @@
 				site={details.externalRating}
 				siteName={data.source === 'anilist' ? 'AniList' : 'TMDB'}
 				{...data.source === 'tmdb' ? { siteVotes: details.externalVotes } : {}}
-				imdb={data.scores?.imdbRating ?? null}
-				imdbVotes={data.scores?.imdbVotes ?? null}
-				rt={data.scores?.rtScore ?? null}
-				metascore={data.scores?.metascore ?? null}
-				contentRating={data.scores?.contentRating ?? null}
+				imdb={scores?.imdbRating ?? null}
+				imdbVotes={scores?.imdbVotes ?? null}
+				rt={scores?.rtScore ?? null}
+				metascore={scores?.metascore ?? null}
+				contentRating={scores?.contentRating ?? null}
 			/>
 			<FriendsSeen source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} />
 
@@ -290,10 +305,10 @@
 			year={details.year}
 		/>
 
-		{#if data.scores?.awards}
+		{#if scores?.awards}
 			<div class="awards">
 				<h3 class="label">Awards</h3>
-				<p class="muted">{data.scores.awards}</p>
+				<p class="muted">{scores.awards}</p>
 			</div>
 		{/if}
 

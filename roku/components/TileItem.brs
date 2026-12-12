@@ -80,7 +80,7 @@ sub layout()
     m.name.horizAlign = "left"
     m.name.vertAlign = "top"
     m.name.color = c.ink
-    m.name.font = lookFont("SmallBold", c.textSize)
+    m.name.font = lookFont(loc("SmallBold"), c.textSize)
     m.body.scaleRotateCenter = [width / 2, height / 2]
     m.body.translation = [pad, pad]
     boxHeight = height
@@ -120,7 +120,7 @@ sub layout()
         boxHeight = width
         m.back.blendColor = text(item.color)
         m.name.visible = true
-        m.name.font = lookFont("LargeBold", c.textSize)
+        m.name.font = lookFont(loc("LargeBold"), c.textSize)
         m.name.text = UCase(Left(item.title, 1))
         m.name.color = c.paper
         m.name.horizAlign = "center"

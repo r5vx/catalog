@@ -32,6 +32,7 @@
 		replayHref,
 		sendSaved,
 		sportLabel,
+		joinParts,
 		watchHref,
 		whenText,
 		type LiveChannel,
@@ -40,6 +41,7 @@
 		type TeamArt,
 		type RecentReplay
 	} from '$lib/live';
+
 
 	type Guide = {
 		games: LiveGame[];
@@ -339,7 +341,7 @@
 			{#if hasFavorite(game, favorites) || savedIds.has(game.id)}<span class="saved-mark">★</span>{/if}
 		</span>
 		<span class="title">{game.title}</span>
-		<span class="league">{[(view === 'now' || view === 'saved' || view === 'search') && sportLabel(game.sport), game.league].filter(Boolean).join(' · ')}</span>
+		<span class="league">{joinParts([(view === 'now' || view === 'saved' || view === 'search') && sportLabel(game.sport), game.league])}</span>
 	</button>
 {/snippet}
 
@@ -480,7 +482,7 @@
 	<div class="sheet" data-tv-sheet>
 		<div class="box">
 			<p class="sheet-title">{game.title}</p>
-			<p class="sheet-sub">{[sportLabel(game.sport), game.league, whenText(game, now)].filter(Boolean).join(' · ')}</p>
+			<p class="sheet-sub">{joinParts([sportLabel(game.sport), game.league, whenText(game, now)])}</p>
 			<div class="actions" bind:this={sheet} data-tv-row data-tv-grid>
 				{#each channelsBestFirst(game).slice(0, 8) as channel (channel.id)}
 					<button type="button" class="action" data-tv-item onclick={() => watch(channel, game)}>Watch on {channel.name}</button>

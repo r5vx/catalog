@@ -9,6 +9,7 @@
 	import { p } from '$lib/altText';
 	import BackToTop from '$lib/BackToTop.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
+	import { themePack } from '$lib/themePacks';
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -61,7 +62,9 @@
 
 <header class="masthead">
 	<div class="title-row">
-		{#if pm}
+		{#if pm && themePack(page.data.theme)}
+			<h1 class="brand"><Wordmark height="2.1rem" text={p('Catalog')} /></h1>
+		{:else if pm}
 			<h1>{p('Catalog')}</h1>
 		{:else}
 			<!-- The logo; with the sidebar showing it's at the top of the sidebar instead. -->

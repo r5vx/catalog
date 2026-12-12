@@ -109,9 +109,9 @@ sub load(title as String, kind as String, year as String, season as Integer, epi
     m.skipped = {}
     hideSkip()
     if season > 0 then
-        showWaiting("Loading S" + season.ToStr() + " E" + episode.ToStr() + "…")
+        showWaiting(loc("Loading S") + season.ToStr() + " E" + episode.ToStr() + "…")
     else
-        showWaiting("Loading…")
+        showWaiting(loc("Loading…"))
     end if
     m.asking = { title: title, type: kind, year: year, season: season, episode: episode }
     if fresh then m.asking.refresh = "1"
@@ -124,7 +124,7 @@ sub load(title as String, kind as String, year as String, season as Integer, epi
     end if
     clearCaptions()
     m.planAsk = api("/api/roku/play", m.asking, "onPlan")
-    if fresh then showWaiting("Getting a fresh link…")
+    if fresh then showWaiting(loc("Getting a fresh link…"))
 end sub
 
 sub onPlan(event as Object)
@@ -135,7 +135,7 @@ sub onPlan(event as Object)
     m.retryAt = 0
     answer = event.getData()
     if not answer.ok or answer.data.error <> invalid then
-        problem = "That can't be played right now."
+        problem = loc("That can't be played right now.")
         if answer.ok then problem = answer.data.error
         showWaiting(problem)
         return
@@ -243,11 +243,11 @@ sub onCaptions(event as Object)
     state = text(m.capTiming.state)
     if state = "waiting" then
         m.capPoll.control = "start"
-        showNote("Timing captions to the video…")
+        showNote(loc("Timing captions to the video…"))
     else if state = "timed" and m.capWaitingBefore then
-        showNote("Captions timed to the video")
+        showNote(loc("Captions timed to the video"))
     else if state = "nomatch" then
-        showNote("These captions don't match this video: press Down to pick others")
+        showNote(loc("These captions don't match this video: press Down to pick others"))
     end if
     if m.cues.Count() > 0 then m.cueTimer.control = "start"
     if m.menu.visible then showMenu(m.menuLevel)
@@ -307,13 +307,13 @@ end sub
 
 ' What auto-timing is doing, in a few words.
 function timingWords() as String
-    if not m.global.autoTiming then return "Off"
+    if not m.global.autoTiming then return loc("Off")
     state = text(m.capTiming.state)
-    if state = "timed" then return "On, timed"
-    if state = "waiting" then return "On, timing…"
-    if state = "nomatch" then return "On, these don't match"
-    if state = "unavailable" then return "On, can't hear this copy"
-    return "On"
+    if state = "timed" then return loc("On, timed")
+    if state = "waiting" then return loc("On, timing…")
+    if state = "nomatch" then return loc("On, these don't match")
+    if state = "unavailable" then return loc("On, can't hear this copy")
+    return loc("On")
 end function
 
 function handWords() as String
@@ -344,41 +344,41 @@ sub showMenu(level as String)
     lines = []
     acts = []
     plan = m.plan
-    hint = "Back closes the menu."
+    hint = loc("Back closes the menu.")
     if level = "main" then
-        m.menuTitle.text = "Watching"
-        name = "Off"
-        if not m.capOff then name = "On"
+        m.menuTitle.text = loc("Watching")
+        name = loc("Off")
+        if not m.capOff then name = loc("On")
         if not m.capOff and m.capPicked >= 0 and m.capPicked < m.capOptions.Count() then name = m.capOptions[m.capPicked].label
-        lines.Push("Captions: " + name)
+        lines.Push(loc("Captions: ") + name)
         acts.Push("captions")
         if not m.capOff then
-            lines.Push("Auto-timing: " + timingWords())
+            lines.Push(loc("Auto-timing: ") + timingWords())
             acts.Push("timing")
-            lines.Push("Captions earlier (now " + handWords() + ")")
+            lines.Push(loc("Captions earlier (now ") + handWords() + ")")
             acts.Push("earlier")
-            lines.Push("Captions later")
+            lines.Push(loc("Captions later"))
             acts.Push("later")
-            lines.Push("Caption size: " + sizeName(m.global.captionSize))
+            lines.Push(loc("Caption size: ") + sizeName(m.global.captionSize))
             acts.Push("size")
         end if
         if plan <> invalid and plan.copies <> invalid and plan.copies.Count() > 1 then
-            lines.Push("Source: " + copyName())
+            lines.Push(loc("Source: ") + copyName())
             acts.Push("source")
         end if
         tracks = m.video.availableAudioTracks
         if tracks <> invalid and tracks.Count() > 1 then
-            lines.Push("Sound: " + trackName(currentTrack()))
+            lines.Push(loc("Sound: ") + trackName(currentTrack()))
             acts.Push("audio")
         end if
         if plan <> invalid and plan.next <> invalid then
-            lines.Push("Next episode (S" + text(plan.next.season) + " E" + text(plan.next.episode) + ")")
+            lines.Push(loc("Next episode (S") + text(plan.next.season) + " E" + text(plan.next.episode) + ")")
             acts.Push("next")
         end if
-        if plan <> invalid and plan.source <> invalid then hint = "Playing from " + text(plan.source) + ". Back closes the menu."
+        if plan <> invalid and plan.source <> invalid then hint = loc("Playing from ") + text(plan.source) + ". Back closes the menu."
     else if level = "captions" then
-        m.menuTitle.text = "Captions"
-        lines.Push("Off")
+        m.menuTitle.text = loc("Captions")
+        lines.Push(loc("Off"))
         acts.Push("capOff")
         for i = 0 to m.capOptions.Count() - 1
             mark = ""
@@ -386,9 +386,9 @@ sub showMenu(level as String)
             lines.Push(mark + text(m.capOptions[i].label))
             acts.Push("cap" + i.ToStr())
         end for
-        if m.capOptions.Count() = 0 then hint = "Turn captions on (or wait a moment) to see the ones there are."
+        if m.capOptions.Count() = 0 then hint = loc("Turn captions on (or wait a moment) to see the ones there are.")
     else if level = "size" then
-        m.menuTitle.text = "Caption size"
+        m.menuTitle.text = loc("Caption size")
         for each size in ["small", "medium", "large", "huge"]
             mark = ""
             if size = text(m.global.captionSize) then mark = "✓ "
@@ -396,7 +396,7 @@ sub showMenu(level as String)
             acts.Push("size:" + size)
         end for
     else if level = "source" then
-        m.menuTitle.text = "Source"
+        m.menuTitle.text = loc("Source")
         for i = 0 to plan.copies.Count() - 1
             copy = plan.copies[i]
             mark = ""
@@ -404,9 +404,9 @@ sub showMenu(level as String)
             lines.Push(mark + text(copy.label))
             acts.Push("copy" + i.ToStr())
         end for
-        hint = "Picks up where you are."
+        hint = loc("Picks up where you are.")
     else if level = "audio" then
-        m.menuTitle.text = "Sound"
+        m.menuTitle.text = loc("Sound")
         tracks = m.video.availableAudioTracks
         for i = 0 to tracks.Count() - 1
             mark = ""
@@ -433,9 +433,9 @@ sub showMenu(level as String)
 end sub
 
 function sizeName(size as Dynamic) as String
-    names = { small: "Small", medium: "Medium", large: "Large", huge: "Extra large" }
+    names = { small: loc("Small"), medium: loc("Medium"), large: loc("Large"), huge: loc("Extra large") }
     name = names[text(size)]
-    if name = invalid then return "Medium"
+    if name = invalid then return loc("Medium")
     return name
 end function
 
@@ -460,16 +460,16 @@ end function
 
 function trackName(track as String) as String
     tracks = m.video.availableAudioTracks
-    if tracks = invalid then return "Main"
+    if tracks = invalid then return loc("Main")
     for each one in tracks
         if text(one.Track) = track then
             name = text(one.Name)
             if name = "" then name = text(one.Language)
-            if name = "" then name = "Track " + track
+            if name = "" then name = loc("Track ") + track
             return name
         end if
     end for
-    return "Main"
+    return loc("Main")
 end function
 
 sub onMenuPick()
@@ -534,14 +534,14 @@ sub playYouTube(params as Object)
     m.plan = invalid
     m.replayPlan = invalid
     m.youtube = params
-    showWaiting("Loading " + text(params.label) + "…")
+    showWaiting(loc("Loading ") + text(params.label) + "…")
     api("/api/youtube/play", { v: params.youtube }, "onYouTube")
 end sub
 
 sub onYouTube(event as Object)
     answer = event.getData()
     if not answer.ok or answer.data.url = invalid then
-        problem = "This video can't be played right now."
+        problem = loc("This video can't be played right now.")
         if answer.data <> invalid and answer.data.error <> invalid then problem = answer.data.error
         showWaiting(problem)
         return
@@ -563,14 +563,14 @@ sub playReplay(params as Object)
     m.plan = invalid
     m.replayPlan = invalid
     m.replayParams = params
-    showWaiting("Loading " + text(params.label) + "…")
+    showWaiting(loc("Loading ") + text(params.label) + "…")
     api("/api/live/replay", { id: params.replay }, "onReplay")
 end sub
 
 sub onReplay(event as Object)
     answer = event.getData()
     if not answer.ok or answer.data.url = invalid then
-        problem = "This replay can't be played right now."
+        problem = loc("This replay can't be played right now.")
         if answer.ok and answer.data.error <> invalid then problem = answer.data.error
         showWaiting(problem)
         return
@@ -601,7 +601,7 @@ sub playLive(params as Object)
     m.plan = invalid
     m.steps = invalid
     m.live = params
-    showWaiting("Loading " + text(params.channelName) + "…")
+    showWaiting(loc("Loading ") + text(params.channelName) + "…")
     content = CreateObject("roSGNode", "ContentNode")
     content.url = m.global.server + "/api/live/playlist?ch=" + text(params.channel)
     content.streamFormat = "hls"
@@ -635,9 +635,9 @@ sub onState()
     else if state = "error" then
         if m.played <> true and fallBack() then return
         if m.live <> invalid then
-            showWaiting("This channel can't be played right now. Press * for the game's other channels.")
+            showWaiting(loc("This channel can't be played right now. Press * for the game's other channels."))
         else if m.youtube <> invalid then
-            showWaiting("The video stopped working (" + m.video.errorMsg + "). Press Back, and try again.")
+            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). Press Back, and try again.")
         else if not m.retried and m.plan <> invalid then
             ' Stopped working: a fresh link, from where it was (once).
             plan = m.plan
@@ -646,14 +646,14 @@ sub onState()
             m.wantCopy = { fid: plan.fid, copy: plan.shareKey }
             load(plan.title, plan.type, text(plan.year), plan.season, plan.episode, false, true)
         else
-            showWaiting("The video stopped working (" + m.video.errorMsg + "). Press Back, and try again.")
+            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). Press Back, and try again.")
         end if
     else if state = "finished" then
         ' "Finished" without ever playing is a video the Roku couldn't play: it used to go on to the
         ' next episode, or back out of a film, without a word (2026-11-08).
         if m.played <> true then
             if fallBack() then return
-            showWaiting("This video wouldn't play on the Roku (" + text(m.video.errorMsg) + "). Press Back, and try again.")
+            showWaiting(loc("This video wouldn't play on the Roku (") + text(m.video.errorMsg) + "). Press Back, and try again.")
             return
         end if
         finished()
@@ -739,7 +739,7 @@ end sub
 
 sub showSkip(segment as Object)
     m.showing = segment
-    words = { intro: "Skip intro", recap: "Skip recap", credits: "Skip credits" }
+    words = { intro: loc("Skip intro"), recap: loc("Skip recap"), credits: loc("Skip credits") }
     m.skipLabel.text = words[segment.type]
     m.skipButton.visible = true
     ' (OK is the button's while it shows; the Roku's player has the rest back after.)
@@ -860,7 +860,7 @@ sub onGame(event as Object)
         if names.Count() = 10 then exit for
     end for
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
-    dialog.title = "Watch on"
+    dialog.title = loc("Watch on")
     dialog.message = [answer.data.game.title]
     dialog.buttons = names
     dialog.observeField("buttonSelected", "onChannel")

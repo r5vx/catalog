@@ -185,6 +185,16 @@
 		await post({ action: 'switches', ...status.switches });
 	}
 
+	/** Whether friends can try this profile's look (its own switch, per profile). */
+	let lookShared = $state(true);
+	$effect(() => {
+		void fetch('/api/online/look-sharing').then((r) => (r.ok ? r.json() : null)).then((a) => { if (a) lookShared = a.on !== false; }).catch(() => {});
+	});
+	async function setLookShared(on: boolean) {
+		lookShared = on;
+		await fetch('/api/online/look-sharing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
+	}
+
 	async function setSync(on: boolean) {
 		if (!status) return;
 		status.sync = on;
@@ -552,6 +562,16 @@
 			</label>
 			<label class="switch-row">
 				<span class="switch-copy">
+					<span class="switch-title">Let friends try my look</span>
+					<span class="switch-sub">Friends can put on your theme, colors, background and logo for a while from your profile.</span>
+				</span>
+				<span class="switch">
+					<input type="checkbox" checked={lookShared} onchange={(e) => setLookShared(e.currentTarget.checked)} />
+					<span class="track"></span>
+				</span>
+			</label>
+			<label class="switch-row">
+				<span class="switch-copy">
 					<span class="switch-title">{t('Play what others start in a watch-together room')}</span>
 					<span class="switch-sub">Automatically switch when someone in the room picks a title.</span>
 				</span>
@@ -572,8 +592,8 @@
 			</label>
 			<label class="switch-row">
 				<span class="switch-copy">
-					<span class="switch-title">Play profile theme songs</span>
-					<span class="switch-sub">Automatically play a friend's chosen theme song when visiting their profile (on by default; you can also pause it on any profile).</span>
+					<span class="switch-title">Play theme songs when a profile opens</span>
+					<span class="switch-sub">Off: a friend's theme song plays only when you press Play. Also in the ⋯ menu on any profile.</span>
 				</span>
 				<span class="switch">
 					<input type="checkbox" checked={profileMusicOn} onchange={(e) => toggleProfileMusic(e.currentTarget.checked)} />
