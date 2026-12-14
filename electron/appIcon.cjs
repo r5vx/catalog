@@ -203,6 +203,18 @@ function refreshShortcutIcons({ force = false } = {}) {
 	if (force) setTimeout(restartTaskbar, 600);
 }
 
+/** Icons made for an earlier choice go after a week: until then Explorer may still show one after a restart. */
+function dropOldIcons(folder, keep) {
+	const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+	try {
+		for (const name of fs.readdirSync(folder)) {
+			const full = path.join(folder, name);
+			if (!/^app-icon-\d+\.ico$/.test(name) || (keep && same(full, keep))) continue;
+			try { if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { force: true }); } catch {}
+		}
+	} catch {}
+}
+
 /**
  * Uses the icon at `file` (a PNG), or the pink circle when null. `force` (Settings →
  * Personalization → Refresh icon) makes the .ico again under a new name, for when Windows keeps
@@ -221,14 +233,7 @@ function useAppIcon(file, { force = false } = {}) {
 		const ico = path.join(folder, `app-icon-${stamp}.ico`);
 		try {
 			if (!fs.existsSync(ico)) fs.writeFileSync(ico, icoFrom(image));
-			// Keep recent .ico files around (prune only ones older than 7 days) so Explorer restarts never show a blank page icon.
-			const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-			for (const name of fs.readdirSync(folder)) {
-				const full = path.join(folder, name);
-				if (/^app-icon-\d+\.ico$/.test(name) && !same(full, ico)) {
-					try { if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { force: true }); } catch {}
-				}
-			}
+			dropOldIcons(folder, ico);
 			customIco = ico;
 			customPng = file;
 		} catch {
@@ -237,8 +242,9 @@ function useAppIcon(file, { force = false } = {}) {
 		}
 	} else {
 		// Back to the pink circle. Coming from another icon (or Refresh icon), the pink one gets a
-		// new name too, so Windows draws it again; the last icon's .ico is kept a while (pruned with
-		// the others) in case Explorer still shows it while restarting.
+		// new name too, so Windows draws it again; the last icon's .ico is kept a while in case
+		// Explorer still shows it while restarting.
+		if (process.platform === 'win32' && app.isPackaged) dropOldIcons(app.getPath('userData'));
 		if ((customIco || force) && process.platform === 'win32' && app.isPackaged) {
 			try {
 				const folder = app.getPath('userData');

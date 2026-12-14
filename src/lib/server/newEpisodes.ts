@@ -26,6 +26,7 @@ import { downloadKindOf, piecesHeld } from './episodeDownloads';
 import { pickFile, PREFERRED_QUALITY } from '$lib/watch';
 import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet } from './metadata/tmdb';
+import { noAnswerSince } from './noAnswer';
 import { ownFetch, ownPortKnown } from './ownFetch';
 
 const HOUR = 60 * 60 * 1000;
@@ -38,6 +39,8 @@ const LOOK_AGAIN = 12 * HOUR;
 const AIRED_LATELY = 14 * DAY;
 /** Between one show's lookup and the next. */
 const SPACING_MS = 20_000;
+/** TMDB not answering (a laptop opened before its Wi-Fi is up): the round stops there, and starts again after this. */
+const NO_ANSWER_WAIT = 15 * 60 * 1000;
 
 
 type ListedFile = { fid: number; quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; shareKey?: string };
@@ -139,10 +142,13 @@ async function airing(title: string, year: string): Promise<{ ended: boolean; la
 	};
 }
 
-/** One show (every profile caught up with it). True when the player's lookup was asked. */
-async function lookAt(rows: CaughtUp[]): Promise<boolean> {
+/** One show (every profile caught up with it). True when the player's lookup was asked; 'no answer' when TMDB didn't. */
+async function lookAt(rows: CaughtUp[]): Promise<boolean | 'no answer'> {
 	const { title, year } = rows[0];
+	const since = Date.now();
 	const tmdb = await airing(title, year);
+	// (Taken for "nothing new", every show counted as looked at, and the next look was half a day away.)
+	if (!tmdb && noAnswerSince('TMDB', since)) return 'no answer';
 	const firstLook = rows.some((r) => r.knownSeason === null);
 	const earliest = rows.map((r) => Date.parse(`${r.finishedAt.replace(' ', 'T')}Z`)).reduce((a, b) => Math.min(a, b));
 	const airedLately = Boolean(tmdb?.lastAired && Date.parse(tmdb.lastAired) >= earliest - AIRED_LATELY);
@@ -205,6 +211,10 @@ export async function checkNewEpisodes(): Promise<void> {
 				console.error('[new-episodes]', rows[0].title, e);
 				return false;
 			});
+			if (asked === 'no answer') {
+				setTimeout(() => void checkNewEpisodes().catch((e) => console.error('[new-episodes]', e)), NO_ANSWER_WAIT).unref?.();
+				return;
+			}
 			if (asked) await new Promise((resolve) => setTimeout(resolve, SPACING_MS));
 		}
 		// New episodes found on an earlier round and not all here yet (Catalog was closed, or the

@@ -7,7 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { p } from '$lib/altText';
 	import SelectMenu from '$lib/SelectMenu.svelte';
-	import { nameMatches } from '$lib/searchKey';
+	import { nameMatches, searchKey } from '$lib/searchKey';
 
 	type SharedTitle = {
 		title: string;
@@ -110,8 +110,7 @@
 		{ value: 'watchlist', label: "Their watchlist" }
 	];
 
-	const normalise = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-	const keyOf = (row: SharedTitle) => row.source && row.sourceId ? `${row.source}:${row.sourceId}` : `title:${normalise(row.title)}`;
+	const keyOf = (row: SharedTitle) => row.source && row.sourceId ? `${row.source}:${row.sourceId}` : `title:${searchKey(row.title)}`;
 
 	function isMine(row: SharedTitle): boolean {
 		const k = keyOf(row);

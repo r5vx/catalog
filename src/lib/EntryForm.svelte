@@ -12,6 +12,7 @@
 	 * status/rating/dates together in one card. No native dropdowns and no uppercase labels.
 	 */
 	import { untrack } from 'svelte';
+	import { isWatched } from '$lib/constants';
 	import StarRating from '$lib/StarRating.svelte';
 	import StatusPicker from '$lib/StatusPicker.svelte';
 	import ProgressPicker from '$lib/ProgressPicker.svelte';
@@ -53,6 +54,20 @@
 	let startedOn = $state(start.startedOn ?? '');
 	let finishedOn = $state(start.finishedOn ?? '');
 	let notes = $state(start.notes ?? '');
+
+	// The day filled in beforehand only goes with something finished. Added by hand as Want to watch, a
+	// title was "finished" that day, and kept that date when it really was.
+	const filledIn = start.finishedOn ?? '';
+	let tookAway = false;
+	function statusPicked(next: string) {
+		if (isWatched(next)) {
+			if (tookAway && !finishedOn) finishedOn = filledIn;
+			tookAway = false;
+		} else if (filledIn && finishedOn === filledIn) {
+			finishedOn = '';
+			tookAway = true;
+		}
+	}
 
 	const isMovie = $derived(categories.find((c) => String(c.id) === categoryId)?.slug === 'movies');
 	const categoryOptions = $derived(categories.map((c) => ({ value: String(c.id), label: c.name })));
@@ -156,7 +171,7 @@
 					</button>
 				</div>
 
-				<StatusPicker bind:value={status} name="status" />
+				<StatusPicker bind:value={status} name="status" onchange={statusPicked} />
 
 				{#if !isMovie}
 					<div class="reached">

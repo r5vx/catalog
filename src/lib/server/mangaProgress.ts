@@ -296,6 +296,9 @@ export async function mangaLibraryEntries() {
 			: row.label
 				? row.label
 				: row.chapter.replace(/^label:/, '');
+		// Read to its last chapter (AniList counts them once a manga has ended). The newest chapter being
+		// finished isn't enough: every manga was Completed whenever reading stopped at a chapter's end.
+		const readToTheEnd = Boolean(row.finished && item?.chapters && num >= item.chapters);
 		const iso = row.updated_at ? new Date(Number(row.updated_at)).toISOString() : '';
 		// By the name and year it was read under, so its page finds the chapters already read.
 		const href = mangaHref(baseTitle, year ?? undefined, row.source, undefined, edition || undefined, row.metadata ?? item?.id);
@@ -308,7 +311,7 @@ export async function mangaLibraryEntries() {
 			categoryName: kind,
 			categorySlug: 'manga',
 			categoryEmoji: '',
-			status: picked.get(JSON.parse(row.series)[0]) ?? (row.finished ? 'completed' : 'watching'),
+			status: picked.get(name) ?? (readToTheEnd ? 'completed' : 'watching'),
 			rating: null,
 			favorite: false,
 			lastSeason: null,

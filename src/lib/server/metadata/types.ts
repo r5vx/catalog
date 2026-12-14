@@ -60,13 +60,18 @@ export function plainText(input: string | null | undefined): string | null {
 	return text || null;
 }
 
-/** Normalised form used for matching and de-duplicating titles. */
+/**
+ * Normalised form used for matching and de-duplicating titles, in any alphabet. With only a to z kept, every
+ * Arabic, Korean or Russian name came out empty, so two shows of one year were the same show: the second one
+ * opened got the first one's seasons (2026-12-14).
+ */
 export function normalizeTitle(title: string): string {
 	return title
 		.normalize('NFKD')
 		.replace(/[̀-ͯ]/g, '') // "Shippūden" → "Shippuden", "Pokémon" → "Pokemon"
+		.normalize('NFC')
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, ' ')
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
 		.trim();
 }
 

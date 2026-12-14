@@ -14,7 +14,7 @@ import { forgetFinishedSubtitles, listProfiles, profileExists } from '$lib/serve
 import { withProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { keepShowboxSigninFresh } from '$lib/server/showboxSignin';
 import { clearOldStrips } from '$lib/server/previewStrips';
-import { keepWithinLimit, tellAppItsShare } from '$lib/server/storage';
+import { dropOldLookups, keepWithinLimit, tellAppItsShare } from '$lib/server/storage';
 import { moveOffAniList } from '$lib/server/offAniList';
 import { scheduleNewEpisodeChecks } from '$lib/server/newEpisodes';
 import { startOnline, noteInUse, whileInUse, noteHere, reportProblem } from '$lib/server/online';
@@ -43,6 +43,8 @@ import { db } from '$lib/server/db';
 import { closeInventory, resumeInventory, noteUserActivity } from '$lib/server/inventory';
 import { scheduleNewReplays } from '$lib/server/sources/newReplays';
 import { reportMainErrors } from '$lib/server/mainErrors';
+import { keepGoingOnErrors } from '$lib/server/serverErrors';
+import { building, dev } from '$app/environment';
 
 if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 	let draining = false;
@@ -62,6 +64,9 @@ if (process.env.CATALOG_DESKTOP === '1' && process.send) {
 		process.emit('SIGTERM', 'SIGTERM');
 	});
 }
+
+// One background lookup failing where nothing catches it is written down, and doesn't end the server.
+if (!dev && !building) keepGoingOnErrors();
 
 // Before anything asks another site for something: a time limit for every outside request,
 // and a note of the slow ones (on /api/diagnostics).
@@ -97,6 +102,9 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	tellAppItsShare();
 	keepWithinLimit();
 	setInterval(keepWithinLimit, 60 * 60 * 1000).unref?.();
+	// Answers nothing reads any more go too: five minutes in, then once a day.
+	setTimeout(() => void dropOldLookups(), 5 * 60 * 1000).unref?.();
+	setInterval(() => void dropOldLookups(), 24 * 60 * 60 * 1000).unref?.();
 
 	// Subtitles kept for shows that are done with go now, and every hour after.
 	forgetFinishedSubtitles();
@@ -154,10 +162,11 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	setTimeout(() => void checkNyaaWishes().catch(() => {}), 2 * 60 * 1000).unref?.();
 	setInterval(() => void checkNyaaWishes().catch(() => {}), 60 * 60 * 1000).unref?.();
 
-	// Errors the desktop app's main process hit (main-errors.log) go out as a problem report.
+	// Errors the desktop app or this server hit (main-errors.log) go out as a problem report.
 	setTimeout(reportMainErrors, 3 * 60 * 1000).unref?.();
+	setInterval(reportMainErrors, 6 * 60 * 60 * 1000).unref?.();
 
-	// Taking inventory carries on if it was going when Catalog closed (Settings → Owner).
+	// Taking inventory carries on if it was going when this server stopped by an error.
 	resumeInventory();
 
 	// Friends' profile songs kept on this computer ahead of time (src/lib/server/profileSongs.ts).
@@ -419,8 +428,10 @@ export const handleError: HandleServerError = ({ error: err, event, status }) =>
 	console.error(err);
 	if (status < 500) return;
 	const message = err instanceof Error ? err.message : String(err);
+	// The library file itself in trouble fails every page: one report, not one for each (16 on 2026-12-13).
+	const library = /malformed|disk i\/o error|disk is full|not a database|readonly database/i.test(message);
 	try {
-		reportProblem('error', `Server error: ${event.route.id ?? event.url.pathname}`.slice(0, 160), {
+		reportProblem('error', (library ? `Library file: ${message}` : `Server error: ${event.route.id ?? event.url.pathname}`).slice(0, 160), {
 			...reportScreen(event.request),
 			...reportMedia(event.url),
 			status,

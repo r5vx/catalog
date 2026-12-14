@@ -2,8 +2,8 @@
 	import { SOURCE_GROUPS, ALL_SOURCES, type SourceInfo } from '$lib/sourceList';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
-	/** name → true (answers) / false (no answer); missing while the first check runs. */
-	let online = $state<Record<string, boolean>>({});
+	/** name → how its site is (server/reachable.ts); missing while the first check runs. */
+	let sites = $state<Record<string, 'up' | 'down' | 'away'>>({});
 	/** Icons that didn't load: the card shows the first letter instead. */
 	let noIcon = $state<Record<string, boolean>>({});
 	let at = $state<{ x: number; y: number } | null>(null);
@@ -18,19 +18,24 @@
 		at = menuAt(event, menuItems.length);
 	}
 
-	const checked = $derived(Object.keys(online).length);
-	const up = $derived(Object.values(online).filter(Boolean).length);
+	const checked = $derived(Object.keys(sites).length === ALL_SOURCES.length);
+	const up = $derived(Object.values(sites).filter((state) => state === 'up').length);
+	const WORDS = { up: 'Online', down: 'Site down', away: 'Not reachable', checking: 'Checking' };
+	const WHY = { down: "Its own website isn't working right now", away: "The site didn't answer just now" };
 
 	$effect(() => {
 		let stopped = false;
-		const ask = () =>
-			fetch('/api/sources/status')
-				.then((r) => r.json())
-				.then((answer) => { if (!stopped) online = answer; })
-				.catch(() => {});
-		ask();
-		const timer = setInterval(ask, 2 * 60 * 1000);
-		return () => { stopped = true; clearInterval(timer); };
+		let timer: ReturnType<typeof setTimeout>;
+		// The quick answers come first; the slow sites are asked about again until they're all in.
+		const ask = async () => {
+			const answer: typeof sites | null = await fetch('/api/sources/status').then((r) => r.json()).catch(() => null);
+			if (stopped) return;
+			if (answer) sites = { ...sites, ...answer };
+			const all = answer && ALL_SOURCES.every((source) => answer[source.name]);
+			timer = setTimeout(ask, all ? 2 * 60 * 1000 : answer ? 500 : 10_000);
+		};
+		void ask();
+		return () => { stopped = true; clearTimeout(timer); };
 	});
 
 </script>
@@ -47,8 +52,8 @@
 		<h3 class="group-title">{group.title}</h3>
 		<div class="source-grid">
 			{#each group.sources as source (source.name)}
-				{@const state = online[source.name] === undefined ? 'checking' : online[source.name] ? 'up' : 'down'}
-				<a class="source-card" class:down={state === 'down'} style:--brand={source.color} href={`https://${source.domain}`} target="_blank" rel="noopener noreferrer" oncontextmenu={(event) => sourceMenu(event, source)}>
+				{@const state = sites[source.name] ?? 'checking'}
+				<a class="source-card" class:down={state === 'down' || state === 'away'} style:--brand={source.color} href={`https://${source.domain}`} target="_blank" rel="noopener noreferrer" oncontextmenu={(event) => sourceMenu(event, source)}>
 					<div class="icon-tile">
 						{#if noIcon[source.name]}
 							<span class="letter">{source.name[0]}</span>
@@ -68,9 +73,9 @@
 						<span class="source-about">{source.about}</span>
 						<!-- (No title counts for now: most sources don't publish a total, owner 2026-12-06.) -->
 					</div>
-					<span class="status {state}" title={state === 'down' ? "The site didn't answer just now" : undefined}>
+					<span class="status {state}" title={state === 'down' || state === 'away' ? WHY[state] : undefined}>
 						<span class="status-dot" aria-hidden="true"></span>
-						{state === 'up' ? 'Online' : state === 'down' ? 'Not reachable' : 'Checking'}
+						{WORDS[state]}
 					</span>
 				</a>
 			{/each}
@@ -217,8 +222,8 @@
 
 	.status.up { color: var(--status-online); background: color-mix(in srgb, var(--status-online) 12%, transparent); }
 	.status.up .status-dot { background: var(--status-online); box-shadow: 0 0 6px var(--status-online); }
-	.status.down { color: var(--status-dnd); background: color-mix(in srgb, var(--status-dnd) 12%, transparent); }
-	.status.down .status-dot { background: var(--status-dnd); }
+	.status.down, .status.away { color: var(--status-dnd); background: color-mix(in srgb, var(--status-dnd) 12%, transparent); }
+	.status.down .status-dot, .status.away .status-dot { background: var(--status-dnd); }
 	.status.checking .status-dot { animation: pulse 1.2s ease-in-out infinite; }
 
 	@keyframes pulse {

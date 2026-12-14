@@ -20,7 +20,7 @@
  * - A title already here only changes when the other computer changed it later.
  * - Never from a page's `load`: only from the background rounds and Settings → Online.
  */
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { db, dbPath } from './db/index';
 import { readSettings, updateSettings } from './settings';
@@ -306,13 +306,26 @@ function backupFirst(profile: number): void {
 	backupAs(`library-before-library-sync-${profile}-${new Date().toISOString().slice(0, 10)}.db`);
 }
 
+/** Days of copies kept from before removals. Each is the whole file (90 MB by 2026-12), and they were all kept. */
+const REMOVAL_COPIES = 5;
+
 /** Before the first title a day is removed by sync: a copy of the whole library, to undo it by hand. */
 function backupBeforeRemoving(profile: number): void {
-	backupAs(`library-before-sync-removals-${profile}-${new Date().toISOString().slice(0, 10)}.db`);
+	const kind = `library-before-sync-removals-${profile}-`;
+	backupAs(`${kind}${new Date().toISOString().slice(0, 10)}.db`);
+	try {
+		// (Their names end in the day, so they sort by age.)
+		const copies = readdirSync(backups).filter((file) => file.startsWith(kind) && /\d{4}-\d\d-\d\d\.db$/.test(file)).sort();
+		for (const old of copies.slice(0, -REMOVAL_COPIES)) rmSync(join(backups, old), { force: true });
+	} catch (error) {
+		console.warn('[library-sync] could not clear old copies:', error);
+	}
 }
 
+const backups = join(dirname(dbPath), 'backups');
+
 function backupAs(name: string): void {
-	const dir = join(dirname(dbPath), 'backups');
+	const dir = backups;
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	const file = join(dir, name);
 	if (existsSync(file)) return;

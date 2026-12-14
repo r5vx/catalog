@@ -10,17 +10,22 @@
  *
  * Content discovery: 8 movie sitemaps (~72 000 films with titles) and 2 TV-show sitemaps
  * (~12 000 series with slugs only), rebuilt every three days. A film is matched by normalised
- * title, then verified by IMDB id or year. A show is matched by normalised slug; its series
- * page has all episodes with video_resources.
+ * title, then verified by IMDB id or year. A show is matched by normalised slug, then by IMDB id; its
+ * series page has its first season's episodes with video_resources (the others are only asked for
+ * by Tubi's own page as you pick them).
  *
  * The Catalog server keeps the index; connected devices play the plain HLS playlist.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
+import { kept } from '../kept';
+import { tmdbGet } from '../metadata/tmdb';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { ambiguousRelease } from '../seriesIdentity';
+import { placeInSeason } from './placeByName';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const HOUR = 60 * 60 * 1000;
@@ -92,6 +97,7 @@ function load(saved: Index, at: number) {
 
 async function build(): Promise<void> {
 	const started = Date.now();
+	let missed = 0;
 	const films = new Map<string, [string, string]>();
 	for (let i = 1; i <= MOVIE_SITEMAPS; i++) {
 		try {
@@ -107,6 +113,7 @@ async function build(): Promise<void> {
 			if (!found) break;
 		} catch {
 			if (i === 1) throw new Error('could not fetch the first movie sitemap');
+			missed++;
 		}
 	}
 	const shows = new Map<string, string>();
@@ -118,13 +125,15 @@ async function build(): Promise<void> {
 			}
 		} catch {
 			if (i === 1 && !films.size) throw new Error('could not fetch sitemaps');
+			missed++;
 		}
 	}
 	const before = getOrderCache(INDEX_KEY)?.value as Index | undefined;
 	for (const [id, title, slug] of before?.films ?? []) if (!films.has(id)) films.set(id, [title, slug]);
 	for (const [id, slug] of before?.shows ?? []) if (!shows.has(id)) shows.set(id, slug);
 	const saved: Index = { films: [...films].map(([id, [title, slug]]) => [id, title, slug] as Film), shows: [...shows] };
-	const at = Date.now();
+	// (With a part that didn't come: made again in an hour, not in three days.)
+	const at = Date.now() - (missed ? INDEX_AGE - HOUR : 0);
 	saveOrderCache(INDEX_KEY, saved, at);
 	load(saved, at);
 	console.log(`[tubi] listed ${films.size} films + ${shows.size} shows in ${Math.round((Date.now() - started) / 1000)} s`);
@@ -170,7 +179,9 @@ async function videosOf(url: string, cacheKey: string, fresh = false): Promise<R
 			for (const id of Object.keys(videos)) episodeHome.set(id, cacheKey);
 		}
 		return videos;
-	} catch {
+	} catch (error) {
+		// (A 404 is an answer: it's no longer there.)
+		if (!(error instanceof Error && error.message === '404')) noteNoAnswer('Tubi');
 		return {};
 	}
 }
@@ -253,12 +264,21 @@ export async function tubiFilm(title: string, year: string, wait = 3000, imdbId?
 
 /* ------------------------------------------------ TV shows */
 
-function parseEpisode(title: string): { season: number; episode: number } | null {
-	const m = title.match(/S(\d+):E(\d+)/);
-	return m ? { season: parseInt(m[1]), episode: parseInt(m[2]) } : null;
+/** "S01:E02 - City in the Sky" */
+function parseEpisode(title: string): { season: number; episode: number; name: string } | null {
+	const m = title.match(/S(\d+):E(\d+)(?:\s*-\s*(.+))?/);
+	return m ? { season: parseInt(m[1]), episode: parseInt(m[2]), name: m[3] ?? '' } : null;
 }
 
-export async function tubiFiles(show: TmdbShow, wait: number): Promise<Map<string, FileOption[]>> {
+/** A show's IMDb id, from TMDB: kept a month ('' when it has none), null when TMDB didn't answer. */
+const imdbOfShow = (id: number) =>
+	kept(`show-imdb1|${id}`, 30 * 24, async () => {
+		const ids = await tmdbGet<{ imdb_id?: string | null }>(`/tv/${id}/external_ids`);
+		return ids && (ids.imdb_id ?? '');
+	});
+
+/** `locked`: told when Tubi has the show but only copy-protected (DRM), which Catalog can't play. */
+export async function tubiFiles(show: TmdbShow, wait: number, locked?: () => void): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
 	const work = (async () => {
 		const listed = await indexWithin(wait);
@@ -269,19 +289,28 @@ export async function tubiFiles(show: TmdbShow, wait: number): Promise<Map<strin
 				?.shows.find(([sid]) => sid === id)?.[1] ?? '';
 			const { series, episodes } = await seriesOf(id, slug);
 			if (!episodes.length) continue;
-			if (series?.imdb_id && show.seasons[0]?.airDate) {
-				const started = Number(show.seasons.find((s) => s.number === 1)?.airDate?.slice(0, 4)) || 0;
-				if (series.year && started && Math.abs(series.year - started) > 2) continue;
-			}
-			const first = episodes[0];
-			const stream = bestStream(first);
-			if (!stream) continue;
-			for (const ep of episodes) {
+			// The same IMDb id settles it. Without one, the year: Tubi gives the last one the show ran, so it only
+			// can't be before it began. (Taken for the first, every show that ran over two years was left out:
+			// Hell's Kitchen "2025", Degrassi "2015".)
+			const started = Number(show.seasons.find((s) => s.number === 1)?.airDate?.slice(0, 4)) || 0;
+			const imdb = series?.imdb_id ? await imdbOfShow(show.id) : '';
+			if (imdb && series?.imdb_id ? imdb !== series.imdb_id : Boolean(series?.year && started && series.year < started - 1)) continue;
+			const named = episodes.flatMap((ep) => {
 				const parsed = parseEpisode(ep.title);
-				if (!parsed) continue;
-				const tmdbSeason = show.seasons.find((s) => s.number === parsed.season);
-				if (!tmdbSeason || parsed.episode < 1 || parsed.episode > tmdbSeason.count) continue;
-				out.set(`${parsed.season}-${parsed.episode}`, [makeCopy(String(ep.id), stream)]);
+				return parsed ? [{ ep, ...parsed }] : [];
+			}).sort((a, b) => a.episode - b.episode);
+			for (const season of new Set(named.map((one) => one.season))) {
+				const tmdbSeason = show.seasons.find((s) => s.number === season);
+				if (!tmdbSeason) continue;
+				const theirs = named.filter((one) => one.season === season);
+				const places = await placeInSeason(show.id, season, theirs.map((one) => ({ number: one.episode, name: one.name })));
+				for (const [i, { ep, episode }] of theirs.entries()) {
+					const number = places ? places[i] : episode;
+					const stream = bestStream(ep);
+					if (!stream && ep.video_resources?.length) locked?.();
+					if (!stream || number < 1 || number > tmdbSeason.count) continue;
+					out.set(`${season}-${number}`, [makeCopy(String(ep.id), stream)]);
+				}
 			}
 			if (out.size) break;
 		}
@@ -347,10 +376,17 @@ export function withTubi(files: FileOption[], tubi: FileOption[]): FileOption[] 
 	return at < 0 ? [...files, ...tubi] : [...files.slice(0, at), ...tubi, ...files.slice(at)];
 }
 
-export async function onTubi(title: string, type: string, year: string): Promise<boolean> {
+/**
+ * Whether Tubi has a title Catalog can play. A show by its episodes, as it would play: by its name in the list
+ * alone, ones that are all copy-protected (Lie to Me), gone, or another show's got a tick too.
+ */
+export async function onTubi(title: string, type: string, year: string, show: () => Promise<TmdbShow | null>, pilot?: (listed: boolean) => void, locked?: () => void): Promise<boolean> {
 	if (type === 'movie') return (await tubiFilm(title, year, 5 * 60 * 1000)).length > 0;
-	const listed = await indexWithin(5 * 60 * 1000);
-	return (listed?.shows.get(nameKey(title)) ?? []).length > 0;
+	const found = await show();
+	if (!found) return false;
+	const files = await tubiFiles(found, 5 * 60 * 1000, locked);
+	pilot?.(files.has('1-1'));
+	return files.size > 0;
 }
 
 export function warmTubi(): void {

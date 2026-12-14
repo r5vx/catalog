@@ -16,6 +16,7 @@ import {
 	writeFileSync,
 	existsSync,
 	readdirSync,
+	rmSync,
 	unlinkSync,
 	statSync,
 	cpSync
@@ -82,12 +83,17 @@ const snapshot = {
 
 db.close();
 
-writeFileSync(join(dest, 'library.json'), JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+// Written beside the last one, then put in its place: stopped halfway, the last one is still whole.
+const exportPath = join(dest, 'library.json');
+writeFileSync(`${exportPath}.tmp`, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+renameSync(`${exportPath}.tmp`, exportPath);
 
 // Note images are files, not rows, so they're copied alongside the snapshot.
 const mediaSrc = join(source, '..', 'media');
 if (existsSync(mediaSrc)) {
-	cpSync(mediaSrc, join(dest, 'media'), { recursive: true });
+	// (Only the new ones: a picture's name never changes hands, and backgrounds can be videos of 60 MB.)
+	const copied = (from, to) => existsSync(to) && statSync(to).size === statSync(from).size;
+	cpSync(mediaSrc, join(dest, 'media'), { recursive: true, filter: (from, to) => statSync(from).isDirectory() || !copied(from, to) });
 	console.log('Copied note images');
 }
 
@@ -99,6 +105,16 @@ const snapshots = readdirSync(snapshotDir)
 
 for (const old of snapshots.slice(KEEP_SNAPSHOTS)) {
 	unlinkSync(join(snapshotDir, old.name));
+}
+// Reading a snapshot leaves two small files beside it ("-shm", "-wal"), empty ones: they stayed for good,
+// for snapshots long gone too.
+for (const name of readdirSync(snapshotDir)) {
+	const [, db] = /^(.+\.db)-(?:shm|wal)$/.exec(name) ?? [];
+	if (!db) continue;
+	const unsaved = join(snapshotDir, `${db}-wal`);
+	// (One with something in it belongs to a snapshot that was opened and changed: left alone.)
+	if (existsSync(join(snapshotDir, db)) && existsSync(unsaved) && statSync(unsaved).size) continue;
+	rmSync(join(snapshotDir, name), { force: true });
 }
 
 /* ------------------------------------------------------------ a short guide */

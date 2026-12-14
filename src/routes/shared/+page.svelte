@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { statusLabel, sortBadge } from '$lib/constants';
 	import SelectMenu from '$lib/SelectMenu.svelte';
-	import { nameMatches } from '$lib/searchKey';
+	import { nameMatches, searchKey } from '$lib/searchKey';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -95,12 +95,6 @@
 
 	/* ------------------------------------------------ what you both have seen */
 
-	const normalise = (t: string) =>
-		t
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, ' ')
-			.trim();
-
 	const myTitles = $derived(new Set(data.yours));
 	const myKeys = $derived(new Set(data.yourKeys));
 
@@ -110,7 +104,7 @@
 	let trouble = $state('');
 
 	const keyOf = (row: SharedTitle) =>
-		row.source && row.sourceId ? `${row.source}:${row.sourceId}` : `title:${normalise(row.title)}`;
+		row.source && row.sourceId ? `${row.source}:${row.sourceId}` : `title:${searchKey(row.title)}`;
 
 	/**
 	 * Whether you've seen it too.
@@ -123,7 +117,7 @@
 		if (keyOf(row) in justAdded) return true;
 		if (row.source && row.sourceId && myKeys.has(`${row.source}:${row.sourceId}`)) return true;
 
-		const name = normalise(row.title);
+		const name = searchKey(row.title);
 		return myTitles.has(row.year ? `${name}|${row.year}` : name) || myTitles.has(name);
 	}
 

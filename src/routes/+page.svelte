@@ -8,6 +8,7 @@
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import { STATUSES, statusLabel, sortBadge, KEPT_FILTERS } from '$lib/constants';
 	import { whenText } from '$lib/airs';
+	import { hiddenMarks } from '$lib/hiddenTitles';
 	import SortPicker from '$lib/SortPicker.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 
@@ -214,24 +215,11 @@
 	$effect(() => {
 		hiddenTokens = data.hiddenTokens ?? [];
 	});
-	function normTitleToken(title: string): string {
-		return title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-	}
-	function isEntryHidden(title: string, key?: string | null): boolean {
-		const norm = normTitleToken(title);
-		if (norm && hiddenTokens.includes(`t:${norm}`)) return true;
-		if (key && hiddenTokens.includes(`k:${key.toLowerCase()}`)) return true;
-		return false;
-	}
+	const isEntryHidden = (title: string, key?: string | null) => hiddenMarks(title, key).some((mark) => hiddenTokens.includes(mark));
 	async function toggleHideFromFriends(title: string, key?: string | null) {
 		const hidden = !isEntryHidden(title, key);
-		const norm = normTitleToken(title);
-		const next = new Set(hiddenTokens);
-		for (const tok of [norm ? `t:${norm}` : '', key ? `k:${key.toLowerCase()}` : ''].filter(Boolean)) {
-			if (hidden) next.add(tok);
-			else next.delete(tok);
-		}
-		hiddenTokens = [...next];
+		const marks = hiddenMarks(title, key);
+		hiddenTokens = [...hiddenTokens.filter((mark) => !marks.includes(mark)), ...(hidden ? marks : [])];
 		await fetch('/api/online', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },

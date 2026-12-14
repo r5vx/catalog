@@ -8,6 +8,7 @@ import { caughtUpShows, getOrderCache, saveOrderCache } from './db/queries';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason } from './episodeOrder';
 import { tmdbGet } from './metadata/tmdb';
+import { noAnswerSince } from './noAnswer';
 import { lastAndNext } from './releaseDates';
 import { daysUntil } from '$lib/airs';
 
@@ -31,8 +32,13 @@ export function withNextAir<T extends { title: string; year?: string | number | 
 }
 
 async function lookUp(title: string, year: string): Promise<void> {
+	const since = Date.now();
 	const show = (await tmdbShow(title, year).catch(() => null)) ?? (year ? await tmdbShow(title, '').catch(() => null) : null);
-	if (!show) return saveOrderCache(keyOf(title, year), { next: null }, Date.now());
+	if (!show) {
+		// (TMDB not answering isn't "no such show": the countdown was gone for half a day.)
+		if (!noAnswerSince('TMDB', since)) saveOrderCache(keyOf(title, year), { next: null }, Date.now());
+		return;
+	}
 	type Airing = { air_date: string | null; season_number: number; episode_number: number; name?: string };
 	const details = await tmdbGet<{ last_episode_to_air?: Airing | null; next_episode_to_air?: Airing | null }>(`/tv/${show.id}`).catch(() => null);
 	if (!details) return; // asked again next round

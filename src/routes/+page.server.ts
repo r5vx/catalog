@@ -28,6 +28,9 @@ import type { PageServerLoad } from './$types';
  * Pictures" (2026-10-23).
  */
 function keptView(url: URL): { view: URLSearchParams; remember: string | null } {
+	// What's remembered is the library's. On someone else's own list only their address counts: with Want
+	// to watch picked on the computer, a family phone showed only that of its own list, with no way to clear it.
+	if (currentProfile() !== MAIN_PROFILE) return { view: url.searchParams, remember: null };
 	const saved = savedView();
 	const view = new URLSearchParams();
 	let changed = false;
@@ -120,7 +123,8 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		: [];
 
 	// Caught-up shows carry their next episode's air date (their card's countdown).
-	const dbEntries = cat === 'friends' || cat === 'manga' ? [] : withNextAir(listEntries({
+	// (Continue Watching has its own list: the whole library went along with it, unseen, 300 KB of it.)
+	const dbEntries = cat === 'friends' || cat === 'manga' || cat === 'watching' ? [] : withNextAir(listEntries({
 		search: q,
 		categoryId: activeCategory?.id ?? null,
 		status,

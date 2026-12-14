@@ -19,9 +19,13 @@ import { readSettings, updateSettings, type Settings } from './settings';
 import { getOrderCache, listProfiles, saveOrderCache } from './db/queries';
 import { WATCHED_SQL } from '$lib/constants';
 import { libraryStats } from './profileStats';
+import { localDay } from './watchDays';
 import { mangaReadLately } from './mangaProgress';
 import { takeListRow } from './myLists';
 import { mangaTitleKey } from '$lib/manga';
+import { hiddenMarks } from '$lib/hiddenTitles';
+import { releaseParts } from '$lib/release';
+import { watchTypeOf } from '$lib/watchType';
 import { appVersion } from './updater';
 import { reportContext } from './reportContext';
 import { readLook } from '$lib/look';
@@ -307,10 +311,6 @@ export async function sendExplicitReport(kind: string, title: string, details: R
 
 /* ------------------------------------------------------------ hidden titles (per-profile privacy) */
 
-function normalizeHiddenToken(value: string): string {
-	return value.trim().toLowerCase();
-}
-
 function hiddenMap(): Record<string, string[]> {
 	try {
 		const raw = JSON.parse(readSettings().onlineHiddenTitles ?? '{}');
@@ -327,19 +327,25 @@ export function hiddenTokensFor(profile: number): string[] {
 export function isHiddenFromFriends(profile: number, opts: { title?: string | null; key?: string | null }): boolean {
 	const list = hiddenMap()[String(profile)];
 	if (!list?.length) return false;
-	const set = new Set(list);
-	if (opts.key && set.has(`k:${normalizeHiddenToken(opts.key)}`)) return true;
-	if (opts.title && set.has(`t:${normalizeHiddenToken(opts.title)}`)) return true;
-	return false;
+	return hiddenMarks(opts.title, opts.key).some((mark) => list.includes(mark));
+}
+
+/** The ids the library has this title under (shown again by name from Home, its id's mark has to go too). */
+function keysOfTitle(profile: number, title: string): string[] {
+	const rows = (
+		profile === 0
+			? db.prepare("SELECT source || ':' || source_id AS key FROM entries WHERE lower(title) = lower(?) AND source_id IS NOT NULL").all(title)
+			: db.prepare("SELECT source || ':' || source_id AS key FROM profile_titles WHERE profile = ? AND lower(title) = lower(?)").all(profile, title)
+	) as { key: string }[];
+	return rows.map((row) => row.key);
 }
 
 export function setHiddenFromFriends(profile: number, opts: { title?: string | null; key?: string | null }, hidden: boolean): void {
 	const map = hiddenMap();
 	const set = new Set(map[String(profile)] ?? []);
-	const tokens: string[] = [];
-	if (opts.title) tokens.push(`t:${normalizeHiddenToken(opts.title)}`);
-	if (opts.key) tokens.push(`k:${normalizeHiddenToken(opts.key)}`);
+	const tokens = hiddenMarks(opts.title, opts.key);
 	if (!tokens.length) return;
+	if (!hidden && !opts.key && opts.title) tokens.push(...keysOfTitle(profile, opts.title.trim()).flatMap((key) => hiddenMarks(null, key)));
 	for (const tok of tokens) {
 		if (hidden) set.add(tok);
 		else set.delete(tok);
@@ -628,48 +634,45 @@ export async function shareActivity(): Promise<void> {
 			const marked = r.watched ? Date.parse(/[zZ]$/.test(r.watched) ? r.watched : `${r.watched.replace(' ', 'T')}Z`) || 0 : 0;
 			const day = r.finished && /^\d{4}-\d{2}-\d{2}$/.test(r.finished) ? r.finished : '';
 			// A rating changed later never moves it: no stamp (finished before the stamp existed) means its finished day.
-			const at = day && (!marked || new Date(marked).toISOString().slice(0, 10) !== day) ? Date.parse(`${day}T12:00:00Z`) : marked;
+			// (Its day here, not London's: anything finished in the evening counted as 4 that morning, below what was watched before it.)
+			const at = day && (!marked || localDay(marked) !== day) ? Date.parse(`${day}T12:00:00`) : marked;
 			return {
 				key: `${r.source}:${r.id}`,
 				title: r.title,
 				year: r.year ?? '',
-				type: r.category === 'movies' ? 'movie' : 'tv',
+				type: watchTypeOf({ categorySlug: r.category, sourceId: r.id }),
 				poster: ACTIVITY_POSTER.test(r.poster ?? '') ? (r.poster ?? '') : '',
 				rating: r.rating,
 				at
 			};
 		};
-		const byTitle = new Map(
-			rows
-				.filter((r) => !isHiddenFromFriends(profile, { title: r.title, key: `${r.source}:${r.id}` }))
-				.map(toItem)
-				.map((item) => [item.title.toLowerCase(), item])
-		);
+		const lately = rows.filter((r) => !isHiddenFromFriends(profile, { title: r.title, key: `${r.source}:${r.id}` })).map(toItem);
 		// Shows and anime: the episode watched last, and when (owner, 2026-11-15: "it should show the
 		// episode they watched instead of just showing the entire anime"). An episode counts once
 		// most of it is watched; a show still being watched comes in this way too.
 		const episodes = db
 			.prepare(
-				`SELECT title, season, episode, updated_at AS updated FROM watch_progress
+				`SELECT title, season, episode, updated_at AS updated, tmdb_id AS tmdbId FROM watch_progress
 				 WHERE profile = ? AND type = 'tv' AND episode > 0 AND duration > 0 AND CAST("current_time" AS REAL) >= duration * 0.8
 				 ORDER BY updated_at DESC LIMIT 300`
 			)
-			.all(profile) as { title: string; season: number; episode: number; updated: string }[];
-		const showOf =
-			profile === 0
-				? db.prepare(
-						`SELECT e.source, e.source_id AS id, e.title, e.year, c.slug AS category, e.poster_url AS poster, e.rating, NULL AS finished, NULL AS watched
-						 FROM entries e LEFT JOIN categories c ON c.id = e.category_id
-						 WHERE lower(e.title) = lower(?) AND e.source IN ('tmdb', 'anilist') AND e.source_id IS NOT NULL AND COALESCE(c.slug, '') != 'movies' LIMIT 1`
-					)
-				: db.prepare(
-						`SELECT source, source_id AS id, title, year, category, poster_url AS poster, NULL AS rating, NULL AS finished, NULL AS watched
-						 FROM profile_titles WHERE profile = ? AND lower(title) = lower(?) AND source IN ('tmdb', 'anilist') AND category != 'movies' LIMIT 1`
-					);
+			.all(profile) as { title: string; season: number; episode: number; updated: string; tmdbId: number }[];
+		// Its show, by TMDB's number, else by name: with the year too, when the player's label has one
+		// because two share that name ("The Office (2005)"). By the label as it was, those never came in.
+		const showOf = db.prepare(
+			`SELECT * FROM (${
+				profile === 0
+					? `SELECT e.source, e.source_id AS id, e.title, e.year, c.slug AS category, e.poster_url AS poster, e.rating, NULL AS finished, NULL AS watched, 0 AS profile
+						FROM entries e LEFT JOIN categories c ON c.id = e.category_id`
+					: `SELECT source, source_id AS id, title, year, category, poster_url AS poster, NULL AS rating, NULL AS finished, NULL AS watched, profile FROM profile_titles`
+			}) WHERE profile = :profile AND source IN ('tmdb', 'anilist') AND id IS NOT NULL AND id NOT LIKE 'movie:%' AND COALESCE(category, '') != 'movies'
+				AND (source = 'tmdb' AND id = :tmdb OR lower(title) = lower(:title) AND (:year = '' OR year = :year))
+			 ORDER BY source = 'tmdb' AND id = :tmdb DESC LIMIT 1`
+		);
 		// Group completed episodes per show (newest first) so binge-watching multiple episodes in
 		// one session (within 4 hours between episodes) shows as a range (e.g. S1E1–E4).
 		const BINGE_GAP = 4 * 3_600_000;
-		const byShow = new Map<string, { title: string; season: number; episode: number; at: number }[]>();
+		const byShow = new Map<string, { title: string; tmdbId: number; season: number; episode: number; at: number }[]>();
 		for (const ep of episodes) {
 			if (isHiddenFromFriends(profile, { title: ep.title })) continue;
 			const name = ep.title.toLowerCase();
@@ -680,16 +683,17 @@ export async function shareActivity(): Promise<void> {
 				byShow.set(name, list);
 			}
 			const at = Date.parse(`${ep.updated.replace(' ', 'T')}Z`) || 0;
-			list.push({ title: ep.title, season: ep.season, episode: ep.episode, at });
+			list.push({ title: ep.title, tmdbId: ep.tmdbId, season: ep.season, episode: ep.episode, at });
 		}
-		for (const [name, list] of byShow) {
+		for (const list of byShow.values()) {
 			const latest = list[0];
-			let item = byTitle.get(name);
+			const { title, year } = releaseParts(latest.title);
+			const show = showOf.get({ profile, title, year, tmdb: `tv:${latest.tmdbId}` }) as Row | undefined;
+			if (!show || isHiddenFromFriends(profile, { title: show.title, key: `${show.source}:${show.id}` })) continue;
+			let item = lately.find((one) => one.key === `${show.source}:${show.id}`);
 			if (!item) {
-				const show = (profile === 0 ? showOf.get(latest.title) : showOf.get(profile, latest.title)) as Row | undefined;
-				if (!show) continue;
 				item = toItem(show);
-				byTitle.set(name, item);
+				lately.push(item);
 			}
 			const session = [latest];
 			let prevAt = latest.at;
@@ -725,7 +729,7 @@ export async function shareActivity(): Promise<void> {
 			}));
 		// (Two names of one series share its AniList id: the newer stays.)
 		const readKeys = new Set<string>();
-		const items = [...byTitle.values(), ...read.filter((i) => !readKeys.has(i.key) && readKeys.add(i.key))]
+		const items = [...lately, ...read.filter((i) => !readKeys.has(i.key) && readKeys.add(i.key))]
 			.filter((i) => SEEN_KEY.test(i.key) && i.key.length <= 40 && i.at > 0)
 			.sort((a, b) => b.at - a.at)
 			.slice(0, LATELY_MOST);
@@ -1009,11 +1013,12 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 	};
 	try {
 		const state = syncState()[String(profile)] ?? { pushed: '', rev: 0 };
-		// Out: what changed here since last time (oldest first, so a part that fails is asked again).
+		// Out: what changed here since last time (oldest first, so a part that fails is asked again). All of
+		// it: cut off at 2,000, the rest of a season ticked in the same second was never looked at again.
 		const changed = db
 			.prepare(
 				`SELECT title, type, season, episode, CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
-				 FROM watch_progress WHERE profile = ? AND updated_at > ? ORDER BY updated_at LIMIT 2000`
+				 FROM watch_progress WHERE profile = ? AND updated_at > ? ORDER BY updated_at`
 			)
 			.all(profile, state.pushed) as ProgressRow[];
 		let sent = 0;
@@ -1033,7 +1038,17 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 					}))
 				}
 			});
-			if (!answer.ok) return done(sent, 0, answer.error);
+			if (!answer.ok) {
+				// What did go isn't sent again: up to the last moment that went whole.
+				const last = part[0].updated;
+				const whole = changed.slice(0, at).filter((r) => r.updated < last).at(-1)?.updated;
+				if (whole) {
+					const all = syncState();
+					all[String(profile)] = { ...state, pushed: whole };
+					updateSettings({ onlineSyncState: JSON.stringify(all) });
+				}
+				return done(sent, 0, answer.error);
+			}
 			sent += part.length;
 			pushed = part[part.length - 1].updated;
 		}

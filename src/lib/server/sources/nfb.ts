@@ -14,6 +14,7 @@
  * one is listed too when French is the film's own language.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
 import { filmFacts, nameKey, sameFilm, type FilmFacts } from '../filmFacts';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -183,7 +184,10 @@ export async function nfbFiles(show: TmdbShow, wait: number): Promise<Map<string
 				});
 			}
 		}
-	})().catch((error) => console.warn('[nfb] could not list a series:', error instanceof Error ? error.message : error));
+	})().catch((error) => {
+		noteNoAnswer('NFB');
+		console.warn('[nfb] could not list a series:', error instanceof Error ? error.message : error);
+	});
 	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
 	return new Map(out);
 }
@@ -192,33 +196,32 @@ export function parseNfbShareKey(shareKey: string): string | null {
 	return /^nfb:([\w-]{1,160})$/.exec(shareKey)?.[1] ?? null;
 }
 
-const streamKnown = new Map<string, { at: number; url: string | null }>();
+const streamKnown = new Map<string, { at: number; url: string | null; keep: number }>();
 const streamAsking = new Map<string, Promise<string | null>>();
 const STREAM_POSITIVE = 5 * 60 * 1000;
 const STREAM_NEGATIVE = 30 * 60 * 1000;
+/** Its site was down, or took too long: that says nothing about the film, so it's asked again soon. */
+const STREAM_UNKNOWN = 60 * 1000;
 
 /** The HLS stream for an NFB film, found by loading the embed in a hidden window. Desktop app only. */
 export function nfbStream(shareKey: string, refresh = false): Promise<string | null> {
 	const slug = parseNfbShareKey(shareKey);
 	if (!slug) return Promise.resolve(null);
 	const kept = streamKnown.get(shareKey);
-	if (kept && !refresh) {
-		const age = Date.now() - kept.at;
-		if (kept.url ? age < STREAM_POSITIVE : age < STREAM_NEGATIVE) return Promise.resolve(kept.url);
-	}
+	if (kept && !refresh && Date.now() - kept.at < kept.keep) return Promise.resolve(kept.url);
 	const inflight = streamAsking.get(shareKey);
 	if (inflight) return inflight;
 	const work = electronMovyFind(`https://www.nfb.ca/film/${slug}/embed/player/`, undefined, 'nfb')
-		.then(({ url }) => {
+		.then(({ url, error }) => {
 			const found = url || null;
 			if (found) trustVideoHost(found, 'nfb');
-			streamKnown.set(shareKey, { at: Date.now(), url: found });
+			streamKnown.set(shareKey, { at: Date.now(), url: found, keep: found ? STREAM_POSITIVE : error ? STREAM_UNKNOWN : STREAM_NEGATIVE });
 			keepAtMost(streamKnown, 200);
 			return found;
 		})
 		.catch((error) => {
 			console.warn('[nfb] stream failed:', error instanceof Error ? error.message : error);
-			streamKnown.set(shareKey, { at: Date.now(), url: null });
+			streamKnown.set(shareKey, { at: Date.now(), url: null, keep: STREAM_UNKNOWN });
 			return null;
 		})
 		.finally(() => streamAsking.delete(shareKey));

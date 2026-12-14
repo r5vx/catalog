@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
+	import { confirmAction } from '$lib/confirm.svelte';
 	import FindBar from '$lib/FindBar.svelte';
 	import NoteIcon from '$lib/NoteIcon.svelte';
 
@@ -8,8 +9,8 @@
 		initialTitle: string;
 		initialBody: string;
 		onsave: (title: string, body: string) => Promise<void>;
-		/** Must finish before the page changes, so it can't be the async onsave. */
-		onleave: (title: string, body: string, unloading: boolean) => void;
+		/** Must finish before the page changes, so it can't be the async onsave. False when it didn't save. */
+		onleave: (title: string, body: string, unloading: boolean) => boolean;
 	};
 
 	let { initialTitle, initialBody, onsave, onleave }: Props = $props();
@@ -17,19 +18,30 @@
 	let editedThisVisit = false;
 	let rerouting = false;
 
-	function saveBeforeLeaving(unloading: boolean) {
-		if (!dirty) return;
+	/** False when what's written couldn't be saved. */
+	function saveBeforeLeaving(unloading: boolean): boolean {
+		if (!dirty || !editor) return true;
 		clearTimeout(timer);
-		dirty = false;
-		onleave(title, editor?.innerHTML ?? '', unloading);
+		if (onleave(title, editor.innerHTML, unloading)) dirty = false;
+		else tryAgainSoon();
+		return !dirty;
 	}
+
+	/** Catalog isn't answering: going on throws away what was written since the last save. */
+	const leaveAnyway = () =>
+		confirmAction({
+			title: "This note isn't saved yet",
+			message: "Catalog isn't answering. What you wrote since the last save is lost if you leave now.",
+			confirmLabel: 'Leave anyway',
+			cancelLabel: 'Stay'
+		});
 
 	// Leaving straight after typing showed a stale notes list and could drop the last edit.
 	beforeNavigate((nav) => {
 		if (rerouting) return;
 		// Forms (lock, unlock) and back/forward must go ahead as they are, so they just save first.
 		if (nav.willUnload || !nav.to || (nav.type !== 'link' && nav.type !== 'goto')) {
-			saveBeforeLeaving(nav.willUnload);
+			if (!saveBeforeLeaving(nav.willUnload) && nav.to) nav.cancel();
 			return;
 		}
 		if (!editedThisVisit) return;
@@ -38,7 +50,14 @@
 		rerouting = true;
 		const target = nav.to.url;
 		(async () => {
-			try { await save(); } finally { await goto(target, { invalidateAll: true }); }
+			let saved = await save();
+			// (Typed on while it was saving: once more.)
+			if (saved && dirty) saved = await save();
+			if (!saved && !(await leaveAnyway())) {
+				rerouting = false;
+				return;
+			}
+			await goto(target, { invalidateAll: true });
 		})();
 	});
 
@@ -110,18 +129,31 @@
 
 	let edits = 0;
 
-	async function save() {
+	/** Kept trying until it's saved, so a moment without Catalog's server costs nothing. */
+	function tryAgainSoon() {
+		status = "Couldn't save. Trying again…";
 		clearTimeout(timer);
-		if (!dirty) return;
+		timer = setTimeout(save, 4000);
+	}
+
+	onDestroy(() => clearTimeout(timer));
+
+	/** False when it couldn't be saved. */
+	async function save(): Promise<boolean> {
+		clearTimeout(timer);
+		// (No editor: the page is gone, and "nothing" would be saved over what's there.)
+		if (!dirty || !editor) return true;
 		status = 'Saving…';
 		const saving = edits;
 		try {
-			await onsave(title, editor?.innerHTML ?? '');
+			await onsave(title, editor.innerHTML);
 			// Still "dirty" until confirmed, so leaving mid-save saves again rather than racing it.
 			if (saving === edits) dirty = false;
 			status = 'Saved';
+			return true;
 		} catch {
-			status = "Couldn't save";
+			tryAgainSoon();
+			return false;
 		}
 	}
 

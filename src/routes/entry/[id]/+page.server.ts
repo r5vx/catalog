@@ -28,15 +28,29 @@ import type { PageServerLoad, Actions } from './$types';
 
 const verifiedSources = new Set<number>();
 
+/**
+ * Of titles found by an entry's name, the one it really is: the same name, a film for a film, and from its
+ * year. By name alone, a show renamed "Daredevil" here turned into the 2003 film as its page opened.
+ */
+function sameTitle(entry: { title: string; year: number | null; source: string; sourceId: string | null }, results: Awaited<ReturnType<typeof searchAll>>) {
+	const film = entry.source === 'tmdb' && entry.sourceId ? entry.sourceId.startsWith('movie:') : null;
+	return results.find(
+		(r) =>
+			r.title.toLowerCase() === entry.title.toLowerCase() &&
+			(!entry.year || (r.year !== null && Math.abs(r.year - entry.year) <= 1)) &&
+			(film === null || r.source !== 'tmdb' || r.sourceId.startsWith('movie:') === film)
+	);
+}
+
 /** Whether the entry pointed at the wrong TMDB/AniList title and now points at the right one. */
-async function verifySource(entry: { id: number; title: string; source: string; sourceId: string | null }): Promise<boolean> {
+async function verifySource(entry: { id: number; title: string; year: number | null; source: string; sourceId: string | null }): Promise<boolean> {
 	if (!entry.sourceId || verifiedSources.has(entry.id)) return false;
 	verifiedSources.add(entry.id);
 	try {
 		const details = await fetchDetails(entry.source, entry.sourceId);
 		if (!details.title || details.title.toLowerCase() === entry.title.toLowerCase()) return false;
 		const results = await searchAll(entry.title);
-		const match = results.find(r => r.title.toLowerCase() === entry.title.toLowerCase());
+		const match = sameTitle(entry, results);
 		if (!match?.sourceId || match.sourceId === entry.sourceId) return false;
 		updateEntrySource(entry.id, match.source, match.sourceId);
 		const correct = await fetchDetails(match.source, match.sourceId);
@@ -130,19 +144,17 @@ export const actions: Actions = {
 			return fail(400, { error: 'Nothing to refresh — this one was added by hand.' });
 		}
 
-		let details = await fetchDetails(entry.source, entry.sourceId);
+		let details = await fetchDetails(entry.source, entry.sourceId, true);
 
 		// If the stored sourceId points to a different title, re-search and
 		// pick the correct one. This fixes entries that were added with a
 		// wrong TMDB match.
 		if (details.title && details.title.toLowerCase() !== entry.title.toLowerCase()) {
 			const results = await searchAll(entry.title);
-			const match = results.find(r =>
-				r.title.toLowerCase() === entry.title.toLowerCase()
-			);
+			const match = sameTitle(entry, results);
 			if (match?.sourceId) {
 				updateEntrySource(entry.id, match.source, match.sourceId);
-				details = await fetchDetails(match.source, match.sourceId);
+				details = await fetchDetails(match.source, match.sourceId, true);
 			}
 		}
 

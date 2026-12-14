@@ -197,15 +197,14 @@
 
 	const knownForList = $derived(data.knownFor as Credit[]);
 
-	const hasMovies = $derived(knownForList.some((c: Credit) => c.categorySlug === 'movies'));
-	const hasTv = $derived(knownForList.some((c: Credit) => c.categorySlug !== 'movies'));
+	const hasMovies = $derived(knownForList.some((c: Credit) => watchTypeOf(c) === 'movie'));
+	const hasTv = $derived(knownForList.some((c: Credit) => watchTypeOf(c) === 'tv'));
 	const hasActing = $derived(knownForList.some((c: Credit) => Boolean(c.character)));
 	const hasCrew = $derived(knownForList.some((c: Credit) => !c.character && 'job' in c && Boolean(c.job)));
 
 	const filteredKnownFor = $derived.by(() => {
 		let list = knownForList;
-		if (roleFilter === 'movie') list = list.filter((c: Credit) => c.categorySlug === 'movies');
-		else if (roleFilter === 'tv') list = list.filter((c: Credit) => c.categorySlug !== 'movies');
+		if (roleFilter === 'movie' || roleFilter === 'tv') list = list.filter((c: Credit) => watchTypeOf(c) === roleFilter);
 		else if (roleFilter === 'acting') list = list.filter((c: Credit) => Boolean(c.character));
 		else if (roleFilter === 'crew') list = list.filter((c: Credit) => !c.character && 'job' in c && Boolean(c.job));
 

@@ -12,17 +12,15 @@ import {
 	noteTagNamed
 } from '$lib/server/db/notes';
 import { sanitizeHtml, sanitizeTitle } from '$lib/server/sanitize';
-import { notesToken } from '$lib/server/settings';
+import { mayOpenNote } from '$lib/server/noteLock';
 import type { RequestHandler } from './$types';
 
-/**
- * A locked page can't be written or deleted without the PIN either.
+/*
+ * A locked page can't be written or deleted without the PIN either (mayOpenNote).
  *
  * Guarding only the page that displays it would leave the door open here —
  * saving over a locked page is as good as destroying it.
  */
-const mayTouch = (locked: boolean, cookie: string | undefined) =>
-	!locked || (Boolean(cookie) && cookie === notesToken());
 
 /** Create a blank page. */
 export const PUT: RequestHandler = async () => json({ id: createNote() });
@@ -34,7 +32,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const note = body.id ? getNote(body.id) : null;
 	if (!note) error(404, 'That page does not exist.');
 
-	if (!mayTouch(note.locked, cookies.get('catalog_notes'))) {
+	if (!mayOpenNote(note, cookies)) {
 		error(403, 'That page is locked.');
 	}
 
@@ -49,7 +47,7 @@ export const DELETE: RequestHandler = async ({ request, cookies }) => {
 	const note = getNote(id);
 	if (!note) error(404, 'That page does not exist.');
 
-	if (!mayTouch(note.locked, cookies.get('catalog_notes'))) {
+	if (!mayOpenNote(note, cookies)) {
 		error(403, 'That page is locked.');
 	}
 
@@ -91,7 +89,7 @@ export const PATCH: RequestHandler = async ({ request, cookies }) => {
 		return json({ ok: true, tagId: tag });
 	}
 
-	if (!mayTouch(note.locked, cookies.get('catalog_notes'))) {
+	if (!mayOpenNote(note, cookies)) {
 		error(403, 'That page is locked.');
 	}
 

@@ -157,6 +157,13 @@ function meta(key: string, value?: string) {
 	db().prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }
 
+/** Undoes a change left half made (a download that broke off), or nothing more could be saved until Catalog closed. */
+function undoHalf() {
+	try {
+		db().exec('ROLLBACK');
+	} catch {}
+}
+
 /** This computer's own date (TMDB's export days are UTC, handled apart). */
 export const today = () => new Date().toLocaleDateString('en-CA');
 
@@ -192,9 +199,36 @@ async function takeInExport(): Promise<boolean> {
 			ON CONFLICT(kind, id) DO UPDATE SET original_title = excluded.original_title, popularity = excluded.popularity,
 				adult = excluded.adult, video = excluded.video, last_listed = excluded.last_listed`);
 		for (const [kind, res] of Object.entries(answers) as ['movie' | 'tv', Response][]) {
-			const lines = createInterface({ input: Readable.fromWeb(res.body as never).pipe(createGunzip()), crlfDelay: Infinity });
+			const body = Readable.fromWeb(res.body as never);
+			const plain = createGunzip();
+			const lines = createInterface({ input: body.pipe(plain), crlfDelay: Infinity });
+			// Neither the pipe nor the lines pass an error on: the line dropping halfway was nobody's to catch, and
+			// that closes the whole server.
+			let broke: Error | null = null;
+			for (const part of [body, plain]) {
+				part.on('error', (e) => {
+					broke ??= e;
+					lines.close();
+				});
+			}
 			let n = 0;
-			db().exec('BEGIN');
+			let batch: (string | number)[][] = [];
+			// Two thousand at a time, each lot saved whole, with the rest of Catalog (and the scan's own
+			// answers) going on in between. One change held open across the download took those answers
+			// into it: the line dropping halfway lost them too.
+			const takeIn = async () => {
+				if (!batch.length) return;
+				db().exec('BEGIN');
+				try {
+					for (const row of batch) upsert.run(...row);
+					db().exec('COMMIT');
+				} catch (e) {
+					undoHalf();
+					throw e;
+				}
+				batch = [];
+				await new Promise((r) => setTimeout(r, 0));
+			};
 			for await (const line of lines) {
 				if (!line.trim()) continue;
 				let row: { id: number; original_title?: string; original_name?: string; popularity?: number; adult?: boolean; video?: boolean };
@@ -203,15 +237,12 @@ async function takeInExport(): Promise<boolean> {
 				} catch {
 					continue;
 				}
-				upsert.run(kind, row.id, row.original_title ?? row.original_name ?? '', Number(row.popularity ?? 0), row.adult ? 1 : 0, row.video ? 1 : 0, day, day);
-				if (++n % 50_000 === 0) {
-					db().exec('COMMIT');
-					db().exec('BEGIN');
-					// (Lets the rest of Catalog's server breathe while a million rows go in.)
-					await new Promise((r) => setTimeout(r, 0));
-				}
+				n++;
+				batch.push([kind, row.id, row.original_title ?? row.original_name ?? '', Number(row.popularity ?? 0), row.adult ? 1 : 0, row.video ? 1 : 0, day, day]);
+				if (batch.length >= 2000) await takeIn();
 			}
-			db().exec('COMMIT');
+			if (broke) throw broke;
+			await takeIn();
 			meta(`export_${kind}`, String(n));
 		}
 		meta('export_day', day);
@@ -389,14 +420,18 @@ async function takeExtras() {
 	const day = today();
 	const put = db().prepare(`INSERT INTO extras (source, key, label, grp, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, key) DO UPDATE SET label = excluded.label, grp = excluded.grp, last_seen = excluded.last_seen`);
+	const size = db().prepare('INSERT OR REPLACE INTO catalog_sizes (day, source, what, n) VALUES (?, ?, ?, ?)');
 	db().exec('BEGIN');
-	for (const [source, items] of Object.entries(answer.items)) for (const item of items ?? []) put.run(source, item.key, item.label ?? '', item.group ?? '', day, day);
-	for (const [source, sizes] of Object.entries(answer.catalogs)) {
-		for (const [what, n] of Object.entries(sizes ?? {})) {
-			if (typeof n === 'number') db().prepare('INSERT OR REPLACE INTO catalog_sizes (day, source, what, n) VALUES (?, ?, ?, ?)').run(day, source, what, n);
+	try {
+		for (const [source, items] of Object.entries(answer.items)) for (const item of items ?? []) put.run(source, item.key, item.label ?? '', item.group ?? '', day, day);
+		for (const [source, sizes] of Object.entries(answer.catalogs)) {
+			for (const [what, n] of Object.entries(sizes ?? {})) if (typeof n === 'number') size.run(day, source, what, n);
 		}
+		db().exec('COMMIT');
+	} catch (e) {
+		undoHalf();
+		throw e;
 	}
-	db().exec('COMMIT');
 }
 
 /* ------------------------------------------------------------------ the scan */
@@ -580,6 +615,8 @@ async function lane(name: string) {
 			}
 		} catch (e) {
 			if (status.stopping) return;
+			// (TMDB didn't answer: the next ones meanwhile, this one again once those are done.)
+			if (name === 'details') unanswered.add(`${t.kind}|${t.id}`);
 			stat.problems++;
 			if (e instanceof Error && e.message === 'took over 2 minutes') {
 				stat.problem = `${today()} a lookup took over 2 minutes`;
@@ -602,10 +639,11 @@ async function lane(name: string) {
 		}
 		if (!queue.length) {
 			if (name === 'details') {
-				queue = nextDetails(300).filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
+				queue = nextDetails(300 + unanswered.size).filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`) && !unanswered.has(`${t.kind}|${t.id}`));
 				if (!queue.length) {
-					stat.done = true;
+					stat.done = !unanswered.size;
 					await sleep(30_000);
+					unanswered.clear();
 					continue;
 				}
 			} else if (OWN_FIRST.has(name) && (goThroughAgain.delete(name) || Date.now() - ownAt > OWN_EVERY_MS)) {
@@ -706,6 +744,12 @@ export function startInventory(scope: Scope = 'top') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('7Movies', 'Movy') AND state = 'no'").run();
 				meta('real_no_v1', '1');
 			}
+			// A title was put down as gone from TMDB whenever TMDB didn't answer in time: those are looked up
+			// again once (2026-12-14).
+			if (meta('missing_again_v1') !== '1') {
+				db().prepare("UPDATE titles SET details = NULL WHERE details = 'missing'").run();
+				meta('missing_again_v1', '1');
+			}
 			// More YouTube videos came with this version: the titles they belong to are asked again now,
 			// not when their month is up.
 			if (meta('youtube_works') !== String(works.length)) {
@@ -789,9 +833,15 @@ export function recheckSource(source: string): number {
 	return Number(db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = ?").run(source).changes);
 }
 
-/** Never auto-starts Inventory on boot — only runs when the owner explicitly presses Start / Carry on. */
+/**
+ * Never starts by itself as Catalog opens, only when the owner presses Start or Carry on. But when the server
+ * stopped by an error and the desktop app started it again, it was on: it carries on in a minute.
+ */
 export function resumeInventory() {
-	if (readSettings().inventoryOn) updateSettings({ inventoryOn: undefined });
+	const on = readSettings().inventoryOn;
+	if (!on) return;
+	if (process.env.CATALOG_RESTARTED === '1') setTimeout(() => startInventory(on === 'all' ? 'all' : 'top'), 60_000).unref?.();
+	else updateSettings({ inventoryOn: undefined });
 }
 
 /* ------------------------------------------------------------------ looking at it */

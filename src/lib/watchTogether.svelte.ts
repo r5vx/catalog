@@ -408,7 +408,8 @@ const plainName = (name: string) =>
 		.replace(/[̀-ͯ]/g, '')
 		.replace(/&/g, 'and')
 		.replace(/\((19|20)\d\d\)/g, '')
-		.replace(/[^a-z0-9]+/g, '');
+		// (Every alphabet: with only a–z kept, any two Japanese or Arabic names were the same one.)
+		.replace(/[^\p{L}\p{N}]+/gu, '');
 /** The same film or show, by its name here or the name it was asked for. */
 const sameTitle = (here: Playing, room: { title: string }) =>
 	[here.title, here.asked].some((name) => Boolean(name) && plainName(name!) === plainName(room.title));
@@ -564,6 +565,9 @@ function tell(): void {
 export function attachTogether(video: HTMLVideoElement, playing: () => Playing, note: (text: string) => void, follow?: (state: RoomState) => void): () => void {
 	attached = { video, playing, note, follow };
 	roomSeekAt = 0;
+	// (How long a move took on the video before says nothing about this one: joining landed seconds ahead.)
+	seekTakes = 0;
+	chasing = 0;
 	if (together.offer && sameThing(playing(), together.offer)) together.offer = null;
 	// (What the room did to the video before this one is no reason to keep quiet about this one.)
 	applyingUntil = 0;

@@ -4459,5 +4459,14 @@ export default [
 	"Showbox, 7Movies, Movy, Vidfast, Rive, Vixsrc and HydraHD are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.",
 	"Add as reading",
 	"♡ Want to read",
-	"{x} of it is on TMDB"
+	"{x} of it is on TMDB",
+	"Site down",
+	"Its own website isn't working right now",
+	"{x}'s website isn't working right now. Try another source, or this one later.",
+	"Couldn't save. Trying again…",
+	"This note isn't saved yet",
+	"Catalog isn't answering. What you wrote since the last save is lost if you leave now.",
+	"Leave anyway",
+	"Stay",
+	"Too many wrong PINs. Try again in {x}."
 ] as string[];

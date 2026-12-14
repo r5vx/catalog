@@ -13,6 +13,7 @@
 import { tmdbGet } from './metadata/tmdb';
 import { normalizeTitle } from './metadata/types';
 import { getOrderCache, saveOrderCache } from './db/queries';
+import { noAnswerSince } from './noAnswer';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -78,6 +79,7 @@ export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 	}
 	const today = new Date().toISOString().slice(0, 10);
 	const films = new Map<number, ShowFilm>();
+	const since = Date.now();
 	for (let page = 1; page <= 3; page++) {
 		const found = await tmdbGet<Found>('/search/movie', { query: key, page: String(page) });
 		if (!found) break;
@@ -107,7 +109,8 @@ export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 		const owner = (date: string) => [...siblings].reverse().find((start) => start <= date) ?? siblings[0];
 		list = list.filter((film) => owner(film.date) === mine);
 	}
-	saveOrderCache(cacheKey, list, Date.now());
+	// (A page TMDB didn't answer: asked again next time. "No films" was kept a week.)
+	if (!noAnswerSince('TMDB', since)) saveOrderCache(cacheKey, list, Date.now());
 	return list;
 }
 

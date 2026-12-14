@@ -149,6 +149,30 @@ export const BACKUP_TABLES: BackupTable[] = [
 		create: `CREATE TABLE manga_reading_off (profile INTEGER NOT NULL, name TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (profile, name))`
 	},
 	{
+		// Comments written while Catalog Online was off or out of reach (api/comments): kept nowhere else.
+		key: 'localComments',
+		table: 'local_comments',
+		create: `CREATE TABLE local_comments (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, tkey TEXT NOT NULL, parent_id INTEGER, profile INTEGER NOT NULL DEFAULT 0,
+			name TEXT NOT NULL, body TEXT NOT NULL, rating REAL, spoiler INTEGER NOT NULL DEFAULT 0,
+			at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+		)`
+	},
+	{
+		key: 'localCommentVotes',
+		table: 'local_comment_votes',
+		create: `CREATE TABLE local_comment_votes (comment_id INTEGER NOT NULL, profile INTEGER NOT NULL, PRIMARY KEY (comment_id, profile))`
+	},
+	{
+		// Lists friends sent as a file (Shared with you).
+		key: 'sharedCatalogs',
+		table: 'shared_catalogs',
+		create: `CREATE TABLE shared_catalogs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, titles_count INTEGER NOT NULL DEFAULT 0,
+			data TEXT NOT NULL, imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+		)`
+	},
+	{
 		// Which one-time fixes this library has had (db/index.ts), so they don't run again on what's restored.
 		key: 'oneTimeFixes',
 		table: 'one_time_fixes',

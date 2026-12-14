@@ -34,24 +34,24 @@ export async function songCover(title: string, artist: string): Promise<string> 
 	let cover = '';
 	try {
 		const r = await fetch(`https://itunes.apple.com/search?entity=song&limit=8&term=${encodeURIComponent(term)}`, { signal: AbortSignal.timeout(6000) });
-		if (r.ok) {
-			const results = ((await r.json()) as { results?: Found[] }).results ?? [];
-			const want = words(term);
-			// The result sharing the most words with the title and artist; the first of equals.
-			let best: Found | null = null;
-			let bestScore = 0;
-			for (const f of results) {
-				if (!f.artworkUrl100) continue;
-				const have = words(`${f.artistName ?? ''} ${f.trackName ?? ''}`);
-				let score = 0;
-				for (const w of want) if (have.has(w)) score++;
-				if (score > bestScore) { best = f; bestScore = score; }
-			}
-			// At least half the words, so a song with no match doesn't get someone else's cover.
-			if (best?.artworkUrl100 && bestScore >= Math.max(1, Math.ceil(want.size / 2))) cover = best.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.$1');
+		// (Busy or refusing: the cover there was, not none for a day.)
+		if (!r.ok) return String(kept?.value ?? '');
+		const results = ((await r.json()) as { results?: Found[] }).results ?? [];
+		const want = words(term);
+		// The result sharing the most words with the title and artist; the first of equals.
+		let best: Found | null = null;
+		let bestScore = 0;
+		for (const f of results) {
+			if (!f.artworkUrl100) continue;
+			const have = words(`${f.artistName ?? ''} ${f.trackName ?? ''}`);
+			let score = 0;
+			for (const w of want) if (have.has(w)) score++;
+			if (score > bestScore) { best = f; bestScore = score; }
 		}
+		// At least half the words, so a song with no match doesn't get someone else's cover.
+		if (best?.artworkUrl100 && bestScore >= Math.max(1, Math.ceil(want.size / 2))) cover = best.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.$1');
 	} catch {
-		return '';
+		return String(kept?.value ?? '');
 	}
 	saveOrderCache(key, cover, Date.now());
 	return cover;

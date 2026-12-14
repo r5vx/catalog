@@ -7,6 +7,7 @@
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import { playHref } from '$lib/tv/tiles';
 	import { withBack } from '$lib/back';
+	import { hiddenMarks } from '$lib/hiddenTitles';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { fitOnScreen } from '$lib/fitOnScreen';
@@ -191,22 +192,11 @@
 	$effect(() => {
 		hiddenTokens = data.hiddenTokens ?? [];
 	});
-	function normTitleToken(title: string): string {
-		return title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-	}
-	function isTitleHidden(title: string): boolean {
-		const norm = normTitleToken(title);
-		return Boolean(norm && hiddenTokens.includes(`t:${norm}`));
-	}
+	const isTitleHidden = (title: string) => hiddenMarks(title).some((mark) => hiddenTokens.includes(mark));
 	async function toggleHideFromFriends(title: string) {
 		const hidden = !isTitleHidden(title);
-		const norm = normTitleToken(title);
-		const next = new Set(hiddenTokens);
-		if (norm) {
-			if (hidden) next.add(`t:${norm}`);
-			else next.delete(`t:${norm}`);
-		}
-		hiddenTokens = [...next];
+		const marks = hiddenMarks(title);
+		hiddenTokens = [...hiddenTokens.filter((mark) => !marks.includes(mark)), ...(hidden ? marks : [])];
 		await fetch('/api/online', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -430,7 +420,7 @@
 {/if}
 
 {#if !hiddenHome.includes('comics')}
-	{@render row('comics', 'Manga & Webtoons', data.mangaItems.then(items => ({ items, failed: false })))}
+	{@render row('comics', 'Trending Manga & Webtoons', data.mangaItems.then(items => ({ items, failed: false })))}
 {/if}
 
 {#if sectionAt}<ContextMenu at={sectionAt} items={sectionItems} close={() => (sectionAt = null)} />{/if}

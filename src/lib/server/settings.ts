@@ -393,6 +393,12 @@ export function notesToken(): string {
 	return pinHash ? createHash('sha256').update(`notes:${pinHash}`).digest('hex') : '';
 }
 
+/** The same for one page: what locking it gives, without the PIN having been typed (noteLock.ts). */
+export function notePageToken(id: number): string {
+	const { pinHash } = readSettings();
+	return pinHash ? createHash('sha256').update(`note:${id}:${pinHash}`).digest('hex') : '';
+}
+
 /** The value stored in the login cookie — never the PIN itself. */
 export function sessionToken(): string {
 	const { pinHash } = readSettings();

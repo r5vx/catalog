@@ -4,6 +4,7 @@ import { STATUSES } from '$lib/constants';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import { addProfileTitleFromSource } from '$lib/server/profileTitles';
 import { searchAll } from '$lib/server/metadata';
+import { watchTypeOf } from '$lib/watchType';
 import type { RequestHandler } from './$types';
 
 /**
@@ -12,8 +13,7 @@ import type { RequestHandler } from './$types';
  */
 async function findByName(title: string, year: string, type: string): Promise<{ source: string; sourceId: string } | null> {
 	const found = await searchAll(title, { year: Number(year) || null, limit: 8 });
-	const film = type === 'movie';
-	const fits = found.filter((one) => (film ? one.categorySlug === 'movies' : one.categorySlug !== 'movies'));
+	const fits = found.filter((one) => watchTypeOf(one) === (type === 'movie' ? 'movie' : 'tv'));
 	const sameName = (one: { title: string }) => one.title.toLowerCase() === title.toLowerCase();
 	const best = fits.find((one) => sameName(one) && (!year || String(one.year) === year)) ?? fits.find(sameName) ?? fits[0];
 	return best ? { source: best.source, sourceId: best.sourceId } : null;

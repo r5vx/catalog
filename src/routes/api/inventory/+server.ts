@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { INVENTORY_SOURCES, inventoryCheck } from '$lib/server/availability';
 import { ownTitles } from '$lib/server/inventoryOwn';
-import { tmdbGet } from '$lib/server/metadata/tmdb';
+import { tmdbFind } from '$lib/server/metadata/tmdb';
 import { liveChannels } from '$lib/server/sources/daddylive';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { replayList } from '$lib/server/sources/replays';
@@ -47,8 +47,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
 	if (ask.do === 'details') {
 		const kind = ask.kind === 'tv' ? 'tv' : 'movie';
-		const found = await tmdbGet<Details>(`/${kind}/${Number(ask.id)}`, kind === 'tv' ? { append_to_response: 'external_ids' } : {});
-		if (!found) return json({ missing: true });
+		const found = await tmdbFind<Details>(`/${kind}/${Number(ask.id)}`, kind === 'tv' ? { append_to_response: 'external_ids' } : {});
+		// Only when TMDB says so: a moment offline used to put titles down as gone, for good.
+		if (found === 'missing') return json({ missing: true });
+		if (!found) error(503, "TMDB didn't answer");
 		const date = (kind === 'movie' ? found.release_date : found.first_air_date) ?? '';
 		return json({
 			title: (kind === 'movie' ? found.title : found.name) ?? '',

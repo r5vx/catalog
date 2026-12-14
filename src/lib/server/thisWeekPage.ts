@@ -1,5 +1,5 @@
 import { animeThisWeek, newFilms, newShows, popularNow, weekWindow, yourShows, fromWatchList, type WeekItem, type WeekList } from '$lib/server/thisWeek';
-import { existingSourceKeysWithIds, playedFilmTitles, olderLibraryFilmKeys, tvLibrary } from '$lib/server/db/queries';
+import { existingSourceKeysWithIds, playedFilms, olderLibraryFilmKeys, tvLibrary } from '$lib/server/db/queries';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import { hasTmdbKey } from '$lib/server/metadata/tmdb';
 import { withBack } from '$lib/back';
@@ -23,14 +23,13 @@ export async function loadThisWeek(tv = false) {
 	// The library's anime has AniList's numbers and TMDB's lists their own: those are matched by name and year.
 	const named = new Map(library.filter((item) => item.source !== 'tmdb').map((item) => [titleKey(item.title, item.year), item.id]));
 	const tmdbReady = hasTmdbKey();
-	const played = playedFilmTitles();
+	const played = playedFilms();
 	const watchedFilms = library.filter((item) => ['completed', 'watching', 'rewatching', 'caught_up'].includes(item.status)
 		&& (item.category === 'movies' || item.sourceId?.startsWith('movie:')));
-	for (const item of watchedFilms) played.add(item.title.trim().toLowerCase());
-	const watched = olderLibraryFilmKeys(weekWindow().startMs);
-	for (const item of watchedFilms) if (item.source === 'tmdb') watched.add(`tmdb:${item.sourceId}`);
+	const watched = new Set([...olderLibraryFilmKeys(weekWindow().startMs), ...played.keys]);
+	for (const item of watchedFilms) watched.add(item.source === 'tmdb' ? `tmdb:${item.sourceId}` : titleKey(item.title, item.year));
 	const unwatched = (items: WeekItem[] | null) => items?.filter((item) => !item.key.startsWith('tmdb:movie:')
-		|| (!watched.has(item.key) && !played.has(item.title.trim().toLowerCase()))) ?? null;
+		|| (!watched.has(item.key) && !watched.has(titleKey(item.title, item.year)) && !played.names.has(item.title.trim().toLowerCase()))) ?? null;
 	// One in the library opens its entry ("tmdb:movie:123", "anilist:456").
 	const mark = (items: WeekItem[] | null) =>
 		(items ?? []).map((i) => {

@@ -4,9 +4,11 @@
 	import NoteView from '$lib/NoteView.svelte';
 	import NoteIcon from '$lib/NoteIcon.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
+	import { pinCountdown } from '$lib/pinWait.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const wait = pinCountdown(() => data.pinWait);
 
 	async function save(title: string, body: string) {
 		const response = await fetch('/api/notes', {
@@ -17,17 +19,25 @@
 		if (!response.ok) throw new Error('save failed');
 	}
 
-	function saveNow(title: string, body: string, unloading: boolean) {
+	/** False when it didn't save (always true as the window closes: there's nobody left to tell). */
+	function saveNow(title: string, body: string, unloading: boolean): boolean {
 		const payload = JSON.stringify({ id: data.note.id, title, body });
 		if (unloading) {
-			fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true });
-			return;
+			// (Browsers refuse a "keepalive" of over 64 KB outright: a long page goes without.)
+			const keepalive = new Blob([payload]).size < 60_000;
+			fetch('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive }).catch(() => {});
+			return true;
 		}
 		// Synchronous on purpose: the notes list loads next and has to see this save.
 		const xhr = new XMLHttpRequest();
 		xhr.open('POST', '/api/notes', false);
 		xhr.setRequestHeader('Content-Type', 'application/json');
-		try { xhr.send(payload); } catch {}
+		try {
+			xhr.send(payload);
+			return xhr.status >= 200 && xhr.status < 300;
+		} catch {
+			return false;
+		}
 	}
 
 	const when = (iso: string) =>
@@ -75,7 +85,9 @@
 		<h1>{data.note.title}</h1>
 		<p class="muted">Locked. Enter your PIN to read it.</p>
 
-		{#if form?.pinError}
+		{#if wait.left}
+			<p class="msg bad" role="timer">{wait.text}</p>
+		{:else if form?.pinError && !data.pinWait}
 			<p class="msg bad" role="alert">{form.pinError}</p>
 		{/if}
 
@@ -89,7 +101,7 @@
 				aria-label="PIN"
 				autofocus
 			/>
-			<button type="submit" class="btn btn-primary">Unlock</button>
+			<button type="submit" class="btn btn-primary" disabled={wait.left > 0}>Unlock</button>
 		</form>
 	</div>
 {:else}

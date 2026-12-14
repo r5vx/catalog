@@ -1,4 +1,4 @@
-import { db, plainAll } from './index';
+import { db, plainAll, together } from './index';
 import { searchKey } from '../../searchKey';
 
 export type CastMember = {
@@ -12,11 +12,14 @@ export type CastMember = {
 
 export type Person = { id: number; sourceId: string; name: string; photo: string | null };
 
+type Billed = { sourceId: string; name: string; photo: string | null; character: string | null };
+
 /** Replace an entry's cast. Order is billing order, as the database gives it. */
-export function setCast(
-	entryId: number,
-	cast: { sourceId: string; name: string; photo: string | null; character: string | null }[]
-): void {
+export function setCast(entryId: number, cast: Billed[]): void {
+	together(() => replaceCast(entryId, cast));
+}
+
+function replaceCast(entryId: number, cast: Billed[]): void {
 	db.prepare('DELETE FROM entry_cast WHERE entry_id = ?').run(entryId);
 
 	const find = db.prepare('SELECT id FROM people WHERE source_id = ?');
@@ -172,7 +175,7 @@ export function allTitleKeys(): Set<string> {
 
 	const keys = new Set<string>();
 	for (const row of rows) {
-		const name = row.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+		const name = searchKey(row.title);
 		keys.add(name);
 		if (row.year) keys.add(`${name}|${row.year}`);
 	}

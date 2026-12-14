@@ -5,7 +5,7 @@
 export const HOME_SECTIONS = [
 	{ key: 'continue', label: 'Continue watching' },
 	{ key: 'reading', label: 'Continue reading' },
-	{ key: 'comics', label: 'Manga & Webtoons' },
+	{ key: 'comics', label: 'Trending Manga & Webtoons' },
 	{ key: 'watchlist', label: 'From your watch list' },
 	{ key: 'yours', label: 'Updates' },
 	{ key: 'popular', label: 'Popular right now' },

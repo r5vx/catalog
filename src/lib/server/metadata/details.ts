@@ -1,10 +1,12 @@
 import { anilistSaidWait } from './anilistNodes';
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { keepAtMost } from '../keepAtMost';
 
 const DAY = 24 * 60 * 60 * 1000;
 import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
 import { plainText } from './types';
+import { askTmdb } from './tmdb';
 import { allDates, onlyInCinemas } from './cinemas';
 import { plainWriting } from '../plainWriting';
 import { lastAndNext } from '../releaseDates';
@@ -93,20 +95,41 @@ const tmdbKey = () => (readSettings().tmdbApiKey || env.TMDB_API_KEY || '').trim
  * genres. That's what makes "show me everything Tarantino" or "all my Marvel"
  * work without you tagging 300 films by hand.
  */
-export async function fetchDetails(source: string, sourceId: string): Promise<TitleDetails> {
+export async function fetchDetails(source: string, sourceId: string, fresh = false): Promise<TitleDetails> {
 	// Each title's answer is kept. AniList's is used for three days without asking again: it
 	// allows only a few requests a minute, and right after Catalog opens its own background work
 	// can use them all up, which made a title's page fail with "AniList is busy". Whenever a
 	// fresh answer can't be had, the last one kept is used, however old.
 	const key = `details|${source}|${sourceId}`;
 	const kept = getOrderCache(key);
-	if (kept && source === 'anilist' && Date.now() - kept.at < 3 * DAY) return kept.value as TitleDetails;
+	if (kept && !fresh && source === 'anilist' && Date.now() - kept.at < 3 * DAY) return kept.value as TitleDetails;
+	// A page opened again (Back, a list's next title and the one before) waited on TMDB every time, up to
+	// two seconds when it was slow. What it said earlier today shows at once, and is asked for again behind it.
+	const recent = askedLately.get(key);
+	const age = recent ? Date.now() - recent.at : Infinity;
+	if (recent && !fresh && age < DAY / 4) {
+		if (age > DAY / 48) void ask(key, source, sourceId).catch(() => {});
+		return recent.details;
+	}
+	const details = await ask(key, source, sourceId);
+	return details.title || !kept ? details : (kept.value as TitleDetails);
+}
+
+/** TMDB's answers since Catalog opened. (Not the kept ones: an earlier version's may lack what a page shows now.) */
+const askedLately = new Map<string, { at: number; details: TitleDetails }>();
+
+async function ask(key: string, source: string, sourceId: string): Promise<TitleDetails> {
 	let details = EMPTY;
 	try {
 		details = source === 'anilist' ? await fromAniList(sourceId) : await fromTmdb(sourceId);
 	} catch {}
-	if (details.title) saveOrderCache(key, details, Date.now());
-	else if (kept) return kept.value as TitleDetails;
+	if (!details.title) return details;
+	saveOrderCache(key, details, Date.now());
+	// (One that isn't out yet is asked about every time: today may be the day.)
+	if (source === 'tmdb' && !details.unreleased) {
+		askedLately.set(key, { at: Date.now(), details });
+		keepAtMost(askedLately, 300);
+	}
 	return details;
 }
 
@@ -151,7 +174,7 @@ export async function fetchKnownFor(sourceId: string) {
 				? { headers: { Authorization: `Bearer ${key}` } }
 				: (url.searchParams.set('api_key', key), {});
 
-			const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+			const response = await askTmdb(url, { ...init, signal: AbortSignal.timeout(15_000) });
 			if (!response.ok) return [];
 
 			const data = await response.json();
@@ -333,7 +356,7 @@ async function fromTmdb(sourceId: string): Promise<TitleDetails> {
 		? { headers: { Authorization: `Bearer ${key}` } }
 		: (url.searchParams.set('api_key', key), {});
 
-	const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+	const response = await askTmdb(url, { ...init, signal: AbortSignal.timeout(15_000) });
 	if (!response.ok) return EMPTY;
 
 	const data = await response.json();
@@ -605,7 +628,7 @@ export async function fetchPerson(sourceId: string): Promise<PersonProfile | nul
 				? { headers: { Authorization: `Bearer ${key}` } }
 				: (url.searchParams.set('api_key', key), {});
 
-			const response = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+			const response = await askTmdb(url, { ...init, signal: AbortSignal.timeout(15_000) });
 			if (!response.ok) return (kept?.value as PersonProfile | undefined) ?? null;
 
 			const data = await response.json();

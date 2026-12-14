@@ -26,6 +26,7 @@
 	import { tellMySong } from '$lib/mySong';
 	import type { Titled } from './+page.server';
 	import { monthNames } from '$lib/profileStats';
+	import { watchTypeOf } from '$lib/watchType';
 
 	/**
 	 * Someone's profile (owner, 2026-11-15: "view profile ... show when the user joined catalog and
@@ -1242,7 +1243,7 @@
 				key: `${r.source}:${r.sourceId}`,
 				title: r.title,
 				year: r.year ? String(r.year) : '',
-				type: r.categorySlug === 'movies' ? 'movie' : 'tv',
+				type: watchTypeOf(r),
 				poster: r.posterUrl ?? ''
 			}));
 		}, 300);

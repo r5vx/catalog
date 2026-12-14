@@ -39,7 +39,7 @@ export function listNotes(sort: NotesSort = 'updated') {
 			.prepare(
 				`SELECT id, title, locked, pinned, created_at AS createdAt, updated_at AS updatedAt,
 				        CASE WHEN locked = 1 THEN '' ELSE body END AS body
-				 FROM notes WHERE deleted_at IS NULL ORDER BY pinned DESC, ${NOTE_ORDER[sort] ?? NOTE_ORDER.updated}`
+				 FROM notes WHERE deleted_at IS NULL ORDER BY COALESCE(pinned, 0) DESC, ${NOTE_ORDER[sort] ?? NOTE_ORDER.updated}`
 			)
 			.all()
 	).map(({ body, ...note }) => ({

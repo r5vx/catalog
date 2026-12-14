@@ -616,4 +616,13 @@ export default {
 	4452: "Agregar como leyendo",
 	4453: "♡ Quiero leer",
 	4454: "{x} está en TMDB",
+	4455: "Sitio caído",
+	4456: "Su propio sitio web no funciona ahora mismo",
+	4457: "El sitio web de {x} no funciona ahora mismo. Prueba otra fuente, o esta más tarde.",
+	4458: "No se pudo guardar. Reintentando…",
+	4459: "Esta nota aún no está guardada",
+	4460: "Catalog no responde. Si sales ahora, se pierde lo que escribiste desde el último guardado.",
+	4461: "Salir de todos modos",
+	4462: "Quedarse",
+	4463: "Demasiados PIN incorrectos. Inténtalo de nuevo en {x}.",
 } as Record<number, string>;

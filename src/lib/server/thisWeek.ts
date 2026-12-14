@@ -14,6 +14,7 @@
 import { getOrderCache, followedShows, tvLibrary } from './db/queries';
 import { kept } from './kept';
 import { lastAndNext } from './releaseDates';
+import { keptPlayerList } from './tvEpisodes';
 import { freshness, mostKnown, type Rank } from './wellKnown';
 import { tmdbGet } from './metadata/tmdb';
 import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
@@ -408,12 +409,10 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 		const mapSeasonEp = (seasonNum: number, epNum: number): { season: number; episode: number } => {
 			if (seasonNum !== 1 || epNum <= 26) return { season: seasonNum, episode: epNum };
 			// TMDB numbers some anime as one long Season 1 (e.g. Apothecary Diaries S1E58 = S3E10).
-			// Translate using cached multi-season counts from tv-episodes or anime source placements.
+			// Translate using the player's own list as it was last kept, or the anime sources' placements.
 			const year = d.first_air_date?.slice(0, 4) ?? '';
-			const lowerTitle = show.title.toLowerCase();
-			for (const key of [`tv-episodes|${lowerTitle}|${year}`, `tv-episodes|${lowerTitle}|`]) {
-				const cached = getOrderCache(key)?.value as { seasons?: { number: number; count: number }[] } | undefined;
-				const ordered = (cached?.seasons ?? [])
+			for (const when of [year, '']) {
+				const ordered = (keptPlayerList(show.title, when)?.list.seasons ?? [])
 					.filter((s) => s.number > 0 && s.count > 0)
 					.sort((a, b) => a.number - b.number);
 				if (ordered.length >= 2) {

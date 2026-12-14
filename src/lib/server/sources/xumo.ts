@@ -27,11 +27,13 @@
  * those are left out. The video comes through Catalog's relay, so phones and TVs play it too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '../noAnswer';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustVideoHost } from '../relayHosts';
+import { placeInSeason } from './placeByName';
 
 const API = 'https://valencia-app-mds.xumo.com/v2';
 /** The channel list its web app shows (and the "geo" id it asks with), and its Movies and TV pages. */
@@ -66,9 +68,14 @@ const INDEX_KEY = 'xumo-index1';
 async function ask<T>(path: string): Promise<T | null> {
 	try {
 		const response = await fetch(API + path, { headers: { 'User-Agent': UA, Origin: 'https://play.xumo.com' }, signal: AbortSignal.timeout(20_000) });
-		if (response.status === 204 || !response.ok) return null;
+		if (response.status === 204) return null;
+		if (!response.ok) {
+			if (response.status !== 404) noteNoAnswer('Xumo Play');
+			return null;
+		}
 		return (await response.json()) as T;
 	} catch {
+		noteNoAnswer('Xumo Play');
 		return null;
 	}
 }
@@ -304,14 +311,17 @@ export async function xumoFiles(show: TmdbShow, wait: number): Promise<Map<strin
 		if (!first) return;
 		const source = clearCopy(await assetOf(first.id, FILM_FIELDS));
 		if (!source) return;
-		for (const season of seasons) {
+		await Promise.all(seasons.map(async (season) => {
 			const tmdb = show.seasons.find((s) => s.number === season.season);
-			if (!tmdb) continue;
-			for (const e of season.episodes ?? []) {
-				if (!(e.episode >= 1 && e.episode <= tmdb.count)) continue;
-				out.set(`${season.season}-${e.episode}`, [copy(e.id, source, `Xumo Play`)]);
+			if (!tmdb) return;
+			const episodes = season.episodes ?? [];
+			const places = await placeInSeason(show.id, season.season, episodes.map((e) => ({ number: e.episode, name: e.episodeTitle ?? '' })));
+			for (const [i, e] of episodes.entries()) {
+				const number = places ? places[i] : e.episode;
+				if (!(number >= 1 && number <= tmdb.count)) continue;
+				out.set(`${season.season}-${number}`, [copy(e.id, source, `Xumo Play`)]);
 			}
-		}
+		}));
 	})().catch((error) => console.warn('[xumo] could not list a show:', error));
 	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
 	return new Map(out);

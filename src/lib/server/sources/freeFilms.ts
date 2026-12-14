@@ -1,4 +1,5 @@
 import { tmdbGet } from '../metadata/tmdb';
+import { noteNoAnswer } from '../noAnswer';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FileOption } from '../showbox';
 import { videoListing } from './videoListing';
@@ -134,7 +135,8 @@ async function searchArchiveMovies(film: Film, signal: AbortSignal): Promise<Arc
 	url.searchParams.set('sort[]', 'downloads desc');
 	url.searchParams.set('rows', '8');
 	url.searchParams.set('output', 'json');
-	const res = await json<{ response?: { docs?: { identifier?: string; title?: string; year?: string | number }[] } }>(url, signal);
+	const res = await json<{ response?: { docs?: { identifier?: string; title?: string; year?: string | number }[] } }>(url, signal).catch(() => null);
+	if (!res) noteNoAnswer('Internet Archive');
 	const docs = res?.response?.docs ?? [];
 	const targetYear = Number(year);
 	const candidates = docs

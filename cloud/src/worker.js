@@ -766,10 +766,16 @@ async function answer(request, env, ctx) {
 		await statusTable(env.DB);
 		await lookPicturesTable(env.DB);
 		await listsTable(env.DB);
+		await statsTable(env.DB);
+		await gamesTable(env.DB);
+		await ensureCommunityTables(env.DB);
 		const result = await env.DB.batch([
 			'DELETE FROM friends WHERE (a = ?1 OR b = ?1)',
+			// (Comments, votes, notifications, game bests and profile numbers stayed behind until 2026-12-14.)
+			'DELETE FROM comment_votes WHERE (account = ?1 OR comment_id IN (SELECT id FROM comments WHERE account = ?1))',
+			'DELETE FROM notifications WHERE (to_account = ?1 OR from_account = ?1)',
 			...['seen', 'seen_info', 'profiles', 'looks', 'look_pictures', 'privacy', 'presence', 'status', 'avatars',
-				'sync_rows', 'codes', 'friend_codes', 'activity', 'lists'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
+				'sync_rows', 'codes', 'friend_codes', 'activity', 'lists', 'comments', 'game_bests', 'profile_stats'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
 			'DELETE FROM list_guests WHERE (account = ?1 OR guest = ?1)',
 			"DELETE FROM codes WHERE kind = 'google-yes' AND (house, profile) IN (SELECT house, profile FROM members WHERE account = ?1)",
 			'DELETE FROM messages WHERE (from_account = ?1 OR to_account = ?1)',
@@ -1924,7 +1930,11 @@ async function answer(request, env, ctx) {
 	const delComment = path.match(/^\/v1\/comments\/(\d+)$/);
 	if (delComment && method === 'DELETE') {
 		const cid = Number(delComment[1]);
-		await env.DB.prepare('UPDATE comments SET deleted = 1 WHERE id = ? AND account = ?').bind(cid, account.id).run();
+		// Its words go too, and the card a reply put on someone's Home with them on it.
+		await env.DB.batch([
+			env.DB.prepare("UPDATE comments SET deleted = 1, body = '' WHERE id = ? AND account = ?").bind(cid, account.id),
+			env.DB.prepare('DELETE FROM notifications WHERE comment_id = ? AND from_account = ?').bind(cid, account.id)
+		]);
 		return json({ ok: true });
 	}
 

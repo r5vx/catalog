@@ -1,6 +1,7 @@
 import { db } from './db';
 import { BACKUP_TABLES, backupRows } from './backupTables';
 import { listCategories, listForExport, localToday } from './db/queries';
+import { localDay } from './watchDays';
 import { SORTS, statusLabel } from '$lib/constants';
 import type { ExportRow } from './db/queries';
 
@@ -83,7 +84,8 @@ function csvCell(value: unknown): string {
 
 	// A cell starting with a formula character is run as one by Excel and
 	// Sheets. No real title begins with these, so a leading quote is safe.
-	const safe = /^[=+@]/.test(text) ? `'${text}` : text;
+	// (A note written as a list, "- loved it", showed as #NAME?.)
+	const safe = /^([=+@]|-(?!\d+(\.\d+)?$))/.test(text) ? `'${text}` : text;
 
 	return /["\n\r,]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
@@ -106,8 +108,9 @@ export function toCsv(rows: ExportRow[]): string {
 				episodeMark(row),
 				row.startedOn ?? '',
 				row.finishedOn ?? '',
-				(row.addedOn ?? '').slice(0, 10),
-				row.tags ?? '',
+				// (Kept as UTC, whose day is tomorrow from the afternoon on in America.)
+				row.addedOn ? localDay(Date.parse(row.addedOn)) : '',
+				row.tags.join(', '),
 				row.notes ?? ''
 			]
 				.map(csvCell)
@@ -123,7 +126,7 @@ export function toCsv(rows: ExportRow[]): string {
 /* --------------------------------------------------------------------- text */
 
 const longDate = (date: Date) =>
-	date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+	date.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
 
 export function toText(rows: ExportRow[]): string {
 	const out: string[] = [`Catalog — ${longDate(new Date())}`, `${rows.length} titles`, ''];
@@ -235,7 +238,7 @@ export function shareExport(options: { ratings: boolean; notes: boolean; from?: 
 			// Only where it came from a database — things typed in by hand have
 			// nothing to link to.
 			...(row.sourceId ? { source: row.source, sourceId: row.sourceId } : {}),
-			tags: row.tags ? row.tags.split(', ') : [],
+			tags: row.tags,
 			...(options.ratings
 				? { rating: row.rating, favorite: Boolean(row.favorite), rewatches: row.rewatches }
 				: {}),

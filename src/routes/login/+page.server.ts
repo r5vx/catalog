@@ -1,17 +1,19 @@
-import { checkPin, sessionToken } from '$lib/server/settings';
+import { sessionToken } from '$lib/server/settings';
+import { pinWait, tryPin } from '$lib/server/pinTries';
 import { fail, redirect } from '@sveltejs/kit';
 import { wallPosters } from '$lib/server/posterWall';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The wall behind the lock: sent after the page, so the PIN box never waits on it. */
-export const load: PageServerLoad = () => ({ posters: wallPosters() });
+export const load: PageServerLoad = (event) => ({ posters: wallPosters(), wait: pinWait(event) });
 
 export const actions: Actions = {
-	default: async ({ request, cookies, url }) => {
+	default: async (event) => {
+		const { request, cookies, url } = event;
 		const form = await request.formData();
 		const pin = String(form.get('pin') ?? '');
 
-		if (!checkPin(pin)) return fail(400, { error: 'That PIN is not right.' });
+		if (!tryPin(pin, event)) return fail(400, { error: 'That PIN is not right.' });
 
 		cookies.set('catalog_auth', sessionToken(), {
 			path: '/',

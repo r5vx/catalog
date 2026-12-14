@@ -6,12 +6,14 @@
  * playlists through Catalog's relay so phones and TVs play them too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { trustVideoHost } from '../relayHosts';
 import { ambiguousRelease } from '../seriesIdentity';
+import { placeInSeason } from './placeByName';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BOOT_URL = 'https://boot.pluto.tv/v4/start';
@@ -84,9 +86,14 @@ async function getSession(fresh = false): Promise<PlutoSession | null> {
 	return sessionPending;
 }
 
-async function ask<T>(url: string, timeoutMs = 8000): Promise<T | null> {
+/** An answer, 'none' when Pluto says there's no such thing, or null when it didn't answer (never kept as a "no"). */
+async function ask<T>(url: string, timeoutMs = 8000): Promise<T | 'none' | null> {
+	const silence = () => {
+		noteNoAnswer('Pluto TV');
+		return null;
+	};
 	const ses = await getSession();
-	if (!ses) return null;
+	if (!ses) return silence();
 	try {
 		let res = await fetch(url, {
 			headers: { 'User-Agent': UA, Accept: 'application/json', Authorization: `Bearer ${ses.token}` },
@@ -94,16 +101,17 @@ async function ask<T>(url: string, timeoutMs = 8000): Promise<T | null> {
 		});
 		if (res.status === 401) {
 			const next = await getSession(true);
-			if (!next) return null;
+			if (!next) return silence();
 			res = await fetch(url, {
 				headers: { 'User-Agent': UA, Accept: 'application/json', Authorization: `Bearer ${next.token}` },
 				signal: AbortSignal.timeout(timeoutMs)
 			});
 		}
-		if (!res.ok) return null;
+		if (res.status === 404) return 'none';
+		if (!res.ok) return silence();
 		return (await res.json()) as T;
 	} catch {
-		return null;
+		return silence();
 	}
 }
 
@@ -112,7 +120,7 @@ async function ask<T>(url: string, timeoutMs = 8000): Promise<T | null> {
 type PlutoSearchItem = { id?: string; type?: string; name?: string };
 type PlutoStitched = { paths?: { type?: string; path?: string }[] };
 type PlutoItem = { _id?: string; name?: string; slug?: string; stitched?: PlutoStitched };
-type PlutoEpisode = { _id?: string; season?: number; number?: number; name?: string; stitched?: PlutoStitched };
+type PlutoEpisode = { _id?: string; season?: number; number?: number; name?: string; slug?: string; stitched?: PlutoStitched };
 type PlutoSeriesSeasons = { name?: string; seasons?: { number?: number; episodes?: PlutoEpisode[] }[] };
 
 const nameKey = (title: string) => normalizeTitle(withoutQualifier(title));
@@ -138,7 +146,8 @@ async function searchPluto(query: string): Promise<PlutoSearchItem[]> {
 	if (hit && Date.now() - hit.at < 2 * HOUR) return hit.items;
 	const params = new URLSearchParams({ q: query, limit: '15' });
 	const data = await ask<{ data?: PlutoSearchItem[] }>(`${SEARCH_URL}?${params}`);
-	const items = data?.data ?? [];
+	if (!data) return [];
+	const items = data === 'none' ? [] : (data.data ?? []);
 	searchCache.set(key, { at: Date.now(), items }); keepAtMost(searchCache);
 	return items;
 }
@@ -147,6 +156,7 @@ async function vodItem(id: string, fresh = false): Promise<PlutoItem | null> {
 	const hit = itemCache.get(id);
 	if (!fresh && hit && Date.now() - hit.at < 6 * HOUR) return hit.item;
 	const data = await ask<PlutoItem[]>(`${VOD_URL}/items?ids=${encodeURIComponent(id)}`);
+	if (!data) return null;
 	const item = Array.isArray(data) ? (data[0] ?? null) : null;
 	itemCache.set(id, { at: Date.now(), item }); keepAtMost(itemCache);
 	return item;
@@ -190,6 +200,40 @@ export async function plutoFilm(title: string, year: string, wait = 5000): Promi
 	return Promise.race([work, new Promise<FileOption[]>((r) => setTimeout(() => r([]), wait))]);
 }
 
+/** The year an episode first showed, as its address has it ("the-eraser-1986-2-23"). Not all of them do. */
+const episodeYear = (slug?: string) => Number(/-((?:19|20)\d{2})-\d+-\d+(?:-[a-z]+\d*)?$/.exec(slug ?? '')?.[1]) || null;
+
+/**
+ * Whether Pluto's show of this name is this one: its seasons are from the years TMDB's are. Null when Pluto
+ * gives no years. By name alone, the 2016 MacGyver played the 1985 one's episodes, and the 2010 Hawaii
+ * Five-0 the 1974 ones (Pluto spells that one with a zero too).
+ */
+function sameShow(theirs: PlutoSeriesSeasons, show: TmdbShow): boolean | null {
+	let fit = 0;
+	let off = 0;
+	for (const season of theirs.seasons ?? []) {
+		const ours = Number(show.seasons.find((s) => s.number === season.number)?.airDate?.slice(0, 4)) || 0;
+		const years = (season.episodes ?? []).flatMap((ep) => episodeYear(ep.slug) ?? []);
+		if (!ours || !years.length) continue;
+		if (years.some((year) => Math.abs(year - ours) <= 1)) fit++;
+		else off++;
+	}
+	return fit + off ? fit > off : null;
+}
+
+/**
+ * How Pluto's numbers for one season read as its own 1, 2, 3. It numbers most shows so, but some with the season
+ * in front (CSI: Miami's first is 101, its second season's 201) and some straight through (Becker's second
+ * season is 23 to 46): those lost whole seasons, or had season 2's first episode down as its 23rd.
+ * `before`: how many episodes the seasons before it have, `count`: how many it has itself.
+ */
+export function plutoNumbering(season: number, numbers: number[], before: number, count: number): (number: number) => number {
+	const coded = (n: number) => Math.floor(n / 100) === season;
+	if (numbers.filter(coded).length > numbers.length / 2) return (n) => (coded(n) ? n % 100 : n);
+	const straight = before > 0 && numbers.every((n) => n > before) && Math.max(...numbers) > count;
+	return straight ? (n) => n - before : (n) => n;
+}
+
 /** Pluto TV's VOD copies of a show's episodes, by "season-episode". */
 export async function plutoFiles(show: TmdbShow, wait = 6000): Promise<Map<string, FileOption[]>> {
 	const out = new Map<string, FileOption[]>();
@@ -197,19 +241,28 @@ export async function plutoFiles(show: TmdbShow, wait = 6000): Promise<Map<strin
 	if (!wantedName) return out;
 	const work = (async () => {
 		const results = await searchPluto(show.name);
-		const match = results.find((r) => r.type === 'series' && r.id && r.name && nameKey(r.name) === wantedName);
-		if (!match?.id) return;
-		const data = await ask<PlutoSeriesSeasons>(`${VOD_URL}/series/${encodeURIComponent(match.id)}/seasons?offset=1000&page=1`);
-		for (const season of data?.seasons ?? []) {
-			const sNum = season.number;
-			if (!sNum) continue;
-			const tmdbSeason = show.seasons.find((s) => s.number === sNum);
-			if (!tmdbSeason) continue;
-			for (const ep of season.episodes ?? []) {
-				const eNum = ep.number;
-				if (!ep._id || !eNum || eNum < 1 || eNum > tmdbSeason.count) continue;
-				out.set(`${sNum}-${eNum}`, [copy(ep._id)]);
-			}
+		// Often listed more than once: Ghosts has its newest two episodes on their own, before the five seasons.
+		const named = results.filter((r) => r.type === 'series' && r.id && r.name && nameKey(r.name) === wantedName).slice(0, 4);
+		const started = show.seasons.find((s) => s.number === 1)?.airDate?.slice(0, 4) ?? '';
+		for (const match of named) {
+			const data = await ask<PlutoSeriesSeasons>(`${VOD_URL}/series/${encodeURIComponent(match.id!)}/seasons?offset=1000&page=1`);
+			if (!data || data === 'none') continue;
+			if (!(sameShow(data, show) ?? !(await ambiguousRelease(show.name, 'tv', started)))) continue;
+			await Promise.all((data.seasons ?? []).map(async (season) => {
+				const sNum = season.number;
+				const tmdbSeason = sNum ? show.seasons.find((s) => s.number === sNum) : undefined;
+				if (!tmdbSeason) return;
+				const before = show.seasons.filter((s) => s.number > 0 && s.number < tmdbSeason.number).reduce((n, s) => n + s.count, 0);
+				const episodes = (season.episodes ?? []).filter((ep) => ep._id && ep.number);
+				const numberOf = plutoNumbering(tmdbSeason.number, episodes.map((ep) => ep.number!), before, tmdbSeason.count);
+				const theirs = episodes.map((ep) => ({ number: numberOf(ep.number!), name: ep.name ?? '' }));
+				const places = await placeInSeason(show.id, tmdbSeason.number, theirs);
+				for (const [i, ep] of episodes.entries()) {
+					const eNum = places ? places[i] : theirs[i].number;
+					if (eNum < 1 || eNum > tmdbSeason.count || out.has(`${sNum}-${eNum}`)) continue;
+					out.set(`${sNum}-${eNum}`, [copy(ep._id!)]);
+				}
+			}));
 		}
 	})().catch((err) => console.warn('[pluto] show lookup failed:', err));
 	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);

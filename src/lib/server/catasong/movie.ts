@@ -22,7 +22,7 @@ import { getOrderCache, libraryFilmIds, saveOrderCache } from '../db/queries';
 import { tmdbGet } from '../metadata/tmdb';
 import { bestOf, bestsUnder, currentStreaks, mine, noteBest, setMine } from '../gameScores';
 import { currentProfile } from '../profile';
-import { msToMidnight, seed, today, yesterday } from './daily';
+import { msToMidnight, seed, streakOn, today, yesterday } from './daily';
 import { filmSearch, movieSearchPages, revealTitle, type Candidate, type Collection } from './filmSearch';
 import { filmCredits, filmHints, type Credits, type FilmCredits } from './filmHints';
 import { judgeFilm, sameFilmCut, type FilmIdentity, type Guess, type Play } from './filmPlay';
@@ -649,7 +649,8 @@ export async function todayOf(): Promise<Round | null> {
 	// (The film too: a day's film picked again, as when frames moved to Film Grab, starts afresh.)
 	const saved = readJson<{ date: string; film?: number; play: Play } | null>(mine('movieToday'), null);
 	const play = saved?.date === date && saved.film === film.id ? saved.play : { tries: [], done: false, won: false };
-	const stats = { ...emptyStats(), ...readJson<Partial<Stats>>(mine('movieStats'), {}), best: bestOf('freeze-day') };
+	const kept = { ...emptyStats(), ...readJson<Partial<Stats>>(mine('movieStats'), {}) };
+	const stats = { ...kept, streak: streakOn(date, kept), best: bestOf('freeze-day') };
 	return { token: null, frames: seenFrames('today', play, film), play, answer: play.done ? await answerOf(film) : null, streak: stats.streak, best: stats.best, stats, msToNext: msToMidnight() };
 }
 
@@ -662,6 +663,9 @@ export async function guessToday(guess: Guess): Promise<Round | null> {
 	const play = saved?.date === date && saved.film === film.id ? saved.play : { tries: [], done: false, won: false };
 	if (!play.done) {
 		await judge(film, guess, play);
+		// (Finished on another screen meanwhile: that one counted.)
+		const meanwhile = readJson<{ date: string; film?: number; play: Play } | null>(mine('movieToday'), null);
+		if (meanwhile?.date === date && meanwhile.film === film.id && meanwhile.play.done) return todayOf();
 		const patch: { movieToday: string; movieStats?: string } = { movieToday: JSON.stringify({ date, film: film.id, play }) };
 		if (play.done) {
 			const before = { ...emptyStats(), ...readJson<Partial<Stats>>(mine('movieStats'), {}) };

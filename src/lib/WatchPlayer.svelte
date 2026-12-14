@@ -1233,10 +1233,11 @@
 			return { url: '' };
 		}
 	}
-	/** A source gave nothing: "couldn't play", or, when its site doesn't answer at all, that it couldn't be reached. */
+	/** A source gave nothing: "couldn't play", or why it couldn't when it's the site (server/reachable.ts): down, or not to be reached from here. */
 	function cantPlay(source: string, debug: string | undefined, what: string): string {
 		// A Nyaa copy the debrid service is still getting says how far along it is (sources/nyaa.ts).
 		if (source === 'Nyaa' && debug && /is getting it|looking for people|waiting for someone|keeps looking/.test(debug)) return `${debug}.`;
+		if (debug === 'site-down') return `${source}'s website isn't working right now. Try another source, or this one later.`;
 		return debug === 'unreachable'
 			? `Couldn't reach ${source}. Your internet provider may be blocking it.`
 			: `${source} couldn't play ${what} right now.`;
@@ -1681,6 +1682,8 @@
 	let stalledOut = $state(false);
 	let stallTimer: ReturnType<typeof setInterval> | null = null;
 	let stallSince = 0;
+	/** Since when in this stall there's been enough loaded to play on with (0: there isn't). */
+	let stallLoadedSince = 0;
 	/** Steps taken past a stalled picture with plenty loaded (checkStall): 0–3. */
 	let stallSteps = 0;
 	let stallReloaded = false;
@@ -5548,6 +5551,7 @@
 	/** Watches a stall (or a start) and steps up: skip a gap, reopen the connection, then fetch a fresh link. */
 	function watchForStall() {
 		stallSince = performance.now();
+		stallLoadedSince = bufferedAhead() > 3 ? stallSince : 0;
 		stallSteps = 0;
 		stallReloaded = false;
 		// (Every half second, so a stalled picture with plenty loaded is stepped past at 1.5 s.)
@@ -5623,21 +5627,27 @@
 		// Stuck with plenty loaded ahead: the picture's decoder stalled, not the download (Warrior on
 		// Movy, a friend 2026-11-18: 138 s loaded, stopped 6.7 s until the nudge, which used to wait
 		// 6 s; that copy's pieces there were checked and are sound). A small step at 1.5 s, a bigger
-		// one at 3.5 s, then the decoder rebuilt where it is.
-		if (bufferedAhead() > 3 && !videoEl.seeking) {
-			if (stallSteps === 0 && stuckFor > 1500) {
+		// one at 3.5 s, then the decoder rebuilt where it is. Counted from when there was enough to play on
+		// with: counted from the start of the stop, a piece that took 4 s to come was stepped on the moment it
+		// was here, before the video could go on by itself, and that jump stopped a slow TV a second time
+		// (Will Trent on a Fire TV, reports 226 to 230, 2026-12-14).
+		const loaded = bufferedAhead() > 3;
+		stallLoadedSince = loaded ? stallLoadedSince || now : 0;
+		const loadedFor = now - stallLoadedSince;
+		if (loaded && !videoEl.seeking) {
+			if (stallSteps === 0 && loadedFor > 1500) {
 				stallSteps = 1;
 				notePlayerEvent('stepped 0.1 s past a stalled picture');
 				videoEl.currentTime = videoEl.currentTime + 0.1;
 				return;
 			}
-			if (stallSteps === 1 && stuckFor > 3500) {
+			if (stallSteps === 1 && loadedFor > 3500) {
 				stallSteps = 2;
 				notePlayerEvent('stepped 0.5 s past a stalled picture');
 				videoEl.currentTime = videoEl.currentTime + 0.5;
 				return;
 			}
-			if (stallSteps === 2 && stuckFor > 6000 && hlsInstance && performance.now() - mediaRecoveredAt > 10_000) {
+			if (stallSteps === 2 && loadedFor > 6000 && hlsInstance && performance.now() - mediaRecoveredAt > 10_000) {
 				stallSteps = 3;
 				mediaRecoveredAt = performance.now();
 				notePlayerEvent('decoder rebuilt after a stalled picture');
@@ -6265,6 +6275,7 @@
 		skipFindStop?.abort();
 		const params = new URLSearchParams({
 			title: baseTitle,
+			year: lastResolveArgs?.year ?? '',
 			episode: String(overallEpisodeNumber(ep)),
 			duration: String(Math.round(length)),
 			season: String(ep.season),
@@ -6571,7 +6582,7 @@
 			const resp = await fetch('/api/watch/add-to-library', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: baseTitle, type: showType })
+				body: JSON.stringify({ title: baseTitle, type: showType, ...progressIdentity() })
 			});
 			if (!resp.ok) return;
 			const data = await resp.json();
@@ -6700,6 +6711,7 @@
 					body: JSON.stringify({
 						title: videoTitle.replace(/ S\d+E\d+$/, ''),
 						type: 'tv',
+						...progressIdentity(),
 						watching: true,
 						season: ep.season,
 						episode: ep.episode
@@ -6891,7 +6903,7 @@
 				const resp = await fetch('/api/watch/add-to-library', {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ title: videoTitle, type: 'movie' })
+					body: JSON.stringify({ title: videoTitle, type: 'movie', ...progressIdentity() })
 				});
 				const data = await resp.json();
 				if (!data.id) return;

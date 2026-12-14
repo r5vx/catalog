@@ -38,6 +38,14 @@ export const POST: RequestHandler = async ({ request }) => {
 		}
 	}
 
+	// Already here (added a moment ago from another page or the phone): that one, not a second.
+	const here = result.sourceId ? entryIdForSource(result.source, result.sourceId) : null;
+	if (here) {
+		const now = entryBasics(here)?.status;
+		if (now === 'planned' && body.status && body.status !== 'planned') setEntryFields(here, { status: body.status });
+		return json({ id: here });
+	}
+
 	const id = createFromResult(result, {
 		categoryId: body.categoryId,
 		status: body.status,

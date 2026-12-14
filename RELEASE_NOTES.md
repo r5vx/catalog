@@ -12,6 +12,70 @@ without both.
 
 ## Unreleased
 
+## 4.16.2 — 2026-12-14 — Fixes all over, and safer PINs
+
+### Improved
+
+- **PIN:** after five wrong tries there's a wait of 30 seconds, longer each time, so nobody on your Wi-Fi can go through them all. Devices already signed in aren't affected.
+- **Home:** the manga row says what it is, Trending Manga & Webtoons.
+- **Speed**
+  - A title's page you've just been on opens at once.
+  - Opening a show asks TMDB about half as much.
+  - Continue Watching opens faster, most of all on phones.
+  - Who's watching opens at once, however many episodes have been watched. It could take seconds.
+  - Imports of hundreds of titles get all their genres and cast within a minute or two.
+- **Storage:** lookups nothing uses any more are cleared out, so the library file gets smaller (by a third on a big one).
+- **Settings → Sources:** each source says Online, Site down or Not reachable. A slow site no longer holds up the others. The player says when a source's own website is down, too.
+
+### Fixed
+
+- **Catalog:** when an error stopped the part that does the work, the window stayed open with nothing working until Catalog was restarted. One failed lookup no longer stops it, and if it ever does stop, it starts again by itself.
+- **Library**
+  - "+ Add to library" and Autosync add the right film for anime films. Most of them added another film with a similar name.
+  - A title you renamed stays the same title, and the player knows it's in your library.
+  - Finished dates are the right day. Some cards showed the day before.
+  - Adding a title twice quickly no longer makes two of it.
+  - Clear in Settings → Library, and the storage limit, no longer forget choices: languages, video links you added, or Let friends try my look.
+  - Importing from IMDb leaves out rated episodes, games and podcasts. They came in as unrelated films.
+  - Searching for a person no longer counts titles you've removed.
+  - A title added by hand as Want to watch no longer gets a finished date. Nor does one marked Completed by mistake and changed back the same day.
+  - An anime you put under TV Shows stays there. It went back to Anime each time Catalog opened.
+- **Notes**
+  - Locking a page no longer opens your other locked pages without the PIN.
+  - What you write isn't lost when it can't be saved: Catalog keeps trying, and asks before you leave the page.
+- **Import**
+  - A pasted list keeps how far you got, like (S2E7).
+  - AniList: a show that's also in one of your own lists there no longer comes in a season too far.
+- **Franchises:** one opened for the first time, or after Clear, has all its titles. Many were missing until it was opened again.
+- **Export**
+  - The spreadsheet's Added column has the right day, and notes that start with a dash show in Excel.
+  - Shared lists keep names like Monsters, Inc. whole.
+- **Full backup:** has comments you wrote while offline, and lists friends sent you as a file.
+- **Games:** the daily streak in Catasong and Freeze Frame is 0 once you've missed a day.
+- **Continue Watching**
+  - Mark as completed and View entry no longer go to another show whose name starts the same.
+  - Marking a season as not watched no longer puts a show you never started there.
+- **Home**
+  - New films show up even when you've seen an older film of the same name.
+  - Hide from friends can be undone from Home for every title. Names with a colon or a dash only offered to hide them again.
+  - New episodes and "New ep in 3 days" no longer go missing for half a day when Catalog opens before the internet is connected.
+- **More like this:** a remake isn't marked as watched because you've seen the original.
+- **Player**
+  - After a slow piece of video, a TV plays on by itself instead of stopping a second time.
+  - Skip Intro works for anime that share a name with another series.
+- **Friends**
+  - Watched lately shows the episode for shows that share their name with another one.
+  - A title hidden from friends stays hidden when you've renamed it.
+  - Joining a friend in Watch together starts where they are, not a few seconds ahead.
+  - Deleting a comment takes it off the other person's Home. Deleting your Online account takes your comments and game scores with it.
+- **Phones:** on someone else's profile, the library no longer opens with the filter picked on the computer. Every button on a title's page is on the screen.
+- **Sources**
+  - Pluto TV, Plex, Tubi and Xumo Play: episodes are matched by their names. On some shows they were one off, or from another show of the same name.
+  - Tubi: shows that ran for more than two years are found.
+  - A source that didn't answer for a moment isn't remembered as not having a title.
+- **Manga & Webtoons:** a series is Completed once you've read its last chapter, not whenever you finish one.
+- **Other alphabets:** shows and films named in Arabic, Korean, Japanese or Russian letters no longer get mixed up with each other.
+
 ## 4.16.1 — 2026-12-14 — Your own lists, new sources and faster search
 
 ### New

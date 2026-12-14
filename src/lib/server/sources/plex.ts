@@ -7,12 +7,14 @@
  * so phones and TVs play it too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { trustVideoHost } from '../relayHosts';
 import { ambiguousRelease } from '../seriesIdentity';
+import { placeInSeason } from './placeByName';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const ANON_URL = 'https://plex.tv/api/v2/users/anonymous';
@@ -66,22 +68,29 @@ async function getToken(fresh = false): Promise<string | null> {
 	return sessionPending;
 }
 
-async function ask<T>(url: string, timeoutMs = 8000): Promise<T | null> {
+/** An answer, 'none' when Plex says there's no such thing, or null when it didn't answer (never kept as a "no"). */
+async function ask<T>(url: string, timeoutMs = 8000): Promise<T | 'none' | null> {
+	const silence = () => {
+		noteNoAnswer('Plex');
+		return null;
+	};
 	const token = await getToken();
-	if (!token) return null;
+	if (!token) return silence();
 	try {
 		let res = await fetch(url, { headers: baseHeaders(token), signal: AbortSignal.timeout(timeoutMs) });
 		if (res.status === 401) {
 			const next = await getToken(true);
-			if (!next) return null;
+			if (!next) return silence();
 			res = await fetch(url, { headers: baseHeaders(next), signal: AbortSignal.timeout(timeoutMs) });
 		}
-		if (!res.ok) return null;
+		if (res.status === 404) return 'none';
+		if (!res.ok) return silence();
 		return (await res.json()) as T;
 	} catch {
-		return null;
+		return silence();
 	}
 }
+const listOf = (answer: PlexContainer | 'none' | null): PlexMeta[] => (answer === 'none' ? [] : (answer?.MediaContainer?.Metadata ?? []));
 
 /* ------------------------------------------------ types & helpers */
 
@@ -145,8 +154,9 @@ async function searchDiscover(query: string, type: 'movies' | 'tv'): Promise<Ple
 		searchProviders: 'discover'
 	});
 	const data = await ask<PlexContainer>(`${DISCOVER_URL}/library/search?${params}`);
+	if (!data) return [];
 	const items: PlexMeta[] = [];
-	for (const group of data?.MediaContainer?.SearchResults ?? []) {
+	for (const group of data === 'none' ? [] : (data.MediaContainer?.SearchResults ?? [])) {
 		for (const sr of group.SearchResult ?? []) {
 			if (sr.Metadata?.ratingKey) items.push(sr.Metadata);
 		}
@@ -159,7 +169,8 @@ async function vodMeta(ratingKey: string, fresh = false): Promise<PlexMeta | nul
 	const hit = vodCache.get(ratingKey);
 	if (!fresh && hit && Date.now() - hit.at < 6 * HOUR) return hit.meta;
 	const data = await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(ratingKey)}`);
-	const meta = data?.MediaContainer?.Metadata?.[0] ?? null;
+	if (!data) return null;
+	const meta = listOf(data)[0] ?? null;
 	vodCache.set(ratingKey, { at: Date.now(), meta }); keepAtMost(vodCache);
 	return meta;
 }
@@ -220,23 +231,23 @@ export async function plexFiles(show: TmdbShow, wait = 6000): Promise<Map<string
 			return true;
 		});
 		if (!match?.ratingKey) return;
-		const seasonsData = await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(match.ratingKey)}/children`);
-		const seasons = seasonsData?.MediaContainer?.Metadata ?? [];
+		const seasons = listOf(await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(match.ratingKey)}/children`));
 		if (!seasons.length) return;
-		for (const season of seasons) {
+		await Promise.all(seasons.map(async (season) => {
 			const sNum = season.index;
-			if (!sNum || !season.ratingKey) continue;
+			if (!sNum || !season.ratingKey) return;
 			const tmdbSeason = show.seasons.find((s) => s.number === sNum);
-			if (!tmdbSeason) continue;
-			const epsData = await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(season.ratingKey)}/children`);
-			for (const ep of epsData?.MediaContainer?.Metadata ?? []) {
-				const eNum = ep.index;
-				if (!eNum || !ep.ratingKey || eNum < 1 || eNum > tmdbSeason.count) continue;
+			if (!tmdbSeason) return;
+			const episodes = listOf(await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(season.ratingKey)}/children`)).filter((ep) => ep.index);
+			const places = await placeInSeason(show.id, sNum, episodes.map((ep) => ({ number: ep.index!, name: ep.title ?? '' })));
+			for (const [i, ep] of episodes.entries()) {
+				const eNum = places ? places[i] : ep.index!;
+				if (!ep.ratingKey || eNum < 1 || eNum > tmdbSeason.count) continue;
 				const hls = clearHls(ep);
 				if (!hls) continue;
 				out.set(`${sNum}-${eNum}`, [copy(ep.ratingKey, hls.quality)]);
 			}
-		}
+		}));
 	})().catch((err) => console.warn('[plex] show lookup failed:', err));
 	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
 	return new Map(out);

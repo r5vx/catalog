@@ -135,6 +135,19 @@ const countedUsage = (await ask('/v1/usage', { admin: secrets.ADMIN_KEY })).data
 const today = new Date().toISOString().slice(0, 10);
 check('owner sees batched requests by feature', countedUsage.features?.[today]?.Connection >= 4 && countedUsage.features[today].Account >= 3);
 
+// A comment, its reply and the card that reply puts on the other's Home; all of it goes with the account.
+const comment = (await ask('/v1/comments', { method: 'POST', house: B, body: { tkey: 'tmdb:movie:1', body: 'First', title: 'A film', href: '/title/tmdb/movie%3A1' } })).data.id;
+const reply = async (body) => (await ask('/v1/comments', { method: 'POST', house: A, body: { tkey: 'tmdb:movie:1', body, parentId: comment, title: 'A film', href: '/title/tmdb/movie%3A1' } })).data.id;
+const cards = async () => (await ask('/v1/notifications', { house: B })).data.items.filter((one) => one.kind === 'reply').map((one) => one.note);
+const taken = await reply('Taken back');
+check('a reply puts a card on their Home', (await cards()).includes('Taken back'));
+check('deleting it takes the card away too', (await ask(`/v1/comments/${taken}`, { method: 'DELETE', house: A })).status === 200 && !(await cards()).includes('Taken back'));
+await reply('Still there');
+await ask(`/v1/comments/${comment}/vote`, { method: 'POST', house: A });
+await ask('/v1/games', { method: 'PUT', house: A, body: { bests: { 'freeze-day': 4 } } });
+check('comment, vote and game best are there before deletion', (await cards()).includes('Still there') && (await ask('/v1/comments?tkey=tmdb:movie:1', { house: B })).data.comments.some((one) => one.votes === 1)
+	&& (await ask('/v1/games', { house: B })).data.friends.length === 1);
+
 const deletion = { account: helloA.account.id, confirmation: 'DELETE' };
 check('delete requires explicit confirmation', (await ask('/v1/account/delete', { method: 'POST', house: A, body: { account: deletion.account } })).status === 400);
 check("another profile cannot delete the account", (await ask('/v1/account/delete', { method: 'POST', house: B, body: deletion })).status === 409);
@@ -144,6 +157,8 @@ check('message saved before deletion', (await ask('/v1/messages', { method: 'POS
 check('a linked installation can delete the account', (await ask('/v1/account/delete', { method: 'POST', house: B, profile: 3, body: deletion })).status === 200);
 check('delete removes friendships and messages', (await ask('/v1/friends', { house: B })).data.friends.length === 0
 	&& !(await ask('/v1/messages', { house: B })).data.messages?.length);
+const commentsLeft = (await ask('/v1/comments?tkey=tmdb:movie:1', { house: B })).data.comments;
+check('delete removes comments, votes, cards and game bests', commentsLeft.length === 1 && commentsLeft[0].votes === 0 && !(await cards()).length && (await ask('/v1/games', { house: B })).data.friends.length === 0);
 check('delete removes the picture', (await ask(`/v1/avatar/${helloA.account.id}`, { house: B })).status === 404);
 check('delete closes hosted rooms', (await ask(`/v1/rooms/${room.code}`, { house: B })).status === 404);
 const afterA = (await ask('/v1/hello', { method: 'POST', house: A })).data.account;

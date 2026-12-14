@@ -73,7 +73,7 @@ async function fromMal(user: string): Promise<ListItem[]> {
 
 async function fromAnilist(user: string): Promise<ListItem[]> {
 	const STATUS: Record<string, Status> = { CURRENT: 'watching', COMPLETED: 'completed', PAUSED: 'paused', DROPPED: 'dropped', PLANNING: 'planned', REPEATING: 'rewatching' };
-	const query = `query ($user: String) { MediaListCollection(userName: $user, type: ANIME) { lists { entries { status score(format: POINT_10_DECIMAL) progress media { title { english romaji } startDate { year } format } } } } }`;
+	const query = `query ($user: String) { MediaListCollection(userName: $user, type: ANIME) { lists { entries { status score(format: POINT_10_DECIMAL) progress media { id title { english romaji } startDate { year } format } } } } }`;
 	const resp = await fetch('https://graphql.anilist.co', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -81,22 +81,23 @@ async function fromAnilist(user: string): Promise<ListItem[]> {
 		signal: AbortSignal.timeout(20000)
 	}).catch(() => null);
 	if (!resp) throw new ListProblem("AniList couldn't be reached.");
-	type Entry = { status: string; score: number; progress: number; media: { title: { english: string | null; romaji: string | null }; startDate: { year: number | null }; format: string | null } };
+	type Entry = { status: string; score: number; progress: number; media: { id: number; title: { english: string | null; romaji: string | null }; startDate: { year: number | null }; format: string | null } };
 	const data = (await resp.json().catch(() => null)) as { data?: { MediaListCollection?: { lists: { entries: Entry[] }[] } }; errors?: { message: string }[] } | null;
 	if (resp.status === 429) throw new ListProblem('AniList is busy. Try again in a minute.');
 	if (data?.errors?.some((e) => /private/i.test(e.message))) throw new ListProblem("That AniList list is private. It can be made public in AniList's settings.");
 	if (!data?.data?.MediaListCollection) throw new ListProblem("No list for that name on AniList. Check the name.");
-	return data.data.MediaListCollection.lists.flatMap((list) =>
-		list.entries.map((e) => ({
-			title: e.media.title.english || e.media.title.romaji || '',
-			alt: e.media.title.english && e.media.title.romaji ? [e.media.title.romaji] : [],
-			year: e.media.startDate.year ?? null,
-			kind: e.media.format === 'MOVIE' ? ('movie' as const) : ('anime' as const),
-			status: STATUS[e.status] ?? 'completed',
-			score: tenth(e.score),
-			progress: e.progress || null
-		}))
-	);
+	// (Once each: someone's own lists there, like "Favorites", have the same titles again. A title listed
+	// twice was taken for two seasons, and came in as watched up to season 2.)
+	const entries = new Map(data.data.MediaListCollection.lists.flatMap((list) => list.entries.map((e) => [e.media.id, e] as const)));
+	return [...entries.values()].map((e) => ({
+		title: e.media.title.english || e.media.title.romaji || '',
+		alt: e.media.title.english && e.media.title.romaji ? [e.media.title.romaji] : [],
+		year: e.media.startDate.year ?? null,
+		kind: e.media.format === 'MOVIE' ? ('movie' as const) : ('anime' as const),
+		status: STATUS[e.status] ?? 'completed',
+		score: tenth(e.score),
+		progress: e.progress || null
+	}));
 }
 
 async function fromKitsu(user: string): Promise<ListItem[]> {
@@ -191,7 +192,8 @@ function fromImdb(csv: string): ListItem[] {
 	const rows = csvRows(csv);
 	if (!rows.length || !('Const' in rows[0])) throw new ListProblem("That isn't an IMDb export. On IMDb: Your ratings → Export.");
 	return rows
-		.filter((r) => /^tt\d+$/.test(r.Const))
+		// (It lists rated episodes, games and podcasts too: the film of the same name came in for each.)
+		.filter((r) => /^tt\d+$/.test(r.Const) && !/episode|game|podcast|music/i.test(r['Title Type'] ?? ''))
 		.map((r) => {
 			const type = (r['Title Type'] ?? '').toLowerCase();
 			const score = tenth(Number(r['Your Rating']));

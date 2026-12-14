@@ -24,6 +24,7 @@ type KitsuAnime = {
 		abbreviatedTitles: string[] | null;
 		subtype: string | null;
 		episodeCount: number | null;
+		startDate?: string | null;
 	};
 	relationships?: { mappings?: { data?: { id: string }[] } };
 };
@@ -79,14 +80,14 @@ async function absorb(chain: Chain, anime: KitsuAnime, included?: KitsuMapping[]
 	chain.nextId = next?.id ?? null;
 }
 
-/** Null when Kitsu couldn't be asked; an empty chain when it isn't an anime it knows. */
-function chainFor(title: string): Promise<Chain | null> {
-	const key = normalize(title);
+/** Null when Kitsu couldn't be asked; an empty chain when it isn't an anime it knows. `year`: when it began, if known. */
+function chainFor(title: string, year = ''): Promise<Chain | null> {
+	const key = `${normalize(title)}|${year}`;
 	const cached = chains.get(key);
 	if (cached && Date.now() - cached.checkedAt < DAY) return Promise.resolve(cached);
 	const pending = findingChain.get(key);
 	if (pending) return pending;
-	const work = findChain(title, key).finally(() => findingChain.delete(key));
+	const work = findChain(title, year, key).finally(() => findingChain.delete(key));
 	findingChain.set(key, work);
 	return work;
 }
@@ -95,20 +96,24 @@ export async function warmMalEpisodeLookup(title: string): Promise<void> {
 	await chainFor(title);
 }
 
-async function findChain(title: string, key: string): Promise<Chain | null> {
+async function findChain(title: string, year: string, key: string): Promise<Chain | null> {
 	const found = await kitsu<{ data: KitsuAnime[]; included?: KitsuMapping[] }>(
 		`/anime?filter[text]=${encodeURIComponent(title)}&include=mappings&page[limit]=8`
 	);
 	if (!found) return null;
 
 	// Exact names only — a near miss would put another show's intro on this one.
-	const match = found.data.find(
+	const wanted = normalize(title);
+	const named = found.data.filter(
 		(anime) =>
 			SEASON_KINDS.has(anime.attributes.subtype ?? '') &&
 			[anime.attributes.canonicalTitle, ...Object.values(anime.attributes.titles ?? {}), ...(anime.attributes.abbreviatedTitles ?? [])].some(
-				(name) => name && normalize(name) === key
+				(name) => name && normalize(name) === wanted
 			)
 	);
+	// Two series can have one name (Hunter x Hunter of 1999 and of 2011): the one that began that year.
+	const began = (anime: KitsuAnime) => Number(anime.attributes.startDate?.slice(0, 4)) || 0;
+	const match = named.find((anime) => year && Math.abs(began(anime) - Number(year)) <= 1) ?? named[0];
 
 	const chain: Chain = { parts: [], nextId: null, visited: new Set(), checkedAt: Date.now() };
 	if (match) await absorb(chain, match, found.included);
@@ -117,8 +122,8 @@ async function findChain(title: string, key: string): Promise<Chain | null> {
 }
 
 /** Which MyAnimeList entry, and which episode of it, the nth episode of the series is. */
-async function locate(title: string, overallEpisode: number) {
-	const chain = await chainFor(title);
+async function locate(title: string, overallEpisode: number, year = '') {
+	const chain = await chainFor(title, year);
 	if (!chain) return null;
 
 	let remaining = overallEpisode;
@@ -158,9 +163,10 @@ const KIND: Record<string, SkipSegment['type']> = {
 export async function skipTimesFor(
 	title: string,
 	overallEpisode: number,
-	duration: number
+	duration: number,
+	year = ''
 ): Promise<SkipSegment[]> {
-	const spot = await locate(title, overallEpisode);
+	const spot = await locate(title, overallEpisode, year);
 	if (!spot) return [];
 
 	const length = Math.round(duration);

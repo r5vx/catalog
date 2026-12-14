@@ -4,6 +4,7 @@
  * answers for friends online (src/lib/server/online.ts), asked of the files kept on this computer.
  */
 import { isWatched } from '$lib/constants';
+import { searchKey } from '$lib/searchKey';
 import { getOrderCache, getSharedCatalog, listSharedCatalogs, saveOrderCache } from './db/queries';
 import { cloud } from './online';
 import { currentProfile } from './profile';
@@ -13,8 +14,6 @@ type Kept = { name: string; byKey: Map<string, number | null>; byName: Map<strin
 
 /** Each file read once: by its id and when it was put in (a file put in again gets a new id). */
 const read = new Map<string, Kept>();
-
-const plain = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 function kept(id: number, importedAt: string, name: string): Kept | null {
 	const at = `${id}|${importedAt}`;
@@ -33,7 +32,7 @@ function kept(id: number, importedAt: string, name: string): Kept | null {
 		const rating = typeof title.rating === 'number' ? title.rating : null;
 		const key = title.source && title.sourceId ? `${title.source}:${title.sourceId}` : '';
 		if (key) one.byKey.set(key, rating);
-		const name = plain(title.title);
+		const name = searchKey(title.title);
 		one.byName.set(name, [...(one.byName.get(name) ?? []), { year: title.year ?? null, rating, key }]);
 	}
 	if (read.size > 40) read.clear();
@@ -48,7 +47,7 @@ function kept(id: number, importedAt: string, name: string): Kept | null {
  */
 export function sharedFriendsWhoWatched(source: string, sourceId: string, title: string, year: number | null): { id: string; name: string; avatar: number; rating: number | null }[] {
 	const key = `${source}:${sourceId}`;
-	const name = plain(title);
+	const name = searchKey(title);
 	const found: { id: string; name: string; avatar: number; rating: number | null }[] = [];
 	for (const catalog of listSharedCatalogs()) {
 		const one = kept(catalog.id, catalog.importedAt, catalog.name);

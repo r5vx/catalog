@@ -73,7 +73,9 @@ async function episodesFor(title: string): Promise<Episode[] | null> {
 			'query($id: ID!) { findEpisodesByShowId(showId: $id) { season number absoluteNumber baseDuration timestamps { at type { name } } } }',
 			{ id: show.id }
 		);
-		if (answer) episodes.push(...answer.findEpisodesByShowId.filter((e) => e.timestamps?.length));
+		// (Not answered for one of them: what's here for now, kept once they all are.)
+		if (!answer) return (kept?.value as Episode[] | undefined) ?? (episodes.length ? episodes : null);
+		episodes.push(...answer.findEpisodesByShowId.filter((e) => e.timestamps?.length));
 	}
 	saveOrderCache(key, episodes, Date.now());
 	return episodes;

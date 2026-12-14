@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit';
+import { releaseParts } from '$lib/release';
 import { skipTimesFor, type SkipSegment } from '$lib/server/metadata/skiptimes';
 import { animeSkipTimes, animeSkipMixed } from '$lib/server/metadata/animeskip';
 import { introDbTimes } from '$lib/server/metadata/introdb';
@@ -13,11 +14,13 @@ const ANIME_VOTES = 5;
  * each checks the cut), then IntroDB and TheIntroDB (any show). Each kind of part comes from
  * whichever more people sent it to (an anime one counts as ANIME_VOTES and wins ties). When TheIntroDB says people timed another cut
  * than this copy (another length), neither of the two is used (theintrodb.ts says why).
- * ?title=&episode=<counted from the show's first>&duration=, and the player's own
- * &season=&number= when known (Anime Skip often goes by season).
+ * ?title=&year=&episode=<counted from the show's first>&duration=, and the player's own
+ * &season=&number= when known (Anime Skip often goes by season). `year`: when the show began, as two can
+ * have one name.
  */
 export const GET: RequestHandler = async ({ url }) => {
-	const title = url.searchParams.get('title')?.trim();
+	// (The player calls one of two shows with a name by its year, "Hunter x Hunter (1999)"; the anime databases don't.)
+	const { title, year } = releaseParts(url.searchParams.get('title')?.trim() ?? '', url.searchParams.get('year') ?? '');
 	const episode = Number(url.searchParams.get('episode'));
 	const duration = Number(url.searchParams.get('duration'));
 	const season = Number(url.searchParams.get('season')) || 0;
@@ -28,10 +31,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 
 	const [aniSkip, animeSkip, introDb, theIntroDb, mixedKinds] = await Promise.all([
-		skipTimesFor(title, episode, duration).catch(() => [] as SkipSegment[]),
+		skipTimesFor(title, episode, duration, year).catch(() => [] as SkipSegment[]),
 		animeSkipTimes(title, season, number, episode, duration).catch(() => [] as SkipSegment[]),
-		introDbTimes(title, season, number, duration).catch(() => [] as SkipSegment[]),
-		theIntroDbTimes(title, season, number, duration).catch(() => ({ segments: [] as SkipSegment[], otherCut: false })),
+		introDbTimes(title, season, number, duration, year).catch(() => [] as SkipSegment[]),
+		theIntroDbTimes(title, season, number, duration, year).catch(() => ({ segments: [] as SkipSegment[], otherCut: false })),
 		animeSkipMixed(title, season, number, episode).catch(() => [] as SkipSegment['type'][])
 	]);
 	// Each kind of part from the one more people agree on. The anime databases don't say how many
@@ -50,5 +53,6 @@ export const GET: RequestHandler = async ({ url }) => {
 		const overlapping = all.some((o) => o.mixed && o.type === s.type && o.start < s.end && s.start < o.end);
 		if (overlapping || mixedKinds.includes(s.type)) s.mixed = true;
 	}
-	return json(segments.map(({ votes: _, ...s }) => s).sort((a, b) => a.start - b.start));
+	// (AniSkip's may be timed on a copy up to half a minute longer than this one.)
+	return json(segments.map(({ votes: _, ...s }) => ({ ...s, end: Math.min(s.end, duration) })).sort((a, b) => a.start - b.start));
 };

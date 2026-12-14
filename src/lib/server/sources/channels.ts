@@ -21,6 +21,7 @@ import { cachedListing, videoListing } from './videoListing';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { tmdbGet } from '../metadata/tmdb';
+import { noAnswerSince } from '../noAnswer';
 import { inDesktopApp, isVideoId, keptSeconds, readIndex, settleCapture, startCapture } from '../youtube';
 
 /** The channels, by their handle. `name` is what the copy is called in the player. */
@@ -217,11 +218,13 @@ async function tmdbNames(show: TmdbShow): Promise<{ season: number; episode: num
 	const known = kept<{ season: number; episode: number; name: string }[]>(key, 7 * DAY);
 	if (known) return known;
 	const out: { season: number; episode: number; name: string }[] = [];
+	const since = Date.now();
 	for (const s of show.seasons.filter((s) => s.number > 0 && s.count > 0)) {
 		const data = await tmdbGet<{ episodes?: { episode_number: number; name?: string }[] }>(`/tv/${show.id}/season/${s.number}`);
 		for (const e of data?.episodes ?? []) if (e.name) out.push({ season: s.number, episode: e.episode_number, name: e.name });
 	}
-	if (out.length) saveOrderCache(key, out, Date.now());
+	// (Not with a season missing because TMDB didn't answer: its episodes had no names to match for a week.)
+	if (out.length && !noAnswerSince('TMDB', since)) saveOrderCache(key, out, Date.now());
 	return out;
 }
 

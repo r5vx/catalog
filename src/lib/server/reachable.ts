@@ -1,8 +1,19 @@
 /**
- * Whether a source's site answers at all, for when it gave nothing: "nothing for this" and "can't
- * be reached" (an internet provider blocking it, the site down) need different words on screen.
- * Any answer counts as reachable, even an error page; only no answer at all doesn't. Kept two minutes.
+ * Whether a source's site answers, for when it gave nothing and for Settings' Sources cards: "nothing
+ * for this", "the site is down" and "can't be reached from here" (an internet provider blocking it)
+ * need different words on screen. Kept two minutes.
  */
+import { connect } from 'node:tls';
+
+/**
+ * `up`: it answers, a "not for you" page included. `down`: its server picks up, but has only an error to
+ * give, or nothing in time: the site's own trouble, the same for everyone (NFB's on 2026-12-14: every page
+ * of it a 504, ten seconds in). `away`: it can't be reached from here at all.
+ */
+export type SiteState = 'up' | 'down' | 'away';
+/** What a server in front of a site says when the site behind it is broken (520 to 530 are Cloudflare's). */
+const BROKEN = new Set([500, 502, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+
 export const SITES: Record<string, string> = {
 	'7Movies': 'https://embed.vidrift.net/api/server',
 	Movy: 'https://www.movy.sx/robots.txt',
@@ -49,7 +60,8 @@ export const SITES: Record<string, string> = {
 	Toonkotsu: 'https://toonkotsu.com/robots.txt',
 	Atsumaru: 'https://atsu.moe/robots.txt'
 };
-const known = new Map<string, { at: number; ok: boolean }>();
+const known = new Map<string, { at: number; state: SiteState }>();
+const asking = new Map<string, Promise<SiteState>>();
 
 export async function probeStatus(url: string, timeout: number): Promise<number> {
 	try {
@@ -61,17 +73,47 @@ export async function probeStatus(url: string, timeout: number): Promise<number>
 	}
 }
 
-export async function sourceReachable(source: string): Promise<boolean> {
-	const site = SITES[source];
-	if (!site) return true;
-	const hit = known.get(source);
-	if (hit && Date.now() - hit.at < 120_000) return hit.ok;
-	const ok = (await probeStatus(site, 6000)) !== 0;
-	known.set(source, { at: Date.now(), ok });
-	return ok;
+/** Whether the site's server takes a secure connection in its own name: there, whatever its pages do. */
+function picksUp(site: string): Promise<boolean> {
+	const { hostname, port } = new URL(site);
+	return new Promise((resolve) => {
+		const socket = connect({ host: hostname, port: Number(port) || 443, servername: hostname });
+		const done = (there: boolean) => {
+			socket.destroy();
+			resolve(there);
+		};
+		socket.setTimeout(3000, () => done(false));
+		socket.once('secureConnect', () => done(true));
+		socket.once('error', () => done(false));
+	});
 }
 
-/** What to say when a source gave nothing: "unreachable" when its site doesn't answer at all. */
+async function look(site: string): Promise<SiteState> {
+	const status = await probeStatus(site, 6000);
+	if (status) return BROKEN.has(status) ? 'down' : 'up';
+	return (await picksUp(site)) ? 'down' : 'away';
+}
+
+export function siteState(source: string): Promise<SiteState> {
+	const site = SITES[source];
+	if (!site) return Promise.resolve('up');
+	const hit = known.get(source);
+	if (hit && Date.now() - hit.at < 120_000) return Promise.resolve(hit.state);
+	let work = asking.get(source);
+	if (!work) {
+		work = look(site)
+			.then((state) => {
+				known.set(source, { at: Date.now(), state });
+				return state;
+			})
+			.finally(() => asking.delete(source));
+		asking.set(source, work);
+	}
+	return work;
+}
+
+/** What to say when a source gave nothing: "unreachable" or "site-down" (the player has the words), when that's why. */
 export async function nothingFrom(source: string, otherwise: string): Promise<string> {
-	return (await sourceReachable(source)) ? otherwise : 'unreachable';
+	const state = await siteState(source);
+	return state === 'up' ? otherwise : state === 'down' ? 'site-down' : 'unreachable';
 }

@@ -613,4 +613,13 @@ export default {
 	4452: "Als „Lese ich“ hinzufügen",
 	4453: "♡ Will ich lesen",
 	4454: "{x} davon ist auf TMDB",
+	4455: "Website gestört",
+	4456: "Die Website selbst funktioniert gerade nicht",
+	4457: "Die Website von {x} funktioniert gerade nicht. Versuche eine andere Quelle oder diese später noch einmal.",
+	4458: "Speichern fehlgeschlagen. Neuer Versuch…",
+	4459: "Diese Notiz ist noch nicht gespeichert",
+	4460: "Catalog antwortet nicht. Was du seit dem letzten Speichern geschrieben hast, geht verloren, wenn du jetzt gehst.",
+	4461: "Trotzdem verlassen",
+	4462: "Bleiben",
+	4463: "Zu viele falsche PINs. Versuche es in {x} erneut.",
 } as Record<number, string>;

@@ -5,7 +5,7 @@
 
 	let { data }: { data: PageData } = $props();
 
-	const today = new Date().toLocaleDateString('en-GB', {
+	const today = new Date().toLocaleDateString('en-US', {
 		day: 'numeric',
 		month: 'long',
 		year: 'numeric'

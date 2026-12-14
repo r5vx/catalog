@@ -17,7 +17,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	}
 	const get = (name: string) => url.searchParams.get(name) ?? '';
 	const copy = get('copy');
-	const params = new URLSearchParams({ title: get('title'), episode: get('overall'), duration: get('duration'), season: get('season'), number: get('episode') });
+	const params = new URLSearchParams({ title: get('title'), year: get('year'), episode: get('overall'), duration: get('duration'), season: get('season'), number: get('episode') });
 	const fromDatabases = await fetch(new URL(`/api/watch/skip-times?${params}`, url.origin), { headers: forward, signal: AbortSignal.timeout(30_000) })
 		.then((r) => (r.ok ? (r.json() as Promise<SkipSegment[]>) : []))
 		.catch(() => [] as SkipSegment[]);

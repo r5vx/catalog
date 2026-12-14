@@ -172,9 +172,10 @@
 	 * player's Cast shows it, so it's on the page without opening an episode (owner, 2026-11-15).
 	 * Shown only; nothing is saved from here (Refresh keeps a cast).
 	 */
-	async function castFromTmdb(id: number, title: string, type: 'movie' | 'tv') {
+	async function castFromTmdb({ id, title, source, sourceId }: typeof data.entry) {
+		const tmdb = source === 'tmdb' ? (sourceId?.split(':')[1] ?? '') : '';
 		const found: { id: number; name: string; character: string; photo: string | null }[] | null = await fetch(
-			`/api/watch/cast?${new URLSearchParams({ title, type })}`
+			`/api/watch/cast?${new URLSearchParams({ title, type: watchType, tmdb })}`
 		)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
@@ -243,7 +244,7 @@
 			boxOffice: current.boxOffice
 		};
 
-		if (!data.cast.length) void castFromTmdb(current.id, current.title, category?.slug === 'movies' ? 'movie' : 'tv');
+		if (!data.cast.length) void castFromTmdb(current);
 
 		const wantScores = data.scoresAvailable && !current.scoresCheckedAt;
 		const wantDetails = !current.overview;
@@ -737,13 +738,15 @@
 
 	/* Watch and Download side by side: Download comes in once Watch is known, and stacked under it, it
 	   pushed everything below down. */
+	/* On a phone they go on to the next line: in one line, Edit entry was cut off at the screen's edge and
+	   Recommend was past it, where nothing scrolls. */
 	.title-actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 		/* As tall as with Download in it (its icon makes it a little taller than Watch). */
 		min-height: 41px;
 		margin-top: 4px;
-		max-width: 360px;
 	}
 
 	.library-edit summary { cursor:pointer; padding:.45rem 0; font-weight:600; }

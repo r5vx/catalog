@@ -545,7 +545,9 @@ export async function mangaChapterTitles(title: string, year?: number): Promise<
 	// (v3: v2 kept empty answers for Frieren and others, and another series' titles for "Blue".)
 	const cacheKey = `manga-chtitles-v3|${mangaTitleKey(title)}|${year ?? ''}`;
 	const saved = getOrderCache(cacheKey);
-	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) return saved.value as Record<string, string>;
+	// (None found is looked for again in an hour: the sites may just not have answered.)
+	const keptFor = saved && Object.keys(saved.value as object).length ? 24 : 1;
+	if (saved && Date.now() - saved.at < keptFor * 60 * 60_000) return saved.value as Record<string, string>;
 	const titles: Record<string, string> = {};
 
 	// 1. Wikipedia "List of <Title> chapters" (has complete official English chapter titles for major manga)
@@ -698,8 +700,9 @@ export async function mangaHeroArt(item: MangaMetadata | null): Promise<{ backdr
 	}
 	const result = await tmdbGet<{ results: { id: number; name: string; original_name: string; genre_ids: number[]; first_air_date: string }[] }>(
 		'/search/tv', { query: anime.title });
+	if (!result) return (saved?.value as { backdrop: string | null; logo: string | null } | null) ?? null;
 	const ak = mangaTitleKey(anime.title);
-	const matches = result?.results.filter(row => {
+	const matches = result.results.filter(row => {
 		if (!row.genre_ids?.includes(16)) return false;
 		const yr = Number(row.first_air_date?.slice(0, 4));
 		if (!yr || Math.abs(yr - anime.year!) > 1) return false;
@@ -709,16 +712,17 @@ export async function mangaHeroArt(item: MangaMetadata | null): Promise<{ backdr
 			return nk === ak || (ak.length >= 6 && (nk.startsWith(ak) || ak.startsWith(nk)));
 		});
 	});
-	const match = matches?.length === 1 ? matches[0] : matches?.[0];
+	const match = matches[0];
 	if (!match) {
 		saveOrderCache(cacheKey, null, Date.now());
 		return null;
 	}
 	const series = await tmdbGet<{ number_of_seasons?: number; images?: { backdrops?: TmdbBackdrop[]; logos?: TmdbLogo[] } }>(
 		`/tv/${match.id}`, { append_to_response: 'images', include_image_language: 'en,ja,null' });
+	if (!series) return (saved?.value as { backdrop: string | null; logo: string | null } | null) ?? null;
 	const art = {
-		backdrop: pickHomeBackdrop(series?.images?.backdrops ?? [], null),
-		logo: baseAdaptationLogo(anime.id, match.id, series?.number_of_seasons, series?.images?.logos ?? [])
+		backdrop: pickHomeBackdrop(series.images?.backdrops ?? [], null),
+		logo: baseAdaptationLogo(anime.id, match.id, series.number_of_seasons, series.images?.logos ?? [])
 	};
 	saveOrderCache(cacheKey, art, Date.now());
 	return art;

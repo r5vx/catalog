@@ -19,7 +19,8 @@ db.exec(`
 		photo TEXT
 	);
 	CREATE TABLE IF NOT EXISTS entry_cast (
-		entry_id INTEGER NOT NULL, person_id INTEGER NOT NULL,
+		entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+		person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
 		character TEXT, ord INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (entry_id, person_id)
 	);

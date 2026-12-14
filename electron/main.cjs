@@ -102,8 +102,11 @@ function quittingSafe() {
 
 // The graphics process (or a page's own) dying: a window goes grey or blank while the sound plays
 // on (a friend's VisionQuest, 2026-12-06). Logged with the rest, so the next report says so.
+// Not when Windows itself is shutting down or signing out: it ends every program's processes, with these
+// codes, before telling Catalog. Two friends' "crashes" of 2026-12-13 were that.
+const WINDOWS_CLOSING = new Set([0x40010004, 0xc000026b | 0]);
 app.on('child-process-gone', (_event, details) => {
-	if (details.reason === 'clean-exit' || quittingSafe()) return;
+	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || quittingSafe()) return;
 	noteMainError(`${details.type} process gone: ${details.reason} (code ${details.exitCode})${details.name ? ` ${details.name}` : ''}`);
 });
 /**
@@ -172,7 +175,7 @@ setInterval(() => {
 /** The main window's page put back after a crash (at most 3 times in 10 minutes), so it isn't left blank. */
 const pageReloads = [];
 app.on('render-process-gone', (_event, contents, details) => {
-	if (details.reason === 'clean-exit' || quittingSafe()) return;
+	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || quittingSafe()) return;
 	const where = pagePlace(contents);
 	// How full the computer was: an "oom" can be the whole computer out of memory, not only this page.
 	const free = `${Math.round(os.freemem() / 1048576)} MB free of ${Math.round(os.totalmem() / 1048576)}`;
@@ -1705,13 +1708,23 @@ function createRiveWindow() {
 	return win;
 }
 
+/** The one that's kept ready. Closed, its place is free (unless another has taken it since). */
+function createWarmRiveWindow() {
+	const win = createRiveWindow();
+	win.on('closed', () => {
+		if (riveWarmWin !== win) return;
+		riveWarmWin = null;
+		riveWarmBusy = false;
+	});
+	return win;
+}
+
 /** Pre-warms a hidden Rive renderer + Next.js bundle cache on startup so lookups skip cold boot. */
 function warmRiveWindow() {
 	if (quitting || riveWarmWin || riveWarmBusy) return;
 	try {
 		riveWarmBusy = true;
-		riveWarmWin = createRiveWindow();
-		riveWarmWin.on('closed', () => { riveWarmWin = null; riveWarmBusy = false; });
+		riveWarmWin = createWarmRiveWindow();
 		const done = () => {
 			if (!riveWarmBusy) return;
 			riveWarmBusy = false;
@@ -1792,6 +1805,11 @@ function findOnNfbNow(pageUrl, onStop) {
 			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
 				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
 			});
+			// An error page is still a page: without this it was watched for a playlist for 20 s, in a
+			// place other sources' lookups wait for. A film it doesn't have is a 404: no error, just no video.
+			win.webContents.on('did-navigate', (_e, _url, status) => {
+				if (status >= 400) finish({ url: '', error: status >= 500 ? `its site answered ${status}` : '' });
+			});
 			win.on('closed', () => finish({ url: '', error: 'closed' }));
 			win.loadURL(pageUrl).catch((err) => finish({ url: '', error: String(err?.message || err) }));
 		} catch (err) {
@@ -1813,15 +1831,9 @@ function findOnRiveNow(pageUrl, onStop) {
 			try {
 				if (win && !win.isDestroyed()) {
 					if (onMessage) win.webContents.debugger.removeListener('message', onMessage);
-					if (reused) {
-						riveWarmBusy = false;
-						win.loadURL('about:blank').catch(() => {});
-					} else {
-						win.destroy();
-					}
-				} else if (reused) {
-					riveWarmWin = null;
-					riveWarmBusy = false;
+					// Closed, the warmed one too: kept on an empty page after a lookup, it went on holding
+					// what the site's page had used, 3 GB of two friends' memory (2026-12-12).
+					win.destroy();
 				}
 			} catch {
 				if (reused) riveWarmBusy = false;
@@ -1833,8 +1845,7 @@ function findOnRiveNow(pageUrl, onStop) {
 		try {
 			if (!riveWarmBusy) {
 				if (!riveWarmWin || riveWarmWin.isDestroyed()) {
-					riveWarmWin = createRiveWindow();
-					riveWarmWin.on('closed', () => { riveWarmWin = null; riveWarmBusy = false; });
+					riveWarmWin = createWarmRiveWindow();
 				}
 				win = riveWarmWin;
 				riveWarmBusy = true;
@@ -2321,7 +2332,8 @@ function tellYouTubeState(open) {
 	try { server.send({ type: 'youtube-state', open: Boolean(open) }); } catch {}
 }
 
-function startServer() {
+/** `restarted`: the one before it was in use when an error ended it. */
+function startServer(restarted = false) {
 	const entry = path.join(__dirname, '..', 'build', 'index.js');
 
 	server = fork(entry, [], {
@@ -2352,6 +2364,7 @@ function startServer() {
 			// Installed for all users: Windows asks before each install, so it can't happen by itself.
 			CATALOG_INSTALL_NEEDS_PERMISSION: process.platform === 'win32' && app.isPackaged && !canWriteAppFolder() ? '1' : '',
 			CATALOG_MOVE_DATA: canMoveData ? '1' : '',
+			CATALOG_RESTARTED: restarted ? '1' : '',
 			...(dataFolder !== controlDir ? { CATALOG_DB: path.join(dataFolder, 'library.db') } : {}),
 			// The server picks its own stable location for library.db, the same
 			// one `npm run dev` uses — so there's only ever one library.
@@ -2396,6 +2409,9 @@ function startServer() {
 			console.log('[app] updating — closing so the rebuild can run');
 			app.quit();
 		}
+
+		// An error nothing in the server caught (src/lib/server/serverErrors.ts), kept with this app's own.
+		if (message?.type === 'server-error') noteMainError(`server: ${String(message.text).slice(0, 1500)}`);
 
 		// The app icon chosen in Settings → Personalization (electron/appIcon.cjs).
 		if (message?.type === 'app-icon') useAppIcon(message.file ? String(message.file) : null, { force: message.force === true });
@@ -2992,21 +3008,33 @@ function startServer() {
 	// with nothing listening it became Windows' "A JavaScript error occurred" box.
 	server.on('error', (error) => console.warn('[server]', error?.message || error));
 	server.stdout?.on('data', (chunk) => console.log('[server]', String(chunk).trim()));
-	server.stderr?.on('data', (chunk) => console.error('[server]', String(chunk).trim()));
+	let lastWords = '';
+	server.stderr?.on('data', (chunk) => {
+		console.error('[server]', String(chunk).trim());
+		lastWords = (lastWords + chunk).slice(-1200);
+	});
 
-	// Straight after an update, the old server can still hold the port for a moment and the
-	// new one exits at once. Try again a few times rather than open a window onto nothing.
+	// Stopped without being asked to: started again. Straight after an update the old server can still hold
+	// the port for a moment, and the new one exits at once. Later, an error ended it: until 2026-12-14 that
+	// one wasn't started again, and the window stayed open with nothing behind it.
 	const startedAt = Date.now();
 	const child = server;
-	child.once('exit', (code) => {
-		if (quitting || movingData || restartingForUpdate || server !== child) return;
-		if (Date.now() - startedAt < 15000 && serverRestarts < 5) {
-			serverRestarts += 1;
-			console.warn(`[server] stopped early (code ${code}); starting it again`);
-			setTimeout(() => {
-				if (!quitting) startServer();
-			}, 1500);
+	child.once('exit', (code, signal) => {
+		const stopping = () => quitting || movingData || restartingForUpdate || server !== child;
+		if (stopping() || WINDOWS_CLOSING.has(code | 0)) return;
+		const ran = Date.now() - startedAt;
+		const inUse = ran > 60_000;
+		if (inUse) {
+			serverRestarts = 0;
+			const said = lastWords.trim().split('\n').filter((line) => !/Warning:|--trace-/.test(line)).slice(-8).join(' | ');
+			noteMainError(`server stopped after ${Math.round(ran / 60_000)} min (${signal ?? `code ${code}`}), started again: ${said || 'it said nothing'}`);
 		}
+		if (serverRestarts >= 5) return;
+		serverRestarts += 1;
+		console.warn(`[server] stopped (code ${code}); starting it again`);
+		setTimeout(() => {
+			if (!stopping()) startServer(inUse);
+		}, 1500);
 	});
 }
 
@@ -3387,6 +3415,7 @@ function createWindow() {
 		if (!shown.isDestroyed() && !shown.isVisible()) shown.show();
 	}, 4000);
 	let reloads = 0;
+	shown.webContents.on('did-navigate', () => (reloads = 0));
 	shown.webContents.once('did-finish-load', () => checkWindowDraws(shown));
 	shown.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
 		// -3: a page left while its pictures were still coming. The next one is already on its way, and
@@ -3396,7 +3425,8 @@ function createWindow() {
 		reloads += 1;
 		if (!shown.isVisible()) shown.show();
 		setTimeout(() => {
-			if (!shown.isDestroyed()) shown.loadURL(ORIGIN);
+			// (The page asked for, as the server may just be starting again; Home when that doesn't help.)
+			if (!shown.isDestroyed()) shown.loadURL(reloads <= 15 ? url : ORIGIN).catch(() => {});
 		}, 1000);
 	});
 

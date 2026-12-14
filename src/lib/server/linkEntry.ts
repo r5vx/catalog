@@ -2,6 +2,7 @@ import { db } from './db';
 import { categoryIdForSlug, getEntry } from './db/queries';
 import { searchAll, type SearchResult } from './metadata';
 import { normalizeTitle } from './metadata/types';
+import { watchTypeOf } from '$lib/watchType';
 
 /**
  * Titles added with only a name (Continue Watching's "Mark as completed" for something not in the
@@ -17,12 +18,13 @@ export async function findOnTmdb(title: string, categorySlug: string | null, yea
 	const wanted = normalizeTitle(title);
 	if (!wanted) return null;
 	const results = await searchAll(title, { year, limit: 8 }).catch(() => [] as SearchResult[]);
-	const kinds = categorySlug === 'movies' ? ['movies'] : categorySlug ? ['tv', 'anime'] : null;
+	// (Any film will do for one in Movies, an anime film too.)
+	const fits = (r: SearchResult) => !categorySlug || (categorySlug === 'movies' ? watchTypeOf(r) === 'movie' : r.categorySlug !== 'movies');
 	const same = results.filter(
 		(r) =>
 			r.sourceId &&
 			(normalizeTitle(r.title) === wanted || (r.altTitle && normalizeTitle(r.altTitle) === wanted)) &&
-			(!kinds || kinds.includes(r.categorySlug)) &&
+			fits(r) &&
 			(!year || !r.year || r.year === year)
 	);
 	// Two of the same name and kind (a remake) with no year to tell them apart: not sure.

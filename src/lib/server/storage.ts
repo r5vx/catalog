@@ -36,25 +36,59 @@ const MB = 1024 * 1024;
  */
 export const SHARES = { appCache: 0.5, previews: 0.2, subtitles: 0.15, lookups: 0.15 } as const;
 
-/** Kept in the lookups but not a lookup: never trimmed. */
-const NOT_LOOKUPS = ['slow-requests', 'playback-log'];
+/**
+ * Kept in the same table as the lookups, but not one: what someone picked or typed in, what Catalog
+ * learned here, and what can't be had again. Never trimmed or cleared, whole keys first, then kinds (the part
+ * of a key before its "|"). Until 2026-12-14 only the first two were left alone: Clear, or an old
+ * row going over the limit, put a profile's language back to English, let friends try a look its owner had
+ * closed, and lost video links added by hand. **A new choice kept with saveOrderCache goes here.**
+ */
+const NOT_LOOKUPS = [
+	'slow-requests', 'playback-log', 'nyaa-wishes', 'live-channel-picks', 'live-caption-lags', 'replays-new',
+	'channel-links-changed', 'official-native-playback-v1', 'anisong-daily1', 'anisong-daily-used1',
+	'movie-game-recent1', 'movie-game-dayskip1'
+];
+const NOT_LOOKUP_KINDS = [
+	'language-prefs', 'audio-language', 'look-private', 'channel-links', 'glitchy', 'show-audio', 'show-subs',
+	'game-cycle1', 'catasong-used1', 'catasong-recent1', 'debrid-getting', 'nyaa-bad',
+	// (The games' picks of the day: gone by age, below.)
+	'catasong-day2', 'catasong-day3', 'catasong-choices2', 'movie-game-day3'
+];
+const A_LOOKUP = `key NOT IN (${NOT_LOOKUPS.map((key) => `'${key}'`).join(', ')}) AND ${NOT_LOOKUP_KINDS.map((kind) => `key NOT GLOB '${kind}|*'`).join(' AND ')}`;
+
+/** What a kept lookup takes up: its key is in the table and again in its index. (octet_length doesn't read the value.) */
+const LOOKUP_SIZE = 'octet_length(value) + 2 * octet_length(key) + 40';
+
+/**
+ * Days after which nothing reads a kind's rows any more: each reader asks again long before. Left in, they
+ * only made the library bigger: 62,000 answers from 7Movies and Movy that count for two days, on a library of
+ * 471 titles (2026-12-14).
+ */
+const USEFUL_DAYS: Record<string, number> = {
+	'source-answer': 3, available9: 2, 'available-sources4': 2, 'tosho-search': 2, 'yt-listing-v1': 2, 'aniwave-search': 2,
+	'week-film-dates': 2, 'week-anime-complete': 3, 'tosho-tracks2': 8, 'tmdb-profile': 31, 'tmdb-count': 31, recs5: 31,
+	'febbox-list': 31, 'aniwave-episodes2': 31, 'catasong-day2': 60, 'catasong-day3': 60, 'catasong-choices2': 60, 'movie-game-day3': 60
+};
+/** Any other lookup: half a year, then it's asked for again. (Titles' details stay: Wrapped reads old ones.) */
+const OLDEST_DAYS = 180;
+const NO_AGE = ['details'];
+
+/** Kinds (or whole keys) that earlier versions of Catalog kept under these names, read by nothing now. */
+const RETIRED = [
+	'recs', 'recs2', 'recs3', 'recs4', 'tubi-index2', 'tv-episodes', 'tv-season', 'tv-season2', 'tmdb-airdates', 'tmdb-card',
+	'week-films-first', 'week-films-dates', 'week-shows', 'copy-sharpness', 'knownfor', 'knownfor2', 'show-films1',
+	'catasong-wide1', 'catasong-wide2', 'catasong-pool2', 'catasong-anime1', 'catasong-anime-match1', 'catasong-day1',
+	'manga-chtitles-v1', 'manga-chtitles-v2', 'manga-meta-v2', 'manga-discovery-v1', 'manga-browse-page-v1',
+	'tosho-tracks', 'tosho-english', 'tosho-english2', 'tosho-english3', 'people-role', 'people-role2', 'people-role3',
+	'available', 'available2', 'available3', 'available5', 'available7', 'available-sources', 'available-sources2', 'available-sources3',
+	'publisher-match-v2', 'publisher-match-v4', 'publisher-match-v5', 'kaa-placed', 'kaa-placed-v2', 'animesuge-placed',
+	'animesuge-placed-v2', 'animesuge-placed-v3', 'anipm-placed-v3', 'anipm-placed-v4', 'home-backdrop-v1', 'home-backdrop-v2',
+	'home-backdrop-v3', 'movie-game-film1', 'movie-game-credits1', 'movie-game-caps-id1', 'movie-game-day1', 'channel-tmdb-names'
+];
 
 export function storageLimitMb(): number {
 	const saved = Number(readSettings().storageLimitMb);
 	return LIMITS.some((l) => l.mb === saved) ? saved : DEFAULT_MB;
-}
-
-function folderSize(path: string): number {
-	if (!existsSync(path)) return 0;
-	let total = 0;
-	for (const name of readdirSync(path)) {
-		try {
-			const file = join(path, name);
-			const info = statSync(file);
-			total += info.isDirectory() ? folderSize(file) : info.size;
-		} catch {}
-	}
-	return total;
 }
 
 function fileSize(path: string): number {
@@ -91,6 +125,9 @@ function keptBytes(sql: string): number {
 	}
 }
 
+const subtitleBytes = () => keptBytes('SELECT COALESCE(sum(octet_length(content)), 0) AS n FROM saved_subtitles');
+const lookupBytes = (which = '1') => keptBytes(`SELECT COALESCE(sum(${LOOKUP_SIZE}), 0) AS n FROM watch_order_cache WHERE ${which}`);
+
 async function folderSizeAsync(path: string): Promise<number> {
 	let entries;
 	try {
@@ -118,8 +155,8 @@ async function folderSizeAsync(path: string): Promise<number> {
 }
 
 export async function storageReportAsync(): Promise<StorageReport> {
-	const subtitles = keptBytes('SELECT COALESCE(sum(length(content)), 0) AS n FROM saved_subtitles');
-	const lookups = keptBytes('SELECT COALESCE(sum(length(value)), 0) AS n FROM watch_order_cache');
+	const subtitles = subtitleBytes();
+	const lookups = lookupBytes();
 	const libraryFile = fileSize(dbPath) + fileSize(`${dbPath}-wal`);
 	const [backups, previews, ...cacheSizes] = await Promise.all([
 		folderSizeAsync(join(dataDir, 'backups')),
@@ -127,29 +164,13 @@ export async function storageReportAsync(): Promise<StorageReport> {
 		...appCacheDirs().map((dir) => folderSizeAsync(dir))
 	]);
 	return {
+		// The library file holds the kept subtitles and lookups too; they're shown on their own.
 		library: Math.max(0, libraryFile - subtitles - lookups),
 		backups,
 		previews,
 		subtitles,
 		lookups,
 		appCache: cacheSizes.reduce((a, b) => a + b, 0),
-		downloadsAhead: downloadsAheadBytes(),
-		limitMb: storageLimitMb()
-	};
-}
-
-export function storageReport(): StorageReport {
-	const subtitles = keptBytes('SELECT COALESCE(sum(length(content)), 0) AS n FROM saved_subtitles');
-	const lookups = keptBytes('SELECT COALESCE(sum(length(value)), 0) AS n FROM watch_order_cache');
-	const libraryFile = fileSize(dbPath) + fileSize(`${dbPath}-wal`);
-	return {
-		// The library file holds the kept subtitles and lookups too; they're shown on their own.
-		library: Math.max(0, libraryFile - subtitles - lookups),
-		backups: folderSize(join(dataDir, 'backups')),
-		previews: folderSize(previewsDir()),
-		subtitles,
-		lookups,
-		appCache: appCacheDirs().reduce((total, dir) => total + folderSize(dir), 0),
 		downloadsAhead: downloadsAheadBytes(),
 		limitMb: storageLimitMb()
 	};
@@ -164,18 +185,49 @@ export function tellAppItsShare(): void {
 
 type Kept = { size: number; at: number; drop: () => void };
 
-/** Newest first while they fit in `budget`; the rest goes. How many went. */
-function trim(items: Kept[], budget: number): number {
-	let dropped = 0;
+/** Newest first while they fit in `budget`; the rest goes. */
+function trim(items: Kept[], budget: number): void {
 	for (const one of [...items].sort((a, b) => b.at - a.at)) {
 		budget -= one.size;
 		if (budget >= 0) continue;
 		try {
 			one.drop();
-			dropped++;
 		} catch {}
 	}
-	return dropped;
+}
+
+/**
+ * Lookups nothing reads any more go, whatever the limit (RETIRED, USEFUL_DAYS, OLDEST_DAYS), a thousand at a
+ * time so nobody waits on it. A few minutes after Catalog opens, then once a day (hooks.server.ts).
+ */
+export async function dropOldLookups(): Promise<number> {
+	const breathe = () => new Promise<void>((done) => setImmediate(done));
+	let gone = 0;
+	const drop = async (which: string, ...args: number[]) => {
+		const some = db.prepare(`DELETE FROM watch_order_cache WHERE rowid IN (SELECT rowid FROM watch_order_cache WHERE ${which} LIMIT 1000)`);
+		for (let n = 1000; n === 1000; await breathe()) gone += n = Number(some.run(...args).changes);
+	};
+	const before = (days: number) => Date.now() - days * 86_400_000;
+	try {
+		// (Some kinds have ":" after their name, and some are a whole key.)
+		for (const kind of RETIRED) await drop(`key = '${kind}' OR key GLOB '${kind}|*' OR key GLOB '${kind}:*'`);
+		for (const [kind, days] of Object.entries(USEFUL_DAYS)) await drop(`key GLOB '${kind}|*' AND saved_at < ?`, before(days));
+		// A name only one title has is asked about again after a week; one that several have stays so.
+		await drop("key GLOB 'same-name|*' AND value = 'false' AND saved_at < ?", before(8));
+		await drop(`saved_at < ? AND ${A_LOOKUP} AND ${NO_AGE.map((kind) => `key NOT GLOB '${kind}|*'`).join(' AND ')}`, before(OLDEST_DAYS));
+		if (!gone) return 0;
+		// The room they took given back, a few MB at a time.
+		for (let left = Infinity; left; await breathe()) {
+			const free = (db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count;
+			if (free >= left) break;
+			left = free;
+			db.exec('PRAGMA incremental_vacuum(1000)');
+		}
+		db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+	} catch (e) {
+		console.error('[storage] old lookups', e);
+	}
+	return gone;
 }
 
 /** Each kind kept within its own share of the limit, oldest first. */
@@ -194,25 +246,30 @@ export function keepWithinLimit(): void {
 					}
 				})
 			: [];
-		const subtitles: Kept[] = (
-			db.prepare('SELECT url, length(content) AS size, saved_at AS at FROM saved_subtitles').all() as { url: string; size: number; at: string }[]
-		).map((s) => ({
-			size: s.size,
-			at: Date.parse(`${s.at.replace(' ', 'T')}Z`) || 0,
-			drop: () => db.prepare('DELETE FROM saved_subtitles WHERE url = ?').run(s.url)
-		}));
-		const lookups: Kept[] = (
-			db
-				.prepare(`SELECT key, length(value) AS size, saved_at AS at FROM watch_order_cache WHERE key NOT IN (${NOT_LOOKUPS.map(() => '?').join(',')})`)
-				.all(...NOT_LOOKUPS) as { key: string; size: number; at: number }[]
-		).map((l) => ({ size: l.size, at: Number(l.at) || 0, drop: () => db.prepare('DELETE FROM watch_order_cache WHERE key = ?').run(l.key) }));
-
 		trim(pictures, limit * SHARES.previews);
-		const dropped = trim(subtitles, limit * SHARES.subtitles) + trim(lookups, limit * SHARES.lookups);
-		if (dropped) {
-			db.exec('PRAGMA incremental_vacuum');
-			db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+
+		// Only listed when they're over their share, and dropped in one go: each on its own, picking a
+		// smaller limit held the whole of Catalog up for half a minute (2026-12-14).
+		const dropSubtitle = db.prepare('DELETE FROM saved_subtitles WHERE url = ?');
+		const subtitles: Kept[] = subtitleBytes() <= limit * SHARES.subtitles ? [] : (
+			db.prepare('SELECT url, octet_length(content) AS size, saved_at AS at FROM saved_subtitles').all() as { url: string; size: number; at: string }[]
+		).map((s) => ({ size: s.size, at: Date.parse(`${s.at.replace(' ', 'T')}Z`) || 0, drop: () => dropSubtitle.run(s.url) }));
+		const dropLookup = db.prepare('DELETE FROM watch_order_cache WHERE key = ?');
+		const lookups: Kept[] = lookupBytes(A_LOOKUP) <= limit * SHARES.lookups ? [] : (
+			db.prepare(`SELECT key, ${LOOKUP_SIZE} AS size, saved_at AS at FROM watch_order_cache WHERE ${A_LOOKUP}`).all() as { key: string; size: number; at: number }[]
+		).map((l) => ({ size: l.size, at: Number(l.at) || 0, drop: () => dropLookup.run(l.key) }));
+		if (!subtitles.length && !lookups.length) return;
+		db.exec('BEGIN');
+		try {
+			trim(subtitles, limit * SHARES.subtitles);
+			trim(lookups, limit * SHARES.lookups);
+			db.exec('COMMIT');
+		} catch (e) {
+			db.exec('ROLLBACK');
+			throw e;
 		}
+		db.exec('PRAGMA incremental_vacuum');
+		db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 	} catch (e) {
 		console.error('[storage]', e);
 	}
@@ -227,7 +284,7 @@ export function clearKept(): void {
 		} catch {}
 	}
 	db.exec('DELETE FROM saved_subtitles');
-	db.prepare(`DELETE FROM watch_order_cache WHERE key NOT IN (${NOT_LOOKUPS.map(() => '?').join(',')})`).run(...NOT_LOOKUPS);
+	db.exec(`DELETE FROM watch_order_cache WHERE ${A_LOOKUP}`);
 	db.exec('PRAGMA incremental_vacuum');
 	db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 	if (typeof process.send === 'function') process.send({ type: 'clear-app-cache' });

@@ -1,4 +1,5 @@
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
 import { tmdbGet } from '../metadata/tmdb';
 import type { FileOption } from '../showbox';
 
@@ -347,7 +348,10 @@ async function discoverSeriesEpisodes(show: Show, title: string, year: string, t
 		signal: AbortSignal.timeout(Math.min(timeoutMs, 4500)),
 		headers: { Accept: 'application/json', 'User-Agent': 'Catalog/4 (https://github.com/r5vx/catalog)' }
 	});
-	if (!res.ok) return new Map();
+	if (!res.ok) {
+		noteNoAnswer('Internet Archive');
+		return new Map();
+	}
 	type Doc = { identifier?: string; title?: string; year?: string | number; language?: string | string[] };
 	const payload = (await res.json()) as { response?: { docs?: Doc[] } };
 	const names = [clean, show.name, show.original ?? ''].filter(Boolean);
@@ -391,6 +395,7 @@ export async function archiveSeriesFiles(show: Show, title: string, year: string
 		if (work) return await fetchSeriesEpisodes(work, timeoutMs, first?.count);
 		return await discoverSeriesEpisodes(show, title, began, timeoutMs);
 	} catch {
+		noteNoAnswer('Internet Archive');
 		return new Map();
 	}
 }

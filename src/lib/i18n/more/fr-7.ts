@@ -614,4 +614,13 @@ export default {
 	4452: "Ajouter en cours de lecture",
 	4453: "♡ À lire",
 	4454: "{x} est sur TMDB",
+	4455: "Site en panne",
+	4456: "Son propre site ne fonctionne pas en ce moment",
+	4457: "Le site de {x} ne fonctionne pas en ce moment. Essayez une autre source, ou celle-ci plus tard.",
+	4458: "Impossible d'enregistrer. Nouvel essai…",
+	4459: "Cette note n'est pas encore enregistrée",
+	4460: "Catalog ne répond pas. Ce que vous avez écrit depuis le dernier enregistrement sera perdu si vous quittez maintenant.",
+	4461: "Quitter quand même",
+	4462: "Rester",
+	4463: "Trop de codes PIN incorrects. Réessaie dans {x}.",
 } as Record<number, string>;

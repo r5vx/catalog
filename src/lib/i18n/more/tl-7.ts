@@ -615,4 +615,13 @@ export default {
 	4452: "Idagdag bilang binabasa",
 	4453: "♡ Gustong basahin",
 	4454: "{x} nito ay nasa TMDB",
+	4455: "Sira ang site",
+	4456: "Hindi gumagana ngayon ang mismong website nito",
+	4457: "Hindi gumagana ngayon ang website ng {x}. Sumubok ng ibang source, o ito mamaya.",
+	4458: "Hindi na-save. Sinusubukan ulit…",
+	4459: "Hindi pa naka-save ang note na ito",
+	4460: "Hindi sumasagot ang Catalog. Kung aalis ka ngayon, mawawala ang isinulat mo mula noong huling save.",
+	4461: "Umalis pa rin",
+	4462: "Manatili",
+	4463: "Masyadong maraming maling PIN. Subukan ulit pagkalipas ng {x}.",
 } as Record<number, string>;

@@ -56,25 +56,46 @@ export function createFromResult(result: SearchResult, overrides: Overrides = {}
 
 	// Tags and cast, fetched in the background so adding stays instant.
 	if (result.sourceId) {
-		fetchDetails(result.source, result.sourceId)
-			.then((details) => {
-				setTags(id, details.tags);
-				setCast(id, details.cast);
-				// Runtime only comes back from the detail endpoint, never search.
-				saveFacts(id, {
-					runtimeMinutes: details.runtimeMinutes,
-					episodesTotal: details.episodesTotal,
-					// A title in the reply means the lookup worked, even if it
-					// carried no runtime. A failed one must not count as asked.
-					checked: Boolean(details.title)
-				});
-			})
-			.catch(() => {});
+		soon(async () => {
+			const details = await fetchDetails(result.source, result.sourceId);
+			if (!details.title) return false;
+			setTags(id, details.tags);
+			setCast(id, details.cast);
+			// Runtime only comes back from the detail endpoint, never search.
+			saveFacts(id, {
+				runtimeMinutes: details.runtimeMinutes,
+				episodesTotal: details.episodesTotal,
+				// A title in the reply means the lookup worked, even if it
+				// carried no runtime. A failed one must not count as asked.
+				checked: true
+			});
+		});
 		// Its other names, so searching finds it by either ("Dungeon Meshi").
-		fillOtherNames(id).catch(() => {});
+		soon(() => fillOtherNames(id));
 	}
 
 	return id;
+}
+
+/**
+ * Lookups for new titles, two at a time with a breath between. An import of 500 titles asked TMDB for all
+ * of them at once, which turns most of that away (it takes about 50 a second), so they had no genres or
+ * cast until Catalog was opened again. One that got no answer (false) is asked again after the others.
+ */
+const waiting: { work: () => Promise<false | void>; tries: number }[] = [];
+let going = 0;
+function soon(work: () => Promise<false | void>): void {
+	waiting.push({ work, tries: 0 });
+	if (going >= 2) return;
+	going++;
+	void (async () => {
+		for (let next = waiting.shift(); next; next = waiting.shift()) {
+			const answer = await next.work().catch(() => false);
+			if (answer === false && ++next.tries < 3) waiting.push(next);
+			if (waiting.length) await new Promise((r) => setTimeout(r, 120));
+		}
+		going--;
+	})();
 }
 
 /**
@@ -91,7 +112,8 @@ export function createFromResult(result: SearchResult, overrides: Overrides = {}
 export async function addFromSource(
 	source: string,
 	sourceId: string,
-	status = 'planned'
+	status = 'planned',
+	reached: { season?: number | null; episode?: number | null } = {}
 ): Promise<{ id: number; already: boolean } | null> {
 	if (source !== 'tmdb' && source !== 'anilist') return null;
 
@@ -131,6 +153,8 @@ export async function addFromSource(
 		{
 			categoryId: categoryIdForSlug(details.categorySlug),
 			status,
+			lastSeason: reached.season ?? null,
+			lastEpisode: reached.episode ?? null,
 			// Something you've just found goes on the list, not into history —
 			// unless you say you've already seen it.
 			markWatchedToday: status === 'completed'

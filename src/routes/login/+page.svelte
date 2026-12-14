@@ -3,6 +3,7 @@
 	import { isTv } from '$lib/tv';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PosterWall from '$lib/PosterWall.svelte';
+	import { pinCountdown } from '$lib/pinWait.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { form, data }: { form: ActionData; data: PageData } = $props();
@@ -16,6 +17,7 @@
 	let box: HTMLInputElement | undefined = $state();
 	let firstKey: HTMLButtonElement | undefined = $state();
 	let shake = $state(false);
+	const wait = pinCountdown(() => data.wait);
 
 	onMount(() => {
 		tv = isTv();
@@ -72,7 +74,9 @@
 			{/each}
 		</div>
 
-		{#if form?.error}
+		{#if wait.left}
+			<p class="error" role="timer">{wait.text}</p>
+		{:else if form?.error && !data.wait}
 			<p class="error" role="alert">{form.error}</p>
 		{/if}
 
@@ -91,7 +95,7 @@
 			</button>
 		</div>
 
-		<button type="submit" class="open" disabled={!pin}>Open</button>
+		<button type="submit" class="open" disabled={!pin || wait.left > 0}>Open</button>
 	</form>
 </div>
 

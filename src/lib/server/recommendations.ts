@@ -29,7 +29,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmdbGet, ADULT_TOPICS, browseShowsAdult } from './metadata/tmdb';
 import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
-import { entryIdForSource, findEntryByTitle, getEntry, getOrderCache, saveOrderCache, savedAnimeRoots } from './db/queries';
+import { entryIdForSource, findEntryByTitle, findEntryByTmdb, getEntry, getOrderCache, saveOrderCache, savedAnimeRoots } from './db/queries';
 import { sameShowByName } from './metadata/franchise';
 import { currentProfile, MAIN_PROFILE } from './profile';
 
@@ -460,9 +460,16 @@ function inLibrary(s: Suggestion): { status: string; entryId?: number } | null {
 			if (entry && entryId !== null) return { status: entry.status, entryId };
 		}
 	}
-	const named = findEntryByTitle(s.title) ?? (showName(s.title) !== s.title ? findEntryByTitle(showName(s.title)) : null);
+	const named = s.source === 'tmdb' ? sameOnTmdb(s) : (findEntryByTitle(s.title) ?? (showName(s.title) !== s.title ? findEntryByTitle(showName(s.title)) : null));
 	if (!named) return null;
 	return currentProfile() === MAIN_PROFILE ? { status: named.status, entryId: named.id } : { status: named.status };
+}
+
+/** A TMDB title by its number, or its name and year: the 2019 Lion King isn't the 1994 one you've seen. */
+function sameOnTmdb({ title, sourceId, year }: Suggestion) {
+	const [kind, id] = sourceId.split(':');
+	const type = kind === 'movie' ? 'movie' : 'tv';
+	return findEntryByTmdb(type, Number(id)) ?? (year ? findEntryByTitle(title, String(year), type) : null);
 }
 
 function marked(s: Suggestion): Suggestion {

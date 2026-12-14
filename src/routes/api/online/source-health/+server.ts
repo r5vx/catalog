@@ -16,6 +16,8 @@ interface ProbeSpec {
 	contains?: string;
 	headers?: Record<string, string>;
 	acceptCodes?: number[];
+	/** How long it may take, in ms (7 seconds unless it says). */
+	timeout?: number;
 }
 
 /**
@@ -74,9 +76,11 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		expect: 'any'
 	},
 	NFB: {
-		url: 'https://publicapi.nfb.ca/api/v5/works?size=1',
-		expect: 'json',
-		contains: '"items"'
+		// A film's player page, which its video comes from. (Its API was asked before: it answered, so NFB
+		// was "Healthy" while every page of its site was down and nothing of it played, 2026-12-14.)
+		url: 'https://www.nfb.ca/film/neighbours_voisins/embed/player/',
+		expect: 'html',
+		timeout: 12_000
 	},
 	ARTE: {
 		url: 'https://api-cdn.arte.tv/api/emac/v4/en/web/pages/SER/',
@@ -138,7 +142,7 @@ async function probe(spec: ProbeSpec): Promise<HealthResult> {
 		const response = await fetch(spec.url, {
 			redirect: 'follow',
 			headers: { 'User-Agent': UA, ...spec.headers },
-			signal: AbortSignal.timeout(7000)
+			signal: AbortSignal.timeout(spec.timeout ?? 7000)
 		});
 		const code = response.status;
 		const ct = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();

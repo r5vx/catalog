@@ -1,26 +1,23 @@
 import { getNote, setNoteLocked, listVersions, KEEP_DELETED_DAYS } from '$lib/server/db/notes';
-import { checkPin, pinIsSet, notesToken } from '$lib/server/settings';
+import { pinIsSet } from '$lib/server/settings';
+import { pinWait, tryPin } from '$lib/server/pinTries';
+import { closeNotes, mayOpenNote, openAllNotes, openThisNote } from '$lib/server/noteLock';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
-const COOKIE = 'catalog_notes';
-
-/** Whether the PIN has been entered for locked pages this session. */
-const unlocked = (value: string | undefined) => Boolean(value) && value === notesToken();
-
-export const load: PageServerLoad = async ({ params, cookies }) => {
+export const load: PageServerLoad = async (event) => {
+	const { params, cookies } = event;
 	const note = getNote(Number(params.id));
 	if (!note) error(404, 'That page does not exist.');
 
-	const open = !note.locked || unlocked(cookies.get(COOKIE));
-
 	// A locked page hands over its title and nothing else. The body never
 	// leaves the server until the PIN has been entered.
-	if (!open) {
+	if (!mayOpenNote(note, cookies)) {
 		return {
 			note: { id: note.id, title: note.title, body: '', locked: true, createdAt: note.createdAt, updatedAt: note.updatedAt, deletedAt: note.deletedAt },
 			locked: true,
 			pinSet: pinIsSet(),
+			pinWait: pinWait(event),
 			versionCount: 0,
 			erasedOn: null
 		};
@@ -30,6 +27,7 @@ export const load: PageServerLoad = async ({ params, cookies }) => {
 		note,
 		locked: false,
 		pinSet: pinIsSet(),
+		pinWait: 0,
 		versionCount: listVersions(note.id).length,
 		// When a page in Recently deleted goes for good.
 		erasedOn: note.deletedAt ? new Date(Date.parse(note.deletedAt) + KEEP_DELETED_DAYS * 86_400_000).toISOString() : null
@@ -37,19 +35,12 @@ export const load: PageServerLoad = async ({ params, cookies }) => {
 };
 
 export const actions: Actions = {
-	unlock: async ({ request, cookies }) => {
-		const pin = String((await request.formData()).get('pin') ?? '').trim();
+	unlock: async (event) => {
+		const pin = String((await event.request.formData()).get('pin') ?? '').trim();
 
-		if (!checkPin(pin)) return fail(400, { pinError: 'That PIN is not right.' });
+		if (!tryPin(pin, event)) return fail(400, { pinError: 'That PIN is not right.' });
 
-		// A session cookie: closing the app locks the pages again.
-		cookies.set(COOKIE, notesToken(), {
-			path: '/',
-			httpOnly: true,
-			sameSite: 'lax',
-			secure: false
-		});
-
+		openAllNotes(event.cookies);
 		return { unlocked: true };
 	},
 
@@ -58,16 +49,16 @@ export const actions: Actions = {
 			return fail(400, { lockError: 'Set a PIN in Settings first — it is what unlocks a page.' });
 		}
 
-		setNoteLocked(Number(params.id), true);
+		const note = getNote(Number(params.id));
+		if (!note) error(404, 'That page does not exist.');
+		// (Locked already, and not opened here: asking to lock it again doesn't open it.)
+		if (!mayOpenNote(note, cookies)) return fail(403, { lockError: 'Enter the PIN first.' });
+
+		setNoteLocked(note.id, true);
 
 		// Whoever just locked it can still read it, so they aren't shut out of
-		// the page they are looking at.
-		cookies.set(COOKIE, notesToken(), {
-			path: '/',
-			httpOnly: true,
-			sameSite: 'lax',
-			secure: false
-		});
+		// the page they are looking at. Only this page: the others need the PIN.
+		openThisNote(cookies, note.id);
 
 		return { locked: true };
 	},
@@ -77,7 +68,7 @@ export const actions: Actions = {
 		if (!note) error(404, 'That page does not exist.');
 
 		// Only someone who has already proved the PIN can take the lock off.
-		if (note.locked && !unlocked(cookies.get(COOKIE))) {
+		if (!mayOpenNote(note, cookies)) {
 			return fail(403, { lockError: 'Enter the PIN first.' });
 		}
 
@@ -86,7 +77,7 @@ export const actions: Actions = {
 	},
 
 	forget: async ({ cookies }) => {
-		cookies.delete(COOKIE, { path: '/', secure: false });
+		closeNotes(cookies);
 		redirect(303, '/notes');
 	}
 };

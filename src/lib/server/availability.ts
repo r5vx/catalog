@@ -41,6 +41,7 @@ import { filmOnlyInCinemas } from './metadata/cinemas';
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { refusedLately, urgently } from './siteRefusals';
 import { sourceUnsure } from './sourceAnswers';
+import { noAnswerSince } from './noAnswer';
 
 const HOUR = 60 * 60 * 1000;
 const underWay = new Map<string, Promise<boolean>>();
@@ -385,6 +386,9 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 	if (check) return check;
 	const list: SourceCheck[] = [];
 	progress.set(key, list);
+	// (A "no" from while TMDB wasn't answering, offline say, is good for 20 seconds: every source goes by it.)
+	const since = Date.now();
+	const answeredAt = (yes: boolean) => Date.now() - (yes || !noAnswerSince('TMDB', since) ? 0 : SOURCES_FRESH - 20_000);
 	// A film still only in cinemas is looked for too (the owner's call, 2026-10-26): a copy is
 	// likely a recording made in a cinema, which the page warns about (inCinemasFor), but it plays.
 	// Movy and Vidfast note when they weren't asked (or were called off), so that isn't shown as a "no".
@@ -446,7 +450,7 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 		noted(list, 'AnimeSuge', onAnimesuge(title, type, year)),
 		// Xumo Play, Tubi, Plex, and Pluto TV: free VOD sources (no account needed).
 		vod('Xumo Play', onXumo),
-		noted(list, 'Tubi', onTubi(title, type, year)),
+		vod('Tubi', onTubi),
 		vod('Plex', onPlex),
 		vod('Pluto TV', onPluto),
 		// Public ones, played where they allow it: the Library's own videos, NFB's and ARTE's in their players.
@@ -491,11 +495,11 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 	// The sources' progress stays until every one has answered, and a minute more for the page;
 	// their answers are kept with the title's (see sourcesKey).
 	Promise.allSettled(checks).then(() => {
-		saveOrderCache(sourcesKey(key), list.map((s) => ({ ...s })), Date.now());
+		saveOrderCache(sourcesKey(key), list.map((s) => ({ ...s })), answeredAt(list.some((s) => s.state === 'yes')));
 		setTimeout(() => progress.delete(key), 60_000);
 	});
 	check = firstYes(checks).then((yes) => {
-		saveOrderCache(key, yes, Date.now());
+		saveOrderCache(key, yes, answeredAt(yes));
 		underWay.delete(key);
 		return yes;
 	});
@@ -609,7 +613,7 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 				return Boolean(await vixsrcStream(vixsrcShareKey(full)));
 			}
 			// Films by IMDb id too, when TMDB has one (a same-named film of that year isn't counted).
-			case 'Tubi': return kind === 'movie' ? (await tubiFilm(title, year, 5 * 60_000, imdb || undefined, () => (locked = true))).length > 0 : onTubi(title, kind, year);
+			case 'Tubi': return kind === 'movie' ? (await tubiFilm(title, year, 5 * 60_000, imdb || undefined, () => (locked = true))).length > 0 : onTubi(title, kind, year, show, undefined, () => (locked = true));
 			case 'Xumo Play': return onXumo(title, kind, year, show);
 			case 'Plex': return onPlex(title, kind, year, show);
 			case 'Pluto TV': return onPluto(title, kind, year, show);
@@ -639,11 +643,15 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 		}
 		throw new Error(`unknown source ${source}`);
 	};
+	const began = Date.now();
 	const yes = await ask();
 	if (yes) return 'yes';
 	// On the source, but only copy-protected: counted for the source, not for Catalog.
 	if (locked) return 'listed';
 	if (refusedLately(source)) return 'refused';
+	// Its site, or TMDB where the check leans on it, didn't answer meanwhile: that's no "no" either.
+	const leansOnTmdb = kind === 'tv' || source === 'NFB' || source === 'ARTE' || source === 'Internet Archive';
+	if (noAnswerSince(source, began) || (leansOnTmdb && noAnswerSince('TMDB', began))) return 'no answer';
 	// Failed on the way, or too slow: not a "no", so it's asked again later (Home Alone, 2026-12-13).
 	return sourceUnsure(source, { type: kind, id, season: 1, episode: 1 }) ? 'no answer' : 'no';
 }

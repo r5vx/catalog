@@ -18,6 +18,7 @@ import { readSettings } from '$lib/server/settings';
 import { febboxAccountsName } from '$lib/server/febboxAccounts';
 import {
 	findEntryByTitle,
+	findEntryByTmdb,
 	getSavedShowboxMatch,
 	saveShowboxMatch,
 	forgetShowboxMatch,
@@ -640,9 +641,10 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			streamDebug = result.debug;
 		}
 
+		const seriesId = (matchType === type ? knownId : 0) || tmdbSeries?.id;
 		return json({
 			title: progressTitle,
-			tmdbId: (matchType === type ? knownId : 0) || tmdbSeries?.id,
+			tmdbId: seriesId,
 			showboxId: matchId,
 			type: matchType,
 			shareKey,
@@ -658,7 +660,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			subtitlesEnglishToo: languagePrefs().subtitlesEnglishToo,
 			debug: streamDebug,
 			posterUrl,
-			libraryEntry,
+			libraryEntry: libraryEntry ?? findEntryByTmdb('tv', seriesId),
 			startSeason,
 			startEpisode: officialStart ? { season: officialStart.season, episode: officialStart.episode } : null,
 			// Showbox's folder couldn't be listed just now: the player asks again in this many seconds.
@@ -721,7 +723,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			subtitlesEnglishToo: languagePrefs().subtitlesEnglishToo,
 		debug: streamDebug,
 		posterUrl,
-		libraryEntry,
+		libraryEntry: libraryEntry ?? findEntryByTmdb('movie', filmId),
 		showboxBusy
 	});
 }

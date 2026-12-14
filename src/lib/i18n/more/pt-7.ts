@@ -620,4 +620,13 @@ export default {
 	4452: "Adicionar como lendo",
 	4453: "♡ Quero ler",
 	4454: "{x} está no TMDB",
+	4455: "Site fora do ar",
+	4456: "O próprio site não está funcionando no momento",
+	4457: "O site de {x} não está funcionando no momento. Tente outra fonte, ou esta mais tarde.",
+	4458: "Não foi possível salvar. Tentando de novo…",
+	4459: "Esta nota ainda não foi salva",
+	4460: "O Catalog não está respondendo. O que você escreveu desde o último salvamento se perde se sair agora.",
+	4461: "Sair mesmo assim",
+	4462: "Ficar",
+	4463: "Muitos PINs incorretos. Tente novamente em {x}.",
 } as Record<number, string>;

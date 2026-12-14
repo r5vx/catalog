@@ -8,6 +8,7 @@ import {
 import { fetchKnownFor, fetchPerson } from '$lib/server/metadata/details';
 import { anilistResting } from '$lib/server/metadata/anilistNodes';
 import { safeBack } from '$lib/back';
+import { searchKey } from '$lib/searchKey';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
@@ -53,9 +54,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 
 	const yours = resolved.id ? entriesWithPerson(resolved.id) : [];
 	const owned = allTitleKeys();
-	const normalise = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 	const seriesBase = (t: string) =>
-		normalise(
+		searchKey(
 			t
 				.replace(/\b(?:season\s*\d+|part\s*\d+|cour\s*\d+|\d+(?:st|nd|rd|th)\s+season|final\s+season|the\s+final\s+chapters?)\b.*$/i, '')
 				.replace(/\s+(?:ii|iii|iv|v|vi)$/i, '')
@@ -80,7 +80,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const collapsedMap = new Map<string, KnownCredit>();
 	for (const credit of rawKnownFor as KnownCredit[]) {
 		const isAnime = credit.source === 'anilist' || credit.categorySlug === 'anime';
-		const key = isAnime ? `anime:${seriesBase(credit.title) || normalise(credit.title)}` : `${credit.source}:${credit.sourceId}`;
+		const key = isAnime ? `anime:${seriesBase(credit.title) || searchKey(credit.title)}` : `${credit.source}:${credit.sourceId}`;
 		const prev = collapsedMap.get(key);
 		if (!prev) {
 			collapsedMap.set(key, { ...credit });
@@ -113,14 +113,14 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const libEntries = allLibraryEntrySummaries();
 	const libByBase = new Map<string, typeof libEntries[number]>();
 	for (const entry of libEntries) {
-		const full = normalise(entry.title);
+		const full = searchKey(entry.title);
 		const base = seriesBase(entry.title);
 		if (full && !libByBase.has(full)) libByBase.set(full, entry);
 		if (base && !libByBase.has(base)) libByBase.set(base, entry);
 	}
 	const matchedOwnedBases = new Set<string>();
 	for (const credit of collapsedKnownFor) {
-		const full = normalise(credit.title);
+		const full = searchKey(credit.title);
 		const base = seriesBase(credit.title);
 		const hit = libByBase.get(full) ?? libByBase.get(base);
 		if (hit) {
@@ -133,7 +133,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	}
 
 	const knownFor = collapsedKnownFor.filter((credit) => {
-		const full = normalise(credit.title);
+		const full = searchKey(credit.title);
 		const base = seriesBase(credit.title);
 		return !owned.has(full) && !owned.has(base) && !matchedOwnedBases.has(base || full);
 	});

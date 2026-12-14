@@ -28,10 +28,10 @@ type Part = { start_ms: number | null; end_ms: number | null; submission_count?:
 type Answer = { group_duration_ms?: number; intro?: Part[]; recap?: Part[]; credits?: Part[] };
 
 /** One episode's parts (kept a day, or 6 hours when it has none yet). */
-export async function theIntroDbTimes(title: string, season: number, episode: number, duration: number): Promise<TheIntroDbAnswer> {
+export async function theIntroDbTimes(title: string, season: number, episode: number, duration: number, year = ''): Promise<TheIntroDbAnswer> {
 	const none: TheIntroDbAnswer = { segments: [], otherCut: false };
 	if (!season || !episode || !(duration > 60)) return none;
-	const imdb = await imdbIdOf(title);
+	const imdb = await imdbIdOf(title, year);
 	if (!imdb) return none;
 	({ season, episode } = imdbEpisodeForCatalog(imdb, season, episode));
 	const key = `theintrodb|${imdb}|${season}|${episode}|${Math.round(duration / 60)}`;

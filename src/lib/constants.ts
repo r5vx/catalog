@@ -1,3 +1,5 @@
+import { money } from './format';
+
 /** Watch states. Change the labels here and they change everywhere in the app. */
 export const STATUSES = [
 	{ value: 'watching', label: 'Watching' },
@@ -90,7 +92,9 @@ const COUNT_FORMAT = new Intl.NumberFormat();
 
 const shortDate = (value: string | null | undefined) => {
 	if (!value) return null;
-	const date = new Date(value);
+	// (A day with no time, like the one it was finished on, is that day here. Read as it stands it's midnight in
+	// London, still the day before in America: sorted by Recently finished, every card was a day early.)
+	const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
 	return Number.isNaN(date.getTime()) ? null : DAY_FORMAT.format(date);
 };
 
@@ -101,12 +105,6 @@ export const runtime = (minutes: number | null | undefined) => {
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`.replace(' 0m', '');
 };
 
-const cash = (amount: number | null | undefined) => {
-	if (amount == null || amount <= 0) return null;
-	if (amount >= 1_000_000_000) return `$${(amount / 1_000_000_000).toFixed(2)}B`;
-	if (amount >= 1_000_000) return `$${Math.round(amount / 1_000_000)}M`;
-	return `$${Math.round(amount / 1_000)}K`;
-};
 
 /**
  * What to show on a card for the order it's in.
@@ -121,7 +119,7 @@ export function sortBadge(entry: Sortable, sort: string): string | null {
 		case 'runtime':
 			return runtime(entry.runtimeMinutes);
 		case 'box':
-			return cash(entry.boxOffice);
+			return money(entry.boxOffice);
 		case 'imdb':
 			return entry.imdbRating == null ? null : `IMDb ${entry.imdbRating.toFixed(1)}`;
 		case 'rt':

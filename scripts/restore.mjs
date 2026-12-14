@@ -87,14 +87,18 @@ const schema = `
 	CREATE INDEX entries_status_idx   ON entries(status);
 	CREATE TABLE tags (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL UNIQUE
+		name TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL DEFAULT 'other'
 	);
 	CREATE TABLE notes (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		title TEXT NOT NULL DEFAULT 'Untitled',
 		body TEXT NOT NULL DEFAULT '',
 		created_at TEXT NOT NULL,
-		updated_at TEXT NOT NULL
+		updated_at TEXT NOT NULL,
+		locked INTEGER NOT NULL DEFAULT 0,
+		deleted_at TEXT,
+		pinned INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE TABLE people (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,7 +107,8 @@ const schema = `
 		photo TEXT
 	);
 	CREATE TABLE entry_cast (
-		entry_id INTEGER NOT NULL, person_id INTEGER NOT NULL,
+		entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+		person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
 		character TEXT, ord INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (entry_id, person_id)
 	);
@@ -137,6 +142,9 @@ const schema = `
 
 const identifier = (name) => `"${name.replaceAll('"', '""')}"`;
 
+/** For rows from a library that had these columns without their default. */
+const DEFAULTS = { 'tags.kind': 'other', 'notes.locked': 0, 'notes.pinned': 0 };
+
 /** Insert rows using whatever columns the backup actually has. */
 function restore(db, table, records) {
 	if (records.length === 0) return;
@@ -155,7 +163,8 @@ function restore(db, table, records) {
 	);
 
 	for (const record of records) {
-		statement.run(...columns.map((column) => record[column] ?? null));
+		// (Nothing given: what the app would have put there.)
+		statement.run(...columns.map((column) => record[column] ?? DEFAULTS[`${table}.${column}`] ?? null));
 	}
 }
 
@@ -187,7 +196,10 @@ try {
 		restore(db, 'note_versions', backup.noteVersions ?? []);
 		restore(db, 'my_watch_orders', backup.watchOrders ?? []);
 		restore(db, 'people', backup.people ?? []);
-		restore(db, 'entry_cast', backup.entryCast ?? []);
+		// (A backup can have the cast of a title long gone.)
+		const entries = new Set(backup.entries.map((row) => row.id));
+		const people = new Set((backup.people ?? []).map((row) => row.id));
+		restore(db, 'entry_cast', (backup.entryCast ?? []).filter((row) => entries.has(row.entry_id) && people.has(row.person_id)));
 		// Only the ones this backup has: Catalog makes the rest itself when it opens, and brings a
 		// table it makes up to date, which mustn't happen to one already restored.
 		for (const { key, table, create } of BACKUP_TABLES) {

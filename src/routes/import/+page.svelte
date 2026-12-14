@@ -22,6 +22,7 @@
 	let progress = $state({ done: 0, total: 0 });
 	let outcome = $state({ imported: 0, skipped: 0 });
 	let importing = $state(false);
+	let problem = $state('');
 
 	const parsed = $derived(parseList(raw));
 	const lineCount = $derived(parsed.length);
@@ -46,8 +47,10 @@
 					body: JSON.stringify({ titles: batch })
 				});
 				const payload = await response.json();
+				// (Fewer answers than lines: shown as not found, never left out without a word.)
+				if (!response.ok || payload.matches?.length !== batch.length) throw new Error('no matches');
 
-				for (const [offset, match] of (payload.matches ?? []).entries()) {
+				for (const [offset, match] of payload.matches.entries()) {
 					rows.push({
 						line: batch[offset]?.raw ?? match.title,
 						options: match.options ?? [],
@@ -128,10 +131,11 @@
 
 	async function runImport() {
 		importing = true;
+		problem = '';
 		try {
 			const items = rows
 				.filter((row) => row.selected !== 'skip')
-				.map((row) => ({ result: optionFor(row), categoryId: categoryFor(row) }))
+				.map((row) => ({ result: optionFor(row), categoryId: categoryFor(row), lastSeason: row.season, lastEpisode: row.episode }))
 				.filter((item) => item.result);
 
 			const response = await fetch('/api/import', {
@@ -140,8 +144,11 @@
 				body: JSON.stringify({ items })
 			});
 
+			if (!response.ok) throw new Error('not added');
 			outcome = await response.json();
 			stage = 'done';
+		} catch {
+			problem = "They couldn't be added. Try again.";
 		} finally {
 			importing = false;
 		}
@@ -222,6 +229,7 @@
 			</button>
 			<button type="button" class="btn" onclick={startOver}>Start over</button>
 		</div>
+		{#if problem}<p class="notice" role="alert">{problem}</p>{/if}
 	</div>
 
 	<ul class="rows">

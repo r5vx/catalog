@@ -1,58 +1,57 @@
 import { json, error } from '@sveltejs/kit';
 import { searchAll } from '$lib/server/metadata';
-import { createFromResult } from '$lib/server/entries';
-import { entryIdForSource, profileTitleFor, saveProfileTitle } from '$lib/server/db/queries';
+import { normalizeTitle, withoutQualifier } from '$lib/server/metadata/types';
+import { addFromSource } from '$lib/server/entries';
+import { addProfileTitleFromSource } from '$lib/server/profileTitles';
+import { profileTitleFor } from '$lib/server/db/queries';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
+import { isFilm } from '$lib/listImport';
+import { releaseParts } from '$lib/release';
 import type { RequestHandler } from './$types';
 
 /**
  * Adds what's playing to the library: as completed (the player's "+ Add to library"), or as
  * watching at the episode reached (Autosync, a minute into a show that isn't in it yet).
+ * Body: { title, type, tmdbId, year, watching?, season?, episode? }.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const { title, type, watching, season, episode } = (await request.json()) as {
+	const { title, type, tmdbId, year, watching, season, episode } = (await request.json()) as {
 		title: string;
 		type: string;
+		tmdbId?: number;
+		year?: string;
 		watching?: boolean;
 		season?: number;
 		episode?: number;
 	};
 	if (!title) return error(400, 'Missing title');
 
-	const results = await searchAll(title, { limit: 5 });
-	if (!results.length) return json({ error: 'not_found' });
-
-	const categoryMatch = type === 'movie' ? 'movies' : type === 'tv' ? ['tv', 'anime'] : null;
-	const best = categoryMatch
-		? results.find(r => Array.isArray(categoryMatch) ? categoryMatch.includes(r.categorySlug) : r.categorySlug === categoryMatch) ?? results[0]
-		: results[0];
+	const which = await playing(title, type === 'movie', year ?? '', Number(tmdbId));
+	if (!which) return json({ error: 'not_found' });
+	const status = watching ? 'watching' : 'completed';
+	const reached = watching ? { season, episode } : {};
 
 	// Someone else's profile on the TV: their own list, not the library.
 	if (currentProfile() !== MAIN_PROFILE) {
-		const owned = profileTitleFor(best.source, best.sourceId);
+		const owned = profileTitleFor(which.source, which.sourceId);
 		if (owned) return json({ id: owned.id, already: true });
-		const status = watching ? 'watching' : 'completed';
-		const id = saveProfileTitle({
-			source: best.source,
-			sourceId: best.sourceId,
-			title: best.title,
-			year: best.year,
-			category: best.categorySlug,
-			posterUrl: best.posterUrl,
-			overview: best.overview,
-			status,
-			lastSeason: watching ? (season ?? null) : null,
-			lastEpisode: watching ? (episode ?? null) : null
-		});
-		return json({ id, title: best.title, status });
+		const id = await addProfileTitleFromSource(which.source, which.sourceId, status, reached);
+		return json(id ? { id, status } : { error: 'not_found' });
 	}
 
-	const existing = entryIdForSource(best.source, best.sourceId);
-	if (existing) return json({ id: existing, already: true });
-
-	const id = watching
-		? createFromResult(best, { status: 'watching', lastSeason: season ?? null, lastEpisode: episode ?? null })
-		: createFromResult(best, { status: 'completed', markWatchedToday: true });
-
-	return json({ id, title: best.title, status: watching ? 'watching' : 'completed' });
+	const added = await addFromSource(which.source, which.sourceId, status, reached);
+	return json(added ? { ...added, status } : { error: 'not_found' });
 };
+
+/**
+ * Which title that is: by its TMDB number, which the player nearly always has. By name, only the same name
+ * and kind will do. The first one in the Movies category was taken, and an anime film is in Anime, so
+ * finishing Your Name. added Call Me by Your Name (14 of 18 anime films tried, 2026-12-14).
+ */
+async function playing(label: string, film: boolean, labelYear: string, tmdbId: number): Promise<{ source: string; sourceId: string } | null> {
+	if (Number.isSafeInteger(tmdbId) && tmdbId > 0) return { source: 'tmdb', sourceId: `${film ? 'movie' : 'tv'}:${tmdbId}` };
+	const { title, year } = releaseParts(label, labelYear);
+	const plain = (name: string) => normalizeTitle(withoutQualifier(name));
+	const found = await searchAll(title, { year: Number(year) || null, limit: 10 });
+	return found.find((one) => isFilm(one) === film && [one.title, one.altTitle].some((name) => name && plain(name) === plain(title))) ?? null;
+}

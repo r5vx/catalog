@@ -33,12 +33,15 @@ const WRONG: Record<string, Record<number, SkipSegment['type'][]>> = {
 export const isWrong = (imdb: string, season: number, type: SkipSegment['type']) =>
 	Boolean(WRONG[imdb]?.[season]?.includes(type) || WRONG[imdb]?.[0]?.includes(type));
 
-/** The show's IMDb id, through TMDB (kept a month; '' when it has none). */
-export async function imdbIdOf(title: string): Promise<string | null> {
-	const key = `imdb-id|${title.toLowerCase()}`;
+/**
+ * The show's IMDb id, through TMDB (kept a month; '' when it has none). By its year too: by name alone, the
+ * 2016 MacGyver skipped the 1985 one's intros, and the live One Piece the anime's.
+ */
+export async function imdbIdOf(title: string, year = ''): Promise<string | null> {
+	const key = `imdb-id|${title.toLowerCase()}${year && `|${year}`}`;
 	const kept = getOrderCache(key);
 	if (kept && Date.now() - kept.at < 30 * 24 * HOUR) return kept.value as string;
-	const show = await tmdbShow(title, '').catch(() => null);
+	const show = (year && (await tmdbShow(title, year).catch(() => null))) || (await tmdbShow(title, '').catch(() => null));
 	if (!show) return null;
 	const ids = await tmdbGet<{ imdb_id?: string | null }>(`/tv/${show.id}/external_ids`);
 	if (!ids) return null;
@@ -48,9 +51,9 @@ export async function imdbIdOf(title: string): Promise<string | null> {
 }
 
 /** One episode's parts (kept a day, or 6 hours when IntroDB has none yet). */
-export async function introDbTimes(title: string, season: number, episode: number, duration: number): Promise<SkipSegment[]> {
+export async function introDbTimes(title: string, season: number, episode: number, duration: number, year = ''): Promise<SkipSegment[]> {
 	if (!season || !episode) return [];
-	const imdb = await imdbIdOf(title);
+	const imdb = await imdbIdOf(title, year);
 	if (!imdb) return [];
 	({ season, episode } = imdbEpisodeForCatalog(imdb, season, episode));
 	const key = `introdb|${imdb}|${season}|${episode}`;

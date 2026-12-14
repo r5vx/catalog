@@ -185,6 +185,13 @@ for (const [name, type] of Object.entries(laterColumns)) {
 	if (!existing.has(name)) db.exec(`ALTER TABLE entries ADD COLUMN ${name} ${type}`);
 }
 
+// Finding a title by its TMDB number, and the titles with a tag: each read the whole table before (20 search
+// results in a library of 3,800 titles took 16 ms, now 0.1).
+db.exec(`
+	CREATE INDEX IF NOT EXISTS entries_source_idx ON entries(source, source_id);
+	CREATE INDEX IF NOT EXISTS entry_tags_tag_idx ON entry_tags(tag_id);
+`);
+
 // Notes can be locked behind the PIN, one by one.
 const noteColumns = new Set(
 	(db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name)
@@ -278,6 +285,18 @@ db.exec(`
 	BEGIN
 		UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = NEW.id;
 	END
+`);
+
+// A title taken out takes its cast list along. The table says so itself (ON DELETE CASCADE), but not in a library
+// an older scripts/restore.mjs or tag-library.mjs made: in one, 229 rows of titles long gone still counted in a
+// search for people (2026-12-14).
+db.exec(`
+	CREATE TRIGGER IF NOT EXISTS entry_cast_goes_along
+	AFTER DELETE ON entries
+	BEGIN
+		DELETE FROM entry_cast WHERE entry_id = OLD.id;
+	END;
+	DELETE FROM entry_cast WHERE entry_id NOT IN (SELECT id FROM entries);
 `);
 
 // Finishing something (or starting a rewatch) stamps when: friends' "watched lately" goes by this.
@@ -729,6 +748,23 @@ db.exec(`
 		PRIMARY KEY (profile, source, source_id)
 	)
 `);
+
+/**
+ * Runs `work` as one change: all of it is kept, or none. Each write on its own waits for the disk, about fifty
+ * times for one title's cast and tags. (Savepoints, so it can be used inside another change too.)
+ */
+export function together<T>(work: () => T): T {
+	db.exec('SAVEPOINT together');
+	try {
+		const result = work();
+		db.exec('RELEASE together');
+		return result;
+	} catch (error) {
+		db.exec('ROLLBACK TO together');
+		db.exec('RELEASE together');
+		throw error;
+	}
+}
 
 /**
  * node:sqlite hands back null-prototype objects. SvelteKit needs plain ones to

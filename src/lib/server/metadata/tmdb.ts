@@ -1,4 +1,5 @@
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { noteNoAnswer } from '$lib/server/noAnswer';
 import { keepBounded } from '$lib/server/boundedCache';
 import { releaseParts, seriesHit, type SeriesHit } from '../../release';
 import { env } from '$env/dynamic/private';
@@ -59,21 +60,74 @@ function authorize(url: URL, key: string): RequestInit {
 	return { headers: { Accept: 'application/json' }, signal };
 }
 
+/**
+ * Asks TMDB, and when it says "too many at once" (429; it takes about 50 a second) waits as long as it says, a
+ * second or so if it doesn't, and asks again, for as long as `init`'s time limit lasts. Turned away counted as
+ * "no answer": a franchise opened after Clear came up without most of its titles (2026-12-14).
+ */
+export async function askTmdb(url: URL, init: RequestInit): Promise<Response> {
+	for (let tries = 1; ; tries++) {
+		const response = await fetch(url, init);
+		if (response.status !== 429 || tries === 6) return response;
+		await response.body?.cancel().catch(() => {});
+		const seconds = Math.min(5, Number(response.headers.get('retry-after')) || 1);
+		// (Spread out, or they'd all come back at the same moment.)
+		await new Promise((done) => setTimeout(done, seconds * 1000 + Math.random() * 1000));
+	}
+}
+
 /** A plain TMDB GET, or null without a key or on any failure. A show's episodes count from 1 in each season (countFromOne). */
 export async function tmdbGet<T>(path: string, params: Record<string, string> = {}): Promise<T | null> {
+	const found = await tmdbFind<T>(path, params);
+	return found === 'missing' ? null : found;
+}
+
+/** The same, telling "TMDB has no such title" ('missing') from no answer this time (null): offline, busy, too slow. */
+export async function tmdbFind<T>(path: string, params: Record<string, string> = {}): Promise<T | 'missing' | null> {
 	const key = tmdbKey();
 	if (!key) return null;
 	const url = new URL(`${BASE}${path}`);
 	for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+	const text = await askedOnce(url, authorize(url, key));
+	if (text === null || text === 'missing') return text;
 	try {
-		const resp = await fetch(url, { ...authorize(url, key), signal: AbortSignal.timeout(10000) });
-		if (!resp.ok) return null;
-		const data = (await resp.json()) as T;
+		const data = JSON.parse(text) as T;
 		await countFromOne(path, data);
 		return data;
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * TMDB's answers of the last minute, as they came in (the newest 60). Opening a show asks for the same seasons
+ * from up to eight places at once (its air dates, each source's episodes, the ratings): Midsomer Murders took
+ * 56 asks where 29 do. Kept as text, so each place has its own copy to change.
+ */
+const lastMinute = new Map<string, Promise<string | null>>();
+
+/** The answer's text, 'missing' for a 404, null when it didn't come (not kept: the next one asks again). */
+function askedOnce(url: URL, init: RequestInit): Promise<string | null> {
+	const known = lastMinute.get(url.href);
+	if (known) return known;
+	const work = (async () => {
+		try {
+			const response = await askTmdb(url, init);
+			if (response.status === 404) return 'missing';
+			if (response.ok) return await response.text();
+		} catch {
+			// No answer, as below.
+		}
+		noteNoAnswer('TMDB');
+		return null;
+	})();
+	lastMinute.set(url.href, work);
+	keepAtMost(lastMinute, 60);
+	const forget = () => {
+		if (lastMinute.get(url.href) === work) lastMinute.delete(url.href);
+	};
+	void work.then((text) => (text === null ? forget() : setTimeout(forget, 60_000).unref?.()));
+	return work;
 }
 
 /**

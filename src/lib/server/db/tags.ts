@@ -1,10 +1,14 @@
-import { db, plainAll } from './index';
+import { db, plainAll, together } from './index';
 import type { DerivedTag } from '../metadata/details';
 
 export type TagOption = { id: number; name: string; kind: string; count: number };
 
 /** Replace an entry's tags with the given set. */
 export function setTags(entryId: number, tags: DerivedTag[]): void {
+	together(() => replaceTags(entryId, tags));
+}
+
+function replaceTags(entryId: number, tags: DerivedTag[]): void {
 	db.prepare('DELETE FROM entry_tags WHERE entry_id = ?').run(entryId);
 	if (tags.length === 0) return;
 

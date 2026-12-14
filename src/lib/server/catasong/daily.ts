@@ -291,6 +291,10 @@ export function yesterday(date: string): string {
 	return day.toISOString().slice(0, 10);
 }
 
+/** A daily streak as it stands on `date`: over once a day was missed, though it's kept until the next game. */
+export const streakOn = (date: string, { last, streak }: { last: string | null; streak: number }): number =>
+	last === date || last === yesterday(date) ? streak : 0;
+
 /** A number from text, so a day and genre always pick the same song. */
 export function seed(text: string): number {
 	let hash = 0x811c9dc5;
@@ -519,7 +523,7 @@ export async function todayOf(key: string): Promise<TodayAnswer | null> {
 		label: genreLabel(key),
 		date,
 		play,
-		stats: { ...stats, best: bests[stats.mode ?? 'typed'], bests },
+		stats: { ...stats, streak: streakOn(date, stats), best: bests[stats.mode ?? 'typed'], bests },
 		answer: play.done ? song : null,
 		msToNext: msToMidnight(),
 		choices: untried(choices, play)
