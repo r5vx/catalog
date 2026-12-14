@@ -80,7 +80,7 @@
 		{#each data.profiles as person (person.id)}
 			<button type="button" class="person" class:current={person.id === data.current} onclick={() => choose(person.id)} oncontextmenu={(event) => profileMenu(event, person)} disabled={choosing}>
 				<span class="face" style:background={person.color}>{initial(person.name)}</span>
-				<span class="name">{person.name}</span>
+				<span class="name" data-no-translate>{person.name}</span>
 				<span class="watching" data-no-translate={person.watching ? '' : undefined}>{person.watching}</span>
 			</button>
 		{/each}

@@ -23,8 +23,11 @@ export const isWatched = (status: string | null | undefined) => (WATCHED_STATUSE
 /** The same, for SQL: `status IN ${WATCHED_SQL}`. */
 export const WATCHED_SQL = `(${WATCHED_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 
-export const statusLabel = (value: string) =>
-	STATUSES.find((s) => s.value === value)?.label ?? value;
+/** `manga`: what's read says so. */
+export const statusLabel = (value: string, manga = false) =>
+	manga && value === 'watching' ? 'Reading'
+		: manga && value === 'planned' ? 'Want to read'
+		: (STATUSES.find((s) => s.value === value)?.label ?? value);
 
 /**
  * How the library can be ordered. `column` maps to a real database column, and
@@ -81,16 +84,18 @@ type Sortable = {
 	finishedOn?: string | null;
 };
 
+// Made once: making one for every card was half the time a library of 500 took to open (2026-12-12).
+const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const COUNT_FORMAT = new Intl.NumberFormat();
+
 const shortDate = (value: string | null | undefined) => {
 	if (!value) return null;
 	const date = new Date(value);
-	return Number.isNaN(date.getTime())
-		? null
-		: date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	return Number.isNaN(date.getTime()) ? null : DAY_FORMAT.format(date);
 };
 
 /** "2h 46m" reads faster than "166 min" for anything over an hour. */
-const runtime = (minutes: number | null | undefined) => {
+export const runtime = (minutes: number | null | undefined) => {
 	if (minutes == null || minutes <= 0) return null;
 	if (minutes < 60) return `${minutes}m`;
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`.replace(' 0m', '');
@@ -124,7 +129,7 @@ export function sortBadge(entry: Sortable, sort: string): string | null {
 		case 'metacritic':
 			return entry.metascore == null ? null : `MC ${entry.metascore}`;
 		case 'votes':
-			return entry.externalVotes ? `${entry.externalVotes.toLocaleString()} votes` : null;
+			return entry.externalVotes ? `${COUNT_FORMAT.format(entry.externalVotes)} votes` : null;
 		case 'recent':
 			return shortDate(entry.createdAt);
 		case 'updated':

@@ -4,6 +4,8 @@ import type { Category, Entry, EntryCard } from './types';
 import { releaseParts } from '../../release';
 import { normalizeTitle } from '../metadata/types';
 import { titleKey } from '../../titleKey';
+import { searchKey } from '../../searchKey';
+import { PERSON_HAS, personWord } from './people';
 import { currentProfile, MAIN_PROFILE } from '../profile';
 import { PROFILE_COLORS, WATCHED_SQL } from '../../constants';
 
@@ -124,21 +126,20 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 		const needle = like(options.search);
 
 		const words = options.search.trim().split(/\s+/).filter(Boolean);
-		const nameMatch = words.map(() => "p.name LIKE ? ESCAPE '!'").join(' AND ') || '1 = 0';
+		const nameMatch = words.map(() => PERSON_HAS).join(' AND ') || '1 = 0';
 
-		const stripped = /[%_]/.test(options.search) ? '' : options.search.replace(/[^a-zA-Z0-9\s]/g, '');
-		const strippedNeedle = stripped ? `%${stripped.toLowerCase()}%` : null;
-		const spacelessNeedle = stripped ? `%${stripped.replace(/\s+/g, '').toLowerCase()}%` : null;
-		// The same with numbers written the other way: "fantastic four" finds "The Fantastic 4: First Steps".
-		const lower = stripped.toLowerCase();
-		const swapped = hasNumberToSwap(lower) ? [numbersAsDigits(lower), digitsAsWords(lower)].filter((v) => v !== lower) : [];
-		const swappedNeedles = swapped.map((v) => `%${v.replace(/\s+/g, '')}%`);
-		const spacelessTitle = "lower(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(e.title, '-', ''), ':', ''), '.', ''), '''', ''), ' ', ''))";
+		// As typed without its accents and punctuation (searchKey.ts): "pokemon", "spiderman", "wall e".
+		// And with numbers written the other way: "fantastic four" finds "The Fantastic 4: First Steps".
+		// (Not for a search with % or _ in it: "100%" means just that.)
+		const lower = options.search.toLowerCase().replace(/[^a-z0-9\s]/g, '');
+		const ways = /[%_]/.test(options.search)
+			? []
+			: [options.search, ...(hasNumberToSwap(lower) ? [numbersAsDigits(lower), digitsAsWords(lower)] : [])];
+		const keys = [...new Set(ways.map(searchKey))].filter(Boolean).map((key) => `%${key}%`);
 
 		where.push(`(
 			e.title LIKE ? ESCAPE '!' OR e.notes LIKE ? ESCAPE '!' OR e.other_titles LIKE ? ESCAPE '!'
-			${strippedNeedle ? `OR ${spacelessTitle} LIKE ?` : ''}
-			${swappedNeedles.map(() => `OR ${spacelessTitle} LIKE ?`).join(' ')}
+			${keys.map(() => 'OR search_key(e.title) LIKE ? OR search_key(e.other_titles) LIKE ?').join(' ')}
 			OR e.id IN (
 				SELECT ec.entry_id FROM entry_cast ec
 				JOIN people p ON p.id = ec.person_id
@@ -146,9 +147,8 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 			)
 		)`);
 		params.push(needle, needle, needle);
-		if (spacelessNeedle) params.push(spacelessNeedle);
-		params.push(...swappedNeedles);
-		params.push(...words.map(like));
+		params.push(...keys.flatMap((key) => [key, key]));
+		params.push(...words.flatMap(personWord));
 	}
 
 	if (options.categoryId) {
@@ -218,6 +218,7 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 			e.created_at  AS createdAt,
 			e.updated_at  AS updatedAt,
 			e.finished_on AS finishedOn,
+			e.source,
 			e.source_id   AS sourceId,
 			e.category_id AS categoryId,
 			c.name  AS categoryName,
@@ -1004,6 +1005,9 @@ interface WatchProgress {
 	fid?: number;
 }
 
+/** How far into a film counts as having watched it. */
+const FILM_FINISHED = 0.93;
+
 export function saveWatchProgress(
 	title: string,
 	type: string,
@@ -1022,6 +1026,10 @@ export function saveWatchProgress(
 	tmdbId = 0,
 	releaseYear = ''
 ): void {
+	// A film in its last minutes is finished: kept at its very end, so it leaves Continue Watching,
+	// starts over when it's played again, and stays marked watched. (Its place used to be deleted
+	// whenever Home opened, and the tick on an anime's films in Specials went with it, 2026-12-12.)
+	if (type === 'movie' && duration > 0 && currentTime / duration >= FILM_FINISHED) currentTime = duration;
 	// No length yet (duration 0) is "started this episode": it moves to the front of Continue
 	// Watching, but a place already saved in it is kept.
 	db.prepare(`
@@ -1196,22 +1204,19 @@ export function upNextEpisodeShare(title: string, year: string, season: number, 
  * that's dismissed; it comes back even after Remove, as long as the new episode turned up later.
  */
 export function continueWatchingList(includeEvidence = false): ContinueItem[] {
-	cleanupCompletedProgress();
 	// The owner's list is the library; anyone else's is their own titles.
 	const profile = currentProfile();
 	const list = profile === MAIN_PROFILE ? 'entries' : `(SELECT * FROM profile_titles WHERE profile = ${Number(profile)})`;
 	try {
 		const rows = db
 			.prepare(`
-				SELECT w.title, w.type, w.season, w.episode, w."current_time" AS currentTime, w.duration,
-						w.tmdb_id AS tmdbId, w.release_year AS releaseYear, w.share_key AS savedCopy, w.poster_url AS savedPoster,
-						MAX(w.updated_at, COALESCE(c.found_at, '')) AS updatedAt,
-						c.new_season AS newSeason, c.new_episode AS newEpisodeNumber, c.dismissed AS dismissed,
+				SELECT w.title, w.type, w.season, w.episode, w.currentTime, w.duration,
+						w.tmdbId, w.releaseYear, w.savedCopy, w.savedPoster, w.updatedAt, w.newSeason, w.newEpisodeNumber, w.dismissed,
 						-- The library entry with the same name; for a show, one whose name starts the other's
 						-- ("Kaiju No. 8" for "Kaiju No. 8 Season 2"). Never a name found somewhere inside
 						-- another: "Re:ZERO … The Frozen Bond" took Disney's Frozen's poster that way.
 						COALESCE(
-							NULLIF(w.poster_url, ''),
+							NULLIF(w.savedPoster, ''),
 							(SELECT e.poster_url FROM entries e WHERE (e.source != 'tmdb' OR e.source_id LIKE w.type || ':%') AND (lower(e.title) = lower(w.title) OR lower(e.title || ' (' || e.year || ')') = lower(w.title)) LIMIT 1),
 							(SELECT e.poster_url FROM entries e WHERE w.type = 'tv' AND (e.source != 'tmdb' OR e.source_id LIKE 'tv:%') AND w.title NOT GLOB '* ([0-9][0-9][0-9][0-9])' AND (instr(lower(e.title), lower(w.title)) = 1 OR instr(lower(w.title), lower(e.title)) = 1) LIMIT 1)
 						) AS posterUrl,
@@ -1223,30 +1228,39 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 							(SELECT e.status FROM ${list} e WHERE (e.source != 'tmdb' OR e.source_id LIKE w.type || ':%') AND (lower(e.title) = lower(w.title) OR lower(e.title || ' (' || e.year || ')') = lower(w.title)) LIMIT 1),
 							(SELECT e.status FROM ${list} e WHERE w.type = 'tv' AND (e.source != 'tmdb' OR e.source_id LIKE 'tv:%') AND w.title NOT GLOB '* ([0-9][0-9][0-9][0-9])' AND (instr(lower(e.title), lower(w.title)) = 1 OR instr(lower(w.title), lower(e.title)) = 1) LIMIT 1)
 						) AS entryStatus
-				FROM watch_progress w
-				-- Caught up at the episode watched last (not one since): done, unless a new one is out.
-				LEFT JOIN caught_up c ON w.type = 'tv' AND c.profile = w.profile AND c.title = w.title
-					AND c.season = w.season AND c.episode = w.episode
-				WHERE w.profile = :profile AND w.rowid = (
-					SELECT w2.rowid FROM watch_progress w2
-					WHERE w2.profile = w.profile AND w2.title = w.title AND w2.type = w.type
-					ORDER BY w2.updated_at DESC, w2.season DESC, w2.episode DESC
-					LIMIT 1
-				)
-				AND (
-					w.type = 'tv'
-					OR (w.type IN ('movie', 'replay') AND w.duration > 0 AND w."current_time" > 30 AND (CAST(w."current_time" AS REAL) / w.duration) < 0.95)
-				)
-				-- Hidden until it's watched again after being removed, or a new episode comes out.
-				AND NOT EXISTS (
-					SELECT 1 FROM continue_hidden h
-					WHERE h.profile = w.profile AND h.title = w.title AND h.type = w.type
-						AND h.hidden_at >= MAX(w.updated_at, COALESCE(c.found_at, ''))
-				)
-				AND NOT (c.title IS NOT NULL AND c.new_season IS NULL
-					AND w.duration > 0 AND CAST(w."current_time" AS REAL) / w.duration >= 0.9)
-				ORDER BY updatedAt DESC
-				LIMIT 20
+				-- The 20 to show are picked first, and only those are looked up in the library (by name, over
+				-- every entry). Each title's newest place is found in one pass: looking it up again for every
+				-- episode watched took 100 ms of every page, for the sidebar's count, with 12,000 of them.
+				FROM (
+					SELECT w.title, w.type, w.season, w.episode, w."current_time" AS currentTime, w.duration,
+						w.tmdb_id AS tmdbId, w.release_year AS releaseYear, w.share_key AS savedCopy, w.poster_url AS savedPoster,
+						MAX(w.updated_at, COALESCE(c.found_at, '')) AS updatedAt,
+						c.new_season AS newSeason, c.new_episode AS newEpisodeNumber, c.dismissed AS dismissed
+					FROM (
+						SELECT rowid AS place, ROW_NUMBER() OVER (PARTITION BY title, type ORDER BY updated_at DESC, season DESC, episode DESC) AS nth
+						FROM watch_progress WHERE profile = :profile
+					) newest
+					JOIN watch_progress w ON w.rowid = newest.place
+					-- Caught up at the episode watched last (not one since): done, unless a new one is out.
+					LEFT JOIN caught_up c ON w.type = 'tv' AND c.profile = w.profile AND c.title = w.title
+						AND c.season = w.season AND c.episode = w.episode
+					WHERE newest.nth = 1 AND (
+						w.type = 'tv'
+						OR (w.type IN ('movie', 'replay') AND w.duration > 0 AND w."current_time" > 30
+							AND CAST(w."current_time" AS REAL) / w.duration < CASE w.type WHEN 'movie' THEN ${FILM_FINISHED} ELSE 0.95 END)
+					)
+					-- Hidden until it's watched again after being removed, or a new episode comes out.
+					AND NOT EXISTS (
+						SELECT 1 FROM continue_hidden h
+						WHERE h.profile = w.profile AND h.title = w.title AND h.type = w.type
+							AND h.hidden_at >= MAX(w.updated_at, COALESCE(c.found_at, ''))
+					)
+					AND NOT (c.title IS NOT NULL AND c.new_season IS NULL
+						AND w.duration > 0 AND CAST(w."current_time" AS REAL) / w.duration >= 0.9)
+					ORDER BY updatedAt DESC
+					LIMIT 20
+				) w
+				ORDER BY w.updatedAt DESC
 			`)
 				.all({ profile }) as unknown as (ContinueItem & { newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
 		// A replay opens itself again (Live TV's, by its id), with the picture it was watched with.
@@ -1435,12 +1449,7 @@ export function updateSeasonEpisodeReached(id: number, season: number, episode: 
 		.run(season, episode, new Date().toISOString(), id);
 }
 
-function cleanupCompletedProgress(): void {
-	db.prepare("DELETE FROM watch_progress WHERE type = 'movie' AND duration > 0 AND (CAST(\"current_time\" AS REAL) / duration) >= 0.93").run();
-}
-
 export function listAllWatchProgressFull(): (WatchProgress & { updatedAt: string })[] {
-	cleanupCompletedProgress();
 	return db
 		.prepare('SELECT title, type, season, episode, "current_time" AS currentTime, duration, sub_url AS subUrl, sub_delay AS subDelay, sub_file_name AS subFileName, updated_at AS updatedAt FROM watch_progress WHERE profile = ? ORDER BY updated_at DESC')
 		.all(currentProfile()) as unknown as (WatchProgress & { updatedAt: string })[];
@@ -1560,16 +1569,20 @@ export function updateProfile(id: number, name: string, color: string): void {
 	`).run(id, name, color);
 }
 
-/** Someone's profile goes, with what they'd watched and their list. Never the owner's. */
+/**
+ * Someone's profile goes, with everything kept for it: what they'd watched, their list, saved games,
+ * manga. Never the owner's. Every table with a `profile` column is found by looking, as the ones
+ * named here by hand had missed four: new episodes were still checked for, and fetched, for someone
+ * long deleted (2026-12-12).
+ */
 export function deleteProfile(id: number): void {
 	if (id === MAIN_PROFILE) return;
+	const tables = db
+		.prepare("SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'profile' WHERE m.type = 'table'")
+		.all() as { name: string }[];
 	db.exec('BEGIN');
 	try {
-		db.prepare('DELETE FROM watch_progress WHERE profile = ?').run(id);
-		db.prepare('DELETE FROM continue_hidden WHERE profile = ?').run(id);
-		db.prepare('DELETE FROM profile_titles WHERE profile = ?').run(id);
-		db.prepare('DELETE FROM sync_conflicts WHERE profile = ?').run(id);
-		db.prepare('DELETE FROM live_saved WHERE profile = ?').run(id);
+		for (const { name } of tables) db.prepare(`DELETE FROM "${name}" WHERE profile = ?`).run(id);
 		db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
 		db.exec('COMMIT');
 	} catch (error) {

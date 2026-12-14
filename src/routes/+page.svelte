@@ -18,20 +18,48 @@
 			: entry.lastSeason == null && entry.lastEpisode == null
 				? ''
 				: `${entry.lastSeason != null ? `S${entry.lastSeason}` : ''}${entry.lastEpisode != null ? `E${entry.lastEpisode}` : ''}`;
-	import { page } from '$app/state';
+	import { onMount, untrack } from 'svelte';
+	import { navigating, page } from '$app/state';
 	import { rememberLibrary } from '$lib/nav';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
+	import WrappedCard from '$lib/WrappedCard.svelte';
 	import FillingIn from '$lib/FillingIn.svelte';
 	import TagFilter from '$lib/TagFilter.svelte';
 	import FriendsView from '$lib/FriendsView.svelte';
 	import OnlineFriends from '$lib/OnlineFriends.svelte';
 	import FriendsFeed from '$lib/FriendsFeed.svelte';
 	import { p } from '$lib/altText';
+	import { canList, pickLists } from '$lib/listBox.svelte';
+	import { mangaListKeyFrom } from '$lib/lists';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	const pm = $derived((data as any).altMode as boolean);
+
+	/*
+	 * The first rows of covers at once, and the rest right after, a few at a time between other work:
+	 * a library of 471 took over 2 seconds to open on a phone, all of it before the first cover showed
+	 * (2026-12-12). Only when it's opened by a link. Going Back, or back from Settings, lands where the
+	 * page was scrolled to, so all of them are there from the start.
+	 */
+	const FIRST_CARDS = 72;
+	const MORE_CARDS = 48;
+	let cards = $state(untrack(() => navigating.type === 'popstate' || navigating.type === 'goto') ? Infinity : FIRST_CARDS);
+	const entriesShown = $derived(cards >= data.entries.length ? data.entries : data.entries.slice(0, cards));
+	onMount(() => {
+		const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 30));
+		const stop = window.cancelIdleCallback ?? window.clearTimeout;
+		let waiting = 0;
+		const more = () => {
+			cards += MORE_CARDS;
+			waiting = cards < data.entries.length ? idle(more) : 0;
+			// (All there: a longer list after this, another tab or fewer filters, shows whole.)
+			if (!waiting) cards = Infinity;
+		};
+		waiting = idle(more);
+		return () => stop(waiting);
+	});
 
 	// The current filters live in the URL, so every view you land on is a link
 	// you can bookmark or send to yourself.
@@ -218,6 +246,13 @@
 
 	function closeCtx() { ctxMenu = null; }
 
+	/** "Add to a list…": the box opens where the menu was. */
+	function addCtxToList(key: string) {
+		const { x, y, entry } = ctxMenu!;
+		pickLists({ key, title: entry.title, year: entry.year, type: entry.id < 0 ? 'manga' : watchTypeOf(entry), poster: entry.posterUrl }, { x, y });
+		closeCtx();
+	}
+
 	async function ctxMarkCompleted() {
 		if (!ctxMenu) return;
 		await fetch('/api/entries', {
@@ -278,6 +313,8 @@
 	posters={data.tilePosters}
 	altMode={pm}
 />
+
+{#if data.wrapped}<div class="wrapped-here"><WrappedCard offer={data.wrapped} /></div>{/if}
 
 <CategoryTabs
 	categories={data.categories}
@@ -366,7 +403,7 @@
 			aria-label={pm ? p('alt:Search your library') : "Search your library"}
 		/>
 
-		{#if data.tags.length > 0}
+		{#if data.hasTags}
 			<TagFilter
 				tags={data.tags}
 				selected={data.filters.tags}
@@ -424,7 +461,8 @@
 		</div>
 	{:else}
 		<ul class="grid">
-			{#each data.entries as entry (entry.id)}
+			{#each entriesShown as entry (entry.id)}
+				{@const sorted = sortBadge(entry, data.filters.sort)}
 				<!-- A profile's own list (a phone, someone other than the owner): its cards open the title's
 				     page, and the owner's edit and remove aren't offered. -->
 				<li class="has-more" oncontextmenu={(e) => (data.ownList ? undefined : onEntryContext(e, entry))}>
@@ -447,7 +485,7 @@
 						</div>
 
 						<div class="meta">
-							<h3 class="card-title" title={entry.title}>{entry.title}</h3>
+							<h3 class="card-title" title={entry.title} data-no-translate>{entry.title}</h3>
 							<!-- Kept to the minimum: year, kind and how far you've got; then what it's sorted
 							     by and its status. Everything else is on its page. -->
 							<p class="sub faint tabular">
@@ -455,14 +493,14 @@
 							</p>
 							<!-- What it's sorted by, then its status: both tags on one row. -->
 							<div class="badges">
-								{#if sortBadge(entry, data.filters.sort)}
-									<span class="sorted tabular">{sortBadge(entry, data.filters.sort)}</span>
+								{#if sorted}
+									<span class="sorted tabular">{sorted}</span>
 								{/if}
 								<!-- Caught up, with the next episode announced: when it airs instead. -->
 								{#if entry.nextAir}
 									<span class="pill {entry.status}" title="S{entry.nextAir.season}E{entry.nextAir.episode}">New ep {whenText(entry.nextAir.date)}</span>
 								{:else}
-									{@const badgeText = ('categorySlug' in entry && entry.categorySlug === 'manga') && entry.status === 'watching' ? 'Reading' : statusLabel(entry.status)}
+									{@const badgeText = statusLabel(entry.status, 'categorySlug' in entry && entry.categorySlug === 'manga')}
 									<span class="pill {entry.status}">{pm ? p(badgeText) : badgeText}</span>
 								{/if}
 							</div>
@@ -479,6 +517,7 @@
 	{@const isMangaEntry = ctxMenu.entry.id < 0}
 	{@const entryKey = 'source' in ctxMenu.entry && ctxMenu.entry.source && ctxMenu.entry.sourceId ? `${ctxMenu.entry.source}:${ctxMenu.entry.sourceId}` : undefined}
 	{@const entryHidden = isEntryHidden(ctxMenu.entry.title, entryKey)}
+	{@const listKey = isMangaEntry ? mangaListKeyFrom('link' in ctxMenu.entry ? String(ctxMenu.entry.link) : '') : entryKey}
 	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
 		{#if isMangaEntry}
@@ -490,6 +529,7 @@
 				View details
 			</button>
 			<hr />
+			{#if canList(listKey)}<button type="button" onclick={() => addCtxToList(listKey)}>Add to a list…</button>{/if}
 			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
 				{entryHidden ? 'Show to friends' : 'Hide from friends'}
 			</button>
@@ -513,6 +553,7 @@
 			<button type="button" onclick={ctxRewatch}>
 				↻ {pm ? p('Rewatched +1') : 'Rewatched +1'}
 			</button>
+			{#if canList(listKey)}<button type="button" onclick={() => addCtxToList(listKey)}>Add to a list…</button>{/if}
 			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
 				{entryHidden ? 'Show to friends' : 'Hide from friends'}
 			</button>
@@ -564,6 +605,8 @@
 {/if}
 
 <style>
+	.wrapped-here { margin-bottom: 22px; }
+
 	.count {
 		font-size: 0.85rem;
 	}

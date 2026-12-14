@@ -5,7 +5,13 @@
 	import { p } from '$lib/altText';
 	import { goto, invalidateAll } from '$app/navigation';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
+	import { confirmAction } from '$lib/confirm.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
+	import ListCard from '$lib/ListCard.svelte';
+	import SendList from '$lib/SendList.svelte';
+	import type { ListCardInfo } from '$lib/lists';
+	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 
 	type Hit = { id: string; name: string; kind: 'list' | 'collection'; posterUrl: string | null; count: number | null; finished?: boolean };
@@ -72,6 +78,47 @@
 		invalidateAll();
 	}
 
+	/* ------------------------------------------------ your own lists, and friends' */
+
+	const myLists = $derived(data.lists.filter((l) => adding || matches(l.name)));
+	/** Friends' public lists, once the meeting point has answered. */
+	let theirLists = $state<ListCardInfo[]>([]);
+	const friendsLists = $derived(theirLists.filter((l) => adding || matches(`${l.name} ${l.owner?.name ?? ''}`)));
+	onMount(() => {
+		if (!data.online) return;
+		fetch('/api/online/c/lists')
+			.then((r) => (r.ok ? r.json() : null))
+			.then((answer) => (theirLists = answer?.lists ?? []))
+			.catch(() => {});
+	});
+
+	/** The list being sent to friends. */
+	let sending = $state<ListCardInfo | null>(null);
+	let listMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	function onListMenu(e: MouseEvent, list: ListCardInfo) {
+		const items: MenuItem[] = [
+			{ label: 'Open', run: () => goto(`/lists/${list.id}`) },
+			{ label: 'Edit', run: () => goto(`/lists/${list.id}?edit=1`) },
+			{ label: 'Send to friends', run: () => (sending = list) },
+			'-',
+			{ label: 'Delete list', danger: true, run: () => deleteList(list) }
+		];
+		listMenu = { at: menuAt(e, items.length), items };
+	}
+	async function deleteList(list: ListCardInfo) {
+		const yes = await confirmAction({ title: `Delete “${list.name}”?`, message: 'The titles stay in your library. Only the list goes.', confirmLabel: 'Delete list' });
+		if (!yes) return;
+		await fetch(`/api/lists/${list.id}`, { method: 'DELETE' });
+		invalidateAll();
+	}
+	async function share(shared: boolean) {
+		if (!sending) return;
+		const { id } = sending;
+		sending = { ...sending, shared };
+		await fetch(`/api/lists/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shared }) }).catch(() => null);
+		invalidateAll();
+	}
+
 	let menu = $state<{ x: number; y: number; id: string } | null>(null);
 	function onCardMenu(e: MouseEvent, id: string) {
 		e.preventDefault();
@@ -110,8 +157,9 @@
 		bind:value={query}
 		oninput={onQuery}
 	/>
+	<a href="/lists/new" class="btn action-chip">+ New list</a>
 	<button type="button" class="btn action-chip" onclick={toggleAdd}>
-		{adding ? 'Done' : '+ Add watch list'}
+		{adding ? 'Done' : '+ Add franchise'}
 	</button>
 </div>
 
@@ -149,17 +197,34 @@
 	</section>
 {/if}
 
+{#if data.lists.length}
+	<h2 class="part">Your lists</h2>
+	{#if myLists.length}
+		<ul class="franchises">
+			{#each myLists as list (list.id)}
+				<li><ListCard {list} href="/lists/{list.id}" onmenu={(e) => onListMenu(e, list)} /></li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="muted loading">None of your lists match “{query.trim()}”.</p>
+	{/if}
+{/if}
+
 {#if data.tmdbMissing}
 	<!-- (Said above.) -->
 {:else if mineIds.size === 0}
-	{#if !adding}
+	{#if !adding && !data.lists.length}
 		<div class="empty">
-			<h2>No watch lists yet</h2>
-			<p class="muted">Add a franchise to see it in release order, and what's next.</p>
-			<button type="button" class="btn action-chip" onclick={toggleAdd}>+ Add watch list</button>
+			<h2>No lists yet</h2>
+			<p class="muted">Make your own from any titles, or add a franchise to see it in release order, and what's next.</p>
+			<div class="empty-buttons">
+				<a href="/lists/new" class="btn btn-primary">+ New list</a>
+				<button type="button" class="btn action-chip" onclick={toggleAdd}>+ Add franchise</button>
+			</div>
 		</div>
 	{/if}
 {:else}
+	<h2 class="part">Franchises</h2>
 	{#await data.franchises}
 		<p class="muted loading">Looking up release dates…</p>
 	{:then franchises}
@@ -195,7 +260,7 @@
 							{#if f.upNext}
 								<p class="next">
 									<span class="faint">Up next</span>
-									{f.upNext.title}{f.upNext.season ? ` · Season ${f.upNext.season}` : ''}
+									<span data-no-translate>{f.upNext.title}</span>{f.upNext.season ? ` · Season ${f.upNext.season}` : ''}
 								</p>
 							{:else if f.released}
 								<p class="next done">{f.finished ? 'Finished' : 'All caught up'}</p>
@@ -209,6 +274,18 @@
 		<p class="msg bad">Couldn't look these up. Check the TMDB key in Settings → Services.</p>
 	{/await}
 {/if}
+
+{#if friendsLists.length}
+	<h2 class="part">Friends' lists</h2>
+	<ul class="franchises">
+		{#each friendsLists as list (`${list.owner?.id}:${list.id}`)}
+			<li><ListCard {list} href="/friends/{list.owner?.id}/lists/{list.id}?back=/orders" /></li>
+		{/each}
+	</ul>
+{/if}
+
+{#if listMenu}<ContextMenu at={listMenu.at} items={listMenu.items} close={() => (listMenu = null)} />{/if}
+{#if sending}<SendList list={sending} onclose={() => (sending = null)} onshare={share} />{/if}
 
 {#if menu}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -236,8 +313,36 @@
 		white-space: nowrap;
 	}
 
+	@media (max-width: 620px) {
+		.toolbar {
+			flex-wrap: wrap;
+		}
+		.toolbar input {
+			flex-basis: 100%;
+		}
+		.toolbar .btn {
+			flex: 1;
+		}
+	}
+
 	.small {
 		font-size: 0.82rem;
+	}
+
+	/* "Your lists", "Franchises", "Friends' lists". */
+	.part {
+		margin: 0 0 12px;
+		font-size: 1.25rem;
+	}
+	.franchises + .part {
+		margin-top: 30px;
+	}
+
+	.empty-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px;
 	}
 
 	.loading {

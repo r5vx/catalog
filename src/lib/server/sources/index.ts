@@ -486,6 +486,12 @@ export async function aniwaveSeriesStarts(show: TmdbShow, title: string, timing?
 		.map((p) => episodesBefore(show, p.season) + p.offset + 1);
 }
 
+/** The same from KickAssAnime and AniPM, which are up (Aniwave hasn't been for weeks). Both keep most anime as one series a season. */
+export async function animeSeriesStarts(show: TmdbShow, title: string): Promise<number[]> {
+	const placed = (await Promise.all([placeKaa(show, title).catch(() => []), placeAnipm(show, title).catch(() => [])])).flat();
+	return [...new Set(placed.filter((p) => p.season > 0).map((p) => episodesBefore(show, p.season) + p.offset + 1))];
+}
+
 /** An OVA, special or film's own name on Aniwave (a Specials episode), by its Aniwave series. */
 export async function aniwaveExtra(show: TmdbShow, title: string, aniwaveId: number): Promise<{ name: string; film: boolean } | null> {
 	const p = (await placeAniwave(show, title)).find((p) => p.id === aniwaveId && p.season === 0);

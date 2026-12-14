@@ -3,7 +3,7 @@ import { browsePage, BROWSE_CATEGORIES, popularPeoplePage, peopleByRoleTmdb, typ
 import { existingSourceKeysWithIds } from '$lib/server/db/queries';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { addonListPage, isAddonShelf } from '$lib/server/sources/addons';
-import { comicBrowsePage, comicFilters } from '$lib/server/comicsBrowse';
+import { comicBrowsePage, comicFilters, mangaForEverything } from '$lib/server/comicsBrowse';
 import type { RequestHandler } from './$types';
 
 const VALID_SORTS = ['vote_count', 'vote_average', 'popularity', 'release_date_desc', 'release_date_asc'];
@@ -14,7 +14,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const page = Math.min(Math.max(Number(url.searchParams.get('page')) || 1, 1), 500);
 
 	if (category === 'comics') {
-		const results = await comicBrowsePage(comicFilters(url));
+		const results = await comicBrowsePage(comicFilters(url), { quick: url.searchParams.get('quick') === '1' });
 		return results ? json(results) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
 	}
 
@@ -37,7 +37,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		return json({ results, page, owned: existingSourceKeysWithIds() });
 	}
 
-	if (!BROWSE_CATEGORIES.includes(category as (typeof BROWSE_CATEGORIES)[number])) {
+	if (category !== 'manga' && !BROWSE_CATEGORIES.includes(category as (typeof BROWSE_CATEGORIES)[number])) {
 		return json({ results: [], page, owned: [] });
 	}
 
@@ -53,6 +53,12 @@ export const GET: RequestHandler = async ({ url }) => {
 		(yearFrom || yearTo || sort || genre || genres.length || excludeGenres.length)
 			? { yearFrom, yearTo, sort, genre, genres: genres.length ? genres : undefined, excludeGenres: excludeGenres.length ? excludeGenres : undefined }
 			: undefined;
+
+	// The manga among Everything's films and shows, under their filters (the tab of its own is `comics`).
+	if (category === 'manga') {
+		const results = await mangaForEverything(mode, page, filters);
+		return results ? json(results) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
+	}
 
 	return json({
 		results: await browsePage(category, mode, page, watchRegion(), filters),

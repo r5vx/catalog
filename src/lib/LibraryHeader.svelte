@@ -162,7 +162,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		/* Stays on the right when the logo is in the sidebar instead. */
-		margin-left: auto;
+		margin-inline-start: auto;
 		gap: 8px;
 	}
 
@@ -248,7 +248,8 @@
 	.tile-posters {
 		position: absolute;
 		top: 10px;
-		right: 12px;
+		/* (The left on a right-to-left page, where the words are on the right.) */
+		inset-inline-end: 12px;
 		z-index: -1;
 		width: 76px;
 		height: 60px;

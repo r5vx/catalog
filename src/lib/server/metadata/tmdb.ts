@@ -1,4 +1,5 @@
 import { keepAtMost } from '$lib/server/keepAtMost';
+import { keepBounded } from '$lib/server/boundedCache';
 import { releaseParts, seriesHit, type SeriesHit } from '../../release';
 import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
@@ -58,7 +59,7 @@ function authorize(url: URL, key: string): RequestInit {
 	return { headers: { Accept: 'application/json' }, signal };
 }
 
-/** A plain TMDB GET, or null without a key or on any failure. */
+/** A plain TMDB GET, or null without a key or on any failure. A show's episodes count from 1 in each season (countFromOne). */
 export async function tmdbGet<T>(path: string, params: Record<string, string> = {}): Promise<T | null> {
 	const key = tmdbKey();
 	if (!key) return null;
@@ -66,9 +67,53 @@ export async function tmdbGet<T>(path: string, params: Record<string, string> = 
 	for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
 	try {
 		const resp = await fetch(url, { ...authorize(url, key), signal: AbortSignal.timeout(10000) });
-		return resp.ok ? ((await resp.json()) as T) : null;
+		if (!resp.ok) return null;
+		const data = (await resp.json()) as T;
+		await countFromOne(path, data);
+		return data;
 	} catch {
 		return null;
+	}
+}
+
+/**
+ * TMDB numbers a few shows straight through all their seasons: Naruto's season 2 starts at episode 53, One
+ * Piece's season 21 at 892. Every other list Catalog has (Showbox's, the other sources', the player's)
+ * counts from 1 in each season, so TMDB's answers are made to as well, here where they come in. Looked for
+ * as episode 1, Naruto's season 2 wasn't found at all: without Showbox, One Piece stopped at season 9 and
+ * Naruto Shippūden after 32 of its 500 (2026-12-13). TMDB's own number is kept as `own_number`.
+ */
+type Numbered = { episode_number: number; own_number?: number };
+type Counted = { season_number: number; episode_count: number };
+
+const before = (seasons: Counted[], season: number) =>
+	seasons.filter((s) => s.season_number > 0 && s.season_number < season).reduce((n, s) => n + (s.episode_count || 0), 0);
+
+async function countFromOne(path: string, data: unknown): Promise<void> {
+	const season = path.match(/^\/tv\/(\d+)\/season\/([1-9]\d*)$/);
+	if (season) {
+		const episodes = (data as { episodes?: Numbered[] }).episodes ?? [];
+		const first = Math.min(...episodes.map((e) => e.episode_number));
+		if (!(first > 1) || !Number.isFinite(first)) return;
+		// (Not a season whose first few are only missing: it has to go on from the one before.)
+		const show = await tmdbGet<{ seasons?: Counted[] }>(`/tv/${season[1]}`);
+		// (Can't be told just now: no answer, rather than one that's kept with the wrong numbers.)
+		if (!show) throw new Error('not now');
+		if (Math.abs(before(show.seasons ?? [], Number(season[2])) + 1 - first) > 3) return;
+		for (const e of episodes) {
+			e.own_number = e.episode_number;
+			e.episode_number -= first - 1;
+		}
+		return;
+	}
+	if (!/^\/tv\/\d+$/.test(path)) return;
+	const show = data as { seasons?: Counted[]; last_episode_to_air?: (Numbered & { season_number: number }) | null; next_episode_to_air?: (Numbered & { season_number: number }) | null };
+	for (const e of [show.last_episode_to_air, show.next_episode_to_air]) {
+		const its = show.seasons?.find((s) => s.season_number === e?.season_number);
+		const earlier = before(show.seasons ?? [], e?.season_number ?? 0);
+		if (!e || !its || !earlier || e.episode_number <= its.episode_count || e.episode_number <= earlier) continue;
+		e.own_number = e.episode_number;
+		e.episode_number -= earlier;
 	}
 }
 
@@ -191,36 +236,58 @@ function conjunctionVariant(query: string): string | null {
 const isPlaceholder = (item: TmdbItem) =>
 	!item.vote_count && !(item.release_date || item.first_air_date);
 
-async function fetchTmdb(query: string, key: string): Promise<TmdbItem[]> {
-	const url = new URL(`${BASE}/search/multi`);
+/**
+ * What TMDB answered to a search, kept ten minutes: going back a letter is then instant, and the
+ * first three letters (asked for slips) aren't asked again with every letter typed after them.
+ */
+const searchAnswers = new Map<string, { at: number; items: Promise<TmdbItem[]> }>();
+const SEARCH_KEPT = 10 * 60_000;
+
+/** One question to TMDB's search. Nothing when it didn't answer, so one failure never loses the rest. */
+function askSearch(where: 'multi' | 'movie' | 'tv', query: string, key: string, year: number | null = null): Promise<TmdbItem[]> {
+	const url = new URL(`${BASE}/search/${where}`);
 	url.searchParams.set('query', query);
 	url.searchParams.set('include_adult', 'false');
+	if (year) url.searchParams.set(where === 'movie' ? 'year' : 'first_air_date_year', String(year));
 
-	const response = await fetch(url, authorize(url, key));
-	if (!response.ok) return [];
+	const asked = url.toString(); // (before the key goes in)
+	const kept = searchAnswers.get(asked);
+	if (kept && Date.now() - kept.at < SEARCH_KEPT) return kept.items;
 
-	const payload = (await response.json()) as { results?: TmdbItem[] };
-	return (payload.results ?? []).filter((item) => item.media_type !== 'person');
+	const items = fetch(url, authorize(url, key))
+		.then(async (response) => {
+			if (!response.ok) throw new Error(`TMDB ${response.status}`);
+			return ((await response.json()) as { results?: TmdbItem[] }).results ?? [];
+		})
+		.catch(() => {
+			searchAnswers.delete(asked);
+			return [];
+		});
+	keepBounded(searchAnswers, asked, { at: Date.now(), items }, 400);
+	return items;
 }
 
+async function fetchTmdb(query: string, key: string): Promise<TmdbItem[]> {
+	return (await askSearch('multi', query, key)).filter((item) => item.media_type !== 'person');
+}
+
+/** Films and shows asked for apart: TMDB's mixed search gives only twenty, people included. */
 async function fetchTmdbTyped(query: string, key: string, year: number | null = null): Promise<TmdbItem[]> {
-	const results: TmdbItem[] = [];
-	for (const type of ['movie', 'tv'] as const) {
-		const url = new URL(`${BASE}/search/${type}`);
-		url.searchParams.set('query', query);
-		url.searchParams.set('include_adult', 'false');
-		if (year) url.searchParams.set(type === 'movie' ? 'year' : 'first_air_date_year', String(year));
-		try {
-			const response = await fetch(url, authorize(url, key));
-			if (!response.ok) continue;
-			const payload = (await response.json()) as { results?: TmdbItem[] };
-			for (const item of payload.results ?? []) {
-				results.push({ ...item, media_type: type });
-			}
-		} catch {}
-	}
-	return results;
+	const [films, shows] = await Promise.all([askSearch('movie', query, key, year), askSearch('tv', query, key, year)]);
+	return [
+		...films.map((item) => ({ ...item, media_type: 'movie' as const })),
+		...shows.map((item) => ({ ...item, media_type: 'tv' as const }))
+	];
 }
+
+/** The first of several spellings that finds something, in their order, all asked at once. */
+async function firstFound(spellings: string[], ask: (spelling: string) => Promise<TmdbItem[]>): Promise<TmdbItem[]> {
+	const answers = await Promise.all(spellings.map(ask));
+	return answers.find((items) => items.length > 0) ?? [];
+}
+
+/** How much longer guesses at another spelling get once what was typed has been found. */
+const GUESS_WAIT = 200;
 
 export async function searchTmdb(query: string, fuzzy = false, year: number | null = null): Promise<SearchResult[]> {
 	const key = tmdbKey();
@@ -236,51 +303,42 @@ export async function searchTmdb(query: string, fuzzy = false, year: number | nu
 		const phonetic = fuzzy ? phoneticVariant(query) : null;
 		const noSpaces = /\s/.test(query) ? query.replace(/\s+/g, '') : null;
 		const prefix = !(/\s/.test(query)) && query.length >= 4 ? query.slice(0, 3) : null;
-		const searches: Promise<TmdbItem[]>[] = [
+		// What was typed, every way it counts…
+		const typed = Promise.all([
 			fetchTmdb(query, key),
 			fetchTmdbTyped(query, key, year),
-			year ? fetchTmdbTyped(query, key, null) : Promise.resolve([]),
-			swapped ? fetchTmdb(swapped, key) : Promise.resolve([]),
-			phonetic ? fetchTmdb(phonetic, key) : Promise.resolve([]),
-			noSpaces ? fetchTmdb(noSpaces, key) : Promise.resolve([]),
-			prefix ? fetchTmdbTyped(prefix, key, year) : Promise.resolve([])
-		];
-		const batched = await Promise.all(searches);
-		for (const batch of batched) collect(batch);
+			year ? fetchTmdbTyped(query, key, null) : [],
+			swapped ? fetchTmdb(swapped, key) : []
+		]);
+		// …and guesses, in case it was a slip.
+		const guesses = Promise.all([
+			phonetic ? fetchTmdb(phonetic, key) : [],
+			noSpaces ? fetchTmdb(noSpaces, key) : [],
+			prefix ? fetchTmdbTyped(prefix, key, year) : []
+		]);
+		for (const batch of await typed) collect(batch);
+		// A slow guess never holds up what was found (it's kept, so it's there for the next letter).
+		const late = byId.size ? new Promise<TmdbItem[][]>((resolve) => setTimeout(() => resolve([]), GUESS_WAIT)) : guesses;
+		for (const batch of await Promise.race([guesses, late])) collect(batch);
 
 		// Still nothing (or no exact-year hit yet)? Try hyphen/punctuation variants (e.g. "spiderman" -> "spider-man").
 		const hasYearHit = year ? [...byId.values()].some((i) => yearOf(i.release_date ?? i.first_air_date) === year) : true;
 		if (byId.size === 0 || (year && !hasYearHit)) {
-			for (const variant of punctuationVariants(query)) {
-				const attempt = year ? await fetchTmdbTyped(variant, key, year) : await fetchTmdb(variant, key);
-				if (attempt.length > 0) {
-					collect(attempt);
-					break;
-				}
-			}
+			collect(await firstFound(punctuationVariants(query), (variant) => (year ? fetchTmdbTyped(variant, key, year) : fetchTmdb(variant, key))));
 		}
 
 		if (fuzzy) {
 			// Compound word with no spaces? Try splitting it.
 			if (byId.size === 0 && !/\s/.test(query) && query.length > 6) {
-				for (let i = 3; i <= query.length - 3; i++) {
-					const split = query.slice(0, i) + ' ' + query.slice(i);
-					const attempt = await fetchTmdb(split, key);
-					if (attempt.length > 0) { collect(attempt); break; }
-				}
+				const splits = Array.from({ length: Math.min(12, query.length - 5) }, (_, i) => `${query.slice(0, i + 3)} ${query.slice(i + 3)}`);
+				collect(await firstFound(splits, (split) => fetchTmdb(split, key)));
 			}
 
 			// Misspelled words? Try dropping each word and searching the rest.
 			if (byId.size === 0 && query.includes(' ')) {
-				const words = query.split(/\s+/);
-				if (words.length >= 2) {
-					for (let i = 0; i < words.length; i++) {
-						const partial = words.filter((_, j) => j !== i).join(' ');
-						if (partial.length < 3) continue;
-						const attempt = await fetchTmdb(partial, key);
-						if (attempt.length > 0) { collect(attempt); break; }
-					}
-				}
+				const words = query.split(/\s+/).slice(0, 10);
+				const partials = words.map((_, i) => words.filter((_, j) => j !== i).join(' ')).filter((partial) => partial.length >= 3);
+				collect(await firstFound(partials, (partial) => fetchTmdb(partial, key)));
 			}
 		}
 
@@ -342,6 +400,7 @@ export interface BrowseFilters {
 	excludeGenres?: number[];
 }
 
+/** Throws when TMDB doesn't answer, so a list that's really empty can be told from one that didn't come. */
 export async function trendingTmdb(
 	kind: 'movie' | 'tv',
 	page = 1,
@@ -352,120 +411,116 @@ export async function trendingTmdb(
 	const key = tmdbKey();
 	if (!key) return [];
 
-	try {
-		const hasFilters = filters && (filters.yearFrom || filters.yearTo || (filters.sort && !(mode === 'trending' && filters.sort === 'popularity')) || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
-		const useDiscover = mode === 'popular' || hasFilters;
+	const hasFilters = filters && (filters.yearFrom || filters.yearTo || (filters.sort && !(mode === 'trending' && filters.sort === 'popularity')) || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
+	const useDiscover = mode === 'popular' || hasFilters;
 
-		const url = useDiscover
-			? new URL(`${BASE}/discover/${kind}`)
-			: new URL(`${BASE}/trending/${kind}/week`);
+	const url = useDiscover
+		? new URL(`${BASE}/discover/${kind}`)
+		: new URL(`${BASE}/trending/${kind}/week`);
 
-		if (useDiscover) {
-			const sortMap: Record<BrowseSort, string> = {
-				vote_count: 'vote_count.desc',
-				vote_average: 'vote_average.desc',
-				popularity: 'popularity.desc',
-				release_date_desc: kind === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc',
-				release_date_asc: kind === 'movie' ? 'primary_release_date.asc' : 'first_air_date.asc'
-			};
-			const sortBy = filters?.sort ? sortMap[filters.sort] : 'vote_count.desc';
-			url.searchParams.set('sort_by', sortBy);
-			url.searchParams.set('include_adult', 'false');
+	if (useDiscover) {
+		const sortMap: Record<BrowseSort, string> = {
+			vote_count: 'vote_count.desc',
+			vote_average: 'vote_average.desc',
+			popularity: 'popularity.desc',
+			release_date_desc: kind === 'movie' ? 'primary_release_date.desc' : 'first_air_date.desc',
+			release_date_asc: kind === 'movie' ? 'primary_release_date.asc' : 'first_air_date.asc'
+		};
+		const sortBy = filters?.sort ? sortMap[filters.sort] : 'vote_count.desc';
+		url.searchParams.set('sort_by', sortBy);
+		url.searchParams.set('include_adult', 'false');
 
-			if (filters?.sort === 'vote_average') {
-				url.searchParams.set('vote_count.gte', filters?.genre ? '100' : '500');
-			} else if (filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc') {
-				url.searchParams.set('vote_count.gte', '5');
-			} else if (!filters?.sort || filters.sort === 'vote_count') {
-				url.searchParams.set('vote_count.gte', filters?.genre ? '50' : '300');
-			}
-
-			if (!hasFilters || !filters?.sort || filters.sort === 'release_date_desc' || filters.sort === 'release_date_asc') {
-				url.searchParams.set('with_original_language', 'en|ja|ko|fr|es|de|it|pt|hi|zh');
-			}
-
-			const includeIds = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
-			if (includeIds.length === 1) {
-				const asSeries = kind === 'tv' ? seriesGenreParams(includeIds[0], false, url.searchParams.get('without_genres') ?? '') : null;
-				if (asSeries) for (const [name, value] of Object.entries(asSeries)) url.searchParams.set(name, value);
-				else url.searchParams.set('with_genres', String(includeIds[0]));
-			} else if (includeIds.length > 1) {
-				const mapped = kind === 'tv'
-					? [...new Set(includeIds.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean))]
-					: includeIds.map(String);
-				if (mapped.length) url.searchParams.set('with_genres', mapped.join(','));
-			}
-			if (filters?.excludeGenres?.length) {
-				const existing = (url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean);
-				const mapped = kind === 'tv'
-					? filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean)
-					: filters.excludeGenres.map(String);
-				url.searchParams.set('without_genres', [...new Set([...existing, ...mapped])].join(','));
-			}
-
-			if (filters?.yearFrom) {
-				const dateKey = kind === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte';
-				url.searchParams.set(dateKey, `${filters.yearFrom}-01-01`);
-			}
-			if (filters?.yearTo) {
-				const dateKey = kind === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte';
-				url.searchParams.set(dateKey, `${filters.yearTo}-12-31`);
-			}
-
-			if (filters?.sort === 'release_date_desc' && !filters?.yearTo) {
-				const dateKey = kind === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte';
-				url.searchParams.set(dateKey, new Date().toISOString().slice(0, 10));
-			}
-
-			// "Trending now" without a genre or explicit date/rating sort stays recent (last year for
-			// films, last 60 days for series). Picking a genre (e.g. Western) or Oldest/Newest/Highest
-			// rated searches across all time so niche genres aren't emptied out.
-			const keepRecent =
-				mode === 'trending' &&
-				!filters?.genre &&
-				!filters?.yearFrom &&
-				!filters?.yearTo &&
-				filters?.sort !== 'release_date_asc' &&
-				filters?.sort !== 'release_date_desc' &&
-				filters?.sort !== 'vote_average';
-			if (keepRecent) {
-				const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
-				if (kind === 'movie') {
-					url.searchParams.set('primary_release_date.gte', daysAgo(365));
-					url.searchParams.set('primary_release_date.lte', daysAgo(0));
-				} else url.searchParams.set('air_date.gte', daysAgo(60));
-				url.searchParams.set('vote_count.gte', kind === 'movie' ? '50' : '100');
-			}
+		if (filters?.sort === 'vote_average') {
+			url.searchParams.set('vote_count.gte', filters?.genre ? '100' : '500');
+		} else if (filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc') {
+			url.searchParams.set('vote_count.gte', '5');
+		} else if (!filters?.sort || filters.sort === 'vote_count') {
+			url.searchParams.set('vote_count.gte', filters?.genre ? '50' : '300');
 		}
 
-		if (region && !useDiscover) {
-			url.searchParams.set('region', region);
+		if (!hasFilters || !filters?.sort || filters.sort === 'release_date_desc' || filters.sort === 'release_date_asc') {
+			url.searchParams.set('with_original_language', 'en|ja|ko|fr|es|de|it|pt|hi|zh');
 		}
 
-		url.searchParams.set('page', String(page));
+		const includeIds = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
+		if (includeIds.length === 1) {
+			const asSeries = kind === 'tv' ? seriesGenreParams(includeIds[0], false, url.searchParams.get('without_genres') ?? '') : null;
+			if (asSeries) for (const [name, value] of Object.entries(asSeries)) url.searchParams.set(name, value);
+			else url.searchParams.set('with_genres', String(includeIds[0]));
+		} else if (includeIds.length > 1) {
+			const mapped = kind === 'tv'
+				? [...new Set(includeIds.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean))]
+				: includeIds.map(String);
+			if (mapped.length) url.searchParams.set('with_genres', mapped.join(','));
+		}
+		if (filters?.excludeGenres?.length) {
+			const existing = (url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean);
+			const mapped = kind === 'tv'
+				? filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean)
+				: filters.excludeGenres.map(String);
+			url.searchParams.set('without_genres', [...new Set([...existing, ...mapped])].join(','));
+		}
 
-		const response = await fetch(url, authorize(url, key));
-		if (!response.ok) return [];
+		if (filters?.yearFrom) {
+			const dateKey = kind === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte';
+			url.searchParams.set(dateKey, `${filters.yearFrom}-01-01`);
+		}
+		if (filters?.yearTo) {
+			const dateKey = kind === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte';
+			url.searchParams.set(dateKey, `${filters.yearTo}-12-31`);
+		}
 
-		const payload = (await response.json()) as { results?: TmdbItem[] };
+		if (filters?.sort === 'release_date_desc' && !filters?.yearTo) {
+			const dateKey = kind === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte';
+			url.searchParams.set(dateKey, new Date().toISOString().slice(0, 10));
+		}
 
-		const today = new Date().toISOString().slice(0, 10);
-		return (payload.results ?? [])
-			.map((item) => ({ ...item, media_type: item.media_type ?? kind }))
-			.filter((item) => !isPlaceholder(item))
-			.filter((item) => {
-				const d = item.release_date ?? item.first_air_date ?? '';
-				return !d || d <= today;
-			})
-			.filter((item) => {
-				if (useDiscover) return true;
-				return (item.vote_count ?? 0) >= 50;
-			})
-			.map(toResult)
-			.filter((r) => r.categorySlug !== 'anime');
-	} catch {
-		return [];
+		// "Trending now" without a genre or explicit date/rating sort stays recent (last year for
+		// films, last 60 days for series). Picking a genre (e.g. Western) or Oldest/Newest/Highest
+		// rated searches across all time so niche genres aren't emptied out.
+		const keepRecent =
+			mode === 'trending' &&
+			!filters?.genre &&
+			!filters?.yearFrom &&
+			!filters?.yearTo &&
+			filters?.sort !== 'release_date_asc' &&
+			filters?.sort !== 'release_date_desc' &&
+			filters?.sort !== 'vote_average';
+		if (keepRecent) {
+			const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+			if (kind === 'movie') {
+				url.searchParams.set('primary_release_date.gte', daysAgo(365));
+				url.searchParams.set('primary_release_date.lte', daysAgo(0));
+			} else url.searchParams.set('air_date.gte', daysAgo(60));
+			url.searchParams.set('vote_count.gte', kind === 'movie' ? '50' : '100');
+		}
 	}
+
+	if (region && !useDiscover) {
+		url.searchParams.set('region', region);
+	}
+
+	url.searchParams.set('page', String(page));
+
+	const response = await fetch(url, authorize(url, key));
+	if (!response.ok) throw new Error(`TMDB answered ${response.status}`);
+
+	const payload = (await response.json()) as { results?: TmdbItem[] };
+
+	const today = new Date().toISOString().slice(0, 10);
+	return (payload.results ?? [])
+		.map((item) => ({ ...item, media_type: item.media_type ?? kind }))
+		.filter((item) => !isPlaceholder(item))
+		.filter((item) => {
+			const d = item.release_date ?? item.first_air_date ?? '';
+			return !d || d <= today;
+		})
+		.filter((item) => {
+			if (useDiscover) return true;
+			return (item.vote_count ?? 0) >= 50;
+		})
+		.map(toResult)
+		.filter((r) => r.categorySlug !== 'anime');
 }
 
 /**
@@ -736,6 +791,7 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 		tmdbGet<{ results?: TmdbItem[] }>('/discover/movie', films),
 		browsingNow ? animeTrendingThisWeek() : Promise.resolve([] as TmdbItem[])
 	]);
+	if (!movies && !(askSeries && shows)) throw new Error('No answer from TMDB');
 	// What's trending this week leads the first page; the airing-and-popular list follows (without
 	// those), on that page and the next ones.
 	if (week.length) {
@@ -1303,10 +1359,18 @@ export async function fetchEpisodeCast(
 			cast?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[];
 			guest_stars?: { id: number; name: string; character: string; profile_path?: string | null; order?: number }[];
 		};
-		const answer = (s: number, e: number) => tmdbGet<{ air_date?: string; credits?: Credits }>(
-			`/tv/${id}/season/${s}/episode/${e}`,
+		const ask = (s: number, number: number) => tmdbGet<{ air_date?: string; credits?: Credits }>(
+			`/tv/${id}/season/${s}/episode/${number}`,
 			{ append_to_response: 'credits' }
 		);
+		const answer = async (s: number, e: number) => {
+			const found = await ask(s, e);
+			if (found) return found;
+			// (A show TMDB numbers straight through: by the number it has there, countFromOne.)
+			const listed = await tmdbGet<{ episodes?: Numbered[] }>(`/tv/${id}/season/${s}`);
+			const own = listed?.episodes?.find((one) => one.episode_number === e)?.own_number;
+			return own ? ask(s, own) : null;
+		};
 		let credits = await answer(tmdbSeasonOf(id, season), episode);
 		if (date && credits?.air_date !== date) {
 			const show = await tmdbGet<{ seasons?: { season_number: number; air_date?: string }[] }>(`/tv/${id}`);
@@ -1363,16 +1427,10 @@ export async function fetchEpisodeNames(
 		const show = seriesHit(searchData.results ?? [], title, year);
 		if (!show) return {};
 
-		const seasonUrl = new URL(`${BASE}/tv/${show.id}/season/${seasonNumber}`);
-		const seasonResp = await fetch(seasonUrl, authorize(seasonUrl, key));
-		if (!seasonResp.ok) return {};
-
-		const seasonData = (await seasonResp.json()) as {
-			episodes?: { episode_number: number; name: string }[];
-		};
+		const seasonData = await tmdbGet<{ episodes?: { episode_number: number; name: string }[] }>(`/tv/${show.id}/season/${seasonNumber}`);
 
 		const names: Record<number, string> = {};
-		for (const ep of seasonData.episodes ?? []) {
+		for (const ep of seasonData?.episodes ?? []) {
 			if (ep.episode_number != null && ep.name) {
 				names[ep.episode_number] = ep.name;
 			}

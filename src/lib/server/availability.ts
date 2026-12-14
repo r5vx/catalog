@@ -21,20 +21,26 @@ import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
 import { aniwaveFiles, aniwaveFilm, hianimeFilm, kaaFiles, kaaFilm, anipmFiles, anipmFilm, animesugeFiles, animesugeFilm } from './sources';
 import { onVidrift } from './sources/vidrift';
-import { onMovy, type Wanted } from './sources/movy';
+import { movyServers, movyShareKey, onMovy, type Wanted } from './sources/movy';
 import { hianimeHas } from './sources/hianime';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
 import { confirmedRive, riveShareKey, riveStream } from './sources/rive';
 import { confirmedVixsrc, vixsrcCatalogHas, vixsrcShareKey, vixsrcStream } from './sources/vixsrc';
+import { confirmedHydrahd, hydrahdShareKey, hydrahdStream } from './sources/hydrahd';
 import { onXumo, xumoCatalogCounts } from './sources/xumo';
 import { onTubi, tubiFilm, tubiCatalogCounts } from './sources/tubi';
 import { onPlex } from './sources/plex';
 import { onPluto } from './sources/pluto';
+import { locFilm, warmLoc } from './sources/libraryOfCongress';
+import { nfbCatalogCounts, nfbFilm, nfbFiles } from './sources/nfb';
+import { arteCatalogCounts, arteFilm, arteFiles } from './sources/arte';
+import { filmFacts, type FilmFacts } from './filmFacts';
 import { malEpisodeOf } from './metadata/skiptimes';
 import { tmdbGet } from './metadata/tmdb';
 import { filmOnlyInCinemas } from './metadata/cinemas';
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { refusedLately, urgently } from './siteRefusals';
+import { sourceUnsure } from './sourceAnswers';
 
 const HOUR = 60 * 60 * 1000;
 const underWay = new Map<string, Promise<boolean>>();
@@ -190,14 +196,55 @@ async function byTmdbId(title: string, type: string, year: string) {
 	return show ? { type: 'tv' as const, id: show.id, season: 1, episode: 1 } : null;
 }
 
+/** How long the Watch button's check waits for NFB's and ARTE's lists the first time they're made. */
+const FIRST_LIST = 60_000;
+
+/** The Library of Congress, NFB and ARTE (films matched by name, year, length and director; the last two have series too). */
+async function onLoc(title: string, year: string): Promise<boolean> {
+	const what = await byTmdbId(title, 'movie', year);
+	if (!what || !locFilm(what.id).length) return false;
+	warmLoc(what.id);
+	return true;
+}
+
+async function onNfb(title: string, type: string, year: string, film?: Promise<FilmFacts | null>, pilot?: (listed: boolean) => void): Promise<boolean> {
+	if (type === 'movie') {
+		const facts = await (film ?? factsFor(title, year));
+		return Boolean(facts && (await nfbFilm(facts, FIRST_LIST)).length);
+	}
+	const show = await seriesFor(title, year);
+	const files = show ? await nfbFiles(show, FIRST_LIST) : null;
+	if (files?.size) pilot?.(files.has('1-1'));
+	return Boolean(files?.size);
+}
+
+async function onArte(title: string, type: string, year: string, film?: Promise<FilmFacts | null>, pilot?: (listed: boolean) => void): Promise<boolean> {
+	if (type === 'movie') {
+		const facts = await (film ?? factsFor(title, year));
+		return Boolean(facts && (await arteFilm(facts, FIRST_LIST)).length);
+	}
+	const show = await seriesFor(title, year);
+	const files = show ? await arteFiles(show, FIRST_LIST) : null;
+	if (files?.size) pilot?.(files.has('1-1'));
+	return Boolean(files?.size);
+}
+
+async function factsFor(title: string, year: string): Promise<FilmFacts | null> {
+	const what = await byTmdbId(title, 'movie', year);
+	return what ? filmFacts(what.id, title, year) : null;
+}
+
 async function on7Movies(title: string, type: string, year: string): Promise<boolean> {
 	const what = await byTmdbId(title, type, year);
 	return what ? onVidrift(what) : false;
 }
 
-async function onMovyToo(title: string, type: string, year: string, wanted: Wanted): Promise<boolean> {
+/** `alone`: no other source has it, and its page is still open. A film's best copy on Movy is then found ahead of Watch. */
+async function onMovyToo(title: string, type: string, year: string, wanted: Wanted, alone: () => boolean): Promise<boolean> {
 	const what = await byTmdbId(title, type, year);
-	return what ? onMovy(what, wanted) : false;
+	const has = what ? await onMovy(what, wanted) : false;
+	if (has && what?.type === 'movie' && alone()) void movyServers(movyShareKey({ season: 0, episode: 0, ...what }), '', true).catch(() => {});
+	return has;
 }
 
 /**
@@ -249,6 +296,21 @@ async function onVixsrcToo(title: string, type: string, year: string, wanted: ()
 	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
 	checkedEpisodeVixsrc.set(availabilityKey(title, type, year), full);
 	return Boolean(await vixsrcStream(vixsrcShareKey(full)));
+}
+
+const checkedEpisodeHydrahd = new Map<string, Parameters<typeof confirmedHydrahd>[0]>();
+function staleHydrahd(key: string, sources: SourceCheck[]) {
+	if (!sources.some(s => s.name === 'HydraHD' && s.state === 'yes')) return false;
+	const episode = checkedEpisodeHydrahd.get(key);
+	return !episode || !confirmedHydrahd(episode).length;
+}
+
+async function onHydrahdToo(title: string, type: string, year: string, wanted: () => boolean): Promise<boolean> {
+	const what = await byTmdbId(title, type, year);
+	if (!what || !wanted()) return false;
+	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
+	checkedEpisodeHydrahd.set(availabilityKey(title, type, year), full);
+	return Boolean(await hydrahdStream(hydrahdShareKey(full)));
 }
 
 /**
@@ -307,7 +369,7 @@ export async function isAvailable(title: string, type: string, year: string): Pr
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH) {
 		const sources = progress.get(key) ?? getOrderCache(sourcesKey(key))?.value as SourceCheck[] | undefined;
-		if (sources && !staleVidfast(key, sources) && !staleRive(key, sources) && !staleVixsrc(key, sources)) return { available: Boolean(known.value) };
+		if (sources && !staleVidfast(key, sources) && !staleRive(key, sources) && !staleVixsrc(key, sources) && !staleHydrahd(key, sources)) return { available: Boolean(known.value) };
 	}
 
 	asked(key);
@@ -330,12 +392,23 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 	let vidfastHeldBack = false;
 	let riveHeldBack = false;
 	let vixsrcHeldBack = false;
+	let hydrahdHeldBack = false;
 	const publisher: SourceCheck = { name: 'YouTube', state: 'checking' };
 	list.push(publisher);
 	function vod(name: string, check: typeof onXumo) {
 		let pilot: boolean | undefined;
 		return noted(list, name, check(title, type, year, () => seriesFor(title, year), has => { pilot = has; })).then(ok => {
 			if (pilot !== undefined) list.find(s => s.name === name)!.pilotListed = pilot;
+			return ok;
+		});
+	}
+	/** What NFB and ARTE tell the film apart by, asked of TMDB once for both. */
+	const film = type === 'movie' ? factsFor(title, year) : undefined;
+	film?.catch(() => null);
+	function official(name: string, check: typeof onNfb) {
+		let pilot: boolean | undefined;
+		return noted(list, name, check(title, type, year, film, (has) => (pilot = has))).then((ok) => {
+			if (pilot !== undefined) list.find((s) => s.name === name)!.pilotListed = pilot;
 			return ok;
 		});
 	}
@@ -362,7 +435,7 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 				...(process.env.YOUTUBE_API_KEY ? [noted(list, 'YouTube (free)', discovered.then(copies => copies.some(copy => copy.source === 'YouTube (free)')))] : [])
 			];
 		})() : type === 'tv' ? [
-			noted(list, 'Internet Archive', hasArchiveSeries(title, year) ? Promise.resolve(true) : archiveSeriesFiles(title, year, 6000).then((m) => m.size > 0).catch(() => false))
+			noted(list, 'Internet Archive', hasArchiveSeries(title, year) ? Promise.resolve(true) : seriesFor(title, year).then(async (show) => Boolean(show && (await archiveSeriesFiles(show, title, year, 6000)).size)).catch(() => false))
 		] : []),
 		noted(list, '7Movies', on7Movies(title, type, year)),
 		// Aniwave (aniwaves.ru) disabled while domain is down/parked — keep aniwave.ts for later if it returns.
@@ -376,6 +449,10 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 		noted(list, 'Tubi', onTubi(title, type, year)),
 		vod('Plex', onPlex),
 		vod('Pluto TV', onPluto),
+		// Public ones, played where they allow it: the Library's own videos, NFB's and ARTE's in their players.
+		...(type === 'movie' ? [noted(list, 'Library of Congress', onLoc(title, year))] : []),
+		official('NFB', onNfb),
+		official('ARTE', onArte),
 		noted(list, 'Movy', onMovyToo(title, type, year, {
 			// Not started once another source has it, unless it's the title being looked at.
 			start: () => {
@@ -388,7 +465,7 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 				if (!go) movyHeldBack = true;
 				return go;
 			}
-		}), () => movyHeldBack),
+		}, () => key === latest && !list.some((s) => s.state === 'yes')), () => movyHeldBack),
 		// Only while the title is being looked at: it's a hidden window, like Movy's.
 		noted(list, 'Vidfast', onVidfastToo(title, type, year, () => {
 			const go = key === latest || stillOpen(key);
@@ -404,7 +481,12 @@ function startCheck(key: string, title: string, type: string, year: string): Pro
 			const go = key === latest || stillOpen(key);
 			if (!go) vixsrcHeldBack = true;
 			return go;
-		}), () => vixsrcHeldBack)
+		}), () => vixsrcHeldBack),
+		noted(list, 'HydraHD', onHydrahdToo(title, type, year, () => {
+			const go = key === latest || stillOpen(key);
+			if (!go) hydrahdHeldBack = true;
+			return go;
+		}), () => hydrahdHeldBack)
 	];
 	// The sources' progress stays until every one has answered, and a minute more for the page;
 	// their answers are kept with the title's (see sourcesKey).
@@ -436,9 +518,9 @@ export function availabilityNow(title: string, type: string, year: string): { av
 	const known = getOrderCache(key);
 	if (known && Date.now() - known.at < SOURCES_FRESH && !underWay.has(key)) {
 		const live = progress.get(key);
-		if (live && !staleVidfast(key, live) && !staleRive(key, live) && !staleVixsrc(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
+		if (live && !staleVidfast(key, live) && !staleRive(key, live) && !staleVixsrc(key, live) && !staleHydrahd(key, live)) return { available: Boolean(known.value), sources: live, inCinemas };
 		const kept = getOrderCache(sourcesKey(key));
-		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[]) && !staleRive(key, kept.value as SourceCheck[]) && !staleVixsrc(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
+		if (!live && kept && Date.now() - kept.at < SOURCES_FRESH && !staleVidfast(key, kept.value as SourceCheck[]) && !staleRive(key, kept.value as SourceCheck[]) && !staleVixsrc(key, kept.value as SourceCheck[]) && !staleHydrahd(key, kept.value as SourceCheck[])) return { available: Boolean(known.value), sources: kept.value as SourceCheck[], inCinemas };
 		// Known, but which sources have it isn't (or is old): asked again, each shown as it goes,
 		// while the button keeps the answer it had.
 	}
@@ -475,13 +557,13 @@ function inCinemasFor(key: string, title: string, type: string, year: string): b
  * Inventory (scripts/inventory/): one source's answer for one TMDB title, by the same checks the
  * Watch button uses. `refused`: the site turned the question away (its Cloudflare check, a limit),
  * so it isn't a "no"; `skip`: the source never has this kind of title (anime sites and non-anime).
- * Movy and Vidfast answer by playing in a desktop window (electronMovyFind): slow but counted.
+ * Movy, Vidfast, Rive and HydraHD answer by playing in a desktop window (electronMovyFind): slow but counted.
  */
 // Aniwave temporarily omitted while aniwaves.ru is down/parked (keep aniwave.ts for later).
-export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge'] as const;
-export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready';
+export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'Library of Congress', 'NFB', 'ARTE', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge'] as const;
+export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready' | 'no answer';
 
-export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = ''): Promise<InventoryAnswer> {
+export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = '', original = ''): Promise<InventoryAnswer> {
 	const show = () => seriesFor(title, year);
 	let locked = false;
 	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge';
@@ -490,6 +572,11 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	// "no" said before it's ready would be wrong, so the scan asks again later.
 	if (source === 'Tubi' && !(await tubiCatalogCounts())) return 'not ready';
 	if (source === 'Xumo Play' && !(await xumoCatalogCounts())) return 'not ready';
+	if (source === 'NFB' && !(await nfbCatalogCounts())) return 'not ready';
+	if (source === 'ARTE' && !(await arteCatalogCounts())) return 'not ready';
+	if (source === 'Library of Congress' && kind === 'tv') return 'skip';
+	/** With its original name from TMDB's list, TMDB is only asked about the few films a name matches. */
+	const facts = () => filmFacts(id, title, year, original || title);
 	if (source === 'Vixsrc') {
 		const fast = await vixsrcCatalogHas(kind, id);
 		if (fast === null) return 'not ready';
@@ -511,6 +598,10 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
 				return Boolean(await riveStream(riveShareKey(full)));
 			}
+			case 'HydraHD': {
+				const full = { type: kind, id, season: kind === 'tv' ? 1 : 0, episode: kind === 'tv' ? 1 : 0 };
+				return Boolean(await hydrahdStream(hydrahdShareKey(full)));
+			}
 			case 'Vixsrc': {
 				const fast = await vixsrcCatalogHas(kind, id);
 				if (fast !== null) return fast;
@@ -522,14 +613,19 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'Xumo Play': return onXumo(title, kind, year, show);
 			case 'Plex': return onPlex(title, kind, year, show);
 			case 'Pluto TV': return onPluto(title, kind, year, show);
+			case 'Library of Congress': return locFilm(id).length > 0;
+			case 'NFB': return onNfb(title, kind, year, kind === 'movie' ? facts() : undefined);
+			case 'ARTE': return onArte(title, kind, year, kind === 'movie' ? facts() : undefined);
 			case 'Internet Archive':
 				if (kind === 'tv') {
-					return hasArchiveSeries(title, year) || (await archiveSeriesFiles(title, year, 8000)).size > 0;
+					if (hasArchiveSeries(title, year)) return true;
+					const series = await show();
+					return Boolean(series && (await archiveSeriesFiles(series, title, year, 8000)).size);
 				}
 				return archiveMovies(title, year).length > 0 ||
 					(await discoveredFilmCopies(id, title, year)).some((copy) => copy.source === 'Internet Archive');
 			case 'YouTube': {
-				const exact = await publisherMatches(title, year, kind);
+				const exact = await publisherMatches(title, year, kind, `${kind}:${id}`);
 				if (exact.some((w) => cachedListing(w.videoId) !== 'unavailable')) return true;
 				if (kind === 'movie') return false;
 				const found = await show();
@@ -547,5 +643,7 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	if (yes) return 'yes';
 	// On the source, but only copy-protected: counted for the source, not for Catalog.
 	if (locked) return 'listed';
-	return refusedLately(source) ? 'refused' : 'no';
+	if (refusedLately(source)) return 'refused';
+	// Failed on the way, or too slow: not a "no", so it's asked again later (Home Alone, 2026-12-13).
+	return sourceUnsure(source, { type: kind, id, season: 1, episode: 1 }) ? 'no answer' : 'no';
 }

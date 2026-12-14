@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import { initialsOf, letterColor } from './avatarColor';
 
@@ -86,8 +87,8 @@
 	function personMenu(event: MouseEvent, person: { id?: number | null; sourceId?: string | null; name: string; photo: string | null }) {
 		const page = person.id || person.sourceId ? href(person) : null;
 		menuItems = [
-			...(page ? [{ label: `Open ${person.name}'s page`, run: () => window.location.assign(page) } as MenuItem] : []),
-			{ label: `Search Browse for ${person.name}`, run: () => window.location.assign(`/browse?cat=actors&q=${encodeURIComponent(person.name)}`) }
+			...(page ? [{ label: `Open ${person.name}'s page`, run: () => void goto(page) } as MenuItem] : []),
+			{ label: `Search Browse for ${person.name}`, run: () => void goto(`/browse?cat=actors&q=${encodeURIComponent(person.name)}`) }
 		];
 		at = menuAt(event, menuItems.length);
 	}
@@ -119,7 +120,7 @@
 							{:else}
 								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
-							<span class="who">{person.name}</span>
+							<span class="who" data-no-translate>{person.name}</span>
 							{#if person.character}<span class="role faint">{person.character}</span>{/if}
 						</a>
 					{:else}
@@ -129,7 +130,7 @@
 							{:else}
 								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
-							<span class="who">{person.name}</span>
+							<span class="who" data-no-translate>{person.name}</span>
 							{#if person.character}<span class="role faint">{person.character}</span>{/if}
 						</div>
 					{/if}

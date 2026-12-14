@@ -68,6 +68,21 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		url: 'https://valencia-app-mds.xumo.com/v2/proxy/channels/list/10006.json',
 		expect: 'json'
 	},
+	'Library of Congress': {
+		// A film's picture, on the server its videos come from (Cicada, 1939).
+		url: 'https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02757922/02757922.gif',
+		expect: 'any'
+	},
+	NFB: {
+		url: 'https://publicapi.nfb.ca/api/v5/works?size=1',
+		expect: 'json',
+		contains: '"items"'
+	},
+	ARTE: {
+		url: 'https://api-cdn.arte.tv/api/emac/v4/en/web/pages/SER/',
+		expect: 'json',
+		contains: '"code":"SER"'
+	},
 	Showbox: {
 		url: 'https://www.showbox.media/search?keyword=shrek',
 		expect: 'html'

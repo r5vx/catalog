@@ -1072,8 +1072,6 @@ export default {
 	"Spoiler": "Pagbubunyag",
 	"Read Access Token": "Token ng pagbasa",
 	"ADB debugging": "Pag-debug ng ADB",
-	"{x} season {y}": "{x} yugto {y}",
-	"{x} Season {y}": "{x} Yugto {y}",
 	// Lines that were left in English (2026-12-11)
 	"broken/unreachable:": "sira/hindi maabot:",
 	"Robot combat": "Labanan ng robot",

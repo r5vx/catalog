@@ -202,7 +202,7 @@
 	{#if tab === 'none'}
 		<p class="faint">These couldn't be matched to anything. They can be added from the Add page by name.</p>
 		<ul class="plain">
-			{#each unmatched as title, i (i)}<li>{title}</li>{/each}
+			{#each unmatched as title, i (i)}<li data-no-translate>{title}</li>{/each}
 		</ul>
 	{:else}
 		{#if tab === 'have'}<p class="faint">Already in your library, so left as they are.</p>{/if}

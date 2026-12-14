@@ -1,10 +1,12 @@
 import { json } from '@sveltejs/kit';
+import { withNicknames } from '$lib/server/friendNicknames';
 import { cloud } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
 
 /**
- * A recommendation's or reply's link and picture are written by whoever sent it (any Catalog user
+ * What friends sent this person: recommendations, lists (`?lists=1`: this Catalog can open them) and
+ * replies to their comments. A recommendation's or reply's link and picture are written by whoever sent it (any Catalog user
  * can reply to a comment), so only a page inside Catalog is kept as the link ("javascript:" or
  * another site would run or open from Home), and only an https picture.
  */
@@ -13,10 +15,10 @@ const httpsPicture = (src: unknown): string | null => (typeof src === 'string' &
 
 export const GET: RequestHandler = async () => {
 	const profile = currentProfile();
-	const res = await cloud<{ items: Record<string, unknown>[]; unread: number }>('/v1/notifications', { profile, timeout: 5_000 });
+	const res = await cloud<{ items: Record<string, unknown>[]; unread: number }>('/v1/notifications?lists=1', { profile, timeout: 5_000 });
 	if (!res.ok || !res.data) return json({ items: [], unread: 0 });
 	const items = (Array.isArray(res.data.items) ? res.data.items : []).map((item) => ({ ...item, href: insideCatalog(item.href), poster: httpsPicture(item.poster) }));
-	return json({ ...res.data, items });
+	return json(withNicknames(profile, { ...res.data, items }));
 };
 
 export const POST: RequestHandler = async ({ request }) => {

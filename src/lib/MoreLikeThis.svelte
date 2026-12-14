@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
+	import { canList, pickLists } from '$lib/listBox.svelte';
 
 	type Suggestion = {
 		source: string;
@@ -85,6 +86,11 @@
 		menu = { x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 220), item };
 	}
 	const closeMenu = () => (menu = null);
+	function toLists() {
+		const { x, y, item } = menu!;
+		pickLists({ key: `${item.source}:${item.sourceId}`, title: item.title, year: item.year, type: watchType(item), poster: item.posterUrl }, { x, y });
+		closeMenu();
+	}
 
 	const watchType = (s: Suggestion) => (s.source === 'tmdb' ? (s.sourceId.startsWith('movie:') ? 'movie' : 'tv') : s.kind === 'Movie' ? 'movie' : 'tv');
 	const watchLink = (s: Suggestion) =>
@@ -146,7 +152,7 @@
 						<div class="poster">
 							{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{:else}<PosterPlaceholder title={item.title} year={item.year} kind={item.kind} />{/if}
 						</div>
-						<span class="name">{item.title}</span>
+						<span class="name" data-no-translate>{item.title}</span>
 						<span class="meta faint">{[item.year, item.why ?? item.kind].filter(Boolean).join(' · ')}</span>
 						{#if item.watched}<span class="mark">Watched</span>{:else if item.watching}<span class="mark">Watching</span>{/if}
 					</a>
@@ -167,6 +173,7 @@
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
 		<button type="button" onclick={() => { goto(watchLink(menu!.item)); closeMenu(); }}>▶ Watch</button>
 		<button type="button" onclick={() => { goto(`/title/${menu!.item.source}/${menu!.item.sourceId}`); closeMenu(); }}>View details</button>
+		{#if canList(`${menu.item.source}:${menu.item.sourceId}`)}<button type="button" onclick={toLists}>Add to a list…</button>{/if}
 		<hr />
 		{#if menu.item.entryId}
 			<button type="button" onclick={() => { goto(`/entry/${menu!.item.entryId}`); closeMenu(); }}>View entry</button>

@@ -2,6 +2,7 @@ import { db } from './db';
 import { currentProfile } from './profile';
 import { mangaChapterLabel, mangaHref, mangaTitleKey, type MangaSource } from '../manga';
 import { mangaCopyLookups, mangaCover } from './mangaCatalog';
+import { mangaDexCover } from './mangaIdentity';
 import { mangaMetadata, cachedMangaMetadata } from './mangaMetadata';
 
 db.exec(`
@@ -64,6 +65,42 @@ export function hideFromContinueReading(series: string): boolean {
 	return true;
 }
 
+/* ---- one row per manga in manga_added */
+
+type AddedRow = { series: string; year: number | null; title: string; cover: string | null; metadata: number | null; status: string; added_at: number };
+/** Every row a manga was added under, newest first. */
+const addedUnder = (profile: number, name: string) => db.prepare(`
+	SELECT series, json_extract(series, '$[1]') AS year, title, cover, metadata, status, added_at FROM manga_added
+	WHERE profile=? AND json_extract(series, '$[0]')=? ORDER BY added_at DESC, rowid DESC
+`).all(profile, name) as AddedRow[];
+
+/** One row in the place of `rows` (the same manga), keeping the day it was first added. */
+function saveAdded(profile: number, name: string, rows: AddedRow[], one: Omit<AddedRow, 'series' | 'added_at'>) {
+	db.exec('BEGIN');
+	try {
+		const drop = db.prepare('DELETE FROM manga_added WHERE profile=? AND series=?');
+		for (const row of rows) drop.run(profile, row.series);
+		db.prepare('INSERT INTO manga_added (profile, series, title, cover, metadata, status, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+			profile, JSON.stringify([name, one.year, '']), one.title,
+			one.cover ?? rows.find((row) => row.cover)?.cover ?? null,
+			one.metadata ?? rows.find((row) => row.metadata)?.metadata ?? null,
+			one.status, Math.min(Date.now(), ...rows.map((row) => row.added_at))
+		);
+		db.exec('COMMIT');
+	} catch (error) {
+		db.exec('ROLLBACK');
+		throw error;
+	}
+}
+
+// Added twice before 2026-12-12, once with its year and once without: one row, with the status that
+// was showing. (Two different years are two manga, and are left alone.)
+for (const { profile, name } of db.prepare("SELECT profile, json_extract(series, '$[0]') AS name FROM manga_added GROUP BY 1, 2 HAVING COUNT(*) > 1").all() as { profile: number; name: string }[]) {
+	const rows = addedUnder(profile, name);
+	const years = [...new Set(rows.map((row) => row.year).filter((year) => year !== null))];
+	if (years.length < 2) saveAdded(profile, name, rows, { ...rows[0], year: years[0] ?? null });
+}
+
 type Progress = { chapter: string; source: MangaSource; edition: string; page: number; finished: number };
 type MangaProgressArt = { cover?: string; label?: string; pageCount?: number; metadata?: number };
 const seriesKey = (title: string, year: number | undefined, edition: string | undefined) =>
@@ -92,11 +129,37 @@ function seriesToSave(title: string, year: number | undefined, edition: string |
 	return stored.includes(own) ? own : (stored[0] ?? own);
 }
 
+const nameOf = (series: string) => (JSON.parse(series) as [string])[0];
+
+/**
+ * A manga read under two keys (with its year and without it, before 4.16) is one manga: the newest
+ * of its rows (`rows` come newest first). Two different years are two manga.
+ */
+function oncePerManga<T extends { series: string }>(rows: T[]): T[] {
+	const keyOf = (series: string) => {
+		const [name, year, edition] = JSON.parse(series) as [string, number | null, string];
+		return { key: JSON.stringify([name, edition]), year };
+	};
+	const years = new Map<string, Set<number>>();
+	for (const row of rows) {
+		const { key, year } = keyOf(row.series);
+		if (!years.has(key)) years.set(key, new Set());
+		if (year !== null) years.get(key)!.add(year);
+	}
+	const seen = new Set<string>();
+	return rows.filter((row) => {
+		const { key, year } = keyOf(row.series);
+		if (years.get(key)!.size > 1) return year !== null;
+		return !seen.has(key) && Boolean(seen.add(key));
+	});
+}
+
+/** How many manga the Library shows (mangaLibraryEntries): read ones, then added ones not read yet. */
 export function mangaReadingCount(): number {
-	const row = db
-		.prepare('SELECT COUNT(*) AS n FROM (SELECT series FROM manga_progress WHERE profile=? UNION SELECT series FROM manga_added WHERE profile=?)')
-		.get(currentProfile(), currentProfile()) as { n?: number } | undefined;
-	return Number(row?.n ?? 0);
+	const series = (table: string) => db.prepare(`SELECT DISTINCT series FROM ${table} WHERE profile=?`).all(currentProfile()) as { series: string }[];
+	const read = oncePerManga(series('manga_progress'));
+	const names = new Set(read.map((row) => nameOf(row.series)));
+	return read.length + series('manga_added').filter((row) => !names.has(nameOf(row.series))).length;
 }
 
 /** Statuses a manga can have in the library (the library's own words; the page says Reading for watching). */
@@ -164,13 +227,17 @@ export function markMangaReadUpTo(
 
 /** Adds a manga to the library without reading it here (Add page). */
 export function addManga(title: string, year: number | undefined, cover: string | undefined, metadata: number | undefined, status: MangaAddStatus) {
-	db.prepare(`
-		INSERT INTO manga_added (profile, series, title, cover, metadata, status, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(profile, series) DO UPDATE SET title=excluded.title, cover=COALESCE(excluded.cover, cover),
-			metadata=COALESCE(excluded.metadata, metadata), status=excluded.status
-	`).run(currentProfile(), seriesKey(title, year, undefined), title, cover ?? null, metadata ?? null, status, Date.now());
-	if (NOT_READING.includes(status)) keepOffContinueReading(mangaTitleKey(title));
-	else allowInContinueReading(mangaTitleKey(title));
+	const profile = currentProfile();
+	const name = mangaTitleKey(title);
+	// The same manga comes with its year from Browse and without it from a friend's card. Each made a
+	// row of its own: it showed twice in the library, and a new status lost to the other row's (2026-12-12).
+	const rows = addedUnder(profile, name);
+	const known = year ?? rows.find((row) => row.year !== null)?.year ?? null;
+	saveAdded(profile, name, rows.filter((row) => row.year === null || row.year === known), {
+		year: known, title, cover: cover ?? null, metadata: metadata ?? null, status
+	});
+	if (NOT_READING.includes(status)) keepOffContinueReading(name);
+	else allowInContinueReading(name);
 }
 
 /** Title keys (mangaTitleKey) of every manga in the library, read or only added: for "In your library". */
@@ -187,9 +254,20 @@ export function mangaInLibraryKeys(): Set<string> {
 	return keys;
 }
 
+/** For marking a manga that's in the library where it's listed elsewhere: their names (mangaTitleKey) and AniList numbers. */
+export function mangaInLibrary(): { names: string[]; ids: number[] } {
+	const profile = currentProfile();
+	const ids = db.prepare(`
+		SELECT metadata AS id FROM manga_added WHERE profile=? AND metadata IS NOT NULL
+		UNION SELECT a.metadata FROM manga_progress_art a JOIN manga_progress p ON p.profile=a.profile AND p.series=a.series
+			WHERE a.profile=? AND a.metadata IS NOT NULL
+	`).all(profile, profile) as { id: number }[];
+	return { names: [...mangaInLibraryKeys()], ids: ids.map((row) => row.id) };
+}
+
 /** List of the current profile's manga/webtoons for the Library grid (All + Manga & Webtoons tab). */
 export async function mangaLibraryEntries() {
-	const rows = db.prepare(`
+	const rows = oncePerManga(db.prepare(`
 		WITH ranked AS (
 			SELECT profile, series, chapter, page, finished, source, edition, updated_at,
 				ROW_NUMBER() OVER (PARTITION BY series ORDER BY updated_at DESC, rowid DESC) AS rank
@@ -198,7 +276,7 @@ export async function mangaLibraryEntries() {
 		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, r.updated_at, a.title, a.cover, a.label, a.metadata
 		FROM ranked r LEFT JOIN manga_progress_art a USING (profile, series, chapter)
 		WHERE r.rank=1 ORDER BY r.updated_at DESC
-	`).all(currentProfile()) as (ContinueRow & { updated_at?: number | string })[];
+	`).all(currentProfile()) as (ContinueRow & { updated_at?: number | string })[]);
 	const picked = mangaStatusByKey();
 	const read = await Promise.all(rows.map(async (row, idx) => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
@@ -241,7 +319,7 @@ export async function mangaLibraryEntries() {
 			link: href
 		};
 	}));
-	return [...read, ...addedMangaEntries(read.length, new Set(read.map((m) => mangaTitleKey(m.title))))];
+	return [...read, ...addedMangaEntries(read.length, new Set([...rows.map((row) => nameOf(row.series)), ...read.map((m) => mangaTitleKey(m.title))]))];
 }
 
 /** Manga added but not read here yet, as library cards (after the ones being read). */
@@ -249,11 +327,8 @@ function addedMangaEntries(after: number, readKeys: Set<string>) {
 	const rows = db
 		.prepare('SELECT series, title, cover, metadata, status, added_at FROM manga_added WHERE profile=? ORDER BY added_at DESC')
 		.all(currentProfile()) as { series: string; title: string; cover: string | null; metadata: number | null; status: string; added_at: number }[];
-	const read = new Set(
-		(db.prepare('SELECT DISTINCT series FROM manga_progress WHERE profile=?').all(currentProfile()) as { series: string }[]).map((r) => r.series)
-	);
 	return rows
-		.filter((row) => !read.has(row.series) && !readKeys.has(mangaTitleKey(row.title)))
+		.filter((row) => !readKeys.has(nameOf(row.series)) && !readKeys.has(mangaTitleKey(row.title)))
 		.map((row, idx) => {
 			const [, year] = JSON.parse(row.series) as [string, number | null, string];
 			const cached = cachedMangaMetadata(row.title, year ?? undefined, row.metadata ?? undefined);
@@ -396,9 +471,16 @@ export function saveMangaProgress(title: string, year: number | undefined, editi
 	`).run(profile, series, progress.chapter, title, art.cover ?? null, art.label ?? null, art.pageCount ?? null, art.metadata ?? null);
 }
 
+/** The furthest chapter of a manga that's been read or opened (0 when none), whichever edition it was read in. */
+export function furthestRead(series: string): number {
+	const rows = db.prepare("SELECT chapter FROM manga_progress WHERE profile=? AND json_extract(series, '$[0]')=json_extract(?, '$[0]') AND chapter LIKE 'number:%'")
+		.all(currentProfile(), series) as { chapter: string }[];
+	return Math.max(0, ...rows.map((row) => Number(row.chapter.slice(7)) || 0));
+}
+
 type ContinueRow = Progress & { series: string; title?: string; cover?: string; label?: string; page_count?: number; metadata?: number };
 export function continueReading() {
-	const latest = db.prepare(`
+	const latest = oncePerManga(db.prepare(`
 		WITH ranked AS (
 			SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.series ORDER BY p.updated_at DESC, p.rowid DESC) AS rank
 			FROM manga_progress p WHERE p.profile=?
@@ -406,8 +488,8 @@ export function continueReading() {
 		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, a.title, a.cover, a.label, a.page_count, a.metadata
 		FROM ranked r LEFT JOIN manga_progress_art a USING (profile, series, chapter)
 		LEFT JOIN manga_reading_off o ON o.profile=r.profile AND o.name=json_extract(r.series, '$[0]')
-		WHERE r.rank=1 AND (o.off_at IS NULL OR r.updated_at > o.off_at) ORDER BY r.updated_at DESC LIMIT 16
-	`).all(currentProfile()) as ContinueRow[];
+		WHERE r.rank=1 AND (o.off_at IS NULL OR r.updated_at > o.off_at) ORDER BY r.updated_at DESC
+	`).all(currentProfile()) as ContinueRow[]).slice(0, 16);
 	return Promise.all(latest.map(async row => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
 		const title = row.title || name.replace(/(^| )\p{L}/gu, char => char.toUpperCase());
@@ -425,6 +507,9 @@ export function continueReading() {
 
 /** A cover address from the page, kept only when it's one of the manga sites' own (as /api/manga POST checks). */
 export function safeMangaCover(cover: unknown): string | undefined {
+	// (Browse loads MangaDex's through Catalog: kept as the cover's own address.)
+	const through = typeof cover === 'string' && /^\/api\/manga\/cover\?id=([0-9a-f-]{36})&file=([\w.%-]{4,160})(?:&|$)/i.exec(cover);
+	if (through) return mangaDexCover(through[1], decodeURIComponent(through[2]));
 	return typeof cover === 'string' && cover.length <= 500 &&
 		/^(?:\/api\/manga\/toonkotsu\/cover\/|https:\/\/(?:s4\.anilist\.co\/file\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/))/.test(cover)
 		? cover

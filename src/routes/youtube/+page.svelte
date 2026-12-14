@@ -141,7 +141,7 @@
 					<ul>
 						{#each accounts as person (person.id)}
 							<li>
-								<span class="who">{person.name}</span>
+								<span class="who" data-no-translate>{person.name}</span>
 								<span class="how">
 									{#if person.busy === 'signin'}Signing in…
 									{:else if person.busy === 'signout'}Signing out…

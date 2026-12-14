@@ -2,6 +2,8 @@ import { THEME_PACK_VALUES } from '$lib/themePacks';
 import { readLook } from '$lib/look';
 import { listCategories } from '$lib/server/db/queries';
 import { readSettings, updateSettings, type Settings } from '$lib/server/settings';
+import { wrappedHidden } from '$lib/server/wrapped';
+import { wrappedSeason } from '$lib/wrapped';
 import { backgroundFrom, clampTo, isOwnPicture, DEFAULT_DIM, MAX_DIM, MAX_BLUR } from '$lib/background';
 import { DEFAULT_ACCENT, isHexColour } from '$lib/accent';
 import { readCustomTheme, CUSTOM_COLOURS } from '$lib/customTheme';
@@ -29,8 +31,11 @@ const VALID_THEMES = ['', 'light', 'dark', 'black', 'midnight', 'forest', 'grape
 
 export const load: PageServerLoad = async () => {
 	const settings = readSettings();
+	const wrappedYear = wrappedSeason();
 
 	return {
+		/** In December and early January: whether Home shows this year's Wrapped. */
+		wrapped: wrappedYear === null ? null : { year: wrappedYear, shown: !wrappedHidden(wrappedYear) },
 		openOn: settings.openOn ?? 'new',
 		accent: (() => {
 			const saved = settings.accentColor ?? '';

@@ -16,6 +16,8 @@
 		exportDay: string | null;
 		titles: { listed: number; ranked: number; lookedUp: number; films: number; shows: number; eligible?: number; eligibleAnime?: number; eligibleAnimeTv?: number };
 		sources: SourceCount[];
+		/** Sources gone through by their own whole list: every title is covered, though few were asked about. */
+		coversAll?: string[];
 		bands: { from: number; to: number | null; asked: number; has: number }[];
 		extras: { source: string; count: number }[];
 		sizes: { source: string; what: string; n: number }[];
@@ -302,11 +304,15 @@
 							{#if s.listed}<span class="faint small sub" title="On {s.source}, but only copy-protected, which Catalog can't play">+{nf(s.listed)} protected</span>{/if}
 						</td>
 						<td class="num">
-							{s.asked === null ? '' : nf(s.asked)}
-							{#if isToday && s.asked !== null && eligibleLabel(s.source, s.asked)}<span class="faint small sub">{eligibleLabel(s.source, s.asked)}</span>{/if}
+							{#if report?.coversAll?.includes(s.source)}
+								All<span class="faint small sub">through its own list</span>
+							{:else}
+								{s.asked === null ? '' : nf(s.asked)}
+								{#if isToday && s.asked !== null && eligibleLabel(s.source, s.asked)}<span class="faint small sub">{eligibleLabel(s.source, s.asked)}</span>{/if}
+							{/if}
 						</td>
 						<td class="num">
-							{#if whole}{nf(whole)}<span class="faint small sub">{pct(s.has + (s.listed ?? 0), whole)} found so far</span>{:else}<span class="faint">—</span>{/if}
+							{#if whole}{nf(whole)}<span class="faint small sub">{pct(s.has + (s.listed ?? 0), whole)} {report?.coversAll?.includes(s.source) ? 'of it is on TMDB' : 'found so far'}</span>{:else}<span class="faint">—</span>{/if}
 						</td>
 						<td class="faint small state">
 							{stateOf(s)}
@@ -324,7 +330,7 @@
 		</table>
 		</div>
 		<p class="faint small">
-			Showbox, 7Movies, Movy, Vidfast, Rive and Vixsrc are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.
+			Showbox, 7Movies, Movy, Vidfast, Rive, Vixsrc and HydraHD are checked through Catalog's own desktop session at a slower pace so they don't get in the way of playback.
 		</p>
 
 		{#if report?.bands.length}

@@ -4,8 +4,8 @@
  *
  * This computer keeps one socket open to its own "bell" at the meeting point (GET /v1/push; the
  * Bell class in cloud/src/worker.js). A whisper to someone here, or a change in a room someone here
- * is in, rings it with only "something new": `{ t: 'msg', to: <account>, id }` or
- * `{ t: 'room', code }`. Nothing private comes down it; the pages then ask as they always did, at
+ * is in, rings it with only "something new": `{ t: 'msg', to: <account>, id }`, `{ t: 'room', code }`,
+ * or `{ t: 'notice', to }` (a list, a recommendation or a reply, src/lib/notices.svelte.ts). Nothing private comes down it; the pages then ask as they always did, at
  * once. Pages hear it through /api/online/news (src/routes/api/online/news/+server.ts).
  *
  * While the socket is open (`pushLive`), the pages' own looks slow to a safety look now and then;
@@ -20,7 +20,7 @@
  */
 import { onlineServerInfo, pushAddress } from './online';
 
-export type News = { t: 'msg'; to: string; id: number } | { t: 'room'; code: string } | { t: 'live'; live: boolean } | { t: 'resync' };
+export type News = { t: 'msg'; to: string; id: number } | { t: 'room'; code: string } | { t: 'notice'; to: string } | { t: 'live'; live: boolean } | { t: 'resync' };
 
 const PING_EVERY = 50_000;
 /** Nothing heard for this long (not even "pong"): the line is gone. */
@@ -174,6 +174,7 @@ async function connect(): Promise<void> {
 			const news = JSON.parse(data) as News;
 			if (news?.t === 'msg' && typeof news.to === 'string') tell({ t: 'msg', to: news.to, id: Number(news.id) || 0 });
 			else if (news?.t === 'room' && typeof news.code === 'string') tell({ t: 'room', code: news.code });
+			else if (news?.t === 'notice' && typeof news.to === 'string') tell({ t: 'notice', to: news.to });
 		} catch {}
 	};
 	ws.onerror = () => {};

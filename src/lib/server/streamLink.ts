@@ -8,7 +8,7 @@ import { getStreamUrl, invalidateStreamCache } from './showbox';
 import { readSettings } from './settings';
 import { aniwaveStream, parseAniwaveShareKey } from './sources/aniwave';
 import { vidriftStream, parseVidriftShareKey } from './sources/vidrift';
-import { movyStream, parseMovyShareKey } from './sources/movy';
+import { movyCopyName, movyStream, parseMovyShareKey } from './sources/movy';
 import { hianimeStream, parseHianimeShareKey } from './sources/hianime';
 import { vidfastStream, parseVidfastShareKey } from './sources/vidfast';
 import { riveStream, parseRiveShareKey } from './sources/rive';
@@ -18,6 +18,10 @@ import { animesugeStream, parseAnimesugeShareKey } from './sources/animesuge';
 import { xumoStream, parseXumoShareKey } from './sources/xumo';
 import { archiveStream } from './sources/archive';
 import { discoveredArchiveStream } from './sources/freeFilms';
+import { locStream } from './sources/libraryOfCongress';
+import { nfbStream, parseNfbShareKey } from './sources/nfb';
+import { arteStream, parseArteShareKey } from './sources/arte';
+import { hydrahdStream, parseHydrahdShareKey } from './sources/hydrahd';
 import { tubiStream, parseTubiShareKey } from './sources/tubi';
 import { plexStream, parsePlexShareKey } from './sources/plex';
 import { plutoStream, parsePlutoShareKey } from './sources/pluto';
@@ -46,7 +50,9 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 		!result.url.includes('&copy=') &&
 		!result.url.includes('&direct=1') &&
 		/^[a-z0-9_-]+:/i.test(shareKey) &&
-		!shareKey.startsWith('debrid:')
+		!shareKey.startsWith('debrid:') &&
+		// (The Library of Congress gives so much in all, however many pieces are asked for at once.)
+		!shareKey.startsWith('loc:')
 	) {
 		result.url += `&copy=${encodeURIComponent(shareKey)}`;
 	}
@@ -55,6 +61,27 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 
 async function resolveStreamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
 	if (shareKey.startsWith('archive:')) return { url: archiveStream(shareKey, fid) || discoveredArchiveStream(shareKey, fid) };
+	// The Library of Congress (sources/libraryOfCongress.ts): its MP4, or its playlist through the relay.
+	if (shareKey.startsWith('loc:')) {
+		const url = await locStream(shareKey, refresh);
+		return url ? { url } : { url: '', debug: await nothingFrom('Library of Congress', 'The Library of Congress no longer has this') };
+	}
+	if (parseNfbShareKey(shareKey)) {
+		const url = await nfbStream(shareKey, refresh);
+		if (url) {
+			trustVideoHost(url, 'nfb');
+			return { url: `/api/watch/relay?u=${encodeURIComponent(url)}` };
+		}
+		return { url: '', debug: await nothingFrom('NFB', "NFB couldn't play this right now") };
+	}
+	if (parseArteShareKey(shareKey)) {
+		const url = await arteStream(shareKey, refresh);
+		if (url) {
+			trustVideoHost(url, 'arte');
+			return { url: `/api/watch/relay?u=${encodeURIComponent(url)}` };
+		}
+		return { url: '', debug: await nothingFrom('ARTE', "ARTE couldn't play this right now") };
+	}
 	// Another source's file: its share key says which show, episode and version. Its video
 	// comes through Catalog's relay, so it plays anywhere Catalog does (phone and TV too).
 	const aniwave = parseAniwaveShareKey(shareKey);
@@ -84,7 +111,7 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 	if (parseMovyShareKey(shareKey)) {
 		const playlist = await movyStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Movy', 'Movy has nothing for this right now') };
-		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(shareKey)}` };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(movyCopyName(shareKey))}` };
 	}
 
 	// Vidfast: found by its own page, out of sight (sources/vidfast.ts); played through the relay.
@@ -105,6 +132,13 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 	if (parseVixsrcShareKey(shareKey)) {
 		const playlist = await vixsrcStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Vixsrc', 'Vixsrc has nothing for this right now') };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
+	}
+
+	// HydraHD: embed servers picked from its AJAX endpoint, played through the relay.
+	if (parseHydrahdShareKey(shareKey)) {
+		const playlist = await hydrahdStream(shareKey, refresh);
+		if (!playlist) return { url: '', debug: await nothingFrom('HydraHD', 'HydraHD has nothing for this right now') };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
 	}
 

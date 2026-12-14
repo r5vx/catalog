@@ -100,6 +100,8 @@
 			</div>
 		{:else if currentStyle === 'slash'}
 			<h1 class="masthead-title"><span class="masthead-slash" aria-hidden="true"></span>{title}</h1>
+		{:else if currentStyle === 'neon'}
+			<h1 class="masthead-title">{title}<span class="neon-pulse" aria-hidden="true">{title}</span></h1>
 		{:else}
 			<h1 class="masthead-title">{title}</h1>
 		{/if}
@@ -175,9 +177,28 @@
 
 	/* 1. Neon Sign Glow (works cleanly on dark & light themes via var(--ink) + theme-aware shadow) */
 	.style-neon .masthead-title {
+		position: relative;
 		text-shadow:
-			0 0 8px color-mix(in srgb, var(--neon) 80%, transparent),
-			0 0 22px color-mix(in srgb, var(--neon) 52%, transparent);
+			0 0 6px color-mix(in srgb, var(--neon) 75%, transparent),
+			0 0 18px color-mix(in srgb, var(--neon) 48%, transparent);
+	}
+	/*
+	 * The glow's pulse: a brighter one over it, fading in and out. Changing the glow itself made the
+	 * page lay itself out again on every frame, for as long as Browse was open (15% of a processor
+	 * core, 2026-12-12); a fade is the graphics card's work alone.
+	 */
+	.neon-pulse {
+		position: absolute;
+		inset: 0;
+		padding: inherit;
+		color: transparent;
+		text-shadow:
+			0 0 10px color-mix(in srgb, var(--neon) 70%, transparent),
+			0 0 26px color-mix(in srgb, var(--neon) 60%, transparent),
+			0 0 40px color-mix(in srgb, var(--neon) 30%, transparent);
+		opacity: 0;
+		pointer-events: none;
+		user-select: none;
 		animation: browseNeonPulse 3.4s ease-in-out infinite alternate;
 	}
 	.masthead-bar {
@@ -195,7 +216,10 @@
 		text-shadow:
 			0 0 10px color-mix(in srgb, var(--neon) 38%, transparent),
 			0 1px 0 color-mix(in srgb, var(--paper) 80%, transparent);
-		animation: none;
+	}
+	:global([data-theme='light']) .neon-pulse,
+	:global([data-theme='sepia']) .neon-pulse {
+		display: none;
 	}
 	:global([data-theme='light']) .style-neon .masthead-eyebrow,
 	:global([data-theme='sepia']) .style-neon .masthead-eyebrow {
@@ -205,7 +229,9 @@
 		:global(:root:not([data-theme])) .style-neon .masthead-title {
 			color: color-mix(in srgb, var(--ink) 86%, var(--neon));
 			text-shadow: 0 0 10px color-mix(in srgb, var(--neon) 38%, transparent);
-			animation: none;
+		}
+		:global(:root:not([data-theme])) .neon-pulse {
+			display: none;
 		}
 		:global(:root:not([data-theme])) .style-neon .masthead-eyebrow {
 			color: color-mix(in srgb, var(--neon) 68%, var(--ink));
@@ -338,17 +364,7 @@
 	}
 
 	@keyframes browseNeonPulse {
-		from {
-			text-shadow:
-				0 0 6px color-mix(in srgb, var(--neon) 75%, transparent),
-				0 0 18px color-mix(in srgb, var(--neon) 48%, transparent);
-		}
-		to {
-			text-shadow:
-				0 0 10px color-mix(in srgb, var(--neon) 90%, transparent),
-				0 0 26px color-mix(in srgb, var(--neon) 70%, transparent),
-				0 0 40px color-mix(in srgb, var(--neon) 30%, transparent);
-		}
+		to { opacity: 1; }
 	}
 
 	@keyframes browseChromeShift {
@@ -357,7 +373,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.style-neon .masthead-title,
+		.neon-pulse,
 		.style-chrome .masthead-title {
 			animation: none;
 		}

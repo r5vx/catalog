@@ -21,7 +21,7 @@
 	const active = $derived.by(() => {
 		const path = page.url.pathname;
 		if (path === '/') return page.url.searchParams.get('cat') ?? '';
-		if (path.startsWith('/orders')) return 'orders';
+		if (path.startsWith('/orders') || path.startsWith('/lists/')) return 'orders';
 		if (path.startsWith('/notes')) return 'notes';
 		return '-';
 	});

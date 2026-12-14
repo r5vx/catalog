@@ -43,11 +43,19 @@ interface DebugCookiesResult {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const pending = new Map<string, (result: any) => void>();
+/** Movy lookups whose page is still going through its other servers, by the lookup's id. */
+const movyServers = new Map<string, (servers: { server: string; url: string }[]) => void>();
 
 try {
 	if (typeof process.send === 'function') {
 		process.on('message', (msg: unknown) => {
 			const m = msg as Record<string, unknown>;
+			// (Comes some seconds after the lookup's own answer, which is no longer waited for by then.)
+			if (m?.type === 'movy-servers') {
+				movyServers.get(String(m.id))?.(Array.isArray(m.servers) ? m.servers : []);
+				movyServers.delete(String(m.id));
+				return;
+			}
 			if (m?.id && typeof m.id === 'string' && pending.has(m.id)) {
 				if (m.type === 'febbox-list-result') {
 					pending.get(m.id)!({
@@ -112,7 +120,7 @@ try {
 					pending.delete(m.id);
 				}
 				if (m.type === 'movy-find-result') {
-					pending.get(m.id)!({ url: (m.url as string) ?? '', error: m.error as string | undefined, sources: m.sources as { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] | undefined });
+					pending.get(m.id)!({ url: (m.url as string) ?? '', error: m.error as string | undefined, server: m.server as string | undefined, sources: m.sources as { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] | undefined });
 					pending.delete(m.id);
 				}
 				if (m.type === 'page-answer-result') {
@@ -285,8 +293,17 @@ export function electronSyncCookies(): Promise<CookieSyncResult> {
 /**
  * movy.sx's video playlist for a page of its (electron/main.cjs opens it out of sight and notes
  * what its player asks for). `url` is empty when none came (it hasn't got it, or took too long).
+ *
+ * Movy only: `server` asks one of its servers by name; `onServers` is handed, some seconds after the
+ * answer, every server that has it (the answer's own first).
  */
-export function electronMovyFind(pageUrl: string, signal?: AbortSignal, site: 'movy' | 'vidfast' | 'allanime' | 'rive' | 'vixsrc' | 'animeembed' = 'movy', dub?: string): Promise<{ url: string; error?: string; sources?: { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] }> {
+export function electronMovyFind(
+	pageUrl: string,
+	signal?: AbortSignal,
+	site: 'movy' | 'vidfast' | 'allanime' | 'rive' | 'vixsrc' | 'animeembed' | 'nfb' | 'hydrahd' = 'movy',
+	dub?: string,
+	movy: { server?: string; onServers?: (servers: { server: string; url: string }[]) => void } = {}
+): Promise<{ url: string; error?: string; server?: string; sources?: { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] }> {
 	if (typeof process.send !== 'function') {
 		return Promise.resolve({ url: '', error: 'not in Electron' });
 	}
@@ -294,7 +311,11 @@ export function electronMovyFind(pageUrl: string, signal?: AbortSignal, site: 'm
 	const id = String(++counter);
 	return new Promise((resolve) => {
 		pending.set(id, resolve);
-		process.send!({ type: 'movy-find', id, url: pageUrl, site, dub });
+		if (movy.onServers) {
+			movyServers.set(id, movy.onServers);
+			setTimeout(() => movyServers.delete(id), 200_000).unref?.();
+		}
+		process.send!({ type: 'movy-find', id, url: pageUrl, site, dub, server: movy.server, look: Boolean(movy.onServers) });
 		// Called off (no longer needed, or making way): its window closes, its answer is 'cancelled'.
 		signal?.addEventListener('abort', () => process.send!({ type: 'movy-stop', id }), { once: true });
 		// Its own limit is 45 s, after waiting for its turn (two at once).
@@ -376,6 +397,7 @@ export function electronSiteFetch(
 		}, 25_000);
 	});
 }
+
 
 /**
  * Shows a site's own page in a window on the computer for the person there to pass its security

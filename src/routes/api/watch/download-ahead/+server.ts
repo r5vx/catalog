@@ -1,5 +1,5 @@
 import { json, error } from '@sveltejs/kit';
-import { downloadKindOf, finishedWith, piecesHeld } from '$lib/server/episodeDownloads';
+import { downloadKindOf, finishedWith, leftCopy, piecesHeld } from '$lib/server/episodeDownloads';
 import { downloadCopyAhead } from '$lib/server/downloadAheadAsk';
 import type { RequestHandler } from './$types';
 
@@ -20,6 +20,12 @@ export const GET: RequestHandler = async ({ url }) => {
 /** Watched to the end (?copy=<share key>): its download goes a few minutes after nobody's playing it. */
 export const DELETE: RequestHandler = async ({ url }) => {
 	finishedWith(url.searchParams.get('copy') ?? '');
+	return json({ ok: true });
+};
+
+/** Another copy is playing instead of this one (?copy=<copy>). */
+export const PATCH: RequestHandler = async ({ url }) => {
+	leftCopy(url.searchParams.get('copy') ?? '');
 	return json({ ok: true });
 };
 

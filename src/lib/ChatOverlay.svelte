@@ -7,6 +7,7 @@
 	import { chat, startChat, sendMessage, openChat, markRead, chatNoticeClick, setChatQuiet, inviteRoom, type Message } from '$lib/chat.svelte';
 	import { together, joinRoom, leaveRoom, rejoinKeptRoom, type RoomState } from '$lib/watchTogether.svelte';
 	import { watchHref, wantToWatch } from '$lib/friendLinks';
+	import { noticeRead, notices, noticeSays, type Notice } from '$lib/notices.svelte';
 	import { isTv } from '$lib/tv';
 
 	/**
@@ -305,6 +306,14 @@
 		menu = { at: menuAt(event, items.length), items };
 	}
 
+	function noticeMenu(event: MouseEvent, notice: Notice) {
+		const items: MenuItem[] = [
+			{ label: 'Open', run: () => (void noticeRead(notice.id), goto(notice.href)) },
+			{ label: 'Hide', run: () => (notices.shown = notices.shown.filter((one) => one.id !== notice.id)) }
+		];
+		menu = { at: menuAt(event, items.length), items };
+	}
+
 	/**
 	 * Keeps the corner inside whatever is full screen (the player), so messages show over the
 	 * video there too: a full-screen element shows only what's inside it.
@@ -350,6 +359,23 @@
 			</div>
 		{/if}
 
+		{#if notices.shown.length}
+			<ul class="shown" aria-live="polite">
+				{#each notices.shown as notice (notice.id)}
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<li class="line sent" oncontextmenu={(e) => noticeMenu(e, notice)}>
+						<a href={notice.href || '/new'} onclick={() => void noticeRead(notice.id)}>
+							{#if notice.poster}<img src={notice.poster} alt="" referrerpolicy="no-referrer" />{/if}
+							<span class="sent-words">
+								<span><strong data-no-translate>{notice.from.name}</strong> {noticeSays(notice)}</span>
+								<span class="sent-title" data-no-translate>{notice.title}</span>
+							</span>
+						</a>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
 		{#if !chat.open}
 			<ul class="shown" aria-live="polite">
 				{#each chat.shown as message (message.id)}
@@ -370,7 +396,7 @@
 					{#each people as person (person.id)}
 						<button type="button" class="person" class:on={chat.to === person.id} onclick={() => pickTo(person.id)}>
 							<Avatar name={person.name} rev={person.avatar} id={person.id} size={20} />
-							<span class="who">{person.name}</span>
+							<span class="who" data-no-translate>{person.name}</span>
 							{#if person.unread && chat.to !== person.id}<span class="count">{person.unread}</span>{/if}
 						</button>
 					{/each}
@@ -379,7 +405,7 @@
 				<form onsubmit={send}>
 					<select value={chat.to} onchange={(e) => pickTo(e.currentTarget.value)} aria-label="Send to" onkeydown={boxKey}>
 						{#if together.code}<option value="room">Group</option>{/if}
-						{#each friends as friend (friend.id)}<option value={friend.id}>{friend.name}</option>{/each}
+						{#each friends as friend (friend.id)}<option value={friend.id} data-no-translate>{friend.name}</option>{/each}
 						{#if chat.to && chat.to !== 'room' && !friends.some((one) => one.id === chat.to)}<option value={chat.to}>{chat.toName}</option>{/if}
 						{#if !together.code && !friends.length}<option value="">Nobody yet</option>{/if}
 					</select>
@@ -481,8 +507,36 @@
 		animation: in 0.18s ease-out, out 0.6s ease-in 6.4s forwards;
 	}
 
-	.line.whisper strong {
+	.line:is(.whisper, .sent) strong {
 		color: var(--accent);
+	}
+
+	/* What a friend sent: its poster, who, and what. Pressed, it opens. */
+	.sent {
+		padding: 0;
+	}
+	.sent a {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 7px 14px 7px 7px;
+		color: inherit;
+		text-decoration: none;
+	}
+	.sent img {
+		flex: none;
+		width: 34px;
+		height: 51px;
+		object-fit: cover;
+		border-radius: var(--radius-sm);
+	}
+	.sent-words {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.sent-title {
+		font-weight: 600;
 	}
 
 	.line.mine {

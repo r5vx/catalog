@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { readableLogo } from '$lib/readableLogo';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
+	import AddToList from '$lib/AddToList.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
@@ -364,6 +366,8 @@
 		await invalidateAll();
 	}
 	function openBackdropMenu(event: MouseEvent) {
+		// Something on the header (a source, an open menu) already took this right-click.
+		if (event.defaultPrevented) return;
 		backdropItems = [
 			...TITLE_BACKDROP_SIZES.map((s) => ({
 				label: `${backdropSize === s.key ? '✓ ' : ''}Backdrop: ${s.label}`,
@@ -420,14 +424,14 @@
 		<div class="meta">
 			{#if page.data.homeLogos !== false && heroLogo}
 				<div class="logo-title-row">
-					<img class="title-logo" src={heroLogo} alt={entry.title} />
+					<img class="title-logo" src={heroLogo} alt={entry.title} data-logo-wait use:readableLogo={{ src: heroLogo }} />
 					<button type="button" class="copy-title-btn" onclick={() => navigator.clipboard?.writeText(entry.title).catch(() => {})} title="Copy title: {entry.title}" aria-label="Copy title">
-						{entry.title}
+						<span data-no-translate>{entry.title}</span>
 						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
 					</button>
 				</div>
 			{:else}
-				<h1>{entry.title}</h1>
+				<h1 data-no-translate>{entry.title}</h1>
 			{/if}
 			<p class="facts-line tabular">{facts.join(' · ')}</p>
 
@@ -466,6 +470,7 @@
 				{#if watchAvailable === true}
 					<DownloadTitle title={entry.title} type={watchType} year={entry.year} poster={entry.posterUrl} />
 				{/if}
+				<AddToList title={{ key: `${entry.source}:${entry.sourceId ?? ''}`, title: entry.title, year: entry.year, type: watchType, poster: entry.posterUrl }} />
 				{#if data.mangaSource}
 					{#await data.mangaSource then linkedManga}
 						{#if linkedManga}

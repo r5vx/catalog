@@ -2,6 +2,8 @@ import { tmdbGet, type TmdbItem } from '../metadata/tmdb';
 import inventory from './official-works.json';
 import filmRise from './filmrise-works.json';
 import studio from './studio-works.json';
+// Whole series on other countries' channels, placed on TMDB by scripts/dev/channel-series.mjs.
+import world from './world-works.json';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FileOption } from '../showbox';
 import { cachedListing } from './videoListing';
@@ -9,9 +11,11 @@ import { cachedListing } from './videoListing';
 export interface OfficialWork {
 	videoId: string; title: string; type: string; channel: string; uploadTitle: string;
 	collectionOnly?: boolean; desktopVerified?: boolean;
+	/** What it's spoken in, when not English: the player's Sources list says so. */
+	language?: string;
 	year?: number | null; season?: number | null; episode?: number | null; episodeTitle?: string | null; tmdbId?: number; tmdbEpisodeId?: number; playlistId?: string | null;
 }
-export const works: OfficialWork[] = [...inventory, ...filmRise, ...studio];
+export const works: OfficialWork[] = [...inventory, ...filmRise, ...studio, ...world];
 const byId = new Map(works.map(w => [w.videoId, w]));
 const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 const releaseKey = (title: string, year: string | number, type: string) => JSON.stringify([clean(title), Number(year), type]);
@@ -24,6 +28,16 @@ for (const w of works) {
 	if (!releases.has(key)) releases.set(key, []);
 	releases.get(key)!.push(w);
 }
+/** Rows already placed on a TMDB title, by it ("tv:95956"): TMDB renames series, so their name alone isn't enough. */
+const placedOn = new Map<string, OfficialWork[]>();
+for (const w of works) {
+	if (!w.tmdbId || !w.year || w.collectionOnly) continue;
+	const key = `${w.type === 'episode' ? 'tv' : 'movie'}:${w.tmdbId}`;
+	if (!placedOn.has(key)) placedOn.set(key, []);
+	placedOn.get(key)!.push(w);
+}
+/** Those titles, for the inventory. */
+export const placedTitles = () => [...placedOn.keys()].map((key): ['movie' | 'tv', number] => [key.startsWith('tv:') ? 'tv' : 'movie', Number(key.split(':')[1])]);
 const candidates = (title: string, year: string | number, type: string) => releases.get(releaseKey(title, year, type)) ?? [];
 export function officialInventoryCounts() {
 	const movies = new Set<string>();
@@ -76,9 +90,10 @@ export function placeEpisode(w: OfficialWork, episodes: Episode[]) {
 
 /** The inventory is evidence, not a library. A unique TMDB release must own each returned source. */
 export async function publisherMatches(title: string, year: string | number, type: string, expected?: string): Promise<Matched[]> {
-	const rows = candidates(title, year, type);
+	const named = candidates(title, year, type);
+	const rows = named.length || !expected ? named : (placedOn.get(expected) ?? []);
 	if (!rows.length) return [];
-	const key = 'publisher-match-v5|' + releaseKey(title, year, type) + '|' + rows.length;
+	const key = 'publisher-match-v6|' + releaseKey(title, year, type) + '|' + rows.length;
 	let job = jobs.get(key);
 	if (!job) {
 		job = (async () => {
@@ -93,11 +108,14 @@ export async function publisherMatches(title: string, year: string | number, typ
 			const cache = getOrderCache(key);
 			if (cache && Date.now() - cache.at < 86400000) return hydrate(cache.value as Result);
 			const y = String(year);
-			const search = await tmdbGet<{ results: TmdbItem[]; total_pages?: number }>(`/search/${type}`, { query: title, [type === 'movie' ? 'year' : 'first_air_date_year']: y });
-			if (!search?.results || (search.total_pages ?? 1) > 1) return [];
-			const hits = search.results.filter(h => (h.release_date || h.first_air_date)?.slice(0,4) === y && [h.title,h.name,h.original_title,h.original_name].some(n => n && clean(n) === clean(title)));
-			if (hits.length !== 1) return [];
-			const hit = hits[0];
+			// (Rows already placed on one TMDB title say which of several same-named ones it is.)
+			const own = new Set(rows.map(w => w.tmdbId));
+			const known = own.size === 1 ? [...own][0] : undefined;
+			const search = known ? null : await tmdbGet<{ results: TmdbItem[]; total_pages?: number }>(`/search/${type}`, { query: title, [type === 'movie' ? 'year' : 'first_air_date_year']: y });
+			if (!known && (!search?.results || (search.total_pages ?? 1) > 1)) return [];
+			const hits = (search?.results ?? []).filter(h => (h.release_date || h.first_air_date)?.slice(0,4) === y && [h.title,h.name,h.original_title,h.original_name].some(n => n && clean(n) === clean(title)));
+			const hit = known ? await tmdbGet<TmdbItem>(`/${type}/${known}`) : hits.length === 1 ? hits[0] : undefined;
+			if (!hit) return [];
 			const matchingRows = rows.filter(w => !w.tmdbId || w.tmdbId === hit.id);
 			if (!matchingRows.length) return [];
 			const r: Result = { tmdb: `${type}:${hit.id}`, poster: hit.poster_path ? `https://image.tmdb.org/t/p/w342${hit.poster_path}` : '', places: [] };
@@ -153,7 +171,7 @@ export function confirmNative(w: OfficialWork) {
 export function officialFile(w: OfficialWork): FileOption {
 	let n = 2166136261;
 	for (const c of w.videoId) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
-	return { fid: -1_000_000 - (n & 0x3fffffff), quality: '', size: '', name: w.uploadTitle, source: `YouTube · ${w.channel}`, shareKey: `channel:${w.videoId}` };
+	return { fid: -1_000_000 - (n & 0x3fffffff), quality: '', size: '', name: w.uploadTitle, source: `YouTube · ${w.channel}`, ...(w.language ? { language: w.language } : {}), shareKey: `channel:${w.videoId}` };
 }
 export async function officialMovies(title: string, year: string, tmdbId: number) {
 	const rows = await publisherMatches(title, year, 'movie', `movie:${tmdbId}`);

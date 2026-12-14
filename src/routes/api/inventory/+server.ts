@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { INVENTORY_SOURCES, inventoryCheck } from '$lib/server/availability';
+import { ownTitles } from '$lib/server/inventoryOwn';
 import { tmdbGet } from '$lib/server/metadata/tmdb';
 import { liveChannels } from '$lib/server/sources/daddylive';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
@@ -8,6 +9,9 @@ import { officialInventoryCounts } from '$lib/server/sources/official';
 import { tubiCatalogCounts } from '$lib/server/sources/tubi';
 import { xumoCatalogCounts } from '$lib/server/sources/xumo';
 import { kaaCatalogCount } from '$lib/server/sources/kickassanime';
+import { locCatalogCounts } from '$lib/server/sources/libraryOfCongress';
+import { nfbCatalogCounts } from '$lib/server/sources/nfb';
+import { arteCatalogCounts } from '$lib/server/sources/arte';
 import type { RequestHandler } from './$types';
 
 /**
@@ -55,10 +59,12 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		});
 	}
 
+	if (ask.do === 'own') return json({ titles: await ownTitles(String(ask.source)) });
+
 	if (ask.do === 'check') {
 		const kind = ask.kind === 'tv' ? 'tv' : 'movie';
 		try {
-			const answer = await inventoryCheck(String(ask.source), kind, Number(ask.id), String(ask.title), String(ask.year ?? ''), Boolean(ask.anime), String(ask.imdb ?? ''));
+			const answer = await inventoryCheck(String(ask.source), kind, Number(ask.id), String(ask.title), String(ask.year ?? ''), Boolean(ask.anime), String(ask.imdb ?? ''), String(ask.original ?? ''));
 			return json({ answer });
 		} catch (e) {
 			return json({ answer: 'error', why: e instanceof Error ? e.message : String(e) });
@@ -84,14 +90,16 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			const webtoonCount = krCount + cnCount;
 			return { mangaCount, webtoonCount, atsuCount, total: mangaCount + webtoonCount };
 		};
-		const [daddy, pluto, replays, tubi, xumo, mangaStats, kaa] = await Promise.allSettled([
+		const [daddy, pluto, replays, tubi, xumo, mangaStats, kaa, nfb, arte] = await Promise.allSettled([
 			liveChannels(),
 			plutoLiveGuide(),
 			replayList(),
 			tubiCatalogCounts(),
 			xumoCatalogCounts(),
 			mangaTotals(),
-			kaaCatalogCount()
+			kaaCatalogCount(),
+			nfbCatalogCounts(90_000),
+			arteCatalogCounts(90_000)
 		]);
 		const value = <T>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : undefined);
 		const m = value(mangaStats);
@@ -104,6 +112,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			catalogs: {
 				Tubi: value(tubi) ?? null,
 				'Xumo Play': value(xumo) ?? null,
+				'Library of Congress': locCatalogCounts(),
+				NFB: value(nfb) ?? null,
+				ARTE: value(arte) ?? null,
 				YouTube: officialInventoryCounts(),
 				'Manga & Webtoons': m && m.total > 0
 					? { manga: m.mangaCount, webtoons: m.webtoonCount, total: m.total }

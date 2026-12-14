@@ -193,7 +193,7 @@
 					>
 						<span class="art"><GameArt sport={item.sport} poster={item.poster} /></span>
 						<span class="kind">{item.game || item.channel || item.sport}</span>
-						<strong title={item.title}>{item.title}</strong>
+						<strong title={item.title} data-no-translate>{item.title}</strong>
 						<small>{item.line}</small>
 						{#if item.from === 'recent' && item.condensed}<small>Condensed, {item.condensed} min</small>{/if}
 					</a>

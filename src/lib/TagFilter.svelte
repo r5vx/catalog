@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { nameMatches } from './searchKey';
+
 	type Tag = { id: number; name: string; kind: string; count: number };
 
 	type Props = {
+		/** The tags currently applied, for their names. The rest are asked for when the menu opens. */
 		tags: Tag[];
 		/** Tag ids currently applied. */
 		selected: number[];
@@ -11,7 +14,26 @@
 		onyearchange?: (from: string, to: string) => void;
 	};
 
-	let { tags, selected, onchange, yearFrom = null, yearTo = null, onyearchange }: Props = $props();
+	let { tags: applied, selected, onchange, yearFrom = null, yearTo = null, onyearchange }: Props = $props();
+
+	let all = $state<Tag[] | null>(null);
+	let failed = $state(false);
+	let asking: Promise<void> | null = null;
+	/** Asked as soon as the button is pointed at, so the list is mostly there when the menu opens. */
+	function askForTags() {
+		if (all) return;
+		failed = false;
+		asking ??= fetch('/api/tags')
+			.then(async (r) => {
+				if (!r.ok) throw new Error(String(r.status));
+				all = await r.json();
+			})
+			.catch(() => {
+				failed = true;
+			})
+			.finally(() => (asking = null));
+	}
+	const tags = $derived(all ?? applied);
 
 	const KIND_LABELS: Record<string, string> = {
 		genre: 'Genres',
@@ -36,10 +58,7 @@
 	 * and scrolling one enormous dropdown was unusable.
 	 */
 	const groups = $derived.by(() => {
-		const needle = filter.trim().toLowerCase();
-		const matching = needle
-			? tags.filter((t) => t.name.toLowerCase().includes(needle))
-			: tags;
+		const matching = tags.filter((t) => nameMatches(t.name, filter));
 
 		return ['genre', 'studio', 'director', 'franchise', 'other']
 			.map((kind) => ({
@@ -68,8 +87,11 @@
 		class="btn trigger"
 		class:on={activeCount > 0}
 		aria-expanded={open}
+		onpointerenter={askForTags}
+		onfocus={askForTags}
 		onclick={(e) => {
 			e.stopPropagation();
+			askForTags();
 			open = !open;
 			filter = '';
 		}}
@@ -115,7 +137,7 @@
 			/>
 
 			<div class="list">
-				{#each groups as group (group.kind)}
+				{#each all ? groups : [] as group (group.kind)}
 					{@const isOpen = expanded[group.kind] || filter.trim().length > 0}
 					<button
 						type="button"
@@ -143,7 +165,9 @@
 					{/if}
 				{/each}
 
-				{#if groups.length === 0}
+				{#if !all}
+					<p class="empty faint">{failed ? "The tags couldn't be loaded." : 'Loading…'}</p>
+				{:else if groups.length === 0}
 					<p class="empty faint">Nothing matches.</p>
 				{/if}
 			</div>

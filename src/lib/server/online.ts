@@ -20,6 +20,7 @@ import { getOrderCache, listProfiles, saveOrderCache } from './db/queries';
 import { WATCHED_SQL } from '$lib/constants';
 import { libraryStats } from './profileStats';
 import { mangaReadLately } from './mangaProgress';
+import { takeListRow } from './myLists';
 import { mangaTitleKey } from '$lib/manga';
 import { appVersion } from './updater';
 import { reportContext } from './reportContext';
@@ -81,7 +82,7 @@ export async function cloud<T = unknown>(
 	}
 }
 
-type ServerInfo = { seenAll?: number; library?: number; push?: number; mangaLately?: number };
+type ServerInfo = { seenAll?: number; library?: number; push?: number; mangaLately?: number; lists?: number };
 let infoRequest: { url: string; expires: number; result: Promise<ServerInfo | null> } | undefined;
 
 export function onlineServerInfo(): Promise<ServerInfo | null> {
@@ -358,6 +359,8 @@ export function setHiddenFromFriends(profile: number, opts: { title?: string | n
 	activitySent.delete(profile);
 	void shareSeen().catch(() => {});
 	void shareActivity().catch(() => {});
+	// Out of this profile's public lists too (or back in them).
+	void import('./listsOnline').then((m) => m.listsSoon(profile)).catch(() => {});
 }
 
 /** Called when a user turns off "Show friends what I'm watching" so their entire library/activity clears immediately. */
@@ -1070,6 +1073,8 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 			const answer = await cloud<{ rows: Row[]; rev: number; more: boolean }>(`/v1/sync?since=${rev}`, { profile, timeout: 30_000 });
 			if (!answer.ok || !answer.data) return done(sent, got, answer.error);
 			for (const row of answer.data.rows) {
+				// Their own lists come along here (listsOnline.ts sends them).
+				if (row.kind === 'list' && takeListRow(profile, row)) got++;
 				if (row.kind !== 'progress') continue;
 				const [title, type, season, episode] = row.key.split('|');
 				const place = Number(row.value?.t);
@@ -1126,11 +1131,11 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 /**
  * This profile is now another person online (a code from their computer, or signed out): where
  * both syncs had got to was counted in the old account's rows (each account counts its own), so
- * the new account's older rows were never taken. A TV profile joined to a brother's PC by code got
- * none of his library or places (2026-11-29). Both start over: everything is taken and sent once.
+ * the new account's older rows were never taken. A TV profile joined to another house's PC by code got
+ * none of its library or places (2026-11-29). Both start over: everything is taken and sent once.
  */
 export function forgetSyncPlaces(profile: number): void {
-	for (const key of ['onlineSyncState', 'onlineLibraryState'] as const) {
+	for (const key of ['onlineSyncState', 'onlineLibraryState', 'onlineListState'] as const) {
 		try {
 			const all = JSON.parse(readSettings()[key] ?? '{}') as Record<string, unknown>;
 			if (!(String(profile) in all)) continue;
@@ -1139,6 +1144,7 @@ export function forgetSyncPlaces(profile: number): void {
 		} catch {}
 	}
 	lastSync.delete(profile);
+	void import('./listsOnline').then((m) => m.listsSoon(profile, 3000)).catch(() => {});
 }
 
 /**
@@ -1255,6 +1261,25 @@ export function everyRound(round: () => void, firstAfter: number): void {
 	});
 }
 
+/**
+ * Runs `round` every `every` ms while in use and not at all when not, and right away when someone
+ * comes back and it's due. For looking things up ahead (Live TV), which nobody needs meanwhile.
+ */
+export function whileInUse(round: () => void, every: number, firstAfter: number): void {
+	let lastRound = 0;
+	const go = () => {
+		lastRound = Date.now();
+		round();
+	};
+	setTimeout(go, firstAfter).unref?.();
+	setInterval(() => {
+		if (inUse()) go();
+	}, every).unref?.();
+	backListeners.push(() => {
+		if (Date.now() - lastRound >= every) go();
+	});
+}
+
 let started = false;
 
 /** How the library looked at the last look (its newest change and size), and whether a send is under way. */
@@ -1305,4 +1330,6 @@ export function startOnline(): void {
 	}, 3_000);
 	// Libraries kept in step, by their own switch (librarySync.ts).
 	void import('./librarySync').then((m) => m.startLibrarySync()).catch(() => {});
+	// Your own lists: the public ones for friends, all of them for your other computers.
+	void import('./listsOnline').then((m) => m.startListsOnline()).catch(() => {});
 }

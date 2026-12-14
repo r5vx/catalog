@@ -314,7 +314,7 @@
 				<div class="stats tabular">
 					<span class="stat"><strong>{streaks[level] ?? 0}</strong> streak</span>
 					{#if best[level]}<span class="stat faint">best {best[level]}</span>{/if}
-					<FriendTopScore board={`freeze|${level}`} />
+					<FriendTopScore board={`freeze|${level}`} best={best[level] ?? 0} />
 				</div>
 			{:else}
 				<div class="stats tabular">
@@ -322,7 +322,7 @@
 						<span class="stat"><strong>{round.stats.streak}</strong> day streak</span>
 						<span class="stat faint">best {round.stats.best}</span>
 					{/if}
-					<FriendTopScore board="freeze-day" />
+					<FriendTopScore board="freeze-day" best={round?.stats?.best ?? 0} />
 				</div>
 			{/if}
 
@@ -401,7 +401,7 @@
 										<li role="option" aria-selected={i === highlighted}>
 											<button type="button" class:highlighted={i === highlighted} onmouseenter={() => (highlighted = i)} onclick={() => send(film)}>
 												{#if film.poster}<img src={film.poster} alt="" width="28" height="42" />{:else}<span class="no-thumb"></span>{/if}
-												<span class="film-name">{film.title}</span>
+												<span class="film-name" data-no-translate>{film.title}</span>
 												{#if film.year}<span class="film-year tabular">{film.year}</span>{/if}
 											</button>
 										</li>

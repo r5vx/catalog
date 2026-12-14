@@ -20,7 +20,9 @@ const api = 'src/routes/api/roku';
 for (const d of readdirSync(api)) {
 	let src = '';
 	try { src = readFileSync(`${api}/${d}/+server.ts`, 'utf8'); } catch { continue; }
-	for (const m of src.matchAll(/(?:label|title|name|message|text|what|kind):\s*'([^']+)'/g)) add(m[1]);
+	for (const m of src.matchAll(/(?:label|title|name|message|text|what|kind|error):\s*'([^']+)'/g)) add(m[1]);
+	// (Why something can't play: api/roku/play. Some lines choose between two.)
+	for (const line of src.split('\n')) if (line.includes('cantPlay(')) for (const m of line.matchAll(/"([^"]+\.)"|'([^']+\.)'/g)) add(m[1] ?? m[2]);
 }
 const list = [...lines].sort();
 writeFileSync('src/lib/i18n/rokuLines.ts', `/* The Roku app's own lines (made by scripts/dev/roku-lines.mjs): /api/roku/words sends it these in the profile's language. */\nexport default ${JSON.stringify(list, null, '\t')} as string[];\n`);

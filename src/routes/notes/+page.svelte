@@ -276,7 +276,7 @@
 						<span class="name">
 							{#if note.pinned}<span class="pin" title="Pinned" aria-label="Pinned"><NoteIcon name="pin" size={13} /></span>{/if}
 							{#if note.locked}<span class="padlock" aria-label="Locked"><NoteIcon name="lock" size={13} /></span>{/if}
-							{note.title}
+							<span data-no-translate={note.title === 'Untitled' ? undefined : ''}>{note.title}</span>
 						</span>
 						{#if note.tagIds.length}
 							<span class="tags">

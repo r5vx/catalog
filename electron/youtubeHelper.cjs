@@ -20,6 +20,8 @@ const { collectCaptions } = require('./youtubeCaptions.cjs');
 // A 2023 Samsung TV (Tizen 8), as the Fire TV app: the 2021 one got "This device no longer fully supports YouTube".
 const AGENT = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) 108.0.5359.1/8.0 TV Safari/537.36';
 const RATE = 4;
+/** The picture asked of YouTube, and what it's lowered to when the line can't keep up with playing it. */
+const LEVELS = [['hd1080', 1080], ['hd720', 720], ['large', 480]];
 /** Videos kept at most (the oldest go first). */
 const KEEP = 8;
 
@@ -161,6 +163,7 @@ function writeIndex() {
 		done: job.done,
 		error: job.error,
 		height: job.height,
+		best: job.best,
 		video: job.tracks.video ?? null,
 		audio: job.tracks.audio ?? null,
 		log: job.log.slice(-40)
@@ -223,10 +226,13 @@ async function tick() {
 		}
 		return;
 	}
-	const st = await js(`(() => { const v = document.querySelector('video'); if (!v || !v.duration) return null; v.muted = true; if (v.playbackRate !== ${RATE}) v.playbackRate = ${RATE}; if (v.paused) v.play().catch(() => {}); let end = v.currentTime; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1 && v.buffered.end(i) > end) end = v.buffered.end(i); return { t: v.currentTime, d: v.duration, end: end, h: v.videoHeight }; })()`);
+	const st = await js(`(() => { const v = document.querySelector('video'); if (!v || !v.duration) return null; v.muted = true; if (v.playbackRate !== ${RATE}) v.playbackRate = ${RATE}; if (v.paused) v.play().catch(() => {}); let end = v.currentTime; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1 && v.buffered.end(i) > end) end = v.buffered.end(i); return { t: v.currentTime, d: v.duration, end: end, h: v.videoHeight, best: window.__catalogCap && window.__catalogCap.best ? window.__catalogCap.best() : '' }; })()`);
 	if (!st || job !== mine) return;
 	job.duration = st.d;
 	job.height = Math.max(job.height || 0, st.h || 0);
+	job.best = Math.max(job.best || 0, LEVELS.find(([level]) => level === st.best)?.[1] ?? 0);
+	await keepUp(mine, st);
+	if (job !== mine) return;
 	// The Roku jumped past what's kept: the hidden player goes there.
 	if (job.wanted != null) {
 		const want = job.wanted;
@@ -252,6 +258,35 @@ async function tick() {
 		await js(`document.querySelector('video').currentTime = ${kept}`);
 	}
 }
+
+/** How long the line gets before a lower picture is asked for. */
+const SLOW_FOR = 20_000;
+
+/**
+ * Pieces have to come in faster than they're watched. When they haven't for 20 seconds, the next
+ * picture down is asked for (1080p, 720p, then 480p, never less).
+ */
+async function keepUp(mine, st) {
+	const kept = (mine.tracks.video?.pieces ?? []).reduce((sum, piece) => sum + piece[1], 0);
+	const now = Date.now();
+	if (!mine.pace || mine.wanted != null) {
+		mine.pace = { at: now, kept };
+		return;
+	}
+	if (now - mine.pace.at < SLOW_FOR) return;
+	const speed = ((kept - mine.pace.kept) * 1000) / (now - mine.pace.at);
+	mine.pace = { at: now, kept };
+	// (Plenty ahead already: YouTube's player is resting, not struggling. Or it's nearly all here.)
+	if (speed >= 1.1 || st.end - st.t > 20 || st.end >= st.d - 1) return;
+	const next = LEVELS[mine.level + 1];
+	if (!next) return;
+	mine.level += 1;
+	note(`${speed.toFixed(1)}x: the line is too slow for ${LEVELS[mine.level - 1][1]}p, asking for ${next[1]}p`);
+	await js(`window.__catalogCap && window.__catalogCap.hold(${JSON.stringify(next[0])})`);
+}
+
+/** Kept at a far lower picture than YouTube has it in (before 1080p was asked for by name): kept afresh. */
+const tooLow = (index) => index.height > 0 && index.height < (index.best ? Math.min(index.best, 480) : 480);
 
 /** How far from the start both tracks are kept without a gap. */
 function keptUntil(j) {
@@ -295,7 +330,7 @@ async function capture(message) {
 	// Kept whole before: nothing to do.
 	try {
 		const kept = JSON.parse(fs.readFileSync(path.join(folder, 'index.json'), 'utf8'));
-		if (kept.done && !(job && job.id === id && !job.done)) return;
+		if (kept.done && !tooLow(kept) && !(job && job.id === id && !job.done)) return;
 	} catch {}
 	if (job && job.id === id && !job.error) {
 		if (from > 0) job.wanted = from;
@@ -306,7 +341,7 @@ async function capture(message) {
 	tidy(dir, id);
 	// Keep the previous document's late media events out of the next episode.
 	if (win && !win.isDestroyed()) win.destroy();
-	const mine = job = { id, folder, started: Date.now(), readers: {}, tracks: {}, done: false, error: null, duration: 0, height: 0, wanted: from > 0 ? from : null, dirty: true, log: [] };
+	const mine = job = { id, folder, started: Date.now(), readers: {}, tracks: {}, done: false, error: null, duration: 0, height: 0, best: 0, level: 0, pace: null, wanted: from > 0 ? from : null, dirty: true, log: [] };
 	writeIndex();
 	if (!ticker) ticker = setInterval(() => tick().catch(() => {}), 700);
 	try {

@@ -2,6 +2,7 @@
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
+	import AddToList from '$lib/AddToList.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
 	import { page } from '$app/state';
@@ -252,6 +253,7 @@
 						</div>
 					</details>
 				{/if}
+				<AddToList title={{ key: `${data.source}:${data.sourceId}`, title: details.title ?? '', year: details.year, type: data.watchType, poster: details.posterUrl }} />
 				{#if data.mangaSource}
 					{#await data.mangaSource then linkedManga}
 						{#if linkedManga}

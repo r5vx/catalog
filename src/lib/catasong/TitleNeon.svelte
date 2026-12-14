@@ -1,4 +1,5 @@
-<svg class="neon-sign" viewBox="0 0 356 90" role="img" aria-label="Catasong">
+<span class="neon-sign">
+<svg viewBox="0 0 356 90" role="img" aria-label="Catasong">
 	<defs>
 		<path id="neon-c" d="M61 34c10-12 1-21-12-17-17 5-30 24-27 37 3 14 21 13 33 5l13-10" />
 		<path id="neon-atas" d="M89 43c-4-7-16-2-22 7-7 12 1 17 9 13 6-3 10-9 15-20-5 12-8 19-2 20 10 2 24-25 31-39-4 8-19 38-12 40 6 2 16-6 20-13 6-11 16-15 21-8-5-8-17-1-22 10-5 11 5 14 13 7 5-4 9-11 11-17-5 12-9 21-2 21 9 0 19-14 24-24 1 7 8 12 5 18-3 7-13 8-16 3m-56-20 23-2" />
@@ -16,44 +17,61 @@
 		<use href="#neon-line" class="trim" />
 	</g>
 </svg>
+<!-- The breathing glow: a wider one behind the sign, fading in and out. (Widening the sign's own glow
+     redrew the page on every frame, 10% of a processor core while nothing played.) -->
+<svg class="breath" viewBox="0 0 356 90" aria-hidden="true">
+	<g><use href="#neon-c" /><use href="#neon-atas" /><use href="#neon-on" /><use href="#neon-g" /><use href="#neon-line" /></g>
+</svg>
+</span>
 
 <style>
 	.neon-sign {
 		display: block;
+		position: relative;
+		isolation: isolate;
 		width: min(100%, clamp(272px, 33vw, 356px));
 		margin-bottom: 4px;
 		fill: none;
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
+	svg { display: block; width: 100%; overflow: visible; }
+	.breath {
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		stroke: var(--neon);
+		stroke-width: 3;
+		opacity: 0;
+		pointer-events: none;
+		animation: neon-breathe 3.8s .82s ease-in-out infinite alternate;
+	}
+	.breath g { filter: drop-shadow(0 0 4px var(--neon)) drop-shadow(0 0 9px var(--neon)); }
 	.tubes-off { stroke: color-mix(in srgb, var(--neon) 37%, #291c30); stroke-width: 4.8; }
 	.powered {
 		stroke: color-mix(in srgb, var(--neon) 18%, #fff);
 		stroke-width: 3;
 		filter: drop-shadow(0 0 1.2px var(--neon)) drop-shadow(0 0 3px var(--neon))
 			drop-shadow(0 0 calc(5px + 8px * var(--pulse, 0)) var(--neon));
-		animation: neon-start .82s steps(1, end) both, neon-breathe 3.8s ease-in-out infinite alternate;
+		animation: neon-start .82s steps(1, end) both;
 	}
 	.trim { stroke: color-mix(in srgb, var(--neon) 62%, #fff); stroke-width: 1.8; }
 	.loose-tube { animation: loose-contact 8.2s 1.1s steps(1, end) infinite; }
-	.powered, .loose-tube { animation-play-state: var(--decor-play, running); }
+	.powered, .loose-tube, .breath { animation-play-state: var(--decor-play, running); }
 	@keyframes neon-start {
 		0% { opacity: 0; }
 		12%, 40%, 70%, 100% { opacity: 1; }
 		25%, 56% { opacity: .2; }
 	}
 	@keyframes neon-breathe {
-		to {
-			filter: drop-shadow(0 0 1.2px var(--neon)) drop-shadow(0 0 3px var(--neon))
-				drop-shadow(0 0 calc(8px + 8px * var(--pulse, 0)) var(--neon));
-		}
+		to { opacity: .75; }
 	}
 	@keyframes loose-contact {
 		0%, 53%, 54.2%, 100% { opacity: 1; }
 		52%, 53.7% { opacity: .21; }
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.powered, .loose-tube { animation: none; }
+		.powered, .loose-tube, .breath { animation: none; }
 		.powered { filter: drop-shadow(0 0 3px var(--neon)) drop-shadow(0 0 5px var(--neon)); }
 	}
 </style>

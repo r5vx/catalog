@@ -325,7 +325,7 @@
 				</span>
 				<div class="cs-words">
 					<span class="cs-kicker">{busy ? 'Loading' : active ? 'Now playing' : playing ? 'Muted' : 'Theme song'}</span>
-					<strong title={song.title}>{song.title}</strong>
+					<strong title={song.title} data-no-translate>{song.title}</strong>
 					<span class="cs-artist">{song.artist}</span>
 				</div>
 				<button type="button" class="cs-play" onclick={onToggle} aria-label={playLabel}>{@render stateIcon(22)}</button>
@@ -426,7 +426,7 @@
 		</div>
 		<div class="vinyl-meta">
 			<div class="vinyl-words">
-				<strong title={song.title}>{song.title}</strong>
+				<strong title={song.title} data-no-translate>{song.title}</strong>
 				<span>{song.artist}</span>
 			</div>
 			<div class="vinyl-controls">
@@ -505,7 +505,7 @@
 						{#if picture}<img src={picture} alt="" class:boxed />{:else}<span class="pod-art-plain"></span>{/if}
 					</span>
 					<div class="pod-words">
-						<strong title={song.title}>{song.title}</strong>
+						<strong title={song.title} data-no-translate>{song.title}</strong>
 						<span>{song.artist}</span>
 						<em>{busy ? 'Loading' : active ? 'Playing' : playing ? 'Muted' : 'Paused'}</em>
 					</div>
@@ -559,7 +559,7 @@
 				{#if picture}<img src={picture} alt="" class:boxed />{:else}<span class="mini-disc-plain"></span>{/if}
 			</span>
 			<div class="mini-words">
-				<strong title={song.title}>{song.title}</strong>
+				<strong title={song.title} data-no-translate>{song.title}</strong>
 				<span>{song.artist}</span>
 			</div>
 			<span class="mini-eq" aria-hidden="true">
@@ -596,7 +596,7 @@
 						<span class="tape-screw s4" aria-hidden="true"></span>
 						<div class="tape-label">
 							<span class="tape-side" aria-hidden="true">A</span>
-							<span class="tape-title" title={song.title}>{song.title}</span>
+							<span class="tape-title" title={song.title} data-no-translate>{song.title}</span>
 							<span class="tape-artist">{song.artist}</span>
 						</div>
 						<div class="tape-window" aria-hidden="true">

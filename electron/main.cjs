@@ -12,6 +12,7 @@ const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cj
 const { handleProfileMusic } = require('./profileMusic.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
+const { watchOfficialPlayers } = require('./officialPlayers.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
 const { captureLive } = require('./liveCapture.cjs');
 const { solveTurnstile, closeTurnstile } = require('./turnstileSolver.cjs');
@@ -1129,6 +1130,8 @@ const MOVY_DUBS = new Set(['munich', 'berlin', 'paris', 'delhi', 'cancun']);
 /** Its dub servers by language: a profile with an audio language set asks only these (audioLanguage.ts). */
 const MOVY_DUB_SERVERS = { de: ['munich', 'berlin'], fr: ['paris'], hi: ['delhi'], es: ['cancun'] };
 let movySessionReady = false;
+/** Pages still going through its other servers, after the first one answered (lookAtTheRest): two at most. */
+let movyLooking = 0;
 let movyRunning = 0;
 const movyWaiting = [];
 
@@ -1153,21 +1156,78 @@ function movySession() {
  * One lookup: { url } of the video's playlist, or { url: '' } (with why) if none came.
  * `onStop` is handed a function that ends it early (Catalog no longer needs it).
  * `dub` ("es", "fr", "de", "hi"): that language's dubbed copy instead. Its other servers are refused
- * as the page asks them, so its player moves straight on to the dub server(s).
+ * as the page asks them, so its player moves straight on to the dub server(s). `server` ("oakland"): that
+ * one's copy, the same way.
+ *
+ * Its first server to answer isn't always the best: Wildwood's had a copy eight minutes shorter than the
+ * film, with the whole one in 1080p on its sixth (a friend's report, 2026-12-13). So with `onServers`, the
+ * page stays open after the first answer (which is handed over at once, as before), and the others are
+ * picked one after another from its own server menu: about half a second each.
  */
-function findOnMovyNow(pageUrl, onStop, dub) {
-	const wanted = dub ? new Set(MOVY_DUB_SERVERS[dub] ?? []) : null;
+function findOnMovyNow(pageUrl, onStop, dub, server, onServers) {
+	const wanted = dub ? new Set(MOVY_DUB_SERVERS[dub] ?? []) : server ? new Set([server]) : null;
 	return new Promise((resolve) => {
 		let win = null;
 		let finished = false;
+		/** The server whose answer came last, and which server's each playlist asked for is. */
+		let answered = '';
+		const playlistOf = new Map();
+		/** Handed what the server just picked says, once the first has answered: { server, url }, or { server } for nothing. */
+		let told = null;
+		const close = () => {
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+		};
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
 			clearTimeout(timer);
-			try {
-				if (win && !win.isDestroyed()) win.destroy();
-			} catch {}
+			if (result.url && onServers && !dub && movyLooking < 2) void lookAtTheRest(result).finally(close);
+			else {
+				close();
+				onServers?.([]);
+			}
 			resolve(result);
+		};
+		const lookAtTheRest = async (first) => {
+			movyLooking++;
+			const until = Date.now() + 22000;
+			const servers = [{ server: first.server, url: first.url }];
+			const run = (code) => win.webContents.executeJavaScript(`(() => {
+				const named = (name) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim().toLowerCase() === name);
+				${code}
+			})()`, true);
+			try {
+				// Only playlists are let in from its video servers: none of the video itself.
+				await win.webContents.debugger.sendCommand('Fetch.enable', { patterns: ['XHR', 'Fetch'].map((resourceType) => ({ urlPattern: '*', resourceType, requestStage: 'Response' })) });
+				const menu = await run(`
+					let box = named(${JSON.stringify(first.server)});
+					while (box && box.querySelectorAll('button').length < 8) box = box.parentElement;
+					return box ? [...box.querySelectorAll('button')].map((b) => b.textContent.trim().toLowerCase()) : [];
+				`);
+				for (const name of menu) {
+					if (Date.now() > until) break;
+					if (!/^[a-z]+$/.test(name) || MOVY_DUBS.has(name) || name === first.server) continue;
+					const said = new Promise((done) => {
+						const limit = setTimeout(() => done({ server: name }), 3500);
+						told = (answer) => {
+							if (answer.server !== name) return;
+							clearTimeout(limit);
+							done(answer);
+						};
+					});
+					await run(`named(${JSON.stringify(name)})?.click();`);
+					const answer = await said;
+					if (answer.url) servers.push(answer);
+				}
+			} catch {
+				// (Its page changed, or the app is closing: the ones found so far.)
+			} finally {
+				told = null;
+				movyLooking--;
+				onServers(servers);
+			}
 		};
 		// Its servers are tried one after another: most working titles appear within 5–21 s;
 		// cap at 24 s so missing/niche titles fail fast instead of stalling for 50 s.
@@ -1194,13 +1254,24 @@ function findOnMovyNow(pageUrl, onStop, dub) {
 			if (wanted) dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*wecollege.net/*/sources*' }] }).catch(() => {});
 			let dubAsked = 0;
 			dbg.on('message', (_event, method, params) => {
+				// Going through its other servers: their video isn't loaded, only playlists (lookAtTheRest).
+				if (method === 'Fetch.requestPaused' && (params.responseStatusCode !== undefined || params.responseErrorReason)) {
+					let host = '';
+					try {
+						host = new URL(params.request.url).hostname;
+					} catch {}
+					const type = params.responseHeaders?.find((header) => header.name.toLowerCase() === 'content-type')?.value ?? '';
+					const through = MOVY_OWN.test(host) || /mpegurl/i.test(type);
+					dbg.sendCommand(through ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId: params.requestId, ...(through ? {} : { errorReason: 'Aborted' }) }).catch(() => {});
+					return;
+				}
 				// A dub: only its own server(s) are let through; the rest fail at once.
 				if (method === 'Fetch.requestPaused') {
 					const server = params.request.url.match(/wecollege\.net\/([a-z]+)\/sources/)?.[1];
 					if (server && wanted.has(server)) {
 						dubAsked += 1;
-						// Asked and nothing came within 20 s: not there in that language.
-						setTimeout(() => finish({ url: '', error: 'none' }), 20000);
+						// Asked and nothing came within 20 s: not there in that language (or no longer on that server).
+						setTimeout(() => finish({ url: '', error: 'none' }), dub ? 20000 : 8000);
 						dbg.sendCommand('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
 					} else dbg.sendCommand('Fetch.failRequest', { requestId: params.requestId, errorReason: 'Failed' }).catch(() => {});
 					return;
@@ -1212,15 +1283,29 @@ function findOnMovyNow(pageUrl, onStop, dub) {
 				if (method === 'Network.requestWillBeSent') {
 					const server = params.request.url.match(/wecollege\.net\/([a-z]+)\/sources/)?.[1];
 					if (!wanted && server && MOVY_DUBS.has(server)) finish({ url: '', error: 'none' });
+					if (!server) playlistOf.set(params.requestId, answered);
 					return;
 				}
 				if (method !== 'Network.responseReceived') return;
 				const { url, status, mimeType } = params.response;
+				const from = url.match(/wecollege\.net\/([a-z]+)\/sources/)?.[1];
+				if (from) {
+					if (status === 200) answered = from;
+					else {
+						// The one server asked for hasn't got it.
+						if (!dub && wanted?.has(from)) finish({ url: '', error: 'none' });
+						told?.({ server: from });
+					}
+					return;
+				}
 				let host = '';
 				try {
 					host = new URL(url).hostname;
 				} catch {}
-				if (status === 200 && /mpegurl/i.test(mimeType) && !MOVY_OWN.test(host)) finish({ url });
+				if (status !== 200 || !/mpegurl/i.test(mimeType) || MOVY_OWN.test(host)) return;
+				const server = playlistOf.get(params.requestId) || answered;
+				if (finished) told?.({ server, url });
+				else finish({ url, server });
 			});
 			win.loadURL(pageUrl).catch(() => {});
 		} catch (e) {
@@ -1408,6 +1493,79 @@ function findOnVixsrcNow(pageUrl, onStop) {
 	});
 }
 
+let hydrahdSessionReady = false;
+const hydrahdWatchers = new Map();
+
+function hydrahdSession() {
+	const hydrahd = session.fromPartition('persist:hydrahd');
+	if (hydrahdSessionReady) return hydrahd;
+	hydrahdSessionReady = true;
+	hydrahd.setUserAgent(hydrahd.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	hydrahd.webRequest.onBeforeSendHeaders((details, callback) => {
+		if (details.resourceType === 'mainFrame') {
+			callback({ requestHeaders: { ...details.requestHeaders, Referer: 'https://hydrahd.app/', Origin: 'https://hydrahd.app' } });
+			return;
+		}
+		callback({});
+	});
+	hydrahd.webRequest.onBeforeRequest((details, callback) => {
+		const skip = ['image', 'font', 'stylesheet', 'ping', 'cspReport'].includes(details.resourceType);
+		callback({ cancel: skip });
+	});
+	hydrahd.webRequest.onHeadersReceived((details, callback) => {
+		callback({});
+		hydrahdWatchers.get(details.webContentsId)?.(details);
+	});
+	hydrahd.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	return hydrahd;
+}
+
+function findOnHydrahdNow(pageUrl, onStop) {
+	return new Promise((resolve) => {
+		let win = null;
+		let wcId = null;
+		let finished = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (wcId !== null) hydrahdWatchers.delete(wcId);
+			try {
+				if (win && !win.isDestroyed()) win.destroy();
+			} catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 15000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			hydrahdSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:hydrahd', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			wcId = win.webContents.id;
+			hydrahdWatchers.set(wcId, (details) => {
+				if (details.statusCode !== 200) return;
+				const ct = (
+					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
+				).toLowerCase();
+				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8/i.test(details.url)) {
+					finish({ url: details.url });
+				}
+			});
+			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
+			});
+			win.on('closed', () => finish({ url: '', error: 'closed' }));
+			win.loadURL(pageUrl, { httpReferrer: 'https://hydrahd.app/' }).catch((err) => finish({ url: '', error: String(err?.message || err) }));
+		} catch (err) {
+			finish({ url: '', error: String(err?.message || err) });
+		}
+	});
+}
+
 let animeEmbedSessionReady = false;
 const animeEmbedWatchers = new Map();
 const animeEmbedReferers = new Map();
@@ -1577,6 +1735,70 @@ app.on('before-quit', () => {
 	try { if (riveWarmWin && !riveWarmWin.isDestroyed()) riveWarmWin.destroy(); } catch {}
 	riveWarmWin = null;
 });
+
+let nfbSessionReady = false;
+const nfbWatchers = new Map();
+
+function nfbSession() {
+	const s = session.fromPartition('persist:nfb');
+	if (nfbSessionReady) return s;
+	nfbSessionReady = true;
+	s.setUserAgent(s.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	s.webRequest.onBeforeRequest((details, callback) => {
+		const skip = ['image', 'font', 'stylesheet', 'ping', 'cspReport'].includes(details.resourceType);
+		callback({ cancel: skip });
+	});
+	s.webRequest.onHeadersReceived((details, callback) => {
+		callback({});
+		nfbWatchers.get(details.webContentsId)?.(details);
+	});
+	s.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	return s;
+}
+
+function findOnNfbNow(pageUrl, onStop) {
+	return new Promise((resolve) => {
+		let win = null;
+		let wcId = null;
+		let finished = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (wcId !== null) nfbWatchers.delete(wcId);
+			try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 20000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			nfbSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:nfb', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			wcId = win.webContents.id;
+			nfbWatchers.set(wcId, (details) => {
+				if (details.statusCode !== 200) return;
+				const ct = (
+					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
+				).toLowerCase();
+				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8(\?|$|#)/i.test(details.url)) {
+					finish({ url: details.url });
+				}
+			});
+			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
+			});
+			win.on('closed', () => finish({ url: '', error: 'closed' }));
+			win.loadURL(pageUrl).catch((err) => finish({ url: '', error: String(err?.message || err) }));
+		} catch (err) {
+			finish({ url: '', error: String(err?.message || err) });
+		}
+	});
+}
 
 function findOnRiveNow(pageUrl, onStop) {
 	return new Promise((resolve) => {
@@ -1856,8 +2078,8 @@ function turnstileAutoSolverSource() {
 /** Lookups that can still be called off, by the server's id for them. */
 const movyStops = new Map();
 
-/** A Movy or Vidfast lookup (`site`), taking turns: two at once at most. */
-function findOnMovy(pageUrl, id, site, dub) {
+/** A Movy or Vidfast lookup (`site`), taking turns: two at once at most. `server`, `onServers`: Movy's (findOnMovyNow). */
+function findOnMovy(pageUrl, id, site, dub, server, onServers) {
 	return new Promise((resolve) => {
 		let stopped = false;
 		let stopRunning = null;
@@ -1871,7 +2093,7 @@ function findOnMovy(pageUrl, id, site, dub) {
 			// Called off while waiting: the next one goes instead.
 			if (stopped) return void movyWaiting.shift()?.();
 			movyRunning++;
-			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vixsrc' ? findOnVixsrcNow : site === 'animeembed' ? findOnAnimeEmbedNow : site === 'vidfast' ? findOnVidfastNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub).then((result) => {
+			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vixsrc' ? findOnVixsrcNow : site === 'animeembed' ? findOnAnimeEmbedNow : site === 'vidfast' ? findOnVidfastNow : site === 'nfb' ? findOnNfbNow : site === 'hydrahd' ? findOnHydrahdNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub, server, onServers).then((result) => {
 				movyRunning--;
 				movyStops.delete(id);
 				resolve(result);
@@ -2238,8 +2460,12 @@ function startServer() {
 		}
 
 		if (message?.type === 'movy-find') {
-			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : message.site === 'vixsrc' ? 'vixsrc' : message.site === 'animeembed' ? 'animeembed' : 'movy';
-			findOnMovy(String(message.url), message.id, site, typeof message.dub === 'string' ? message.dub : undefined).then((result) => server?.send({ type: 'movy-find-result', id: message.id, ...result }));
+			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : message.site === 'vixsrc' ? 'vixsrc' : message.site === 'animeembed' ? 'animeembed' : message.site === 'nfb' ? 'nfb' : message.site === 'hydrahd' ? 'hydrahd' : 'movy';
+			const { id, dub, server: movyServer, look } = message;
+			findOnMovy(
+				String(message.url), id, site, typeof dub === 'string' ? dub : undefined, typeof movyServer === 'string' ? movyServer : undefined,
+				look ? (servers) => server?.send({ type: 'movy-servers', id, servers }) : undefined
+			).then((result) => server?.send({ type: 'movy-find-result', id, ...result }));
 		}
 
 		if (message?.type === 'movy-stop') movyStops.get(message.id)?.();
@@ -3066,19 +3292,20 @@ function waitForServer(timeoutMs = 20000) {
  * right-click menu (posters, tabs) keep theirs: they stop this one from opening.
  */
 /**
- * A request made by a YouTube player inside a Catalog page (a title page's trailer), or for one.
- * The rules below give every outside XHR Febbox's Referer and Origin and a wildcard CORS answer
- * so streams play; a YouTube player's own requests don't need either and are left as they are.
+ * A request made by another site's own player inside a Catalog page (YouTube's for a title page's
+ * trailer; NFB's and ARTE's, officialPlayers.cjs), or for one, or to the Library of Congress, which
+ * lets any page play its films. The rules below give every outside XHR Febbox's Referer and Origin
+ * and a wildcard CORS answer so streams play; these need neither and are left as they are.
  * (Hope's "This video is unavailable" on 2026-12-03 was the channel refusing other sites, the
  * same in a plain browser: TitleTrailer.svelte moves to the next trailer for that.)
  */
-function fromYouTubePlayer(details) {
-	const youtube = (address) => /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com)\//i.test(address || '');
+function fromSitePlayer(details) {
+	const itsOwn = (address) => /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com|nfb\.ca|arte\.tv|loc\.gov)\//i.test(address || '');
 	let frameUrl = '';
 	try {
 		frameUrl = details.frame?.url || '';
 	} catch {}
-	return youtube(details.url) || youtube(details.referrer) || youtube(frameUrl);
+	return itsOwn(details.url) || itsOwn(details.referrer) || itsOwn(frameUrl);
 }
 
 function addTextMenu(contents) {
@@ -3148,6 +3375,7 @@ function createWindow() {
 	});
 	addTextMenu(window.webContents);
 	escapeInFullscreen(window);
+	watchOfficialPlayers(window);
 	attachTwitchGuests(window.webContents);
 	window.loadURL(ORIGIN);
 
@@ -3160,7 +3388,10 @@ function createWindow() {
 	}, 4000);
 	let reloads = 0;
 	shown.webContents.once('did-finish-load', () => checkWindowDraws(shown));
-	shown.webContents.on('did-fail-load', (_event, _code, _description, url, isMainFrame) => {
+	shown.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+		// -3: a page left while its pictures were still coming. The next one is already on its way, and
+		// this sent the window Home a second after it opened (found 2026-12-12).
+		if (code === -3) return;
 		if (!isMainFrame || !url.startsWith(ORIGIN) || reloads >= 30 || shown.isDestroyed()) return;
 		reloads += 1;
 		if (!shown.isVisible()) shown.show();
@@ -3195,6 +3426,12 @@ function createWindow() {
 			shell.openExternal(`spotify:search:${spotifySearch[1]}`);
 			return { action: 'deny' };
 		}
+		// A source under a title: its page there is worked out by Catalog, then opens in the browser. (It's one
+		// of Catalog's own addresses, which the line below never opens, so clicking one did nothing.)
+		if (url.startsWith(`${ORIGIN}/api/sources/open?`)) {
+			void openSourcePage(window, url);
+			return { action: 'deny' };
+		}
 		// Only web and mail links go to the computer's own programs: any other kind (file:, or a
 		// program's own link type) could start something on the computer (2026-11-16).
 		if (!url.startsWith(ORIGIN) && /^(https?|mailto):/i.test(url)) shell.openExternal(url);
@@ -3202,6 +3439,17 @@ function createWindow() {
 	});
 
 	window.webContents.on('did-create-window', (childWindow) => watchSignIn(childWindow));
+}
+
+/** Opens a title's page on a source's website (src/routes/api/sources/open) in the computer's browser. */
+async function openSourcePage(window, url) {
+	try {
+		const answer = await window.webContents.session.fetch(`${url}&where=1`, { credentials: 'include', signal: AbortSignal.timeout(20_000) });
+		const page = (await answer.json()).url;
+		if (/^https:\/\//i.test(page)) await shell.openExternal(page);
+	} catch (problem) {
+		console.error('Could not open the source page:', problem?.message ?? problem);
+	}
 }
 
 /**
@@ -3433,8 +3681,8 @@ if (!ownsInstance) {
 			(details, callback) => {
 				const url = details.url;
 
-				// Never touch our own server, or a YouTube player (a title page's trailer)
-				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromYouTubePlayer(details)) {
+				// Never touch our own server, or another site's player (a title page's trailer)
+				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromSitePlayer(details)) {
 					callback({});
 					return;
 				}
@@ -3480,8 +3728,8 @@ if (!ownsInstance) {
 			(details, callback) => {
 				const url = details.url;
 
-				// Never touch requests to our own server, or a YouTube player's (see fromYouTubePlayer)
-				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromYouTubePlayer(details)) {
+				// Never touch requests to our own server, or another site's player's (see fromSitePlayer)
+				if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || fromSitePlayer(details)) {
 					callback({});
 					return;
 				}

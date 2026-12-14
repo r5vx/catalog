@@ -26,7 +26,13 @@
 	let zoom = $state(100);
 	let warmTint = $state(0);
 	let autoScroll = $state(false);
-	let autoScrollSpeed = $state(3);
+	/** Auto-scroll's own time, in seconds: how long a page stays, and how long a long strip takes to move one screen. */
+	const SECONDS = { least: 2, most: 90, usual: 12 };
+	let pageSeconds = $state(SECONDS.usual);
+	let stripSeconds = $state(SECONDS.usual);
+	const autoSeconds = $derived(mode === 'strip' ? stripSeconds : pageSeconds);
+	/** Where the side arrows go: beside the page, or nowhere when the page leaves no room (the bottom ones stay). */
+	let arrows = $state<{ left: number | null; right: number | null }>({ left: null, right: null });
 	let isFullscreen = $state(false);
 	let panel = $state<'none' | 'settings' | 'controls' | 'chapters' | 'comments' | 'download' | 'report'>('none');
 	let dlFormat = $state<'cbz' | 'zip' | 'longpng'>('cbz');
@@ -58,13 +64,7 @@
 
 	const href = (s?: MangaSource, chapter?: string) => withBack(mangaHref(title, year, s, chapter, scope, metaId), back);
 	const exitHref = $derived(directReturn ? back : href(source));
-	const autoScrollLabel = $derived.by(() => {
-		const names = ['Very slow', 'Slow', 'Gentle', 'Relaxed', 'Medium', 'Steady', 'Brisk', 'Fast', 'Very fast', 'Turbo'];
-		const name = names[autoScrollSpeed - 1] ?? 'Medium';
-		if (mode === 'strip') return `${name} (${35 + autoScrollSpeed * 28} px/s)`;
-		const sec = Math.max(1.2, (11 - autoScrollSpeed) * 1.1).toFixed(1);
-		return `${name} (${sec}s / page)`;
-	});
+	const autoScrollLabel = $derived(mode === 'strip' ? `One screen every ${stripSeconds} s` : `Next page every ${pageSeconds} s`);
 	async function openDownloadPanel() {
 		if (panel === 'download') { panel = 'none'; return; }
 		panel = 'download';
@@ -345,10 +345,15 @@
 		try { localStorage.setItem('catalog-manga-warm', String(warmTint)); } catch {}
 	}
 
-	function setAutoScrollSpeed(value: number) {
-		autoScrollSpeed = Math.max(1, Math.min(10, Math.round(value)));
-		try { localStorage.setItem('catalog-manga-autoscroll-speed', String(autoScrollSpeed)); } catch {}
+	function setAutoSeconds(value: number) {
+		if (!Number.isFinite(value)) return;
+		const seconds = Math.max(SECONDS.least, Math.min(SECONDS.most, Math.round(value)));
+		if (mode === 'strip') stripSeconds = seconds;
+		else pageSeconds = seconds;
+		try { localStorage.setItem(mode === 'strip' ? 'catalog-manga-strip-seconds' : 'catalog-manga-page-seconds', String(seconds)); } catch {}
 	}
+	/** One press of − or +: a second at a time, five once it's long. */
+	const nudgeSeconds = (way: 1 | -1) => setAutoSeconds(autoSeconds + way * (autoSeconds + way > 20 ? 5 : 1));
 
 	function resetReaderSettings() {
 		void switchMode('paged');
@@ -360,7 +365,11 @@
 		setZoom(100);
 		setWarmTint(0);
 		autoScroll = false;
-		setAutoScrollSpeed(3);
+		pageSeconds = stripSeconds = SECONDS.usual;
+		try {
+			localStorage.removeItem('catalog-manga-strip-seconds');
+			localStorage.removeItem('catalog-manga-page-seconds');
+		} catch {}
 	}
 
 	async function sendReport(scopeKind: 'page' | 'chapter') {
@@ -523,8 +532,12 @@
 			if (savedClickNav === 'click' || savedClickNav === 'sides' || savedClickNav === 'off') clickNav = savedClickNav;
 			const savedWarm = Number(localStorage.getItem('catalog-manga-warm'));
 			if (Number.isFinite(savedWarm) && savedWarm >= 0 && savedWarm <= 60) warmTint = savedWarm;
-			const savedSpeed = Number(localStorage.getItem('catalog-manga-autoscroll-speed'));
-			if (Number.isFinite(savedSpeed) && savedSpeed >= 1 && savedSpeed <= 10) autoScrollSpeed = savedSpeed;
+			const savedSeconds = (key: string) => {
+				const seconds = Number(localStorage.getItem(key));
+				return seconds >= SECONDS.least && seconds <= SECONDS.most ? seconds : SECONDS.usual;
+			};
+			pageSeconds = savedSeconds('catalog-manga-page-seconds');
+			stripSeconds = savedSeconds('catalog-manga-strip-seconds');
 		} catch {}
 		void longStrip;
 		ready = true;
@@ -619,33 +632,61 @@
 		if (mode === 'strip') {
 			let raf = 0;
 			let last = performance.now();
-			const pxPerSec = 35 + autoScrollSpeed * 28;
+			const seconds = stripSeconds;
+			// (Kept here in fractions: the strip itself only moves in whole pixels, so a slow one stood still.)
+			let at = scroller?.scrollTop ?? 0;
 			const step = (now: number) => {
 				const dt = Math.min(0.1, (now - last) / 1000);
 				last = now;
 				if (scroller) {
+					// Scrolled by hand meanwhile: on from there.
+					if (Math.abs(scroller.scrollTop - at) > 3) at = scroller.scrollTop;
 					const maxScroll = scroller.scrollHeight - scroller.clientHeight;
 					if (scroller.scrollTop >= maxScroll - 2) {
 						autoScroll = false;
 						return;
 					}
-					scroller.scrollTop += pxPerSec * dt;
+					at += (scroller.clientHeight / seconds) * dt;
+					scroller.scrollTop = at;
 				}
 				raf = requestAnimationFrame(step);
 			};
 			raf = requestAnimationFrame(step);
 			return () => cancelAnimationFrame(raf);
 		} else {
-			const ms = Math.max(1200, (11 - autoScrollSpeed) * 1100);
-			const id = setInterval(() => {
-				if (current >= reader.pages.length - 1) {
-					autoScroll = false;
-					return;
-				}
-				move(1);
-			}, ms);
-			return () => clearInterval(id);
+			// (From each page on its own, so one turned by hand gets its full time too.)
+			const page = current;
+			const id = setTimeout(() => {
+				if (page >= reader.pages.length - 1) autoScroll = false;
+				else move(1);
+			}, pageSeconds * 1000);
+			return () => clearTimeout(id);
 		}
+	});
+
+	/** The side arrows stand beside the page, never on it (a wide spread had them over its panels). */
+	$effect(() => {
+		if (!ready || !content || clickNav !== 'sides') return;
+		void [mode, fit, zoom];
+		const page = content.querySelector(mode === 'strip' ? `[data-page="${current}"]` : '.sheet');
+		const WIDE = 46;
+		const GAP = 14;
+		const place = () => {
+			const shown = [...(page?.querySelectorAll('img') ?? [])].map((img) => img.getBoundingClientRect()).filter((box) => box.width > 1);
+			if (!shown.length) return;
+			const left = Math.min(...shown.map((box) => box.left)) - GAP - WIDE;
+			// (The tools are down the right side of the window.)
+			const right = window.innerWidth - Math.max(...shown.map((box) => box.right)) - GAP - WIDE;
+			arrows = { left: left >= 8 ? left : null, right: right >= 60 ? right : null };
+		};
+		const sizes = new ResizeObserver(place);
+		for (const img of page?.querySelectorAll('img') ?? []) sizes.observe(img);
+		window.addEventListener('resize', place);
+		place();
+		return () => {
+			sizes.disconnect();
+			window.removeEventListener('resize', place);
+		};
 	});
 </script>
 
@@ -671,7 +712,7 @@
 	<header class="top-bar">
 		<a class="back-link" href={exitHref} title={directReturn ? 'Back' : 'Back to series'}>
 			<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-			<span class="series-name">{title}</span>
+			<span class="series-name" data-no-translate>{title}</span>
 			{#if chapterSub}<span class="ch-sub">· {chapterSub}</span>{/if}
 		</a>
 
@@ -847,8 +888,11 @@
 				</div>
 			</div>
 			<div class="setting-row">
-				<div class="slider-head"><span>Auto-scroll speed</span><strong>{autoScrollLabel}</strong></div>
-				<input type="range" min="1" max="10" step="1" value={autoScrollSpeed} oninput={(e) => setAutoScrollSpeed(Number(e.currentTarget.value))} />
+				<div class="slider-head"><span>Auto-scroll</span><strong>{autoScrollLabel}</strong></div>
+				<div class="seconds-row">
+					<input type="range" min={SECONDS.least} max="60" step="1" value={Math.min(60, autoSeconds)} aria-label="Auto-scroll" oninput={(e) => setAutoSeconds(Number(e.currentTarget.value))} />
+					<input type="number" min={SECONDS.least} max={SECONDS.most} value={autoSeconds} aria-label="Seconds" onchange={(e) => { setAutoSeconds(Number(e.currentTarget.value) || autoSeconds); e.currentTarget.value = String(autoSeconds); }} />
+				</div>
 			</div>
 			<div class="setting-row">
 				<div class="slider-head"><span>Zoom</span><strong>{zoom}%</strong></div>
@@ -1006,11 +1050,19 @@
 		</div>
 	{/if}
 
+	{#if autoScroll && ready && panel === 'none'}
+		<div class="auto-pill" role="group" aria-label="Auto-scroll">
+			<button type="button" title="Faster" aria-label="Faster" disabled={autoSeconds <= SECONDS.least} onclick={() => nudgeSeconds(-1)}>−</button>
+			<span>{autoScrollLabel}</span>
+			<button type="button" title="Slower" aria-label="Slower" disabled={autoSeconds >= SECONDS.most} onclick={() => nudgeSeconds(1)}>+</button>
+		</div>
+	{/if}
+
 	{#if clickNav === 'sides' && ready}
-		<button type="button" class="side-arrow left" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
-			onclick={() => move(rtl ? 1 : -1)}>‹</button>
-		<button type="button" class="side-arrow right" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
-			onclick={() => move(rtl ? -1 : 1)}>›</button>
+		{#if arrows.left !== null}<button type="button" class="side-arrow" style:left="{arrows.left}px" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
+			onclick={() => move(rtl ? 1 : -1)}>‹</button>{/if}
+		{#if arrows.right !== null}<button type="button" class="side-arrow" style:right="{arrows.right}px" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
+			onclick={() => move(rtl ? -1 : 1)}>›</button>{/if}
 	{/if}
 
 	{#if warmTint > 0}
@@ -1449,8 +1501,55 @@
 		color: #fff;
 	}
 	.dl-ch-item span { white-space: normal; word-break: break-word; line-height: 1.3; }
-	.side-arrow.left { left: max(16px, calc(50% - 420px)); }
-	.side-arrow.right { right: max(68px, calc(50% - 420px)); }
+	.seconds-row { display: flex; align-items: center; gap: 10px; }
+	.seconds-row input[type='range'] { flex: 1; min-width: 0; }
+	.seconds-row input[type='number'] {
+		width: 62px;
+		padding: 5px 8px;
+		border-radius: 8px;
+		border: 1px solid rgba(255, 255, 255, 0.18);
+		background: rgba(255, 255, 255, 0.06);
+		color: #fff;
+		font: inherit;
+		font-size: 0.84rem;
+		text-align: center;
+	}
+	.auto-pill {
+		position: fixed;
+		bottom: 24px;
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 21;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 4px 6px;
+		border-radius: 999px;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		background: rgba(16, 16, 22, 0.88);
+		backdrop-filter: blur(10px);
+		color: #fff;
+		font-size: 0.78rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.auto-pill button {
+		width: 28px;
+		height: 28px;
+		border: 0;
+		border-radius: 50%;
+		background: rgba(255, 255, 255, 0.1);
+		color: inherit;
+		font: inherit;
+		font-size: 1rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.auto-pill button:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink, #14151a); }
+	.auto-pill button:disabled { opacity: 0.35; cursor: default; }
+	/* (Both sit at the bottom middle.) */
+	.auto-pill ~ .zoom-pill { bottom: 70px; }
 	.zoomed .stage { cursor: grab; }
 	.dragging .stage { cursor: grabbing; user-select: none; }
 	.zoom-pill {

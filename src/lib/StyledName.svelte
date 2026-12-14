@@ -11,7 +11,7 @@
 	$effect(() => loadFont(style.font));
 </script>
 
-<span class="styled-name" class:pixel={style.font === 'pixel'} style={nameCss(style)}>{name}</span>
+<span class="styled-name" class:pixel={style.font === 'pixel'} style={nameCss(style)} data-no-translate>{name}</span>
 
 <style>
 	.styled-name {

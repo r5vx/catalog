@@ -7,7 +7,9 @@
 	 * instead, to play with no connection (phoneKeep.svelte.ts); Play then uses that copy.
 	 * Asks every two seconds while one is downloading.
 	 */
+	import { qualityName } from '$lib/qualityName';
 	import { onDestroy, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import BackBar from '$lib/BackBar.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import { downloadName } from '$lib/downloadName';
@@ -210,7 +212,7 @@
 
 	/** What's under its name: quality, size and source, or how far it's got. */
 	function status(d: Download): string {
-		const quality = d.height ? `${d.height}p` : '';
+		const quality = qualityName(d.height);
 		if (d.state === 'done') {
 			const left = d.place > 5 && d.duration > 0 && d.place / d.duration < 0.95 ? `${minutes(d.duration - d.place)} left` : '';
 			const where = kept.ids.includes(d.id) ? 'On this phone' : d.id in kept.saving ? `Saving to this phone · ${Math.floor(((kept.saving[d.id] ?? 0) / Math.max(1, d.bytes)) * 100)}%` : '';
@@ -244,7 +246,7 @@
 
 	function downloadMenu(event: MouseEvent, d: Download) {
 		menuItems = [
-			...(d.state === 'done' ? [{ label: 'Play', run: () => window.location.assign(`/watch?download=${d.id}`) } as MenuItem] : []),
+			...(d.state === 'done' ? [{ label: 'Play', run: () => void goto(`/watch?download=${d.id}`) } as MenuItem] : []),
 			...(d.state === 'failed' ? [{ label: 'Try again', run: () => void retry(d) } as MenuItem] : []),
 			...(d.state === 'done' && !phoneApp && !inApp
 				? [{ label: 'Save to this device', run: () => window.location.assign(`/api/downloads/${d.id}/file?save=1`) } as MenuItem]
@@ -277,7 +279,7 @@
 
 	function aheadMenu(event: MouseEvent, a: Ahead) {
 		menuItems = [
-			...(a.title ? [{ label: 'Play', run: () => window.location.assign(aheadHref(a)) } as MenuItem] : []),
+			...(a.title ? [{ label: 'Play', run: () => void goto(aheadHref(a)) } as MenuItem] : []),
 			...(a.title && aheadAll(a) ? [{ label: 'Keep', run: () => void keepAhead(a) } as MenuItem] : []),
 			{ label: 'Remove', run: () => void removeAhead(a), danger: true }
 		];
@@ -334,7 +336,7 @@
 						<li>
 							<span class="poster">{#if s.poster}<img src={s.poster} alt="" loading="lazy" />{/if}</span>
 							<span class="what">
-								<strong>{s.title}{s.year ? ` (${s.year})` : ''}</strong>
+								<strong data-no-translate>{s.title}{s.year ? ` (${s.year})` : ''}</strong>
 								<span class="faint small">{s.why}</span>
 							</span>
 							<span class="actions"><DownloadTitle title={s.title} type={s.type} year={s.year || null} poster={s.poster} /></span>

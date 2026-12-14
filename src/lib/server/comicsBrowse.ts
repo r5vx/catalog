@@ -1,7 +1,9 @@
 import { browseManga } from '$lib/server/mangaCatalog';
 import { mangaDexBrowsePage } from '$lib/server/mangaDexBrowse';
 import { filteredManga } from '$lib/server/mangaMetadata';
-import { browseShowsAdult } from '$lib/server/metadata';
+import { kept } from '$lib/server/kept';
+import { mangaMatches } from '$lib/server/mangaTitles';
+import { browseShowsAdult, type BrowseFilters, type BrowseMode } from '$lib/server/metadata';
 import { mangaGenres, mangaHref, mangaKinds, mangaSorts, mangaStatuses, mangaTags, mangaTitleKey, type MangaBrowseCard } from '$lib/manga';
 
 const validYear = (raw: string | null) => {
@@ -40,15 +42,28 @@ export function comicFilters(url: URL) {
 	return { query, genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort, page, adult };
 }
 
-export async function comicBrowsePage(filters: ReturnType<typeof comicFilters>) {
-	const { query, genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort, page } = filters;
+/** Whether anything but the words typed picks what's shown. */
+const narrowed = ({ genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort }: ReturnType<typeof comicFilters>) =>
+	Boolean(genre || genres.length || excludeGenres.length || tags.length || excludeTags.length || kind || status || yearFrom || yearTo || sort);
+
+/** `quick`: for a search for everything. The four reading sites aren't searched when nobody else has it. */
+export async function comicBrowsePage(filters: ReturnType<typeof comicFilters>, { quick = false } = {}) {
+	const { query, sort, page } = filters;
 
 	// Primary: MangaDex (fast 5 req/s, ~85k+ manga/manhwa/manhua/webtoons, tiny 256px thumbnails).
 	// For "Highest rated" (sort === 'rating'), use AniList's global SCORE_DESC so true top-rated
 	// classics (Berserk, Vagabond, Steel Ball Run, etc.) lead instead of MangaDex's Bayesian subset.
 	if (sort !== 'rating') {
-		const md = await mangaDexBrowsePage(filters);
-		if (md && (md.results.length > 0 || page > 1)) return md;
+		const [md, best] = await Promise.all([
+			mangaDexBrowsePage(filters),
+			// (It marks some ordinary series "erotica", and leaves them out without 18+: Berserk, Vagabond.)
+			query && page === 1 && !narrowed(filters) ? mangaMatches(query, { adult: filters.adult }).catch(() => []) : []
+		]);
+		if (md && (md.results.length > 0 || best.length || page > 1)) {
+			const there = new Set(md.results.map((one) => one.key));
+			const missed = best.filter((one) => one.match >= 2 && !there.has(one.card.key)).map((one) => one.card);
+			return missed.length ? { ...md, results: [...missed, ...md.results] } : md;
+		}
 	}
 
 	const matches = await filteredManga(filters);
@@ -57,8 +72,7 @@ export async function comicBrowsePage(filters: ReturnType<typeof comicFilters>) 
 		title: item.title, year: item.year, kind: item.kind ?? 'Manga', posterUrl: item.cover, fallback: item.fallbackCover,
 		overview: item.description, externalRating: item.score ? item.score / 10 : undefined
 	}));
-	const hasFilters = Boolean(genre || genres.length || excludeGenres.length || tags.length || excludeTags.length || kind || status || yearFrom || yearTo || sort);
-	if (results.length || matches?.next || !query || page !== 1 || hasFilters)
+	if (results.length || matches?.next || !query || page !== 1 || narrowed(filters) || quick)
 		return matches ? { results, next: matches.next && page < 100, page } : null;
 
 	const { groups, unavailable } = await browseManga(query);
@@ -78,3 +92,32 @@ export async function comicBrowsePage(filters: ReturnType<typeof comicFilters>) 
 	}
 	return results.length || (matches && !unavailable.length) ? { results, next: false, page } : null;
 }
+
+/* ------------------------------------------------ in Everything */
+
+/** Browse's genres for films and shows (TMDB's numbers), as manga sites name them. The rest (Animation, Documentary, Family, Western) have no manga. */
+const GENRES: Record<number, string> = {
+	28: 'Action', 12: 'Adventure', 35: 'Comedy', 80: 'Crime', 18: 'Drama', 14: 'Fantasy', 36: 'Historical',
+	27: 'Horror', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi', 53: 'Thriller', 10752: 'Military'
+};
+const SORTS: Record<string, string> = { vote_count: 'popular', vote_average: 'rating', popularity: 'popular', release_date_desc: 'latest', release_date_asc: 'oldest' };
+
+/** Manga beside the films, shows and anime on Everything's front page, under the same filters. Null when nobody answered. */
+export async function mangaForEverything(mode: BrowseMode, page: number, filters?: BrowseFilters) {
+	const wanted = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
+	if (wanted.some((one) => !GENRES[one])) return { results: [] as MangaBrowseCard[], next: false, page };
+	return comicBrowsePage({
+		query: '', genre: '', tags: [], excludeTags: [], kind: '', status: '', page, adult: browseShowsAdult(),
+		genres: wanted.map((one) => GENRES[one]),
+		excludeGenres: (filters?.excludeGenres ?? []).map((one) => GENRES[one]).filter(Boolean),
+		yearFrom: filters?.yearFrom ?? 0,
+		yearTo: filters?.yearTo ?? 0,
+		sort: filters?.sort ? SORTS[filters.sort] : mode === 'popular' ? 'popular' : ''
+	});
+}
+
+/** Its first page: the last one at once, looked up again behind it when it's an hour old, so Browse never waits for it. */
+export const firstMangaForEverything = (mode: BrowseMode, filters?: BrowseFilters) =>
+	filters
+		? mangaForEverything(mode, 1, filters)
+		: kept(`browse-manga|${mode}|${browseShowsAdult() ? 'adult' : ''}`, 1, () => mangaForEverything(mode, 1), (page) => page.results.length > 0, { behind: 14 * 24 });

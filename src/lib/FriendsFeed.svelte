@@ -26,7 +26,7 @@
 		{ value: 'large', label: 'Large' }
 	];
 
-	let { start = null, startSize = 'small', startPeople = [] }: { start?: unknown; startSize?: string; startPeople?: string[] } = $props();
+	let { start = null, startSize = 'medium', startPeople = [] }: { start?: unknown; startSize?: string; startPeople?: string[] } = $props();
 	let friends = $state<FromFriend[]>(untrack(() => ((start as { friends?: FromFriend[] } | null)?.friends ?? [])));
 
 	const t = (text: string) => wording(page.data.altMode, text);
@@ -116,12 +116,12 @@
 						{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty" aria-hidden="true"></span>{/if}
 					</a>
 					<div class="about">
-						<a class="title" href={href(item)} title={item.title}>{item.title}</a>
+						<a class="title" href={href(item)} title={item.title} data-no-translate>{item.title}</a>
 						{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{/if}
 						{#if item.year}<span class="faint small">{item.year}</span>{/if}
 						<span class="who">
 							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={20} />
-							<span class="person-name">{item.friend.name}</span>
+							<span class="person-name" data-no-translate>{item.friend.name}</span>
 						</span>
 						<span class="small">
 							{#if item.rating != null}<span class="rating tabular">★ {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>

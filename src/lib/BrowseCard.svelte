@@ -23,9 +23,9 @@
 		{/if}
 		{@render actions?.()}
 	</div>
-	<span class="name">{title}</span>
+	<span class="name" data-no-translate>{title}</span>
 	{#if subtitle}<p class="sub faint tabular">{subtitle}</p>{/if}
-	{#if overview}<p class="blurb">{overview}</p>{/if}
+	{#if overview}<p class="blurb" data-no-translate>{overview}</p>{/if}
 	{@render footer?.()}
 </li>
 

@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { WATCHED_SQL } from '$lib/constants';
+import { searchKey } from '$lib/searchKey';
 
 /**
  * SQLite is built into Node itself, so this app has no database driver to
@@ -34,6 +35,8 @@ export const db = new DatabaseSync(dbPath);
 
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
+// For searching: "les miserables" finds Les Misérables (src/lib/searchKey.ts).
+db.function('search_key', { deterministic: true }, (text) => searchKey(text === null ? '' : String(text)));
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS categories (
@@ -309,6 +312,34 @@ db.exec(`
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,
 		added_at TEXT NOT NULL DEFAULT (datetime('now'))
+	)
+`);
+
+// Your own lists (src/lib/server/myLists.ts), each profile's own. A deleted list keeps its row
+// (deleted_at) and none of its titles, so the person's other computer hears it's gone.
+db.exec(`
+	CREATE TABLE IF NOT EXISTS my_lists (
+		id TEXT PRIMARY KEY,
+		profile INTEGER NOT NULL DEFAULT 0,
+		name TEXT NOT NULL,
+		about TEXT NOT NULL DEFAULT '',
+		ranked INTEGER NOT NULL DEFAULT 0,
+		shared INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		deleted_at INTEGER
+	);
+	CREATE TABLE IF NOT EXISTS my_list_titles (
+		list TEXT NOT NULL,
+		profile INTEGER NOT NULL DEFAULT 0,
+		key TEXT NOT NULL,
+		title TEXT NOT NULL,
+		year TEXT NOT NULL DEFAULT '',
+		type TEXT NOT NULL DEFAULT 'movie',
+		poster TEXT NOT NULL DEFAULT '',
+		place INTEGER NOT NULL,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (list, key)
 	)
 `);
 

@@ -257,6 +257,31 @@ CREATE TABLE IF NOT EXISTS game_bests (
 -- A profile's extra numbers (Catalog 4.15; the worker also makes this itself).
 CREATE TABLE IF NOT EXISTS profile_stats (account TEXT PRIMARY KEY, stats TEXT NOT NULL, updated INTEGER NOT NULL);
 
+-- People's own lists that a friend can see (Catalog 4.16.1; the worker also makes these itself).
+-- `items`: its titles in order (a JSON list). `rev`: changes with what's in it. `open`: all their
+-- friends see it. `list_guests`: the friends one was sent to, who see it whether it's open or not.
+CREATE TABLE IF NOT EXISTS list_guests (
+	account TEXT NOT NULL,
+	list TEXT NOT NULL,
+	guest TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (account, list, guest)
+);
+CREATE TABLE IF NOT EXISTS lists (
+	account TEXT NOT NULL,
+	id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	about TEXT NOT NULL DEFAULT '',
+	ranked INTEGER NOT NULL DEFAULT 0,
+	open INTEGER NOT NULL DEFAULT 1,
+	count INTEGER NOT NULL DEFAULT 0,
+	posters TEXT NOT NULL DEFAULT '[]',
+	items TEXT NOT NULL,
+	rev TEXT NOT NULL,
+	updated INTEGER NOT NULL,
+	PRIMARY KEY (account, id)
+);
+
 -- The background and picture logo in someone's look, for friends' "Try their look" (Catalog 4.15;
 -- the worker also makes this itself). `image` is a data: address, `rev` the time it went up.
 CREATE TABLE IF NOT EXISTS look_pictures (account TEXT NOT NULL, kind TEXT NOT NULL, image TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (account, kind));

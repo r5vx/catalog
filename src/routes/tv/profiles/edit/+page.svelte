@@ -22,7 +22,7 @@
 		color = editing?.color ?? '';
 	});
 
-	// Names start with capitals: "alex" is shown and saved as "Alex".
+	// Names start with capitals: "ann" is shown and saved as "Ann".
 	const name = $derived(typed.replace(/(^|\s)\S/g, (letter) => letter.toUpperCase()).slice(0, 20));
 
 	async function send(body: Record<string, unknown>) {

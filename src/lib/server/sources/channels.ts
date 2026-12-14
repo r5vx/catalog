@@ -21,7 +21,7 @@ import { cachedListing, videoListing } from './videoListing';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { tmdbGet } from '../metadata/tmdb';
-import { inDesktopApp, isVideoId, keptSeconds, readIndex, startCapture } from '../youtube';
+import { inDesktopApp, isVideoId, keptSeconds, readIndex, settleCapture, startCapture } from '../youtube';
 
 /** The channels, by their handle. `name` is what the copy is called in the player. */
 export const CHANNELS = [{ handle: '@VintageCartooninHD-nn1vk', name: 'Vintage Cartoons' }];
@@ -213,7 +213,7 @@ function byName(name: string, episodes: { season: number; episode: number; name:
 
 /** TMDB's episode names for the show, every season. */
 async function tmdbNames(show: TmdbShow): Promise<{ season: number; episode: number; name: string }[]> {
-	const key = `channel-tmdb-names|${show.id}`;
+	const key = `channel-tmdb-names2|${show.id}`;
 	const known = kept<{ season: number; episode: number; name: string }[]>(key, 7 * DAY);
 	if (known) return known;
 	const out: { season: number; episode: number; name: string }[] = [];
@@ -355,6 +355,7 @@ export async function channelStream(shareKey: string): Promise<{ url: string; wh
 	const listing = await videoListing(id, true);
 	if (listing !== 'listed') return { url: '', why: listing === 'unavailable' ? 'This YouTube video is no longer public' : 'YouTube availability could not be confirmed' };
 	startCapture(id, 0);
+	await settleCapture();
 	const until = Date.now() + 45_000;
 	while (Date.now() < until) {
 		const index = readIndex(id);

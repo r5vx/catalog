@@ -81,9 +81,12 @@ const LEAVE_ALONE = 'script, style, textarea, input, [contenteditable], [data-pl
 const LONGEST = 200;
 const ATTRIBUTES = ['placeholder', 'title', 'aria-label'];
 
+/** `starts`: what the line has to begin with, its capitals included; `loose` and `short`: see fits(). */
+type Pattern = { re: RegExp; to: string; names: string[]; letters: number; starts: string; loose: boolean; short: boolean; stop: boolean };
+
 let exact = new Map<string, string>();
 let lower = new Map<string, string>();
-let patterns: { re: RegExp; to: string; names: string[] }[] = [];
+let patterns: Pattern[] = [];
 let locale = 'en-US';
 let datesToo = true;
 let active: LanguageCode = 'en';
@@ -98,6 +101,20 @@ const cache = new Map<string, string | null>();
 const EDGE = /^([\s▶►✓✔+←→↑↓•·:…*"“”'‘’()\[\]-]*)(.*?)([\s▶►✓✔+←→↑↓•·:…*"“”'‘’()\[\]-]*)$/s;
 
 const isNumber = (name: string) => name === 'n' || name === 'm';
+/** {l} and {k}: people or sources, "Ann", "Ann and Ben", "Ann and 3 others". */
+const isList = (name: string) => name === 'l' || name === 'k';
+
+/** Words that join others in any English sentence: "{x} of {y}" is Catalog's "3 of 11", and "House of the Dragon". */
+const JOINERS = new Set(['of', 'and', 'in', 'on', 'by', 'as', 'vs', 'to', 'for', 'from', 'with', 'at', 'or']);
+/** Left in English inside another language's line, so never what a pattern's hole is for. */
+const HELPERS = new Set(['is', 'are', 'was', 'were', 'has', 'have', 'this', 'these', 'it', 'them']);
+/** "12", "45%", "1.2 GB", "S2". */
+const NUMBERED = /^[A-Z]{0,2}\d[\d.,:%/–-]*( ?(%|[KMGT]B|GB|min|h|s|m|d))?$/;
+/** A name or a title, not the rest of a sentence: "Violet Evergarden", "10 Things…", "“Up”". */
+const NAMED = /^["“'‘¡¿(\[]?[\p{Lu}\p{Lo}\d]/u;
+/** One sentence after another: somebody's writing (not "Dr. Stone" or "Cells at Work! Code Black"). */
+const PROSE = /\p{Ll}{3}\.["”')]? +["“'(]?\p{Lu}/u;
+const LONGEST_NAME = 110;
 
 function compile(dict: Dict): void {
 	exact = new Map();
@@ -118,22 +135,37 @@ function compile(dict: Dict): void {
 					return isNumber(m[1]) ? '(\\d[\\d,.]*)' : '(.+?)';
 				})
 				.join('');
-			patterns.push({ re: new RegExp(`^${source}$`, 'i'), to, names });
+			const own = from.replace(/\{[a-z]+\}/g, ' ').match(/[A-Za-z']+/g) ?? [];
+			patterns.push({
+				re: new RegExp(`^${source}$`, 'i'),
+				to,
+				names,
+				letters: from.replace(/\{[a-z]+\}/g, '').length,
+				starts: from.slice(0, from.indexOf('{')),
+				loose: own.every((word) => JOINERS.has(word.toLowerCase())),
+				short: own.join('').length <= 6,
+				stop: /[.!?…]$/.test(from)
+			});
 		} else {
 			exact.set(from, to);
 			lower.set(from.toLowerCase(), to);
 		}
 	}
-	// Longer patterns first: "{n} episodes left" before "{n} episodes".
-	patterns.sort((a, b) => b.re.source.length - a.re.source.length);
+	// The one with most words of its own first: "{n} episodes left" before "{n} episodes".
+	patterns.sort((a, b) => b.letters - a.letters || a.names.length - b.names.length);
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const monthIndex = (word: string) => MONTHS.indexOf(word.slice(0, 3).toLowerCase());
 
-/** "Dec 11, 2026", "Dec 11", "December 2026", "9:41 PM" in the language's own way, else null. */
+/** "Dec 11, 2026", "Dec 11", "December 2026", "9:41 PM", "Dec 11, 2026, 9:41 PM" in the language's own way, else null. */
 function dateOrTime(text: string): string | null {
 	if (!datesToo) return null;
+	const both = text.match(/^([A-Z][a-z]+ .*\d), (\d{1,2}:\d{2} ?[AP]M)$/i);
+	if (both) {
+		const [day, time] = [dateOrTime(both[1]), dateOrTime(both[2])];
+		return day && time ? `${day}, ${time}` : null;
+	}
 	let m = text.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? (\d{1,2})(?:, (\d{4}))?$/);
 	if (m) {
 		const date = new Date(Number(m[3] ?? new Date().getFullYear()), monthIndex(m[1]), Number(m[2]), 12);
@@ -141,13 +173,19 @@ function dateOrTime(text: string): string | null {
 	}
 	m = text.match(/^(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})$/);
 	if (m) return new Date(Number(m[2]), monthIndex(m[1]), 15).toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+	// A month on its own. ("May" is in the dictionaries: it's a word too.)
+	m = text.match(/^(January|February|March|April|June|July|August|September|October|November|December)$/);
+	if (m) return new Date(2026, monthIndex(m[1]), 15).toLocaleDateString(locale, { month: 'long' });
 	const day = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(text.toLowerCase());
 	// (2026-11-29 was a Sunday.)
 	if (day >= 0) return new Date(2026, 10, 29 + day, 12).toLocaleDateString(locale, { weekday: 'long' });
-	m = text.match(/^(\d{1,2}):(\d{2}) ?(AM|PM)$/i);
+	// "9:41 PM", "6 PM".
+	m = text.match(/^(\d{1,2})(?::(\d{2}))? ?(AM|PM)$/i);
 	if (m) {
-		const hour = (Number(m[1]) % 12) + (m[3].toUpperCase() === 'PM' ? 12 : 0);
-		return new Date(2000, 0, 1, hour, Number(m[2])).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+		const at = new Date(2000, 0, 1, (Number(m[1]) % 12) + (m[3].toUpperCase() === 'PM' ? 12 : 0), Number(m[2] ?? 0));
+		const short = m[2] ? '' : at.toLocaleTimeString(locale, { hour: 'numeric' });
+		// ("18" alone doesn't read as a time.)
+		return /\D/.test(short) ? short : at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
 	}
 	return null;
 }
@@ -158,20 +196,31 @@ export function translateLine(text: string, depth = 0): string | null {
 	if (cache.has(text)) return cache.get(text)!;
 	const answer = lineFor(text, depth);
 	if (cache.size > 6000) cache.clear();
-	cache.set(text, answer);
+	// (Nothing found for a piece deep inside a line isn't kept: on its own it may still be found.)
+	if (answer || !depth) cache.set(text, answer);
 	return answer;
 }
 
 /** The dictionary's line for exactly this text (any case, curly or straight apostrophes). */
 function lookUp(text: string): string | undefined {
 	const straight = text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ');
-	return exact.get(text) ?? exact.get(straight) ?? lower.get(straight.toLowerCase());
+	const same = exact.get(text) ?? exact.get(straight);
+	if (same) return same;
+	const other = lower.get(straight.toLowerCase());
+	// "friends" found as "Friends": "amigos", not "Amigos" (German writes its nouns with a capital anywhere).
+	if (other && active !== 'de' && /^\p{Ll}/u.test(straight) && /^\p{Lu}(\p{Ll}|\s)/u.test(other)) return other[0].toLocaleLowerCase(locale) + other.slice(1);
+	return other;
 }
 
 function lineFor(text: string, depth: number): string | null {
 	const whole = lookUp(text);
 	if (whole) return whole;
 	const edges = text.match(EDGE);
+	// "Save Oklahoma vs Oklahoma State (Bedlam)": that bracket is the name's, not around the line.
+	if (edges && /[)\]”’"'-]/.test(edges[3]) && !/[(\[“‘"'-]/.test(edges[1])) {
+		const asItIs = patternFor(text, depth);
+		if (asItIs) return asItIs;
+	}
 	if (edges && edges[2] && (edges[1] || edges[3])) {
 		const core = lookUp(edges[2]) ?? patternFor(edges[2], depth) ?? dateOrTime(edges[2]);
 		if (core) return edges[1] + core + edges[3];
@@ -195,18 +244,45 @@ function lineFor(text: string, depth: number): string | null {
 	return null;
 }
 
+/** Whether what a pattern caught is what Catalog puts there, rather than part of a title or a description. */
+function fits(pattern: Pattern, text: string, caught: string[], depth: number): boolean {
+	// "S3E13 · 9 min left" is two facts, not "{x} min left".
+	if (caught.some((word) => word.includes(' · '))) return false;
+	const words = caught.filter((_, i) => !isNumber(pattern.names[i]) && !isList(pattern.names[i]));
+	if (!words.length) return true;
+	if (words.some((word) => HELPERS.has(word.toLowerCase()) && !lookUp(word))) return false;
+	// A sentence only matches a sentence of Catalog's: "Open the door and run." isn't "Open {x}".
+	if (!pattern.stop && /\p{Ll}{2}[.!?]$/u.test(text) && text.split(' ').length > 6) return false;
+	if (words.some((word) => word.length > LONGEST_NAME || PROSE.test(word))) return false;
+	const known = (word: string) => NUMBERED.test(word) || Boolean(lookUp(word) ?? dateOrTime(word));
+	if (pattern.loose) {
+		if (words.every(known)) return true;
+		// "as Violet Evergarden", "on LIVINGROOM-PC", "Army vs Navy": names, written as Catalog writes them.
+		return (words.length === 1 || pattern.re.source.includes(' vs ')) && text.startsWith(pattern.starts) && words.every((word) => word.length <= 60 && NAMED.test(word));
+	}
+	// "Save the Last Dance" isn't "Save {x}"; "Save Adventure Time" and "Save color" are.
+	return !pattern.short || words.every((word) => NAMED.test(word) || known(word) || Boolean(translateLine(word, depth + 1)));
+}
+
+/** "Ann and Ben" the language's own way: "Ann y Ben", "Ann、Ben". */
+function nameList(names: string): string {
+	const each = names.split(/, | and /);
+	return each.length > 1 ? new Intl.ListFormat(locale, { type: 'conjunction' }).format(each) : names;
+}
+
 function patternFor(text: string, depth: number): string | null {
 	const hasDigit = /\d/.test(text);
-	for (const { re, to, names } of patterns) {
+	for (const pattern of patterns) {
+		const { re, to, names } = pattern;
 		if (!hasDigit && names.some(isNumber)) continue;
 		const m = text.match(re);
-		if (!m) continue;
+		if (!m || !fits(pattern, text, m.slice(1), depth)) continue;
 		let out = to;
 		names.forEach((name, i) => {
 			const value = m[i + 1];
 			// Words caught by a pattern get translated too ("Edited Dec 8" → its date).
-			const shown = isNumber(name) ? value : (translateLine(value, depth + 1) ?? value);
-			out = out.replace(`{${name}}`, shown);
+			const shown = isNumber(name) ? value : (translateLine(value, depth + 1) ?? (isList(name) ? nameList(value) : value));
+			out = out.replace(`{${name}}`, () => shown);
 		});
 		return out;
 	}
@@ -217,14 +293,17 @@ function leaveAlone(el: Element | null): boolean {
 	return !el || Boolean(el.closest(LEAVE_ALONE));
 }
 
+/** A long line is somebody's writing unless it's one of Catalog's own, word for word. */
+const inLanguage = (line: string) => (line.length > LONGEST ? (lookUp(line) ?? null) : translateLine(line));
+
 function doLine(node: Text): void {
 	const raw = node.nodeValue ?? '';
 	if (written.get(node)?.to === raw) return;
 	const text = raw.trim();
 	if (!text || !/[A-Za-z]/.test(text)) return;
 	if (leaveAlone(node.parentElement)) return;
-	// A long line is somebody's writing unless it's one of Catalog's own, word for word.
-	const other = text.length > LONGEST ? (lookUp(text.replace(/\s+/g, ' ')) ?? null) : translateLine(text);
+	// ("{count}⏎ pages" in the code is "7⏎ pages" here; the screen shows one space.)
+	const other = inLanguage(text.replace(/\s+/g, ' '));
 	if (!other || other === text) return;
 	const at = raw.indexOf(text);
 	const to = raw.slice(0, at) + other + raw.slice(at + text.length);
@@ -240,7 +319,7 @@ function doAttributes(el: Element): void {
 		if (!value) continue;
 		const kept = attrWritten.get(el)?.[name];
 		if (kept?.to === value) continue;
-		const other = translateLine(value.trim());
+		const other = inLanguage(value.trim());
 		if (!other || other === value) continue;
 		attrWritten.set(el, { ...(attrWritten.get(el) ?? {}), [name]: { from: value, to: other } });
 		el.setAttribute(name, other);

@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { currentProfile } from '$lib/server/profile';
 import { readSettings } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
+import { plainWriting } from '$lib/server/plainWriting';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const ANILIST = 'https://graphql.anilist.co';
@@ -354,6 +355,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		} else if (kind === 'anime') {
 			comments = await fetchMangaWebComments(title, Number(id) || undefined, 'ANIME');
 		}
+		comments = comments.map((c) => ({ ...c, body: plainWriting(c.body) })).filter((c) => c.body);
 		if (comments.length) externalCache.set(cacheKey, { at: Date.now(), data: comments });
 		return json({ comments });
 	}

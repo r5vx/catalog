@@ -18,6 +18,9 @@
  * the sources' addresses change every time a link is fetched. The relay puts both in the
  * addresses it hands the player (`copy=`, `n=`).
  *
+ * It's most of what Catalog ever downloads, so past the next few pieces it gives way to whatever
+ * else is on the line (lineRoom.ts).
+ *
  * Disk: in %APPDATA%\Catalog\downloads-ahead, an episode's pieces deleted 6 hours after they were
  * last used, at most what Settings → Library allows (20 GB unless changed), and never leaving
  * under 5 GB free on the disk.
@@ -29,12 +32,15 @@ import { dataDir } from './db';
 import { readSettings } from './settings';
 import { fetchSteadily } from './relayPieces';
 import { noteRelayPiece } from './playbackLog';
+import { beforeDownloads, giveWay } from './lineRoom';
 
 export type DownloadKind = 'vidrift' | 'movy' | 'showbox' | 'other';
 
 /** Downloads at once, for all viewers together. Movy refuses a sixth; one is left for the rest. */
 // (Febbox gives each download 2.5-5 Mbps: four at once are well ahead of a 1080p copy's ~3.4 Mbps.)
 const AT_ONCE: Record<DownloadKind, number> = { vidrift: 10, movy: 4, showbox: 4, other: 6 };
+/** The next pieces after the one the player asked for last never wait for anything else on the line. */
+const SOON = 8;
 const KEEP_MS = 6 * 60 * 60 * 1000;
 /** How much the episodes downloaded ahead may take (Settings → Library), in GB. */
 export const DOWNLOAD_LIMITS_GB = [5, 10, 20, 50, 100] as const;
@@ -113,6 +119,7 @@ export function noteEpisode(copy: string, urls: string[], headers: Record<string
 		}
 		job = { copy, kind, dir, urls, headers, from: 0, askedAt: 0, later: false, done, going: new Map(), failures: new Map(), keepUntil: keptUntil(dir) || undefined };
 		jobs.set(copy, job);
+		beforeDownloads();
 		try {
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(join(dir, 'copy.txt'), copy);
@@ -250,6 +257,21 @@ const FINISHED_MS = 3 * 60 * 1000;
  */
 export function finishedWith(copy: string): void {
 	for (const job of jobs.values()) if (job.copy === copy || job.copy.startsWith(`${copy}~`)) job.finishedAt = Date.now();
+}
+
+/** Left for another copy or episode (each of its qualities and sound tracks): no more of it is fetched, unless it's played again. */
+export function leftCopy(copy: string): void {
+	for (const job of jobs.values()) {
+		if (!copy || (job.copy !== copy && !job.copy.startsWith(`${copy}~`))) continue;
+		// (A new episode being kept for later still comes, after what's being watched.)
+		if ((job.keepUntil ?? 0) > Date.now()) {
+			job.later = true;
+			continue;
+		}
+		job.askedAt = 0;
+		for (const going of job.going.values()) going.stop();
+	}
+	pump();
 }
 
 /** A piece downloaded some other way (the relay's long-piece parts): kept like the rest. */
@@ -394,11 +416,17 @@ function start(job: Job, n: number, urgent: boolean): void {
 				return null;
 			}
 			const parts: Uint8Array[] = [];
-			for (let r = await answer.read(); !r.done; r = await answer.read()) parts.push(r.value);
+			const soon = () => wasStopped || (!job.later && n < job.from + SOON);
+			let heldUp = 0;
+			for (let r = await answer.read(); !r.done; r = await answer.read()) {
+				parts.push(r.value);
+				heldUp += await giveWay(r.value.length, soon);
+			}
 			const bytes = Buffer.concat(parts);
 			// A refusal comes back as a tiny reply rather than an error.
 			if (bytes.length < 1000) return null;
-			noteRelayPiece(url, bytes.length, Date.now() - began);
+			// (What the server took, not what it was held up here.)
+			noteRelayPiece(url, bytes.length, Date.now() - began - heldUp);
 			return bytes;
 		} catch {
 			return null;

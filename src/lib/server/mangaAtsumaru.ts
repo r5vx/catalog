@@ -1,4 +1,4 @@
-import { mangaChapterLabel, type MangaChapter, type MangaTitle, type MangaPage } from '../manga';
+import { chapterNumber, mangaChapterLabel, type MangaChapter, type MangaTitle, type MangaPage } from '../manga';
 
 const origin = 'https://atsu.moe';
 const cdn = 'https://cdn.atsu.moe';
@@ -31,9 +31,10 @@ export function atsuChapters(data: { chapters?: ChapterRow[] } | null): MangaCha
 	const groups = new Map<number, { chapter: MangaChapter; pages: number }>();
 	for (const row of Array.isArray(data?.chapters) ? data.chapters : []) {
 		if (!row || !id(row.id) || typeof row.number !== 'number' || !Number.isFinite(row.number) || !positive(row.pageCount)) continue;
-		if ((groups.get(row.number)?.pages ?? 0) >= row.pageCount!) continue;
-		groups.set(row.number, { chapter: { id: row.id, number: row.number,
-			label: mangaChapterLabel(row.number, typeof row.title === 'string' ? row.title : undefined) }, pages: row.pageCount! });
+		const number = chapterNumber(row.number);
+		if ((groups.get(number)?.pages ?? 0) >= row.pageCount!) continue;
+		groups.set(number, { chapter: { id: row.id, number, pages: row.pageCount,
+			label: mangaChapterLabel(number, typeof row.title === 'string' ? row.title : undefined) }, pages: row.pageCount! });
 	}
 	return [...groups.values()].map(row => row.chapter).sort((a, b) => a.number! - b.number!);
 }

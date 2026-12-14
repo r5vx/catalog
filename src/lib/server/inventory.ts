@@ -32,6 +32,8 @@ import path from 'node:path';
 import { dbPath } from './db';
 import { readSettings, updateSettings } from './settings';
 import { inventoryCheck } from './availability';
+import type { OwnTitle } from './inventoryOwn';
+import { works } from './sources/official';
 
 const DIR = path.join(path.dirname(dbPath), 'inventory');
 const SERVER_DB = path.join(DIR, 'server.db');
@@ -41,7 +43,7 @@ const SERVER_DB = path.join(DIR, 'server.db');
  * (Cloudflare bypass), and 7Movies works best with the main server's network context. Their checks
  * call inventoryCheck() directly, which uses the same code as the Watch button.
  */
-const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc']);
+const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD']);
 
 /** How hard each source is asked: at most `at` questions at once, `gap` ms between starts. */
 const PACE: Record<string, { at: number; gap: number }> = {
@@ -52,11 +54,16 @@ const PACE: Record<string, { at: number; gap: number }> = {
 	Vidfast: { at: 2, gap: 300 },
 	Rive: { at: 2, gap: 300 },
 	Vixsrc: { at: 10, gap: 5 },
+	HydraHD: { at: 2, gap: 300 },
 	Tubi: { at: 6, gap: 80 },
 	'Xumo Play': { at: 10, gap: 5 },
 	Plex: { at: 10, gap: 20 },
 	'Pluto TV': { at: 10, gap: 20 },
 	'Internet Archive': { at: 3, gap: 350 },
+	// (OWN_LIST below: only what their lists may have is asked about, TMDB for its length and director, and ARTE's own pages.)
+	'Library of Congress': { at: 10, gap: 5 },
+	NFB: { at: 10, gap: 5 },
+	ARTE: { at: 4, gap: 25 },
 	YouTube: { at: 10, gap: 20 },
 	// Aniwave disabled while aniwaves.ru is down/parked — uncomment if it returns.
 	// Aniwave: { at: 2, gap: 1000 },
@@ -76,7 +83,16 @@ const isGone = (source: string) => GONE.includes(source);
 const GONE_SQL = `(${GONE.map((name) => `'${name}'`).join(', ')})`;
 const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge']);
 const SERIES_ONLY = new Set<string>();
-const FILMS_ONLY = new Set<string>();
+/**
+ * Sources that publish everything they have. Their lists are gone through instead of TMDB's
+ * (inventoryOwn.ts), whichever titles were picked, and only what may be in them is asked about: their
+ * old and little-known films are far down TMDB's list (27 of the Library of Congress's 862 are among
+ * the 200,000 most popular), and going through all 1.4 million titles for them took hours each.
+ */
+const OWN_LIST = new Set(['Library of Congress', 'NFB', 'ARTE']);
+/** Asked about what it's known to have first, then about the rest like any other: YouTube's videos already placed on a title. */
+const OWN_FIRST = new Set([...OWN_LIST, 'YouTube']);
+const OWN_EVERY_MS = 24 * 60 * 60_000;
 const RECHECK_DAYS = 30;
 /**
  * The longest one question may take. Showbox's last two answers never came back on 2026-12-10 (its
@@ -318,7 +334,7 @@ async function ask<T>(body: Record<string, unknown>, timeout = 400_000): Promise
 
 /* ------------------------------------------------------------------ keeping answers */
 
-type Title = { kind: 'movie' | 'tv'; id: number; title: string; date: string; anime: number; imdb: string | null; rank: number };
+type Title = { kind: 'movie' | 'tv'; id: number; title: string; original?: string; date: string; anime: number; imdb: string | null; rank: number };
 
 type KeepStmts = {
 	getPresence: ReturnType<DatabaseSync['prepare']>;
@@ -402,7 +418,7 @@ const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 
 async function nextForAsync(source: string, after: number, limit: number): Promise<{ rows: Title[]; cursor: number }> {
 	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
-	const kinds = SERIES_ONLY.has(source) ? "AND t.kind = 'tv'" : FILMS_ONLY.has(source) ? "AND t.kind = 'movie'" : '';
+	const kinds = SERIES_ONLY.has(source) ? "AND t.kind = 'tv'" : '';
 	const anime = ANIME_ONLY.has(source) ? 'AND t.anime = 1' : '';
 	const isVixsrc = source === 'Vixsrc';
 	const maxCap = isVixsrc ? SCOPES.all : SCOPES[status.scope];
@@ -418,7 +434,7 @@ async function nextForAsync(source: string, after: number, limit: number): Promi
 			WHERE t.rank > ? AND t.rank <= ? AND (t.date IS NULL OR t.date = '' OR t.date <= ?)
 				AND (p.checked_at IS NULL OR p.checked_at < ?)
 			ORDER BY t.rank LIMIT ?`)
-		: db().prepare(`SELECT t.kind, t.id, t.title, t.date, t.anime, t.imdb, t.rank FROM titles t
+		: db().prepare(`SELECT t.kind, t.id, t.title, COALESCE(t.original_title, '') AS original, t.date, t.anime, t.imdb, t.rank FROM titles t
 			LEFT JOIN presence p ON p.source = ? AND p.kind = t.kind AND p.id = t.id
 			WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${kinds} ${anime}
 				AND (p.checked_at IS NULL OR p.checked_at < ?)
@@ -440,6 +456,23 @@ async function nextForAsync(source: string, after: number, limit: number): Promi
 		await yieldLoop();
 	}
 	return { rows, cursor };
+}
+
+/** Sources whose own list is to be gone through again now ("Check again"). */
+const goThroughAgain = new Set<string>();
+
+/** Of a source's own titles, the ones it's time to ask about; and what it had before, in case it's gone. Null while its list is still being made. */
+async function ownDue(source: string): Promise<Title[] | null> {
+	const { titles } = await ask<{ titles: OwnTitle[] | null }>({ do: 'own', source }, 900_000);
+	if (!titles) return null;
+	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
+	const asked = new Map((db().prepare('SELECT kind, id, checked_at AS at FROM presence WHERE source = ?').all(source) as { kind: string; id: number; at: string }[]).map((p) => [`${p.kind}|${p.id}`, p.at]));
+	const due = titles.filter((t) => (asked.get(`${t.kind}|${t.id}`) ?? '') < stale);
+	if (!OWN_LIST.has(source)) return due;
+	const listed = new Set(titles.map((t) => `${t.kind}|${t.id}`));
+	const had = db().prepare(`SELECT p.kind, p.id, COALESCE(t.title, '') AS title, COALESCE(t.original_title, '') AS original, COALESCE(t.date, '') AS date, COALESCE(t.anime, 0) AS anime, COALESCE(t.imdb, '') AS imdb, COALESCE(t.rank, 0) AS rank
+		FROM presence p LEFT JOIN titles t ON t.kind = p.kind AND t.id = p.id WHERE p.source = ? AND p.state = 'yes' AND p.checked_at < ?`).all(source, stale) as Title[];
+	return [...due, ...had.filter((t) => !listed.has(`${t.kind}|${t.id}`))];
 }
 
 function nextDetails(limit: number) {
@@ -476,7 +509,11 @@ async function lane(name: string) {
 	const stat: Lane = (status.lanes[name] = { asked: 0, has: 0, problems: 0, restUntil: 0, waiting: false, done: false, problem: meta(`problem|${name}`) ?? '' });
 	let after = 0;
 	let lastFullReset = Date.now();
+	/** Titles it gave no real answer for (a "no answer" isn't a "no"): left until the next time round. */
+	const unanswered = new Set<string>();
 	let queue: Title[] = [];
+	/** When its own list was last gone through (OWN_FIRST). */
+	let ownAt = 0;
 	let streak = 0;
 	let rests = 0;
 	let lastStart = 0;
@@ -486,6 +523,7 @@ async function lane(name: string) {
 		stat.restUntil = Date.now() + minutes * 60_000;
 		streak = 0;
 		after = 0;
+		ownAt = 0;
 		queue = [];
 	};
 
@@ -506,7 +544,7 @@ async function lane(name: string) {
 				r = { answer };
 			} else {
 				r = await inTime(ask<{ answer: string; why?: string }>({
-					do: 'check', source: name, kind: t.kind, id: t.id, title: t.title, year: (t.date ?? '').slice(0, 4), anime: Boolean(t.anime), imdb: t.imdb ?? ''
+					do: 'check', source: name, kind: t.kind, id: t.id, title: t.title, original: t.original ?? '', year: (t.date ?? '').slice(0, 4), anime: Boolean(t.anime), imdb: t.imdb ?? ''
 				}));
 			}
 			// Stopped meanwhile: an answer cut short isn't the source's fault (it showed "Not answering").
@@ -522,6 +560,11 @@ async function lane(name: string) {
 					stat.problem = '';
 					meta(`problem|${name}`, '');
 				}
+			} else if (r.answer === 'no answer') {
+				unanswered.add(`${t.kind}|${t.id}`);
+				stat.problems++;
+				// (One title failing says nothing about the site; a long run of them does.)
+				if (++streak >= 20) rest(5);
 			} else if (r.answer === 'not ready') {
 				// Its whole list is still being made on the scan's server: look again in a minute.
 				stat.waiting = true;
@@ -565,16 +608,34 @@ async function lane(name: string) {
 					await sleep(30_000);
 					continue;
 				}
+			} else if (OWN_FIRST.has(name) && (goThroughAgain.delete(name) || Date.now() - ownAt > OWN_EVERY_MS)) {
+				const due = await ownDue(name).catch(() => null);
+				stat.waiting = !due;
+				if (!due) {
+					rest(1);
+					continue;
+				}
+				ownAt = Date.now();
+				queue = due.filter((t) => !unanswered.has(`${t.kind}|${t.id}`));
+				if (!queue.length) continue;
+			} else if (OWN_LIST.has(name)) {
+				// (All of its list gone through: again tomorrow.)
+				stat.done = true;
+				await sleep(30_000);
+				continue;
 			} else {
 				const found = await nextForAsync(name, after, 300);
-				queue = found.rows.filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`));
+				queue = found.rows.filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`) && !unanswered.has(`${t.kind}|${t.id}`));
 				after = found.cursor;
+				// (A page of nothing but those: on to the next.)
+				if (!queue.length && found.rows.length && unanswered.size) continue;
 				if (!queue.length) {
 					stat.done = status.lanes.details?.done === true;
 					// Only reset back to rank 0 every 6 hours to pick up 30-day stale rechecks;
 					// otherwise stay at `after` so newly detailed titles are picked up in < 1 ms.
 					if (Date.now() - lastFullReset > 6 * 3_600_000) {
 						after = 0;
+						unanswered.clear();
 						lastFullReset = Date.now();
 					}
 					await sleep(30_000);
@@ -638,6 +699,22 @@ export function startInventory(scope: Scope = 'top') {
 			if (meta('anime_films_v1') !== '1') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('KickAssAnime', 'AniPM', 'AnimeSuge') AND kind = 'movie' AND state = 'no'").run();
 				meta('anime_films_v1', '1');
+			}
+			// A lookup that failed on the way used to count as a "no" for 7Movies and Movy (Home Alone,
+			// Interstellar): their "no"s are asked again once (2026-12-13).
+			if (meta('real_no_v1') !== '1') {
+				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('7Movies', 'Movy') AND state = 'no'").run();
+				meta('real_no_v1', '1');
+			}
+			// More YouTube videos came with this version: the titles they belong to are asked again now,
+			// not when their month is up.
+			if (meta('youtube_works') !== String(works.length)) {
+				const again = db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = 'YouTube' AND kind = ? AND id = ? AND state = 'no'");
+				for (const one of new Set(works.filter((w) => w.tmdbId).map((w) => `${w.type === 'episode' ? 'tv' : 'movie'}|${w.tmdbId}`))) {
+					const [kind, id] = one.split('|');
+					again.run(kind, Number(id));
+				}
+				meta('youtube_works', String(works.length));
 			}
 			status.note = 'Starting its server';
 			await startChild();
@@ -708,6 +785,7 @@ export function closeInventory() {
  * and every change is kept with its day as usual.
  */
 export function recheckSource(source: string): number {
+	goThroughAgain.add(source);
 	return Number(db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source = ?").run(source).changes);
 }
 
@@ -767,6 +845,8 @@ export function inventoryStatus() {
 
 /** `listed`: on the source but only copy-protected, so not playable in Catalog (Tubi). */
 export type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed: number; problem: string };
+/** The sources whose own whole list is gone through, so every title is covered though few were asked about. */
+const coversAll = [...OWN_LIST];
 
 /*
  * The counts that read the whole inventory (each source's totals, "Any source", the popularity
@@ -962,6 +1042,7 @@ function computeInventoryReport(day: string, counts: Heavy | null) {
 			eligibleAnimeTv: titles.eligibleAnimeTv
 		},
 		sources,
+		coversAll,
 		bands: byBand,
 		extras,
 		sizes,

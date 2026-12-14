@@ -324,7 +324,7 @@
 					{#if result.posterUrl}
 						<img src={result.posterUrl} alt="" loading="lazy" />
 					{:else}
-						<span class="no-poster">{result.title}</span>
+						<span class="no-poster" data-no-translate>{result.title}</span>
 					{/if}
 					{#if mine}<span class="tag">In library</span>{/if}
 					{#if isAdded}
@@ -333,7 +333,7 @@
 						</span>
 					{/if}
 				</div>
-				<h3 title={result.title}>{result.title}</h3>
+				<h3 title={result.title} data-no-translate>{result.title}</h3>
 				<p class="facts tabular">{result.year ?? '—'} · {result.kind}{result.episodesTotal ? ` · ${result.episodesTotal} eps` : ''}</p>
 
 				{#if isAdded}
@@ -389,7 +389,7 @@
 					{#if item.posterUrl}
 						<img src={item.posterUrl} alt="" loading="lazy" referrerpolicy="no-referrer" />
 					{:else}
-						<span class="no-poster">{item.title}</span>
+						<span class="no-poster" data-no-translate>{item.title}</span>
 					{/if}
 					{#if item.inLibrary && !isAdded}<span class="tag">In library</span>{/if}
 					{#if isAdded}
@@ -398,7 +398,7 @@
 						</span>
 					{/if}
 				</div>
-				<h3 title={item.title}>{item.title}</h3>
+				<h3 title={item.title} data-no-translate>{item.title}</h3>
 				<p class="facts tabular">{item.year ?? '—'} · {item.kind}{item.chapters ? ` · ${item.chapters} ch.` : ''}</p>
 				{#if isAdded}
 					<p class="state good">Added · {mangaStatusLabel(addedAs[item.key])}</p>

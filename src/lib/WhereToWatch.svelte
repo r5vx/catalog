@@ -46,6 +46,8 @@
 		[/youtube/i, (q) => `https://www.youtube.com/results?search_query=${q}`],
 		[/crunchyroll/i, (q) => `https://www.crunchyroll.com/search?q=${q}`],
 		[/tubi/i, (q) => `https://tubitv.com/search/${q}`],
+		[/national film board|\bnfb\b/i, (q) => `https://www.nfb.ca/search/?q=${q}`],
+		[/^arte\b/i, (q) => `https://www.arte.tv/en/search/?q=${q}`],
 	];
 
 	function linkFor(offer: Offer): string | null {

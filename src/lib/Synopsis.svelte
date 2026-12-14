@@ -40,8 +40,8 @@
 {#if text}
 	<section class="synopsis">
 		<h2 class="label">{heading}</h2>
-		{#if tagline}<p class="tagline">{tagline}</p>{/if}
-		<p class="body" class:clamped={long && !open}>{text}</p>
+		{#if tagline}<p class="tagline" data-no-translate>{tagline}</p>{/if}
+		<p class="body" data-no-translate class:clamped={long && !open}>{text}</p>
 		{#if long}
 			<button type="button" class="more" onclick={() => (open = !open)}>
 				{open ? 'Show less' : 'Read more'}

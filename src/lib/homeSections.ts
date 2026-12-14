@@ -8,8 +8,9 @@ export const HOME_SECTIONS = [
 	{ key: 'comics', label: 'Manga & Webtoons' },
 	{ key: 'watchlist', label: 'From your watch list' },
 	{ key: 'yours', label: 'Updates' },
+	{ key: 'popular', label: 'Popular right now' },
 	{ key: 'streaming', label: 'New movies to stream' },
-	{ key: 'shows', label: 'New TV shows' },
+	{ key: 'shows', label: 'New shows and seasons' },
 	{ key: 'cinemas', label: 'Movies in cinemas' },
 	{ key: 'anime', label: 'Anime this week' }
 ] as const;

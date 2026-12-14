@@ -9,7 +9,7 @@ export type MangaTitle = {
 	description?: string;
 	longStrip?: boolean;
 };
-export type MangaChapter = { id: string; number: number | null; label: string; volume?: number };
+export type MangaChapter = { id: string; number: number | null; label: string; volume?: number; /** How many pages it has, where the site says. */ pages?: number; /** When it came out, where the site says. */ out?: string };
 export type MangaPage = { url: string; width?: number; height?: number };
 
 export const mangaGenres = ['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller'] as const;
@@ -95,6 +95,9 @@ export function mangaHref(title: string, year?: number, source?: MangaSource, ch
 
 export const mangaChapterKey = (chapter: MangaChapter) =>
 	chapter.number === null ? 'label:' + mangaTitleKey(chapter.label) : 'number:' + chapter.number;
+
+/** A chapter's number as printed: two sites send 24.3 as 24.300000000000004 for some, which made it a chapter of its own. */
+export const chapterNumber = (number: number) => Math.round(number * 1000) / 1000;
 
 export function mangaChapterLabel(number: number | null, title?: string) {
 	if (number === null) return title || 'Chapter';

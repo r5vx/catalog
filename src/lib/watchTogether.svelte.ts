@@ -20,7 +20,7 @@
  *
  * Paused by the player, not the person (changing to a sharper copy, a reload): the room is told
  * why (`waiting`), so the others see "Ann is switching to the sharpest copy", not "Ann paused"
- * (owner, 2026-11-15: "it said 'alex paused this'").
+ * (owner, 2026-11-15: it named the person).
  *
  * The room's chat and any whispers ride along with each look at the room (src/lib/chat.svelte.ts).
  */
@@ -179,7 +179,7 @@ function offerIfNew(before: RoomState | null, state: RoomState, first: boolean):
 	// (The player follows a show's next episode by itself; only what the person isn't watching is asked.)
 	if (here && here.type === 'tv' && state.type === 'tv' && sameTitle(here, state)) return;
 	// Never what this person started themselves (owner, 2026-11-15: reopening Catalog rejoined the
-	// room their own player had started earlier, and offered them their own film as "Alex started…").
+	// room their own player had started earlier, and offered them their own film as "Ann started…").
 	if (state.by && state.by === myName()) return;
 	together.offer = state;
 }

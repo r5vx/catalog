@@ -20,6 +20,12 @@ export type Player = {
 	nameChecked?: boolean;
 };
 
+/**
+ * Boards sent to the meeting point. "My movies" and typed-in Catasong genres ("q:…") stay on this
+ * computer: nobody else has the same one.
+ */
+export const isShared = (board: string) => board !== 'freeze|mine' && !board.includes('|q:') && board.length <= 60;
+
 export function streakUnit(daily: boolean): string {
 	return daily ? 'day streak' : 'in a row';
 }

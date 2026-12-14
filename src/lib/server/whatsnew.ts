@@ -46,6 +46,9 @@ const KINDS: [RegExp, Kind][] = [
 
 const plain = (text: string) => text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 
+/** "**Languages:** dubbed copies come first" is a line of its own without its area: "Dubbed copies…". Not "iPod" or "x265". */
+const capital = (text: string) => text.replace(/^\p{Ll}(?=[\p{Ll}\s])/u, (first) => first.toUpperCase());
+
 /** The sorted kind: "### New / Improved / Fixed" and its bullets. */
 function sorted(body: string): Change[] {
 	const changes: Change[] = [];
@@ -107,7 +110,7 @@ function sorted(body: string): Change[] {
 			if (items.length) items[items.length - 1] = plain(`${items[items.length - 1]} ${line}`);
 		}
 	}
-	return changes.filter((c) => c.items.length);
+	return changes.filter((c) => c.items.length).map((c) => ({ ...c, items: c.items.map(capital) }));
 }
 
 /** Written as paragraphs (older releases): each bullet's bold opening words, kind guessed from them. */

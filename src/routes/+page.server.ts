@@ -3,15 +3,17 @@ import { friendsSnapshot, onlineConnected } from '$lib/server/online';
 import { countNotes } from '$lib/server/db/notes';
 import { withNextAir } from '$lib/server/nextAirs';
 import { mangaLibraryEntries } from '$lib/server/mangaProgress';
-import { listTags } from '$lib/server/db/tags';
+import { anyTags, tagsById } from '$lib/server/db/tags';
 import { SORTS, KEPT_FILTERS } from '$lib/constants';
 import { readSettings } from '$lib/server/settings';
 import { continueWatchingWithPosters } from '$lib/server/continueWatching';
 import { redirect } from '@sveltejs/kit';
 import { currentProfile, MAIN_PROFILE, TV_REMEMBER_COOKIE } from '$lib/server/profile';
 import { isWatched } from '$lib/constants';
+import { nameMatches } from '$lib/searchKey';
 import type { EntryCard } from '$lib/server/db/types';
 import { savedView } from '$lib/server/libraryView';
+import { wrappedOffer } from '$lib/server/wrapped';
 import { hiddenTokensFor } from '$lib/server/online';
 import type { PageServerLoad } from './$types';
 
@@ -35,6 +37,42 @@ function keptView(url: URL): { view: URLSearchParams; remember: string | null } 
 		for (const value of from.getAll(key)) if (value) view.append(key, value);
 	}
 	return { view, remember: changed && view.toString() !== saved.toString() ? view.toString() : null };
+}
+
+/** Each sort's value on a card (the columns listEntries sorts by). Manga have no scores of their own. */
+const SORT_FIELD = {
+	created_at: 'createdAt',
+	updated_at: 'updatedAt',
+	rating: 'rating',
+	rewatches: 'rewatches',
+	finished_on: 'finishedOn',
+	external_rating: 'externalRating',
+	imdb_rating: 'imdbRating',
+	rt_score: 'rtScore',
+	metascore: 'metascore',
+	external_votes: 'externalVotes',
+	title: 'title',
+	year: 'year',
+	box_office: 'boxOffice',
+	runtime_minutes: 'runtimeMinutes'
+} as const satisfies Record<(typeof SORTS)[number]['column'], keyof EntryCard>;
+
+/**
+ * The library and its manga in one order: by the sort picked, anything without that value last, ties
+ * by title (as listEntries orders the library). Until 2026-12-12 only title, year and the two dates
+ * were known here, so My rating, IMDb, Box office and five more all came out as Recently added.
+ */
+function inOrder(cards: EntryCard[], sort: (typeof SORTS)[number]): EntryCard[] {
+	const field = SORT_FIELD[sort.column];
+	const direction = (sort.dir as string) === 'asc' ? 1 : -1;
+	const titles = new Intl.Collator(undefined, { numeric: true });
+	return cards.sort((a, b) => {
+		const x = a[field] ?? null;
+		const y = b[field] ?? null;
+		if (x === null || y === null) return Number(x === null) - Number(y === null) || titles.compare(a.title, b.title);
+		const order = field === 'title' ? titles.compare(a.title, b.title) : x < y ? -1 : x > y ? 1 : 0;
+		return order * direction || titles.compare(a.title, b.title);
+	});
 }
 
 export const load: PageServerLoad = async ({ url, request, isDataRequest, cookies }) => {
@@ -63,16 +101,18 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 	const categories = listCategories();
 	const activeCategory = categories.find((c) => c.slug === cat);
 	const continueWatching = cat === 'watching' ? await continueWatchingWithPosters() : [];
+	// Wrapped's card is Home's: here only for someone who opens on the library instead.
+	const wrapped = readSettings().openOn === 'library' && !cat && !q ? wrappedOffer() : null;
 
 	// On a phone, someone other than the library's owner: their own list, as the TV shows them.
 	if (currentProfile() !== MAIN_PROFILE) {
-		return { ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching, friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null, hiddenTokens: hiddenTokensFor(currentProfile()) };
+		return { wrapped, ...ownList({ q, category: activeCategory, status }, categories), filters: { q, cat, status, sort: sort.value, tags: [] as number[], yearFrom: null, yearTo: null }, rememberView: null, continueWatching, friendCount: 0, ownedKeys: [] as string[], ownedMap: {} as ReturnType<typeof existingSourceKeysWithIds>, friendsStart: null, hiddenTokens: hiddenTokensFor(currentProfile()) };
 	}
 
 	const allManga = await mangaLibraryEntries();
 	const mangaItems = (cat === '' || cat === 'manga') && !tagIds.length
 		? allManga.filter((m) =>
-			(!q || m.title.toLowerCase().includes(q.toLowerCase())) &&
+			nameMatches(m.title, q) &&
 			(!status || m.status === status) &&
 			(!yearFrom || (m.year !== null && m.year >= yearFrom)) &&
 			(!yearTo || (m.year !== null && m.year <= yearTo))
@@ -90,22 +130,10 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		sortColumn: sort.column,
 		sortDir: sort.dir
 	}));
-	const entries = cat === 'manga'
+	// (On the Manga tab, a sort manga have nothing for leaves them as they come: last read first.)
+	const entries = cat === 'manga' && !mangaItems.some((m) => m[SORT_FIELD[sort.column]] != null)
 		? mangaItems
-		: [...dbEntries, ...mangaItems].sort((a, b) => {
-			if (sort.column === 'title') {
-				const cmp = a.title.localeCompare(b.title);
-				return sort.dir === 'asc' ? cmp : -cmp;
-			}
-			if (sort.column === 'year') {
-				const cmp = (a.year ?? 0) - (b.year ?? 0);
-				return sort.dir === 'asc' ? cmp : -cmp;
-			}
-			const ta = String(sort.column === 'updated_at' ? a.updatedAt : a.createdAt ?? '');
-			const tb = String(sort.column === 'updated_at' ? b.updatedAt : b.createdAt ?? '');
-			const cmp = ta.localeCompare(tb);
-			return (sort.dir as string) === 'asc' ? cmp : -cmp;
-		});
+		: inOrder([...dbEntries, ...mangaItems], sort);
 
 	const countByCategory = countsByCategory();
 	const total = Object.values(countByCategory).reduce((sum, n) => sum + n, 0);
@@ -114,6 +142,7 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 	const basePosters = recentlyWatchedPosters();
 
 	return {
+		wrapped,
 		entries,
 		categories,
 		countByCategory,
@@ -125,18 +154,21 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		// The last few watched posters behind each stat tile (src/lib/LibraryHeader.svelte).
 		tilePosters: basePosters,
 		noteCount: countNotes(),
-		tags: listTags(),
+		// The ones filtered by; the rest come when the Filter menu opens (2,842 of them, and the two lists
+		// only the Friends tab uses, were half of what this page sent on every visit, 2026-12-12).
+		tags: tagsById(tagIds),
+		hasTags: anyTags(),
 		filters: { q, cat, status, sort: sort.value, tags: tagIds, yearFrom, yearTo },
 		/** The view to remember for next time, once this page is shown (null: nothing new). */
 		rememberView: remember,
 		continueWatching,
 		friendCount: sharedCatalogCount(),
-		ownedKeys: [...existingSourceKeys()],
-		ownedMap: existingSourceKeysWithIds(),
+		ownedKeys: cat === 'friends' ? [...existingSourceKeys()] : [],
+		ownedMap: cat === 'friends' ? existingSourceKeysWithIds() : {},
 		ownList: false,
 		// The Friends tab shows straight away: friends' files from here, and the last answers about
 		// friends online (asked again by the page). Read only; nothing is asked of the meeting point here.
-		friendsStart: cat === 'friends' ? { online: onlineConnected(), ...friendsSnapshot(MAIN_PROFILE), files: listSharedCatalogs(), feedSize: readSettings().friendsFeedSize ?? 'small', feedPeople: (readSettings().friendsFeedPeople ?? '').split(',').filter(Boolean) } : null
+		friendsStart: cat === 'friends' ? { online: onlineConnected(), ...friendsSnapshot(MAIN_PROFILE), files: listSharedCatalogs(), feedSize: readSettings().friendsFeedSize ?? 'medium', feedPeople: (readSettings().friendsFeedPeople ?? '').split(',').filter(Boolean) } : null
 	};
 };
 
@@ -172,10 +204,9 @@ function ownList(filter: { q: string; category: { id: number; slug: string } | u
 			link: item.source && item.sourceId ? `/title/${item.source}/${encodeURIComponent(item.sourceId)}` : `/watch?title=${encodeURIComponent(item.title)}`
 		} as unknown as EntryCard & { link: string };
 	});
-	const words = filter.q.toLowerCase();
 	const entries = all.filter(
 		(e) =>
-			(!words || e.title.toLowerCase().includes(words)) &&
+			nameMatches(e.title, filter.q) &&
 			(!filter.category || e.categoryId === filter.category.id) &&
 			(!filter.status || (filter.status === 'completed' ? isWatched(e.status) : e.status === filter.status))
 	);
@@ -192,7 +223,8 @@ function ownList(filter: { q: string; category: { id: number; slug: string } | u
 		// This profile's own last three watched posters behind its stat tiles (the list is newest first).
 		tilePosters: tilePostersOf(watched),
 		noteCount: 0,
-		tags: [] as ReturnType<typeof listTags>,
+		tags: [] as ReturnType<typeof tagsById>,
+		hasTags: false,
 		/** This profile's own list: no editing, tags or notes here. */
 		ownList: true
 	};

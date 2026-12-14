@@ -21,7 +21,7 @@
 import { readSettings, updateSettings } from './settings';
 import { currentProfile } from './profile';
 import { cloud, onlineConnected } from './online';
-import type { Player } from '../gameHighScores';
+import { isShared, type Player } from '../gameHighScores';
 
 export type Mode = 'choice' | 'typed';
 export const isMode = (value: unknown): value is Mode => value === 'choice' || value === 'typed';
@@ -143,9 +143,6 @@ export function noteBest(board: string, streak: number): number {
 
 /* ------------------------------------------------------------------ to friends */
 
-/** Typed-in Catasong genres ("q:…") stay on this computer: nobody else has the same one. */
-const shareable = (board: string) => board !== 'freeze|mine' && !board.includes('|q:') && board.length <= 60;
-
 const waiting = new Map<number, ReturnType<typeof setTimeout>>();
 /** What was last sent for each profile, so the same bests aren't sent twice. */
 const sent = new Map<number, string>();
@@ -165,7 +162,7 @@ function sendSoon(profile: number): void {
 /** Sends this profile's bests to the meeting point when they changed since last time. */
 export async function sendBests(profile: number): Promise<void> {
 	if (!onlineConnected()) return;
-	const bests = Object.fromEntries(Object.entries(myBests(profile)).filter(([board]) => shareable(board)));
+	const bests = Object.fromEntries(Object.entries(myBests(profile)).filter(([board]) => isShared(board)));
 	const text = JSON.stringify(bests);
 	if (sent.get(profile) === text) return;
 	const answer = await cloud('/v1/games', { method: 'PUT', profile, body: { bests } });
@@ -173,8 +170,9 @@ export async function sendBests(profile: number): Promise<void> {
 }
 
 /**
- * The leaderboard: this profile's own bests (always, from this computer) and each friend's from
- * the meeting point. `online` false when this Catalog isn't online (only the person's own then).
+ * The leaderboard: this profile's own bests (always, from this computer) and everyone else's on
+ * Catalog from the meeting point, which leaves the asker out of `friends` and gives them as `me`.
+ * `online` false when this Catalog isn't online (only the person's own then).
  */
 export async function leaderboard(): Promise<{ online: boolean; me: Player | null; friends: Player[]; error: string }> {
 	const profile = currentProfile();

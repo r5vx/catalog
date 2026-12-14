@@ -49,6 +49,12 @@ export function startCapture(id: string, from = 0, resumeOnly = false) {
 	process.send?.({ type: 'youtube-capture', id, dir: youtubeDir, from, resumeOnly });
 }
 
+/**
+ * Right after startCapture, before the index is read: what's on disk may be from another day, half kept
+ * and about to be started over, and its address would be given out for pieces that are then gone.
+ */
+export const settleCapture = () => wait(600);
+
 type CaptionTrack = { lang: string; cues: { start: number; end: number; text: string }[] };
 const captionJobs = new Map<string, Promise<CaptionTrack[] | null>>();
 export async function autoCaptions(id: string): Promise<CaptionTrack[] | null> {

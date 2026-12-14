@@ -121,14 +121,20 @@ const streams = new Map<string, { at: number; url: string }>();
  * for it right now. Kept 20 minutes (the video server's own links last days).
  */
 export async function vidriftStream(shareKey: string, fresh = false): Promise<string | null> {
+	return (await lookUp(shareKey, fresh)).url;
+}
+
+/** `answered`: false when it failed on the way, so that nothing found isn't a "no". */
+async function lookUp(shareKey: string, fresh = false): Promise<{ url: string | null; answered: boolean }> {
 	const what = parseVidriftShareKey(shareKey);
-	if (!what) return null;
+	if (!what) return { url: null, answered: true };
 	const known = streams.get(shareKey);
-	if (known && !fresh && Date.now() - known.at < 20 * MINUTE) return known.url;
+	if (known && !fresh && Date.now() - known.at < 20 * MINUTE) return { url: known.url, answered: true };
 
 	const meta = (await boot(what, fresh))?.meta;
-	if (!meta) return null;
+	if (!meta) return { url: null, answered: false };
 	let url = '';
+	let answered = true;
 	if (what.kind === 'hevc') {
 		const orion = meta.orionStreams?.[0]?.url;
 		if (orion) url = new URL(orion, BASE).href;
@@ -136,15 +142,16 @@ export async function vidriftStream(shareKey: string, fresh = false): Promise<st
 		type Source = { success?: boolean; streams?: { url?: string; proxyUrl?: string }[] };
 		const params = new URLSearchParams({ token: meta.playbackToken, provider: '', hevc: '0' });
 		const answer = await ask<Source>(`${BASE}/api/source/${path(what)}?${params}`);
+		if (!answer) answered = false;
 		const first = answer?.success ? answer.streams?.find((s) => s.proxyUrl || s.url) : undefined;
 		if (first) url = new URL(first.proxyUrl || first.url!, BASE).href;
 	}
-	if (!url) return null;
+	if (!url) return { url: null, answered };
 	// Its server (edge.reelvault.click for the H.264 copies) may now be fetched through the relay.
 	trustVideoHost(url, 'vidrift');
-	if (!(await isPlaylist(url))) return null;
+	if (!(await isPlaylist(url))) return { url: null, answered: false };
 	streams.set(shareKey, { at: Date.now(), url });
-	return url;
+	return { url, answered: true };
 }
 
 /**
@@ -157,14 +164,15 @@ export async function vidriftStream(shareKey: string, fresh = false): Promise<st
 export async function onVidrift(what: Omit<What, 'season' | 'episode'> & { season?: number; episode?: number }): Promise<boolean> {
 	const full = { season: 0, episode: 0, ...what };
 	const meta = (await boot(full))?.meta;
-	// (No answer at all, or not out yet: nothing noted. Its site answered: its copies are listed
+	// (No answer at all is noted as that; not out yet isn't noted. Its site answered: its copies are listed
 	// for this, or not, by what it said, sourceAnswers.ts.)
+	if (!meta) noteSourceAnswer('7Movies', full, 'unsure');
 	if (!meta || meta.unreleased) return false;
 	if (meta.orionStreams?.length) {
 		noteSourceAnswer('7Movies', full, true);
 		return true;
 	}
-	const found = Boolean(await vidriftStream(vidriftShareKey(full, 'avc')));
-	noteSourceAnswer('7Movies', full, found);
-	return found;
+	const found = await lookUp(vidriftShareKey(full, 'avc'));
+	noteSourceAnswer('7Movies', full, found.url ? true : found.answered ? false : 'unsure');
+	return Boolean(found.url);
 }

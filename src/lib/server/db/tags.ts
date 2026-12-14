@@ -38,6 +38,22 @@ export function listTags(): TagOption[] {
 	);
 }
 
+/** Just these tags (the filters that are on), for their names: the whole list is asked for when the Filter menu opens. */
+export function tagsById(ids: number[]): TagOption[] {
+	if (!ids.length) return [];
+	return plainAll<TagOption>(
+		db
+			.prepare(
+				`SELECT t.id, t.name, t.kind, COUNT(et.entry_id) AS count
+				 FROM tags t LEFT JOIN entry_tags et ON et.tag_id = t.id
+				 WHERE t.id IN (${ids.map(() => '?').join(', ')}) GROUP BY t.id`
+			)
+			.all(...ids)
+	);
+}
+
+export const anyTags = (): boolean => Boolean(db.prepare('SELECT 1 FROM entry_tags LIMIT 1').get());
+
 export function tagsForEntry(entryId: number): TagOption[] {
 	return plainAll<TagOption>(
 		db

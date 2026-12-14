@@ -108,7 +108,7 @@
 				<a href="/notes/{note.id}" class="open" class:locked={note.locked}>
 					<span class="name">
 						{#if note.locked}<span class="padlock" aria-label="Locked"><NoteIcon name="lock" size={13} /></span>{/if}
-						{note.title}
+						<span data-no-translate={note.title === 'Untitled' ? undefined : ''}>{note.title}</span>
 					</span>
 					<span class="when faint tabular">Deleted {when(note.deletedAt)} · {daysLeft(note.deletedAt)}</span>
 					<span class="preview faint">{note.locked ? 'Locked' : note.text.slice(0, 300) || 'Empty'}</span>

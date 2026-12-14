@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
@@ -6,6 +7,7 @@
 	import { isHomeHeroMode, type HomeHeroMode } from '$lib/homeSections';
 	import TvRow from '$lib/tv/TvRow.svelte';
 	import TvCard from '$lib/tv/TvCard.svelte';
+	import WrappedCard from '$lib/WrappedCard.svelte';
 	import { fromContinue, type Tile } from '$lib/tv/tiles';
 	import { relativeDay } from '$lib/relativeDay';
 	import type { PageData } from './$types';
@@ -13,14 +15,15 @@
 	let { data }: { data: PageData } = $props();
 	type List = Awaited<PageData['lists']['anime']>;
 	type Item = List['items'][number];
-	type Name = 'watchList' | 'yours' | 'soon' | 'anime' | 'streaming' | 'cinemas' | 'shows';
+	type Name = 'watchList' | 'yours' | 'soon' | 'popular' | 'anime' | 'streaming' | 'cinemas' | 'shows';
 	const sections: { key: Name; label: string }[] = [
 		{ key: 'watchList', label: 'From your watch list' },
 		{ key: 'yours', label: 'Updates' },
 		{ key: 'soon', label: 'Coming up' },
+		{ key: 'popular', label: 'Popular right now' },
 		{ key: 'streaming', label: 'New to stream' },
 		{ key: 'cinemas', label: 'In cinemas' },
-		{ key: 'shows', label: 'New TV shows' },
+		{ key: 'shows', label: 'New shows and seasons' },
 		{ key: 'anime', label: 'Anime this week' }
 	];
 	let lists = $state<Partial<Record<Name, List>>>({});
@@ -45,6 +48,9 @@
 	const featured = $derived(continuing ? { ...continuing, backdrop: null, overview: continuing.overview ?? '', date: '', what: continuing.meta }
 		: all.find((item) => item.href === selected) ?? hero[0]);
 	const featuredArt = $derived(featured ? (heroBackdrops[featured.key] ?? featured.backdrop ?? featured.poster) : null);
+	$effect(() => {
+		if (homeLogos) readLogosAhead(Object.values(heroLogos));
+	});
 	const featuredLogo = $derived(featured && homeLogos ? heroLogos[featured.key] : undefined);
 	const pending = $derived(sections.some((section) => !lists[section.key]));
 
@@ -62,6 +68,8 @@
 		data.heroLogos?.then((l) => { if (!stale && Object.keys(l).length) heroLogos = l; });
 		watchList.then((result) => { if (!stale) lists.watchList = result; });
 		resume.then((items) => { if (!stale) continueTiles = items.map((item) => fromContinue(item)); });
+		// (What's popular can be years old, so its day says nothing.)
+		incoming.popular.then((result) => { if (!stale) lists.popular = { ...result, items: result.items.map((item) => ({ ...item, date: '' })) }; });
 		for (const key of ['anime', 'streaming', 'cinemas', 'shows'] as const) {
 			incoming[key].then((result) => { if (!stale) lists[key] = result; });
 		}
@@ -113,14 +121,13 @@
 		<button type="button" class="featured" data-tv-item data-tv-autofocus data-tv-carousel={hero.length > 1 || undefined}
 			aria-disabled={!featured} aria-label={featured ? `Open ${featured.title}` : 'Home'}
 			onclick={() => { if (featured) goto(featured.href); }} {@attach carousel}>
-			<span class="eyebrow">{short(data.week.start)} – {short(data.week.today)}</span>
 			{#if featuredLogo}
-				<img class="hero-logo" src={featuredLogo} alt={featured?.title ?? ''} />
+				<img class="hero-logo" src={featuredLogo} alt={featured?.title ?? ''} data-logo-wait use:readableLogo={{ src: featuredLogo }} />
 			{:else}
 				<strong>{featured?.title ?? (pending ? 'Loading…' : 'Nothing new this week.')}</strong>
 			{/if}
 			{#if featured}<span class="meta">{featured.date ? `${day(featured.date)} · ` : ''}{featured.what}</span>{/if}
-			{#if featured?.overview}<span class="overview">{featured.overview}</span>{/if}
+			{#if featured?.overview}<span class="overview" data-no-translate>{featured.overview}</span>{/if}
 			{#if hero.length > 1}
 				<span class="slides" aria-hidden="true">‹
 					<span class="dots">{#each hero as item (item.href)}<span class:on={item.href === featured?.href}></span>{/each}</span>
@@ -138,6 +145,7 @@
 					{/each}
 				</TvRow>
 			{/if}
+			{#if data.wrapped}<TvRow label="{data.wrapped.year} Wrapped"><WrappedCard offer={data.wrapped} tv /></TvRow>{/if}
 			{#each sections as section (section.key)}
 				{@const result = lists[section.key]}
 				{#if !result}
@@ -149,7 +157,7 @@
 						{/if}
 						{#each itemsFor(section.key) as item (item.key)}
 							<TvCard href={item.href} title={item.title} poster={item.poster} showTitle
-									note={`${section.key === 'watchList' ? short(item.date) : day(item.date)} · ${item.what}`} onfocus={() => (selected = item.href)} />
+									note={[section.key === 'watchList' ? short(item.date) : day(item.date), item.what].filter(Boolean).join(' · ')} onfocus={() => (selected = item.href)} />
 						{/each}
 					</TvRow>
 				{/if}
@@ -166,7 +174,6 @@
 	.shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--paper) 22%, color-mix(in srgb, var(--paper) 50%, transparent) 46%, transparent 82%), linear-gradient(0deg, var(--paper) 0%, transparent 55%); }
 	.featured { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4vw; width: 64%; margin: 1vh 1vw; padding: 1vw; border: 0.2vw solid transparent; border-radius: 0.6vw; background: transparent; color: var(--ink); text-align: left; }
 	.featured:focus, .featured:global(.tv-focused) { border-color: var(--ink); outline: none; }
-	.eyebrow { font-size: 1.05vw; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-soft); }
 	.hero-logo { display: block; max-width: min(32vw, 460px); max-height: 11vh; width: auto; height: auto; object-fit: contain; object-position: left center; filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.75)); margin: 0.2vw 0; }
 	strong { font-family: var(--display); font-size: 2.6vw; line-height: 1.1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 	.meta { font-size: 1.1vw; color: var(--ink-soft); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -6,6 +6,8 @@ import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
 import { plainText } from './types';
 import { allDates, onlyInCinemas } from './cinemas';
+import { plainWriting } from '../plainWriting';
+import { lastAndNext } from '../releaseDates';
 
 /** A tag and what sort of thing it is, so the filter can group them. */
 export type DerivedTag = { name: string; kind: 'genre' | 'studio' | 'director' | 'franchise' };
@@ -339,6 +341,8 @@ async function fromTmdb(sourceId: string): Promise<TitleDetails> {
 
 	const isAnime = (data.genres ?? []).some((g: { id: number }) => g.id === 16) && data.original_language === 'ja';
 	const releaseDate = String(data.release_date ?? data.first_air_date ?? '');
+	// How many are out goes by the day they really come out (releaseDates.ts).
+	if (isSeries) data.last_episode_to_air = (await lastAndNext(Number(id), data.last_episode_to_air, data.next_episode_to_air)).last;
 
 	for (const genre of data.genres ?? []) {
 		if (genre?.name) tags.push({ name: genre.name, kind: 'genre' });
@@ -572,13 +576,24 @@ function formatAniListDate(d?: { year?: number | null; month?: number | null; da
 	return `${d.year}-${m}-${day}`;
 }
 
+/** What AniList says about a person, without its row of links: "[Website](…) | [Twitter](…)", or just "Website | Twitter". */
+function plainBio(text: string | null | undefined): string | null {
+	const words = (text ?? '')
+		.replace(/^(?:\s*\[[^\]\n]+\]\([^)\n]+\)\s*[|·•,/–-]?)+\s*$/gm, '')
+		.replace(/^[^|\n]{1,30}(?: \| [^|\n]{1,30})+$/gm, '');
+	return plainWriting(words) || null;
+}
+
 export async function fetchPerson(sourceId: string): Promise<PersonProfile | null> {
 	const [provider, id] = sourceId.split(':');
 	if (!provider || !id) return null;
 
 	const keyed = `person2|${provider}:${id}`;
 	const kept = getOrderCache(keyed);
-	if (kept && Date.now() - kept.at < 14 * DAY) return kept.value as PersonProfile;
+	if (kept && Date.now() - kept.at < 14 * DAY) {
+		const profile = kept.value as PersonProfile;
+		return provider === 'anilist' ? { ...profile, biography: plainBio(profile.biography) } : profile;
+	}
 
 	try {
 		if (provider === 'tmdb') {
@@ -624,13 +639,10 @@ export async function fetchPerson(sourceId: string): Promise<PersonProfile | nul
 		const staff = (await response.json())?.data?.Staff;
 		if (!staff?.name?.full) return null;
 
-		const rawBio = typeof staff.description === 'string'
-			? staff.description.replace(/~!|!~/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()
-			: '';
 		const profile: PersonProfile = {
 			name: staff.name.full,
 			photo: staff.image?.large ?? staff.image?.medium ?? null,
-			biography: rawBio || null,
+			biography: plainBio(staff.description),
 			birthday: formatAniListDate(staff.dateOfBirth),
 			deathday: formatAniListDate(staff.dateOfDeath),
 			placeOfBirth: typeof staff.homeTown === 'string' && staff.homeTown.trim() ? staff.homeTown.trim() : null,

@@ -7,6 +7,7 @@
 	import { p } from '$lib/altText';
 	import BackToTop from '$lib/BackToTop.svelte';
 	import { titleProgress } from '$lib/orderProgress';
+	import { pickLists } from '$lib/listBox.svelte';
 	import type { PageData } from './$types';
 	import type { ResolvedItem, OrderStatus } from '$lib/server/watchOrders';
 
@@ -97,8 +98,6 @@
 
 	const when = (date: string | null) =>
 		date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'TBA';
-
-	const label = (item: ResolvedItem) => (item.season ? `${item.title} · Season ${item.season}` : item.title);
 
 	/* ------------------------------------------------ coming back to the same spot */
 
@@ -258,9 +257,9 @@
 		</a>
 		<div class="un-body">
 			<p class="eyebrow accent">Up next · #{numbers.get(next.key)}</p>
-			<h2><a href={hrefOf(next)}>{label(next)}</a></h2>
+			<h2><a href={hrefOf(next)}><span data-no-translate>{next.title}</span>{next.season ? ` · Season ${next.season}` : ''}</a></h2>
 			<p class="faint small">{KIND_LABEL[next.kind]} · {when(next.date)}</p>
-			{#if next.overview}<p class="overview">{next.overview}</p>{/if}
+			{#if next.overview}<p class="overview" data-no-translate>{next.overview}</p>{/if}
 			<div class="un-actions">
 				<button type="button" class="btn btn-watch" onclick={() => watch(next)}>▶ Watch</button>
 				<button type="button" class="btn" onclick={() => markWatched(next)}>✓ Mark as watched</button>
@@ -324,7 +323,7 @@
 				{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{/if}
 			</div>
 			<div class="t-text">
-				<span class="title">{label(item)}</span>
+				<span class="title"><span data-no-translate>{item.title}</span>{item.season ? ` · Season ${item.season}` : ''}</span>
 				<span class="meta faint">{KIND_LABEL[item.kind]} · {when(item.date)}</span>
 			</div>
 			<div class="t-badges">
@@ -356,7 +355,7 @@
 				{#if item.extra}<span class="tile-extra">{KIND_LABEL[item.kind]}</span>{/if}
 				{#if item.skipped}<span class="tile-extra">Skipped</span>{/if}
 			</div>
-			<span class="tile-title">{label(item)}</span>
+			<span class="tile-title"><span data-no-translate>{item.title}</span>{item.season ? ` · Season ${item.season}` : ''}</span>
 			<span class="tile-meta faint">{item.year ?? 'TBA'} · {KIND_LABEL[item.kind]}</span>
 		</a>
 	</li>
@@ -410,6 +409,7 @@
 		<button type="button" onclick={() => { goto(`/title/tmdb/${item.sourceId}${back}`); menu = null; }}>
 			{pm ? p('View details') : 'View details'}
 		</button>
+		<button type="button" onclick={() => { pickLists({ key: `tmdb:${item.sourceId}`, title: item.title, year: item.year, type: item.type, poster: item.posterUrl }, { x: menu!.x, y: menu!.y }); menu = null; }}>Add to a list…</button>
 		<hr />
 		{#if item.entryId}
 			<button type="button" onclick={() => { goto(`/entry/${item.entryId}${back}`); menu = null; }}>

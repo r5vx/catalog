@@ -81,6 +81,8 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - Franchises in the order to watch them, with your progress and what's up next
 - Ready-made lists: MCU, Ultimate Marvel, Star Wars, DC Universe and Ultimate DC
 - Skip a title, show or hide the extras, and jump straight to where you are
+- Your own lists from any films, shows, anime and manga: numbered or not, in your order, for yourself, for friends to see, or sent to just one of them
+- Friends' public lists, with what you've watched ticked, and a copy of any of them in your own
 
 **Finding something to watch**
 - Browse what's trending now or the best of all time, by genre, for films, shows and anime
@@ -192,10 +194,10 @@ All of these are in **Settings → Services**.
 
 Catalog has no ads, no analytics and no tracking. Your library, notes, ratings and settings are kept in one file on your computer, and no account is needed.
 
-- **Catalog online is off until you join** (Settings → Online). It then talks to a small server run by Catalog's author on Cloudflare, which gets only what those features need: your name and picture, your friends, what you're watching now, the titles you've watched and rated, your progress and library when sync is on, your profile, your messages and watch-together rooms. No video passes through it. Messages are kept 90 days and aren't end-to-end encrypted.
+- **Catalog online is off until you join** (Settings → Online). It then talks to a small server run by Catalog's author on Cloudflare, which gets only what those features need: your name and picture, your friends, what you're watching now, the titles you've watched and rated, your progress, library and lists when sync is on, the lists you make public, your profile, your messages and watch-together rooms. No video passes through it. Messages are kept 90 days and aren't end-to-end encrypted.
 - **Problem reports** (on once you're online, off in Settings → Online) send the title, the source and the player's log. Web addresses in them are cut short.
 - **Never sent anywhere:** your keys, your Febbox sign-in or anything else from Settings. Exports and backups leave them out too.
-- **Other services see your IP address** when Catalog asks them for something: TMDB, AniList, OMDb, MusicBrainz, AnimeThemes, Jikan, subtitle sites, the sites videos play from, and GitHub for updates. With debrid on, Torrentio gets the title's IMDb id and your debrid service gets your key and the release it's asked for.
+- **Other services see your IP address** when Catalog asks them for something: TMDB, TVmaze, AniList, OMDb, MusicBrainz, AnimeThemes, Jikan, subtitle sites, the sites videos play from, and GitHub for updates. With debrid on, Torrentio gets the title's IMDb id and your debrid service gets your key and the release it's asked for.
 
 ## Legal
 
@@ -203,7 +205,7 @@ Catalog has no ads, no analytics and no tracking. Your library, notes, ratings a
 - You are responsible for having the right to watch or download what you open with Catalog, and for following the law where you live. If a title is available legally where you are, please watch it there.
 - Catalog's author does not endorse copyright infringement and doesn't make money from Catalog. Questions about a video belong to the site that hosts it.
 - Titles, posters and artwork belong to their owners and are shown only to identify what's in your library.
-- This product uses the TMDB API but is not endorsed or certified by TMDB. Catalog is not affiliated with TMDB, AniList, OMDb, MusicBrainz, AnimeThemes, MyAnimeList, YouTube, Torrentio, any debrid service, or any video or subtitle site.
+- This product uses the TMDB API but is not endorsed or certified by TMDB. Some episodes' release dates come from [TVmaze](https://www.tvmaze.com) (CC BY-SA). Catalog is not affiliated with TMDB, AniList, OMDb, MusicBrainz, AnimeThemes, MyAnimeList, YouTube, Torrentio, any debrid service, or any video or subtitle site.
 - Catalog comes as it is, without warranty of any kind. Its author is not liable for any loss or damage from using it, including lost library data. Keep a backup.
 
 <details>
@@ -226,8 +228,8 @@ npm run release    build, pack and publish a new version
 To use a JSON backup downloaded from **Settings → Library**, run
 `npm run restore -- --from "path/to/catalog-backup.json"` to preview it. Close
 Catalog, then add `--write` to restore it. Use `--to "path/to/library.db"` to
-restore into a separate database. JSON backups do not contain settings or
-uploaded image files.
+restore into a separate database. JSON backups hold every profile's list and
+progress, notes and manga, but not settings or uploaded image files.
 
 | What | Where |
 | --- | --- |

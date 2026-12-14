@@ -1,4 +1,4 @@
-import { groupMangaTitles, mangaSources, mangaTitleKey, matchingMangaCopy, type MangaMetadata, type MangaChapter, type MangaSource, type MangaTitle } from '../manga';
+import { chapterNumber, groupMangaTitles, mangaSources, mangaTitleKey, matchingMangaCopy, type MangaMetadata, type MangaChapter, type MangaSource, type MangaTitle } from '../manga';
 import { mangaSourcePages, mangaSourceSeries, searchMangaSource } from './mangaProviders';
 
 function cached<T>(load: (key: string) => Promise<T>, ttl: number) {
@@ -20,7 +20,10 @@ const search = Object.fromEntries(Object.keys(mangaSources).map(key => [
 	key, cached(query => searchMangaSource(key as MangaSource, query), 10 * 60_000)
 ])) as Record<MangaSource, (query: string) => Promise<MangaTitle[]>>;
 
-const series = cached(key => mangaSourceSeries(JSON.parse(key)), 5 * 60_000);
+const series = cached(async (key): Promise<SeriesDetail> => {
+	const { title, chapters } = await mangaSourceSeries(JSON.parse(key));
+	return { title, ...withoutPieces(chapters) };
+}, 5 * 60_000);
 const pages = cached(key => {
 	const [title, chapter] = JSON.parse(key);
 	return mangaSourcePages(title, chapter);
@@ -74,22 +77,58 @@ export async function browseManga(query: string) {
 
 export const mangaSeries = (copy: MangaTitle) => series(JSON.stringify(copy));
 
-export type SeriesDetail = { title: MangaTitle; chapters: MangaChapter[] };
-const sourcePriority: Record<MangaSource, number> = { weebcentral: 4, atsumaru: 3, mangadot: 2, toonkotsu: 1 };
+/** `pieces`: parts of chapters that are in `chapters` whole. Not listed, but a link to one, or a place kept in one, still opens. */
+export type SeriesDetail = { title: MangaTitle; chapters: MangaChapter[]; pieces: MangaChapter[] };
 
-/** The site with the most chapters; nearly as many counts as the same, then the preferred site wins. */
+/**
+ * A site's chapters without the ones it has twice. Where one group put a chapter up whole and another in
+ * pieces, MangaDot and Atsumaru list both: 12, 12.1, 12.2, 12.3 (a friend's report, 2026-12-13:
+ * The Apothecary Diaries had 334 chapters for its 89).
+ *
+ * Pages tell pieces from extras (looked at in nine series): pieces run from .1 on, are about the same
+ * size, and come to the whole chapter together (37 pages, and 13 + 14 + 15). An extra is a few pages, or
+ * .5. One .1 with the whole's own number of pages is the same chapter again. Pieces stay where the
+ * chapter isn't there whole: some are published that way.
+ */
+function withoutPieces(chapters: MangaChapter[]): { chapters: MangaChapter[]; pieces: MangaChapter[] } {
+	const byNumber = new Map(chapters.filter((chapter) => chapter.number !== null).map((chapter) => [chapter.number!, chapter]));
+	const pieces = new Set<MangaChapter>();
+	for (const [number, whole] of byNumber) {
+		if (!Number.isInteger(number) || !whole.pages) continue;
+		/** 12.1, 12.2, 12.3… as far as they go without a gap (12.9 at most). */
+		const run: MangaChapter[] = [];
+		for (let part = byNumber.get(chapterNumber(number + 0.1)); part; part = byNumber.get(chapterNumber(number + (run.length + 1) / 10))) run.push(part);
+		const pages = run.map((part) => part.pages ?? 0);
+		const together = pages.reduce((sum, n) => sum + n, 0) / whole.pages;
+		const same = run.length === 1 && Math.abs(pages[0] - whole.pages) <= 1;
+		const split = run.length > 1 && together >= 0.5 && together <= 2 && Math.max(...pages) <= whole.pages && Math.min(...pages) >= 0.35 * Math.max(...pages);
+		if (same || split) for (const part of run) pieces.add(part);
+	}
+	return { chapters: chapters.filter((chapter) => !pieces.has(chapter)), pieces: [...pieces] };
+}
+
+const sourcePriority: Record<MangaSource, number> = { weebcentral: 4, atsumaru: 3, mangadot: 2, toonkotsu: 1 };
+/** How many chapters it really has (12, 12.1 and 12.2 are one), and how many entries are only a piece of one. */
+const chaptersIn = ({ chapters }: SeriesDetail) => new Set(chapters.map((chapter) => (chapter.number === null ? chapter.id : Math.floor(chapter.number)))).size;
+const piecesIn = ({ chapters }: SeriesDetail) => chapters.filter(({ number }) => number !== null && ![0, 0.5].includes(chapterNumber(number % 1))).length;
+
+/**
+ * The site with the most chapters: not the most entries, which was whoever cut them up the most. Two
+ * chapters either way count as the same; then the one that cuts up fewer wins, then the preferred site.
+ */
 export function pickBestSeries(results: SeriesDetail[]): SeriesDetail | null {
 	if (!results.length) return null;
 	return [...results].sort((a, b) => {
-		const diff = b.chapters.length - a.chapters.length;
-		const max = Math.max(a.chapters.length, b.chapters.length, 1);
-		if (Math.abs(diff) / max > 0.05) return diff;
-		return sourcePriority[b.title.source] - sourcePriority[a.title.source] || diff;
+		const more = chaptersIn(b) - chaptersIn(a);
+		if (Math.abs(more) > 2) return more;
+		const cutUp = piecesIn(a) - piecesIn(b);
+		if (Math.abs(cutUp) > 3) return cutUp;
+		return sourcePriority[b.title.source] - sourcePriority[a.title.source] || more;
 	})[0];
 }
 
 export async function mangaPages(copy: MangaTitle, chapterId: string) {
-	const { chapters } = await mangaSeries(copy);
-	const chapter = chapters.find(item => item.id === chapterId);
+	const { chapters, pieces } = await mangaSeries(copy);
+	const chapter = [...chapters, ...pieces].find(item => item.id === chapterId);
 	return chapter ? pages(JSON.stringify([copy, chapter])) : null;
 }

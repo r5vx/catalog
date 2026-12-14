@@ -7,6 +7,7 @@ import { entryIdsByKey, getOrderCache, saveOrderCache, topRatedEntries } from '$
 import type { NameStyle } from '$lib/nameStyle';
 import { readProfileStats, type ProfileStats } from '$lib/profileStats';
 import { libraryStats } from '$lib/server/profileStats';
+import { wrappedYears } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
 /** A friend's profile, or your own (src/routes/friends/[id]/+page.svelte), from the meeting point. */
@@ -122,6 +123,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	// Seen before: that answer at once, and the fresh one follows into the open page (`fresh`, a
 	// promise SvelteKit sends on after the page). Never seen: wait for it, as before.
 	const kept = keptProfileAnswer<Profile>(currentProfile(), params.id);
-	if (kept) return { profile: kept, fresh: freshProfile(params.id).catch(() => null) };
-	return { profile: await freshProfile(params.id), fresh: null };
+	// Your own: the years there's a Wrapped for.
+	const years = wrappedYears().slice(0, 3);
+	if (kept) return { years, profile: kept, fresh: freshProfile(params.id).catch(() => null) };
+	return { years, profile: await freshProfile(params.id), fresh: null };
 };

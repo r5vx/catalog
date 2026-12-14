@@ -79,7 +79,7 @@
 							<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></svg>
 						</span>
 					</span>
-					<span class="name">{person.name}</span>
+					<span class="name" data-no-translate>{person.name}</span>
 				</a>
 			{:else}
 				<button
@@ -91,7 +91,7 @@
 					oncontextmenu={(event) => profileMenu(event, person)}
 				>
 					<span class="avatar" style:background={person.color}>{initial(person.name)}</span>
-					<span class="name">{person.name}</span>
+					<span class="name" data-no-translate>{person.name}</span>
 				</button>
 			{/if}
 		{/each}

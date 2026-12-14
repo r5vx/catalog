@@ -83,6 +83,8 @@ export type Settings = {
 	look?: string;
 	/** Home's sections hidden by right-click (keys in routes/new/+page.svelte). */
 	hiddenHome?: string;
+	/** The years' Wrapped each profile took off its Home (src/lib/server/wrapped.ts), as JSON. */
+	wrappedHidden?: string;
 	/** Serialised febbox cookies — stored after login, or pasted by a friend. */
 	febboxToken?: string;
 	/** A debrid service (src/lib/server/sources/debrid.ts): which one, and its API key (Settings → Services). */
@@ -218,6 +220,8 @@ export type Settings = {
 	/** The profiles that turned library sync off (a JSON list; librarySync.ts), and where each one's has got to. */
 	onlineLibraryOff?: string;
 	onlineLibraryState?: string;
+	/** Where each profile's own lists have got to, kept in step between its computers (listsOnline.ts), as JSON. */
+	onlineListState?: string;
 	/** '0': titles removed on one computer are left alone on this one (on unless turned off). */
 	onlineRemovals?: string;
 	/** Catasong's Guess the Anime: best streak per level, as JSON ({"easy":7}). catasong/anime.ts. */

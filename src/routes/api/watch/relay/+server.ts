@@ -8,6 +8,9 @@ import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
 import { RIVE_HEADERS } from '$lib/server/sources/rive';
 import { VIXSRC_HEADERS } from '$lib/server/sources/vixsrc';
+import { HYDRAHD_HEADERS } from '$lib/server/sources/hydrahd';
+import { NFB_HEADERS } from '$lib/server/sources/nfb';
+import { ARTE_HEADERS } from '$lib/server/sources/arte';
 import { ANIPM_HEADERS, activeAnipmSite } from '$lib/server/sources/anipm';
 import { ANIMESUGE_HEADERS } from '$lib/server/sources/animesuge';
 import { ALLANIME_HEADERS } from '$lib/server/sources/allanime';
@@ -15,7 +18,8 @@ import { KAA_HEADERS } from '$lib/server/sources/kickassanime';
 import { XUMO_HEADERS } from '$lib/server/sources/xumo';
 import { plexHeaders } from '$lib/server/sources/plex';
 import { plutoHeaders } from '$lib/server/sources/pluto';
-import { febboxPieceKey, isNotedPiece, keepRecentPiece, notePieces, pieceAhead, pieceInParts, recentPiece } from '$lib/server/relayReadAhead';
+import { LOC_HEADERS } from '$lib/server/sources/libraryOfCongress';
+import { febboxPieceKey, isNotedPiece, keepRecentPiece, LIBRARY_PACE, notePieces, pieceAhead, pieceInParts, recentPiece } from '$lib/server/relayReadAhead';
 import { downloadKindOf, noteEpisode, storedPiece, wantedPiece } from '$lib/server/episodeDownloads';
 import { isPicture, videoFromPicture } from '$lib/server/pictureVideo';
 import { sharedLivePiece } from '$lib/server/liveShare';
@@ -52,7 +56,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const kind = isVidriftVideo(target) ? 'vidrift' : isAniwaveVideo(target) ? 'aniwave' : trustedVideoHost(target);
 	if (!kind) return error(403, 'Not a video server Catalog was sent to');
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : VIDEO_HEADERS;
+		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? HYDRAHD_HEADERS : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
 	const copy = url.searchParams.get('copy') ?? '';
@@ -120,7 +124,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		}
 	}
 	if (!range && !background && isNotedPiece(target.href)) {
-		const ahead = await pieceAhead(target.href, askWith, kind === 'movy' ? 3 : kind === 'vidrift' ? 6 : 2);
+		const ahead = kind === 'loc' ? await pieceAhead(target.href, askWith, 1, false, LIBRARY_PACE) : await pieceAhead(target.href, askWith, kind === 'movy' ? 3 : kind === 'vidrift' ? 6 : 2);
 		if (ahead) {
 			const bytes = mended(new Uint8Array(ahead));
 			return new Response(bytes, {
@@ -307,15 +311,18 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		// The copy's name goes on down: each quality's playlist is "<copy>~v<n>" (each sound track
 		// "~a<n>"), and each piece carries its number.
 		const media = text.includes('#EXTINF');
+		// ARTE's pieces are byte ranges of one big file: they share an address, so they can't be numbered,
+		// kept or fetched ahead by it (that would be the whole film each time). The player asks by range.
+		const ranged = text.includes('#EXT-X-BYTERANGE');
 		const pieceUrls = media ? text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, base).href) : [];
 		const numbers = new Map(pieceUrls.map((piece, n) => [piece, n]));
 		const named = (address: string, which: string) => (copy && !direct(new URL(address, base)) ? `${point(address)}&copy=${encodeURIComponent(which)}` : point(address));
 		const pointPiece = (address: string) => {
 			const full = new URL(address, base).href;
 			const n = numbers.get(full);
-			return copy && n !== undefined && !direct(new URL(full)) ? `${point(full)}&copy=${encodeURIComponent(copy)}&n=${n}` : point(full);
+			return copy && !ranged && n !== undefined && !direct(new URL(full)) ? `${point(full)}&copy=${encodeURIComponent(copy)}&n=${n}` : point(full);
 		};
-		if (copy && media && !background) noteEpisode(copy, pieceUrls, askWith);
+		if (copy && media && !ranged && !background) noteEpisode(copy, pieceUrls, askWith);
 		let variants = 0;
 		let tracks = 0;
 		// Very long pieces are listed as short parts (relayPieces.ts says why) — except for the
@@ -326,7 +333,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			return direct(full) ? null : pointPiece(address);
 		});
 		// A playlist of pieces: their order, so the next ones can be fetched ahead.
-		if (!background && text.includes('#EXTINF')) {
+		if (!background && media && !ranged) {
 			notePieces(text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new URL(l, base).href));
 		}
 		const pointed = lines

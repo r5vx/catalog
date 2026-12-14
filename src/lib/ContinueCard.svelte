@@ -27,7 +27,7 @@
 		<span class="watching-progress-overlay"><span class="watching-fill" style:width={`${item.duration > 0 ? Math.min(100, Math.round(item.currentTime / item.duration * 100)) : 0}%`}></span></span>
 	</div>
 	<div class="meta">
-		<h3 class="card-title">{item.title}</h3>
+		<h3 class="card-title" data-no-translate>{item.title}</h3>
 		<p class="sub faint tabular">{item.type === 'tv' ? `S${item.season}E${item.episode} · ` : ''}{item.needsRelease ? 'Choose release' : progress(item.currentTime, item.duration)}</p>
 	</div>
 </a>

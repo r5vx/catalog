@@ -27,18 +27,20 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!season || !before || !count || tmdbSeason !== season) return json(await namesOf(tmdbSeason));
 
 	// TMDB's season of the same number is only this one when it starts at the same episode:
-	// Black Clover's Showbox season 2 is episodes 52–102, TMDB's season 2 is the 2026 one.
-	const same = show.seasons.some((s) => s.number === season) && episodesBefore(show, season) === before;
+	// Black Clover's Showbox season 2 is episodes 52–102, TMDB's season 2 is the 2026 one. Or starts a few
+	// episodes off and is as long: The Expanse's season 1 had three too many, and counting on gave every
+	// season after it the names from three episodes later (2026-12-13).
+	const theirs = show.seasons.find((s) => s.number === season);
+	const off = Math.abs(episodesBefore(show, season) - before);
 	const names: Record<number, string> = {};
-	if (same && (show.seasons.find((s) => s.number === season)?.count ?? 0) >= count) return json(await namesOf(season));
+	if (theirs && ((off === 0 && theirs.count >= count) || (off <= 5 && Math.abs(theirs.count - count) <= 2))) return json(await namesOf(season));
 	// Walk TMDB's seasons, counting episodes from the first, and take this season's stretch.
 	let passed = 0;
 	for (const s of show.seasons.filter((s) => s.number > 0).sort((a, b) => a.number - b.number)) {
 		const from = passed;
 		passed += s.count;
 		if (passed <= before || from >= before + count) continue;
-		const theirs = await namesOf(s.number);
-		for (const [number, name] of Object.entries(theirs)) {
+		for (const [number, name] of Object.entries(await namesOf(s.number))) {
 			const ours = from + Number(number) - before;
 			if (ours >= 1 && ours <= count) names[ours] = name;
 		}

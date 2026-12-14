@@ -7,6 +7,7 @@
 	import SigninBanner from '$lib/SigninBanner.svelte';
 	import TmdbBanner from '$lib/TmdbBanner.svelte';
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
+	import ListPicker from '$lib/ListPicker.svelte';
 	import RatePrompt from '$lib/RatePrompt.svelte';
 	import SideNav from '$lib/SideNav.svelte';
 	import TopNav from '$lib/TopNav.svelte';
@@ -34,7 +35,7 @@
 	import ThemeScene from '$lib/ThemeScene.svelte';
 	import { isVideoBackground } from '$lib/background';
 	import { closeScenePreview, scenePreview } from '$lib/scenePreview.svelte';
-	import { gameSceneFor, hasScene } from '$lib/themeScenes';
+	import { backgroundsStill, gameSceneFor, hasScene } from '$lib/themeScenes';
 	import ContextMenu, { menuAt } from '$lib/ContextMenu.svelte';
 	import { applyCustomTheme } from '$lib/customTheme';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
@@ -105,10 +106,10 @@
 	// The sidebar, when turned on: not over the player, the TV's own layout, or the pages before
 	// signing in.
 	const sideNav = $derived(
-		Boolean(data?.sideNav) && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles)(\/|$)/.test(page.url.pathname)
+		Boolean(data?.sideNav) && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles)(\/|$)/.test(page.url.pathname)
 	);
-	// The PIN lock, the first start and "Who's watching?" are whole screens of their own: no menus.
-	const bare = $derived(/^\/(login|welcome|profiles)(\/|$)/.test(page.url.pathname));
+	// The PIN lock, the first start, "Who's watching?" and Wrapped are whole screens of their own: no menus.
+	const bare = $derived(/^\/(login|welcome|profiles|wrapped)(\/|$)/.test(page.url.pathname));
 
 	// The picture behind the pages, if one is picked (Settings → Personalization): not behind the
 	// player or the TV's own layout, which have their own pictures.
@@ -118,7 +119,7 @@
 		profileBackdrop.current ?? (preview && preview.background !== undefined ? preview.background : data?.background)
 	);
 	const background = $derived(
-		ownOrPreviewed && !/^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
+		ownOrPreviewed && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
 	);
 
 	// Your background or picture logo, made smaller and sent up once, for friends' "Try their look"
@@ -148,25 +149,20 @@
 	});
 
 	/**
-	 * A background video plays only while it can be seen and motion isn't turned down
-	 * (Settings → Personalization, or the system's setting): paused, it shows its current picture.
+	 * A background video plays only while it can be seen and Less movement is off
+	 * (src/lib/themeScenes.ts `backgroundsStill`): paused, it shows its current picture.
 	 */
 	function pauseWhenStill(video: HTMLVideoElement) {
-		const root = document.documentElement;
-		const system = window.matchMedia('(prefers-reduced-motion: reduce)');
 		const update = () => {
-			const still = document.hidden || system.matches || root.dataset.motion === 'reduced';
-			if (still) video.pause();
+			if (document.hidden || backgroundsStill()) video.pause();
 			else void video.play().catch(() => {});
 		};
 		update();
 		document.addEventListener('visibilitychange', update);
-		system.addEventListener('change', update);
 		const watcher = new MutationObserver(update);
-		watcher.observe(root, { attributes: true, attributeFilter: ['data-motion'] });
+		watcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
 		return () => {
 			document.removeEventListener('visibilitychange', update);
-			system.removeEventListener('change', update);
 			watcher.disconnect();
 		};
 	}
@@ -219,7 +215,7 @@
 		// Previewing a theme from Settings: its scene, even over your own background picture.
 		if (sceneReady && scenePreview.active && scenePreview.theme && hasScene(t)) return t;
 		if (!sceneReady || ownOrPreviewed || !hasScene(t)) return null;
-		return /^\/(watch|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? null : t;
+		return /^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? null : t;
 	});
 	// Settings' Preview (src/lib/scenePreview.svelte.ts): the theme put on the page for a moment,
 	// everything but the background hidden, and the page's own theme back afterwards.
@@ -243,6 +239,7 @@
 	});
 	$effect(() => {
 		document.documentElement.classList.toggle('has-scene', Boolean(sceneTheme));
+		document.documentElement.classList.toggle('has-game-scene', Boolean(gameScene));
 	});
 
 	/** Written to the stop log (Settings → Playback) and sent as a problem report, to be looked into. */
@@ -480,6 +477,8 @@
 	<!-- Messages from friends and the room, bottom right, and "Ann started …: Join?" (lib/ChatOverlay.svelte). -->
 	<ChatOverlay />
 	<ConfirmDialog />
+	<!-- "Add to a list", from a title's page or any card's menu (lib/listBox.svelte.ts). -->
+	<ListPicker />
 	{#if gameMenu}
 		<ContextMenu
 			at={gameMenu}

@@ -70,7 +70,7 @@
 {#if onTv}
 	<section class="card">
 		<h2>This TV</h2>
-		<p class="muted">It's showing Catalog from <strong>{data.name}</strong>.</p>
+		<p class="muted">It's showing Catalog from <strong data-no-translate>{data.name}</strong>.</p>
 		<button type="button" class="pill-btn" onclick={changeComputer}>Use a different computer</button>
 	</section>
 {:else}

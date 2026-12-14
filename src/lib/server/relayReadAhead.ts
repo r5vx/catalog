@@ -35,8 +35,22 @@ export function notePieces(pieces: string[]): void {
 /** Whether an address is a video piece from a playlist the relay has seen. */
 export const isNotedPiece = (url: string) => order.has(url);
 
+/**
+ * The Library of Congress's pace: about 10 Mbps in all however many pieces are asked for, 3 s before
+ * one starts, and 1 in 25 refused. So only the next piece is fetched ahead, and not until 3 s into
+ * this one: its wait is over as this one ends, and it took nothing from it. A refused one is asked
+ * for again at once. (Six at once, as for the others, made the first take 37 s instead of 7.)
+ */
+export const LIBRARY_PACE = { after: 3000, tries: 3 };
+type Pace = { after: number; tries: number };
+
 /** A whole piece, or null if the server didn't send one (refused, cut short, or an error page). */
-async function fetchPiece(url: string, headers: Record<string, string>): Promise<Buffer | null> {
+async function fetchPiece(url: string, headers: Record<string, string>, tries = 1): Promise<Buffer | null> {
+	const bytes = await fetchOnce(url, headers);
+	return bytes || tries < 2 ? bytes : fetchPiece(url, headers, tries - 1);
+}
+
+async function fetchOnce(url: string, headers: Record<string, string>): Promise<Buffer | null> {
 	const start = Date.now();
 	try {
 		const answer = await fetchSteadily(url, headers);
@@ -58,7 +72,7 @@ async function fetchPiece(url: string, headers: Record<string, string>): Promise
 /*
  * A whole piece in parts, several at once, for video servers that answer byte ranges properly
  * (Showbox's). On busy evenings each download from its servers crawls along at about 1 Mbps
- * however fast the line is (South Park on the owner's computer, CSI: NY on mom's TV, 2026-12-05:
+ * however fast the line is (South Park on a computer, CSI: NY on a TV, 2026-12-05:
  * 0.6–1.6 Mbps a piece against 1.7–3.4 needed), but several downloads each get that much: six
  * parts of a piece fetched together arrive about six times sooner. Measured off-peak: one piece
  * 48 Mbps in parts against 50–60 whole, so it costs nothing when the server is quick.
@@ -132,21 +146,24 @@ function forgetOld() {
 
 /**
  * A piece: the one fetched ahead if there is one, else fetched now — and the next few started.
- * Null when it couldn't be had (the relay then asks the plain way).
+ * Null when it couldn't be had (the relay then asks the plain way). `pace`: for a server that gives
+ * so much in all, the next ones wait a moment, or until this one is in.
  */
-export async function pieceAhead(url: string, headers: Record<string, string>, ahead: number, inParts = false): Promise<Buffer | null> {
+export async function pieceAhead(url: string, headers: Record<string, string>, ahead: number, inParts = false, pace?: Pace): Promise<Buffer | null> {
 	forgetOld();
 	let entry = fetched.get(url);
 	if (!entry) {
 		// The one asked for now (the video waits on it) in parts, where the server allows it.
-		const bytes = inParts ? pieceInParts(url, headers).then((b) => b ?? fetchPiece(url, headers)) : fetchPiece(url, headers);
+		const bytes = inParts ? pieceInParts(url, headers).then((b) => b ?? fetchPiece(url, headers)) : fetchPiece(url, headers, pace?.tries);
 		entry = { at: Date.now(), bytes };
 		fetched.set(url, entry);
 	}
 	const place = order.get(url);
 	if (place) {
 		for (const next of place.pieces.slice(place.at + 1, place.at + 1 + ahead)) {
-			if (!fetched.has(next)) fetched.set(next, { at: Date.now(), bytes: fetchPiece(next, headers) });
+			if (fetched.has(next)) continue;
+			const turn = pace ? Promise.race([entry.bytes, new Promise((r) => setTimeout(r, pace.after))]) : null;
+			fetched.set(next, { at: Date.now(), bytes: turn ? turn.then(() => fetchPiece(next, headers, pace?.tries)) : fetchPiece(next, headers) });
 		}
 	}
 	const bytes = await entry.bytes;

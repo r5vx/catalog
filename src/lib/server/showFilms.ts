@@ -39,17 +39,40 @@ type Found = {
 	results: { id: number; title: string; release_date?: string; genre_ids?: number[]; original_language?: string; backdrop_path?: string | null; poster_path?: string | null; overview?: string }[];
 };
 
+type AboutShow = { name?: string; original_language?: string; genres?: { id: number }[]; first_air_date?: string };
+const asking = new Map<number, Promise<AboutShow | null>>();
+/** A show on TMDB; asked once for everyone wanting it at the same moment. */
+function aboutShow(showId: number): Promise<AboutShow | null> {
+	let show = asking.get(showId);
+	if (!show) {
+		show = tmdbGet<AboutShow>(`/tv/${showId}`).finally(() => asking.delete(showId));
+		asking.set(showId, show);
+	}
+	return show;
+}
+const isAnime = (show: AboutShow) => show.original_language === 'ja' && (show.genres ?? []).some((g) => g.id === 16);
+
+/** Whether a show is anime: Japanese, and animated. Kept a month. */
+export async function isAnimeShow(showId: number): Promise<boolean> {
+	const cacheKey = `show-anime|${showId}`;
+	const kept = getOrderCache(cacheKey);
+	if (kept && Date.now() - kept.at < 30 * DAY) return kept.value === true;
+	const show = await aboutShow(showId);
+	if (!show?.name) return false;
+	saveOrderCache(cacheKey, isAnime(show), Date.now());
+	return isAnime(show);
+}
+
 /** The show's films, oldest first (TMDB, three pages of its search at most). Kept a week. */
 export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 	const cacheKey = `show-films2|${showId}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as ShowFilm[];
 
-	const show = await tmdbGet<{ name?: string; original_language?: string; genres?: { id: number }[]; first_air_date?: string }>(`/tv/${showId}`);
+	const show = await aboutShow(showId);
 	if (!show?.name) return [];
 	const key = franchiseKey(show.name);
-	const anime = show.original_language === 'ja' && (show.genres ?? []).some((g) => g.id === 16);
-	if (!key || !anime) {
+	if (!key || !isAnime(show)) {
 		saveOrderCache(cacheKey, [], Date.now());
 		return [];
 	}

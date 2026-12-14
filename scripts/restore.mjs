@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { constants, copyFileSync, readFileSync, existsSync, renameSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { dbPath, backupDir } from './paths.mjs';
+import { BACKUP_TABLES } from '../src/lib/server/backupTables.ts';
 
 const args = process.argv.slice(2);
 const write = args.includes('--write');
@@ -47,6 +48,13 @@ console.log(`  ${backup.categories.length} categories`);
 console.log(`  ${backup.entries.length} entries`);
 console.log(`  ${backup.tags.length} tags`);
 console.log(`  ${(backup.notes ?? []).length} note pages`);
+if (backup.profiles) {
+	console.log(`  ${backup.profiles.length} other profiles, ${(backup.profileTitles ?? []).length} titles on their lists`);
+	console.log(`  ${(backup.watchProgress ?? []).length} films and episodes with progress`);
+	console.log(`  ${new Set((backup.mangaProgress ?? []).map((row) => row.series)).size} manga being read`);
+} else {
+	console.log('  (made before 2026-12-12: no other profiles, progress or manga in it)');
+}
 
 if (!write) {
 	console.log(`\nPreview only. Nothing was changed.`);
@@ -165,6 +173,8 @@ try {
 	const rebuilt = join(staging, 'library.db');
 	const db = new DatabaseSync(rebuilt);
 	try {
+		// Gives space back as things are deleted, as Catalog sets up its own libraries (only before the first table).
+		db.exec('PRAGMA auto_vacuum = INCREMENTAL');
 		db.exec('BEGIN');
 		db.exec(schema);
 		restore(db, 'categories', backup.categories);
@@ -178,6 +188,17 @@ try {
 		restore(db, 'my_watch_orders', backup.watchOrders ?? []);
 		restore(db, 'people', backup.people ?? []);
 		restore(db, 'entry_cast', backup.entryCast ?? []);
+		// Only the ones this backup has: Catalog makes the rest itself when it opens, and brings a
+		// table it makes up to date, which mustn't happen to one already restored.
+		for (const { key, table, create } of BACKUP_TABLES) {
+			if (!Array.isArray(backup[key])) continue;
+			db.exec(create);
+			restore(db, table, backup[key]);
+		}
+		if (Array.isArray(backup.watchProgress)) {
+			db.exec('CREATE TABLE IF NOT EXISTS one_time_fixes (name TEXT PRIMARY KEY, done_at TEXT NOT NULL)');
+			db.exec("INSERT OR IGNORE INTO one_time_fixes VALUES ('progress-per-profile', datetime('now'))");
+		}
 		db.exec('COMMIT');
 	} finally {
 		db.close();

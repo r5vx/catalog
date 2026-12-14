@@ -4,6 +4,9 @@ import { xumoCatalogCounts } from '$lib/server/sources/xumo';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { liveChannels } from '$lib/server/sources/daddylive';
 import { officialInventoryCounts } from '$lib/server/sources/official';
+import { locCatalogCounts } from '$lib/server/sources/libraryOfCongress';
+import { nfbCatalogCounts } from '$lib/server/sources/nfb';
+import { arteCatalogCounts } from '$lib/server/sources/arte';
 
 let saved: { until: number; data: Record<string, unknown> } | undefined;
 let pending: Promise<Record<string, unknown>> | undefined;
@@ -13,10 +16,12 @@ async function collect() {
 		tubiCatalogCounts(),
 		xumoCatalogCounts(),
 		plutoLiveGuide().then(({ channels }) => channels.length ? { channels: channels.length } : undefined),
-		liveChannels().then((channels) => channels.length ? { channels: channels.length } : undefined)
+		liveChannels().then((channels) => channels.length ? { channels: channels.length } : undefined),
+		nfbCatalogCounts(),
+		arteCatalogCounts()
 	]);
-	const names = ['Tubi', 'Xumo Play', 'Pluto TV', 'DaddyLive'];
-	return { YouTube: officialInventoryCounts(), ...Object.fromEntries(counts.flatMap((count, i) =>
+	const names = ['Tubi', 'Xumo Play', 'Pluto TV', 'DaddyLive', 'NFB', 'ARTE'];
+	return { YouTube: officialInventoryCounts(), 'Library of Congress': locCatalogCounts(), ...Object.fromEntries(counts.flatMap((count, i) =>
 		count.status === 'fulfilled' && count.value ? [[names[i], count.value]] : []
 	)) };
 }

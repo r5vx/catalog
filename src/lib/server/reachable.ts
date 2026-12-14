@@ -9,6 +9,7 @@ export const SITES: Record<string, string> = {
 	Vidfast: 'https://vidfast.vc/robots.txt',
 	Rive: 'https://rivestream.st/robots.txt',
 	Vixsrc: 'https://vixsrc.to/robots.txt',
+	HydraHD: 'https://hydrahd.app/robots.txt',
 	AnimeTosho: 'https://animetosho.net/robots.txt',
 	Kitsunekko: 'https://kitsunekko.net/robots.txt',
 	cdnlivetv: 'https://cdnlivetv.tv/robots.txt',
@@ -17,6 +18,10 @@ export const SITES: Record<string, string> = {
 	Plex: 'https://plex.tv/api/v2/ping',
 	'Pluto TV': 'https://boot.pluto.tv/v4/start?appName=web&appVersion=9',
 	Tubi: 'https://tubitv.com/robots.txt',
+	// (Where its videos come from. The server its pages come from is often down, and isn't needed to play.)
+	'Library of Congress': 'https://tile.loc.gov/robots.txt',
+	NFB: 'https://www.nfb.ca/robots.txt',
+	ARTE: 'https://www.arte.tv/robots.txt',
 	HiAnime: 'https://zokoanime.video/robots.txt',
 	AniPM: 'https://anipm.pk/robots.txt',
 	AnimeSuge: 'https://animesuge.cz/robots.txt',

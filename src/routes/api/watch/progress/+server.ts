@@ -1,6 +1,7 @@
 import { json, error, type RequestHandler } from '@sveltejs/kit';
 import { releaseParts, tmdbIdFromCopy } from '$lib/release';
 import { noteWatching, notePaused, freshenProgress } from '$lib/server/online';
+import { noteWatchedTime } from '$lib/server/watchDays';
 import { currentProfile } from '$lib/server/profile';
 import { markEpisodes, saveWatchProgress, getWatchProgress, listAllWatchProgress, listAllWatchProgressFull, clearAllWatchProgress, deleteWatchProgress, deleteTitleProgress, hideFromContinueWatching, watchedEpisodesForTitle } from '$lib/server/db/queries';
 
@@ -52,6 +53,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	const tmdbId = identity ? safeTmdbId(body.tmdbId) || tmdbIdFromCopy(String(shareKey ?? ''), t) : 0;
 	const year = identity ? safeYear(String(title), body.year) : '';
 	saveWatchProgress(title, t, s, e, ct, d, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, Number(subRate) || 1, body.subByHand === true, tmdbId, year);
+	// The minutes watched each day, for Wrapped.
+	if (d > 0) noteWatchedTime({ title: String(title), type: String(t), season: Number(s) || 0, episode: Number(e) || 0 }, Number(ct) || 0);
 	// Friends see what's playing (Catalog online, when it's on and sharing is), only while it plays.
 	if (body.paused === true) notePaused(currentProfile());
 	else if (d > 0) noteWatching(currentProfile(), { title: String(title), type: t, season: Number(s) || 0, episode: Number(e) || 0, poster: String(posterUrl ?? '') });

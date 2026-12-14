@@ -8,10 +8,10 @@ name: Build iPhone app
 # Once the six TestFlight secrets are set (ios/TESTFLIGHT.md): also a copy signed for the App Store,
 # sent to App Store Connect, where it shows up in TestFlight for the family after Apple processes it
 # (usually 5–30 minutes). Without the secrets those steps are skipped and the run is as before.
+#
+# Run by hand: Actions, "Build iPhone app", Run workflow, branch main.
 on:
   workflow_dispatch:
-  push:
-    branches: [ios-build]
 
 permissions:
   contents: read

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { qualityName } from '$lib/qualityName';
 	import { LANGUAGES as ALL_LANGUAGES } from '$lib/i18n/languages';
 	import { untrack } from 'svelte';
 	import WatchProgress from './WatchProgress.svelte';
@@ -468,7 +469,7 @@
 							<span class="why">{guess(stop)}</span>
 						</summary>
 						<dl>
-							<dt>Source</dt><dd>{stop.source ?? '—'} · {stop.height ? `${stop.height}p` : (stop.quality ?? '')}{stop.relayed ? ' · through this computer' : ''}</dd>
+							<dt>Source</dt><dd>{stop.source ?? '—'} · {stop.height ? qualityName(stop.height) : (stop.quality ?? '')}{stop.relayed ? ' · through this computer' : ''}</dd>
 							<dt>Loaded ahead</dt><dd>{stop.aheadSeconds ?? '—'} s{stop.pictureAhead != null && stop.soundAhead != null ? ` (picture ${stop.pictureAhead} s, sound ${stop.soundAhead} s)` : ''}</dd>
 							<dt>Each piece</dt><dd>{stop.piecesMbps?.length ? `${stop.piecesMbps.join(' · ')} Mbps` : '—'}{stop.needsMbps ? ` (needs ${stop.needsMbps})` : ''}</dd>
 							{#if stop.relayed}

@@ -16,7 +16,8 @@ import { ownFetch } from './ownFetch';
 
 export type Sharpness = { mbps: number; height: number; from: 'played' | 'measured'; at: number };
 
-const keyFor = (copy: string) => `copy-sharpness|${copy}`;
+// ("2": the ones before were measured from a film's first 24 s, far too low for most, 2026-12-14.)
+const keyFor = (copy: string) => `copy-sharpness2|${copy}`;
 const FEBBOX_HEADERS = { Referer: 'https://www.febbox.com/', Origin: 'https://www.febbox.com' };
 
 export function keptSharpness(keys: string[]): Record<string, Sharpness> {

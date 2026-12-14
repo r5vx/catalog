@@ -1,4 +1,5 @@
 import { db, plainAll } from './index';
+import { searchKey } from '../../searchKey';
 
 export type CastMember = {
 	id: number;
@@ -107,6 +108,17 @@ export function allLibraryEntrySummaries() {
 }
 
 /**
+ * A word in a person's name (`p.name`), with or without its accents: "penelope" finds Penélope Cruz.
+ * Two values for each: personWord. Names in plain letters skip the slower comparison.
+ */
+export const PERSON_HAS = "(p.name LIKE ? ESCAPE '!' OR (p.name GLOB '*[^ -~]*' AND search_key(p.name) LIKE ?))";
+export function personWord(word: string): [string, string] {
+	const key = searchKey(word);
+	// (Nothing but punctuation has no key: a key that can't be in any name, so only the first half counts.)
+	return [`%${word.replace(/[!%_]/g, '!$&')}%`, key ? `%${key}%` : ' '];
+}
+
+/**
  * Find people by name, matching each word separately.
  *
  * "samuel jackson" has to find "Samuel L. Jackson" — a plain LIKE on the whole
@@ -117,8 +129,8 @@ export function searchPeople(query: string, limit = 40) {
 	const words = query.trim().split(/\s+/).filter((w) => w.length > 0);
 	if (words.length === 0) return [];
 
-	const conditions = words.map(() => 'p.name LIKE ?').join(' AND ');
-	const params = words.map((w) => `%${w}%`);
+	const conditions = words.map(() => PERSON_HAS).join(' AND ');
+	const params = words.flatMap(personWord);
 
 	return plainAll<{
 		id: number;

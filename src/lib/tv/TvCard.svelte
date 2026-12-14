@@ -39,14 +39,14 @@
 		{#if poster}
 			<img src={poster} alt="" loading="lazy" />
 		{:else}
-			<span class="no-poster">{title}</span>
+			<span class="no-poster" data-no-translate>{title}</span>
 		{/if}
 		{#if note}<span class="note" class:new={noteNew}>{note}</span>{/if}
 		{#if progress !== null && progress > 0}
 			<span class="bar"><span class="fill" style:width="{Math.min(100, Math.max(4, progress * 100))}%"></span></span>
 		{/if}
 	</span>
-	{#if showTitle}<span class="title">{title}</span>{/if}
+	{#if showTitle}<span class="title" data-no-translate>{title}</span>{/if}
 </a>
 
 <style>

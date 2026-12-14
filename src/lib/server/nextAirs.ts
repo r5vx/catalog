@@ -8,6 +8,7 @@ import { caughtUpShows, getOrderCache, saveOrderCache } from './db/queries';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason } from './episodeOrder';
 import { tmdbGet } from './metadata/tmdb';
+import { lastAndNext } from './releaseDates';
 import { daysUntil } from '$lib/airs';
 
 export type NextAir = { date: string; season: number; episode: number };
@@ -32,12 +33,12 @@ export function withNextAir<T extends { title: string; year?: string | number | 
 async function lookUp(title: string, year: string): Promise<void> {
 	const show = (await tmdbShow(title, year).catch(() => null)) ?? (year ? await tmdbShow(title, '').catch(() => null) : null);
 	if (!show) return saveOrderCache(keyOf(title, year), { next: null }, Date.now());
-	type Details = { next_episode_to_air?: { air_date?: string | null; season_number?: number; episode_number?: number } | null };
-	const details = await tmdbGet<Details>(`/tv/${show.id}`).catch(() => null);
+	type Airing = { air_date: string | null; season_number: number; episode_number: number; name?: string };
+	const details = await tmdbGet<{ last_episode_to_air?: Airing | null; next_episode_to_air?: Airing | null }>(`/tv/${show.id}`).catch(() => null);
 	if (!details) return; // asked again next round
-	const n = details.next_episode_to_air;
+	const { next: n } = await lastAndNext(show.id, details.last_episode_to_air, details.next_episode_to_air);
 	const season = catalogSeason(show.id, n?.season_number ?? 0);
-	const next = n?.air_date && season !== null ? { date: n.air_date, season, episode: n.episode_number ?? 0 } : null;
+	const next = n?.air_date && season !== null ? { date: n.air_date, season, episode: n.episode_number } : null;
 	saveOrderCache(keyOf(title, year), { next }, Date.now());
 }
 

@@ -745,6 +745,11 @@ html:has(.arcade-game) {
 html:has(.airwaves) { --arcade-canvas: #101c17; }
 html:has(.broadcast) { --arcade-canvas: #101027; }
 html:has(.arcade-game) body { background-color: var(--arcade-canvas); }
+/* A game's moving background (src/lib/themeScenes.ts) is drawn behind the page. While it shows, only
+   the window itself keeps the game's color: a solid color on any of these would cover it. */
+:root.has-game-scene:has(.arcade-game) :is(body, .app, .arcade-game) { background: none; }
+/* Nothing else shows through there: not your background picture, nor a theme's wash over its scene. */
+:root.has-game-scene:has(.arcade-game) :is(.page-background, .theme-scene .veil) { display: none; }
 
 h1,
 h2,
@@ -754,6 +759,14 @@ h3 {
 	margin: 0;
 	text-wrap: balance;
 	letter-spacing: -0.01em;
+}
+
+/* An English name or description on a right-to-left page (Arabic) keeps its own order ("10 Things I
+   Hate About You", not "Things I Hate About You 10"), still on the page's side. */
+:where([dir='rtl'] [data-no-translate]) {
+	unicode-bidi: plaintext;
+	text-align: -webkit-match-parent;
+	text-align: match-parent;
 }
 
 a {
@@ -986,8 +999,10 @@ input[type='range'] {
 	font-variant-numeric: tabular-nums;
 }
 
+/* The computer's own "Animation effects" switch is off: menus and cards stop sliding and fading. Not
+   loading spinners (standing still, they look stuck), nor moving backgrounds (src/lib/themeScenes.ts). */
 @media (prefers-reduced-motion: reduce) {
-	* {
+	*:not([class*='spin']) {
 		transition: none !important;
 		animation: none !important;
 	}
@@ -1024,6 +1039,24 @@ html.pad .has-more:focus-within .more {
  */
 html.window-away {
 	--decor-play: paused;
+}
+
+/* A title's logo the page would swallow (src/lib/readableLogo.ts): one plain dark color is shown in
+   white (black on a light page); one with colors of its own keeps them, with a thin edge around it. */
+img[data-logo-wait] {
+	visibility: hidden;
+}
+img[data-logo-fix='white'] {
+	filter: brightness(0) invert(1) drop-shadow(0 3px 14px rgb(0 0 0 / 70%)) !important;
+}
+img[data-logo-fix='black'] {
+	filter: brightness(0) drop-shadow(0 0 10px rgb(255 255 255 / 75%)) !important;
+}
+img[data-logo-fix='light-edge'] {
+	filter: drop-shadow(0 0 1px rgb(255 255 255 / 95%)) drop-shadow(0 0 1px rgb(255 255 255 / 80%)) drop-shadow(0 0 12px rgb(255 255 255 / 35%)) !important;
+}
+img[data-logo-fix='dark-edge'] {
+	filter: drop-shadow(0 0 1px rgb(0 0 0 / 90%)) drop-shadow(0 0 1px rgb(0 0 0 / 70%)) drop-shadow(0 2px 10px rgb(0 0 0 / 45%)) !important;
 }
 
 /* Another language (Settings → Language): the page waits hidden until the root layout has put its

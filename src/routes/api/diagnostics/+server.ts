@@ -9,6 +9,7 @@ import { liveListingState } from '$lib/server/sources/daddylive';
 import { cdnLiveState } from '$lib/server/sources/cdnlivetv';
 import { tvAppLiveState } from '$lib/server/sources/thetvapp';
 import { playbackStops } from '$lib/server/playbackLog';
+import { lineState } from '$lib/server/lineRoom';
 import { speechJobs } from '$lib/server/heardSpeech';
 import { storageReports } from '$lib/server/storageHealth';
 import { caughtUpSummary } from '$lib/server/db/queries';
@@ -56,6 +57,8 @@ export const GET: RequestHandler = async () => {
 		theTvApp: tvAppLiveState(),
 		// Times a video stopped to load, with what was going on (playbackLog.ts), newest first.
 		playbackStops: playbackStops().slice(0, 20),
+		// The line's usual and last answer time, and whether downloads ahead are giving way to what else is on it (lineRoom.ts).
+		line: lineState(),
 		// TVs' asks for the computer to hear a sound track for subtitle timing, and how each went (heardSpeech.ts).
 		speechJobs: speechJobs(),
 		// Whether each screen's browser kept what pages remember since its last start (storage-health).

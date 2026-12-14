@@ -5,6 +5,7 @@ import { keepStyled } from '$lib/server/styledSubtitles';
 import { forgetSubtitle, savedSubtitle, saveSubtitle } from '$lib/server/db/queries';
 import { fileSubtitleText } from '$lib/server/sources/nyaa';
 import { kitsunekkoText } from '$lib/server/sources/kitsunekko';
+import { hasPlaylistSubtitles, playlistSubtitleText } from '$lib/server/sources/playlistSubtitles';
 import type { RequestHandler } from './$types';
 
 /**
@@ -58,7 +59,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	// An error page (or a scrambled file) kept by mistake before: thrown away, and fetched again.
 	if (kept) forgetSubtitle(key);
 
-	const whole = await downloadSubtitleWhole(subUrl, season, episode, lang);
+	// ARTE's and NFB's own are read from the video's playlist (sources/playlistSubtitles.ts).
+	const whole = hasPlaylistSubtitles(subUrl.split('#')[0])
+		? await playlistSubtitleText(subUrl).catch(() => '')
+		: await downloadSubtitleWhole(subUrl, season, episode, lang);
 	// The whole file too, if it has signs or songs to draw (subtitle-styled): no second download.
 	if (whole && isSubtitles(whole)) keepStyled(key, whole);
 	const content = slimSubtitle(whole);

@@ -5,8 +5,9 @@
 	 * own numbering when it has its own (Bleach is 2 seasons on TMDB, 18 in the player).
 	 */
 	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { airsText } from '$lib/airs';
-	import { inlineFilmDate } from '$lib/inlineFilmDate';
+	import { goesBetweenEpisodes, inlineFilmDate } from '$lib/inlineExtras';
 	import { playHref } from '$lib/tv/tiles';
 	import { warmWhenResting } from '$lib/watch';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
@@ -58,6 +59,8 @@
 	let playerList = $state<PlayerList | null>(null);
 	/** -1 until known (0 is Specials: "!season" left Specials unclickable, Doraemon 2026-12-06). */
 	let season = $state(-1);
+	/** A tab was clicked: the player's own list, arriving after, leaves it on that one. */
+	let picked = false;
 	let episodes = $state<Episode[]>([]);
 	let loading = $state(false);
 	/**
@@ -77,18 +80,23 @@
 	 */
 	type Film = { id: number; title: string; year: number | null; date?: string; backdrop: string | null; overview: string; watched?: boolean };
 	let films = $state<Film[]>([]);
+	/** An anime: its OVAs go between its episodes. */
+	let anime = $state(false);
 	let specials = $state<Episode[]>([]);
 	let nextSeasonStart = $state<string | null>(null);
 	$effect(() => {
 		const id = show?.showId;
 		films = [];
+		anime = false;
 		specials = [];
 		if (!id) return;
 		let stale = false;
 		fetch(`/api/tv/films?show=${id}`)
-			.then((r) => (r.ok ? r.json() : []))
-			.then((list: Film[]) => {
-				if (!stale) films = list;
+			.then((r) => (r.ok ? r.json() : null))
+			.then((found: { anime: boolean; films: Film[] } | null) => {
+				if (stale || !found) return;
+				films = found.films;
+				anime = found.anime;
 			})
 			.catch(() => {});
 		if (show?.seasons.some((s) => s.number === 0)) {
@@ -169,7 +177,7 @@
 			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: date, yearLabel: date.slice(0, 4), film: f });
 		}
 		for (const sp of specials) {
-			if (!sp.airDate) continue;
+			if (!sp.airDate || !goesBetweenEpisodes(sp, anime)) continue;
 			const after = placeDate(sp.airDate);
 			if (after == null) continue;
 			push(after, { key: `sp-${sp.episode}`, kind: 'OVA', sortDate: sp.airDate, yearLabel: sp.airDate.slice(0, 4), ep: sp });
@@ -191,6 +199,7 @@
 		untrack(() => onseasons?.([]));
 		episodes = [];
 		holding = false;
+		picked = false;
 
 		const useList = (list: PlayerList | null, base: Show) => {
 			if (stale) return;
@@ -203,11 +212,14 @@
 			if (same) return;
 			playerList = list;
 			onseasons?.(list.seasons);
+			// (Specials stay a tab whatever the list has: see tmdbSpecials.)
+			const now = untrack(() => season);
+			if (picked && (now === 0 || list.seasons.some((s) => s.number === now))) return;
 			// (-1, not 0, when nothing's being watched: 0 is Specials.)
 			const resumeSeason = untrack(() => continuing?.season ?? -1);
 			// The season being watched, as the player numbers it (Bleach's season 6 isn't on TMDB).
 			if (list.seasons.some((s) => s.number === resumeSeason)) season = resumeSeason;
-			else if (!list.seasons.some((s) => s.number === untrack(() => season))) season = list.seasons[0].number;
+			else if (now !== 0 && !list.seasons.some((s) => s.number === now)) season = list.seasons[0].number;
 		};
 
 		fetch(`/api/episodes?${params}`)
@@ -243,7 +255,14 @@
 		};
 	});
 
-	const listed = $derived(playerList?.seasons ?? show?.seasons ?? []);
+	/**
+	 * TMDB's Specials (OVAs, extras) when the player's own list has none of them: still a tab, and
+	 * marked Not available once that list is complete. The tab used to go as soon as the list
+	 * arrived, a second after the page opened (Genshiken's OVAs, 2026-12-12).
+	 */
+	const tmdbSpecials = $derived(playerList && !playerList.seasons.some((s) => s.number === 0) ? show?.seasons.find((s) => s.number === 0) : undefined);
+	const noSpecialsToPlay = $derived(Boolean(tmdbSpecials && !playerList?.retryIn));
+	const listed = $derived(playerList ? [...playerList.seasons, ...(tmdbSpecials ? [tmdbSpecials] : [])] : (show?.seasons ?? []));
 	/** A show with films but no specials of its own still gets a Specials tab, for them. */
 	const seasons = $derived(films.length && !listed.some((s) => s.number === 0) ? [...listed, { number: 0, count: 0 }] : listed);
 	const episodeTitle = $derived(playerList?.title ?? playTitle);
@@ -321,10 +340,11 @@
 	$effect(() => {
 		const base = show;
 		const wanted = season;
-		const list = playerList;
+		const list = wanted === 0 && tmdbSpecials ? null : playerList;
+		const missing = wanted === 0 && noSpecialsToPlay;
 		if (!base || wanted < 0 || holding) return;
 		// (Specials made only for the films: no episodes to ask for.)
-		if (wanted === 0 && !(list?.seasons ?? base.seasons).some((s) => s.number === 0)) {
+		if (wanted === 0 && !listed.some((s) => s.number === 0)) {
 			episodes = [];
 			loading = false;
 			return;
@@ -335,7 +355,7 @@
 			? playerSeason(list, wanted)
 			: fetch(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(wanted), title: untrack(() => playTitle) })}`)
 					.then((r) => r.json())
-					.then((answer) => (answer.episodes ?? []) as Episode[]);
+					.then((answer) => ((answer.episodes ?? []) as Episode[]).map((ep) => (missing ? { ...ep, missing } : ep)));
 		got
 			.then((eps) => {
 				if (!stale) episodes = eps;
@@ -383,13 +403,13 @@
 	function filmMenu(event: MouseEvent, film: Film) {
 		const href = playHref(film.title, 'movie', film.year ? String(film.year) : null);
 		menuItems = [
-			{ label: `Play ${film.title}`, run: () => window.location.assign(href) },
+			{ label: `Play ${film.title}`, run: () => void goto(href) },
 			'-',
 			film.watched
 				? { label: 'Mark as not watched', run: () => void toggleFilmWatched(film, false) }
 				: { label: 'Mark as watched', run: () => void toggleFilmWatched(film, true) },
 			'-',
-			{ label: 'View details', run: () => window.location.assign(`/title/tmdb/${encodeURIComponent(`movie:${film.id}`)}`) }
+			{ label: 'View details', run: () => void goto(`/title/tmdb/${encodeURIComponent(`movie:${film.id}`)}`) }
 		];
 		at = menuAt(event, menuItems.length);
 	}
@@ -397,7 +417,7 @@
 	function episodeMenu(event: MouseEvent, ep: Episode) {
 		const href = playHref(episodeTitle, 'tv', playYear || null, season, ep.episode);
 		menuItems = [
-			{ label: `Play episode ${ep.episode}`, run: () => window.location.assign(href) },
+			{ label: `Play episode ${ep.episode}`, run: () => void goto(href) },
 			'-',
 			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(new URL(href, location.origin).href).catch(() => {}) }
 		];
@@ -424,7 +444,7 @@
 		{#if seasons.length > 1 && !holding}
 			<div class="seasons">
 				{#each seasons as one (one.number)}
-					<button type="button" class="chip" class:on={season === one.number} onclick={() => season = one.number}>
+					<button type="button" class="chip" class:on={season === one.number} onclick={() => { picked = true; season = one.number; }}>
 						{one.number === 0 ? (films.length ? 'Specials and Movies' : 'Specials') : `Season ${one.number}`}
 					</button>
 				{/each}
@@ -448,7 +468,7 @@
 								{#if film.backdrop}<img src={film.backdrop} alt="" loading="lazy" />{/if}
 								<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
 							</span>
-							<span class="name">{film.title}</span>
+							<span class="name" data-no-translate>{film.title}</span>
 							<span class="meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
 						</a>
 					</li>
@@ -481,7 +501,10 @@
 							</a>
 						{:else}
 							<span class="ep later">
-								<span class="still"><span class="airs">{ep.airDate && !aired(ep) ? airsText(ep.airDate) : 'Not available'}</span></span>
+								<span class="still">
+									{#if ep.missing && ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
+									<span class="airs">{ep.airDate && !aired(ep) ? airsText(ep.airDate) : 'Not available'}</span>
+								</span>
 								<span class="name">{ep.episode}. {ep.name}</span>
 							</span>
 						{/if}
@@ -503,9 +526,19 @@
 											<span class="bar"><span class="fill" style:width="100%"></span></span>
 										{/if}
 									</span>
-									<span class="name">{extra.film.title}</span>
+									<span class="name" data-no-translate>{extra.film.title}</span>
 									<span class="meta extra-meta">Movie · {extra.yearLabel}</span>
 								</a>
+							{:else if noSpecialsToPlay}
+								<span class="ep later">
+									<span class="still extra-still">
+										{#if extra.ep.still}<img src={extra.ep.still} alt="" loading="lazy" />{/if}
+										<span class="extra-badge">OVA</span>
+										<span class="airs">Not available</span>
+									</span>
+									<span class="name" data-no-translate>{extra.ep.name}</span>
+									<span class="meta extra-meta">OVA / Special · {extra.yearLabel}</span>
+								</span>
 							{:else}
 								<a
 									class="ep extra-card"
@@ -518,7 +551,7 @@
 										<span class="extra-badge">OVA</span>
 										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
 									</span>
-									<span class="name">{extra.ep.name}</span>
+									<span class="name" data-no-translate>{extra.ep.name}</span>
 									<span class="meta extra-meta">OVA / Special · {extra.yearLabel}</span>
 								</a>
 							{/if}
@@ -734,6 +767,14 @@
 		color: var(--ink-soft);
 		padding: 0 10px;
 		text-align: center;
+	}
+	/* Over its picture, when there is one. */
+	.still img ~ .airs {
+		position: relative;
+		padding: 3px 10px;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 72%);
+		color: #fff;
 	}
 	.note {
 		font-size: 0.85rem;

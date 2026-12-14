@@ -1,15 +1,18 @@
 <script lang="ts">
+	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { onMount } from 'svelte';
 	import { largeHomeBackdrop } from '$lib/homeBackdrop';
 	import type { HomeHeroSize } from '$lib/homeSections';
 
 	type Slide = { key: string; href: string; infoHref?: string; title: string; year?: number | string | null;
-		tag: string; backdrop?: string | null; overview?: string | null };
+		tag: string; backdrop?: string | null; overview?: string | null;
+		/** When it came out ("3 days ago"), instead of the slideshow's own `context`. */
+		when?: string };
 	let { hero, heroBackdrops = {}, heroLogos = {}, homeHeroSize = 'large', homeLogos = true,
-		pending = false, heading = 'Home', context, action = 'Watch', loadingMessage = 'Loading releases…',
+		pending = false, heading = 'Home', context = '', action = 'Watch', loadingMessage = 'Loading releases…',
 		emptyMessage = 'No featured releases this week.', onmenu }: {
 		hero: Slide[]; heroBackdrops?: Record<string, string | undefined>; heroLogos?: Record<string, string | undefined>;
-		homeHeroSize?: HomeHeroSize; homeLogos?: boolean; pending?: boolean; heading?: string; context: string; action?: string;
+		homeHeroSize?: HomeHeroSize; homeLogos?: boolean; pending?: boolean; heading?: string; context?: string; action?: string;
 		loadingMessage?: string; emptyMessage?: string; onmenu?: (event: MouseEvent, featured?: Slide) => void;
 	} = $props();
 	let shown = $state(0);
@@ -38,6 +41,9 @@
 			if (!document.hidden) shown = (shown + 1) % hero.length;
 		}, 8000);
 		return () => clearInterval(timer);
+	});
+	$effect(() => {
+		if (homeLogos) readLogosAhead(Object.values(heroLogos));
 	});
 </script>
 
@@ -70,17 +76,17 @@
 				<div class="featured">
 					<a class="hero-title-link" href={featured.infoHref ?? featured.href}>
 						{#if homeLogos && heroLogos[featured.key] && heroLogos[featured.key] !== failedLogo}
-							<img class="hero-logo" src={heroLogos[featured.key]} alt={featured.title} onerror={() => failedLogo = heroLogos[featured.key]} />
+							<img class="hero-logo" src={heroLogos[featured.key]} alt={featured.title} data-logo-wait use:readableLogo={{ src: heroLogos[featured.key], over: 'dark' }} onerror={() => failedLogo = heroLogos[featured.key]} />
 						{:else}
-							<h1>{featured.title}</h1>
+							<h1 data-no-translate>{featured.title}</h1>
 						{/if}
 					</a>
 					<div class="hero-meta">
 						{#if featured.year}<span class="meta-pill">{featured.year}</span>{/if}
 						<span class="meta-pill">{featured.tag}</span>
-						<span class="meta-pill meta-muted">{context}</span>
+						{#if featured.when || context}<span class="meta-pill meta-muted">{featured.when || context}</span>{/if}
 					</div>
-					{#if featured.overview}<p class="blurb">{featured.overview}</p>{/if}
+					{#if featured.overview}<p class="blurb" data-no-translate>{featured.overview}</p>{/if}
 					<div class="hero-actions">
 						<a class="hero-cta" href={featured.href}>
 							<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
@@ -94,11 +100,11 @@
 				</div>
 			{/key}
 		{:else if pending}
-			<p class="eyebrow">{context}</p>
+			{#if context}<p class="eyebrow">{context}</p>{/if}
 			<h1>{heading}</h1>
 			<p>{loadingMessage}</p>
 		{:else}
-			<p class="eyebrow">{context}</p>
+			{#if context}<p class="eyebrow">{context}</p>{/if}
 			<h1>{heading}</h1>
 			<p>{emptyMessage}</p>
 		{/if}

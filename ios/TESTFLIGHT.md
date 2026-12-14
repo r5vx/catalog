@@ -108,9 +108,7 @@ are there, the build makes only the unsigned app, as it always has.
 ## 7. Build and send it
 
 1. On github.com, Catalog's repository → **Actions** → **Build iPhone app** → **Run workflow**.
-2. Branch: **main**, once a Catalog release has included the TestFlight changes (they're in the checkout
-   now, not on GitHub yet). Before that, ask Claude to put the iPhone app on the `ios-build` branch, and
-   the run starts by itself.
+2. Branch: **main** (it has the TestFlight changes since Catalog 4.16.0).
 3. It takes about 20–25 minutes (most of it is testing the app in a pretend iPhone). A green tick means
    it's sent; the run's summary says "Build N sent".
 4. In App Store Connect → **Apps** → your app → **TestFlight**, the build shows as Processing, then

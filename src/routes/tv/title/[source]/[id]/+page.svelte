@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { readableLogo } from '$lib/readableLogo';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
 	import { airsText } from '$lib/airs';
@@ -143,9 +144,9 @@
 				list.seasons.every((s, i) => s.number === show.seasons[i].number && Math.abs(s.count - show.seasons[i].count) <= 2);
 			if (same) return;
 			playerList = list;
-			// (-1, not 0, when nothing's being watched: 0 is Specials.)
+			// (-1, not 0, when nothing's being watched: 0 is Specials, which stays a tab whatever the list has.)
 			const resumeSeason = data.continuing?.season ?? -1;
-			if (!list.seasons.some((s) => s.number === season)) {
+			if (season !== 0 && !list.seasons.some((s) => s.number === season)) {
 				season = list.seasons.some((s) => s.number === resumeSeason) ? resumeSeason : list.seasons[0].number;
 			}
 		};
@@ -170,14 +171,17 @@
 		if (!id) return;
 		let stale = false;
 		fetch(`/api/tv/films?show=${id}`)
-			.then((r) => (r.ok ? r.json() : []))
-			.then((list: Film[]) => {
-				if (!stale) films = list;
+			.then((r) => (r.ok ? r.json() : null))
+			.then((found: { films: Film[] } | null) => {
+				if (!stale && found) films = found.films;
 			})
 			.catch(() => {});
 		return () => (stale = true);
 	});
-	const listedSeasons = $derived(playerList?.seasons ?? data.show?.seasons ?? []);
+	/** TMDB's Specials when the player's own list has none: still there, marked Not available (as on the computer's title page, EpisodePicker). */
+	const tmdbSpecials = $derived(playerList && !playerList.seasons.some((s) => s.number === 0) ? data.show?.seasons.find((s) => s.number === 0) : undefined);
+	const noSpecialsToPlay = $derived(Boolean(tmdbSpecials && !playerList?.retryIn));
+	const listedSeasons = $derived(playerList ? [...playerList.seasons, ...(tmdbSpecials ? [tmdbSpecials] : [])] : (data.show?.seasons ?? []));
 	const seasonsShown = $derived(films.length && !listedSeasons.some((s) => s.number === 0) ? [...listedSeasons, { number: 0, count: 0 }] : listedSeasons);
 	const episodeTitle = $derived(playerList?.title ?? playTitle);
 	// The line under the name: "2001 · Anime · 18 seasons · ★ 8.0" (the seasons as the buttons show them).
@@ -211,7 +215,9 @@
 		// counted on from the seasons before.
 		const base = untrack(() => data.show);
 		const same = base?.seasons.find((s) => s.number === wanted && Math.abs(s.count - eps.length) <= 2);
-		const whole = !same && wanted > 0 && base?.seasons.length === 1 && base.seasons[0].count >= before + eps.length ? base.seasons[0] : null;
+		// (Specials don't count: The Apothecary Diaries is TMDB's one season of 60 plus its specials.)
+		const regular = base?.seasons.filter((s) => s.number > 0) ?? [];
+		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
 		const tmdb: SeasonEpisode[] = from
 			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
@@ -236,10 +242,11 @@
 	$effect(() => {
 		const show = data.show;
 		const wanted = season;
-		const list = playerList;
+		const list = wanted === 0 && tmdbSpecials ? null : playerList;
+		const missing = wanted === 0 && noSpecialsToPlay;
 		if (!show || wanted < 0) return;
 		// (Specials made only for the films: no episodes to ask for.)
-		if (wanted === 0 && !(list?.seasons ?? show.seasons).some((s) => s.number === 0)) {
+		if (wanted === 0 && !listedSeasons.some((s) => s.number === 0)) {
 			seasonEps = [];
 			loadingEps = false;
 			return;
@@ -259,7 +266,7 @@
 		fetch(`/api/tv/season?${params}`)
 			.then((response) => response.json())
 			.then((result) => {
-				if (season === wanted) seasonEps = result.episodes ?? [];
+				if (season === wanted) seasonEps = ((result.episodes ?? []) as SeasonEpisode[]).map((ep) => (missing ? { ...ep, missing } : ep));
 			})
 			.catch(() => {
 				if (season === wanted) seasonEps = [];
@@ -290,9 +297,9 @@
 	<div class="slide" style:transform={lift !== null ? `translateY(-${lift}px)` : undefined}>
 	<div class="about" onfocusin={() => { down = false; lift = null; }}>
 		{#if page.data.homeLogos !== false && data.titleLogo}
-			<img class="title-logo" src={data.titleLogo} alt={d.title} />
+			<img class="title-logo" src={data.titleLogo} alt={d.title} data-logo-wait use:readableLogo={{ src: data.titleLogo }} />
 		{:else}
-			<h1>{d.title}</h1>
+			<h1 data-no-translate>{d.title}</h1>
 		{/if}
 		{#if facts.length}<p class="facts">{facts.join(' · ')}</p>{/if}
 		<FriendsSeen source={data.source} sourceId={data.id} title={d.title ?? ''} year={d.year} tv />
@@ -303,7 +310,7 @@
 			</p>
 		{/if}
 		<SourceChecks {sources} series={data.type === 'tv'} />
-		{#if d.overview}<p class="overview">{d.overview}</p>{/if}
+		{#if d.overview}<p class="overview" data-no-translate>{d.overview}</p>{/if}
 
 		<div class="buttons" data-tv-row>
 			{#if d.unreleased}
@@ -367,7 +374,7 @@
 					{#each season === 0 ? films : [] as film (film.id)}
 						<a class="ep" data-tv-item href={playHref(film.title, 'movie', film.year)}>
 							<span class="still">{#if film.backdrop}<img src={film.backdrop} alt="" loading="lazy" />{/if}</span>
-							<span class="ep-name">{film.title}</span>
+							<span class="ep-name" data-no-translate>{film.title}</span>
 							<span class="ep-meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
 						</a>
 					{/each}
@@ -391,7 +398,10 @@
 							</a>
 						{:else}
 							<span class="ep later">
-								<span class="still"><span class="airs">{ep.airDate && !aired(ep) ? airsText(ep.airDate) : 'Not available'}</span></span>
+								<span class="still">
+									{#if ep.missing && ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
+									<span class="airs">{ep.airDate && !aired(ep) ? airsText(ep.airDate) : 'Not available'}</span>
+								</span>
 								<span class="ep-name">{ep.episode}. {ep.name}</span>
 							</span>
 						{/if}
@@ -762,6 +772,16 @@
 		font-size: 1.3vw;
 		font-weight: 700;
 		color: var(--ink-soft);
+	}
+	/* Over its picture, when there is one. */
+	.ep.later .still > * {
+		grid-area: 1 / 1;
+	}
+	.still img ~ .airs {
+		padding: 0.3vw 1vw;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 72%);
+		color: #fff;
 	}
 
 	.soon {

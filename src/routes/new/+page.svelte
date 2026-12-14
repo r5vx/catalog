@@ -2,6 +2,7 @@
 	import { mixWeekly } from '$lib/mixWeekly';
 	import HomeHero from '$lib/HomeHero.svelte';
 	import HomeNotifications from '$lib/HomeNotifications.svelte';
+	import WrappedCard from '$lib/WrappedCard.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import { playHref } from '$lib/tv/tiles';
@@ -132,7 +133,7 @@
 		try { localStorage.removeItem(HIDDEN_HERO_STORAGE); } catch {}
 	}
 
-	/** The week's biggest releases with a wide picture, taken in turn from each list. */
+	/** The best known of what's new, with a wide picture, taken in turn from each list. */
 	type Slide = ComponentProps<typeof HomeHero>['hero'][number];
 	let hero = $state<Slide[]>([]);
 	let heroBackdrops = $state<Record<string, string | undefined>>(data.initialHeroBackdrops ?? {});
@@ -151,10 +152,10 @@
 	$effect(() => {
 		const mode = homeHero;
 		const allLists = {
-			cinemas: data.lists.cinemas.then((l) => l.items.map((i) => ({ ...i, tag: 'In cinemas' }))),
-			streaming: data.lists.streaming.then((l) => l.items.map((i) => ({ ...i, tag: 'New to stream' }))),
-			shows: data.lists.shows.then((l) => l.items.map((i) => ({ ...i, tag: 'New show' }))),
-			anime: data.lists.anime.then((l) => l.items.map((i) => ({ ...i, tag: i.what })))
+			cinemas: data.lists.cinemas.then((l) => l.items.map((i) => ({ ...i, tag: 'In cinemas', when: dayName(i.date) }))),
+			streaming: data.lists.streaming.then((l) => l.items.map((i) => ({ ...i, tag: 'New to stream', when: dayName(i.date) }))),
+			shows: data.lists.shows.then((l) => l.items.map((i) => ({ ...i, tag: i.what, when: dayName(i.date) }))),
+			anime: data.lists.anime.then((l) => l.items.map((i) => ({ ...i, tag: i.what, when: dayName(i.date) })))
 		};
 		const lists =
 			mode === 'anime' ? [allLists.anime]
@@ -272,11 +273,12 @@
 {#key homeHero + ':' + hiddenHeroKeys.join(',')}
 	<HomeHero {hero} {heroBackdrops} {heroLogos} {homeHeroSize} {homeLogos}
 		pending={pending > 0} action={homeHero === 'comics' ? 'Read' : 'Watch'}
-		context={homeHero === 'comics' ? 'Trending now' : short(data.week.start) + ' – ' + short(data.week.today)} onmenu={heroMenu} />
+		context={homeHero === 'comics' ? 'Trending now' : ''} onmenu={heroMenu} />
 {/key}
 </div>
 
 <!-- (Under the banner like the other rows: inside .home-top it sat over the banner's corner, clipped.) -->
+{#if data.wrapped}<WrappedCard offer={data.wrapped} />{/if}
 <HomeNotifications />
 
 {#await data.continueWatching then items}
@@ -341,7 +343,7 @@
 	</div>
 {/if}
 
-{#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your watch list', data.watchList, true)}{/if}
+{#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your watch list', data.watchList, { what: true, exact: true })}{/if}
 
 {#snippet failure()}
 	<p class="failure" role="status">Couldn't load. <button type="button" onclick={() => invalidateAll()}>Try again</button></p>
@@ -363,7 +365,7 @@
 								{#if item.backdrop}<img src={item.backdrop} alt="" loading="lazy" />{/if}
 								<span class="when">{dayName(item.date)}</span>
 							</span>
-							<strong>{item.title}</strong>
+							<strong data-no-translate>{item.title}</strong>
 							<span class="muted">{item.what}</span>
 						</a>
 					{/each}
@@ -376,7 +378,7 @@
 						<li>
 							<a href={item.href} class:with-poster={Boolean(item.poster)}>
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{/if}
-								<span class="soon-words"><strong>{item.title}</strong><span class="muted">{item.what}</span></span>
+								<span class="soon-words"><strong data-no-translate>{item.title}</strong><span class="muted">{item.what}</span></span>
 								<span class="soon-day">{dayName(item.date)}</span>
 							</a>
 						</li>
@@ -388,8 +390,9 @@
 {/await}
 {/if}
 
+{#if !hiddenHome.includes('popular')}{@render row('popular', 'Popular right now', data.lists.popular.then(({ items, failed }) => ({ items: items.map((item) => ({ ...item, date: '' })), failed })), { what: true })}{/if}
 {#if !hiddenHome.includes('streaming')}{@render row('streaming', 'New movies to stream', data.lists.streaming)}{/if}
-{#if !hiddenHome.includes('shows')}{@render row('shows', 'New TV shows', data.lists.shows)}{/if}
+{#if !hiddenHome.includes('shows')}{@render row('shows', 'New shows and seasons', data.lists.shows, { what: true })}{/if}
 {#if !hiddenHome.includes('cinemas')}{@render row('cinemas', 'Movies in cinemas', data.lists.cinemas)}{/if}
 
 {#if !hiddenHome.includes('anime')}
@@ -410,7 +413,7 @@
 						{#each openDays.includes(d) ? that : that.slice(0, 6) as item (item.key)}
 							<a class="ep" href={item.href} title={item.title}>
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{/if}
-								<span class="ep-words"><strong>{item.title}</strong><span>{item.what}</span></span>
+								<span class="ep-words"><strong data-no-translate>{item.title}</strong><span>{item.what}</span></span>
 							</a>
 						{/each}
 						{#if that.length > 6 && !openDays.includes(d)}
@@ -427,14 +430,14 @@
 {/if}
 
 {#if !hiddenHome.includes('comics')}
-	{@render row('comics', 'Manga & Webtoons', data.mangaItems.then(items => ({ items, failed: false })), false, homeLogos ? data.mangaLogos : undefined)}
+	{@render row('comics', 'Manga & Webtoons', data.mangaItems.then(items => ({ items, failed: false })))}
 {/if}
 
 {#if sectionAt}<ContextMenu at={sectionAt} items={sectionItems} close={() => (sectionAt = null)} />{/if}
 
 {#snippet row(key: string, title: string, list: Promise<{ items: {
 	key: string; title: string; href: string; poster?: string | null; fallback?: string; date?: string; what?: string; owned?: boolean
-}[]; failed: boolean }>, details = false, logos?: PageData['mangaLogos'])}
+}[]; failed: boolean }>, show: { /** What it is, under the name. */ what?: boolean; /** Its date rather than "3 days ago". */ exact?: boolean } = {})}
 	{#await list}
 		<section class="block"><h2>{title}</h2><div class="posters loading"></div></section>
 	{:then result}
@@ -450,18 +453,11 @@
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" onerror={(event) => {
 									if (item.fallback && event.currentTarget.getAttribute('src') !== item.fallback) event.currentTarget.setAttribute('src', item.fallback);
 								}} />{/if}
-								{#if item.date}<span class="when">{details ? short(item.date) : dayName(item.date)}</span>{/if}
+								{#if item.date}<span class="when">{show.exact ? short(item.date) : dayName(item.date)}</span>{/if}
 								{#if item.owned}<span class="owned">In your library</span>{/if}
 							</span>
-							{#if logos}
-								{#await logos}
-									<strong>{item.title}</strong>
-								{:then art}
-									{#if art[item.key]}<img class="row-title-logo" src={art[item.key]} alt={item.title} loading="lazy" />
-									{:else}<strong>{item.title}</strong>{/if}
-								{/await}
-							{:else}<strong>{item.title}</strong>{/if}
-							{#if details}<span class="muted">{item.what}</span>{/if}
+							<strong data-no-translate>{item.title}</strong>
+							{#if show.what}<span class="muted">{item.what}</span>{/if}
 						</a>
 					{/each}
 				</div>
@@ -495,6 +491,10 @@
 	.home-top ~ :global(section) {
 		position: relative;
 		z-index: 2;
+	}
+	/* (A banner above it, like "Catalog needs a TMDB key", isn't covered.) */
+	:global(.banner) ~ .home-top {
+		margin-top: 0;
 	}
 	:global(.app.beside-nav) .home-top {
 		margin-inline: -20px;
@@ -768,13 +768,6 @@
 	}
 
 	/* Films and shows: a row of posters. */
-	.row-title-logo {
-		display: block;
-		max-width: 100%;
-		height: 30px;
-		object-fit: contain;
-		object-position: left center;
-	}
 	.posters {
 		display: grid;
 		grid-auto-flow: column;

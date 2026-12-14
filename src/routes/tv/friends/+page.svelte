@@ -178,7 +178,7 @@
 			{#each requests as person (person.id)}
 				<div class="row line" data-tv-row>
 					<span class="avatar" style:background={letterColor(person.name)}>{person.name.slice(0, 1).toUpperCase()}</span>
-					<span class="name">{person.name}</span>
+					<span class="name" data-no-translate>{person.name}</span>
 					<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => answerRequest(person, true)}>Accept</button>
 					<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => answerRequest(person, false)}>No</button>
 				</div>
@@ -205,7 +205,7 @@
 				{#each friends as friend (friend.id)}
 					<li>
 						<span class="avatar" style:background={letterColor(friend.name)}>{friend.name.slice(0, 1).toUpperCase()}</span>
-						<span class="name">{friend.name}</span>
+						<span class="name" data-no-translate>{friend.name}</span>
 						{#if friend.watching}<span class="faint">{label(friend.watching)}</span>{/if}
 					</li>
 				{/each}
@@ -219,7 +219,7 @@
 			{#each suggestions.slice(0, 6) as person (person.id)}
 				<div class="row line" data-tv-row>
 					<span class="avatar" style:background={letterColor(person.name)}>{person.name.slice(0, 1).toUpperCase()}</span>
-					<span class="name">{person.name}{#if person.via}<span class="faint"> · knows {person.via}</span>{/if}</span>
+					<span class="name" data-no-translate>{person.name}{#if person.via}<span class="faint"> · knows {person.via}</span>{/if}</span>
 					{#if person.requested}
 						<span class="faint">Asked</span>
 					{:else}

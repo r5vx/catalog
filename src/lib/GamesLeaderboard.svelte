@@ -1,10 +1,11 @@
 <script lang="ts">
 	/*
-	 * The Games page's leaderboard: the person's own best streak and their friends', one board at a
-	 * time. Boards are split by game, level or genre, and how it was answered (multiple choice or
+	 * The Games page's global leaderboard: the person's own best streak and everyone else's on
+	 * Catalog, one board at a time. Boards are split by game, level or genre, and how it was answered (multiple choice or
 	 * typed), so an easy streak never sits beside a hard one (owner, 2026-12-04). Board names are
 	 * gameScores.ts's: "anisong|easy|choice", "catasong|rap|typed", "catasong-day|rap|choice",
-	 * "freeze|hard", "freeze-day". Friends' bests come from the meeting point (worker /v1/games).
+	 * "freeze|hard", "freeze-day". The others' bests come from the meeting point (worker /v1/games),
+	 * which calls them `friends` though it's everyone.
 	 */
 	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
@@ -126,9 +127,9 @@
 </script>
 
 <section class="leaderboard" aria-labelledby="leaderboard-title">
-	<h2 id="leaderboard-title">Leaderboard</h2>
+	<h2 id="leaderboard-title">Global leaderboard</h2>
 
-		<h3 id="friend-scores-title">Recent friend high scores</h3>
+		<h3 id="friend-scores-title">Recent high scores</h3>
 		<ul class="high-scores" aria-labelledby="friend-scores-title" aria-busy={loading} style:--columns={feedColumns} bind:clientWidth={feedWidth}>
 			{#each highScores.slice(0, feedSlots) as item (`${item.friend.id}|${item.key}`)}
 				<li data-game={item.board.game}>
@@ -173,7 +174,7 @@
 			{#if highScores.length > feedSlots}
 				<button type="button" class="btn action-chip feed-more" onclick={() => (feedRows += 2)}>Show more</button>
 			{:else if !loading && !highScores.length}
-				<span>No recent friend records.</span>
+				<span>No recent high scores.</span>
 			{/if}
 		</div>
 
@@ -231,11 +232,11 @@
 	</ol>
 
 	{#if !loading && answer && !answer.online}
-		<p class="note">Friends' streaks show here once Catalog is online (Settings → Online).</p>
+		<p class="note">Everyone's streaks show here once Catalog is online (Settings → Online).</p>
 	{:else if !loading && answer?.error}
-		<p class="note">{answer.error === 'old-server' ? "Friends' streaks aren't available yet." : "Friends' streaks couldn't be loaded."}</p>
+		<p class="note">{answer.error === 'old-server' ? "The leaderboard isn't available yet." : "The leaderboard couldn't be loaded."}</p>
 	{:else if !loading && answer?.online && rows.length === 1}
-		<p class="note">No friend has a streak here yet.</p>
+		<p class="note">Nobody else has a streak here yet.</p>
 	{/if}
 </section>
 

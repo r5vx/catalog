@@ -40,7 +40,7 @@
 				})
 				.catch(() => {});
 		// Online first: a file that is one of those friends under another name is left out by the
-		// computer (a friend's old "Merk" file beside the same person online as "Alex").
+		// computer (someone's older file beside the same person online).
 		ask(`/api/online/c/seen?${new URLSearchParams({ key: `${asked.source}:${asked.sourceId}`, title: asked.title, watching: '1' })}`, (list) => (online = list)).then(() => {
 			if (!current) return;
 			const params = new URLSearchParams({ source: asked.source, id: asked.sourceId, title: asked.title, year: String(asked.year ?? ''), online: online.map((o) => o.id).join(',') });
@@ -88,7 +88,7 @@
 				{#each friends as friend (friend.id)}
 					<li>
 						<Avatar id={friend.id} name={friend.name} rev={friend.avatar} size={26} />
-						<span class="name">{friend.name}</span>
+						<span class="name" data-no-translate>{friend.name}</span>
 						<span class="faint tabular">{friend.watching ? 'Watching' : friend.rating === null ? 'Not rated' : rated(friend.rating)}</span>
 					</li>
 				{/each}

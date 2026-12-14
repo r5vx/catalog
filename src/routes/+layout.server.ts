@@ -11,7 +11,10 @@ import { logoFrom } from '$lib/logo';
 import { lookPicturesToShare } from '$lib/server/lookPictures';
 import { readCustomTheme } from '$lib/customTheme';
 import { warmBrowseCache, hasTmdbKey } from '$lib/server/metadata';
+import { warmMangaTitles } from '$lib/server/mangaTitles';
 import { warmTubi } from '$lib/server/sources/tubi';
+import { warmNfb } from '$lib/server/sources/nfb';
+import { warmArte } from '$lib/server/sources/arte';
 import { showboxSignin } from '$lib/server/showboxSignin';
 import { onlineConnected, keptMe, warmMe, statusOf, friendCountOf } from '$lib/server/online';
 import { whatsNewCard, whatsNewSeen, WHATS_NEW_SEEN } from '$lib/server/whatsNewCard';
@@ -45,7 +48,10 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 	if (!browseWarmed) {
 		browseWarmed = true;
 		warmBrowseCache();
+		warmMangaTitles();
 		warmTubi();
+		warmNfb();
+		warmArte();
 	}
 
 	// The sidebar's tabs and their counts, as the library's own tabs have them.

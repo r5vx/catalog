@@ -1179,25 +1179,49 @@ const gamesHub: SceneMaker = (w, h) => {
 	};
 };
 
-/** Catasong: a soft equalizer along the bottom and sound waves flowing across. */
+/** "#b581ff" as [181, 129, 255]; null for anything else. */
+function hexToRgb(hex: string): number[] | null {
+	const digits = /^\s*#([0-9a-f]{6})\s*$/i.exec(hex)?.[1];
+	return digits ? [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)) : null;
+}
+
+/** Catasong: a soft equalizer along the bottom and sound waves flowing across, in the picked genre's two colors. */
 const gameCatasong: SceneMaker = (w, h) => {
 	const r = rng(137);
+	// The page carries the genre's colors (--genre-hot and --genre-deep, src/routes/catasong/+page.svelte).
+	// Looked at twice a second; a new genre's colors fade in. `now` is what's drawn, `next` where it's heading.
+	const now = { hot: [63, 184, 230], deep: [138, 107, 255] };
+	const next = { hot: now.hot, deep: now.deep };
+	let looked = -1;
+	const follow = (t: number, dt: number) => {
+		const first = looked < 0;
+		if (first || t - looked > 0.5) {
+			looked = t;
+			const style = document.querySelector<HTMLElement>('.arcade-game.airwaves')?.style;
+			next.hot = hexToRgb(style?.getPropertyValue('--genre-hot') ?? '') ?? next.hot;
+			next.deep = hexToRgb(style?.getPropertyValue('--genre-deep') ?? '') ?? next.deep;
+		}
+		const step = first ? 1 : Math.min(1, dt * 5);
+		now.hot = now.hot.map((v, i) => v + (next.hot[i] - v) * step);
+		now.deep = now.deep.map((v, i) => v + (next.deep[i] - v) * step);
+	};
+	const rgb = (color: number[], strength: number) => `rgb(${color.map(Math.round).join(' ')} / ${strength}%)`;
 	const barCount = Math.max(24, Math.round(w / 34));
 	const bars = Array.from({ length: barCount }, () => ({ p1: r() * TAU, p2: r() * TAU, f1: 0.8 + r() * 1.6, f2: 2 + r() * 3 }));
-	const waves = [0, 1, 2].map((i) => ({ y: 0.62 + i * 0.06, amp: 0.035 + r() * 0.03, speed: 0.6 + r() * 0.6, phase: r() * TAU, color: i === 1 ? '138 107 255' : '63 184 230' }));
+	const waves = [0, 1, 2].map((i) => ({ y: 0.62 + i * 0.06, amp: 0.035 + r() * 0.03, speed: 0.6 + r() * 0.6, phase: r() * TAU, deep: i === 1 }));
 	return {
-		still(ctx) {
-			const g = ctx.createLinearGradient(0, h * 0.4, 0, h);
-			g.addColorStop(0, 'rgb(63 184 230 / 0%)');
-			g.addColorStop(1, 'rgb(138 107 255 / 16%)');
-			ctx.fillStyle = g;
+		still() {},
+		frame(ctx, t, dt) {
+			follow(t, dt);
+			const floor = ctx.createLinearGradient(0, h * 0.4, 0, h);
+			floor.addColorStop(0, rgb(now.hot, 0));
+			floor.addColorStop(1, rgb(now.deep, 16));
+			ctx.fillStyle = floor;
 			ctx.fillRect(0, h * 0.4, w, h * 0.6);
-		},
-		frame(ctx, t) {
 			// Sound waves.
 			ctx.lineWidth = 2;
 			for (const wv of waves) {
-				ctx.strokeStyle = `rgb(${wv.color} / 35%)`;
+				ctx.strokeStyle = rgb(wv.deep ? now.deep : now.hot, 35);
 				ctx.beginPath();
 				for (let x = 0; x <= w; x += 8) {
 					const y = h * wv.y + Math.sin(x / 90 + t * wv.speed + wv.phase) * h * wv.amp * Math.sin(x / w * Math.PI) + Math.sin(x / 31 - t * 2.1) * 4;
@@ -1205,7 +1229,7 @@ const gameCatasong: SceneMaker = (w, h) => {
 				}
 				ctx.stroke();
 			}
-			// The equalizer: rounded bars rising and falling, blue to purple.
+			// The equalizer: rounded bars rising and falling, from one color to the other.
 			const gap = w / barCount;
 			const bw = gap * 0.55;
 			for (let i = 0; i < barCount; i++) {
@@ -1214,8 +1238,8 @@ const gameCatasong: SceneMaker = (w, h) => {
 				const bh = level * h * 0.2;
 				const x = i * gap + (gap - bw) / 2;
 				const g = ctx.createLinearGradient(0, h - bh, 0, h);
-				g.addColorStop(0, 'rgb(63 184 230 / 50%)');
-				g.addColorStop(1, 'rgb(138 107 255 / 20%)');
+				g.addColorStop(0, rgb(now.hot, 50));
+				g.addColorStop(1, rgb(now.deep, 20));
 				ctx.fillStyle = g;
 				ctx.beginPath();
 				ctx.roundRect(x, h - bh - 6, bw, bh, [bw / 2, bw / 2, 0, 0]);
@@ -1333,10 +1357,19 @@ const RENAMED: Record<string, string> = { matcha: 'blueprint' };
 export const hasScene = (theme: string | null | undefined) => Boolean(theme && SCENES[RENAMED[theme] ?? theme]);
 
 /**
+ * Whether moving backgrounds (a theme's, a game's, your own video) stand still: only with Catalog's
+ * own Less movement (Settings → Personalization → Text and shape). They used to follow the computer's
+ * "Animation effects" switch too. Many people turn that off to make Windows feel faster, and on such
+ * a computer every theme stood still with nothing to say why (a friend's, 2026-12-12). Somebody who
+ * picks a moving background wants it to move; Personalization says so when that switch is off. The
+ * rest of Catalog (menus sliding, cards fading) still follows the computer's switch (app.css).
+ */
+export const backgroundsStill = () => document.documentElement.dataset.motion === 'reduced';
+
+/**
  * Runs a theme's scene on the two canvases until the returned function is called: redrawn when
  * the window changes size, paused while the page is hidden, slower while the window isn't in
- * front, and a single still frame when motion is turned down (Settings → Personalization, or the
- * system's setting).
+ * front, and a single still frame with Less movement on (`backgroundsStill`).
  */
 export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCanvasElement): () => void {
 	const maker = SCENES[RENAMED[theme] ?? theme];
@@ -1351,8 +1384,6 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 	let elapsed = 0;
 	let stopped = false;
 	const root = document.documentElement;
-	const systemReduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-	const reduced = () => systemReduced.matches || root.dataset.motion === 'reduced';
 
 	function build() {
 		w = window.innerWidth;
@@ -1366,7 +1397,7 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 		sctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
 		sctx!.clearRect(0, 0, w, h);
 		scene.still(sctx!);
-		if (reduced()) {
+		if (backgroundsStill()) {
 			// One frame a few seconds in, so petals and sparks are already spread out.
 			for (let i = 0; i < 40; i++) {
 				mctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1380,7 +1411,7 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 	function tick(now: number) {
 		if (stopped) return;
 		raf = requestAnimationFrame(tick);
-		if (!scene || reduced()) return;
+		if (!scene || backgroundsStill()) return;
 		// About 30 frames a second in front, 10 behind other windows.
 		const away = root.classList.contains('window-away');
 		const gap = away ? 100 : 33;
@@ -1399,25 +1430,22 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 		clearTimeout(resizeTimer);
 		resizeTimer = window.setTimeout(build, 200);
 	};
-	const onMotion = () => build();
+	let wasStill = backgroundsStill();
 	const watcher = new MutationObserver(() => {
-		if (Boolean(scene) && reduced() !== wasReduced) {
-			wasReduced = reduced();
+		if (Boolean(scene) && backgroundsStill() !== wasStill) {
+			wasStill = backgroundsStill();
 			build();
 		}
 	});
-	let wasReduced = reduced();
 	build();
 	raf = requestAnimationFrame(tick);
 	window.addEventListener('resize', onResize);
-	systemReduced.addEventListener('change', onMotion);
 	watcher.observe(root, { attributes: true, attributeFilter: ['data-motion'] });
 	return () => {
 		stopped = true;
 		cancelAnimationFrame(raf);
 		clearTimeout(resizeTimer);
 		window.removeEventListener('resize', onResize);
-		systemReduced.removeEventListener('change', onMotion);
 		watcher.disconnect();
 		still.style.opacity = '';
 	};

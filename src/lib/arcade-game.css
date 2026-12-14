@@ -16,7 +16,9 @@
 	to { opacity: 1; transform: translate(1px, -1px); }
 }
 .airwaves .music-glow::before {
-	animation: airwaves-sweep 5s ease-in-out infinite alternate;
+	/* In steps of under a pixel, 15 a second: it drifts too slowly to tell, and drawing this wide a glow
+	   again on every frame took 7% of a processor core while nothing played. */
+	animation: airwaves-sweep 5s steps(24) infinite alternate;
 	box-shadow:
 		0 0 calc(12px + 24px * var(--pulse, 0)) -5px color-mix(in srgb, var(--cs-hot) calc(32% + 58% * var(--pulse, 0)), transparent),
 		var(--flare-x, -15px) var(--flare-y, -9px) calc(28px + 94px * var(--pulse, 0)) calc(-12px + 32px * var(--pulse, 0)) color-mix(in srgb, var(--cs-hot) calc(47% + 49% * var(--pulse, 0)), transparent);

@@ -15,6 +15,7 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'Vidfast', domain: 'vidfast.vc', color: '#3aade2', about: 'Films and series' },
 			{ name: 'Rive', domain: 'rivestream.st', color: '#e0507a', about: 'Films and series' },
 			{ name: 'Vixsrc', domain: 'vixsrc.to', color: '#22c55e', about: 'Films and series' },
+			{ name: 'HydraHD', domain: 'hydrahd.app', color: '#ce0d0d', about: 'Films and series' },
 			{ name: 'YouTube', domain: 'youtube.com', color: '#ff0033', about: 'Publisher films and episodes' }
 		]
 	},
@@ -25,7 +26,10 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'Tubi', domain: 'tubitv.com', color: '#ff6744', about: 'Free films and shows' },
 			{ name: 'Plex', domain: 'plex.tv', color: '#e5a00d', about: 'Free films and shows' },
 			{ name: 'Pluto TV', domain: 'pluto.tv', color: '#f8cb00', about: 'Free films, shows and live TV' },
-			{ name: 'Xumo Play', domain: 'xumo.com', color: '#598fee', about: 'Free films and shows' }
+			{ name: 'Xumo Play', domain: 'xumo.com', color: '#598fee', about: 'Free films and shows' },
+			{ name: 'Library of Congress', domain: 'loc.gov', color: '#c8a24a', about: 'Historic American films' },
+			{ name: 'NFB', domain: 'nfb.ca', color: '#16a97c', about: 'Canadian documentaries and animation' },
+			{ name: 'ARTE', domain: 'arte.tv', color: '#fa481c', about: 'European films, series and documentaries' }
 		]
 	},
 	{

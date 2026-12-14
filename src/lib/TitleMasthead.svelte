@@ -1,10 +1,15 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
+	import { readableLogo } from '$lib/readableLogo';
 	let { title, logo, backdrop, backdropSize, cover, fallback, year, kind, onartmenu, children }: {
 		title: string; logo?: string | null; backdrop?: string | null; backdropSize: string; cover?: string | null;
 		fallback?: string; year?: number | null; kind: string; onartmenu?: (event: MouseEvent) => void; children: Snippet;
 	} = $props();
+	/** The backdrop's own menu, unless something on the header (a source, an open menu) already took the right-click. */
+	const artMenu = (event: MouseEvent) => {
+		if (!event.defaultPrevented) onartmenu?.(event);
+	};
 	let copiedTitle = $state(false);
 	function copyTitle() {
 		navigator.clipboard?.writeText(title).then(() => {
@@ -15,9 +20,9 @@
 </script>
 <div class:has-backdrop={Boolean(backdrop)} data-backdrop-size={backdropSize}>
 	{#if backdrop}
-		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={onartmenu}><img src={backdrop} alt="" /></div>
+		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={artMenu}><img src={backdrop} alt="" /></div>
 	{/if}
-	<header oncontextmenu={onartmenu}>
+	<header oncontextmenu={artMenu}>
 		<div class="poster">
 			{#if cover}
 				<img src={cover} alt="" onerror={event => { if (fallback && event.currentTarget.getAttribute('src') !== fallback) event.currentTarget.setAttribute('src', fallback); }} />
@@ -28,13 +33,13 @@
 		<div class="meta">
 			{#if logo}
 				<div class="logo-title-row">
-					<img class="title-logo" src={logo.replace('/t/p/original/', '/t/p/w500/')} alt={title} />
+					<img class="title-logo" src={logo.replace('/t/p/original/', '/t/p/w500/')} alt={title} data-logo-wait use:readableLogo={{ src: logo }} />
 					<button type="button" class="copy-title-btn" onclick={copyTitle} title="Copy title: {title}" aria-label="Copy title">
-						{copiedTitle ? 'Copied' : title}
+						{#if copiedTitle}Copied{:else}<span data-no-translate>{title}</span>{/if}
 						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
 					</button>
 				</div>
-			{:else}<h1>{title}</h1>{/if}
+			{:else}<h1 data-no-translate>{title}</h1>{/if}
 			{@render children()}
 		</div>
 	</header>

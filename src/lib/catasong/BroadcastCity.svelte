@@ -4,7 +4,7 @@
 	 * which `onflagdone` is called; `mango` turns the moon into a mango (the streak used it);
 	 * `cracks` (0-6) is how many times it's been tapped just now; `onmoon` is the moon being clicked.
 	 */
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	let { flag = null, mango = false, cracks = 0, onmoon, onflagdone }: { flag?: string | null; mango?: boolean; cracks?: number; onmoon?: () => void; onflagdone?: () => void } = $props();
 
 	/*
@@ -143,6 +143,43 @@
 		rest: .12 + starRandom() * .28
 	}));
 	const moon = Array.from({ length: 25 }, (_, i) => Math.round(Math.sqrt(12.5 ** 2 - (i - 12) ** 2)));
+
+	/*
+	 * The stars' shine and the windows' lights: one clock for all of them, eight times a second, and
+	 * only the ones that changed are touched. Each used to have an animation of its own, and the 163
+	 * of them kept a fifth of a processor core busy for as long as the page was open (2026-12-12).
+	 */
+	let city: SVGSVGElement;
+	onMount(() => {
+		const lights = [...city.querySelectorAll<SVGElement>('.twinkle, .room')].map((el) => ({
+			el,
+			star: el.classList.contains('twinkle'),
+			cycle: Number(el.dataset.cycle),
+			phase: Number(el.dataset.phase),
+			rest: Number(el.dataset.rest ?? 0),
+			shown: -1
+		}));
+		const root = document.documentElement;
+		const less = window.matchMedia('(prefers-reduced-motion: reduce)');
+		/** Soft at both ends, from 0 to 1. */
+		const ease = (x: number) => x * x * (3 - 2 * x);
+		const tick = () => {
+			// (Still behind other windows, as the rest of the decoration: --decor-play in app.css.)
+			if (document.hidden || root.classList.contains('window-away') || less.matches || root.dataset.motion === 'reduced') return;
+			const time = Date.now() / 1000;
+			for (const light of lights) {
+				const at = ((time + light.phase) % light.cycle) / light.cycle;
+				const bright = at < 0.17 ? ease(at / 0.17) : at < 0.46 ? ease((0.46 - at) / 0.29) : 0;
+				const strength = light.star ? Math.round((light.rest + (1 - light.rest) * bright) * 14) / 14 : at >= 0.45 && at < 0.78 ? 0.18 : 0.95;
+				if (strength === light.shown) continue;
+				light.shown = strength;
+				light.el.style.opacity = strength.toFixed(2);
+			}
+		};
+		tick();
+		const timer = setInterval(tick, 125);
+		return () => clearInterval(timer);
+	});
 	const windows = towers.flatMap(([x, y, width], tower) =>
 		Array.from({ length: Math.floor((86 - y) / 6) }, (_, row) =>
 			Array.from({ length: Math.floor((width - 3) / 5) }, (_, col) => {
@@ -153,7 +190,7 @@
 	);
 </script>
 
-<svg viewBox="0 0 240 120" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true">
+<svg bind:this={city} viewBox="0 0 240 120" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true">
 	<defs>
 		<pattern id="broadcast-dither" width="4" height="4" patternUnits="userSpaceOnUse">
 			<path fill="#59436b" d="M0 0h1v1H0zm2 2h1v1H2z" />
@@ -177,7 +214,7 @@
 	<path fill="url(#broadcast-sky)" d="M0 0h240v120H0z" />
 	<path fill="url(#broadcast-dither)" opacity=".4" d="M0 38h240v36H0z" />
 	{#each stars as { x, y, large, cycle, phase, rest }, i (i)}
-		<path class="twinkle" style:--cycle={`${cycle}s`} style:--phase={since(cycle, phase)} style:--rest={rest}
+		<path class="twinkle" data-cycle={cycle} data-phase={phase} data-rest={rest} style:--rest={rest}
 			d={large ? `M${x} ${y - 1}h1v3h-1z M${x - 1} ${y}h3v1h-3z` : `M${x} ${y}h1v1h-1z`}
 			fill={large ? '#ecf0ff' : '#aebdec'} />
 	{/each}
@@ -230,7 +267,7 @@
 	{#each windows as {x, y, seed} (`${x}:${y}:${seed}`)}
 		<rect {x} {y} width="2" height={seed % 3 === 0 ? 3 : 2}
 			fill={['#414368', '#615775', '#8e809b', '#d2a488', '#858fbc'][seed % 5]}
-			class:room={seed % 11 < 3} style:--cycle={`${9 + seed % 13}s`} style:--phase={since(9 + seed % 13, seed % 159 / 10)} />
+			class:room={seed % 11 < 3} data-cycle={9 + seed % 13} data-phase={seed % 159 / 10} />
 	{/each}
 	<path fill="#17172c" d="M0 120V56h21v-6h13v6h17v64zm192 0V63h11v-8h12v-5h2v5h10v8h13v57z" />
 	<path fill="#373957" d="M2 57h47v2H2zm21-7h10v1H23zm171 13h46v2h-46z" />
@@ -238,7 +275,7 @@
 		{@const seed = (i * 3497 ^ 0x6da9) >>> 0}
 		<rect x={(i < 30 ? 5 : 197) + (i % 5) * 8} y={(i < 30 ? 62 : 68) + Math.floor(i % 30 / 5) * 7}
 			width={seed % 2 ? 4 : 3} height="3" fill={['#403447', '#73637e', '#9d94bb', '#d3ac8b'][seed % 4]}
-			class:room={seed % 7 < 3} style:--cycle={`${7 + seed % 14}s`} style:--phase={since(7 + seed % 14, seed % 97 / 10)} />
+			class:room={seed % 7 < 3} data-cycle={7 + seed % 14} data-phase={seed % 97 / 10} />
 	{/each}
 	<g class="train" style:animation-delay={since(TRAIN)} style:--end={passing ? `${250 + flagWidth}px` : '244px'}>
 		{#if passing}
@@ -268,10 +305,7 @@
 		from { transform: skewY(-3deg); }
 		to { transform: skewY(3deg); }
 	}
-	.twinkle { opacity: calc(var(--rest) + .2); animation: star-shine var(--cycle) ease-in-out var(--phase) infinite; }
-	.room { animation: room-light var(--cycle) steps(1) var(--phase) infinite; }
-	@keyframes star-shine { 0%, 46%, 100% { opacity: var(--rest); } 17% { opacity: 1; } }
-	@keyframes room-light { 0%, 78%, 100% { opacity: .95; } 45% { opacity: .18; } }
+	.twinkle { opacity: calc(var(--rest) + .2); }
 	@keyframes eastbound {
 		0%, 12% { transform: translateX(-124px); }
 		/* Further with a flag, so its end is off screen too. */
@@ -317,7 +351,6 @@
 		.shatter, .burst, .halo-out { display: none; }
 		.rise, .halo-in { animation: none; }
 		.train { animation: none; transform: translateX(58px); }
-		.twinkle, .room { animation: none; }
 		.flag { animation: none; }
 	}
 </style>

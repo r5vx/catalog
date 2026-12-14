@@ -162,7 +162,6 @@ writeFileSync(join(root, 'assets', 'icon.png'), full);
 writeFileSync(join(root, 'static', 'icon.png'), full);
 writeFileSync(join(root, 'static', 'icon-512.png'), full);
 writeFileSync(join(root, 'static', 'icon-192.png'), drawCircle(192, rgb));
-writeFileSync(join(root, 'static', 'icon-180.png'), drawCircle(180, rgb));
 // The phone's Home Screen icon (linked as apple-touch-icon): a full pink square.
 writeFileSync(join(root, 'static', 'icon-phone.png'), drawSquare(180, rgb));
 

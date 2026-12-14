@@ -377,7 +377,7 @@
 				{#each requests as person (person.id)}
 					<li>
 						<Avatar id={person.id} name={person.name} rev={person.avatar} size={32} />
-						<span class="who">{person.name}</span>
+						<span class="who" data-no-translate>{person.name}</span>
 						<span class="faint">{t('Asked to be friends')}</span>
 						<button type="button" class="btn btn-primary" onclick={() => answerRequest(person, true)} disabled={busy}>{t('Yes')}</button>
 						<button type="button" class="link" onclick={() => answerRequest(person, false)} disabled={busy}>{t('No')}</button>
@@ -478,7 +478,7 @@
 				{#each suggestions as person (person.id)}
 					<li>
 						<Avatar id={person.id} name={person.name} rev={person.avatar} size={32} />
-						<span class="who">{person.name}</span>
+						<span class="who" data-no-translate>{person.name}</span>
 						<span class="faint small">{person.mutual && person.mutual > 1 ? `${t('Knows')} ${person.via} +${person.mutual - 1}` : `${t('Knows')} ${person.via}`}</span>
 						{#if person.requested}
 							<span class="faint small">{t('Asked')}</span>
@@ -548,7 +548,7 @@
 				</div>
 			</div>
 		{:else}
-			<p class="faint">{t('Play, pause and skips happen in every house at once. Each house plays from its own computer.')}</p>
+			<p class="faint">{t('Play, pause and skips happen for everyone at once. Each person watches on their own Catalog.')}</p>
 			<div class="row">
 				<button type="button" class="btn" onclick={start} disabled={busy}>{t('Start a room')}</button>
 				<form class="row" onsubmit={join}>

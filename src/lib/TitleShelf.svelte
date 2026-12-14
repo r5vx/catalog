@@ -5,6 +5,7 @@
 	import { withBack } from '$lib/back';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { itemHref, placeTag, watchedDay, watchHref, wantToWatch } from '$lib/friendLinks';
+	import { addToListItem } from '$lib/listBox.svelte';
 
 	/**
 	 * A row (or grid) of posters from a friend's profile or library: each opens the title's page,
@@ -62,7 +63,8 @@
 			...(item.href ? [{ label: 'Open in library', run: () => goto(withBack(item.href!, here)) }] : []),
 			{ label: item.href ? 'Open title page' : 'Open', run: () => goto(withBack(itemHref(item), here)) },
 			...(item.type && item.type !== 'manga' ? [{ label: 'Watch', run: () => goto(watchHref({ title: item.title, type: item.type!, year: item.year, season: item.season, episode: item.episode })) }] : []),
-			{ label: item.type === 'manga' ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item.title, ok)) }
+			{ label: item.type === 'manga' ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item.title, ok)) },
+			...addToListItem(item, { x: event.clientX, y: event.clientY })
 		];
 		menu = { at: menuAt(event, list.length), items: list };
 	}
@@ -72,8 +74,8 @@
 	{#each shown as item (item.key)}
 		<li>
 			<a href={link(item)} oncontextmenu={(e) => open(e, item)} title={item.title}>
-				{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty">{item.title}</span>{/if}
-				<span class="name">{item.title}</span>
+				{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty" data-no-translate>{item.title}</span>{/if}
+				<span class="name" data-no-translate>{item.title}</span>
 				<span class="faint small">
 					{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{item.year ? ' · ' : ''}{/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
 				</span>

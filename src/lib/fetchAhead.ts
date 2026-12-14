@@ -465,8 +465,8 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			}
 			// In the Fire TV app, a Showbox piece waited for comes through the computer instead: it
 			// fetches the piece in parts on its own connection (the relay, relayReadAhead.ts), where the
-			// TV could only take it whole, at about 1 Mbps on a busy evening (mom's TV, 2026-12-05,
-			// with her laptop on a cable). Same address as the page, so the app leaves it alone.
+			// TV could only take it whole, at about 1 Mbps on a busy evening (a Fire TV, 2026-12-05,
+			// with the computer on a cable). Same address as the page, so the app leaves it alone.
 			if (!entry && urgent && kind === 'video' && typeof frag.sn === 'number' && inTvApp() && !isRelayed(context.url) && fromShowbox(context.url)) {
 				return this.inParts(context, config, callbacks, fetchAfter, fetchViaComputer);
 			}

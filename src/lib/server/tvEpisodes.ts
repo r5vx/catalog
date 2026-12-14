@@ -3,6 +3,7 @@ import { tmdbGet } from './metadata/tmdb';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason, tmdbSeasonOf } from './episodeOrder';
 import { getOrderCache, saveOrderCache } from './db/queries';
+import { realDates } from './releaseDates';
 
 /**
  * A show's seasons and episodes for the TV's title screen, from TMDB — the same numbering the
@@ -85,10 +86,10 @@ export async function seasonEpisodes(showId: number, season: number): Promise<Tv
 }
 
 export async function tmdbSeasonEpisodes(showId: number, season: number): Promise<TvEpisode[]> {
-	// ("tv-season2": lists kept before the backdrops stood in for missing stills.)
-	const key = `tv-season2|${showId}|${season}`;
+	// ("tv-season3": lists kept before every season counted from 1, countFromOne in tmdb.ts.)
+	const key = `tv-season3|${showId}|${season}`;
 	const known = saved<TvEpisode[]>(key, DAY);
-	if (known) return known;
+	if (known) return realDates(showId, season, known);
 	type Episode = {
 		episode_number: number;
 		name: string;
@@ -113,7 +114,7 @@ export async function tmdbSeasonEpisodes(showId: number, season: number): Promis
 		if (backdrops.length) for (const e of episodes) if (!e.still) e.still = backdrops[turn++ % backdrops.length];
 	}
 	saveOrderCache(key, episodes, Date.now());
-	return episodes;
+	return realDates(showId, season, episodes);
 }
 
 /* ------------------------------------------------ the player's own list, kept */

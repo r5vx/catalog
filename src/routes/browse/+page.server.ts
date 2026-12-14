@@ -1,10 +1,10 @@
-import { searchAll, browseShelves, hasTmdbKey, browseShowsAdult, browseGroupsFilms, trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
-import { existingSourceKeysWithIds, libraryPosters } from '$lib/server/db/queries';
+import { searchAll, withManga, browseShelves, hasTmdbKey, browseShowsAdult, browseGroupsFilms, trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
 import { searchPeople } from '$lib/server/db/people';
 import { parseTitle } from '$lib/parseTitle';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { addonShelves } from '$lib/server/sources/addons';
-import { comicBrowsePage, comicFilters } from '$lib/server/comicsBrowse';
+import { comicBrowsePage, comicFilters, firstMangaForEverything } from '$lib/server/comicsBrowse';
+import { mangaMatches } from '$lib/server/mangaTitles';
 import { readSettings } from '$lib/server/settings';
 import type { PageServerLoad } from './$types';
 
@@ -61,8 +61,7 @@ export const load: PageServerLoad = ({ url }) => {
 
 	return {
 		q, cat: isComics || isActors ? cat : category, mode, yearFrom: yearFrom ?? null, yearTo: yearTo ?? null,
-		sort: sort ?? null, actorRole, actorSort, actorLang, genre: genre ?? null, genres, excludeGenres, owned: existingSourceKeysWithIds(),
-		posters: libraryPosters(), tmdbEnabled: hasTmdbKey(), adult: browseShowsAdult(), allowAdultFilter: readSettings().allowAdultFilter === '1', browseHeadingStyle: readSettings().browseHeadingStyle || 'neon', browseHeadingColor: readSettings().browseHeadingColor || 'accent', groupFilms: browseGroupsFilms(),
+		sort: sort ?? null, actorRole, actorSort, actorLang, genre: genre ?? null, genres, excludeGenres, tmdbEnabled: hasTmdbKey(), adult: browseShowsAdult(), allowAdultFilter: readSettings().allowAdultFilter === '1', browseHeadingStyle: readSettings().browseHeadingStyle || 'neon', browseHeadingColor: readSettings().browseHeadingColor || 'accent', groupFilms: browseGroupsFilms(),
 		content: comics ? comicsFor(comics) : isActors ? peopleFor(q, actorRole, actorSort, actorLang) : titlesFor(q, category, mode, region, filters),
 		comics
 	};
@@ -112,36 +111,25 @@ async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending
 async function titlesFor(q: string, category: string, mode: BrowseMode, region: string, filters?: BrowseFilters) {
 	const { title, year } = parseTitle(q);
 
-	const [found, mangaFound] = q
+	// Everything has manga in it too: the best known from the list Catalog comes with, so no search waits
+	// for a manga site (each one did, 4.15.0 to 4.16.0). The page adds the rarer ones once you've stopped typing.
+	const [found, manga] = q
 		? await Promise.all([
 			withinTime(searchAll(title, { year, limit: 60, fuzzy: true }), 15_000, []),
-			!category
-				? withinTime(
-					comicBrowsePage({
-						query: q, genre: '', genres: [], excludeGenres: [], tags: [], excludeTags: [],
-						kind: '', status: '', yearFrom: 0, yearTo: 0, sort: '', page: 1, adult: browseShowsAdult()
-					}),
-					8_000,
-					null
-				)
-				: Promise.resolve(null)
+			category ? [] : mangaMatches(title, { adult: browseShowsAdult() }).catch(() => [])
 		])
-		: [[], null];
-
-	const videoResults = category ? found.filter((one) => one.categorySlug === category) : found;
-	const mangaResults = !category && mangaFound?.results?.length ? mangaFound.results.slice(0, 12) : [];
-	const results = mangaResults.length
-		? [...videoResults.slice(0, 8), ...mangaResults.slice(0, 4), ...videoResults.slice(8), ...mangaResults.slice(4)]
-		: videoResults;
+		: [[], []];
+	const results = category ? found.filter((one) => one.categorySlug === category) : withManga(found, manga, title, year);
 
 	// Rows from Stremio addons' lists come after TMDB's (sources/addons.ts), when nothing narrows
 	// the page (their lists can't be filtered by year or genre) and the tab is one they have.
 	const addonRows = !q && !filters && category !== 'anime' ? addonShelves(category as '' | 'movies' | 'tv') : Promise.resolve([]);
-	const [tmdbShelves, fromAddons] = await Promise.all([
+	const [tmdbShelves, mangaRow, fromAddons] = await Promise.all([
 		q ? [] : withinTime(browseShelves(category || undefined, mode, region, filters), 15_000, []),
+		q || category ? null : withinTime(firstMangaForEverything(mode, filters).catch(() => null), 3_000, null),
 		withinTime(addonRows, 15_000, [])
 	]);
-	const shelves = [...tmdbShelves, ...fromAddons];
+	const shelves = [...tmdbShelves, ...(mangaRow?.results.length ? [{ ...mangaRow, key: 'manga', label: '' }] : []), ...fromAddons];
 
 	return { kind: 'titles' as const, results, shelves };
 }

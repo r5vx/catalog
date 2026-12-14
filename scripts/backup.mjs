@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { dbPath, backupDir } from './paths.mjs';
+import { BACKUP_TABLES, backupRows } from '../src/lib/server/backupTables.ts';
 
 const KEEP_SNAPSHOTS = 14;
 
@@ -72,7 +73,9 @@ const snapshot = {
 	noteVersions: rowsIfAny('note_versions', 'SELECT * FROM note_versions ORDER BY id'),
 	watchOrders: rowsIfAny('my_watch_orders', 'SELECT * FROM my_watch_orders ORDER BY added_at'),
 	people: rows('SELECT * FROM people ORDER BY id'),
-	entryCast: rows('SELECT * FROM entry_cast ORDER BY entry_id, ord')
+	entryCast: rows('SELECT * FROM entry_cast ORDER BY entry_id, ord'),
+	// The other profiles and their lists, everyone's progress, saved games and manga.
+	...Object.fromEntries(BACKUP_TABLES.map((one) => [one.key, backupRows(db, one)]))
 	// NOTE: the `settings` table is deliberately NOT exported — it holds your
 	// TMDB key.
 };
@@ -106,7 +109,7 @@ writeFileSync(
 
 Written automatically. You should not need to edit anything in here.
 
-- **library.json** — everything you've watched, as readable text.
+- **library.json** — everything you've watched, every profile's list and progress, notes and manga, as readable text.
 - **snapshots/** — the last ${KEEP_SNAPSHOTS} copies of the database itself.
   To restore: close Catalog, copy one over \`${source}\`, reopen.
 

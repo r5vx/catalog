@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { notices } from '$lib/notices.svelte';
 	import { calendarWeekStart } from '$lib/thisWeekSeen';
 
 	let unseen = $state(false);
@@ -29,7 +30,8 @@
 	});
 </script>
 
-{#if unseen}<span class="week-dot" role="img" aria-label="New releases on Home"></span>{/if}
+{#if notices.unread}<span class="week-dot" role="img" aria-label="From friends & replies"></span>
+{:else if unseen}<span class="week-dot" role="img" aria-label="New releases on Home"></span>{/if}
 
 <style>
 	.week-dot { display: inline-block; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 3px; }

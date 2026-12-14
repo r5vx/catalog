@@ -19,7 +19,7 @@
 
 <div class="poster-card" style:--ph-hue={hue}>
 	<span class="bar" aria-hidden="true"></span>
-	<span class="name">{title}</span>
+	<span class="name" data-no-translate>{title}</span>
 </div>
 
 <style>

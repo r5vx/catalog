@@ -14,6 +14,7 @@ import { nyaaFileSubtitles, parseNyaaShareKey } from '$lib/server/sources/nyaa';
 import { kitsunekkoSubtitles } from '$lib/server/sources/kitsunekko';
 import { parseXumoShareKey, xumoSubtitles } from '$lib/server/sources/xumo';
 import { parseTubiShareKey, tubiSubtitles } from '$lib/server/sources/tubi';
+import { hasPlaylistSubtitles, playlistSubtitles } from '$lib/server/sources/playlistSubtitles';
 import type { RequestHandler } from './$types';
 
 /**
@@ -58,7 +59,10 @@ export const GET: RequestHandler = async ({ url }) => {
 			? within(xumoSubtitles(nyaaShare).catch(() => []), 10_000, [])
 			: parseTubiShareKey(nyaaShare)
 				? within(tubiSubtitles(nyaaShare).catch(() => []), 10_000, [])
-				: Promise.resolve([]);
+				// ARTE's and NFB's, listed in the video's own playlist (NFB's takes a moment to find).
+				: hasPlaylistSubtitles(nyaaShare)
+					? within(playlistSubtitles(nyaaShare).catch(() => []), 25_000, [])
+					: Promise.resolve([]);
 
 	if (!title) return error(400, 'Missing title');
 

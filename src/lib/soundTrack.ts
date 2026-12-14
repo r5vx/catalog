@@ -5,10 +5,14 @@
  */
 import { aacTrackOf, adtsOf } from './aacFrames';
 
+/** First and last byte of a piece inside a bigger file; none when the piece is a file of its own. */
+type Range = [number, number];
+
 export type SoundTrack = {
 	/** Address of the playlist's starting piece (the format details), if it has one. */
 	init: string | null;
-	pieces: { url: string; at: number; length: number }[];
+	initRange?: Range;
+	pieces: { url: string; at: number; length: number; range?: Range }[];
 	duration: number;
 };
 
@@ -20,20 +24,37 @@ export async function readSoundTrack(playlistUrl: string, signal?: AbortSignal):
 	const resp = await fetch(playlistUrl, { signal });
 	if (!resp.ok) return null;
 	const playlist = await resp.text();
-	const init = playlist.match(/#EXT-X-MAP:URI="([^"]+)"/)?.[1];
+	const map = playlist.match(/#EXT-X-MAP:([^\n]*)/)?.[1] ?? '';
+	const init = map.match(/URI="([^"]+)"/)?.[1];
+	/*
+	 * ARTE's pieces are all parts of one big file, told apart by their byte ranges. Without them every
+	 * piece asked for was the whole film's sound (about 90 MB), over and over.
+	 */
+	let rangeEnd = 0;
+	const rangeOf = (text?: string): Range | undefined => {
+		const [size, from] = (text ?? '').split('@').map((n) => parseInt(n, 10));
+		if (!size) return undefined;
+		const start = Number.isFinite(from) ? from : rangeEnd;
+		rangeEnd = start + size;
+		return [start, rangeEnd - 1];
+	};
+	const initRange = rangeOf(map.match(/BYTERANGE="([^"]+)"/)?.[1]);
+	let range: Range | undefined;
 	const pieces: SoundTrack['pieces'] = [];
 	let at = 0;
 	let length = 0;
 	for (const line of playlist.split('\n').map((l) => l.trim())) {
 		if (line.startsWith('#EXTINF:')) length = parseFloat(line.slice(8));
+		else if (line.startsWith('#EXT-X-BYTERANGE:')) range = rangeOf(line.slice(17));
 		else if (line && !line.startsWith('#')) {
 			if (!Number.isFinite(length) || length <= 0) return null;
-			pieces.push({ url: new URL(line, playlistUrl).href, at, length });
+			pieces.push({ url: new URL(line, playlistUrl).href, at, length, ...(range ? { range } : {}) });
 			at += length;
 			length = 0;
+			range = undefined;
 		}
 	}
-	return pieces.length ? { init: init ? new URL(init, playlistUrl).href : null, pieces, duration: at } : null;
+	return pieces.length ? { init: init ? new URL(init, playlistUrl).href : null, ...(initRange ? { initRange } : {}), pieces, duration: at } : null;
 }
 
 const initCache = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -45,13 +66,19 @@ const initCache = new Map<string, Uint8Array<ArrayBuffer>>();
  * Games' word timing (2026-12-04) kept only 2 of its 10 stretches, and timed the whole film from
  * those two.
  */
-async function pieceBytes(url: string, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+async function pieceBytes(url: string, signal?: AbortSignal, range?: Range): Promise<Uint8Array<ArrayBuffer>> {
 	let problem = '';
 	for (let attempt = 0; attempt < 3; attempt++) {
 		if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 1000 : 3000));
 		if (signal?.aborted) break;
 		try {
-			const response = await fetch(url, { signal });
+			const response = await fetch(url, { signal, ...(range ? { headers: { Range: `bytes=${range[0]}-${range[1]}` } } : {}) });
+			// (The whole file instead of the part asked for: hung up on, not downloaded.)
+			if (range && response.status === 200 && Number(response.headers.get('content-length')) > range[1] - range[0] + 1) {
+				await response.body?.cancel();
+				problem = 'sent the whole file for one piece';
+				break;
+			}
 			const bytes = new Uint8Array(await response.arrayBuffer());
 			// An error page or message, not sound ("<" or "{" first). The address type isn't asked:
 			// some sites send their pieces dressed as pictures or pages.
@@ -105,7 +132,7 @@ export async function soundBetween(
 				while (next < pieces.length && !groupSignal.aborted) {
 					const i = next++;
 					try {
-						parts[i] = await pieceBytes(pieces[i].url, groupSignal);
+						parts[i] = await pieceBytes(pieces[i].url, groupSignal, pieces[i].range);
 					} catch (error) {
 						throw new SoundPieceError(pieces[i].at, error);
 					}
@@ -120,7 +147,7 @@ export async function soundBetween(
 	if (track.init) {
 		let init = initCache.get(track.init);
 		if (!init) {
-			init = await pieceBytes(track.init, signal);
+			init = await pieceBytes(track.init, signal, track.initRange);
 			initCache.set(track.init, init);
 		}
 		// Fragmented MP4 sound is rewrapped as plain AAC frames first (aacFrames.ts). Catalog's

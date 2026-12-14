@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { isWatched } from '$lib/constants';
-import TvScreen from '$lib/tv/TvScreen.svelte';
+	import TvScreen from '$lib/tv/TvScreen.svelte';
+	import TvRow from '$lib/tv/TvRow.svelte';
+	import WrappedCard from '$lib/WrappedCard.svelte';
 	import { fromContinue, fromLibrary, fromResult, type TileRow } from '$lib/tv/tiles';
 	import type { PageData } from './$types';
 
@@ -25,4 +27,8 @@ import TvScreen from '$lib/tv/TvScreen.svelte';
 
 <svelte:head><title>Catalog</title></svelte:head>
 
-<TvScreen {rows} {later} />
+<TvScreen {rows} {later}>
+	{#snippet second()}
+		{#if data.wrapped}<TvRow label="{data.wrapped.year} Wrapped"><WrappedCard offer={data.wrapped} tv /></TvRow>{/if}
+	{/snippet}
+</TvScreen>

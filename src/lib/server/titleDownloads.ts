@@ -21,6 +21,7 @@ import { parseHianimeShareKey } from './sources/hianime';
 import { parseVidriftShareKey } from './sources/vidrift';
 import { parseMovyShareKey } from './sources/movy';
 import { parseVidfastShareKey } from './sources/vidfast';
+import { parseLocShareKey } from './sources/libraryOfCongress';
 import type { FileOption } from './showbox';
 import type { EpisodeList } from './combinedEpisodes';
 
@@ -28,7 +29,8 @@ import type { EpisodeList } from './combinedEpisodes';
 export function downloadable(file: FileOption): boolean {
 	const key = file.shareKey ?? '';
 	if (!file.source || !key) return false;
-	return Boolean(parseAniwaveShareKey(key) || parseHianimeShareKey(key) || parseVidriftShareKey(key) || parseMovyShareKey(key) || parseVidfastShareKey(key));
+	// (The Library of Congress offers its films for download; NFB and ARTE don't allow it.)
+	return Boolean(parseLocShareKey(key) || parseAniwaveShareKey(key) || parseHianimeShareKey(key) || parseVidriftShareKey(key) || parseMovyShareKey(key) || parseVidfastShareKey(key));
 }
 
 /** The copy to download of an episode or film, or null when only Showbox has it. */

@@ -12,6 +12,7 @@
 		at: Record<string, number>;
 		shelfMode: Record<string, string>;
 		ended: Record<string, boolean>;
+		manga: { q: string; results: BrowseResult[] } | null;
 	} | undefined;
 </script>
 
@@ -19,7 +20,7 @@
 	import { tick, untrack } from 'svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { mangaGenres, mangaSorts, mangaStatuses, mangaTags } from '$lib/manga';
+	import { mangaGenres, mangaSorts, mangaStatuses, mangaTags, mangaTitleKey } from '$lib/manga';
 	import { withBack } from '$lib/back';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import BrowseCard from '$lib/BrowseCard.svelte';
@@ -28,6 +29,8 @@
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
+	import { addToListItem } from '$lib/listBox.svelte';
+	import { mangaListKeyFrom } from '$lib/lists';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData } from '$app/navigation';
 	import { page } from '$app/state';
@@ -157,7 +160,13 @@
 	let typing: ReturnType<typeof setTimeout>;
 	function onSearch() {
 		clearTimeout(typing);
-		typing = setTimeout(() => setParam('q', searchText), 150);
+		typing = setTimeout(() => setParam('q', searchText), 180);
+	}
+	/** Enter searches at once, without waiting for the pause. */
+	function onSearchKey(event: KeyboardEvent) {
+		if (event.key !== 'Enter' || searchText.trim() === data.q) return;
+		clearTimeout(typing);
+		setParam('q', searchText);
 	}
 
 	function onBrowseKeydown(e: KeyboardEvent) {
@@ -270,16 +279,68 @@
 		}
 	}
 
+	/* Manga are kept apart from the rest of the library: by name and AniList number, with a status. */
+
+	const mangaNames = $derived(new Set(data.manga.names));
+	const mangaIds = $derived(new Set(data.manga.ids));
+	/** Put in the library from here since the page opened, by card. */
+	let mangaAdded = $state<Record<string, boolean>>({});
+
+	/** What a card's manga goes by on its own page. */
+	function mangaOf(result: MangaBrowseCard) {
+		const url = new URL(result.href, location.href);
+		const number = (key: string) => Number(url.searchParams.get(key)) || undefined;
+		return { title: decodeURIComponent(url.pathname.slice('/manga/'.length)), year: number('year'), metaId: number('meta') };
+	}
+
+	function haveManga(result: MangaBrowseCard): boolean {
+		const { title, metaId } = mangaOf(result);
+		return mangaAdded[result.key] ?? (mangaNames.has(mangaTitleKey(title)) || (metaId !== undefined && mangaIds.has(metaId)));
+	}
+
+	async function addManga(result: MangaBrowseCard, status: 'watching' | 'planned' | 'completed') {
+		problem = '';
+		const response = await fetch('/api/manga/library', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ ...mangaOf(result), cover: result.posterUrl, status })
+		}).catch(() => null);
+		if (response?.ok) mangaAdded = { ...mangaAdded, [result.key]: true };
+		else problem = response ? 'That could not be added. Try again in a moment.' : 'That could not be added — no connection.';
+	}
+
+	/** Only for one added just now: taking out one that's been read loses its place, so that's on its own page. */
+	async function removeManga(result: MangaBrowseCard) {
+		problem = '';
+		const response = await fetch('/api/manga', {
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ title: mangaOf(result).title })
+		}).catch(() => null);
+		if (response?.ok) mangaAdded = { ...mangaAdded, [result.key]: false };
+		else problem = 'That could not be removed. Try again in a moment.';
+	}
+
 	let ctxMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
 	function showCardMenu(event: MouseEvent, items: MenuItem[]) {
 		ctxMenu = { at: menuAt(event, items.length), items };
 	}
 
 	function onCardContext(event: MouseEvent, result: BrowseResult) {
+		const spot = { x: event.clientX, y: event.clientY };
 		if (result.source === 'manga') {
 			showCardMenu(event, [
 				{ label: '▶ Read', run: () => void goto(withBack(result.href + (result.href.includes('?') ? '&' : '?') + 'read=1', here)) },
-				{ label: 'View details', run: () => void goto(link(result)) }
+				{ label: 'View details', run: () => void goto(link(result)) },
+				...addToListItem({ key: mangaListKeyFrom(result.href) ?? '', title: result.title, year: result.year, type: 'manga', poster: result.posterUrl }, spot),
+				...(mangaAdded[result.key]
+					? ['-' as const, { label: 'Remove from library', danger: true, run: () => void removeManga(result) }]
+					: haveManga(result)
+						? []
+						: ['-' as const,
+							{ label: '✓ Add as completed', run: () => void addManga(result, 'completed') },
+							{ label: 'Add as reading', run: () => void addManga(result, 'watching') },
+							{ label: 'Add to Want to read', run: () => void addManga(result, 'planned') }])
 			]);
 			return;
 		}
@@ -289,7 +350,11 @@
 		if (!result.unreleased) items.push({ label: label('▶ Watch'), run: () => {
 			void goto(`/watch?title=${encodeURIComponent(result.title)}&type=${watchTypeOf(result)}${result.year ? `&year=${result.year}` : ''}&auto=1`);
 		} });
-		items.push({ label: label('View details'), run: () => void goto(link(result)) }, '-');
+		items.push(
+			{ label: label('View details'), run: () => void goto(link(result)) },
+			...addToListItem({ key: keyOf(result), title: result.title, year: result.year, type: watchTypeOf(result), poster: posterOf(result) }, spot),
+			'-'
+		);
 		if (id) items.push(
 			{ label: label('View entry'), run: () => void goto(entryLink(id)) }, '-',
 			{ label: label('Remove from library'), danger: true, run: () => void remove(result) }
@@ -376,11 +441,14 @@
 	type ResolvedContent = Awaited<typeof data.content>;
 	let resolvedContent = $state.raw<ResolvedContent | null>(null);
 	let resolvedCat = $state<string>(data.cat);
+	/** The search the results on screen are for: while a new one is on its way, the old ones stay as they are. */
+	let resolvedQ = $state(untrack(() => data.q));
 	let contentPending = $state(true);
 	let contentFailed = $state(false);
 	$effect(() => {
 		const req = data.content;
 		const nextCat = data.cat;
+		const nextQ = data.q;
 		let cancelled = false;
 		if (nextCat !== resolvedCat) {
 			resolvedContent = null;
@@ -393,6 +461,7 @@
 				if (cancelled) return;
 				resolvedContent = val;
 				resolvedCat = nextCat;
+				resolvedQ = nextQ;
 				contentPending = false;
 			},
 			() => {
@@ -403,6 +472,36 @@
 		);
 		return () => {
 			cancelled = true;
+		};
+	});
+
+	/* ------------------------------------ rarer manga, in a search for everything */
+
+	/**
+	 * The well-known ones come with the films and shows. The rest are asked for by themselves once
+	 * those have been up for half a second: manga sites take longer, and allow fewer questions than
+	 * there are letters in a title. They go last, so nothing you're looking at moves when they come.
+	 */
+	let mangaFound = $state.raw<{ q: string; results: BrowseResult[] } | null>(null);
+	let mangaLooking = $state(false);
+	const rarerManga = $derived(mangaFound && !resolvedCat && mangaFound.q === resolvedQ ? mangaFound.results : []);
+	$effect(() => {
+		const q = resolvedQ;
+		mangaLooking = false;
+		if (resolvedCat || contentPending || q.length < 2 || untrack(() => mangaFound?.q) === q) return;
+		const request = new AbortController();
+		mangaLooking = true;
+		const timer = setTimeout(async () => {
+			const answer = await fetch(`/api/browse?cat=comics&quick=1&q=${encodeURIComponent(q)}`, { signal: request.signal })
+				.then((response) => (response.ok ? response.json() : null))
+				.catch(() => null);
+			if (request.signal.aborted) return;
+			mangaFound = { q, results: (answer?.results ?? []).slice(0, 24) };
+			mangaLooking = false;
+		}, 500);
+		return () => {
+			clearTimeout(timer);
+			request.abort();
 		};
 	});
 
@@ -539,7 +638,8 @@
 		pendingPages.set(shelf.key, request);
 		loading[shelf.key] = true;
 		failed = { ...failed, [shelf.key]: false };
-		const PAGES_PER_CLICK = shelf.key === 'comics' ? 1 : 4;
+		// (A manga page is 50 titles, the others' are 20.)
+		const PAGES_PER_CLICK = shelf.key === 'comics' || shelf.key === 'manga' ? 1 : 4;
 
 		const pageOf = async (n: number, mode: string): Promise<{ results?: BrowseResult[]; next?: boolean }> => {
 			const params = shelf.key === 'comics' ? new URLSearchParams(page.url.search) : new URLSearchParams({ mode });
@@ -635,7 +735,7 @@
 		if (type === 'popstate' || to?.route.id !== '/browse') clearTimeout(typing);
 		if (to?.url.searchParams.get('back') === here &&
 			(to.route.id === '/title/[source]/[id]' || to.route.id === '/entry/[id]' || to.route.id === '/manga/[title]')) {
-			returnToShelf = { href: here, scroll: window.scrollY, extra, at, shelfMode, ended };
+			returnToShelf = { href: here, scroll: window.scrollY, extra, at, shelfMode, ended, manga: mangaFound };
 		} else if (to?.route.id !== '/browse') {
 			returnToShelf = undefined;
 		}
@@ -652,6 +752,7 @@
 		at = saved.at;
 		shelfMode = saved.shelfMode;
 		ended = saved.ended;
+		mangaFound = saved.manga;
 		const content = data.content;
 		await content.catch(() => {});
 		await tick();
@@ -687,6 +788,7 @@
 			bind:this={searchEl}
 			bind:value={searchText}
 			oninput={onSearch}
+			onkeydown={onSearchKey}
 			aria-label={data.cat === 'comics' ? 'Search manga & webtoons' : data.cat === 'actors' ? "Search actors" : "Search every title"}
 		/>
 		{#if !searchText}
@@ -877,12 +979,12 @@
 {/if}
 
 {#snippet browsePeople(content: Extract<Awaited<PageData['content']>, { kind: 'people' }>)}
-	{#if data.q && data.q.length >= 2}
+	{#if resolvedQ && resolvedQ.length >= 2}
 		{#if content.people.length === 0}
-			<p class="muted actor-none">No one found for "{data.q}".</p>
+			<p class="muted actor-none">No one found for "{resolvedQ}".</p>
 		{:else}
 			<p class="results-meta faint small tabular">
-				{content.people.length} {content.people.length === 1 ? 'person' : 'people'} for "{data.q}"
+				{content.people.length} {content.people.length === 1 ? 'person' : 'people'} for "{resolvedQ}"
 			</p>
 		{/if}
 	{/if}
@@ -912,7 +1014,7 @@
 		{/each}
 	</ul>
 
-	{#if !data.q && content.trending.length > 0}
+	{#if !resolvedQ && content.trending.length > 0}
 		{@const allActors = uniqueActors(content.trending, extraActors)}
 		{@const baseActorIds = new Set(content.trending.map((p) => p.id))}
 		<section class="trending">
@@ -924,7 +1026,7 @@
 							<div class="trend-photo">
 								<img src={person.photo} alt="" loading="lazy" />
 							</div>
-							<span class="trend-name">{person.name}</span>
+							<span class="trend-name" data-no-translate>{person.name}</span>
 							{#if person.knownFor}
 								<span class="trend-known faint">{person.knownFor}</span>
 							{/if}
@@ -947,7 +1049,8 @@
 
 {#snippet card(result: BrowseResult)}
 	{@const film = result.source === 'manga' ? null : result}
-	{@const mine = film ? have(film) : false}
+	{@const manga = result.source === 'manga' ? result : null}
+	{@const mine = film ? have(film) : manga ? haveManga(manga) : false}
 	<BrowseCard href={link(result)} title={result.title} poster={film ? posterOf(film) : result.posterUrl}
 		fallback={result.source === 'manga' ? result.fallback : undefined} year={result.year} kind={result.kind}
 		{mine} overview={result.overview} oncontextmenu={(e) => onCardContext(e, result)}
@@ -961,6 +1064,13 @@
 				<span class="hover-actions">
 					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(film, 'completed'); }}>+ Add</button>
 					<button type="button" title="Add to watchlist" onclick={(e) => { e.stopPropagation(); add(film, 'planned'); }}>♡ Watchlist</button>
+				</span>
+			{:else if manga && mangaAdded[manga.key]}
+				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); void removeManga(manga); }}>&times;</button>
+			{:else if manga && !mine}
+				<span class="hover-actions">
+					<button type="button" title="Add as reading" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'watching'); }}>+ Add</button>
+					<button type="button" title="Add to Want to read" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'planned'); }}>♡ Want to read</button>
 				</span>
 			{/if}
 		{/snippet}
@@ -1004,25 +1114,29 @@
 	{@const activeShelf = content.shelves[0]}
 	{@const coreShelves = content.shelves.filter((s) => !s.key.startsWith('addon~'))}
 	{@const mixedShelves = !data.cat && coreShelves.length > 1 ? coreShelves : null}
-	{#if data.q}
-		{#if content.results.length === 0}
-			<p class="empty muted">Nothing found for "{data.q}".</p>
+	{#if resolvedQ}
+		{@const found = onceEach([...content.results, ...rarerManga])}
+		{#if found.length}
+			<p class="results-meta faint small tabular">{found.length} {found.length === 1 ? 'result' : 'results'} for "{resolvedQ}"</p>
+			{@render grid(found)}
 		{:else}
-			<p class="results-meta faint small tabular">
-				{content.results.length} {content.results.length === 1 ? 'result' : 'results'} for "{data.q}"
-			</p>
-			{@render grid(onceEach(content.results))}
-			{#if content.results.length <= 6 && (content.results[0]?.source === 'tmdb' || content.results[0]?.source === 'anilist')}
-				{@const top = content.results[0]}
-				<MoreLikeThis source={top.source} sourceId={top.sourceId} title={top.title} heading={`More like ${top.title}`} />
-			{/if}
+			<p class="empty muted">{mangaLooking ? 'Searching…' : `Nothing found for "${resolvedQ}".`}</p>
+		{/if}
+		{#if content.results.length > 0 && content.results.length <= 6 && (content.results[0]?.source === 'tmdb' || content.results[0]?.source === 'anilist')}
+			{@const top = content.results[0]}
+			<MoreLikeThis source={top.source} sourceId={top.sourceId} title={top.title} heading={`More like ${top.title}`} />
 		{/if}
 	{:else if mixedShelves}
+		{@const withManga = mixedShelves.some((s) => s.key === 'manga')}
 		{@const anyLoading = mixedShelves.some((s) => loading[s.key])}
 		{@const allEnded = mixedShelves.every((s) => ended[s.key] || ('next' in s && s.next === false))}
 		{@const allFailed = !anyLoading && mixedShelves.some((s) => failed[s.key]) && mixedShelves.every((s) => failed[s.key] || ended[s.key] || ('next' in s && s.next === false))}
 		<section class="shelf">
-			<h2>{data.mode === 'popular' ? 'Popular across Films, TV & Anime' : 'Trending across Films, TV & Anime'}</h2>
+			<h2>
+				{data.mode === 'popular'
+					? withManga ? 'Popular across Films, TV, Anime & Manga' : 'Popular across Films, TV & Anime'
+					: withManga ? 'Trending across Films, TV, Anime & Manga' : 'Trending across Films, TV & Anime'}
+			</h2>
 			{@render grid(interleaveShelves(mixedShelves))}
 			{#if allEnded}
 				<p class="faint end">That's everything here.</p>
@@ -1059,10 +1173,8 @@
 	{@const content = resolvedContent}
 	<div class="content-wrap" class:content-refreshing={contentPending}>
 	{#if contentPending}
-		<div class="refresh-banner" role="status" aria-live="polite">
-			<span class="refresh-spinner" aria-hidden="true"></span>
-			<span>{data.cat === 'actors' ? 'Loading people…' : 'Updating results…'}</span>
-		</div>
+		<!-- Takes no room of its own, so nothing under it moves when it comes and goes. -->
+		<div class="refresh-line" role="status" aria-label={data.cat === 'actors' ? 'Loading people…' : 'Updating results…'}></div>
 	{/if}
 	{#if content?.kind === 'people'}
 		{@render browsePeople(content)}
@@ -1074,8 +1186,8 @@
 			<button type="button" class="btn more" onclick={() => invalidateAll()}>Try again</button>
 		{:else if !content.shelf.results.length && !content.shelf.next}
 			<p class="empty muted">
-				{data.q ? `Nothing found for "${data.q}".` : 'No matching titles.'}
-				{#if data.q && !data.adult}
+				{resolvedQ ? `Nothing found for "${resolvedQ}".` : 'No matching titles.'}
+				{#if resolvedQ && !data.adult}
 					<span class="adult-hint"> If this is an 18+ title, enable <strong>Allow 18+</strong> in <a href="/settings/personalization">Settings → Personalization</a>.</span>
 				{/if}
 			</p>
@@ -1100,33 +1212,31 @@
 	.content-wrap {
 		position: relative;
 	}
-	.refresh-banner {
-		position: sticky;
-		top: 16px;
-		z-index: 20;
-		display: inline-flex;
-		align-items: center;
-		gap: 9px;
-		margin: 0 auto 14px;
-		padding: 8px 16px;
-		border-radius: var(--radius-sm);
-		background: var(--surface-2, var(--surface));
-		border: 1px solid var(--accent);
-		color: var(--ink);
-		font-size: 0.85rem;
-		font-weight: 600;
-		box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+	.refresh-line {
+		position: absolute;
+		top: -22px;
+		left: 0;
+		right: 0;
+		height: 2px;
+		overflow: hidden;
+		pointer-events: none;
+		/* (A quick answer never shows it at all.) */
+		animation: refresh-show 0s 0.25s backwards;
 	}
-	.refresh-spinner {
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
-		border-top-color: var(--accent);
-		animation: browse-spin 0.7s linear infinite;
+	.refresh-line::before {
+		content: '';
+		display: block;
+		width: 30%;
+		height: 100%;
+		background: var(--accent);
+		animation: refresh-slide 1.1s ease-in-out infinite;
 	}
-	@keyframes browse-spin {
-		to { transform: rotate(360deg); }
+	@keyframes refresh-show {
+		from { visibility: hidden; }
+	}
+	@keyframes refresh-slide {
+		from { transform: translateX(-100%); }
+		to { transform: translateX(340%); }
 	}
 	.tabs {
 		display: flex;

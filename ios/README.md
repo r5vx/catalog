@@ -45,14 +45,12 @@ The app adds `CatalogPhone/1` to its user agent. `src/lib/phoneApp.ts` looks for
 | `try-simulator.sh` | Runs it in the Mac's pretend iPhone and takes pictures |
 | `stand-in-catalog.py` | The tiny pretend Catalog those tests talk to |
 | `signing-files.ps1` | Makes the TestFlight certificate on Windows, and copies each secret for GitHub |
-| `TESTFLIGHT.md` | Getting it onto family iPhones with TestFlight, step by step |
 
 ## Building
 
-It can't be built on Windows. GitHub's Mac builder does it: `.github/workflows/build-ios.yml` runs
-on a push to the `ios-build` branch, or by hand from the Actions page (on `main` too). The run keeps
-`Catalog.ipa` and the pictures under Artifacts. With the six TestFlight secrets set, it also signs a
-copy and sends it to TestFlight (`TESTFLIGHT.md`).
+It can't be built on Windows. GitHub's Mac builder does it: `.github/workflows/build-ios.yml`, run by
+hand from the Actions page (Run workflow, on `main`). The run keeps `Catalog.ipa` and the pictures
+under Artifacts. With the six TestFlight secrets set, it also signs a copy and sends it to TestFlight.
 
 There's no Xcode project: `build.sh` compiles the Swift files straight into an app folder, like the
 Fire TV app is built without Gradle. What Xcode would add by itself (compiled icons, the DT… keys,
@@ -61,16 +59,11 @@ the signature) it adds by hand.
 For a new version, raise `CFBundleShortVersionString` in `Info.plist`. `CFBundleVersion` is set to the
 run's number by the build.
 
-`ios-build` is an orphan branch holding only what the build needs (main isn't touched until a release).
-To refresh it from main's checkout, it needs: `.github/workflows/build-ios.yml`, all of `ios/`,
-`android/assets/youtube-tv.js`, `android/assets/twitch.js`, `static/icon-phone.png` and
-`static/icon.png`. (As of 2026-12-11 it's behind main: no Twitch, no TestFlight.)
-
 ## Installing (TestFlight)
 
 With the $99/year Apple Developer account, family iPhones get it from Apple's TestFlight app, as
-internal testers (no review, up to 100 people, each build lasts 90 days). Every step is in
-`TESTFLIGHT.md`. Nothing on Apple's side has been made yet, and the signed build has never run.
+internal testers (no review, up to 100 people, each build lasts 90 days). Nothing on Apple's side has
+been made yet, and the signed build has never run.
 
 SideStore (the unsigned `.ipa` signed on the phone with a free Apple ID) was dropped on 2026-11-13:
 it needed a computer and a cable for every phone, and re-signing every 7 days.
@@ -99,8 +92,7 @@ under On My iPhone → Catalog. The app has to stay on screen while it saves.
 
 `static/catalog.ipa` and `/iphone-app` were removed with SideStore (2026-11-13), and Settings →
 Phones no longer mentions the app. `src/lib/phoneApp.ts` is still there, so the app works with
-Catalog as before. How Settings → Phones would point people to TestFlight is planned at the end of
-`TESTFLIGHT.md`, not built.
+Catalog as before. Settings → Phones doesn't point people to TestFlight yet.
 
 ## Not in the app yet
 

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { mangaChapterLabel, type MangaChapter, type MangaPage, type MangaSource, type MangaTitle } from '../manga';
+import { chapterNumber, mangaChapterLabel, type MangaChapter, type MangaPage, type MangaSource, type MangaTitle } from '../manga';
 import { electronSitePageFetch } from './electron-fetch';
 import { atsuChapters, atsuPages, atsuTitles } from './mangaAtsumaru';
 
@@ -190,10 +190,10 @@ function toonkotsuChapterRows(rows: ToonChapter[], series: string) {
 		if (!toonChapterId.test(row.id) || !row.id.startsWith(series + '~') ||
 			row.external || (row.pages !== undefined && row.pages <= 0) || (row.lang && row.lang !== 'en')) continue;
 		const rawNumber = row.number ?? row.label?.match(/^Ch\.\s*(\d+(?:\.\d+)?)/)?.[1] ?? row.id.split('~ch').at(-1);
-		const number = rawNumber != null && rawNumber !== '' && Number.isFinite(Number(rawNumber)) ? Number(rawNumber) : null;
+		const number = rawNumber != null && rawNumber !== '' && Number.isFinite(Number(rawNumber)) ? chapterNumber(Number(rawNumber)) : null;
 		const label = mangaChapterLabel(number, row.title?.trim() || row.label?.trim());
 		const key = number ?? row.id;
-		if (!result.has(key)) result.set(key, { id: row.id, number, label });
+		if (!result.has(key)) result.set(key, { id: row.id, number, label, ...(row.pages ? { pages: row.pages } : {}) });
 	}
 	return [...result.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
 }
@@ -284,23 +284,24 @@ export function weebChapters(html: string): MangaChapter[] {
 		const label = [...body.matchAll(/<span\b[^>]*>([^<>]+)<\/span>/g)].map(([, value]) => plain(value)).find(Boolean);
 		if (!label) continue;
 		const number = label.match(/^Chapter\s+(\d+(?:\.\d+)?)(?![\d.\w])/i);
-		chapters.set(id, { id, label, number: number ? Number(number[1]) : null });
+		const out = body.match(/\bdatetime="(\d{4}-\d\d-\d\dT[\d:.]+Z)"/)?.[1];
+		chapters.set(id, { id, label, number: number ? Number(number[1]) : null, ...(out ? { out } : {}) });
 	}
 	return [...chapters.values()].reverse();
 }
 
 export function dotChapters(rows: { id: number; source: string; chapter_number: number; chapter_title?: string; language: string; page_count?: number; volume?: number; volume_number?: number }[]) {
-	const chapters = new Map<number, MangaChapter & { pages: number }>();
+	const chapters = new Map<number, MangaChapter>();
 	for (const row of rows) {
 		if (row.language !== 'en' || !Number.isFinite(row.chapter_number) || !Number.isSafeInteger(row.id) ||
 			!row.page_count || !/^[a-z0-9_-]+$/.test(row.source)) continue;
-		if ((chapters.get(row.chapter_number)?.pages ?? 0) >= row.page_count) continue;
-		const number = row.chapter_number;
+		const number = chapterNumber(row.chapter_number);
+		if ((chapters.get(number)?.pages ?? 0) >= row.page_count) continue;
 		const label = mangaChapterLabel(number, row.chapter_title?.trim());
 		const volume = Number(row.volume_number ?? row.volume);
 		chapters.set(number, { id: row.id + ':' + row.source, number, label, pages: row.page_count, ...(volume > 0 && Number.isInteger(volume) ? { volume } : {}) });
 	}
-	return [...chapters.values()].sort((a, b) => a.number! - b.number!).map(({ pages, ...chapter }) => chapter);
+	return [...chapters.values()].sort((a, b) => a.number! - b.number!);
 }
 
 export async function searchMangaSource(source: MangaSource, query: string) {

@@ -17,7 +17,7 @@ import { clearOldStrips } from '$lib/server/previewStrips';
 import { keepWithinLimit, tellAppItsShare } from '$lib/server/storage';
 import { moveOffAniList } from '$lib/server/offAniList';
 import { scheduleNewEpisodeChecks } from '$lib/server/newEpisodes';
-import { startOnline, noteInUse, noteHere, reportProblem } from '$lib/server/online';
+import { startOnline, noteInUse, whileInUse, noteHere, reportProblem } from '$lib/server/online';
 import { reportDevice, reportScreen } from '$lib/server/reportScreen';
 import { reportContext, reportMedia } from '$lib/server/reportContext';
 import { scheduleNextAirs } from '$lib/server/nextAirs';
@@ -116,8 +116,8 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	resumeDownloads();
 
 	// Live TV and Replays preloaded right after startup so clicking Live TV opens immediately,
-	// and refreshed every 10 minutes: Pluto TV, DaddyLive, cdnlivetv, TheTVApp, channels, logos,
-	// live scores, and replays.
+	// and refreshed every 10 minutes while someone is using Catalog (and at once when they come
+	// back): Pluto TV, DaddyLive, cdnlivetv, TheTVApp, channels, logos, live scores, and replays.
 	const warmLive = () => {
 		Promise.all([
 			liveSchedule().catch(() => []),
@@ -136,8 +136,7 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 		// The newest replays tried ahead, so the ones that don't play yet aren't listed.
 		checkNewReplays().catch(() => {});
 	};
-	setTimeout(warmLive, 500).unref?.();
-	setInterval(warmLive, 10 * 60 * 1000).unref?.();
+	whileInUse(warmLive, 10 * 60 * 1000, 500);
 
 	// Pre-solve Showbox's Cloudflare check in the background shortly after startup and refresh
 	// every 25 minutes (before its ~30-minute pass expires) so title pages don't show a refusal.

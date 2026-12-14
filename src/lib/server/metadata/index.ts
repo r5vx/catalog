@@ -6,6 +6,8 @@ import { hasNumberToSwap, numbersAsDigits } from '../../numberWords';
 import { keepBounded } from '../boundedCache';
 import { filmHasShow, noteShows, showKeysReady } from '../showFilms';
 import { readSettings } from '../settings';
+import type { MangaMatch } from '../mangaTitles';
+import type { MangaBrowseCard } from '$lib/manga';
 
 /** Browse → Filter "Films under their show" (on unless turned off): an anime's films are in its Specials tab, not beside it. */
 export const browseGroupsFilms = () => readSettings().browseFilmsApart !== '1';
@@ -75,13 +77,22 @@ function scoreQuery(q: string, candidates: string[]): number {
 		else if (candidate.includes(q) || cNoArticle.includes(qNoArticle)
 			|| cCollapsed.includes(qCollapsed))
 			best = Math.max(best, 1);
+		else if (hasEveryWord(cNoArticle, qNoArticle)) best = Math.max(best, 1);
 		else if (fuzzyClose(cNoArticle, qNoArticle)) best = Math.max(best, 0.5);
 	}
 	return best;
 }
 
+/** Every word typed is in the title, others between them or not: "harry potter goblet". The last may be half typed. */
+export function hasEveryWord(title: string, query: string): boolean {
+	const typed = query.split(' ');
+	if (typed.length < 2) return false;
+	const words = title.split(' ');
+	return typed.every((one, i) => words.some((word) => (i === typed.length - 1 ? word.startsWith(one) : word === one)));
+}
+
 /** 3 = exact title, 2 = starts with, 1 = contains, 0.5 = fuzzy close, 0 = neither. */
-function matchScore(result: SearchResult, query: string, fuzzy = false): number {
+function matchScore(result: Pick<SearchResult, 'title' | 'altTitle'>, query: string, fuzzy = false): number {
 	const q = normalizeTitle(query);
 	if (!q) return 0;
 
@@ -112,9 +123,10 @@ const DEPRIORITIZED_KINDS = new Set(['Music', 'Special', 'OVA']);
 
 const LATER_SEASON = /\b(season|part|cour)\s*([2-9]|\d{2})\b|\b([2-9]|\d{2})(nd|rd|th) season\b/i;
 
-function scoreOf(result: SearchResult, query: string, year: number | null, fuzzy = false): number {
+type Scorable = Pick<SearchResult, 'title' | 'altTitle' | 'year' | 'posterUrl' | 'kind' | 'popularity'>;
+
+function scoreOf(result: Scorable, query: string, year: number | null, fuzzy = false, match = matchScore(result, query, fuzzy)): number {
 	const yearMatches = year !== null && result.year === year;
-	const match = matchScore(result, query, fuzzy);
 	const quality = result.posterUrl ? 1 : 0.4;
 	const kindPenalty = DEPRIORITIZED_KINDS.has(result.kind) ? 0.15 : 1;
 	// "Saiki K." should open on the show itself, not its season 2 — unless you asked for a season.
@@ -198,7 +210,7 @@ async function wikiDidYouMean(query: string): Promise<string | null> {
 		url.searchParams.set('format', 'json');
 		const res = await fetch(url, {
 			headers: { 'User-Agent': 'Catalog/1.0 (personal media library)' },
-			signal: AbortSignal.timeout(1500)
+			signal: AbortSignal.timeout(1000)
 		});
 		if (!res.ok) return null;
 		const data = (await res.json()) as { query?: { searchinfo?: { suggestion?: string } } };
@@ -240,11 +252,11 @@ export async function searchAll(
 	}
 	let ranked = rankResults(found, effectiveQuery, { year: effectiveYear, limit, fuzzy });
 
-	// When a fuzzy search finds nothing or only weak text matches (e.g. "incepton", "avngers"),
-	// try Wikipedia's "did you mean" spelling suggestion and merge the results.
+	// When no title found has what was typed in it (e.g. "incepton", "avngers"), try Wikipedia's
+	// "did you mean" spelling suggestion and merge the results. Only then: it takes up to a second.
 	if (fuzzy && effectiveQuery.length >= 4) {
-		const topMatch = ranked[0] ? matchScore(ranked[0], effectiveQuery, false) : 0;
-		if (ranked.length === 0 || topMatch < 1.5) {
+		const topMatch = Math.max(0, ...ranked.slice(0, 3).map((one) => matchScore(one, effectiveQuery, false)));
+		if (topMatch < 1) {
 			const corrected = await wikiDidYouMean(effectiveQuery);
 			if (corrected) {
 				const extra = await searchTmdb(corrected, false, effectiveYear);
@@ -274,6 +286,35 @@ export function rankResults(found: SearchResult[], query: string, { year = null,
 		.slice(0, limit * 3);
 
 	return sameShowOnce(ranked).slice(0, limit);
+}
+
+/**
+ * Manga in among the films, shows and anime a search found, each where its score puts it; those stay in
+ * their order. As well known as its anime or film, it comes after it: the one to watch first. One of the
+ * same name among the first three always does (Frieren's anime, then its manga).
+ */
+const WATCHED_FIRST = 6;
+export function withManga(found: SearchResult[], manga: MangaMatch[], query: string, year: number | null = null): (SearchResult | MangaBrowseCard)[] {
+	const same = (title: string) => normalizeTitle(withoutQualifier(title));
+	const first = found.slice(0, 3).map((one) => same(one.title));
+	const scored = manga
+		.map(({ card, match, popularity }) => ({
+			card,
+			/** Where the film or show of its name is (-1: there's none). */
+			own: first.indexOf(same(card.title)),
+			score: scoreOf({ title: card.title, altTitle: null, year: card.year ?? null, posterUrl: card.posterUrl ?? null, kind: card.kind, popularity }, query, year, false, match) - WATCHED_FIRST
+		}))
+		.sort((a, b) => b.score - a.score);
+	const out: (SearchResult | MangaBrowseCard)[] = [];
+	for (const [at, one] of found.entries()) {
+		const score = scoreOf(one, query, year, true);
+		for (let next = -2; next !== -1; ) {
+			next = scored.findIndex((each) => each.score > score && each.own < at);
+			if (next >= 0) out.push(...scored.splice(next, 1).map(({ card }) => card));
+		}
+		out.push(one);
+	}
+	return [...out, ...scored.map(({ card }) => card)];
 }
 
 /** After seasons fold into a first-season card, TMDB's copy of that same show can be left over. */
@@ -340,17 +381,23 @@ export async function browsePage(
 		if (!refreshing.has(key)) {
 			refreshing.add(key);
 			fetchBrowsePage(category, mode, page, region, filters)
-				.then((data) => {
-					if (data.length) keepBounded(browseCache, key, { data, time: Date.now() }, 256);
-				})
+				.then((data) => keepBounded(browseCache, key, { data, time: Date.now() }, 256))
 				.catch(() => {})
 				.finally(() => refreshing.delete(key));
 		}
 		return cached.data;
 	}
 
-	const data = await fetchBrowsePage(category, mode, page, region, filters);
-	if (data.length > 0) keepBounded(browseCache, key, { data, time: Date.now() }, 256);
+	let data: SearchResult[];
+	try {
+		data = await fetchBrowsePage(category, mode, page, region, filters);
+	} catch {
+		// (TMDB didn't answer: asked again next time.)
+		return [];
+	}
+	// An empty page is the end of a list, and kept like any other: the anime shelf's second and third
+	// were asked for again on every visit, and Browse and the TV's home waited for them (2026-12-12).
+	if (data.length || hasTmdbKey()) keepBounded(browseCache, key, { data, time: Date.now() }, 256);
 	return data;
 }
 

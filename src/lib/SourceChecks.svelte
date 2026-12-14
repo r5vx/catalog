@@ -168,6 +168,8 @@
 						<span class="spin" aria-hidden="true"></span>
 					{:else if source.state === 'refused'}
 						<span aria-hidden="true">?</span>
+					{:else if listing(source)}
+						<span class="dot" aria-hidden="true"></span>
 					{:else}
 						<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
 					{/if}

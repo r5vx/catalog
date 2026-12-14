@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { withBack } from '$lib/back';
-import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaSource } from '$lib/manga';
+import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaChapter, type MangaSource } from '$lib/manga';
 import { isMangaSource, mangaCopyLookups, mangaCover, mangaPages, mangaSeries, pickBestSeries, type SeriesDetail } from '$lib/server/mangaCatalog';
 import { mangaChapterTitles, mangaHeroArt, mangaMetadata } from '$lib/server/mangaMetadata';
 import { mangaLibraryStatus, mangaProgress } from '$lib/server/mangaProgress';
@@ -103,20 +103,28 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	if (!source) redirect(303, href());
 	const selected = await detail(source);
 	if (!selected) error(502, 'This manga source is unavailable');
-	const index = selected.chapters.findIndex(chapter => resuming
+	const wanted = (chapter: MangaChapter) => resuming
 		? mangaChapterKey(chapter) === latest?.chapter && selected.title.id === latest.edition
-		: chapter.id === chapterId);
+		: chapter.id === chapterId;
+	// A piece of a chapter that's listed whole now (a link, or a place kept, from before): read on
+	// through that chapter's pieces, then what's listed after it.
+	const piece = selected.pieces.find(wanted);
+	const whole = piece && Math.floor(piece.number!);
+	const list = piece
+		? selected.chapters.flatMap(chapter => chapter.number === whole ? selected.pieces.filter(part => Math.floor(part.number!) === whole) : [chapter])
+		: selected.chapters;
+	const index = list.findIndex(wanted);
 	if (resuming) {
-		const next = index < 0 ? undefined : selected.chapters[index + Number(!!latest?.finished)];
+		const next = index < 0 ? undefined : list[index + Number(!!latest?.finished)];
 		redirect(303, href(source, next?.id));
 	}
 	if (index < 0) error(404, 'Chapter not found');
-	const chapter = selected.chapters[index];
+	const chapter = list[index];
 	const pages = await mangaPages((await copyFor(source))!, chapter.id).catch(() => null);
 	if (!pages?.length) {
 		for (const alt of lookups.filter(item => item.source !== source)) {
 			const altCopy = await detail(alt.source);
-			const match = altCopy && matchingChapter(altCopy.chapters, chapter);
+			const match = altCopy && matchingChapter([...altCopy.chapters, ...altCopy.pieces], chapter);
 			if (!match) continue;
 			const altPages = await mangaPages((await copyFor(alt.source))!, match.id).catch(() => null);
 			if (altPages?.length) redirect(303, href(alt.source, match.id));
@@ -127,15 +135,15 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const saved = history.find(row => row.chapter === key && row.source === source && row.edition === selected.title.id);
 	const alternatives = Promise.all(lookups.filter(item => item.source !== source).map(async item => {
 		const copy = await detail(item.source);
-		const match = copy && matchingChapter(copy.chapters, chapter);
+		const match = copy && matchingChapter([...copy.chapters, ...copy.pieces], chapter);
 		return match ? [{ source: item.source, chapter: match.id }] : [];
 	})).then(items => items.flat());
 	return {
 		...base, chapters: Promise.resolve(selected), source, copyId: selected.title.id, longStrip: !!selected.title.longStrip,
 		reader: {
 			chapter, key, pages, start: saved && !saved.finished ? Math.min(pages.length - 1, saved.page) : 0,
-			previous: selected.chapters[index - 1]?.id, next: selected.chapters[index + 1]?.id,
-			chapters: selected.chapters.map(({ id, label }) => ({ id, label })), alternatives
+			previous: list[index - 1]?.id, next: list[index + 1]?.id,
+			chapters: list.map(({ id, label }) => ({ id, label })), alternatives
 		}
 	};
 };

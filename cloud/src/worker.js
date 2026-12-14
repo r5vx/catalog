@@ -15,8 +15,9 @@
  *
  * News the moment it happens (2026-11-18): each computer keeps one socket open to its own "bell"
  * (the Bell class below, a Durable Object per house). A whisper rings the bells of the houses its
- * person is on, and a room's change rings everyone in the room, with only "something new" in it
- * (an account and a message id, or a room code); the Catalog then asks as it always did.
+ * person is on, a room's change rings everyone in the room, and a list, a recommendation or a reply
+ * rings whoever it's for, with only "something new" in it (an account, with a message's id, or a
+ * room code); the Catalog then asks as it always did.
  */
 import { DurableObject } from 'cloudflare:workers';
 
@@ -35,12 +36,34 @@ const MANGA_POSTER = /^https:\/\/(s4\.anilist\.co\/file\/|uploads\.mangadex\.org
 const latelyFor = (url, items) => (url.searchParams.get('manga') === '1' ? items : items.filter((i) => i.type !== 'manga'));
 /** A poster from TMDB or AniList (nothing else is shown to friends). */
 const POSTER = /^https:\/\/(image\.tmdb\.org|s4\.anilist\.co)\//;
+/** A person's own list (Catalog 4.16.1): its id, the most titles in one, and the most characters one takes in /v1/sync. */
+const LIST_ID = /^[a-z0-9]{8,24}$/;
+const LIST_TITLES_MOST = 500;
+const LIST_ROW_MOST = 200_000;
+/** The most public lists one person has here. */
+const LISTS_MOST = 100;
 /** The longest message. */
 const MESSAGE_MOST = 500;
 const ACCOUNT_ID = /^[A-Z0-9]{16}$/;
 /** A profile's banner: a picture as a data: address (a GIF may move); the longest one kept. */
 const BANNER = /^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 const BANNER_MOST = 700_000;
+
+/** A list as a Catalog sends it, kept to what it should be; null when it isn't one. `open`: all friends see it (unless it says not). */
+function listFrom(l) {
+	if (!l || typeof l !== 'object' || !LIST_ID.test(l.id ?? '') || !text(l.name, 80)) return null;
+	const items = (Array.isArray(l.items) ? l.items : [])
+		.slice(0, LIST_TITLES_MOST)
+		.map((i) => ({
+			key: text(i?.key, 40),
+			title: text(i?.title, 200),
+			year: text(String(i?.year ?? ''), 4),
+			type: i?.type === 'tv' || i?.type === 'manga' ? i.type : 'movie',
+			poster: (i?.type === 'manga' ? MANGA_POSTER : POSTER).test(i?.poster ?? '') ? text(i.poster, 300) : ''
+		}))
+		.filter((i) => SEEN_KEY.test(i.key) && i.title);
+	return { id: l.id, name: text(l.name, 80), about: text(l.about, 400), ranked: l.ranked === true ? 1 : 0, open: l.open === false ? 0 : 1, rev: text(l.rev, 40), items };
+}
 
 /** A number between `low` and `high`, or `fallback`. */
 const between = (value, low, high, fallback) => {
@@ -566,7 +589,7 @@ async function answer(request, env, ctx) {
 	}
 
 	// `library`: this server keeps library rows (kind "entry", up to ENTRY_MOST characters each) and can list one kind.
-	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1, mangaLately: 1 });
+	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1, mangaLately: 1, lists: 1 });
 
 	// A TV with only a short code: where its computer is. Open to anyone, so it's limited per address.
 	const pairCode = path.match(/^\/v1\/pair\/(\d{6})$/);
@@ -742,10 +765,12 @@ async function answer(request, env, ctx) {
 		const own = 'EXISTS (SELECT 1 FROM members WHERE account = ?1 AND house = ?2 AND profile = ?3)';
 		await statusTable(env.DB);
 		await lookPicturesTable(env.DB);
+		await listsTable(env.DB);
 		const result = await env.DB.batch([
 			'DELETE FROM friends WHERE (a = ?1 OR b = ?1)',
 			...['seen', 'seen_info', 'profiles', 'looks', 'look_pictures', 'privacy', 'presence', 'status', 'avatars',
-				'sync_rows', 'codes', 'friend_codes', 'activity'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
+				'sync_rows', 'codes', 'friend_codes', 'activity', 'lists'].map(table => `DELETE FROM ${table} WHERE account = ?1`),
+			'DELETE FROM list_guests WHERE (account = ?1 OR guest = ?1)',
 			"DELETE FROM codes WHERE kind = 'google-yes' AND (house, profile) IN (SELECT house, profile FROM members WHERE account = ?1)",
 			'DELETE FROM messages WHERE (from_account = ?1 OR to_account = ?1)',
 			'DELETE FROM message_reads WHERE (account = ?1 OR other = ?1)',
@@ -1477,6 +1502,142 @@ async function answer(request, env, ctx) {
 		});
 	}
 
+	/* ---- people's own lists (Catalog 4.16.1): `open` ones are seen by all their friends, the others only by the friends they were sent to */
+
+	const LIST_FIELDS = 't.id, t.name, t.about, t.ranked, t.count, t.posters, t.updated';
+	/** `sent`: its owner sent it to whoever is asking. */
+	const listOut = (r) => ({ id: r.id, name: r.name, about: r.about, ranked: Boolean(r.ranked), count: r.count, posters: JSON.parse(r.posters), updated: r.updated, ...(r.sent ? { sent: true } : {}) });
+	/** The friend asking (?1) was sent the list `t`. */
+	const SENT_TO_ME = 'LEFT JOIN list_guests g ON g.account = t.account AND g.list = t.id AND g.guest = ?1';
+	const putList = (l, now) =>
+		env.DB.prepare(
+			'INSERT INTO lists (account, id, name, about, ranked, open, count, posters, items, rev, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+				'ON CONFLICT (account, id) DO UPDATE SET name = excluded.name, about = excluded.about, ranked = excluded.ranked, open = excluded.open, count = excluded.count, ' +
+				'posters = excluded.posters, items = excluded.items, rev = excluded.rev, updated = excluded.updated WHERE excluded.rev != lists.rev'
+		).bind(account.id, l.id, l.name, l.about, l.ranked, l.open, l.items.length, JSON.stringify(l.items.map((i) => i.poster).filter(Boolean).slice(0, 5)), JSON.stringify(l.items), l.rev, now);
+
+	/** How many friends one of this account's lists was sent to. */
+	const guestsOf = async (id) => (await env.DB.prepare('SELECT count(*) AS n FROM list_guests WHERE account = ? AND list = ?').bind(account.id, id).first())?.n ?? 0;
+
+	// What's kept of this account's lists, so its Catalog sends only what changed and takes back the rest; `guests`: whom each was sent to.
+	if (is('GET', '/v1/lists/mine')) {
+		await listsTable(env.DB);
+		const [rows, guests] = await env.DB.batch([
+			env.DB.prepare('SELECT id, rev, open FROM lists WHERE account = ?').bind(account.id),
+			env.DB.prepare('SELECT list, guest, at FROM list_guests WHERE account = ? ORDER BY at').bind(account.id)
+		]);
+		return json({
+			lists: rows.results.map((r) => ({ id: r.id, rev: r.rev, open: Boolean(r.open), guests: guests.results.filter((g) => g.list === r.id).map((g) => ({ id: g.guest, at: g.at })) }))
+		});
+	}
+	// `lists`: new or changed ones. `remove`: ids nobody else may see any more (whoever one was sent to loses it, and its card on their Home).
+	if (is('PUT', '/v1/lists')) {
+		const sent = await body(request, 900 * 1024);
+		await listsTable(env.DB);
+		const gone = (Array.isArray(sent.remove) ? sent.remove : []).filter((id) => LIST_ID.test(id)).slice(0, 90);
+		if (gone.length) {
+			await ensureCommunityTables(env.DB);
+			const marks = gone.map(() => '?').join(', ');
+			await env.DB.batch([
+				env.DB.prepare(`DELETE FROM lists WHERE account = ? AND id IN (${marks})`).bind(account.id, ...gone),
+				env.DB.prepare(`DELETE FROM list_guests WHERE account = ? AND list IN (${marks})`).bind(account.id, ...gone),
+				env.DB.prepare(`DELETE FROM notifications WHERE from_account = ? AND kind = 'list' AND tkey IN (${marks})`).bind(account.id, ...gone.map((id) => `list:${id}`))
+			]);
+		}
+		const lists = (Array.isArray(sent.lists) ? sent.lists : []).slice(0, 20).map(listFrom).filter(Boolean);
+		if (lists.length) {
+			const kept = new Set((await env.DB.prepare('SELECT id FROM lists WHERE account = ?').bind(account.id).all()).results.map((r) => r.id));
+			for (const l of lists) kept.add(l.id);
+			if (kept.size > LISTS_MOST) return bad(400, 'Too many lists');
+			const now = Date.now();
+			await env.DB.batch(lists.map((l) => putList(l, now)));
+		}
+		return json({ ok: true, kept: lists.length, gone: gone.length });
+	}
+	// A list sent to friends by name, as it is now: they can open it even when nobody else can, get a card on their Home, and hear about it at once.
+	if (is('POST', '/v1/lists/send')) {
+		const sent = await body(request, 400 * 1024);
+		const l = listFrom(sent.list);
+		const asked = [...new Set((Array.isArray(sent.to) ? sent.to : []).filter((id) => ACCOUNT_ID.test(id) && id !== account.id))].slice(0, 20);
+		if (!l || !l.items.length || !asked.length) return bad(400, 'Pick a list with titles in it, and a friend');
+		await listsTable(env.DB);
+		await ensureCommunityTables(env.DB);
+		const friends = new Set(
+			(await env.DB.prepare(`SELECT b FROM friends WHERE a = ? AND b IN (${asked.map(() => '?').join(', ')})`).bind(account.id, ...asked).all()).results.map((r) => r.b)
+		);
+		if (!asked.some((id) => friends.has(id))) return bad(403, 'You can only send lists to friends');
+		const others = await env.DB.prepare('SELECT count(*) AS n FROM lists WHERE account = ? AND id != ?').bind(account.id, l.id).first();
+		if ((others?.n ?? 0) >= LISTS_MOST) return bad(400, 'Too many lists');
+		// (One of the day's recommendations each.)
+		const to = [];
+		for (const id of asked) if (friends.has(id) && (await allowed(env, `rec:${account.id}`, 40))) to.push(id);
+		if (!to.length) return bad(429, "That's enough for today");
+		const now = Date.now();
+		const tkey = `list:${l.id}`;
+		await env.DB.batch([
+			putList(l, now),
+			...to.flatMap((id) => [
+				env.DB.prepare('INSERT INTO list_guests (account, list, guest, at) VALUES (?, ?, ?, ?) ON CONFLICT (account, list, guest) DO UPDATE SET at = excluded.at').bind(account.id, l.id, id, now),
+				// (Sent again: the old card goes, and the new one is unread.)
+				env.DB.prepare("DELETE FROM notifications WHERE to_account = ? AND from_account = ? AND kind = 'list' AND tkey = ?").bind(id, account.id, tkey),
+				env.DB.prepare('INSERT INTO notifications (to_account, from_account, kind, tkey, title, poster, href, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
+					id, account.id, 'list', tkey, l.name, l.items.find((i) => i.poster)?.poster ?? '', `/friends/${account.id}/lists/${l.id}`, text(sent.note ?? '', 240), now
+				)
+			])
+		]);
+		for (const id of to) ringAccount(env, ctx, id, { t: 'notice', to: id });
+		return json({ ok: true, sent: to, guests: await guestsOf(l.id) });
+	}
+	// Taken back from one friend.
+	const guestOf = path.match(/^\/v1\/lists\/([a-z0-9]{8,24})\/guests\/([A-Z0-9]{16})$/);
+	if (guestOf && method === 'DELETE') {
+		const [, listId, guest] = guestOf;
+		await listsTable(env.DB);
+		await ensureCommunityTables(env.DB);
+		await env.DB.batch([
+			env.DB.prepare('DELETE FROM list_guests WHERE account = ? AND list = ? AND guest = ?').bind(account.id, listId, guest),
+			env.DB.prepare("DELETE FROM notifications WHERE to_account = ? AND from_account = ? AND kind = 'list' AND tkey = ?").bind(guest, account.id, `list:${listId}`)
+		]);
+		return json({ ok: true, guests: await guestsOf(listId) });
+	}
+	// Every friend's open lists (not from anyone who keeps their profile private), and any sent to this person; the newest first.
+	if (is('GET', '/v1/lists')) {
+		await listsTable(env.DB);
+		const rows = await env.DB.prepare(
+			`SELECT ${LIST_FIELDS}, g.at AS sent, a.id AS who, a.name AS whoName, v.rev AS avatar FROM friends f JOIN lists t ON t.account = f.b JOIN accounts a ON a.id = f.b ` +
+				`LEFT JOIN avatars v ON v.account = a.id ${SENT_TO_ME} WHERE f.a = ?1 AND ` +
+				'(g.at IS NOT NULL OR (t.open = 1 AND f.b NOT IN (SELECT account FROM privacy WHERE hide_profile = 1))) ORDER BY max(t.updated, coalesce(g.at, 0)) DESC LIMIT 60'
+		)
+			.bind(account.id)
+			.all();
+		return json({ lists: rows.results.map((r) => ({ ...listOut(r), owner: { id: r.who, name: r.whoName, avatar: r.avatar ?? 0 } })) });
+	}
+	// One person's lists, or one of them with its titles: their open ones for their friends, and any sent to whoever asks.
+	const listsOf = path.match(/^\/v1\/people\/([A-Z0-9]{16})\/lists(?:\/([a-z0-9]{8,24}))?$/);
+	if (listsOf && method === 'GET') {
+		const [, them, listId] = listsOf;
+		if (!(await knownAs(them))) return bad(403, 'Not a friend');
+		const hidden = them !== account.id && (await privacyOf(them)).hideProfile;
+		await listsTable(env.DB);
+		if (!listId) {
+			const rows = await env.DB.prepare(
+				`SELECT ${LIST_FIELDS}, g.at AS sent FROM lists t ${SENT_TO_ME} WHERE t.account = ?2 AND (g.at IS NOT NULL OR (t.open = 1 AND ?3 = 0)) ORDER BY t.updated DESC`
+			)
+				.bind(account.id, them, hidden ? 1 : 0)
+				.all();
+			return json({ lists: rows.results.map(listOut) });
+		}
+		const row = await env.DB.prepare(
+			`SELECT ${LIST_FIELDS}, t.open, t.items, g.at AS sent, a.id AS who, a.name AS whoName, v.rev AS avatar FROM lists t JOIN accounts a ON a.id = t.account ` +
+				`LEFT JOIN avatars v ON v.account = a.id ${SENT_TO_ME} WHERE t.account = ?2 AND t.id = ?3`
+		)
+			.bind(account.id, them, listId)
+			.first();
+		if (hidden && !row?.sent) return bad(403, 'They keep their lists to themselves');
+		if (!row || (!row.open && !row.sent && them !== account.id)) return bad(404, "That list isn't there any more");
+		return json({ list: { ...listOut(row), owner: { id: row.who, name: row.whoName, avatar: row.avatar ?? 0 } }, items: JSON.parse(row.items) });
+	}
+
 	/* ---- messages: whispers between friends, and a room's chat */
 
 	/** Rooms this account is in now (seen there in the last two minutes). */
@@ -1741,6 +1902,7 @@ async function answer(request, env, ctx) {
 					// (A spoiler's words stay out of the card on their Home: the comment hides them.)
 					spoiler ? 'Spoiler' : commentBody.slice(0, 180), id, now
 				).run();
+				ringAccount(env, ctx, parent.account, { t: 'notice', to: parent.account });
 			}
 		}
 		return json({ ok: true, id, at: now });
@@ -1781,16 +1943,18 @@ async function answer(request, env, ctx) {
 			to, account.id, 'recommend', text(sent.tkey ?? '', 180), title,
 			text(sent.poster ?? '', 300), href, text(sent.note ?? '', 240), Date.now()
 		).run();
+		ringAccount(env, ctx, to, { t: 'notice', to });
 		return json({ ok: true });
 	}
 
+	// `?lists=1`: the Catalog asking knows lists sent by friends (4.16.0 and older have no page for one, so they aren't told).
 	if (is('GET', '/v1/notifications')) {
 		const rows = await env.DB.prepare(
 			'SELECT n.id, n.kind, n.tkey, n.title, n.poster, n.href, n.note, n.comment_id AS commentId, n.at, n.seen, ' +
 				'a.id AS fromId, a.name AS fromName, v.rev AS fromAvatar, l.name_style ' +
 				'FROM notifications n JOIN accounts a ON a.id = n.from_account ' +
 				'LEFT JOIN avatars v ON v.account = n.from_account LEFT JOIN looks l ON l.account = n.from_account ' +
-				'WHERE n.to_account = ? ORDER BY n.at DESC LIMIT 40'
+				`WHERE n.to_account = ?${url.searchParams.get('lists') === '1' ? '' : " AND n.kind != 'list'"} ORDER BY n.at DESC LIMIT 40`
 		).bind(account.id).all();
 		const allowed = await nameWhitelist(env.DB);
 		const items = (rows.results ?? []).map((r) => ({
@@ -1892,11 +2056,16 @@ async function answer(request, env, ctx) {
 		const rows = (Array.isArray(sent.rows) ? sent.rows : [])
 			.slice(0, 400)
 			.map((r) => ({ kind: text(r?.kind, 20), key: text(r?.key, 300), value: JSON.stringify(r?.value ?? null), updated: Number(r?.updated) || 0 }))
-			.filter((r) => /^[a-z]+$/.test(r.kind) && r.key && r.value.length <= (r.kind === 'entry' ? ENTRY_MOST : 4000) && r.updated > 0 && r.updated < Date.now() + DAY);
+			.filter((r) => /^[a-z]+$/.test(r.kind) && r.key && r.value.length <= (r.kind === 'entry' ? ENTRY_MOST : r.kind === 'list' ? LIST_ROW_MOST : 4000) && r.updated > 0 && r.updated < Date.now() + DAY);
 		if (!rows.length) return json({ ok: true, rev: account.rev });
 		const next = await env.DB.prepare('UPDATE accounts SET rev = rev + 1 WHERE id = ? RETURNING rev').bind(account.id).first();
-		for (let at = 0; at < rows.length; at += 16) {
-			const part = rows.slice(at, at + 16);
+		for (let at = 0; at < rows.length; ) {
+			// (16 rows at most: 6 values each, and D1 takes 100 in one query. Fewer of the big ones, lists.)
+			let to = at + 1;
+			let size = rows[at].value.length;
+			while (to < rows.length && to - at < 16 && size + rows[to].value.length <= 400_000) size += rows[to++].value.length;
+			const part = rows.slice(at, to);
+			at = to;
 			// Only a newer change replaces what's kept: two computers changing the same thing, the later one wins.
 			await env.DB.prepare(
 				`INSERT INTO sync_rows (account, kind, skey, value, updated, rev) VALUES ${part.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')} ` +
@@ -1933,7 +2102,7 @@ const FEATURES = {
 	messages: 'Messages', avatar: 'Profiles', banner: 'Profiles', me: 'Profiles',
 	profile: 'Profiles', people: 'Profiles', privacy: 'Profiles', shared: 'Sharing',
 	account: 'Account', link: 'Account', google: 'Account', signout: 'Account', reports: 'Reports', usage: 'Server use',
-	games: 'Games'
+	games: 'Games', lists: 'Lists'
 };
 const requestFeature = url => FEATURES[(/^\/v1\/([a-z]+)(?:\/|$)/.exec(url.pathname) ?? [])[1]] ?? (url.pathname === '/' ? 'Connection' : 'Other');
 
@@ -1997,6 +2166,21 @@ async function lookPicturesTable(db) {
 	if (lookPicturesTableMade) return;
 	await db.prepare(LOOK_PICTURES_TABLE).run();
 	lookPicturesTableMade = true;
+}
+/**
+ * People's lists that a friend can see (/v1/lists), made by the worker itself like the stats table.
+ * `rev` changes with what's in one; `open`: all their friends see it. `list_guests`: the friends one
+ * was sent to, who see it whether it's open or not.
+ */
+const LISTS_TABLES = [
+	"CREATE TABLE IF NOT EXISTS lists (account TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', ranked INTEGER NOT NULL DEFAULT 0, open INTEGER NOT NULL DEFAULT 1, count INTEGER NOT NULL DEFAULT 0, posters TEXT NOT NULL DEFAULT '[]', items TEXT NOT NULL, rev TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (account, id))",
+	'CREATE TABLE IF NOT EXISTS list_guests (account TEXT NOT NULL, list TEXT NOT NULL, guest TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, list, guest))'
+];
+let listsTableMade = false;
+async function listsTable(db) {
+	if (listsTableMade) return;
+	await db.batch(LISTS_TABLES.map((sql) => db.prepare(sql)));
+	listsTableMade = true;
 }
 /** The stats a Catalog sent, kept to what they should be, or null. */
 function statsOf(value) {

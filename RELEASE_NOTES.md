@@ -12,6 +12,107 @@ without both.
 
 ## Unreleased
 
+## 4.16.1 — 2026-12-14 — Your own lists, new sources and faster search
+
+### New
+
+- **Sources**
+  - HydraHD: films and series from multiple providers.
+  - YouTube: 90 whole series from Egypt, Syria, Pakistan and the Philippines (about 3,400 episodes), from Shoof Drama, HAR PAL GEO, HUM TV and GMA Network.
+  - Library of Congress: 862 historic American films, most in 1080p. They can be downloaded too.
+  - NFB: Canadian documentaries and animation. ARTE: European films, series and documentaries. All three play in Catalog's own player.
+  - ARTE's and NFB's own subtitles are first in the Subtitles menu. ARTE's English ones turn on by themselves when the sound isn't in English.
+- **Home:** Popular right now, the films and shows most people are watching this week. On the TV too.
+- **Browse:** manga and webtoons are in Everything too, on the front page and in search. Point at one to add it or put it on Want to read, or right-click it, like films and shows.
+- **Lists**
+  - Make your own lists of films, shows, anime and manga on the Watch list page, in your own order, numbered if you like. Drag a poster to move it.
+  - Pick titles from your library, what's popular now, or more like the last one you added. Search and press Enter to add the first one found.
+  - Add to a list is on every title's page and in the right-click menus.
+  - Send a list to friends, with a note. It pops up in the corner and stays on their Home. They always see it as it is now, and you can take it back.
+  - Make a list public and friends see it on your profile and their Watch list page. Copy a friend's list to make it your own.
+  - Lists stay in step between your computers, and are in the Full backup.
+
+### Improved
+
+- **Home**
+  - The slideshow and the rows of new films and shows keep to titles people have heard of, best known first. They go back six to eight weeks instead of one.
+  - New seasons of well-known shows are in too. Old films back in cinemas for a week aren't.
+- **Search:** Browse finds films, shows, anime and manga together in about a third of a second, and no longer hangs for a second or two now and then.
+- **Movy:** all of its servers are looked at, not just the first to answer. When another has a clearly better copy (sharper, or the whole film instead of a shorter one), Catalog moves to it and remembers it. Each server's copy is in Sources.
+- **Episode dates:** shows that stream before they're on TV, like Dexter: Resurrection and Yellowjackets, show the day they're really out and can be played from then, two days sooner.
+- **Internet:** when your line is full, what Catalog loads ahead makes room for calls, streams and games. What you're watching is never slowed.
+- **Themes:** Personalization says when a theme's background is standing still, or hidden behind your own picture, and why.
+- **Speed**
+  - Home's rows are all there in about a third of a second when Catalog starts, instead of about four. The first start of a day takes about one.
+  - The library shows its first covers several times faster, most of all on phones, and loads the rest as you scroll.
+  - Browse, Settings, search and the TV's Home open faster, most of all with a big library.
+  - Catalog uses far less of the processor while Browse or a game is just sitting open.
+  - Live TV and replays are only looked up ahead while someone is using Catalog.
+  - Catalog takes up about 30% less space once installed.
+- **Games**
+  - The top 3 on each game says it's global, and shows you with a You tag when you're in it. A new record counts right away.
+  - The Games page says Global leaderboard.
+  - Catasong's background follows the genre's colors.
+- **Library:** search finds titles however you type them: "pokemon" finds Pokémon, "wall e" finds WALL·E, "spiderman" finds Spider-Man.
+- **Full backup:** now has the other profiles and their lists, watch progress, manga, saved games and watch list ticks too.
+- **Title logos:** black or very dark ones are shown in white, or with a light edge, so they can be read. Light ones get the same help on light themes.
+- **Player:** the Sources list groups copies by language, like English audio and French audio, instead of "Streams".
+- **Manga & Webtoons:** auto-scroll goes by your own time, from 2 to 90 seconds a page (or a screen, in long strip), with − and + on screen while it runs. It starts slower than before.
+- **Browse:** results stay where they are while you search, with a thin moving line above them instead of a box that pushed everything down.
+- **Friends:** Friends watched lately starts with medium posters.
+- **Watch together:** clearer wording on the Friends page.
+
+### Fixed
+
+- **Title pages**
+  - More like this is back under films and shows, on the TV and Roku too.
+  - Clicking a source under a title opens that title on the source's website again, and so does Open on in its right-click menu.
+  - Right-clicking a source opens only its own menu, not the backdrop's as well.
+- **Home:** the notice about the TMDB key is no longer cut off at the bottom.
+- **Player:** a film no longer starts on a source its page says doesn't have it.
+- **YouTube:** videos play in the best quality YouTube has, up to 1080p. Some were stuck at 144p when the internet was busy as they started.
+- **Manga & Webtoons:** the side arrows no longer sit on top of wide pages.
+- **Sources:** 7Movies or Movy failing to answer is no longer taken as not having the title for hours; it's asked again after ten minutes.
+- **Home:** the Manga & Webtoons row shows every name as text, instead of a logo for some.
+- **Themes:** moving backgrounds move on computers with Windows' animation effects turned off. Less movement, in Personalization, still stops them.
+- **Themes:** in the inside-joke mode, all theme previews show the same text as the top-left logo.
+- **Loading:** spinners turn on those computers too, instead of looking stuck.
+- **Games:** the moving backgrounds show in all three games, not just on the Games page.
+- **Right-click menus:** Play episode, View details and Open a person's page no longer drop you on Home a second later when the page was still loading, and open faster.
+- **Episodes**
+  - One Piece, Naruto, Naruto Shippuden and Hunter x Hunter have all their episodes without Showbox. They stopped after the first seasons.
+  - Friends and Doctor Who (2005) open again without Showbox.
+  - Aftershows and behind-the-scenes extras no longer sit between a show's episodes, as in The Expanse season 6. They're in Specials.
+  - Episode names no longer slip a few episodes in some shows.
+  - Anime whose seasons Showbox splits its own way, like Attack on Titan and The Apothecary Diaries, have the other sources' copies again.
+  - Internet Archive copies are only ever of the show itself.
+  - OVAs and specials keep their Specials tab. Ones with nothing to play say Not available.
+- **Player**
+  - Wide films say 1080p, not 800p: the picture is full 1080p without its black bars. A copy with only one resolution shows it.
+  - The Mbps of a copy no longer comes from a film's dark opening, which made sharp copies look weak.
+  - Switching to another copy stops the one before from downloading on.
+  - A show's films in the episode list play again, instead of opening the search page.
+- **Library**
+  - Sorting by My rating, Most rewatched, Recently finished, IMDb, Rotten Tomatoes, Metacritic, Box office and Longest puts titles in the right order again.
+  - The Manga tab follows the sort you picked.
+- **Manga**
+  - Chapters a site has cut into pieces (2.1, 2.2, 2.3) are listed once, and numbers like 24.300000000000004 are gone. The site with the most whole chapters is picked first.
+  - New chapters on Home go by the reading sites' own lists, so they're real and on time.
+  - A series shows once, and a status you change stays changed.
+  - The library says Want to read, not Want to watch.
+- **Specials:** a film you finished keeps its watched tick.
+- **Profiles**
+  - Deleting a profile clears everything of theirs, so Catalog stops looking for their new episodes.
+  - Titles added by an import no longer count as watched that day in your profile's months.
+- **Languages**
+  - Names and descriptions are left alone: no more "House de the Dragon" or half-translated descriptions.
+  - Lines with people's or sources' names in them read properly in every language.
+  - More counts, dates and messages are translated, and the Roku says why something can't play in your language.
+  - Arabic: English titles and descriptions keep their word order, and the library's count tiles no longer overlap.
+- **Reviews and bios:** no more stray stars, underscores and tags in the text, or rows of link names in people's bios.
+- **Export:** files made in the evening have today's date in their name, not tomorrow's.
+- **What's New:** each line starts with a capital letter.
+
 ## 4.16.0 — 2026-12-12 — Languages, Catalog themes, manga in Add and reading progress
 
 ### New

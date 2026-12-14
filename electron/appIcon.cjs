@@ -73,7 +73,8 @@ const same = (a, b) => path.resolve(a || '.').toLowerCase() === path.resolve(b |
 
 /** Updates icons without changing where the shortcuts launch or recreating missing links. How many changed. */
 function pointShortcuts(icon) {
-	if (process.platform !== 'win32' || !app.isPackaged) return 0;
+	// (Not from a test copy with a library of its own: its icons go when the test's folder does.)
+	if (process.platform !== 'win32' || !app.isPackaged || process.env.CATALOG_DB) return 0;
 	let changed = 0;
 	for (const file of shortcutFiles()) {
 		try {

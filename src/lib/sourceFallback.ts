@@ -1,7 +1,13 @@
+import { officialPlayer } from './officialPlayers';
+
 type Copy = { source?: string; shareKey?: string; burnedIn?: boolean };
 export const youtubeCopy = (f: Copy) => f.shareKey?.startsWith('channel:') === true || /^YouTube(?: ·|$)/.test(f.source ?? '');
+/** Plays in its site's own player (NFB, ARTE), without Catalog's controls. */
+const ownPlayerCopy = (f: Copy) => officialPlayer(f.shareKey) !== null;
+/** Copies only picked by themselves when there's no other: YouTube's, and those in another site's player. */
+const lastResort = (f: Copy) => youtubeCopy(f) || ownPlayerCopy(f);
 export const ordinaryCopies = <T extends Copy>(files: T[]) => {
-	const other = files.filter(f => !youtubeCopy(f));
+	const other = files.filter(f => !lastResort(f));
 	return other.length ? other : files;
 };
 
@@ -19,9 +25,9 @@ export function episodeFailure(ep: { season: number; episode: number }, tried: s
 
 /** Unverified episode listings are leads, not a reason to wait a full provider timeout. */
 export function automaticEpisodeBudget<T extends Copy>(files: T[], confirmed: (f: T) => boolean) {
-	const ordinary = files.filter(f => !youtubeCopy(f));
+	const ordinary = files.filter(f => !lastResort(f));
 	if (!ordinary.length || !ordinary.every(f => (f.source === 'Movy' || f.source === '7Movies') && !confirmed(f))) return {};
-	return { grace: 1_000, ...(files.some(youtubeCopy) ? {} : { limit: UNCONFIRMED_WAIT }) };
+	return { grace: 1_000, ...(files.some(lastResort) ? {} : { limit: UNCONFIRMED_WAIT }) };
 }
 
 type Link = { url: string; debug?: string };
@@ -58,8 +64,8 @@ export async function resolveCopies<T extends Copy>(picked: T, others: T[], opt:
 		}
 		const all = [picked, ...others];
 		const slow = (f: T) => (f.source === 'Nyaa' || f.source === 'AllAnime') && f.source !== picked.source;
-		const normal = all.filter(f => !youtubeCopy(f) && !slow(f));
-		const last = [...all.filter(f => !youtubeCopy(f) && slow(f)), ...all.filter(youtubeCopy)];
+		const normal = all.filter(f => !lastResort(f) && !slow(f));
+		const last = [...all.filter(ownPlayerCopy), ...all.filter(f => !lastResort(f) && slow(f)), ...all.filter(youtubeCopy)];
 		const first = normal.includes(picked) ? ask(picked) : null;
 		const settled = first?.then(() => null, () => null);
 		const grace = settled ? Promise.race([settled, wait(opt.grace)]) : Promise.resolve();

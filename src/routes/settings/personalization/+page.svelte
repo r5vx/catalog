@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import { ACCENT_PRESETS } from '$lib/accent';
@@ -12,9 +12,10 @@
 	import { LOGO_MOVE_MOST, LOGO_SIZE, LOGO_WORDS_MOST, PINK } from '$lib/logo';
 	import { DEFAULT_DESIGN, ICON_EXTRAS, ICON_FILLS, ICON_MARKS, ICON_RINGS, ICON_SHAPES, ICON_TOPPERS, iconSvgUrl, randomDesign, themeIconDesign, type IconDesign, type IconExtra } from '$lib/iconMaker';
 	import { THEME_PACKS, themePack, type ThemePack } from '$lib/themePacks';
-	import { paintPreview } from '$lib/themeScenes';
+	import { backgroundsStill, paintPreview } from '$lib/themeScenes';
 	import { openScenePreview } from '$lib/scenePreview.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
+	import { p } from '$lib/altText';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
 	import type { PageData, ActionData } from './$types';
@@ -134,6 +135,10 @@
 		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: list, [kind]: true }) });
 		await invalidateAll();
 	}
+	async function showWrapped(year: number, shown: boolean) {
+		await fetch('/api/wrapped', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year, hide: !shown }) });
+		await invalidateAll();
+	}
 	function toggleIn(list: string[], key: string, shown: boolean) {
 		return shown ? list.filter((k) => k !== key) : [...list, key];
 	}
@@ -224,6 +229,15 @@
 	}
 	/** The Catalog themes (src/lib/themePacks.ts). */
 	const packs = THEME_PACKS;
+	/** The computer's own animations are off (Windows' "Animation effects"): said under the themes, which move anyway. */
+	let computerStill = $state(false);
+	onMount(() => {
+		const system = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const look = () => (computerStill = system.matches);
+		look();
+		system.addEventListener('change', look);
+		return () => system.removeEventListener('change', look);
+	});
 
 	/* ----------------------------------------------------------- custom theme */
 
@@ -484,7 +498,7 @@
 	$effect(() => {
 		if (!data.desktopApp || iconKind === 'made') return;
 		showcase = randomDesign();
-		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced') return;
+		if (backgroundsStill()) return;
 		const timer = setInterval(() => {
 			if (!document.hidden) showcase = randomDesign();
 		}, 1800);
@@ -702,6 +716,13 @@
 	</div>
 	{#if themePack(theme)}
 		<p class="faint pack-note">The theme brings its own highlight color, fonts, corners, logo and app icon; fonts or corners picked below, or another logo or icon, still win.</p>
+		{#if data.background}
+			<p class="faint pack-note">Your own background is showing instead of the theme's moving one. Remove it under Background to see the theme's.</p>
+		{:else if look.motion === 'reduced'}
+			<p class="faint pack-note">The theme's background is standing still because Less movement is on, under Text and shape.</p>
+		{:else if computerStill}
+			<p class="faint pack-note">This computer has its animations turned off. The theme's background moves anyway; Less movement, under Text and shape, stops it.</p>
+		{/if}
 	{/if}
 </section>
 
@@ -711,7 +732,9 @@
 		<span class="pack-swatch" style:background={t.bg} style:color={t.ink} style:--ink={t.ink} style:--logo-dot={t.accent}>
 			<!-- A still of the theme's moving background (src/lib/themeScenes.ts). -->
 			<canvas class="pack-scene" width="320" height="184" aria-hidden="true" {@attach (c) => paintPreview(t.value, c)}></canvas>
-			{#if t.drawn}
+			{#if altMode}
+				<span class="pack-word"><Wordmark height="1.6rem" text={p('Catalog')} /></span>
+			{:else if t.drawn}
 				<span class="pack-word pack-drawn-word" style:color={t.accent}><Wordmark height="1.5rem" themeLogo={t.value} /></span>
 			{:else}
 				<span class="pack-word"><Wordmark height="1.6rem" themeLogo={t.value} /></span>
@@ -1272,6 +1295,13 @@
 				<span>{one.label}</span>
 			</label>
 		{/each}
+		{#if data.wrapped}
+			<label class="chip-check" class:on={data.wrapped.shown}>
+				<input type="checkbox" checked={data.wrapped.shown} onchange={(e) => showWrapped(data.wrapped!.year, e.currentTarget.checked)} />
+				<span class="chip-dot" aria-hidden="true"></span>
+				<span>{data.wrapped.year} Wrapped</span>
+			</label>
+		{/if}
 	</div>
 </section>
 

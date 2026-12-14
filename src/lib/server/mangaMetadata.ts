@@ -66,7 +66,7 @@ async function metadata(row: Record<string, any>, fast = false): Promise<MangaMe
 	const anime = baseMangaAdaptation(baseNames, row.relations?.edges
 		.filter((edge: any) => edge.relationType === 'ADAPTATION' && edge.node.type === 'ANIME').map((edge: any) => edge.node) ?? []);
 	const localized = row.title.native && ['KR', 'CN', 'TW'].includes(row.countryOfOrigin)
-		? fast ? readyLocales.get(row.id) : await mangaDexLocale(row.id, row.title.native) : null;
+		? fast ? (readyLocales.get(row.id) ?? keptLocale(row.id)) : await mangaDexLocale(row.id, row.title.native) : null;
 	const cover = fast
 		? (row.coverImage.large ?? row.coverImage.extraLarge ?? undefined)
 		: (row.coverImage.extraLarge ?? row.coverImage.large ?? undefined);
@@ -179,10 +179,25 @@ function localeSlot() {
 	return start - now;
 }
 
+/**
+ * MangaDex's English name and cover for a series, from last time: kept a month (three days when it
+ * had none), so Home's manga row is there at once after a restart. It used to wait about 3 seconds
+ * on these, the first few times it was opened (2026-12-12). undefined: not asked yet, or too long ago.
+ */
+type Locale = NonNullable<ReturnType<typeof localizedManga>>;
+const localeKey = (id: number) => `manga-locale-v1|${id}`;
+function keptLocale(id: number): Locale | null | undefined {
+	const saved = getOrderCache(localeKey(id));
+	if (!saved || Date.now() - saved.at > (saved.value ? 30 : 3) * 24 * 60 * 60_000) return undefined;
+	return saved.value as Locale | null;
+}
+
 function mangaDexLocale(id: number, native: string) {
 	const now = Date.now();
 	const cached = localizedCache.get(id);
 	if (cached && cached.until > now) return cached.job;
+	const kept = keptLocale(id);
+	if (kept !== undefined) return Promise.resolve(kept);
 	const delay = localeSlot();
 	if (delay === null) return Promise.resolve(null);
 	const job = fetchMangaDexLocale(id, native, delay).then(locale => {
@@ -204,15 +219,18 @@ async function fetchMangaDexLocale(id: number, native: string, delay: number) {
 		const params = new URLSearchParams({ title: native, limit: '5', 'includes[]': 'cover_art' });
 		const item = localizedManga(id, await mangaDexRows('manga', params));
 		const coverDelay = item && !item.cover ? localeSlot() : null;
+		// (Not kept when its cover couldn't be asked for just now.)
+		let complete = !item || Boolean(item.cover);
 		if (item && coverDelay !== null) {
 			if (coverDelay) await new Promise(resolve => setTimeout(resolve, coverDelay));
 			const covers = await mangaDexRows('cover', new URLSearchParams({
 				'manga[]': item.id, 'locales[]': 'en', 'order[volume]': 'asc', limit: '5'
-			})).catch(() => []);
+			})).then((rows) => { complete = true; return rows; }).catch(() => []);
 			const cover = covers.find((row: { attributes: { locale?: string; volume?: string; fileName?: string } }) =>
 				row.attributes.locale === 'en' && (!row.attributes.volume || row.attributes.volume === '1'))?.attributes.fileName;
 			if (cover) item.cover = mangaDexCover(item.id, cover);
 		}
+		if (complete) saveOrderCache(localeKey(id), item, Date.now());
 		return item;
 	} catch {
 		localizedCache.delete(id);
@@ -229,7 +247,12 @@ async function mangaDexRows(path: 'manga' | 'cover', params: URLSearchParams) {
 }
 
 const cache = new Map<string, { until: number; job: Promise<any> }>();
-function query<T>(body: string, variables: Record<string, unknown> = {}): Promise<T | null> {
+/**
+ * `patient`: when AniList says too many were asked, waits as long as it wants and asks once more.
+ * Never for a search: every letter typed is one, so they use up AniList's 30 a minute by
+ * themselves, and Browse then waited up to 4.5 s for its films too (4.15.0 to 2026-12-13).
+ */
+function query<T>(body: string, variables: Record<string, unknown> = {}, patient = true): Promise<T | null> {
 	const key = JSON.stringify([body, variables]);
 	const hit = cache.get(key);
 	if (hit && hit.until > Date.now()) return hit.job;
@@ -242,7 +265,7 @@ function query<T>(body: string, variables: Record<string, unknown> = {}): Promis
 			signal: AbortSignal.timeout(6000)
 		});
 		if (response.status === 429) {
-			if (attempt === 0) {
+			if (patient && attempt === 0) {
 				const retrySec = Number(response.headers.get('retry-after')) || 2;
 				await new Promise((r) => setTimeout(r, Math.min(4500, Math.max(1500, retrySec * 1000))));
 				return runOnce(1);
@@ -273,9 +296,35 @@ const rows = (page?: { media: Record<string, any>[] }) => {
 const pageFields = `pageInfo { hasNextPage } media(type: MANGA, isAdult: false`;
 type MediaPage = { media: Record<string, any>[]; pageInfo: { hasNextPage: boolean } };
 
-export async function featuredManga() {
+const featuredKey = 'manga-featured-v1';
+let refreshingFeatured: Promise<MangaMetadata[]> | undefined;
+
+/**
+ * Home's manga row: what's read most right now, of what at least 10,000 people have on their AniList
+ * (a brand-new one with 1,700 readers stood between One Piece and Omniscient Reader).
+ *
+ * The last one shows at once and is looked up again behind it when it's half an
+ * hour old, as Browse's first page is: after every start Home waited for AniList, then MangaDex,
+ * then the covers, one after another (0.7 s, or 2.2 s on the first start of a day).
+ */
+export function featuredManga(): Promise<MangaMetadata[]> {
+	const saved = getOrderCache(featuredKey);
+	const kept = saved?.value as MangaMetadata[] | undefined;
+	if (!saved || Date.now() - saved.at >= 30 * 60_000) {
+		refreshingFeatured ??= fetchFeatured()
+			.then((items) => {
+				if (items.length) saveOrderCache(featuredKey, items, Date.now());
+				return items;
+			})
+			.catch(() => [])
+			.finally(() => { refreshingFeatured = undefined; });
+	}
+	return kept?.length ? Promise.resolve(kept) : refreshingFeatured!;
+}
+
+async function fetchFeatured(): Promise<MangaMetadata[]> {
 	const result = await query<{ trending: MediaPage }>(`{
-		trending: Page(perPage: 24) { ${pageFields}, sort: TRENDING_DESC) { ${fields}
+		trending: Page(perPage: 24) { ${pageFields}, popularity_greater: 10000, sort: TRENDING_DESC) { ${fields}
 			relations { edges { relationType node { id type title { english romaji } startDate { year } } } }
 		} }
 	}`);
@@ -357,7 +406,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 		tagNotIn: tagNotIn.length ? tagNotIn : undefined,
 		status: status || undefined,
 		sort: sortList,
-		after, before, page }),
+		after, before, page }, !search),
 		mdBoostJob
 	]);
 	if (!result?.Page) return null;
@@ -375,7 +424,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 				genreNotIn: genreNotIn.length ? genreNotIn : undefined,
 				kind: kind === 'webtoon' ? undefined : kind || undefined,
 				status: status || undefined
-			}).catch(() => null);
+			}, !search).catch(() => null);
 			const extraRows = (boosted?.Page?.media ?? []).filter(r => adult || !r.isAdult);
 			if (extraRows.length) {
 				const byOrder = new Map(mdIds.map((id, i) => [id, i]));

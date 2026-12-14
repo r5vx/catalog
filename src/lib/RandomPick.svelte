@@ -316,16 +316,16 @@
 				{#if pick && (phase === 'opening' || phase === 'shown')}
 					<div class="prize" class:settled={phase === 'shown'}>
 						<a href={link(pick)} class="poster" onclick={close}>
-							{#if pick.posterUrl}<img src={pick.posterUrl} alt="" />{:else}<span class="no-poster">{pick.title}</span>{/if}
+							{#if pick.posterUrl}<img src={pick.posterUrl} alt="" />{:else}<span class="no-poster" data-no-translate>{pick.title}</span>{/if}
 						</a>
 						{#if phase === 'shown'}
 							<div class="about">
-								<a href={link(pick)} class="title" onclick={close}>{pick.title}</a>
+								<a href={link(pick)} class="title" onclick={close} data-no-translate>{pick.title}</a>
 								<span class="meta">
 									{pick.year ?? ''}{pick.kind ? ` · ${pick.kind}` : ''}
 									{#if pick.externalRating}<span class="score">★ {pick.externalRating.toFixed(1)}</span>{/if}
 								</span>
-								{#if pick.overview}<p class="overview">{pick.overview}</p>{/if}
+								{#if pick.overview}<p class="overview" data-no-translate>{pick.overview}</p>{/if}
 								<div class="row">
 									{#if !('href' in pick)}<a href={watchLink(pick)} class="btn btn-primary" onclick={close}>{t('Watch now')}</a>{/if}
 									<a href={link(pick)} class="btn" onclick={close}>{t('Open')}</a>

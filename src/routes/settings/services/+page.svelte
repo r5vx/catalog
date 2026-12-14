@@ -414,7 +414,7 @@
 			<ul class="wishes">
 				{#each data.nyaaWishes as w (w.shareKey)}
 					<li>
-						<span class="wish-name">{w.name}{w.season ? ` S${w.season}E${w.episode}` : ''}</span>
+						<span class="wish-name" data-no-translate>{w.name}{w.season ? ` S${w.season}E${w.episode}` : ''}</span>
 						<span class="pill" class:completed={w.state === 'ready'}>{w.state === 'ready' ? 'Ready' : w.state === 'getting' ? 'Arriving' : 'Waiting'}</span>
 						{#if w.note && w.state !== 'ready'}<span class="muted wish-note">{w.note}</span>{/if}
 						<form method="POST" action="?/removeNyaaWish">

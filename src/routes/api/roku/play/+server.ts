@@ -1,4 +1,5 @@
 import { videoFromShare } from '$lib/youtubeDevice';
+import { officialPlayer } from '$lib/officialPlayers';
 import { error, json } from '@sveltejs/kit';
 import { getWatchProgress } from '$lib/server/db/queries';
 import { PREFERRED_QUALITY, hasImaxLabel, isFourK, pickFile } from '$lib/watch';
@@ -22,6 +23,8 @@ import type { RequestHandler } from './$types';
  */
 type FileOption = { fid: number; quality: string; name: string; size: string; source?: string; shareKey?: string; audio?: string; hevc?: boolean; burnedIn?: boolean };
 type Episode = { season: number; episode: number; files: FileOption[]; shareKey?: string; available?: boolean; name?: string };
+/** A copy the Roku can be handed a video of: not YouTube's, nor one in NFB's or ARTE's own player. */
+const hasVideo = (f: FileOption) => !videoFromShare(f.shareKey) && !officialPlayer(f.shareKey);
 
 export const GET: RequestHandler = async ({ url, request }) => {
 	const title = url.searchParams.get('title')?.trim() ?? '';
@@ -62,9 +65,13 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		ask<{ anime?: boolean }>(`/api/watch/is-anime?${new URLSearchParams({ title, type, year })}`)
 	]);
 	if (!found || found.error) return cantPlay("Couldn't find that to play.", { why: found?.error ?? 'no answer from the title lookup' });
+	// Only in NFB's or ARTE's own player: nothing went wrong, so it's said without a report.
+	const every = type === 'tv' ? (found.episodes?.episodes ?? []).filter((ep) => !wanted.episode || (ep.season === wanted.season && ep.episode === wanted.episode)).flatMap((ep) => ep.files) : (found.files ?? []);
+	const own = every.some((f) => !f.hevc && hasVideo(f)) ? undefined : every.map((f) => officialPlayer(f.shareKey)?.source).find(Boolean);
+	if (own) return json({ error: 'This only plays on the computer or a phone.' });
 
 	// Only an unspecific Play request can fall back to the first episode.
-	const playable = (found.episodes?.episodes ?? []).filter((ep) => ep.available !== false && ep.files.some(f => !videoFromShare(f.shareKey)));
+	const playable = (found.episodes?.episodes ?? []).filter((ep) => ep.available !== false && ep.files.some(hasVideo));
 	const episode =
 		type === 'tv'
 			? wanted.episode > 0
@@ -72,7 +79,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 				: playable.find((ep) => ep.season > 0) ?? playable[0]
 			: null;
 	if (type === 'tv' && !episode) return cantPlay(wanted.episode > 0 ? 'That episode can’t be played right now.' : 'No episode of that can be played right now.');
-	const listed = (type === 'tv' ? episode!.files : (found.files ?? [])).filter((f) => !f.hevc && !videoFromShare(f.shareKey));
+	const listed = (type === 'tv' ? episode!.files : (found.files ?? [])).filter((f) => !f.hevc && hasVideo(f));
 	// Showbox is optional: not signed in to Febbox, its copies go whenever another source has it
 	// (the same as the computer's and Fire TV's player).
 	const others = listed.filter((f) => f.source);

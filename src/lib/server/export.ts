@@ -1,5 +1,6 @@
 import { db } from './db';
-import { listCategories, listForExport } from './db/queries';
+import { BACKUP_TABLES, backupRows } from './backupTables';
+import { listCategories, listForExport, localToday } from './db/queries';
 import { SORTS, statusLabel } from '$lib/constants';
 import type { ExportRow } from './db/queries';
 
@@ -55,7 +56,7 @@ function episodeMark(row: ExportRow): string {
 
 /** A filename with the date in it, so two exports never overwrite each other. */
 export function exportFilename(extension: string): string {
-	return `catalog-${new Date().toISOString().slice(0, 10)}.${extension}`;
+	return `catalog-${localToday()}.${extension}`;
 }
 
 /* ---------------------------------------------------------------------- csv */
@@ -189,7 +190,9 @@ export function fullExport() {
 		noteVersions: allRows('SELECT * FROM note_versions ORDER BY id'),
 		watchOrders: allRows('SELECT * FROM my_watch_orders ORDER BY added_at'),
 		people: allRows('SELECT * FROM people ORDER BY id'),
-		entryCast: allRows('SELECT * FROM entry_cast ORDER BY entry_id, ord')
+		entryCast: allRows('SELECT * FROM entry_cast ORDER BY entry_id, ord'),
+		// The other profiles and their lists, everyone's progress, saved games and manga.
+		...Object.fromEntries(BACKUP_TABLES.map((one) => [one.key, backupRows(db, one)]))
 	};
 }
 
@@ -244,7 +247,6 @@ export function shareExport(options: { ratings: boolean; notes: boolean; from?: 
 /** Named so nobody confuses a share file with a restorable backup. */
 export function shareFilename(from: string | null): string {
 	const who = (from ?? '').trim().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
-	const date = new Date().toISOString().slice(0, 10);
 
-	return `${who ? `${who}-` : ''}catalog-share-${date}.json`;
+	return `${who ? `${who}-` : ''}catalog-share-${localToday()}.json`;
 }

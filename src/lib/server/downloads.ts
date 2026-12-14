@@ -159,7 +159,8 @@ const attrs = (line: string) => {
 };
 /** An address in a playlist, made whole against the playlist's own (relay addresses stay relative to this server). */
 function whole(address: string, base: string): string {
-	if (/^https?:/i.test(address) || address.startsWith('/')) return address;
+	if (/^https?:/i.test(address)) return address;
+	// (One starting with "/" is on the playlist's own server: this one's relay, or the Library of Congress.)
 	return base.startsWith('/') ? new URL(address, `http://x${base}`).href.replace(/^http:\/\/x/, '') : new URL(address, base).href;
 }
 

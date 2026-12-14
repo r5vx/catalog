@@ -55,3 +55,6 @@ build-ios/
 # The meeting point's keys
 cloud/secrets.local.json
 cloud/.wrangler/
+
+# Made by scripts/dev/meeting-local.mjs each time it runs
+scripts/dev/worker-under-test.mjs

@@ -11,6 +11,7 @@ import { mangaHref } from '$lib/manga';
 import { withBack } from '$lib/back';
 import { hiddenTokensFor } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
+import { wrappedOffer } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => {
@@ -32,7 +33,8 @@ export const load: PageServerLoad = async () => {
 			const seen = new Set<number>();
 			return items.filter(item => !seen.has(item.id) && seen.add(item.id));
 		}).catch(() => []);
-	const mangaArtWork = manga.then(async items => {
+	// Wide pictures and logos, for the slideshow only (the row below shows covers and plain names).
+	const mangaArtWork = (mode === 'comics' ? manga : Promise.resolve([])).then(async items => {
 		const entries = await Promise.all(items.map(async item => ['manga:' + item.id, await mangaHeroArt(item).catch(() => null)] as const));
 		const backdrops: Record<string, string> = {};
 		const logos: Record<string, string> = {};
@@ -42,9 +44,16 @@ export const load: PageServerLoad = async () => {
 		}
 		return { backdrops, logos };
 	}).catch(() => ({ backdrops: {} as Record<string, string>, logos: {} as Record<string, string> }));
-	const mangaItems = Promise.all([manga, mangaArtWork]).then(([items, art]) => items.map(item => {
+	const hrefOf = (item: Awaited<typeof manga>[number]) =>
+		withBack(mangaHref(item.names[0] ?? item.title, item.year, undefined, undefined, undefined, item.id), '/new');
+	// The row needs names and covers only: it used to wait for the slideshow's wide pictures too.
+	const mangaItems = manga.then(items => items.map(item => ({
+		key: 'manga:' + item.id, title: item.title, year: item.year, poster: item.cover, fallback: item.fallbackCover, href: hrefOf(item)
+	})));
+	// The slideshow's, when it's set to Comics (picking it there loads the page again).
+	const mangaHeroItems = mode !== 'comics' ? Promise.resolve([]) : Promise.all([manga, mangaArtWork]).then(([items, art]) => items.map(item => {
 		const key = 'manga:' + item.id;
-		const href = withBack(mangaHref(item.names[0] ?? item.title, item.year, undefined, undefined, undefined, item.id), '/new');
+		const href = hrefOf(item);
 		return {
 			key, title: item.title, year: item.year, poster: item.cover, fallback: item.fallbackCover,
 			backdrop: art.backdrops[key] ?? item.banner,
@@ -52,8 +61,7 @@ export const load: PageServerLoad = async () => {
 			hasLogo: !!art.logos[key],
 			href, infoHref: href, readHref: href + '&read=1', tag: item.kind ?? 'Manga', overview: item.description
 		};
-	}));
-	const mangaHeroItems = mangaItems.then(items => {
+	})).then(items => {
 		const crisp = items.filter(item => item.hasTmdbBackdrop);
 		const pool = crisp.length >= 4 ? crisp : items.filter(item => item.backdrop);
 		return [...pool].sort((a, b) =>
@@ -62,9 +70,6 @@ export const load: PageServerLoad = async () => {
 			|| Number(b.hasLogo) - Number(a.hasLogo)
 		);
 	});
-	const mangaLogos: Promise<Record<string, string | undefined>> = settings.homeLogos === '0'
-		? Promise.resolve({})
-		: mangaArtWork.then(art => art.logos);
 	const emptyArt = { backdrops: {} as Record<string, string>, logos: {} as Record<string, string> };
 	const heroArtWork = mode === 'comics'
 		? mangaArtWork
@@ -95,12 +100,13 @@ export const load: PageServerLoad = async () => {
 	const yoursWithManga = withMangaUpdates(data.yours, readingWork);
 	return {
 		...data,
+		// December and early January: a look back at the year.
+		wrapped: wrappedOffer(),
 		yours: yoursWithManga,
 		hiddenTokens: hiddenTokensFor(currentProfile()),
 		continueReading: readingWork,
 		mangaItems,
 		mangaHeroItems,
-		mangaLogos,
 		initialHeroBackdrops: initialArt?.backdrops ?? {},
 		initialHeroLogos: settings.homeLogos === '0' ? {} : (initialArt?.logos ?? {}),
 		heroBackdrops,

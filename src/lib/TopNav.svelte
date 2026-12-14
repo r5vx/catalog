@@ -20,7 +20,7 @@
 	const onHome = $derived(page.url.pathname === '/new');
 	const onLibrary = $derived(
 		page.url.pathname === '/' ||
-		/^\/(orders|notes)(\/|$)/.test(page.url.pathname)
+		/^\/(orders|lists|notes)(\/|$)/.test(page.url.pathname)
 	);
 
 	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);

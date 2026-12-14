@@ -518,7 +518,7 @@
 					<span class="stat"><strong>{displayStreak}</strong> {daily ? 'day streak' : 'streak'}</span>
 					{#if !daily && !multipleChoice}<span class="stat" title="3 for the first guess, 2 for the second, 1 for the third"><strong>{score}</strong> score</span>{/if}
 					{#if displayBest}<span class="stat faint">best {displayBest}</span>{/if}
-					<FriendTopScore board={`${daily ? 'anisong-day|easy' : `anisong|${level}`}|${mode}`} />
+					<FriendTopScore board={`${daily ? 'anisong-day|easy' : `anisong|${level}`}|${mode}`} best={displayBest} />
 				</div>
 				<VolumeSlider {player} />
 			</div>
@@ -616,7 +616,7 @@
 										{#each suggestions as name, i (name.id)}
 											<li role="option" aria-selected={i === highlighted}>
 												<button type="button" class:highlighted={i === highlighted} onmouseenter={() => (highlighted = i)} onclick={() => send(name.id, name.name)}>
-													<span>{name.name}</span>
+													<span data-no-translate>{name.name}</span>
 													{#if name.other}<span class="by">{name.other}</span>{/if}
 												</button>
 											</li>

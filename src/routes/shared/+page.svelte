@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { statusLabel, sortBadge } from '$lib/constants';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { nameMatches } from '$lib/searchKey';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -221,8 +222,6 @@
 	}
 
 	const rows = $derived.by(() => {
-		const needle = search.trim().toLowerCase();
-
 		const kept = (share?.titles ?? [])
 			.map((title) => ({ ...title, owned: isMine(title) }))
 			.filter(
@@ -230,7 +229,7 @@
 					(!category || row.category === category) &&
 					(show !== 'new' || !row.owned) &&
 					(show !== 'both' || row.owned) &&
-					(!needle || row.title.toLowerCase().includes(needle))
+					nameMatches(row.title, search)
 			);
 
 		if (sort === 'title') return kept.sort((a, b) => a.title.localeCompare(b.title));
@@ -365,9 +364,9 @@
 					{/if}
 
 					{#if link(row)}
-						<a href={link(row)} class="name">{row.title}</a>
+						<a href={link(row)} class="name" data-no-translate>{row.title}</a>
 					{:else}
-						<h2 class="name">{row.title}</h2>
+						<h2 class="name" data-no-translate>{row.title}</h2>
 					{/if}
 
 					<p class="sub faint tabular">

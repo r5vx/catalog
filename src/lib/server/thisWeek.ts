@@ -1,16 +1,20 @@
 /**
- * This week (/new): what came out in the last seven days, and what's coming in the next seven.
+ * Home (/new): what's out, what's popular, and what's coming in the next seven days.
  *
  *   - Your shows: library shows still airing, with an episode out in the last 7 days or due in
  *     the next 7 (TMDB's last/next episode, asked per show and kept 6 hours);
  *   - Anime: every episode that aired this week (AniList's airing schedule), most popular first,
  *     laid out by day;
- *   - New to stream / In cinemas: films released this week in this country (TMDB's release
- *     kinds: digital or disc, and cinema), most popular first;
- *   - New shows: series whose first episode aired this week;
+ *   - Popular right now: what most people are watching, new or not (TMDB's trending of the week);
+ *   - New to stream / In cinemas: films of the last six weeks people have heard of (TMDB's release
+ *     kinds: digital or disc, and cinema), best known first;
+ *   - New shows and seasons: the same for series, with well-known ones back for a new season;
  * Every list is kept a few hours, so opening the page again is instant.
  */
-import { getOrderCache, saveOrderCache, followedShows, tvLibrary } from './db/queries';
+import { getOrderCache, followedShows, tvLibrary } from './db/queries';
+import { kept } from './kept';
+import { lastAndNext } from './releaseDates';
+import { freshness, mostKnown, type Rank } from './wellKnown';
 import { tmdbGet } from './metadata/tmdb';
 import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
 import { watchRegion } from './metadata/providers';
@@ -59,15 +63,6 @@ async function eachLimited<T>(things: T[], size: number, fn: (thing: T) => Promi
 	await Promise.all(Array.from({ length: Math.min(size, things.length) }, worker));
 }
 
-/** A kept answer, or a new one (kept `hours`); a failed ask (null) isn't kept. */
-async function kept<T>(key: string, hours: number, make: () => Promise<T | null>, canKeep = (_value: T) => true, options: { stale?: boolean } = {}): Promise<T | null> {
-	const hit = getOrderCache(key);
-	if (hit && Date.now() - hit.at < hours * HOUR) return hit.value as T;
-	const value = await make().catch(() => null);
-	if (value !== null && canKeep(value)) saveOrderCache(key, value, Date.now());
-	return value ?? (options.stale === false ? null : ((hit?.value as T) ?? null));
-}
-
 const tmdbHref = (kind: 'movie' | 'tv', id: number) => `/title/tmdb/${encodeURIComponent(`${kind}:${id}`)}`;
 
 type TmdbListItem = {
@@ -81,6 +76,7 @@ type TmdbListItem = {
 	backdrop_path?: string | null;
 	overview?: string;
 	popularity?: number;
+	vote_count?: number;
 	original_language?: string;
 	genre_ids?: number[];
 };
@@ -148,7 +144,7 @@ function fromTmdb(kind: 'movie' | 'tv', r: TmdbListItem, what: string): WeekItem
 }
 
 type FilmDates = { results: { iso_3166_1: string; release_dates: { type: number; release_date: string }[] }[] };
-const filmDates = (id: string) => kept(`week-film-dates|${id}`, 6, () => tmdbGet<FilmDates>(`/movie/${id}/release_dates`), undefined, { stale: false });
+const filmDates = (id: string) => kept(`week-film-dates|${id}`, 24, () => tmdbGet<FilmDates>(`/movie/${id}/release_dates`), undefined, { stale: false });
 const firstRelease = (releases: FilmDates, types: number[], region?: string) => releases.results
 	.filter((r) => !region || r.iso_3166_1 === region)
 	.flatMap((r) => r.release_dates)
@@ -157,58 +153,131 @@ const firstRelease = (releases: FilmDates, types: number[], region?: string) => 
 	.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
 	.sort()[0];
 
-/** First digital/disc release anywhere, or first cinema release in the watch region. */
-export function newFilms(types: '4|5' | '2|3'): Promise<WeekItem[] | null> {
-	const w = weekWindow();
-	const region = watchRegion();
-	return kept(`week-films-first|${types}|${region}|${w.today}`, 6, async () => {
-		const answer = await tmdbGet<{ results: TmdbListItem[] }>('/discover/movie', {
-			...(types === '2|3' ? { region } : {}),
-			with_release_type: types,
-			'release_date.gte': w.start,
-			'release_date.lte': w.today,
-			sort_by: 'popularity.desc',
-			include_adult: 'false',
-			'vote_count.gte': types === '4|5' ? '5' : '0'
-		});
-		if (!answer) return null;
-		const items = answer.results.filter((r) => r.poster_path).slice(0, 20).map((r) => fromTmdb('movie', r, types === '4|5' ? 'To stream' : 'In cinemas'));
-		const releaseTypes = types.split('|').map(Number);
-		const released = new Set<string>();
-		let failed = false;
-		const dateFor = async (item: WeekItem) => {
-			const id = item.key.split(':')[2];
-			const releases = await filmDates(id);
-			if (!releases) {
-				failed = true;
-				return;
-			}
-			const date = firstRelease(releases, releaseTypes, types === '2|3' ? region : undefined);
-			if (date && date >= w.start && date <= w.today) {
-				item.date = date;
-				released.add(item.key);
-			}
-		};
-		await eachLimited(items, 6, dateFor);
-		return failed ? null : items.filter((item) => released.has(item.key));
-	}, undefined, { stale: false });
+/**
+ * How far back "new" goes. One week alone often has nothing most people have heard of: on 2026-12-13
+ * five of the slideshow's eight had a dozen votes or fewer, weeks after a Hunger Games film came out.
+ */
+const NEW_FILM_DAYS = 45;
+const NEW_SHOW_DAYS = 60;
+
+const daysAgo = (days: number) => {
+	const now = new Date();
+	return day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
+};
+
+type Page = { results: TmdbListItem[] };
+const released = (r: TmdbListItem) => {
+	const date = r.release_date ?? r.first_air_date ?? '';
+	return Boolean(date) && date <= day(new Date());
+};
+/** Several pages of one TMDB list as one; null when its first page didn't come. */
+async function listOf(path: string, params: Record<string, string>, pages: number): Promise<TmdbListItem[] | null> {
+	const got = await Promise.all(Array.from({ length: pages }, (_, i) => tmdbGet<Page>(path, { ...params, page: String(i + 1) })));
+	return got[0] ? got.flatMap((page) => page?.results ?? []).filter((r) => r.poster_path) : null;
 }
 
-/** Series whose first episode aired this week (not news or talk shows). */
-export function newShows(): Promise<WeekItem[] | null> {
-	const w = weekWindow();
-	return kept(`week-shows|${w.today}`, 6, async () => {
-		const answer = await tmdbGet<{ results: TmdbListItem[] }>('/discover/tv', {
-			'first_air_date.gte': w.start,
-			'first_air_date.lte': w.today,
-			sort_by: 'popularity.desc',
-			without_genres: '10763,10767',
-			include_adult: 'false'
-		});
-		if (!answer) return null;
-		return answer.results.filter((r) => r.poster_path && r.backdrop_path).slice(0, 20).map((r) => fromTmdb('tv', r, 'Premiere'));
-	});
+/** The 60 films and 60 shows most looked at on TMDB this week, in their order. */
+const trending = () =>
+	kept('home-trending-v1', 6, async () => {
+		const [movie, tv] = await Promise.all([listOf('/trending/movie/week', {}, 3), listOf('/trending/tv/week', {}, 3)]);
+		return movie && tv ? { movie, tv } : null;
+	}, undefined, { behind: 72 });
+async function rankIn(kind: 'movie' | 'tv'): Promise<Rank> {
+	const places = new Map((await trending())?.[kind].map((r, i) => [r.id, i]));
+	return (id) => places.get(id);
 }
+
+const byStanding = (items: WeekItem[], most: number) => items.sort((a, b) => b.popularity - a.popularity).slice(0, most);
+
+/**
+ * Films people know that came out in the last six weeks: to stream (first digital or disc release
+ * anywhere), or in this country's cinemas and nowhere else yet. The best known first, newer ones
+ * ahead of older ones as well known (wellKnown.ts).
+ */
+export function newFilms(types: '4|5' | '2|3'): Promise<WeekItem[] | null> {
+	const region = watchRegion();
+	const cinema = types === '2|3';
+	return kept(`home-films-v1|${types}|${region}`, 6, async () => {
+		const today = day(new Date());
+		const since = daysAgo(NEW_FILM_DAYS);
+		const [rank, found] = await Promise.all([
+			rankIn('movie'),
+			listOf('/discover/movie', {
+				...(cinema ? { region } : { 'vote_count.gte': '10' }),
+				with_release_type: types,
+				'release_date.gte': since,
+				'release_date.lte': today,
+				sort_by: 'popularity.desc',
+				include_adult: 'false'
+			}, 3)
+		]);
+		if (!found) return null;
+		const items: WeekItem[] = [];
+		let failed = 0;
+		const known = mostKnown(found, rank).slice(0, 48);
+		await eachLimited(known, 8, async ({ title, fame }) => {
+			const releases = await filmDates(String(title.id));
+			if (!releases) return void failed++;
+			// (Its first release: an old film back in cinemas, or on a new disc, isn't new.)
+			const date = firstRelease(releases, cinema ? [2, 3] : [4, 5], cinema ? region : undefined);
+			if (!date || date < since || date > today) return;
+			const home = cinema ? firstRelease(releases, [4, 5]) : undefined;
+			if (home && home <= today) return;
+			items.push({ ...fromTmdb('movie', title, cinema ? 'In cinemas' : 'To stream'), date, popularity: fame + freshness(date, NEW_FILM_DAYS) });
+		});
+		return failed > known.length / 3 ? null : byStanding(items, 20);
+	}, undefined, { behind: 72 });
+}
+
+/** The season a show is in now, and the day it started. */
+const seasonNow = (id: number) =>
+	kept(`home-season|${id}`, 12, async () => {
+		const d = await tmdbGet<{ last_episode_to_air: { season_number: number } | null; seasons?: { season_number: number; air_date: string | null }[] }>(`/tv/${id}`);
+		const number = d?.last_episode_to_air?.season_number ?? 0;
+		return d ? { number, date: d.seasons?.find((s) => s.season_number === number)?.air_date ?? '' } : null;
+	});
+
+/**
+ * Shows people know that started in the last two months, and well-known ones back with a new season
+ * in that time (not news or talk shows).
+ */
+export function newShows(): Promise<WeekItem[] | null> {
+	return kept('home-shows-v1', 6, async () => {
+		const today = day(new Date());
+		const since = daysAgo(NEW_SHOW_DAYS);
+		const list = { sort_by: 'popularity.desc', without_genres: '10763,10767', include_adult: 'false' };
+		const [rank, started, airing] = await Promise.all([
+			rankIn('tv'),
+			listOf('/discover/tv', { ...list, 'first_air_date.gte': since, 'first_air_date.lte': today }, 3),
+			listOf('/discover/tv', { ...list, 'air_date.gte': daysAgo(10), 'air_date.lte': today, 'first_air_date.lte': since, 'vote_count.gte': '50' }, 3)
+		]);
+		if (!started || !airing) return null;
+		const standing = (date: string, fame: number) => fame + freshness(date, NEW_SHOW_DAYS);
+		const items = mostKnown(started, rank).map(({ title, fame }) => ({ ...fromTmdb('tv', title, 'New show'), popularity: standing(title.first_air_date ?? '', fame) }));
+		const have = new Set(items.map((item) => item.key));
+		await eachLimited(mostKnown(airing, rank, 4).slice(0, 48), 8, async ({ title, fame }) => {
+			const season = await seasonNow(title.id);
+			if (!season?.date || season.number < 2 || season.date < since || season.date > today || have.has(`tmdb:tv:${title.id}`)) return;
+			items.push({ ...fromTmdb('tv', title, `Season ${season.number}`), date: season.date, popularity: standing(season.date, fame) });
+		});
+		return byStanding(items, 24);
+	}, undefined, { behind: 72 });
+}
+
+/** What most people are watching this week, new or not: a film and a show in turn, in TMDB's trending order. */
+export async function popularNow(): Promise<WeekItem[] | null> {
+	const lists = await trending();
+	if (!lists) return null;
+	const [films, shows] = (['movie', 'tv'] as const).map((kind) => {
+		const place = new Map(lists[kind].map((r, i) => [r.id, i]));
+		return mostKnown(lists[kind].filter(released), (id) => place.get(id), POPULAR)
+			.sort((a, b) => place.get(a.title.id)! - place.get(b.title.id)!)
+			.map(({ title, fame }) => ({ ...fromTmdb(kind, title, kind === 'movie' ? 'Movie' : 'TV'), popularity: fame }));
+	});
+	return Array.from({ length: Math.max(films.length, shows.length) }, (_, i) => [films[i], shows[i]]).flat().filter((item) => item !== undefined);
+}
+/** (Above wellKnown.ts's KNOWN: every title is in the trending list already, so being in it says less.) */
+const POPULAR = 3.6;
 
 /* ------------------------------------------------------------ anime by day */
 
@@ -389,8 +458,7 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 				popularity: d.popularity
 			};
 		};
-		const last = d.last_episode_to_air;
-		const next = d.next_episode_to_air;
+		const { last, next } = await lastAndNext(show.tmdb, d.last_episode_to_air, d.next_episode_to_air);
 		if (last?.air_date && last.air_date >= w.start && last.air_date <= w.today) out.push(item(last));
 		if (next?.air_date && next.air_date > w.today && next.air_date <= w.ahead) soon.push(item(next));
 	};

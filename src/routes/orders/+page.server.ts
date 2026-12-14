@@ -2,9 +2,12 @@ import { myWatchOrders } from '$lib/server/db/queries';
 import { libraryHeaderData } from '$lib/server/libraryHeader';
 import { resolveOrder, warmFranchiseSuggestions, counts, isFinished } from '$lib/server/watchOrders';
 import { titleProgress } from '$lib/orderProgress';
+import { myLists } from '$lib/server/myLists';
+import { onlineConnected } from '$lib/server/online';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = () => {
+export const load: PageServerLoad = ({ depends }) => {
+	depends('catalog:lists');
 	const mine = myWatchOrders();
 	warmFranchiseSuggestions();
 
@@ -30,6 +33,9 @@ export const load: PageServerLoad = () => {
 
 	return {
 		...libraryHeaderData(),
+		// Your own lists, above the franchises (friends' are asked for by the page).
+		lists: myLists(),
+		online: onlineConnected(),
 		mine,
 		franchises: lookingUp
 	};

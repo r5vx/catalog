@@ -26,7 +26,7 @@
 			{/if}
 			<span class="words">
 				<span class="label">Now playing</span>
-				<span class="name">{kept.title}{#if episode}<span class="ep"> · {episode}</span>{/if}</span>
+				<span class="name" data-no-translate>{kept.title}{#if episode}<span class="ep"> · {episode}</span>{/if}</span>
 			</span>
 		</button>
 		<button type="button" class="close" onclick={letGo} title="Close the video" aria-label="Close the video">

@@ -1,4 +1,5 @@
 import { error, json } from '@sveltejs/kit';
+import { allListsSoon } from '$lib/server/listsOnline';
 import { clearSharedVisibility, cloud, keepMe, myAccount, computerName, connectOnline, disconnectOnline, noteStopped, lastSync, noteWatchingMore, onlineConnected, onlineJoined, onlineSwitches, setHiddenFromFriends, setStatus, setSyncProfile, syncNow, syncProfiles, tryOwnerKey } from '$lib/server/online';
 import { forgetOwner, isOwner, rememberOwner } from '$lib/server/ownerSession';
 import { updateSettings } from '$lib/server/settings';
@@ -97,6 +98,8 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 			...('hideButton' in body ? { onlineHideButton: body.hideButton === true ? '1' : undefined } : {})
 		});
 		if (body.share === false) void clearSharedVisibility();
+		// Public lists go and come back with it.
+		if ('share' in body) allListsSoon();
 		return json({ ok: true });
 	}
 	if (body.action === 'hideTitle') {

@@ -3,6 +3,7 @@ import { withNextAir } from '$lib/server/nextAirs';
 import { continueWatchingWithPosters } from '$lib/server/continueWatching';
 import { browseShelves } from '$lib/server/metadata';
 import { continueTitleLink } from '$lib/server/tvLinks';
+import { wrappedOffer } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -17,6 +18,7 @@ export const load: PageServerLoad = async () => {
 	return {
 		continueWatching: continuing.map((item, i) => ({ ...item, link: links[i] })),
 		library,
+		wrapped: wrappedOffer(),
 		shelves: browseShelves().catch(() => [])
 	};
 };

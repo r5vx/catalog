@@ -112,7 +112,7 @@
 						{/if}
 					</div>
 					<div class="info">
-						<span class="name">{result.title}</span>
+						<span class="name" data-no-translate>{result.title}</span>
 						<span class="facts faint tabular">
 							{result.year ?? '—'} · {result.kind}
 							{#if result.episodesTotal}· {result.episodesTotal} eps{/if}

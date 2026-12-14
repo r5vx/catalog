@@ -9,12 +9,18 @@
  * video server's links being short-lived; a "no" 6 hours), and a lookup under way is shared —
  * two TVs starting the same thing, or the Watch button and the player, wait on the one.
  *
+ * Its servers' copies of one film can be very different, and the first to answer isn't always the best
+ * one (see "its servers" below).
+ *
  * Its video server (sun.paleoak.top at the time) wants movy's address as Referer, so the video
  * comes through Catalog's relay (/api/watch/relay). Ordinary H.264 up to 1080p, 5 s pieces.
  * Only in the desktop app: elsewhere (npm run dev) Movy never has anything.
  */
 import type { FileOption } from '../showbox';
+import { getOrderCache, saveOrderCache } from '../db/queries';
 import { electronMovyFind } from '../electron-fetch';
+import { tmdbGet } from '../metadata/tmdb';
+import { playlistFacts, type PlaylistFacts } from '../playlistFacts';
 import { trustVideoHost } from '../relayHosts';
 import { noteSourceAnswer } from '../sourceAnswers';
 
@@ -29,17 +35,18 @@ export const MOVY_HEADERS = { 'User-Agent': UA, Referer: `${SITE}/` };
 export type MovyDub = 'es' | 'fr' | 'de' | 'hi';
 export const MOVY_DUB_NAMES: Record<MovyDub, string> = { es: 'Spanish', fr: 'French', de: 'German', hi: 'Hindi' };
 
-type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number; dub?: MovyDub };
+/** `server`: that one of its servers' copy ("oakland"). Without it, the best one known, else the first to answer. */
+type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number; dub?: MovyDub; server?: string };
 
-/** A Movy copy's share key: `movy:<tv|movie>:<TMDB id>:<season>:<episode>[:<dub language>]`. */
+/** A Movy copy's share key: `movy:<tv|movie>:<TMDB id>:<season>:<episode>[:<dub language>|:@<server>]`. */
 export function movyShareKey(what: What): string {
-	return `movy:${what.type}:${what.id}:${what.season}:${what.episode}${what.dub ? `:${what.dub}` : ''}`;
+	return `movy:${what.type}:${what.id}:${what.season}:${what.episode}${what.dub ? `:${what.dub}` : what.server ? `:@${what.server}` : ''}`;
 }
 
 export function parseMovyShareKey(shareKey: string): What | null {
-	const m = shareKey.match(/^movy:(tv|movie):(\d+):(\d+):(\d+)(?::(es|fr|de|hi))?$/);
+	const m = shareKey.match(/^movy:(tv|movie):(\d+):(\d+):(\d+)(?::(es|fr|de|hi)|:@([a-z]{2,20}))?$/);
 	if (!m) return null;
-	return { type: m[1] as 'tv' | 'movie', id: Number(m[2]), season: Number(m[3]), episode: Number(m[4]), ...(m[5] ? { dub: m[5] as MovyDub } : {}) };
+	return { type: m[1] as 'tv' | 'movie', id: Number(m[2]), season: Number(m[3]), episode: Number(m[4]), ...(m[5] ? { dub: m[5] as MovyDub } : {}), ...(m[6] ? { server: m[6] } : {}) };
 }
 
 /** Movy's copy of a film or episode (fid -5). Listed after the other sources' copies. */
@@ -56,7 +63,144 @@ export function movyDubCopy(what: What, dub: MovyDub): FileOption {
 const pageFor = (what: What) =>
 	what.type === 'tv' ? `${SITE}/tv/${what.id}/${what.season}/${what.episode}?play=true` : `${SITE}/movie/${what.id}?play=true`;
 
-const known = new Map<string, { at: number; url: string | null }>();
+const known = new Map<string, { at: number; url: string | null; server?: string }>();
+
+/* ------------------------------------------------ its servers */
+
+/*
+ * Movy has thirteen servers with the original sound, and its player stays on the first that answers.
+ * Wildwood's first two had a copy 123 minutes long, the film being 130, while four others had the whole
+ * one, three in 1080p (a friend's report, 2026-12-13). So once the first has answered, and is playing, the rest
+ * are looked at in the same hidden page (electron/main.cjs, lookAtTheRest), and how long and how sharp
+ * each copy is, is read from its playlist. The best is what Movy plays from then on: here, kept for a few
+ * days, and in the player, which moves to it when the one playing is clearly worse (/api/watch/movy-servers).
+ *
+ * Only for something played, or about to be (a film's page open that only Movy has): a Watch button's
+ * check stops at the first answer, as most titles have another source.
+ */
+type Found = { server: string; url: string };
+type Served = PlaylistFacts & { server: string };
+const SERVERS_KEPT = 3 * 24 * 60 * MINUTE;
+const serversKey = (shareKey: string) => `movy-servers|${shareKey}`;
+/** Those being looked at now, by the copy's share key. */
+const looking = new Map<string, Promise<Served[]>>();
+/** Which server's copy was last handed out for a share key without one. */
+const handedOut = new Map<string, string>();
+
+function keptServers(shareKey: string): Served[] | null {
+	const kept = getOrderCache(serversKey(shareKey));
+	return kept && Date.now() - kept.at < SERVERS_KEPT ? (kept.value as Served[]) : null;
+}
+
+/** How good a copy is, in Mbps: a smaller picture counts for less, one whose size isn't known for a little less. */
+const worth = (copy: Served) => Math.min(copy.mbps, 10) * (copy.height >= 1000 ? 1 : copy.height >= 700 ? 0.6 : copy.height ? 0.25 : 0.85);
+
+/**
+ * The copies that are the whole thing: as long as TMDB says it is, or when none is (another cut, or TMDB
+ * doesn't know), as long as most of them are. One minutes short is cut, or filmed in a cinema.
+ */
+function wholeOnes(copies: Served[], runtime: number): Served[] {
+	const near = (length: number) => copies.filter((copy) => Math.abs(copy.minutes - length) <= Math.max(2, length * 0.035));
+	const byTmdb = runtime ? near(runtime) : [];
+	if (byTmdb.length) return byTmdb;
+	const lengths = copies.map((copy) => copy.minutes).sort((a, b) => a - b);
+	return near(lengths[Math.floor(lengths.length / 2)]);
+}
+
+/** The one to play: the first to answer (its own choice), unless another is clearly better. HEVC only when there's nothing else. */
+function bestOf(copies: Served[], first: string, runtime: number): Served | undefined {
+	const plain = copies.filter((copy) => !copy.hevc);
+	const whole = wholeOnes(plain.length ? plain : copies, runtime);
+	const best = [...whole].sort((a, b) => worth(b) - worth(a))[0];
+	const started = whole.find((copy) => copy.server === first);
+	return started && best && worth(best) < worth(started) * 1.4 ? started : best;
+}
+
+async function runtimeOf(what: What): Promise<number> {
+	if (what.type !== 'movie') return 0;
+	return (await tmdbGet<{ runtime?: number | null }>(`/movie/${what.id}`))?.runtime || 0;
+}
+
+/** A server's copy that had to be asked for again at once isn't playing: the next best goes before it. */
+function putLast(shareKey: string, server: string): void {
+	const copies = keptServers(shareKey);
+	if (!copies || copies.length < 2 || copies[0].server !== server) return;
+	saveOrderCache(serversKey(shareKey), [...copies.slice(1), copies[0]], Date.now());
+}
+
+/** Notes that the rest are being looked at, for `movyServers` to wait on. */
+function lookingAt(shareKey: string, what: What, rest: Promise<Found[]>): Promise<Served[]> {
+	const late = new Promise<Found[]>((done) => setTimeout(() => done([]), 45_000).unref?.());
+	const work = Promise.race([rest, late]).then((all) => (all.length ? noteServers(shareKey, what, all) : [])).catch((): Served[] => []);
+	looking.set(shareKey, work);
+	void work.finally(() => setTimeout(() => looking.get(shareKey) === work && looking.delete(shareKey), 5000).unref?.());
+	return work;
+}
+
+/** Looks at what each server that has it gave, keeps that, and makes the best the one Movy plays next time. */
+async function noteServers(shareKey: string, what: What, found: Found[]): Promise<Served[]> {
+	const copies = (await Promise.all(found.map(async ({ server, url }): Promise<Served[]> => {
+		trustVideoHost(url, 'movy');
+		known.set(movyShareKey({ ...what, server }), { at: Date.now(), url, server });
+		const facts = await playlistFacts(url, MOVY_HEADERS).catch(() => null);
+		return facts?.minutes ? [{ server, ...facts }] : [];
+	}))).flat();
+	if (!copies.length) return [];
+	const best = bestOf(copies, found[0].server, await runtimeOf(what));
+	const sorted = [...copies].sort((a, b) => Number(b === best) - Number(a === best) || worth(b) - worth(a));
+	saveOrderCache(serversKey(shareKey), sorted, Date.now());
+	const url = best && found.find((one) => one.server === best.server)?.url;
+	if (best && url) known.set(shareKey, { at: Date.now(), url, server: best.server });
+	return sorted;
+}
+
+export type MovyServers = {
+	/** The server whose copy was started, and the best one, when that's clearly better. */
+	playing: string;
+	better: string;
+	/** The copies are of one length: moving between them keeps the place. */
+	sameLength: boolean;
+	copies: (FileOption & { mbps: number; minutes: number; height: number })[];
+};
+
+/**
+ * Movy's copies of something, one a server, best first; waits for them to be looked at, when that's going
+ * on. `address`: the playlist being played, to tell whose it is. `look`: they're looked at now if they
+ * haven't been (its link came from a Watch button's check).
+ */
+export async function movyServers(shareKey: string, address = '', look = Boolean(address)): Promise<MovyServers | null> {
+	const what = parseMovyShareKey(shareKey);
+	if (!what || what.dub || what.server) return null;
+	let copies = (await looking.get(shareKey)) ?? keptServers(shareKey);
+	if (!copies && look) {
+		const rest = new Promise<Found[]>((done) => {
+			void electronMovyFind(pageFor(what), undefined, 'movy', undefined, { onServers: done }).then(({ url }) => !url && done([]));
+		});
+		copies = await lookingAt(shareKey, what, rest);
+	}
+	if (!copies?.length) return null;
+	const its = copies.find((copy) => known.get(movyShareKey({ ...what, server: copy.server }))?.url === address)?.server;
+	const playing = its ?? handedOut.get(shareKey) ?? copies[0].server;
+	const now = copies.find((copy) => copy.server === playing);
+	// (Servers with the very same file: one of them is enough to pick from.)
+	const seen = new Set<string>();
+	const different = copies.filter((copy) => {
+		const file = `${copy.height}|${copy.mbps}|${Math.round(copy.minutes)}`;
+		return !seen.has(file) && seen.add(file);
+	});
+	return {
+		playing,
+		better: copies[0].server === playing ? '' : copies[0].server,
+		sameLength: !now || Math.abs(now.minutes - copies[0].minutes) < 1,
+		copies: different.map((copy) => ({
+			fid: -500 - [...copy.server].reduce((n, letter) => (n * 31 + letter.charCodeAt(0)) % 9000, 7),
+			quality: copy.height >= 1000 ? '1080p' : copy.height >= 700 ? '720p' : copy.height ? '480p' : 'HD',
+			name: copy.server.replace(/^./, (letter) => letter.toUpperCase()), size: '', source: 'Movy', ...(copy.hevc ? { hevc: true } : {}),
+			shareKey: movyShareKey({ ...what, server: copy.server }),
+			mbps: copy.mbps, minutes: copy.minutes, height: copy.height
+		}))
+	};
+}
 
 /**
  * Lookups take turns, two at a time (each is a page open on the computer for up to 50 s).
@@ -114,9 +258,30 @@ function done(lookup: Lookup) {
 /**
  * The video playlist for a Movy copy, or null when Movy hasn't got it (or didn't answer in
  * time — not kept then, so it's asked again next time). `wanted`: only for the Watch button's
- * check; without it, the lookup is for something about to play.
+ * check; without it, the lookup is for something about to play, and Movy's other servers are looked at
+ * too, after the answer.
  */
-export function movyStream(shareKey: string, fresh = false, wanted?: Wanted): Promise<string | null> {
+export async function movyStream(shareKey: string, fresh = false, wanted?: Wanted): Promise<string | null> {
+	const url = await found(shareKey, fresh, wanted);
+	const server = known.get(shareKey)?.server;
+	if (url && server) {
+		if (handedOut.size > 300) handedOut.delete(handedOut.keys().next().value!);
+		handedOut.set(shareKey, server);
+	}
+	return url;
+}
+
+/**
+ * What a Movy copy's pieces are kept under on this computer (episodeDownloads.ts): with the server they
+ * came from. Under Movy's name alone, one server's pieces were played into another's playlist.
+ */
+export function movyCopyName(shareKey: string): string {
+	const what = parseMovyShareKey(shareKey);
+	const server = handedOut.get(shareKey);
+	return what && !what.dub && !what.server && server ? movyShareKey({ ...what, server }) : shareKey;
+}
+
+function found(shareKey: string, fresh: boolean, wanted: Wanted | undefined): Promise<string | null> {
 	const what = parseMovyShareKey(shareKey);
 	if (!what) return Promise.resolve(null);
 	const kept = known.get(shareKey);
@@ -124,6 +289,7 @@ export function movyStream(shareKey: string, fresh = false, wanted?: Wanted): Pr
 		const age = Date.now() - kept.at;
 		if (kept.url ? age < 40 * MINUTE : age < 6 * 60 * MINUTE) return Promise.resolve(kept.url);
 	}
+	if (kept?.server && fresh && Date.now() - kept.at < 30 * MINUTE) putLast(shareKey, kept.server);
 	const under = asking.get(shareKey);
 	if (under) {
 		// About to play, and a check of the same thing is already on it: it becomes urgent.
@@ -151,12 +317,12 @@ export function movyStream(shareKey: string, fresh = false, wanted?: Wanted): Pr
 				const watch = setInterval(() => {
 					if (!lookup.wanted.keep()) controller.abort('not wanted');
 				}, 1000);
-				const found = await lookUp(shareKey, what, controller.signal);
+				const answer = await lookUp(shareKey, what, controller.signal, lookup.urgent);
 				clearInterval(watch);
 				done(lookup);
 				// Made way for something about to play: back in line.
 				if (controller.signal.aborted && controller.signal.reason === MADE_WAY) continue;
-				return found;
+				return answer;
 			}
 		} finally {
 			asking.delete(shareKey);
@@ -166,25 +332,36 @@ export function movyStream(shareKey: string, fresh = false, wanted?: Wanted): Pr
 	return lookup.result;
 }
 
-function lookUp(shareKey: string, what: What, signal: AbortSignal): Promise<string | null> {
-	return electronMovyFind(pageFor(what), signal, 'movy', what.dub).then(({ url, error }) => {
-		if (url) {
-			// Its server (and those its playlists name) may now be fetched through the relay.
-			trustVideoHost(url, 'movy');
-			known.set(shareKey, { at: Date.now(), url });
-			if (!what.dub) noteSourceAnswer('Movy', what, true);
-			return url;
-		}
-		// Every one of its servers said no: kept 6 hours, and its copies aren't listed for it for a
-		// while (sourceAnswers.ts). Too slow to answer: tried again after 10 minutes. Anything else
-		// (called off, not in the desktop app): not kept.
-		if (error === 'none') {
-			known.set(shareKey, { at: Date.now(), url: null });
-			if (!what.dub) noteSourceAnswer('Movy', what, false);
-		}
-		if (error === 'timeout') known.set(shareKey, { at: Date.now() - 6 * 60 * MINUTE + 10 * MINUTE, url: null });
-		return null;
-	});
+async function lookUp(shareKey: string, what: What, signal: AbortSignal, look: boolean): Promise<string | null> {
+	const any = !what.dub && !what.server;
+	const best = any ? keptServers(shareKey)?.[0]?.server : undefined;
+	/** Every server that has it, some seconds after the first. */
+	let heard: ((found: Found[]) => void) | undefined;
+	const rest = any && look && !best ? new Promise<Found[]>((done) => (heard = done)) : null;
+	let { url, error, server } = await electronMovyFind(pageFor(what), signal, 'movy', what.dub, { server: what.server ?? best, onServers: heard });
+	// (The best one the other day hasn't got it now: whichever has.)
+	if (!url && best && error !== 'cancelled') {
+		saveOrderCache(serversKey(shareKey), [], 0);
+		({ url, error, server } = await electronMovyFind(pageFor(what), signal, 'movy'));
+	}
+	if (url) {
+		// Its server (and those its playlists name) may now be fetched through the relay.
+		trustVideoHost(url, 'movy');
+		known.set(shareKey, { at: Date.now(), url, server });
+		if (!what.dub) noteSourceAnswer('Movy', what, true);
+		if (rest) void lookingAt(shareKey, what, rest);
+		return url;
+	}
+	// Every one of its servers said no: kept 6 hours, and its copies aren't listed for it for a
+	// while (sourceAnswers.ts). Too slow to answer: tried again after 10 minutes. Anything else
+	// (called off, not in the desktop app): not kept. (One server's "no" says nothing of the others'.)
+	if (error === 'none') {
+		known.set(shareKey, { at: Date.now(), url: null });
+		if (any) noteSourceAnswer('Movy', what, false);
+	}
+	if (error === 'timeout' && any) noteSourceAnswer('Movy', what, 'unsure');
+	if (error === 'timeout') known.set(shareKey, { at: Date.now() - 6 * 60 * MINUTE + 10 * MINUTE, url: null });
+	return null;
 }
 
 /** Whether Movy has a film or episode (the Watch button's check). */

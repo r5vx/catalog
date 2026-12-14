@@ -32,13 +32,15 @@ import {
 	type ShowboxResult
 } from './showbox';
 import { getOrderCache, saveOrderCache } from './db/queries';
-import { aniwaveFiles, aniwaveSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, anipmFiles, animesugeFiles, type AniwaveCopies } from './sources';
+import { aniwaveFiles, animeSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, anipmFiles, animesugeFiles, type AniwaveCopies } from './sources';
 import { vidriftCopies } from './sources/vidrift';
 import { archiveSeriesFiles } from './sources/archive';
+import { realDates } from './releaseDates';
 import { movyCopy } from './sources/movy';
 import { releaseParts, seriesHit, type SeriesHit } from '../release';
 import { confirmedVidfast, vidfastShareKey } from './sources/vidfast';
 import { confirmedRive } from './sources/rive';
+import { confirmedHydrahd } from './sources/hydrahd';
 import { debridCopies, debridSetting } from './sources/debrid';
 import { addonCopies, savedAddons } from './sources/addons';
 import { sourceHasNot } from './sourceAnswers';
@@ -49,6 +51,8 @@ import { xumoFiles, withXumo } from './sources/xumo';
 import { plexFiles, withPlex } from './sources/plex';
 import { plutoFiles, withPluto } from './sources/pluto';
 import { tubiFiles, withTubi } from './sources/tubi';
+import { nfbFiles } from './sources/nfb';
+import { arteFiles } from './sources/arte';
 import { timed, type ResolveTiming } from './resolveTiming';
 import { warmMalEpisodeLookup } from './metadata/skiptimes';
 
@@ -67,7 +71,8 @@ export function unasked(what: { type: 'tv' | 'movie'; id: number; season: number
 		...(sourceHasNot('7Movies', what) ? [] : vidriftCopies(what)),
 		...(sourceHasNot('Movy', what) ? [] : [movyCopy(what)]),
 		...confirmedVidfast(what),
-		...confirmedRive(what)
+		...confirmedRive(what),
+		...confirmedHydrahd(what)
 	];
 }
 
@@ -93,7 +98,7 @@ export type EpisodeList = { seasons: number[]; episodes: ListedEpisode[]; qualit
 
 export type TmdbSeason = { number: number; name: string; count: number; airDate: string | null };
 /** `anime`: Japanese animation, the shows other sources are asked about. */
-export type TmdbShow = { id: number; name: string; anime: boolean; poster: string | null; seasons: TmdbSeason[]; /** Its original language ("en", "ja"). */ language?: string };
+export type TmdbShow = { id: number; name: string; /** Its name in its own language (missing from answers kept before 4.16.1). */ original?: string; anime: boolean; poster: string | null; seasons: TmdbSeason[]; /** Its original language ("en", "ja"). */ language?: string };
 /** Another Showbox entry for the same show, and the TMDB season its season 1 is. */
 type Companion = { title: string; shareKey: string; firstSeason: number };
 
@@ -129,6 +134,7 @@ export async function tmdbShow(title: string, year: string): Promise<TmdbShow | 
 		type Season = { season_number: number; name: string; episode_count: number; air_date?: string | null };
 		type Details = {
 			name?: string;
+			original_name?: string;
 			original_language?: string;
 			genres?: { id: number }[];
 			poster_path?: string | null;
@@ -139,6 +145,7 @@ export async function tmdbShow(title: string, year: string): Promise<TmdbShow | 
 		show = {
 			id,
 			name: details.name ?? title,
+			original: details.original_name,
 			// TMDB's "Animation" genre is 16.
 			anime: details.original_language === 'ja' && (details.genres ?? []).some((g) => g.id === 16),
 			language: details.original_language ?? '',
@@ -168,7 +175,7 @@ export function hasAired(date: string): boolean {
 }
 
 async function airDates(showId: number, season: number): Promise<Map<number, string | null>> {
-	const key = `tmdb-airdates|${showId}|${season}`;
+	const key = `tmdb-airdates2|${showId}|${season}`;
 	let list = saved<{ episode: number; airDate: string | null }[]>(key, DAY);
 	if (!list) {
 		type Episode = { episode_number: number; air_date: string | null };
@@ -177,7 +184,7 @@ async function airDates(showId: number, season: number): Promise<Map<number, str
 		list = (data.episodes ?? []).map((e) => ({ episode: e.episode_number, airDate: e.air_date }));
 		save(key, list);
 	}
-	return new Map(list.map((e) => [e.episode, e.airDate]));
+	return new Map((await realDates(showId, season, list)).map((e) => [e.episode, e.airDate]));
 }
 
 /* ------------------------------------------------ finding the other entries */
@@ -362,13 +369,14 @@ async function onShowboxSeasons<T>(
 	};
 	const last = Math.max(0, ...[...others.keys()].map(toCount));
 	const endsWithTmdb = tmdbSeasonEnds(show).includes(total);
-	const starts = new Set(endsWithTmdb ? [] : await seriesStarts());
-	const linedUp =
-		endsWithTmdb ||
+	const startsIn = (starts: number[]) =>
 		seasons.every((n) => {
 			const begins = before.get(n)! + 1;
-			return begins === 1 || begins > last || starts.has(begins);
+			return begins === 1 || begins > last || starts.includes(begins);
 		});
+	// Each where one of TMDB's begins will do (Attack on Titan's four, its last with two more on Showbox);
+	// else where another source's series do (The Apothecary Diaries is TMDB's one season of 60).
+	const linedUp = endsWithTmdb || startsIn([0, ...tmdbSeasonEnds(show)].map((end) => end + 1)) || startsIn(await seriesStarts());
 	if (!linedUp) return null;
 
 	const lastSeason = seasons[seasons.length - 1];
@@ -397,6 +405,37 @@ async function onShowboxSeasons<T>(
 	return moved;
 }
 
+/**
+ * A source's one long series, laid over TMDB's seasons: what it has as season 1 episode 62 is One Piece's
+ * season 2 episode 1. Only when a whole season more fits in it: one or two extra are specials it counts in.
+ */
+export function overSeasons<T>(show: TmdbShow, listed: Map<string, T>): Map<string, T> {
+	const count = new Map(show.seasons.filter((s) => s.number > 0).map((s) => [s.number, s.count]));
+	const last = new Map<number, number>();
+	const own = [...listed].map(([key, files]) => {
+		const [season, episode] = key.split('-').map(Number);
+		last.set(season, Math.max(last.get(season) ?? 0, episode));
+		return { key, season, episode, files };
+	});
+	const long = new Set([...last].filter(([season, most]) => (count.get(season + 1) ?? 0) > 0 && most >= count.get(season)! + count.get(season + 1)!).map(([season]) => season));
+	if (!long.size) return listed;
+	const out = new Map<string, T>();
+	const onward = own.filter(({ key, season, episode, files }) => {
+		if (long.has(season) && episode > count.get(season)!) return true;
+		out.set(key, files);
+		return false;
+	});
+	for (let { season, episode, files } of onward) {
+		for (let has = count.get(season); has && episode > has && count.has(season + 1); has = count.get(season)) {
+			episode -= has;
+			season++;
+		}
+		// (A season it also has on its own keeps that.)
+		if (!out.has(`${season}-${episode}`)) out.set(`${season}-${episode}`, files);
+	}
+	return out;
+}
+
 /* ------------------------------------------------ putting it together */
 
 /** Specials last; then by season and episode. */
@@ -420,7 +459,9 @@ export function discoverEpisodes(title: string, year: string, showboxId: number,
 			listSource('pluto-list', () => plutoFiles(show, wait)),
 			listSource('tubi-list', () => tubiFiles(show, wait)),
 			listSource('official-list', () => channelFiles(show, showboxId ? 4000 : 15000)),
-			listSource('archive-list', () => archiveSeriesFiles(show.name || title, year || (show.seasons.find((s) => s.number === 1)?.airDate?.slice(0, 4) ?? ''), wait, show.seasons.find((s) => s.number === 1)?.count))
+			listSource('archive-list', () => archiveSeriesFiles(show, show.name || title, year, wait)),
+			listSource('nfb-list', () => nfbFiles(show, wait)),
+			listSource('arte-list', () => arteFiles(show, wait))
 		]);
 		const seasons = show.seasons.filter(s => s.number > 0 && s.count > 0);
 		const dated = timed(timing, 'tmdb-air-dates', () => Promise.all(seasons.map(async s => [s, await airDates(show.id, s.number)] as const)));
@@ -523,9 +564,10 @@ export async function combineEpisodes(
 		onShowboxReady?.(sameNumbering ? catalogOrder(showboxEpisodes) : showboxEpisodes);
 		mappedShowbox?.();
 		let starts: Promise<number[]> | undefined;
-		// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveSeriesStarts for later.
-		const seriesStarts = () => starts ??= Promise.resolve([] as number[]);
-		void aniwaveSeriesStarts;
+		// (Aniwave's too, aniwaveSeriesStarts, once aniwaves.ru is back.)
+		const seriesStarts = () => starts ??= show.anime
+			? Promise.race([animeSeriesStarts(show, mainTitle).catch(() => []), new Promise<number[]>((late) => setTimeout(() => late([]), 5000))])
+			: Promise.resolve([] as number[]);
 		const inPlayerOrder = async <T>(mapped: Map<string, T>) =>
 			sameNumbering || !mapped.size ? mapped : await onShowboxSeasons(mapped, showboxEpisodes, show, seriesStarts, lengths) ?? new Map<string, T>();
 
@@ -553,7 +595,7 @@ export async function combineEpisodes(
 		const [aniwave, dated, free] = await found.lists;
 		partial ||= found.partial();
 		const others = await placeAniwaveCopies(aniwave);
-		const [xumo, plex, pluto, tubi, channel, archive] = await timed(timing, 'free-source-mapping', () => Promise.all(free.map(inPlayerOrder)));
+		const [xumo, plex, pluto, tubi, channel, archive, nfb, arte] = await timed(timing, 'free-source-mapping', () => Promise.all(free.map(inPlayerOrder)));
 		if (others) {
 			// OVAs and specials go after any specials Showbox already has, never onto one of them.
 			const showboxSpecials = Math.max(0, ...episodes.filter((e) => e.season === 0).map((e) => e.episode));
@@ -635,8 +677,8 @@ export async function combineEpisodes(
 				for (const f of files) qualities.add(f.quality);
 			}
 
-			// The publisher's exact episode is a fallback, not the first choice.
-			for (const [key, files] of channel) {
+			// The publisher's exact episode is a fallback, not the first choice. So are NFB's and ARTE's.
+			for (const [key, files] of [...channel, ...nfb, ...arte]) {
 				const [season, episode] = key.split('-').map(Number);
 				const listed = episodes.find((e) => e.season === season && e.episode === episode);
 				if (listed) listed.files = [...listed.files, ...files];
@@ -672,7 +714,7 @@ export async function combineEpisodes(
 			]);
 			if (found.kickassPending()) pending('KickAssAnime')();
 			const [allanime, kaa, anipm, animesuge] = await timed(timing, 'anime-episode-mapping', () =>
-				Promise.all([inPlayerOrder(all), inPlayerOrder(kickass), inPlayerOrder(anipmRaw), inPlayerOrder(animesugeRaw)])
+				Promise.all([all, kickass, anipmRaw, animesugeRaw].map((list) => inPlayerOrder(overSeasons(show, list))))
 			);
 			for (const e of episodes) {
 				const files = hianime.get(`${e.season}-${e.episode}`);
@@ -706,8 +748,9 @@ export async function combineEpisodes(
 		if (sameNumbering) {
 			for (const n of seasonsHere) {
 				if (n === 0) continue;
-				const tmdb = show.seasons.find((s) => s.number === n)!;
-				if (count(n) >= tmdb.count) continue;
+				// (A season only another source has, TMDB not listing it: nothing to fill in.)
+				const tmdb = show.seasons.find((s) => s.number === n);
+				if (!tmdb || count(n) >= tmdb.count) continue;
 				const dates = await airDates(show.id, n);
 				for (let ep = 1; ep <= tmdb.count; ep++) {
 					if (have.has(`${n}-${ep}`)) continue;

@@ -381,6 +381,8 @@ export interface FileOption {
 	shareKey?: string;
 	/** "Japanese" or "English", when the source says. */
 	audio?: string;
+	/** The language of a copy in the film's usual sound (no dub, so no `audio`), when the source says. Only for the player's list. */
+	language?: string;
 	/** English subtitles are part of the picture: Catalog's own aren't switched on over them. */
 	burnedIn?: boolean;
 	/** HEVC video, which not every TV or computer can play: skipped where it can't. */

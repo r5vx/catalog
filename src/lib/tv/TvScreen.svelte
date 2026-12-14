@@ -14,13 +14,16 @@
 		rows,
 		later = null,
 		empty = 'Nothing here yet.',
-		top
+		top,
+		second
 	}: {
 		rows: TileRow[];
 		later?: Promise<TileRow[]> | null;
 		empty?: string;
 		/** A row above the posters (Browse's Movies / TV Shows / Anime). */
 		top?: Snippet;
+		/** A row under the first one (Wrapped, in December). */
+		second?: Snippet;
 	} = $props();
 
 	const firstTile = $derived(rows.find((row) => row.tiles.length)?.tiles[0] ?? null);
@@ -48,7 +51,7 @@
 			<div class="about">
 				<h1>{shown.title}</h1>
 				{#if shown.meta}<p class="meta">{shown.meta}</p>{/if}
-				{#if shown.overview}<p class="overview">{shown.overview}</p>{/if}
+				{#if shown.overview}<p class="overview" data-no-translate>{shown.overview}</p>{/if}
 			</div>
 		{/if}
 	</header>
@@ -72,6 +75,7 @@
 						/>
 					{/each}
 				</TvRow>
+				{#if r === 0 && second}{@render second()}{/if}
 			{:else}
 				{#if !later}<p class="empty">{empty}</p>{/if}
 			{/each}

@@ -1,4 +1,5 @@
 import { db } from './db';
+import { localDay } from './watchDays';
 import { WATCHED_SQL } from '$lib/constants';
 import type { ProfileStats } from '$lib/profileStats';
 
@@ -6,12 +7,34 @@ import type { ProfileStats } from '$lib/profileStats';
  * The profile's extra numbers (see $lib/profileStats.ts), from the main library. Titles kept from
  * friends are left out by the caller's `hidden` check, as they are everywhere else friends look.
  *
- * When a title was watched: the day it was finished, else when it was marked watched, else when
- * it was added. Days when lots of titles were added at once (an import of a whole history, like
- * the 379 on 2026-09-15/16) say nothing about watching, so titles dated only by those are left
- * out of the months.
+ * When a title was watched (watchedDay): the day it was finished, else when it was marked watched,
+ * else when it was added. Days when lots of titles were added at once (an import of a whole history,
+ * like the 379 on 2026-09-15/16) say nothing about watching, so titles dated by those are left out
+ * of the months. Wrapped (wrapped.ts) goes by the same days and genres.
  */
 const IMPORT_DAY = 25;
+
+/** A library time as a moment: "2026-12-11T22:21:33.448Z", or SQLite's "2026-12-11 22:21:33", which is UTC too. */
+export const timeOf = (text: string | null | undefined): number =>
+	text ? Date.parse(/[zZ]$/.test(text) ? text : `${text.replace(' ', 'T')}Z`) || 0 : 0;
+
+type Dated = { finished: string | null; watched: string | null; added: string | null };
+const addedDay = (r: Dated) => (timeOf(r.added) ? localDay(timeOf(r.added)) : '');
+
+/** The days a whole history was added on. */
+export function importDays(rows: Dated[]): Set<string> {
+	const count = new Map<string, number>();
+	for (const r of rows) count.set(addedDay(r), (count.get(addedDay(r)) ?? 0) + 1);
+	return new Set([...count].filter(([day, n]) => day && n > IMPORT_DAY).map(([day]) => day));
+}
+
+/** The day a title was watched ("2026-10-08"), or '' when nothing says. */
+export function watchedDay(r: Dated, imports: Set<string>): string {
+	const day = /^\d{4}-\d{2}-\d{2}/.test(r.finished ?? '') ? r.finished!.slice(0, 10) : timeOf(r.watched) ? localDay(timeOf(r.watched)) : addedDay(r);
+	// An import stamps its own day on what it adds as finished (hundreds of titles weren't all
+	// watched then), and a title added again later keeps that day.
+	return imports.has(day) ? '' : day;
+}
 
 /**
  * TMDB names genres differently for series: "Action & Adventure" is a show's "Action", and so on.
@@ -27,7 +50,25 @@ const SERIES_GENRE_AS: Record<string, string> = {
 /** How a title was made, not what it's about: every anime has it, so it says nothing as a favorite. */
 const NOT_A_TASTE = new Set(['Animation']);
 
-type Row = { id: number; title: string; key: string; year: number | null; rating: number | null; finished: string | null; watched: string | null; added: string | null };
+/** Each library title's genres, by its number: as tags say them, shows' under the film names. */
+export function genresByEntry(): Map<number, Set<string>> {
+	const rows = db
+		.prepare("SELECT t.name, et.entry_id AS id FROM tags t JOIN entry_tags et ON et.tag_id = t.id WHERE t.kind = 'genre'")
+		.all() as { name: string; id: number }[];
+	const byEntry = new Map<number, Set<string>>();
+	for (const { id, name } of rows) {
+		const taste = tasteOf(name);
+		if (!taste) continue;
+		if (!byEntry.has(id)) byEntry.set(id, new Set());
+		byEntry.get(id)!.add(taste);
+	}
+	return byEntry;
+}
+
+/** A genre under its film name, or '' when it says nothing about taste. */
+export const tasteOf = (genre: string) => (NOT_A_TASTE.has(genre) ? '' : (SERIES_GENRE_AS[genre] ?? genre));
+
+type Row = Dated & { id: number; title: string; key: string; year: number | null; rating: number | null };
 
 export function libraryStats(hidden: (title: string, key: string) => boolean = () => false, now = new Date()): ProfileStats {
 	const rows = (
@@ -39,18 +80,7 @@ export function libraryStats(hidden: (title: string, key: string) => boolean = (
 			.all() as Row[]
 	).filter((r) => !hidden(r.title, r.key));
 
-	const addedPerDay = new Map<string, number>();
-	for (const r of rows) {
-		const day = (r.added ?? '').slice(0, 10);
-		if (day) addedPerDay.set(day, (addedPerDay.get(day) ?? 0) + 1);
-	}
-	const monthOf = (r: Row): string => {
-		if (r.finished && /^\d{4}-\d{2}/.test(r.finished)) return r.finished.slice(0, 7);
-		if (r.watched && /^\d{4}-\d{2}/.test(r.watched)) return r.watched.slice(0, 7);
-		const day = (r.added ?? '').slice(0, 10);
-		if (day && (addedPerDay.get(day) ?? 0) <= IMPORT_DAY) return day.slice(0, 7);
-		return '';
-	};
+	const imports = importDays(rows);
 	const end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 	const keys = Array.from({ length: 12 }, (_, i) => {
 		const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
@@ -58,7 +88,7 @@ export function libraryStats(hidden: (title: string, key: string) => boolean = (
 	});
 	const months = keys.map(() => 0);
 	for (const r of rows) {
-		const at = keys.indexOf(monthOf(r));
+		const at = keys.indexOf(watchedDay(r, imports).slice(0, 7));
 		if (at >= 0) months[at]++;
 	}
 
@@ -71,23 +101,9 @@ export function libraryStats(hidden: (title: string, key: string) => boolean = (
 
 	// The genre with the most watched titles (tags of kind "genre", from `npm run tag` / adding).
 	// Each title counts once per genre, so a show tagged both "Action" and "Action & Adventure" is one.
-	const counted = new Set(rows.map((r) => r.id));
-	const genres = db
-		.prepare(
-			`SELECT t.name, et.entry_id AS id FROM tags t JOIN entry_tags et ON et.tag_id = t.id
-			 WHERE t.kind = 'genre'`
-		)
-		.all() as { name: string; id: number }[];
-	const perTitle = new Map<number, Set<string>>();
-	for (const g of genres) {
-		if (!counted.has(g.id)) continue;
-		const name = SERIES_GENRE_AS[g.name] ?? g.name;
-		if (NOT_A_TASTE.has(name)) continue;
-		if (!perTitle.has(g.id)) perTitle.set(g.id, new Set());
-		perTitle.get(g.id)!.add(name);
-	}
+	const genres = genresByEntry();
 	const genreCount = new Map<string, number>();
-	for (const names of perTitle.values()) for (const name of names) genreCount.set(name, (genreCount.get(name) ?? 0) + 1);
+	for (const r of rows) for (const name of genres.get(r.id) ?? []) genreCount.set(name, (genreCount.get(name) ?? 0) + 1);
 	const genre = [...genreCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? '';
 
 	return { months, end, genre, decade: decade ? `${decade}s` : '', avg };

@@ -176,7 +176,7 @@
 					{@const e = group.entries[0]}
 					<li class="row" oncontextmenu={(ev) => groupMenu(ev, group)}>
 						<div class="info">
-							<span class="title">{e.title}</span>
+							<span class="title" data-no-translate>{e.title}</span>
 							<span class="details muted">
 								{group.type === 'replay' ? 'Replay' : 'Movie'} · {fmt(e.currentTime)} / {fmt(e.duration)}
 								<span class="pct">({pct(e.currentTime, e.duration)})</span>

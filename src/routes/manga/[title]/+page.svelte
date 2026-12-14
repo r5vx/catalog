@@ -6,6 +6,8 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
+	import AddToList from '$lib/AddToList.svelte';
+	import { mangaListKey } from '$lib/lists';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import TitleMasthead from '$lib/TitleMasthead.svelte';
 	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
@@ -103,7 +105,7 @@
 			try {
 				const detail = await chaptersPromise;
 				if (controller.signal.aborted || !detail?.chapters?.length) return;
-				const matched = latest ? detail.chapters.find((c) => mangaChapterKey(c) === latest.chapter) : undefined;
+				const matched = latest ? [...detail.chapters, ...detail.pieces].find((c) => mangaChapterKey(c) === latest.chapter) : undefined;
 				const targetSource = matched ? detail.title.source : (latest?.source || detail.title.source);
 				const targetChapter = (matched ?? detail.chapters[0]).id;
 				const args = new URLSearchParams({ title: titleVal, source: targetSource, chapter: targetChapter });
@@ -221,7 +223,7 @@
 	let upToValue = $state('');
 	let upToBusy = $state(false);
 	let upToSaid = $state('');
-	async function readUpTo(detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[] }, upTo: number, item: MangaMetadata | null, cover?: string) {
+	async function readUpTo(detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[]; pieces: MangaChapter[] }, upTo: number, item: MangaMetadata | null, cover?: string) {
 		if (upToBusy || !Number.isFinite(upTo) || upTo < 0) return;
 		upToBusy = true;
 		upToSaid = '';
@@ -231,7 +233,8 @@
 				.sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
 			const read = numbered.filter((c) => (c.number ?? 0) <= upTo).map((c) => ({ chapter: mangaChapterKey(c), label: c.label }));
 			const readKeys = new Set(read.map((r) => r.chapter));
-			const unread = numbered.map((c) => mangaChapterKey(c)).filter((key) => !readKeys.has(key) && readState.has(key));
+			// (Pieces read before, too: a whole chapter counts as read when all of them are.)
+			const unread = [...numbered, ...detail.pieces.filter((c) => (c.number ?? 0) > upTo)].map((c) => mangaChapterKey(c)).filter((key) => !readKeys.has(key) && readState.has(key));
 			const resp = await fetch('/api/manga/read-up-to', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -255,7 +258,7 @@
 	}
 
 	let chapterMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
-	function openChapterMenu(event: MouseEvent, chapter: MangaChapter, detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[] }) {
+	function openChapterMenu(event: MouseEvent, chapter: MangaChapter, detail: { title: { source: MangaSource; id: string }; chapters: MangaChapter[]; pieces: MangaChapter[] }) {
 		if (chapter.number === null || !Number.isFinite(chapter.number)) return;
 		event.preventDefault();
 		const items: MenuItem[] = [{ label: `Read up to ${chapter.label}`, run: () => void readUpTo(detail, chapter.number ?? 0, null) }];
@@ -263,6 +266,26 @@
 	}
 
 	const readState = $derived(new Map(data.history.map(row => [row.chapter, row])));
+	/**
+	 * What's been read of each chapter. One listed whole that was read in pieces before (12.1, 12.2, no
+	 * longer listed: mangaCatalog.ts) is read once all of them are.
+	 */
+	function readMarks(detail: { chapters: MangaChapter[]; pieces: MangaChapter[] }) {
+		const marks = new Map(readState);
+		const inPieces = new Map<number, (typeof data.history)[number][]>();
+		for (const piece of detail.pieces) {
+			const whole = Math.floor(piece.number ?? 0);
+			const mark = readState.get(mangaChapterKey(piece));
+			inPieces.set(whole, [...(inPieces.get(whole) ?? []), ...(mark ? [mark] : [])]);
+		}
+		for (const [whole, read] of inPieces) {
+			const key = `number:${whole}`;
+			if (marks.has(key) || !read.length) continue;
+			const all = detail.pieces.filter((piece) => Math.floor(piece.number ?? 0) === whole).length;
+			marks.set(key, { ...read[0], finished: Number(read.length === all && read.every((mark) => mark.finished)) });
+		}
+		return marks;
+	}
 	const link = (source?: MangaSource, chapter?: string) => withBack(mangaHref(data.title, data.year, source, chapter, data.edition, data.metaId), data.back);
 	const downloadUrl = (source: MangaSource, chapterId: string) =>
 		'/api/manga/download?' + new URLSearchParams({
@@ -375,6 +398,20 @@
 	function hasRelated(item: MangaMetadata | null) {
 		return Boolean(item?.related?.length || item?.recommendations?.length);
 	}
+
+	/**
+	 * The picture and logo at the top, once they've come. Kept here, not in an {#await} around the
+	 * heading: with the heading drawn twice (before and after) inside the page's own {#await}, Svelte
+	 * 5.57 never started anything in it, so "Add to a list" did nothing (2026-12-12).
+	 */
+	let heroArt = $state<Awaited<typeof data.heroArt>>(null);
+	$effect(() => {
+		const waiting = data.heroArt;
+		heroArt = null;
+		waiting?.then((art) => {
+			if (data.heroArt === waiting) heroArt = art;
+		}).catch(() => {});
+	});
 </script>
 
 <svelte:window
@@ -480,6 +517,7 @@
 		<section class="chapter-section" aria-labelledby="chapters">
 			{#if detail && source && detail.chapters.length}
 				{@const all = ordered(detail.chapters)}
+				{@const marks = readMarks(detail)}
 				{@const pickerResults = matchingPickerChapters(all, pickerQuery)}
 				{@const chCount = displayChapterCount(detail.chapters)}
 				<div class="chapter-heading">
@@ -508,7 +546,7 @@
 									/>
 									<ul class="picker-list">
 										{#each pickerResults as chapter (chapter.id)}
-											{@const progress = readState.get(mangaChapterKey(chapter))}
+											{@const progress = marks.get(mangaChapterKey(chapter))}
 											{@const sub = chapterSubtitle(chapter)}
 											<li>
 												<a href={link(source, chapter.id)} onclick={() => (pickerOpen = false)}>
@@ -567,7 +605,7 @@
 				<div class="chapter-scroll">
 					<ol class="chapter-grid">
 						{#each all as chapter (chapter.id)}
-							{@const progress = readState.get(mangaChapterKey(chapter))}
+							{@const progress = marks.get(mangaChapterKey(chapter))}
 							{@const sub = chapterSubtitle(chapter)}
 							<li class="ch-item">
 								<a class="ch-tile" class:read={progress?.finished} class:in-progress={progress && !progress.finished}
@@ -687,7 +725,7 @@
 									{/if}
 									{#if card.relation}<span class="poster-badge">{card.relation}</span>{/if}
 								</div>
-								<span class="poster-title">{card.title}</span>
+								<span class="poster-title" data-no-translate>{card.title}</span>
 								<span class="poster-meta">
 									{[card.kind, card.year, card.score ? `★ ${(card.score / 10).toFixed(1)}` : null].filter(Boolean).join(' · ')}
 								</span>
@@ -713,7 +751,7 @@
 									{/if}
 									{#if card.kind}<span class="poster-badge">{card.kind}</span>{/if}
 								</div>
-								<span class="poster-title">{card.title}</span>
+								<span class="poster-title" data-no-translate>{card.title}</span>
 								<span class="poster-meta">
 									{[card.year, card.score ? `★ ${(card.score / 10).toFixed(1)}` : null, card.chapters ? `${card.chapters} ch.` : null].filter(Boolean).join(' · ')}
 								</span>
@@ -728,11 +766,7 @@
 
 {#snippet masthead(item: MangaMetadata | null)}
 	{#await data.cover then cover}
-		{#await data.heroArt}
-			{@render heading(item, cover, null, null)}
-		{:then art}
-			{@render heading(item, cover, art?.logo ?? null, art?.backdrop ?? null)}
-		{/await}
+		{@render heading(item, cover, heroArt?.logo ?? null, heroArt?.backdrop ?? null)}
 	{/await}
 {/snippet}
 
@@ -776,6 +810,7 @@
 					{/if}
 				</div>
 			</details>
+			<AddToList title={{ key: mangaListKey(data.metaId ?? item?.id) ?? '', title: item?.title ?? data.title, year: data.year ?? item?.year, type: 'manga', poster: item?.cover ?? cover }} />
 			{#if item?.anime?.id}
 				<a class="btn action-chip anime-link" href={withBack(`/title/anilist/${item.anime.id}`, here)} title={`Open ${item.anime.title} anime page`}>
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>

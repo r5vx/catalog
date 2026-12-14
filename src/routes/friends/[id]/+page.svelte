@@ -4,6 +4,8 @@
 	import Avatar from '$lib/Avatar.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import TitleShelf from '$lib/TitleShelf.svelte';
+	import ListCard from '$lib/ListCard.svelte';
+	import type { ListCardInfo } from '$lib/lists';
 	import { wording } from '$lib/altText';
 	import { openChat } from '$lib/chat.svelte';
 	import { together, joinRoom } from '$lib/watchTogether.svelte';
@@ -61,6 +63,20 @@
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => id === person.id && (theirFriends = answer?.friends ?? []))
 			.catch(() => (theirFriends = []));
+	});
+
+	/** The lists they made public (your own: the ones friends see here). */
+	let lists = $state<ListCardInfo[]>([]);
+	let allLists = $state(false);
+	const LISTS_AT_FIRST = 6;
+	$effect(() => {
+		const id = person.id;
+		lists = [];
+		allLists = false;
+		fetch(`/api/online/c/people/${id}/lists`)
+			.then((r) => (r.ok ? r.json() : null))
+			.then((answer) => id === person.id && (lists = answer?.lists ?? []))
+			.catch(() => {});
 	});
 
 	async function ask(other: Known) {
@@ -1433,6 +1449,12 @@
 						{t('My library as friends see it')}
 					</a>
 				{/if}
+				{#each data.years as year (year)}
+					<a class="pill-btn" href="/wrapped?year={year}">
+						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg>
+						{year} Wrapped
+					</a>
+				{/each}
 			{:else}
 				{#if !person.hidden}
 					<a class="pill-btn primary" href="/friends/{person.id}/library">
@@ -1817,7 +1839,7 @@
 										</span>
 									</button>
 									<div class="song-info">
-										<strong>{s.title}</strong>
+										<strong data-no-translate>{s.title}</strong>
 										<span class="faint small">{s.artist}{#if s.length}{' · '}{s.length}{/if}</span>
 									</div>
 									{#if tooLong}
@@ -1940,7 +1962,7 @@
 					{#each favorites as item (item.key)}
 						<li>
 							{#if item.poster}<img src={item.poster} alt="" />{/if}
-							<span>{item.title} <span class="faint">{item.year}</span></span>
+							<span data-no-translate>{item.title} <span class="faint">{item.year}</span></span>
 							<button type="button" class="link" onclick={() => (favorites = favorites.filter((one) => one.key !== item.key))}>{t('Remove')}</button>
 						</li>
 					{/each}
@@ -2050,6 +2072,20 @@
 		</section>
 	{/if}
 
+	{#if lists.length}
+		<section>
+			<h2 class="shelf-title">{t('Lists')}</h2>
+			<ul class="list-cards">
+				{#each allLists ? lists : lists.slice(0, LISTS_AT_FIRST) as list (list.id)}
+					<li><ListCard {list} href={person.me ? `/lists/${list.id}` : `/friends/${person.id}/lists/${list.id}`} /></li>
+				{/each}
+			</ul>
+			{#if lists.length > LISTS_AT_FIRST && !allLists}
+				<button type="button" class="btn lists-more" onclick={() => (allLists = true)}>{t('Show all lists')}</button>
+			{/if}
+		</section>
+	{/if}
+
 	{#if person.recent.length}
 		<section>
 			<h2 class="shelf-title">{t('Watched lately')}</h2>
@@ -2066,7 +2102,7 @@
 
 	{#if person.hidden}
 		<p class="faint">{person.name} {t('keeps their profile private.')}</p>
-	{:else if !person.top.length && !person.recent.length && !person.favorites.length && !person.watched?.length}
+	{:else if !person.top.length && !person.recent.length && !person.favorites.length && !person.watched?.length && !lists.length}
 		<p class="faint">{person.me ? t("Rate what you've watched and it shows here.") : t('Nothing to show yet.')}</p>
 	{/if}
 
@@ -2101,6 +2137,18 @@
 </article>
 
 <style>
+	.list-cards {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+		gap: 14px;
+	}
+	.lists-more {
+		margin-top: 12px;
+	}
+
 	.profile {
 		display: flex;
 		flex-direction: column;

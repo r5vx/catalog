@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import SourceCards from './SourceCards.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { PageData } from './$types';
@@ -66,7 +67,7 @@
 
 	function cardMenu(event: MouseEvent, card: { href: string; label: string }) {
 		menuItems = [
-			{ label: `Open ${card.label}`, run: () => window.location.assign(card.href) },
+			{ label: `Open ${card.label}`, run: () => void goto(card.href) },
 			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(new URL(card.href, location.origin).href).catch(() => {}) }
 		];
 		at = menuAt(event, menuItems.length);

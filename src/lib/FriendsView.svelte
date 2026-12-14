@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { p } from '$lib/altText';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { nameMatches } from '$lib/searchKey';
 
 	type SharedTitle = {
 		title: string;
@@ -155,7 +156,6 @@
 	const categories = $derived([...new Set(titles.map((t) => t.category))]);
 
 	const rows = $derived.by(() => {
-		const needle = search.trim().toLowerCase();
 		const kept = titles
 			.map((t) => ({ ...t, owned: isMine(t) }))
 			.filter((row) =>
@@ -164,7 +164,7 @@
 				(show !== 'both' || row.owned) &&
 				(show !== 'no_planned' || (row.status !== 'planned' && row.status !== 'want to watch')) &&
 			(show !== 'watchlist' || row.status === 'planned' || row.status === 'want to watch') &&
-				(!needle || row.title.toLowerCase().includes(needle))
+				nameMatches(row.title, search)
 			);
 
 		if (sort === 'title') return kept.sort((a, b) => a.title.localeCompare(b.title));
@@ -399,7 +399,7 @@
 							{/if}
 						</div>
 
-						<span class="name">{row.title}</span>
+						<span class="name" data-no-translate>{row.title}</span>
 
 						<p class="sub faint tabular">
 							{row.year ?? '—'}{#if row.status !== 'completed'}&nbsp;· {statusLabel(row.status)}{/if}

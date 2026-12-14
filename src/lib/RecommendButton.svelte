@@ -50,7 +50,7 @@
 		if (open && !loaded) {
 			loading = true;
 			try {
-				const res = await fetch('/api/recommendations');
+				const res = await fetch('/api/recommend');
 				if (res.ok) {
 					const data = (await res.json()) as { friends?: FriendRow[] };
 					friends = data.friends ?? [];
@@ -64,7 +64,7 @@
 	async function send(friend: FriendRow) {
 		status = '';
 		try {
-			const res = await fetch('/api/recommendations', {
+			const res = await fetch('/api/recommend', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ to: friend.id, tkey, title, poster, href, note: note.trim() })

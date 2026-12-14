@@ -10,8 +10,10 @@
  * News the moment it happens (2026-11-18): this computer hears from the meeting point when a whisper
  * comes or a room changes (src/lib/server/onlinePush.ts), and tells each page (/api/online/news).
  * The page then asks at once, so a whisper shows in about a second; while that line is open the
- * looks of its own are only a safety look every few minutes. Without it, as often as before.
+ * looks of its own are only a safety look every few minutes. Without it, as often as before. The same
+ * line says when a friend sent a list or a recommendation (src/lib/notices.svelte.ts).
  */
+import { lookForNotices, lookForNoticesAfter } from '$lib/notices.svelte';
 
 export type Message = {
 	id: number;
@@ -44,6 +46,8 @@ const ASK_AWAY = 3 * 60_000;
 const TALKING_FOR = 5 * 60_000;
 /** While news comes the moment it happens: a look now and then anyway, in case some went missing. */
 const ASK_SAFETY = 5 * 60_000;
+/** Without that line: what friends sent is looked for this often. */
+const NOTICES_EVERY = 5 * 60_000;
 let lastTalk = 0;
 let lastLook = 0;
 
@@ -227,7 +231,11 @@ function listenForNews(): void {
 		if (inRoom()) roomNews();
 	});
 	news.addEventListener('msg', lookNow);
-	news.addEventListener('resync', lookNow);
+	news.addEventListener('notice', () => void lookForNotices(quiet));
+	news.addEventListener('resync', () => {
+		lookNow();
+		lookForNoticesAfter(60_000, quiet);
+	});
 	news.addEventListener('room', (event) => {
 		try {
 			roomNews(String(JSON.parse((event as MessageEvent).data)?.code ?? ''));
@@ -269,6 +277,7 @@ function lookLater(): void {
 	timer = setTimeout(async () => {
 		// (In a room, the room's looks bring them; while Catalog is minimized, nothing.)
 		if (!document.hidden && !inRoom() && Date.now() - lastLook >= askEvery() - 1000) await look();
+		if (!document.hidden && !chat.live) lookForNoticesAfter(NOTICES_EVERY, quiet);
 		lookLater();
 	}, 5000);
 }
@@ -296,6 +305,7 @@ async function begin(): Promise<void> {
 	running = true;
 	clearInterval(onlineTimer);
 	listenForNews();
+	void lookForNotices(true);
 	await look();
 	lookLater();
 	document.addEventListener('visibilitychange', lookNowIfStale);

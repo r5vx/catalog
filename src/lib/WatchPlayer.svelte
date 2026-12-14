@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { appleMobile, catalogDesktop, videoFromShare, youtubePage } from '$lib/youtubeDevice';
+	import { isOfficialPlayer, officialPlayer, officialPlayerAt } from '$lib/officialPlayers';
 	import { discordPlayback, type DiscordActivity } from '$lib/discordPresence.svelte';
 	import { youtubeCaptionId, youtubeCaptionOptions } from '$lib/youtubeCaptionOptions';
 	import { releaseParts } from '$lib/release';
@@ -26,7 +27,8 @@
 	import { splitSigns } from '$lib/subtitleSigns';
 	import { padActive, padPressedAt } from '$lib/gamepad';
 	import { airsText } from '$lib/airs';
-	import { inlineFilmDate } from '$lib/inlineFilmDate';
+	import { goesBetweenEpisodes, inlineFilmDate } from '$lib/inlineExtras';
+	import { qualityName } from '$lib/qualityName';
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
 	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
@@ -105,7 +107,9 @@
 	const iphone = typeof navigator !== 'undefined' && appleMobile(navigator.userAgent, navigator.maxTouchPoints);
 	const desktopClient = typeof navigator !== 'undefined' && catalogDesktop(navigator.userAgent);
 	const embedEligible = (f: FileOption) => f.source === 'YouTube (free)' ? videoFromShare(f.shareKey) : null;
-	const needsHandoff = (f: FileOption) => Boolean(videoFromShare(f.shareKey) && !embedEligible(f) && !desktopClient);
+	const needsHandoff = (f: FileOption) => Boolean(officialPlayer(f.shareKey) ? isTv() : videoFromShare(f.shareKey) && !embedEligible(f) && !desktopClient);
+	/** Shown in its site's own player, in place of the video: a free YouTube film, or NFB's and ARTE's. */
+	const inSitePlayer = (f: FileOption) => Boolean(embedEligible(f) || officialPlayer(f.shareKey));
 	const youtubeEmbedUrl = (url: string) => /^https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{11}\?autoplay=1$/.test(url);
 	const replayMode = Boolean(startParams.get('replay'));
 	/**
@@ -272,6 +276,8 @@
 		shareKey?: string;
 		/** "Japanese" or "English", when the source says. */
 		audio?: string;
+		/** The language of a copy that isn't a dub, when the source says: only for the list's headings. */
+		language?: string;
 		/** Subtitles are part of the picture. */
 		burnedIn?: boolean;
 		/** HEVC video: left out where it can't be played. */
@@ -372,7 +378,9 @@
 		}).catch(() => {});
 	}
 
-	const sourceLabel = (file?: FileOption | null) => file?.shareKey?.startsWith('channel:') && file.source && !file.source.startsWith('YouTube · ') && file.source !== 'YouTube (free)' ? `YouTube · ${file.source}` : file?.source ?? 'Showbox';
+	/** One of Movy's servers' copies: which server ("Oakland"). */
+	const movyServer = (file?: FileOption | null) => file?.shareKey?.match(/^movy:.*:@([a-z]+)$/)?.[1]?.replace(/^./, (letter) => letter.toUpperCase());
+	const sourceLabel = (file?: FileOption | null) => movyServer(file) ? `Movy · ${movyServer(file)}` : file?.shareKey?.startsWith('channel:') && file.source && !file.source.startsWith('YouTube · ') && file.source !== 'YouTube (free)' ? `YouTube · ${file.source}` : file?.source ?? 'Showbox';
 
 	function qualityRank(q?: string): number {
 		if (!q) return 0;
@@ -400,7 +408,11 @@
 		if (f.audio) return { key: `lang:${f.audio}`, label: `${f.audio} audio`, order: 3 };
 		const sound = soundLabel(f);
 		if (sound) return { key: 'dual', label: 'Dual / multi audio', order: 0 };
-		return { key: 'default', label: 'Streams', order: 4 };
+		const language = f.language ?? copyAudio[copyKey(f)]?.[0];
+		if (language) return { key: `lang:${language}`, label: `${language} audio`, order: language === 'English' ? 2 : 3 };
+		// A source that doesn't say is in English nearly every time (owner, 2026-12-13), except for anime,
+		// where the same sites have either sound.
+		return isAnime ? { key: 'default', label: 'Other sources', order: 4 } : { key: 'lang:English', label: 'English audio', order: 2 };
 	}
 
 	function fileRowLabel(f: FileOption, grouped: boolean): string {
@@ -430,8 +442,8 @@
 				const qa = qualityRank(a.quality);
 				const qb = qualityRank(b.quality);
 				if (qa !== qb) return qb - qa;
-				const ma = copySharp[copyKey(a)]?.mbps ?? 0;
-				const mb = copySharp[copyKey(b)]?.mbps ?? 0;
+				const ma = knownMbps(a);
+				const mb = knownMbps(b);
 				if (ma !== mb) return mb - ma;
 				const sa = sizeRank(a.size);
 				const sb = sizeRank(b.size);
@@ -444,6 +456,7 @@
 
 	/** "1080p · 2.1 GB", or for another source's file "Japanese audio" / "English dub". */
 	function fileLabel(f: FileOption): string {
+		if (officialPlayer(f.shareKey) && !f.audio) return `${f.quality} · own player`;
 		if (f.audio === 'English') return 'English dub';
 		if (f.audio) return f.burnedIn ? `${f.audio} audio · burned-in subs` : `${f.audio} audio`;
 		const sound = soundLabel(f);
@@ -645,6 +658,8 @@
 	 */
 	type CopySharpness = { mbps: number; height: number; from: string };
 	let copySharp = $state<Record<string, CopySharpness>>({});
+	/** A copy's Mbps as the menu says it: not a first idea from its opening. */
+	const knownMbps = (f: FileOption) => (copySharp[copyKey(f)]?.from === 'opening' ? 0 : (copySharp[copyKey(f)]?.mbps ?? 0));
 	const askedSharp = new Set<string>();
 	/** Showbox copies under this (a normal Febbox 1080p is about 3.4) are weak. */
 	const WEAK_MBPS = 2.8;
@@ -663,7 +678,7 @@
 	/** Measures copies not known yet (the server loads two pieces of each), a few at a time. */
 	const measuringSharp = new Set<string>();
 	async function measureCopies(files: FileOption[]): Promise<void> {
-		const todo = files.filter((f) => !copySharp[copyKey(f)] && !measuringSharp.has(copyKey(f)) && shareOf(f)).slice(0, 6);
+		const todo = files.filter((f) => (copySharp[copyKey(f)]?.from ?? 'opening') === 'opening' && !measuringSharp.has(copyKey(f)) && shareOf(f)).slice(0, 6);
 		if (!todo.length) return;
 		for (const f of todo) measuringSharp.add(copyKey(f));
 		const found = await fetch('/api/watch/sharpness', {
@@ -681,8 +696,80 @@
 	async function sharpnessForMenu(): Promise<void> {
 		const files = currentFiles;
 		await askKeptSharpness(files);
-		await measureCopies(files.filter((f) => f.fid !== activeFileFid));
+		// (The one playing too, while only its opening is known.)
+		await measureCopies(files.filter((f) => (f.fid !== activeFileFid || copySharp[copyKey(f)]?.from === 'opening') && !inSitePlayer(f)));
+		const movy = currentFiles.find(anyMovyServer);
+		if (movy) void askMovyServers(movy);
 	}
+
+	/**
+	 * Another copy (or episode) is playing: the one before stops being downloaded ahead. It went on for a
+	 * quarter of an hour, so trying four copies of a film had four of them filling the line (2026-12-14).
+	 * A little later, since a copy that doesn't start goes back to the one before.
+	 */
+	const copyIn = (address: string) => /[?&]copy=([^&]+)/.exec(address)?.[1] ?? '';
+	let copyBefore = '';
+	$effect(() => {
+		const copy = copyIn(streamUrl);
+		if (!copy || copy === copyBefore) return;
+		const left = copyBefore;
+		copyBefore = copy;
+		if (left) setTimeout(() => {
+			if (copyIn(streamUrl) !== left) fetch(`/api/watch/download-ahead?copy=${left}`, { method: 'PATCH' }).catch(() => {});
+		}, 21_000);
+	});
+
+	/* --------------------------------------------------------------- Movy's servers */
+
+	/*
+	 * Movy plays the first of its servers that answers, which isn't always its best copy: Wildwood's was
+	 * eight minutes short, with the whole film in 1080p on others (a friend's report, 2026-12-13).
+	 * Its other servers are looked at while that one plays (src/lib/server/sources/movy.ts). Each is then a
+	 * copy of its own in Sources, and a clearly better one takes over.
+	 */
+	const anyMovyServer = (f: FileOption) => /^movy:(tv|movie):\d+:\d+:\d+$/.test(f.shareKey ?? '');
+	const askedMovy = new Set<string>();
+	async function askMovyServers(file: FileOption): Promise<void> {
+		const key = file.shareKey ?? '';
+		if (askedMovy.has(key) || !currentFiles.some((f) => f.shareKey === key)) return;
+		askedMovy.add(key);
+		const episode = activeEpisode;
+		let playlist = '';
+		try {
+			if (activeFile === file) playlist = new URL(streamUrl, location.origin).searchParams.get('u') ?? '';
+		} catch {}
+		type Copy = FileOption & { mbps: number; height: number };
+		const found = await fetch(`/api/watch/movy-servers?${new URLSearchParams({ key, u: playlist })}`)
+			.then((r) => (r.ok ? (r.json() as Promise<{ playing: string; better: string; sameLength: boolean; copies: Copy[] } | null>) : null))
+			.catch(() => null);
+		// (Another film or episode by now.)
+		if (!found || episode !== activeEpisode || !currentFiles.some((f) => f.shareKey === key)) return;
+		const own = `${key}:@${found.playing}`;
+		const sharp: typeof copySharp = {};
+		for (const copy of found.copies) if (copy.mbps) sharp[copy.shareKey === own ? key : copy.shareKey!] = { mbps: copy.mbps, height: copy.height, from: 'measured' };
+		copySharp = { ...copySharp, ...Object.fromEntries(Object.entries(sharp).filter(([one]) => copySharp[one]?.from !== 'played')) };
+		const added = found.copies.filter((copy) => copy.shareKey !== own && !currentFiles.some((f) => f.shareKey === copy.shareKey));
+		if (episode) episode.files = [...episode.files, ...added];
+		else movieFiles = [...movieFiles, ...added];
+
+		const better = found.better ? currentFiles.find((f) => f.shareKey === `${key}:@${found.better}`) : undefined;
+		if (!better || activeFile?.shareKey !== key || !playableHere(better)) return;
+		const before = activeFile;
+		if (found.sameLength) {
+			// (Not on a TV: two videos at once can be one too many for it. Next time it starts on the better one.)
+			if (!tvMode && (await promoteCopy(before, better, true))) return;
+			if (activeFile !== before) return;
+		} else if (playedTo() < 120 && !together.code) {
+			// (A copy of another length is at another moment at the same time, which is nothing near the start.)
+			if (await changeToFile(better, true)) showQualityToast('Switched to a sharper copy on Movy');
+			return;
+		}
+		showQualityToast(`Movy has a sharper copy (${copySharp[copyKey(better)]?.mbps ?? 0} Mbps) in Files`);
+	}
+	$effect(() => {
+		const file = activeFile;
+		if (playing && file && anyMovyServer(file)) untrack(() => void askMovyServers(file));
+	});
 
 	/** The sharpest copy, when two or more are known and it stands out (a fifth more). */
 	/**
@@ -695,7 +782,7 @@
 	let copyLoadedLast = '';
 	const sharpestKey = $derived.by(() => {
 		const known = currentFiles
-			.map((f) => ({ key: copyKey(f), mbps: copySharp[copyKey(f)]?.mbps ?? 0 }))
+			.map((f) => ({ key: copyKey(f), mbps: knownMbps(f) }))
 			.filter((one) => one.mbps > 0)
 			.sort((a, b) => b.mbps - a.mbps);
 		if (known.length < 2) return '';
@@ -708,22 +795,34 @@
 		if (sharpestKey) sharpestHeld = sharpestKey;
 	});
 
-	/** The pieces of the copy playing, as they load: about 24 s of them gives its real Mbps. */
-	let piecesMeasured = { key: '', bytes: 0, seconds: 0, height: 0, sent: false };
-	function measurePiece(frag: { type?: string; duration?: number; stats?: { total?: number } }, height: number) {
+	/**
+	 * The pieces of the copy playing, as they load: a minute and a half of them gives its real Mbps. Not
+	 * the opening's or the credits': logos on black take next to nothing. Wildwood's sharpest copy read
+	 * 2.6 Mbps from its first 24 s (it's 7.1), and the one cut short came out on top (2026-12-14). The
+	 * opening only gives a first idea (`opening`), to notice a weak copy by: not shown, and never kept.
+	 */
+	let piecesMeasured = { key: '', bytes: 0, seconds: 0, height: 0, sent: false, opening: false };
+	function measurePiece(frag: { type?: string; start?: number; duration?: number; stats?: { total?: number } }, height: number) {
 		if (sportsMode || !activeFile || frag.type !== 'main') return;
 		const key = copyKey(activeFile);
 		const bytes = frag.stats?.total ?? 0;
 		const seconds = frag.duration ?? 0;
 		if (!bytes || !seconds) return;
+		const at = frag.start ?? 0;
+		const opening = !duration || at < Math.min(180, duration * 0.1);
+		if (duration && at > duration * 0.92) return;
 		// A new copy, or a sharper level of it (the first pieces can come at a lower one): starts again.
-		if (piecesMeasured.key !== key || height > piecesMeasured.height) piecesMeasured = { key, bytes: 0, seconds: 0, height, sent: false };
+		if (piecesMeasured.key !== key || height > piecesMeasured.height || opening !== piecesMeasured.opening) piecesMeasured = { key, bytes: 0, seconds: 0, height, sent: false, opening };
 		if (height < piecesMeasured.height || piecesMeasured.sent) return;
 		piecesMeasured.bytes += bytes;
 		piecesMeasured.seconds += seconds;
-		if (piecesMeasured.seconds < 24) return;
+		if (piecesMeasured.seconds < (opening ? 24 : 90)) return;
 		piecesMeasured.sent = true;
 		const mbps = Math.round(((piecesMeasured.bytes * 8) / piecesMeasured.seconds / 1e6) * 10) / 10;
+		if (opening) {
+			if (!copySharp[key]) copySharp = { ...copySharp, [key]: { mbps, height, from: 'opening' } };
+			return void checkSharper();
+		}
 		copySharp = { ...copySharp, [key]: { mbps, height, from: 'played' } };
 		fetch('/api/watch/sharpness', {
 			method: 'POST',
@@ -750,9 +849,15 @@
 		const once = `${(lastResolveArgs?.title ?? '').toLowerCase()}|${file.fid}`;
 		if (sharperCheckedFor === once) return;
 		await askKeptSharpness(currentFiles);
-		const now = copySharp[copyKey(file)];
+		let now = copySharp[copyKey(file)];
 		if (!now || now.mbps >= WEAK_MBPS) return;
 		sharperCheckedFor = once;
+		// Weak by its opening alone: looked at further in, before anything is done about it.
+		if (now.from === 'opening') {
+			await measureCopies([file]);
+			now = copySharp[copyKey(file)];
+			if (activeFile !== file || now.from === 'opening' || now.mbps >= WEAK_MBPS) return;
+		}
 		const sound = file.audio ?? '';
 		const others = currentFiles.filter((f) => f.source && playableHere(f) && !f.burnedIn && (f.audio ?? '') === sound);
 		if (!others.length) return;
@@ -778,7 +883,8 @@
 		return file.audio?.toLowerCase() ?? '';
 	}
 
-	async function promoteCopy(before: FileOption, file: FileOption): Promise<boolean> {
+	/** `sameSound`: the two are known to have the same, so it needn't be told from their tracks. */
+	async function promoteCopy(before: FileOption, file: FileOption, sameSound = false): Promise<boolean> {
 		const current = videoEl;
 		const nextSlot = 1 - videoSlot;
 		const next = videos[nextSlot];
@@ -791,7 +897,7 @@
 		if (promoting || !current || !next || !valid() || !current.requestVideoFrameCallback || current.paused ||
 			current.readyState < 3 || bufferedThrough(current, current.currentTime) < 10 || drmConfigs.has(shareOf(before))) return false;
 		const language = trackLanguage(current, originalHls, before);
-		if (!language) return false;
+		if (!language && !sameSound) return false;
 		promoting = true;
 		let hls: Hls | null = null;
 		let committed = false;
@@ -820,7 +926,7 @@
 				next.addEventListener('loadedmetadata', () => { next.currentTime = current.currentTime; }, { once: true });
 				next.src = result.url;
 			}
-			const sameAudio = () => trackLanguage(next, hls, file) === language && trackLanguage(current, originalHls, before) === language;
+			const sameAudio = () => sameSound || (trackLanguage(next, hls, file) === language && trackLanguage(current, originalHls, before) === language);
 			return await promoteBufferedVideo(current, next, sameAudio, () => !failed && valid(), () => {
 				const wasMuted = current.muted;
 				next.volume = current.volume;
@@ -986,6 +1092,8 @@
 		}
 		// The profile's language, where there's a copy in it (the original if it turns out not to play).
 		const kept = keptSource();
+		const keptOwn = kept && files.find((f) => officialPlayer(f.shareKey) && f.source === kept.source && (f.audio ?? '') === kept.audio);
+		if (keptOwn) return keptOwn;
 		files = ordinaryCopies(files);
 		const inLanguage = files.find((f) => isLanguageDub(f) && playableHere(f));
 		if (inLanguage) return inLanguage;
@@ -1111,7 +1219,9 @@
 	async function askCopy(copy: FileOption): Promise<{ url: string; debug?: string }> {
 		const embed = embedEligible(copy);
 		if (embed) return { url: `https://www.youtube-nocookie.com/embed/${embed}?autoplay=1` };
-		if (needsHandoff(copy)) return { url: '', debug: 'This YouTube source does not play in Catalog on this device.' };
+		if (needsHandoff(copy)) return { url: '', debug: `This ${copy.source ?? ''} source does not play in Catalog on this device.` };
+		const own = officialPlayer(copy.shareKey);
+		if (own) return { url: own.player };
 		try {
 			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(shareOf(copy))}&fid=${copy.fid}${streamContext()}`, { signal: AbortSignal.timeout(GIVE_UP_AFTER) });
 			const answer: { url: string; debug?: string; drm?: { licenseUrl: string } } = resp.ok ? await resp.json() : { url: '' };
@@ -1606,6 +1716,8 @@
 
 	type ShowFilm = { id: number; title: string; year: number | null; date?: string; backdrop: string | null; overview: string; watched?: boolean };
 	let showFilms = $state<ShowFilm[]>([]);
+	/** An anime: its OVAs go between its episodes. */
+	let showIsAnime = $state(false);
 	let filmMenu = $state<{ x: number; y: number; film: ShowFilm } | null>(null);
 
 	function shortFilmTitle(filmTitle: string): string {
@@ -1633,6 +1745,10 @@
 		return filmTitle;
 	}
 
+	/** Plays one of the show's films. (Without `auto` it's the search page, with the film's name in the box.) */
+	const filmHref = (film: ShowFilm) =>
+		`/watch?${new URLSearchParams({ title: film.title, type: 'movie', ...(film.year ? { year: String(film.year) } : {}), auto: '1' })}`;
+
 	function openFilmMenu(event: MouseEvent, film: ShowFilm) {
 		event.preventDefault();
 		event.stopPropagation();
@@ -1658,13 +1774,16 @@
 	$effect(() => {
 		const args = lastResolveArgs;
 		showFilms = [];
+		showIsAnime = false;
 		if (!args || showType !== 'tv' || !args.title) return;
 		let stale = false;
 		const params = new URLSearchParams({ title: args.title, ...(args.year ? { year: args.year } : {}) });
 		fetch(`/api/tv/films?${params}`)
-			.then((r) => (r.ok ? r.json() : []))
-			.then((list: ShowFilm[]) => {
-				if (!stale) showFilms = list;
+			.then((r) => (r.ok ? r.json() : null))
+			.then((found: { anime: boolean; films: ShowFilm[] } | null) => {
+				if (stale || !found) return;
+				showFilms = found.films;
+				showIsAnime = found.anime;
 			})
 			.catch(() => {});
 		return () => {
@@ -1722,7 +1841,7 @@
 			push(after, { key: `film-${f.id}`, kind: 'Movie', sortDate: date, yearLabel: date.slice(0, 4), film: f });
 		}
 		for (const sp of episodes) {
-			if (sp.season !== 0 || !sp.airDate) continue;
+			if (sp.season !== 0 || !sp.airDate || !goesBetweenEpisodes({ name: nameOf(sp) }, showIsAnime)) continue;
 			const after = placeDate(sp.airDate);
 			if (after == null) continue;
 			push(after, { key: `sp-${sp.episode}`, kind: 'OVA', sortDate: sp.airDate, yearLabel: sp.airDate.slice(0, 4), ep: sp });
@@ -1870,6 +1989,7 @@
 
 	/** The video's length: a YouTube copy's whole length while it's still being kept, else the video's own. */
 	function fullLength(): number {
+		if (inOwnPlayer) return ownPlace.length;
 		const own = videoEl?.duration ?? NaN;
 		return youtubeLength > 0 && (!Number.isFinite(own) || own < youtubeLength) ? youtubeLength : own;
 	}
@@ -1893,7 +2013,7 @@
 	let hlsAudioTracks = $state<{ id: number; name: string; url: string }[]>([]);
 	type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 	let hlsActiveAudio = $state(-1);
-	let hlsLevels = $state<{ index: number; height: number; bitrate: number }[]>([]);
+	let hlsLevels = $state<{ index: number; height: number; width: number; bitrate: number }[]>([]);
 	let hlsActiveLevel = $state(-1);
 	let videoResolution = $state('');
 
@@ -2228,7 +2348,7 @@
 	}
 
 	/**
-	 * The length jumps are worked out from. Mom's Fire TV (2026-11-26, House of Guinness S1E8):
+	 * The length jumps are worked out from. On a Fire TV (2026-11-26, House of Guinness S1E8):
 	 * forward and back did nothing and every jump went to the start. That's what a length of 0
 	 * does (scan stops at once, every target is capped at 0), so when the bar's length is missing
 	 * the video's own is used.
@@ -4079,8 +4199,13 @@
 				}
 			: null;
 
+	const fromLibrary = () => Boolean(activeFile?.shareKey?.startsWith('loc:'));
+
 	/** The small copy's address to gather from ('' for none). */
 	async function findThumbSource(): Promise<string> {
+		// The Library of Congress sends about 10 Mbps in all (sources/libraryOfCongress.ts): pictures
+		// gathered from its pieces would hold up the film.
+		if (fromLibrary()) return '';
 		// Several qualities: the lowest of them, from the same playlist.
 		if (hlsLevels.length > 1) return streamUrl;
 		const file = activeFile;
@@ -4201,7 +4326,7 @@
 		if (url) setTimeout(() => { if (strip === s) s.start(); }, 15_000);
 
 		const year = lastResolveArgs?.year ?? '';
-		if (tvMode) {
+		if (tvMode && !fromLibrary()) {
 			// The computer makes this one (from this copy), and the TV picks up its pictures as they're kept.
 			askComputerForPictures({ ...video, year, fid: activeFile?.fid, share: activeFile?.source ? shareOf(activeFile) : undefined });
 			stripTimer = setInterval(async () => {
@@ -4226,7 +4351,7 @@
 		void activeEpisode;
 		const lengthKnown = duration > 0;
 		const levelsKnown = hlsLevels.length > 0 || !isPlaylist(streamUrl);
-		if (!streamUrl || !videoTitle || !lengthKnown || (!levelsKnown && !tvMode)) return;
+		if (!streamUrl || !videoTitle || !lengthKnown || (!levelsKnown && !tvMode) || inOwnPlayer) return;
 		untrack(() => openStrip());
 	});
 
@@ -4899,13 +5024,13 @@
 		if (page.data.playbackProfile !== playbackProfile) return null;
 		// Between episodes the video is still the one before: its place isn't this episode's. (And
 		// while the mini player plays, it's the one saving.)
-		if (liveMode || publisherReplay || !videoTitle || !videoEl || switchingEpisode || loadingEpisode || inMini || miniWaiting) return null;
-		const ct = videoEl.currentTime;
+		if (liveMode || publisherReplay || !videoTitle || (!videoEl && !inOwnPlayer) || switchingEpisode || loadingEpisode || inMini || miniWaiting) return null;
+		const ct = playedTo();
 		const dur = fullLength();
 		if (!dur || !isFinite(dur) || dur < 10 || ct < 3) return null;
 		// Paused, or kept out of sight (Now playing in the corner): friends don't see it as watching
 		// (owner, 2026-11-16). Saves go on every 10 s whatever it's doing, so each one says which.
-		const paused = away || videoEl.paused || videoEl.ended;
+		const paused = away || (inOwnPlayer ? ownPlace.paused || ownPlace.ended : !videoEl || videoEl.paused || videoEl.ended);
 		// A download: its own place (sent from here, as this runs on leaving too), and the title's.
 		if (downloadMode) {
 			if (!downloaded) return null;
@@ -5013,11 +5138,11 @@
 	let rateWanted = false;
 
 	function askForRating() {
-		if (ratingAsked || tvMode || miniMode || !libraryEntryId || libraryEntryRating !== null || !videoEl) return;
+		if (ratingAsked || tvMode || miniMode || !libraryEntryId || libraryEntryRating !== null || (!videoEl && !inOwnPlayer)) return;
 		const length = fullLength();
 		if (!length || !isFinite(length)) return;
 		// Into the closing credits where they're known; else 90% of it.
-		const watched = creditsStart !== null && creditsStart > length * 0.5 ? videoEl.currentTime >= creditsStart : videoEl.currentTime / length >= 0.9;
+		const watched = creditsStart !== null && creditsStart > length * 0.5 ? playedTo() >= creditsStart : playedTo() / length >= 0.9;
 		if (!watched) return;
 		if (showType === 'tv' && nextEpisode()) return;
 		rateWanted = true;
@@ -5056,9 +5181,9 @@
 
 	/** What noteUpNext sends (null: not near the end, or there's no next episode). */
 	function upNextBody(): string | null {
-		if (showType !== 'tv' || !videoEl || switchingEpisode || loadingEpisode) return null;
+		if (showType !== 'tv' || (!videoEl && !inOwnPlayer) || switchingEpisode || loadingEpisode) return null;
 		const length = fullLength();
-		if (!pastStory(videoEl.currentTime, length)) return null;
+		if (!pastStory(playedTo(), length)) return null;
 		const next = nextEpisode();
 		if (!next) return null;
 		return JSON.stringify({
@@ -5069,6 +5194,71 @@
 			...progressIdentity()
 		});
 	}
+
+	/*
+	 * NFB's or ARTE's own player, shown in place of the video (officialPlayers.ts). It opens once
+	 * it's known where to start. Where it has got to comes from the desktop app every second
+	 * (electron/officialPlayers.cjs), since a page can't see into another site's: from that the place
+	 * is kept, the film counts as watched and the next episode follows, as with any other copy. In a
+	 * phone's browser nothing can say, so there it's only noted as started.
+	 */
+	const inOwnPlayer = $derived(isOfficialPlayer(streamUrl));
+	/** What the frame shows: its player, from the place it was left. */
+	let ownPage = $state('');
+	let ownPlace = { at: 0, length: 0, paused: true, ended: false };
+	let ownStarted: ReturnType<typeof setTimeout> | undefined;
+	/** How far the video has got, Catalog's or the site's own. */
+	const playedTo = () => (inOwnPlayer ? ownPlace.at : (videoEl?.currentTime ?? 0));
+
+	async function openOwnPlayer(from: number) {
+		const player = streamUrl;
+		ownPage = '';
+		ownPlace = { at: 0, length: 0, paused: true, ended: false };
+		oldPicture = false;
+		switchingEpisode = false;
+		autoplayFired = false;
+		clearTimeout(ownStarted);
+		const place = from > 0 ? { at: from } : await savedPlace();
+		if (!place || player !== streamUrl) return;
+		ownPage = officialPlayerAt(player, place.at);
+		startProgressSaving();
+		window.addEventListener('beforeunload', handleBeforeUnload);
+		if (desktopClient) return;
+		ownStarted = setTimeout(() => {
+			if (player !== streamUrl || away || (markedDone && markedDone === progressKey())) return;
+			const body = { title: videoTitle.replace(/ S\d+E\d+$/, ''), type: showType, season: activeEpisode?.season ?? 0, episode: activeEpisode?.episode ?? 0, currentTime: 0, duration: 0, posterUrl: watchPosterUrl, ...progressIdentity() };
+			fetch(progressEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
+		}, 60_000);
+	}
+
+	/** What the desktop app reads in the site's player. */
+	function ownPlayerSays(place: typeof ownPlace) {
+		if (!inOwnPlayer || !ownPage || !(place.length > 0)) return;
+		const ended = place.ended && !ownPlace.ended;
+		const step = place.at - ownPlace.at;
+		if (!place.paused && step > 0 && step < 4) {
+			playedSeconds += step;
+			if (playedSeconds >= 60) noteStarted();
+		}
+		ownPlace = place;
+		currentTime = place.at;
+		duration = place.length;
+		if (currentTime >= 60) autosyncEpisode();
+		if (currentTime >= duration - Math.min(120, duration * 0.1)) {
+			autosyncFinished();
+			noteCaughtUp();
+		}
+		if (storyOver) void filmFinished();
+		if (ended) episodeEnded();
+	}
+	onMount(() => {
+		const said = (e: Event) => ownPlayerSays((e as CustomEvent<typeof ownPlace>).detail);
+		window.addEventListener('catalog-own-player', said);
+		return () => {
+			window.removeEventListener('catalog-own-player', said);
+			clearTimeout(ownStarted);
+		};
+	});
 
 	function startProgressSaving() {
 		stopProgressSaving();
@@ -5988,7 +6178,7 @@
 	}
 
 	/**
-	 * The next episode playing while the player still thinks it's switching (mom's Fire TV,
+	 * The next episode playing while the player still thinks it's switching (a Fire TV,
 	 * House of Guinness S1E8, 2026-11-26: the bar read "/ 0:00", captions went, and every skip went
 	 * to the start). A load that left early (a 4K file sent to a plain 1080p copy, Showbox held back
 	 * at 360p for another source) never cleared it, and while it's set the length, the clock the
@@ -6458,7 +6648,7 @@
 		if (!autoSkip || !videoEl || videoEl.paused || seeking || isVideoSeeking || switchingEpisode || loadingEpisode) return;
 		// Watching along with someone: their player skips, and the room brings this one with it. A skip
 		// here was put back by the room a few seconds later, into a part already thrown away, and the
-		// video stopped to load (mom's Fire TV, CSI: NY, reports 80 and 82, 2026-12-04/05).
+		// video stopped to load (a Fire TV, CSI: NY, reports 80 and 82, 2026-12-04/05).
 		if (together.code && together.following) return;
 		const seg = skipSegments.find(
 			(s) => currentTime >= s.start && currentTime < s.end - 1
@@ -7545,7 +7735,7 @@
 		const good = heights.filter((h) => h >= DOWNLOAD_AT_LEAST);
 		return (good.length ? good : heights.slice(0, 1)).map((height) => {
 			const bitrate = Math.max(...hlsLevels.filter((l) => l.height === height).map((l) => l.bitrate));
-			return { height, bytes: duration > 0 ? Math.round((bitrate * duration) / 8) : 0 };
+			return { height, name: qualityName(height, hlsLevels.find((l) => l.height === height)?.width), bytes: duration > 0 ? Math.round((bitrate * duration) / 8) : 0 };
 		});
 	});
 	/** Playing Showbox's copy: the other sources' copies of it, in the language being heard. */
@@ -7555,7 +7745,7 @@
 		const seen = new Set<string>();
 		return currentFiles.filter((f) => {
 			const key = `${f.source}|${f.audio ?? ''}|${f.burnedIn ? 1 : 0}`;
-			if (!f.source || !playableHere(f) || isDub(f) !== dub || seen.has(key)) return false;
+			if (!f.source || !playableHere(f) || inSitePlayer(f) || isDub(f) !== dub || seen.has(key)) return false;
 			seen.add(key);
 			return true;
 		});
@@ -7564,13 +7754,13 @@
 	const downloadOptions = $derived<{ label: string; height: number; bytes: number; copy?: FileOption }[]>(
 		playingOther
 			? downloadChoices.length
-				? downloadChoices.map((c) => ({ label: `${c.height}p`, height: c.height, bytes: c.bytes }))
+				? downloadChoices.map((c) => ({ label: c.name, height: c.height, bytes: c.bytes }))
 				: [{ label: 'Best quality', height: 0, bytes: 0 }]
 			: [
 					// Showbox's own copy, in the qualities that fit what's left of today's allowance.
 					...downloadChoices
 						.filter((c) => c.bytes > 0 && showboxRoom !== null && c.bytes <= showboxRoom)
-						.map((c) => ({ label: `Showbox, ${c.height}p`, height: c.height, bytes: c.bytes })),
+						.map((c) => ({ label: `Showbox, ${c.name}`, height: c.height, bytes: c.bytes })),
 					...otherCopies.map((copy) => ({ label: `${copy.source}, best quality${copy.burnedIn ? ' (subtitles in picture)' : ''}`, height: 0, bytes: 0, copy }))
 				]
 	);
@@ -7599,7 +7789,7 @@
 
 	// (Not on a TV or in the mini player: Downloads is a page of the computer's and phone's Catalog.)
 	const canDownload = $derived(
-		!liveMode && !downloadMode && !tvMode && !miniMode && duration > 0 && (replayMode ? true : playingOther || otherCopies.length > 0 || Boolean(activeFile && !activeFile.source))
+		!liveMode && !downloadMode && !tvMode && !miniMode && !inOwnPlayer && duration > 0 && (replayMode ? true : playingOther || otherCopies.length > 0 || Boolean(activeFile && !activeFile.source))
 	);
 	const sizeText = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`);
 
@@ -7826,8 +8016,9 @@
 	}
 
 	$effect(() => {
-		if (youtubeEmbedUrl(streamUrl)) {
+		if (youtubeEmbedUrl(streamUrl) || inOwnPlayer) {
 			untrack(() => {
+				const from = seekAfterLoad;
 				playing = false;
 				buffering = false;
 				changingQuality = false;
@@ -7840,6 +8031,7 @@
 				void audioCtx?.close().catch(() => {});
 				audioSource = gainNode = audioCtx = undefined;
 				clearStallWatch();
+				if (inOwnPlayer) void openOwnPlayer(from);
 			});
 			return;
 		}
@@ -7908,7 +8100,7 @@
 		// The copy this video is, for noting its sound tracks (untracked: not a reason to reload).
 		const loadingCopy = untrack(() => activeFile);
 		// In a watch-together room, this pause is the player's, not the person's: the others are told
-		// why ("Alex paused" while a sharper copy loaded, owner 2026-11-15).
+		// why ("Ann paused" while a sharper copy loaded, owner 2026-11-15).
 		untrack(() => {
 			if (!together.code || !videoEl || videoEl.paused) return;
 			const key = loadingCopy ? copyKey(loadingCopy) : '';
@@ -8002,7 +8194,7 @@
 				startFragPrefetch: true,
 				// A piece with no answer after 5 s is asked for again (a busy server leaves one
 				// hanging now and then); a slow one that is arriving is never cut off. On a TV, 12 s:
-				// its pieces come through the computer over Wi-Fi, and on mom's slow Wi-Fi every
+				// its pieces come through the computer over Wi-Fi, and on a slow one every
 				// first piece was cut off at 5 s and asked again, so House of Guinness never started
 				// (two reports, 2026-11-25).
 				fragLoadPolicy: {
@@ -8063,10 +8255,10 @@
 			hls.on(Hls.Events.FRAG_LOADED, (_e, data) => measurePiece(data.frag, hls.levels[data.frag.level]?.height ?? 0));
 			const onManifest = () => {
 				hlsLevels = hls.levels.map((l, i) => ({
-					index: i, height: l.height, bitrate: l.bitrate
+					index: i, height: l.height, width: l.width, bitrate: l.bitrate
 				}));
-				const lvlInfo = hls.levels.map((l: { height: number; codecSet?: string; videoCodec?: string }) =>
-					`${l.height}p/${l.codecSet || l.videoCodec || '?'}`
+				const lvlInfo = hls.levels.map((l: { height: number; width?: number; codecSet?: string; videoCodec?: string }) =>
+					`${l.width ? `${l.width}×${l.height}` : `${l.height}p`}/${l.codecSet || l.videoCodec || '?'}`
 				).join(', ');
 				debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `hls: ${hls.levels.length} lvl (${lvlInfo}), ${hls.subtitleTracks.length} sub tracks`;
 				slowStops = [];
@@ -8152,7 +8344,7 @@
 			hls.on(Hls.Events.LEVEL_SWITCHED, (_e, data) => {
 				hlsActiveLevel = data.level;
 				const height = hls.levels[data.level]?.height;
-				notePlayerEvent(height ? `quality changed to ${height}p` : 'quality changed');
+				notePlayerEvent(height ? `quality changed to ${qualityName(height, hls.levels[data.level]?.width)}` : 'quality changed');
 			});
 			hls.on(Hls.Events.ERROR, (_e, data) => {
 				const errDetail = `${data.type}/${data.details}` +
@@ -8427,7 +8619,7 @@
 		if ((streamUrl || useIframe) && videoTitle) {
 			const keepSubtitles = promotedSubtitleUrl && streamUrl === promotedSubtitleUrl;
 			promotedSubtitleUrl = '';
-			if (keepSubtitles || youtubeEmbedUrl(streamUrl)) return;
+			if (keepSubtitles || youtubeEmbedUrl(streamUrl) || inOwnPlayer) return;
 			const sub = restoreSub;
 			restoreSub = null;
 			untrack(() => fetchSubtitles(sub ?? undefined));
@@ -8480,7 +8672,7 @@
 	$effect(() => {
 		const ep = activeEpisode;
 		const length = duration;
-		if (showType !== 'tv' || !ep || !streamUrl || length < 60) return;
+		if (showType !== 'tv' || !ep || !streamUrl || length < 60 || inOwnPlayer) return;
 		untrack(() => loadSkipTimes(ep, length));
 	});
 
@@ -8861,7 +9053,7 @@
 			if (data.episodes) {
 				// Fall back between episodes only when no specific episode was requested.
 				if (!playable(activeEpisode) && resumeSeason && resumeEpisode) {
-					// Not out yet (SVU S28E7 picked on mom's TV a week before it aired): says when, and isn't reported.
+					// Not out yet (SVU S28E7 picked on a TV a week before it aired): says when, and isn't reported.
 					const asked = episodes.find((e) => e.season === resumeSeason && e.episode === resumeEpisode);
 					const airs = asked ? notAvailableText(asked) : '';
 					if (airs.startsWith('Airs')) problem = notAFault = `S${resumeSeason}E${resumeEpisode} isn't out yet · ${airs}`;
@@ -9086,7 +9278,8 @@
 		if (!byItself) preferredQuality = file.quality;
 		// A copy changed by Catalog, not you: sent as a report with why (the player's last events), once a
 		// title, so "it keeps changing the file" says which rule did it (a friend's Erased, 2026-12-06).
-		if (byItself && activeFile && !liveMode) {
+		// (Not one of Movy's servers for another: that's meant to happen, askMovyServers.)
+		if (byItself && activeFile && !liveMode && !movyServer(file)) {
 			sendProblemReport(videoTitle || 'A video', {
 				error: 'Changed copy by itself',
 				from: `${activeFile.source ?? 'Showbox'} ${activeFile.name ?? ''} ${activeFile.quality}`.trim(),
@@ -9133,7 +9326,7 @@
 		prevFileFid = activeFileFid;
 		prevQuality = activeQuality;
 		changingQuality = true;
-		const savedTime = fresh ? 0 : (videoEl?.currentTime ?? 0);
+		const savedTime = fresh ? 0 : playedTo();
 		try {
 			const data = await linkFor([], file, undefined, true);
 			if (stale()) return;
@@ -9141,7 +9334,7 @@
 				oldPicture = false;
 				seekAfterLoad = savedTime;
 				loadPaused = byItself ? userPaused : !fresh && (videoEl?.paused ?? userPaused);
-				if (!fresh && !embedEligible(file)) timeNewCopy(activeFile ?? null, file);
+				if (!fresh && !inSitePlayer(file)) timeNewCopy(activeFile ?? null, file);
 				notePlayerEvent(`copy changed${byItself ? ' automatically' : ' by you'} to ${file.source ?? 'Showbox'} ${file.quality} at ${fmt(savedTime)}`);
 				streamUrl = data.url;
 				streamNonce++;
@@ -9152,7 +9345,7 @@
 				problem = '';
 				// (What's said about this copy, not about one tried before.)
 				debugInfo = data.debug ?? '';
-				if (embedEligible(file)) return true;
+				if (inSitePlayer(file)) return true;
 				qualityTimer = setTimeout(() => {
 					if (stale()) return;
 					qualityTimer = null;
@@ -9230,6 +9423,7 @@
 		switchFromSrc = videoEl?.currentSrc ?? '';
 		oldPicture = true;
 		videoEl?.pause();
+		ownPage = '';
 		hlsInstance?.stopLoad();
 		// Its pieces fetched ahead would only take the line from the next one's first piece.
 		stopFetchingAhead();
@@ -9457,7 +9651,8 @@
 		const kept = keptPlayer.current;
 		if (!kept) return;
 		// (Not once it's into its closing credits: leaving then ends it, with no Now playing.)
-		kept.keepable = !tvMode && !miniMode && !liveMode && !useIframe && !needsLogin && !storyOver && Boolean(streamUrl || loading || resolving);
+		// (Nor another site's player: nothing here could pause it.)
+		kept.keepable = !tvMode && !miniMode && !liveMode && !useIframe && !inOwnPlayer && !youtubeEmbedUrl(streamUrl) && !needsLogin && !storyOver && Boolean(streamUrl || loading || resolving);
 		kept.title = videoTitle.replace(/ S\d+E\d+$/, '');
 		kept.poster = watchPosterUrl;
 		kept.season = showType === 'tv' ? (activeEpisode?.season ?? 0) : 0;
@@ -9525,7 +9720,7 @@
 						>
 							{#if playingCopy(f)}<span class="popup-check">&#10003;</span>{/if}
 							<span class="sub-name-row">
-								<span class="sub-name-text">{fileRowLabel(f, groupedFiles.length > 1)}{#if copySharp[copyKey(f)]}<span class="copy-mbps"> · {copySharp[copyKey(f)].mbps} Mbps</span>{/if}</span>
+								<span class="sub-name-text">{fileRowLabel(f, groupedFiles.length > 1)}{#if knownMbps(f)}<span class="copy-mbps"> · {knownMbps(f)} Mbps</span>{/if}</span>
 								{#if sharpestKey === copyKey(f)}<span class="sub-source-badge sharpest">Sharpest</span>{/if}
 								{#if hasImaxLabel(f.name)}<span class="sub-source-badge">IMAX</span>{/if}
 								<span class="sub-source-badge">{sourceLabel(f)}</span>
@@ -9548,6 +9743,7 @@
 	<div
 		class="player-page"
 		class:mini={miniMode}
+		class:own-player={inOwnPlayer}
 		class:has-sidebar={!miniMode && (castOpen || (showType === 'tv' && seasons.length > 0 && sidebarOpen))}
 		class:hide-cursor={(isFullscreen || windowFillsScreen) && cursorIdle && !showControls && playing}
 		bind:this={playerPageEl}
@@ -9556,7 +9752,7 @@
 	>
 		<div
 			class="player-bar"
-			class:bar-hidden={(isFullscreen || tvMode) && !showControls}
+			class:bar-hidden={(isFullscreen || tvMode) && !showControls && !inOwnPlayer}
 			onmouseenter={() => { showControls = true; if (controlsTimer) clearTimeout(controlsTimer); }}
 			onmouseleave={scheduleHide}
 		>
@@ -9727,7 +9923,7 @@
 									<a
 										class="ep-btn ep-extra"
 										class:watched={Boolean(film.watched)}
-										href={`/watch?${new URLSearchParams({ title: film.title, type: 'movie', ...(film.year ? { year: String(film.year) } : {}) })}`}
+										href={filmHref(film)}
 										title={film.title}
 										oncontextmenu={(e) => openFilmMenu(e, film)}
 									>
@@ -9770,7 +9966,7 @@
 										<a
 											class="ep-btn ep-extra"
 											class:watched={Boolean(extra.film.watched)}
-											href={`/watch?${new URLSearchParams({ title: extra.film.title, type: 'movie', ...(extra.film.year ? { year: String(extra.film.year) } : {}) })}`}
+											href={filmHref(extra.film)}
 											title="{extra.film.title} ({extra.yearLabel})"
 											oncontextmenu={(e) => openFilmMenu(e, extra.film)}
 										>
@@ -9831,7 +10027,7 @@
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<div class="ep-ctx-backdrop" onclick={() => (filmMenu = null)} oncontextmenu={(e) => { e.preventDefault(); filmMenu = null; }}></div>
 					<div class="ep-ctx-menu" style="left: {filmMenu.x}px; top: {filmMenu.y}px;">
-						<button type="button" onclick={() => { const f = film; filmMenu = null; window.location.assign(`/watch?${new URLSearchParams({ title: f.title, type: 'movie', ...(f.year ? { year: String(f.year) } : {}) })}`); }}>
+						<button type="button" onclick={() => { const f = film; filmMenu = null; window.location.assign(filmHref(f)); }}>
 							▶ Play {shortFilmTitle(film.title)}
 						</button>
 						<hr />
@@ -9881,6 +10077,15 @@
 							Log in with Google
 						</button>
 					</div>
+				{:else if inOwnPlayer}
+					{#if loadingEpisode}
+						<p class="player-status">Loading episode...</p>
+					{:else if ownPage}
+						<!-- (A new frame each time: one sent on to another film would put itself in the Back button's way.) -->
+						{#key ownPage}
+							<iframe class="youtube-film" src={ownPage} title={videoTitle} allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+						{/key}
+					{/if}
 				{:else if youtubeEmbedUrl(streamUrl)}
 					<iframe class="youtube-film" src={streamUrl} title={videoTitle || 'YouTube film'} allow="autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
 				{:else if useIframe}
@@ -10088,7 +10293,7 @@
 							<!-- First, so the TV's highlight starts on it: another server is what gets it going again. -->
 							{#if slowOffer.other}<button type="button" onclick={() => slowChoice('other')}>Play on {slowOffer.other.source ?? 'Showbox'}</button>{/if}
 							{#if slowOffer.freshLink}<button type="button" onclick={() => slowChoice('fresh')}>Try a fresh link</button>{/if}
-							{#if slowOffer.lower >= 0}<button type="button" onclick={() => slowChoice('lower')}>Lower quality ({slowOffer.height}p)</button>{/if}
+							{#if slowOffer.lower >= 0}<button type="button" onclick={() => slowChoice('lower')}>Lower quality ({qualityName(slowOffer.height, hlsLevels[slowOffer.lower]?.width)})</button>{/if}
 							<button type="button" onclick={() => slowChoice('keep')}>Keep loading</button>
 							<!-- What's slow, in the corner, for a photo to send (on the TV too): this video only. -->
 							{#if !showStats}<button type="button" onclick={() => (showStats = true)}>Show details</button>{/if}
@@ -10097,7 +10302,7 @@
 
 					{#if showStats && stats}
 						<div class="playback-stats" aria-live="off">
-							<div><span>Source</span>{stats.source} · {stats.height ? `${stats.height}p` : stats.quality}{stats.relayed ? ' · through this computer' : ''}</div>
+							<div><span>Source</span>{stats.source} · {stats.height ? qualityName(stats.height, videoEl?.videoWidth) : stats.quality}{stats.relayed ? ' · through this computer' : ''}</div>
 							<div><span>Loaded ahead</span>{stats.aheadSeconds} s</div>
 							<div><span>On the computer</span>{stats.heldPercent === null ? 'not downloaded ahead' : `${stats.heldPercent}% of it · ${fmt(stats.heldAhead)} past here · ${stats.heldGoing} downloading`}</div>
 							<div><span>Each piece</span>{stats.piecesMbps.length ? stats.piecesMbps.map((m) => `${m}`).join(' · ') + ' Mbps' : '—'}{stats.needsMbps ? ` (needs ${stats.needsMbps})` : ''}</div>
@@ -10402,14 +10607,14 @@
 										onclick={() => { setHlsLevel(lvl.index); showSettings = false; }}
 									>
 										{#if hlsActiveLevel === lvl.index}<span class="popup-check">&#10003;</span>{/if}
-										{lvl.height}p
+										{qualityName(lvl.height, lvl.width)}
 										<span class="popup-sub">{lvl.bitrate > 1_000_000 ? `${(lvl.bitrate / 1_000_000).toFixed(1)} Mbps` : `${Math.round(lvl.bitrate / 1000)} kbps`}</span>
 									</button>
 								{/each}
 							{:else if videoResolution}
-								<hr class="popup-divider" />
-								<p class="popup-label">Playing at</p>
-								<p class="popup-item popup-info">{videoResolution}</p>
+								<!-- Only one to play: said the way the choices are (it read as if the copy had none). -->
+								<p class="popup-label">Resolution</p>
+								<p class="popup-item active"><span class="popup-check">&#10003;</span>{qualityName(videoEl?.videoHeight ?? 0, videoEl?.videoWidth)}<span class="popup-sub">{videoResolution}</span></p>
 							{/if}
 							{#if debugInfo}
 								<hr class="popup-divider" />
@@ -10684,7 +10889,7 @@
 								{#each timedSongCredits as song}
 									{@const start = song.start}
 									<li class="song-credit" class:current={start === currentSongStart}>
-										<div><strong>{song.title}</strong><div class="song-artist">{song.artist}</div></div>
+										<div><strong data-no-translate>{song.title}</strong><div class="song-artist">{song.artist}</div></div>
 										{#if start !== null}
 											{#if videoEl && !loadingEpisode && Number.isFinite(duration) && start < duration}
 												<button class="season-tab song-time" type="button" aria-label={`Seek to ${song.title} at ${fmt(start)}`} onclick={() => jumpToSong(start)}>{fmt(start)}</button>
@@ -10714,7 +10919,7 @@
 										</div>
 										<div class="cast-info">
 											<span class="cast-top">
-												<span class="cast-name">{member.name}</span>
+												<span class="cast-name" data-no-translate>{member.name}</span>
 												{#if member.age !== undefined}<span class="cast-age" title="{member.name} was {member.age} when it came out">age {member.age}</span>{/if}
 											</span>
 											<span class="cast-char">{member.character}</span>
@@ -10787,7 +10992,7 @@
 								{/if}
 								<span class="kind">{result.type === 'tv' ? 'TV' : 'Film'}</span>
 							</div>
-							<h3 class="name">{result.title}</h3>
+							<h3 class="name" data-no-translate>{result.title}</h3>
 							<p class="sub faint">{result.info}</p>
 						</button>
 					</li>
@@ -11099,6 +11304,9 @@
 	.video-area video.old-picture { opacity: 0; }
 	.video-area video.standby { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 	.youtube-film { width: 100%; height: 100%; border: 0; }
+	/* NFB's or ARTE's player: below the top bar, not behind it, so its own title and links can be seen and used. */
+	.player-page.own-player .player-bar { position: relative; padding-bottom: 6px; background: #000; }
+	.player-page.own-player .sidebar { margin-top: 0; }
 
 	.hidden-webview { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
 

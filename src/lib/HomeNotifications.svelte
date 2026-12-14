@@ -1,73 +1,37 @@
+<!-- What friends sent you (src/lib/notices.svelte.ts): titles they recommend, their lists, and replies to your comments. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { lookForNotices, noticeRead, notices, noticeSays } from '$lib/notices.svelte';
 
-	interface NotificationItem {
-		id: number;
-		kind: 'recommend' | 'reply' | string;
-		title: string;
-		poster: string | null;
-		href: string;
-		note: string;
-		at: number;
-		seen: boolean;
-		from: { id: string; name: string; avatar: number };
-	}
-
-	let items = $state<NotificationItem[]>([]);
-	let unread = $state(0);
-
-	onMount(async () => {
-		try {
-			const res = await fetch('/api/notifications');
-			if (res.ok) {
-				const data = (await res.json()) as { items?: NotificationItem[]; unread?: number };
-				items = (data.items ?? []).slice(0, 8);
-				unread = data.unread ?? 0;
-			}
-		} catch {}
-	});
-
-	async function markRead(id?: number) {
-		if (id) {
-			items = items.map((i) => (i.id === id ? { ...i, seen: true } : i));
-			unread = items.filter((i) => !i.seen).length;
-		} else {
-			items = items.map((i) => ({ ...i, seen: true }));
-			unread = 0;
-		}
-		await fetch('/api/notifications', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(id ? { id } : {})
-		}).catch(() => {});
-	}
+	// (Quiet: they show right here, so not in the corner as well.)
+	onMount(() => void lookForNotices(true));
 </script>
 
-{#if items.length}
+{#if notices.items.length}
 	<section class="notif-strip" aria-label="Friend recommendations and replies">
 		<div class="notif-head">
 			<h2>
 				From friends & replies
-				{#if unread > 0}<span class="badge">{unread}</span>{/if}
+				{#if notices.unread > 0}<span class="badge">{notices.unread}</span>{/if}
 			</h2>
-			{#if unread > 0}
-				<button type="button" class="clear-btn" onclick={() => void markRead()}>Mark all read</button>
+			{#if notices.unread > 0}
+				<button type="button" class="clear-btn" onclick={() => void noticeRead()}>Mark all read</button>
 			{/if}
 		</div>
 		<div class="notif-row">
-			{#each items as item (item.id)}
-				<a class="notif-card" class:unread={!item.seen} href={item.href || '/browse'} onclick={() => void markRead(item.id)}>
+			{#each notices.items as item (item.id)}
+				<a class="notif-card" class:unread={!item.seen} href={item.href || '/browse'} onclick={() => void noticeRead(item.id)}>
 					{#if item.poster}
 						<img src={item.poster} alt="" loading="lazy" />
 					{/if}
 					<div class="notif-info">
 						<span class="notif-who">
-							<strong>{item.from.name}</strong>
-							{item.kind === 'recommend' ? 'recommended' : 'replied on'}
+							<strong data-no-translate>{item.from.name}</strong>
+							{noticeSays(item)}
 						</span>
-						<span class="notif-title">{item.title || 'a title'}</span>
+						<span class="notif-title" data-no-translate={item.title ? '' : undefined}>{item.title || 'a title'}</span>
 						{#if item.note}
-							<span class="notif-note">“{item.note}”</span>
+							<span class="notif-note" data-no-translate>“{item.note}”</span>
 						{/if}
 					</div>
 				</a>
@@ -85,7 +49,7 @@
 		padding: 2px 7px;
 		border-radius: 999px;
 		background: var(--accent);
-		color: #fff;
+		color: var(--accent-ink);
 		font-weight: 700;
 	}
 	.clear-btn {

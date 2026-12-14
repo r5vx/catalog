@@ -273,7 +273,7 @@
 					</div>
 					<div class="cs-body">
 						<div class="cs-meta">
-							<strong class="cs-name">{c.name}</strong>
+							<strong class="cs-name" data-no-translate>{c.name}</strong>
 							<span class="cs-badge catalog" title="Catalog member">★ Catalog</span>
 							{#if c.rating}<span class="cs-score">★ {c.rating}</span>{/if}
 							<span class="cs-time">{timeAgo(c.at)}</span>
@@ -283,7 +283,7 @@
 								Spoiler — click to reveal
 							</button>
 						{:else}
-							<p class="cs-text">{c.body}</p>
+							<p class="cs-text" data-no-translate>{c.body}</p>
 						{/if}
 						<div class="cs-actions">
 							<button type="button" class="cs-act" class:voted={c.voted} onclick={() => void vote(c)}>
@@ -310,7 +310,7 @@
 										</div>
 										<div class="cs-body">
 											<div class="cs-meta">
-												<strong class="cs-name">{r.name}</strong>
+												<strong class="cs-name" data-no-translate>{r.name}</strong>
 												<span class="cs-badge catalog">★ Catalog</span>
 												<span class="cs-time">{timeAgo(r.at)}</span>
 											</div>
@@ -319,7 +319,7 @@
 													Spoiler — click to reveal
 												</button>
 											{:else}
-												<p class="cs-text">{r.body}</p>
+												<p class="cs-text" data-no-translate>{r.body}</p>
 											{/if}
 											<div class="cs-actions">
 												<button type="button" class="cs-act" class:voted={r.voted} onclick={() => void vote(r)}>
@@ -369,7 +369,7 @@
 								{#if w.rating}<span class="cs-score">★ {w.rating}/10</span>{/if}
 								<span class="cs-time">{timeAgo(w.at)}</span>
 							</div>
-							<p class="cs-text">{isLong && !isOpen ? w.body.slice(0, 360) + '…' : w.body}</p>
+							<p class="cs-text" data-no-translate>{isLong && !isOpen ? w.body.slice(0, 360) + '…' : w.body}</p>
 							<div class="cs-actions">
 								{#if isLong}
 									<button type="button" class="cs-act" onclick={() => (expandedWeb = { ...expandedWeb, [w.id]: !isOpen })}>

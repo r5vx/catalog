@@ -25,7 +25,7 @@
 
 	type Try = { text: string; verdict: 'wrong' | 'artist' | 'skip' };
 	type Song = { id: number; title: string; artist: string; artistId: number; cover: string | null; album: string | null };
-	type Stats = { played: number; won: number; streak: number; best: number; last: string | null };
+	type Stats = { played: number; won: number; streak: number; best: number; last: string | null; bests?: Record<'choice' | 'typed', number> };
 	type Found = { id: number; title: string; artist: string; artistId: number; cover?: string | null };
 	type Today = { genre: string; label: string; play: { tries: Try[]; done: boolean; won: boolean }; stats: Stats; answer: Song | null; msToNext: number; choices?: Found[] };
 	/** `streak` is in `mode` (how its rounds were answered); `bests` the best each way. */
@@ -67,6 +67,8 @@
 	const answerMode = $derived<'choice' | 'typed'>(pickFromFour ? 'choice' : 'typed');
 	const endlessStreak = $derived(endless && (endless.mode ?? 'typed') === answerMode ? endless.streak : 0);
 	const endlessBest = $derived(endless?.bests?.[answerMode] ?? endless?.best ?? 0);
+	/** Your best on the board shown beside the global top 3 (the daily song keeps one each way too). */
+	const boardBest = $derived(endlessMode ? endlessBest : today?.stats.bests?.[answerMode] ?? 0);
 	const game = $derived(endlessMode ? endless : today);
 	/**
 	 * The round whose four choices were on screen: answered after that, it counts as multiple choice
@@ -484,7 +486,7 @@
 					<button type="button" class:active={!pickFromFour} disabled={!endlessMode && !done && sawChoicesFor === roundKey} title={!endlessMode && !done && sawChoicesFor === roundKey ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
 				</div>
 				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
-				<FriendTopScore board={`${endlessMode ? 'catasong' : 'catasong-day'}|${data.genre}|${pickFromFour ? 'choice' : 'typed'}`} />
+				<FriendTopScore board={`${endlessMode ? 'catasong' : 'catasong-day'}|${data.genre}|${pickFromFour ? 'choice' : 'typed'}`} best={boardBest} />
 				<div class="volume"><VolumeSlider {player} /></div>
 			</div>
 
@@ -531,7 +533,7 @@
 						{#each game.choices as song (song.id)}
 							<button type="button" class="choice-btn" onclick={() => send(song, true)} oncontextmenu={(event) => songMenu(event, song, true)}>
 								{#if song.cover}<img class="choice-art" src={song.cover} alt="" loading="lazy" />{/if}
-								<span>{song.title}</span>
+								<span data-no-translate>{song.title}</span>
 								<span class="choice-alt">{song.artist}</span>
 							</button>
 						{/each}
@@ -562,7 +564,7 @@
 									{#each found as song, i (song.id)}
 										<li role="option" aria-selected={i === highlighted} oncontextmenu={(event) => songMenu(event, song)}>
 											<button type="button" class:highlighted={i === highlighted} onmouseenter={() => (highlighted = i)} onclick={() => send(song)}>
-												<span>{song.title}</span>
+												<span data-no-translate>{song.title}</span>
 												<span class="by">{song.artist}</span>
 											</button>
 										</li>

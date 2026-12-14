@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { BACKUP_TABLES } from '../../src/lib/server/backupTables.ts';
 
 const dir = mkdtempSync(join(homedir(), '.catalog-library-test-'));
 const source = join(dir, 'source.db');
@@ -40,6 +41,17 @@ try {
 		INSERT INTO my_watch_orders VALUES ('mcu', 'Marvel', '2026-01-01'), ('collection-99', 'Fixture films', '2026-01-02');
 		INSERT INTO settings VALUES ('key', 'fixture-only');
 		PRAGMA wal_checkpoint(TRUNCATE);
+	`);
+	for (const { create } of BACKUP_TABLES) writer.exec(create);
+	writer.exec(`
+		INSERT INTO profiles (id, name, color) VALUES (3, 'Robin', '#5b8def');
+		INSERT INTO profile_titles (profile, source, source_id, title, category, status) VALUES (3, 'tmdb', 'tv:1', 'A show', 'tv', 'watching');
+		INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, sub_url, share_key)
+			VALUES (3, 'A show', 'tv', 1, 2, 61.5, 1400, 'https://example.com/sub?token=fixture-only', 'fixture-only');
+		INSERT INTO manga_progress VALUES (0, '["a manga",2018,""]', 'number:12', 'mangadot', 'x', 4, 0, 1765500000000);
+		INSERT INTO one_time_fixes VALUES ('progress-per-profile', '2026-01-01');
+		INSERT INTO my_lists VALUES ('abcdefgh234567', 0, 'Rainy days', 'For the sofa', 1, 1, 1765500000000, 1765500000001, NULL);
+		INSERT INTO my_list_titles VALUES ('abcdefgh234567', 0, 'tmdb:movie:550', 'Fight Club', '1999', 'movie', '', 0, 1765500000000);
 	`);
 	const reader = new DatabaseSync(source);
 	reader.exec('BEGIN');
@@ -87,6 +99,28 @@ try {
 			assert.deepEqual(orders.map(order => ({ ...order })), expected);
 		} finally { restored.close(); }
 	});
+	check("other profiles, progress and manga come back, without the copy and subtitle file they last played with", () => {
+		assert.equal(JSON.stringify(backup).includes('fixture-only'), false);
+		success(run('restore', '--write', '--to', dest));
+		const restored = new DatabaseSync(dest, { readOnly: true });
+		try {
+			assert.equal(restored.prepare('SELECT name FROM profiles WHERE id = 3').get().name, 'Robin');
+			assert.equal(restored.prepare('SELECT title FROM profile_titles WHERE profile = 3').get().title, 'A show');
+			const place = restored.prepare('SELECT profile, episode, "current_time" AS at, sub_url FROM watch_progress').get();
+			assert.deepEqual({ ...place }, { profile: 3, episode: 2, at: 61.5, sub_url: '' });
+			assert.equal(restored.prepare('SELECT page FROM manga_progress').get().page, 4);
+			assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM one_time_fixes WHERE name = 'progress-per-profile'").get().n, 1);
+		} finally { restored.close(); }
+	});
+	check('own lists come back with their titles', () => {
+		success(run('restore', '--write', '--to', dest));
+		const restored = new DatabaseSync(dest, { readOnly: true });
+		try {
+			const list = restored.prepare('SELECT name, ranked, shared FROM my_lists').get();
+			assert.deepEqual({ ...list }, { name: 'Rainy days', ranked: 1, shared: 1 });
+			assert.equal(restored.prepare("SELECT title FROM my_list_titles WHERE list = 'abcdefgh234567'").get().title, 'Fight Club');
+		} finally { restored.close(); }
+	});
 	check('failed restore leaves the original library untouched', () => {
 		success(run('restore', '--write', '--to', dest));
 		const before = readFileSync(dest);
@@ -96,11 +130,14 @@ try {
 	});
 	check('older backups still restore and an open WAL library is not replaced', () => {
 		const { noteVersions, watchOrders, ...oldBackup } = backup;
+		for (const { key } of BACKUP_TABLES) delete oldBackup[key];
 		writeFileSync(json, JSON.stringify(oldBackup));
 		success(run('restore', '--write', '--to', dest));
 		const restored = new DatabaseSync(dest);
 		try {
 			assert.equal(restored.prepare('SELECT COUNT(*) AS count FROM my_watch_orders').get().count, 0);
+			// (Left for Catalog to make when it opens, so its own updates to that table still run.)
+			assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('watch_progress', 'one_time_fixes')").get().n, 0);
 			restored.exec("PRAGMA journal_mode = WAL; UPDATE entries SET title = 'Open library edit'");
 			const refused = run('restore', '--write', '--to', dest);
 			assert.notEqual(refused.status, 0);

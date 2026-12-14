@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types';
 /**
  * A page's line for news from the meeting point (src/lib/server/onlinePush.ts), kept open as
  * server-sent events: `live` (whether news comes the moment it happens), `msg` (a whisper for the
- * profile looking), `room` (a room changed: its code) and `resync` (look once: the line was just
+ * profile looking), `notice` (something a friend sent them), `room` (a room changed: its code) and `resync` (look once: the line was just
  * opened again). src/lib/chat.svelte.ts listens, and asks the meeting point at once.
  */
 export const GET: RequestHandler = async ({ request }) => {
@@ -28,10 +28,10 @@ export const GET: RequestHandler = async ({ request }) => {
 				if (news.t === 'live') send('live', { live: news.live });
 				else if (news.t === 'resync') send('resync', {});
 				else if (news.t === 'room') send('room', { code: news.code });
-				else if (news.t === 'msg') {
+				else if (news.t === 'msg' || news.t === 'notice') {
 					// (Only for the person this page is: another profile's whisper isn't news here. Not known yet: told anyway.)
 					const me = keptMe(profile);
-					if (!me || me.id === news.to) send('msg', { id: news.id });
+					if (!me || me.id === news.to) send(news.t, news.t === 'msg' ? { id: news.id } : {});
 				}
 			});
 			// (A line nothing goes down for a long while can be closed on the way, by a phone's browser say.)

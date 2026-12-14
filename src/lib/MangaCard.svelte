@@ -12,7 +12,7 @@
 		{:else}<TabIcon name="manga" />{/if}
 		{#if progress !== undefined}<span class="progress"><span style:width={Math.max(3, Math.min(100, progress)) + '%'}></span></span>{/if}
 	</div>
-	<div class="meta"><strong>{title}</strong>{#if subtitle}<span class="faint">{subtitle}</span>{/if}</div>
+	<div class="meta"><strong data-no-translate>{title}</strong>{#if subtitle}<span class="faint">{subtitle}</span>{/if}</div>
 </a>
 
 <style>

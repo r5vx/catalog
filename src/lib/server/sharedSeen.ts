@@ -68,8 +68,8 @@ export function sharedFriendsWhoWatched(source: string, sourceId: string, title:
 
 /**
  * Which of these files are a friend online under another name: a file someone sent before they
- * joined (a friend's "Merk" file next to the same person online as "Alex", so "Alex and Merk
- * watched this" and a Merk with no ratings on every title). Same person = most of the titles in
+ * joined (their file next to the same person online, so "Ann and Ann's file
+ * watched this" and a second Ann with no ratings on every title). Same person = most of the titles in
  * their online library (a sample of up to 240) are watched in the file. Kept a week.
  */
 export async function filesThatAreOnline(fileIds: string[], onlineIds: string[]): Promise<Set<string>> {

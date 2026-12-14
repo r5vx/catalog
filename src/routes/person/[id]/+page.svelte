@@ -5,6 +5,7 @@
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import MoreButton from '$lib/MoreButton.svelte';
+	import { canList, pickLists } from '$lib/listBox.svelte';
 	import { goto } from '$app/navigation';
 	import BackBar from '$lib/BackBar.svelte';
 	import type { PageData } from './$types';
@@ -111,6 +112,12 @@
 	function openMenu(e: MouseEvent, credit: Credit) {
 		e.preventDefault();
 		menu = { x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 230), credit };
+	}
+
+	function toLists() {
+		const { x, y, credit } = menu!;
+		pickLists({ key: `${credit.source}:${credit.sourceId}`, title: credit.title, year: credit.year, type: watchTypeOf(credit), poster: credit.poster }, { x, y });
+		menu = null;
 	}
 
 	function watch(credit: Credit) {
@@ -227,7 +234,7 @@
 	{/if}
 	<div class="head-info">
 		<div class="head-title">
-			<h1>{data.person.name}</h1>
+			<h1 data-no-translate>{data.person.name}</h1>
 			{#if data.person.department}
 				<span class="dept-chip">{data.person.department}</span>
 			{/if}
@@ -248,7 +255,7 @@
 
 {#if data.person.biography}
 	<section class="bio">
-		<p class:clamped={!bioOpen}>{data.person.biography}</p>
+		<p data-no-translate class:clamped={!bioOpen}>{data.person.biography}</p>
 		{#if data.person.biography.length > 340 || data.person.biography.split('\n').length > 5}
 			<button type="button" class="bio-toggle" onclick={() => (bioOpen = !bioOpen)}>
 				{bioOpen ? 'Show less' : 'Show more'}
@@ -269,7 +276,7 @@
 						<span class="fallback" aria-hidden="true">{item.categoryEmoji}</span>
 					{/if}
 				</div>
-				<h2 class="name">{item.title}</h2>
+				<h2 class="name" data-no-translate>{item.title}</h2>
 				<p class="sub faint tabular">{item.year ?? '—'}</p>
 				{#if item.character}
 					<p class="role faint">as {item.character}</p>
@@ -409,6 +416,7 @@
 		<button type="button" onclick={() => { menu = null; goto(`/title/${credit.source}/${credit.sourceId}?back=${encodeURIComponent(here)}`); }}>
 			View details
 		</button>
+		{#if canList(key)}<button type="button" onclick={toLists}>Add to a list…</button>{/if}
 		<hr />
 		{#if justAdded[key]}
 			<button type="button" onclick={() => { menu = null; goto(`/entry/${justAdded[key]}`); }}>View entry</button>

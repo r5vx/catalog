@@ -1,5 +1,5 @@
 import { json, error, redirect } from '@sveltejs/kit';
-import { inDesktopApp, isVideoId, keptSeconds, readIndex, startCapture } from '$lib/server/youtube';
+import { inDesktopApp, isVideoId, keptSeconds, readIndex, settleCapture, startCapture } from '$lib/server/youtube';
 import { catalogDesktop, youtubePage } from '$lib/youtubeDevice';
 import { confirmNative, officialFile, scopedPublisher } from '$lib/server/sources/official';
 import { publisherReplay } from '$lib/server/sources/publisherReplays';
@@ -31,6 +31,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	}
 	if (!inDesktopApp()) error(409, 'YouTube playback needs Catalog open on the computer');
 	startCapture(id, from);
+	await settleCapture();
 	const until = Date.now() + 45_000;
 	while (Date.now() < until) {
 		const index = readIndex(id);

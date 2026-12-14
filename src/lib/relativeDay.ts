@@ -1,3 +1,6 @@
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const DAY_AND_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
 /**
  * A release day said so it can't be read two ways (owner, 2026-12-11: a film out 6 days ago said
  * "Friday", and nobody could tell last Friday from next Friday). Dates are YYYY-MM-DD.
@@ -19,5 +22,5 @@ export function relativeDay(date: string, today: string): string {
 	if (n === 1) return 'Tomorrow';
 	if (n < 0 && n > -7) return `${-n} days ago`;
 	if (n > 0 && n < 7) return `In ${n} days`;
-	return then.toLocaleDateString('en-US', then.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+	return (then.getFullYear() === now.getFullYear() ? DAY : DAY_AND_YEAR).format(then);
 }

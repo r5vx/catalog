@@ -34,10 +34,11 @@ import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
 import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
 import { aniwaveFilm, hianimeFilm, kaaFilm, anipmFilm, animesugeFilm } from '$lib/server/sources';
 import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
-import { sourceHasNot } from '$lib/server/sourceAnswers';
+import { sourceHas, sourceHasNot } from '$lib/server/sourceAnswers';
 import { confirmedVidfast, parseVidfastShareKey, vidfastStream } from '$lib/server/sources/vidfast';
 import { confirmedRive, parseRiveShareKey, riveStream } from '$lib/server/sources/rive';
 import { confirmedVixsrc, vixsrcStream } from '$lib/server/sources/vixsrc';
+import { confirmedHydrahd } from '$lib/server/sources/hydrahd';
 import { vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
@@ -51,6 +52,10 @@ import { plutoFilm, withPluto } from '$lib/server/sources/pluto';
 import { officialMovies } from '$lib/server/sources/official';
 import { archiveMovies } from '$lib/server/sources/archive';
 import { discoveredFilmCopies } from '$lib/server/sources/freeFilms';
+import { locFilm } from '$lib/server/sources/libraryOfCongress';
+import { nfbFilm } from '$lib/server/sources/nfb';
+import { arteFilm } from '$lib/server/sources/arte';
+import { filmFacts } from '$lib/server/filmFacts';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { measureFilmAhead } from '$lib/server/copySharpness';
 import { downloadLikelyAhead } from '$lib/server/downloadAheadAsk';
@@ -100,14 +105,21 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 	// (Not a source's that said lately it hasn't got the film: picked, it failed at once.)
 	// Nyaa's copy last, for an anime film, when it's turned on (sources/nyaa.ts).
 	// Xumo Play, Plex, and Pluto TV free copies, when matched by name and year.
-	const [official, discovered, anime, xumo, tubi, plex, pluto] = await Promise.all([
+	const facts = filmFacts(id, title, year);
+	const ownPlayer = (look: typeof nfbFilm) => Promise.race([
+		facts.then((film) => look(film)).catch(() => []),
+		new Promise<FileOption[]>((r) => setTimeout(() => r([]), 5000))
+	]);
+	const [official, discovered, anime, xumo, tubi, plex, pluto, nfb, arte] = await Promise.all([
 		officialMovies(title, year, id),
 		discoveredFilmCopies(id, title, year).catch(() => []),
 		Promise.race([isAnimeFilm(title, year).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]),
 		xumoFilm(title, year),
 		tubiFilm(title, year),
 		plexFilm(title, year),
-		plutoFilm(title, year)
+		plutoFilm(title, year),
+		ownPlayer(nfbFilm),
+		ownPlayer(arteFilm)
 	]);
 	const animeCopies = anime
 		? (
@@ -126,7 +138,8 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 		: [];
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
 	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
-	return [...official, ...archive, ...verified, ...animeCopies, ...freeCopies, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
+	// The Library of Congress's scan before the Archive's; NFB's and ARTE's last.
+	return [...official, ...locFilm(id), ...archive, ...verified, ...animeCopies, ...freeCopies, ...nfb, ...arte, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
 
 async function findOnShowbox(title: string, type: string, year: string) {
@@ -597,9 +610,9 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const original = episodeData as EpisodeList;
 		const epData = { ...original, episodes: original.episodes.map(ep => {
 			const candidate = parseVidfastShareKey(ep.vidfastCandidate ?? '');
-			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
+			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
 			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
-			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : [])] : files) };
+			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : []), ...(riveWhat ? confirmedHydrahd(riveWhat) : [])] : files) };
 		}) };
 		// The first episode that can be played, specials aside.
 		const playable = epData.episodes.filter((ep) => ep.available !== false && ep.files.length > 0);
@@ -658,8 +671,17 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 	}
 
 	const filmId = (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year);
-	const otherFilms = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc');
-	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedVixsrc({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
+	// 7Movies and Movy are listed by the film's id before they've answered, and this list is often made
+	// (and kept) while the title page is still asking them. So their answers are read again each time:
+	// a "no" since then takes the copy out, as the title page does (The Girl Who Cried Pearls started
+	// on 7Movies, which its page didn't list, 2026-12-13), and one still not answered goes after the
+	// copies that are known to be there.
+	const film = { type: 'movie' as const, id: filmId ?? 0 };
+	const listedUnasked = (f: FileOption) => Boolean(filmId) && (f.source === '7Movies' || f.source === 'Movy');
+	const known = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(listedUnasked(f) && sourceHasNot(f.source!, film)));
+	const unanswered = (f: FileOption) => listedUnasked(f) && !sourceHas(f.source!, film);
+	const otherFilms = [...known.filter(f => !unanswered(f)), ...known.filter(unanswered)];
+	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedVixsrc({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedHydrahd({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
 	if (!files.length) return json({ error: 'no_file' });
 	// Showbox's best file first; the player asks for another source's link itself.
 	const showboxFiles = files.filter((f) => !f.source);

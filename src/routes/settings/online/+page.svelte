@@ -528,7 +528,7 @@
 				<summary>Sync conflict history</summary>
 				<ul>
 					{#each status.conflicts as item}
-						<li><strong>{item.title}</strong> · {item.field} · {when(item.at)}<br />
+						<li><strong data-no-translate>{item.title}</strong> · {item.field} · {when(item.at)}<br />
 							This computer: {item.local} · Other computer: {item.remote} · Kept {item.winner === 'local' ? 'this computer’s value' : 'the other computer’s value'}
 						</li>
 					{/each}
