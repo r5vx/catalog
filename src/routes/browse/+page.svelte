@@ -935,7 +935,7 @@
 						{/if}
 					{/if}
 
-					<label class="browse-filter-label">Year range</label>
+					<span class="browse-filter-label">Year range</span>
 					<div class="browse-year-row">
 						<input type="number" min="1900" max="2030" placeholder="From" aria-label="From year" bind:value={yearFromInput} onchange={applyYears} />
 						<span class="browse-year-dash">–</span>

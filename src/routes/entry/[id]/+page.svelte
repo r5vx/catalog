@@ -54,9 +54,8 @@
 
 	onMount(() => {
 		if (page.url.searchParams.get('edit') === '1') {
-			const el = document.querySelector<HTMLDetailsElement>('.editor');
+			const el = document.querySelector<HTMLElement>('.editor-card');
 			if (el) {
-				el.open = true;
 				requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth' }));
 			}
 		}
@@ -109,6 +108,12 @@
 	const watchHref = $derived(
 		`/watch?title=${encodeURIComponent(entry.title)}&type=${watchType}${entry.year ? `&year=${entry.year}` : ''}${watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1`
 	);
+	// What the checks below need, as plain values: `entry` is made again by every click in
+	// QuickEdit, and an effect reading it would run again each time (the Watch and Download
+	// buttons flashed back to "Checking availability…"). A value that's the same wakes nothing.
+	const tmdbId = $derived(entry.source === 'tmdb' && entry.sourceId ? entry.sourceId : '');
+	const entryTitle = $derived(entry.title);
+	const entryYear = $derived(entry.year);
 
 	// Asked once the page shows, as on a title's page from Browse, so Watch only shows when
 	// there's something to play.
@@ -123,7 +128,7 @@
 		void recheck;
 		const [title, type, year] = checkKey.split('|');
 		const params = new URLSearchParams({ title, type });
-		if (entry.source === 'tmdb' && entry.sourceId) params.set('tmdb', entry.sourceId);
+		if (tmdbId) params.set('tmdb', tmdbId);
 		if (year) params.set('year', year);
 		watchAvailable = null;
 		watchSources = [];
@@ -136,7 +141,7 @@
 	});
 	$effect(() => {
 		if (watchAvailable !== true) return;
-		const item = { title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb };
+		const item = { title: entryTitle, type: watchType, year: entryYear, tmdb: watchTmdb };
 		if (item.type === 'movie') return;
 		const timer = setTimeout(() => warmUpTitle(item), 100);
 		return () => clearTimeout(timer);

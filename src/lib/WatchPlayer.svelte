@@ -1686,8 +1686,10 @@
 	type SubLook = { box: boolean; size: string; bold: boolean; styled: boolean };
 	let subLook = $state<SubLook>({ box: true, size: 'normal', bold: false, styled: true });
 	try {
-		const kept = JSON.parse(localStorage.getItem(SUB_LOOK) ?? 'null');
-		if (kept && typeof kept.box === 'boolean' && SUB_SIZES.some((s) => s.key === kept.size)) subLook = { ...subLook, ...kept };
+		const kept = JSON.parse(localStorage.getItem(SUB_LOOK) ?? 'null') as Partial<SubLook> | null;
+		if (kept && typeof kept.box === 'boolean' && kept.size !== undefined && SUB_SIZES.some((s) => s.key === kept.size)) {
+			subLook = { box: kept.box, size: kept.size, bold: kept.bold === true, styled: kept.styled !== false };
+		}
 	} catch {}
 	function setSubLook(change: Partial<SubLook>) {
 		subLook = { ...subLook, ...change };
@@ -4990,6 +4992,12 @@
 	function handleKeyDown(e: KeyboardEvent) {
 		if (away) return;
 		if (!streamUrl) return;
+		// (Before the input check below: the dialog's quality choices are inputs, and hold the focus.)
+		if (e.key === 'Escape' && showDownloadMenu) {
+			e.preventDefault();
+			showDownloadMenu = false;
+			return;
+		}
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		if ((tvMode || padActive()) && tvKey(e)) return;
 		if (e.key === 'Escape') {

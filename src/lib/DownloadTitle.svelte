@@ -44,6 +44,23 @@
 		open = false;
 	}
 
+	// The box takes the keyboard while it's open (so Escape reaches it), and gives it back after.
+	function holdFocus(node: HTMLElement) {
+		const before = document.activeElement;
+		node.focus();
+		return {
+			destroy() {
+				if (before instanceof HTMLElement && before.isConnected) before.focus();
+			}
+		};
+	}
+
+	function onKey(event: KeyboardEvent) {
+		if (!open || event.key !== 'Escape') return;
+		event.preventDefault();
+		close();
+	}
+
 	function seasonsOf(episodes: Episode[]) {
 		const bySeason = new Map<number, Episode[]>();
 		for (const ep of episodes) bySeason.set(ep.season, [...(bySeason.get(ep.season) ?? []), ep]);
@@ -105,6 +122,8 @@
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <button type="button" class="btn action-chip download-btn" onclick={show}>
 	<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
 	Download
@@ -113,7 +132,7 @@
 {#if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="backdrop" onclick={close}></div>
-	<div class="box" role="dialog" aria-modal="true" aria-labelledby="download-title">
+	<div class="box" role="dialog" aria-modal="true" aria-labelledby="download-title" tabindex="-1" use:holdFocus>
 		<h2 id="download-title">Download {title}</h2>
 
 		{#if !answer && !failed}
@@ -214,6 +233,7 @@
 		border-radius: var(--radius);
 		box-shadow: var(--shadow), 0 20px 50px -20px rgb(0 0 0 / 60%);
 		animation: rise 0.14s ease;
+		outline: none;
 	}
 
 	h2 {

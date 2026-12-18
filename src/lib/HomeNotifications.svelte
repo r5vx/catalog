@@ -89,5 +89,5 @@
 	.notif-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 	.notif-who { font-size: 0.78rem; color: var(--ink-soft); }
 	.notif-title { font-weight: 600; font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.notif-note { font-size: 0.78rem; color: var(--ink-faint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+	.notif-note { font-size: 0.78rem; color: var(--ink-faint); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>
