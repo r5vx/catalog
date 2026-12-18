@@ -144,7 +144,7 @@
 
 	.picker-head {
 		margin: 0;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--ink-faint);
 	}
@@ -177,7 +177,7 @@
 		background: none;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -218,7 +218,7 @@
 
 	.picker-count {
 		color: var(--ink-faint);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.picker-new {
@@ -232,7 +232,7 @@
 
 	.picker-note {
 		margin: 8px 0 0;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 	.picker-note.bad {

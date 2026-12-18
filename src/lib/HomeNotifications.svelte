@@ -47,9 +47,9 @@
 <style>
 	.notif-strip { margin: 0 0 24px; }
 	.notif-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-	.notif-head h2 { margin: 0; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 8px; }
+	.notif-head h2 { margin: 0; font-size: var(--text-lg); display: inline-flex; align-items: center; gap: 8px; }
 	.badge {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		padding: 2px 7px;
 		border-radius: 999px;
 		background: var(--accent);
@@ -60,7 +60,7 @@
 		border: 0;
 		background: none;
 		color: var(--ink-soft);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 	.clear-btn:hover { color: var(--accent); }
@@ -87,7 +87,7 @@
 	.notif-card:hover { border-color: var(--accent); }
 	.notif-card img { width: 42px; height: 62px; object-fit: cover; border-radius: 6px; flex: 0 0 42px; }
 	.notif-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-	.notif-who { font-size: 0.78rem; color: var(--ink-soft); }
-	.notif-title { font-weight: 600; font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.notif-note { font-size: 0.78rem; color: var(--ink-faint); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+	.notif-who { font-size: var(--text-xs); color: var(--ink-soft); }
+	.notif-title { font-weight: 600; font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.notif-note { font-size: var(--text-xs); color: var(--ink-faint); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

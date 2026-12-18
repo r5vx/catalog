@@ -85,7 +85,7 @@
 		display: grid;
 		place-items: center;
 		color: var(--ink-faint);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 	/* The first poster, large and soft behind the row, so one or two posters don't sit on bare grey. */
 	.art-behind {
@@ -119,7 +119,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 72%);
 		color: #fff;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 	}
 	.art-share.all {
@@ -135,7 +135,7 @@
 	}
 
 	h3 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		overflow-wrap: anywhere;
 	}
 
@@ -147,13 +147,13 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
 	.to-you {
 		margin-left: auto;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--accent);
 	}
 
@@ -161,7 +161,7 @@
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 	.size strong {
@@ -173,7 +173,7 @@
 		align-items: center;
 		gap: 5px;
 		margin-left: auto;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 	.seen-by svg {
@@ -198,7 +198,7 @@
 	}
 
 	.about {
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		display: -webkit-box;
 		-webkit-line-clamp: 2;

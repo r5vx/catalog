@@ -115,7 +115,7 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -165,7 +165,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.name {

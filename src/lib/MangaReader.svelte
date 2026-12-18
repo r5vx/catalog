@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Chevron from '$lib/Chevron.svelte';
+	import Caret from '$lib/Caret.svelte';
 	import { browser } from '$app/environment';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -718,18 +720,18 @@
 
 		<div class="chapter-pill">
 			{#if reader.previous}
-				<a href={href(source, reader.previous)} class="pill-step" aria-label="Previous chapter" title="Previous chapter">‹</a>
+				<a href={href(source, reader.previous)} class="pill-step" aria-label="Previous chapter" title="Previous chapter"><Chevron dir="left" size={16} /></a>
 			{:else}
-				<span class="pill-step disabled" aria-hidden="true">‹</span>
+				<span class="pill-step disabled" aria-hidden="true"><Chevron dir="left" size={16} /></span>
 			{/if}
 			<button type="button" class="pill-center" aria-expanded={panel === 'chapters'} onclick={() => (panel = panel === 'chapters' ? 'none' : 'chapters')}>
 				<span>{reader.chapter.label}</span>
-				<span class="caret" aria-hidden="true">▾</span>
+				<span class="caret" aria-hidden="true"><Caret /></span>
 			</button>
 			{#if reader.next}
-				<a href={href(source, reader.next)} class="pill-step" aria-label="Next chapter" title="Next chapter">›</a>
+				<a href={href(source, reader.next)} class="pill-step" aria-label="Next chapter" title="Next chapter"><Chevron dir="right" size={16} /></a>
 			{:else}
-				<span class="pill-step disabled" aria-hidden="true">›</span>
+				<span class="pill-step disabled" aria-hidden="true"><Chevron dir="right" size={16} /></span>
 			{/if}
 		</div>
 
@@ -1060,9 +1062,9 @@
 
 	{#if clickNav === 'sides' && ready}
 		{#if arrows.left !== null}<button type="button" class="side-arrow" style:left="{arrows.left}px" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
-			onclick={() => move(rtl ? 1 : -1)}>‹</button>{/if}
+			onclick={() => move(rtl ? 1 : -1)}><Chevron dir="left" size={28} /></button>{/if}
 		{#if arrows.right !== null}<button type="button" class="side-arrow" style:right="{arrows.right}px" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
-			onclick={() => move(rtl ? -1 : 1)}>›</button>{/if}
+			onclick={() => move(rtl ? -1 : 1)}><Chevron dir="right" size={28} /></button>{/if}
 	{/if}
 
 	{#if warmTint > 0}
@@ -1121,8 +1123,8 @@
 			</div>
 		</div>
 		<div class="nav-corners">
-			<button type="button" class="corner-btn" aria-label="Previous page" onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}>‹</button>
-			<button type="button" class="corner-btn" aria-label="Next page" onclick={() => move(rtl ? -1 : 1)}>›</button>
+			<button type="button" class="corner-btn" aria-label="Previous page" onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}><Chevron dir="left" size={18} /></button>
+			<button type="button" class="corner-btn" aria-label="Next page" onclick={() => move(rtl ? -1 : 1)}><Chevron dir="right" size={18} /></button>
 		</div>
 
 		<!-- Full-width segmented bottom scrubber bar (OniSaga-style) -->
@@ -1409,7 +1411,7 @@
 		border-radius: 999px;
 		background: transparent;
 		color: #f4f4f6;
-		font: 600 0.76rem/1 var(--font-ui);
+		font: 600 0.76rem/1 var(--body);
 		cursor: pointer;
 	}
 	.zoom-corner button:hover:not(:disabled) { background: rgb(255 255 255 / 14%); }

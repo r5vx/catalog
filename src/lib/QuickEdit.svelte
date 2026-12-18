@@ -159,18 +159,6 @@
 		max-width: 100%;
 	}
 
-	.status {
-		width: auto;
-		padding: 5px 10px;
-		border: 1px solid var(--accent);
-		border-radius: 999px;
-		background-color: var(--accent-bg);
-		color: var(--ink);
-		font: inherit;
-		font-size: 0.86rem;
-		cursor: pointer;
-	}
-
 	.line {
 		display: flex;
 		flex-wrap: wrap;
@@ -190,7 +178,6 @@
 	.fav path {
 		fill: none;
 		stroke: var(--ink-faint);
-		stroke-width: 1.6;
 	}
 
 	.fav.on path {
@@ -199,7 +186,7 @@
 	}
 
 	.said {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--good);
 	}
 
@@ -211,7 +198,7 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 

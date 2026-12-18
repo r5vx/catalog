@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	export interface SelectOption {
 		value: string;
 		label: string;
@@ -11,6 +12,7 @@
 		id = undefined,
 		fullWidth = false,
 		direction = 'down',
+		align = 'left',
 		onchange
 	}: {
 		options: readonly SelectOption[];
@@ -19,6 +21,8 @@
 		id?: string;
 		fullWidth?: boolean;
 		direction?: 'down' | 'up';
+		/** Which edge of the button the list lines up with: `right` for a button at the right of a row. */
+		align?: 'left' | 'right';
 		onchange: (next: string) => void;
 	} = $props();
 
@@ -55,7 +59,7 @@
 	<button
 		{id}
 		type="button"
-		class="select-trigger"
+		class="dropdown-trigger select-trigger"
 		aria-label={ariaLabel}
 		aria-haspopup="listbox"
 		aria-expanded={open}
@@ -65,11 +69,11 @@
 		}}
 	>
 		<span class="select-label">{currentLabel}</span>
-		<span class="select-caret" class:open aria-hidden="true">▾</span>
+		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
-		<div class="select-list" class:up={direction === 'up'} role="listbox" aria-label={ariaLabel}>
+		<div class="select-list" class:up={direction === 'up'} class:right={align === 'right'} role="listbox" aria-label={ariaLabel}>
 			{#each options as opt (opt.value)}
 				<button
 					type="button"
@@ -99,43 +103,12 @@
 		display: block;
 		width: 100%;
 	}
-	.select-trigger {
-		display: inline-flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		height: 38px;
-		box-sizing: border-box;
-		padding: 0 12px;
-		border-radius: var(--radius-sm, 8px);
-		border: 1px solid var(--rule);
-		background: var(--surface);
-		color: var(--ink);
-		font: inherit;
-		font-size: 0.9rem;
-		cursor: pointer;
-		white-space: nowrap;
-		transition: border-color 140ms, background 140ms;
-	}
 	.select-menu.full .select-trigger {
 		width: 100%;
-	}
-	.select-trigger:hover {
-		border-color: var(--line-strong);
-		background: var(--surface-2, var(--surface));
 	}
 	.select-label {
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	.select-caret {
-		font-size: 0.78em;
-		color: var(--ink-faint);
-		transition: transform 140ms;
-		flex: 0 0 auto;
-	}
-	.select-caret.open {
-		transform: rotate(180deg);
 	}
 	.select-list {
 		position: absolute;
@@ -147,13 +120,17 @@
 		overflow-y: auto;
 		padding: 4px;
 		border-radius: var(--radius-sm, 10px);
-		border: 1px solid var(--line-strong);
+		border: 1px solid var(--rule-firm);
 		background: var(--surface);
 		box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 		z-index: 60;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.select-list.right {
+		left: auto;
+		right: 0;
 	}
 	.select-list.up {
 		top: auto;
@@ -171,7 +148,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
 		white-space: nowrap;

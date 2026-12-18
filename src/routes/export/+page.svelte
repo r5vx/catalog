@@ -106,7 +106,7 @@
 	.sub {
 		margin: 2px 0 0;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	section {
@@ -116,7 +116,7 @@
 	}
 
 	h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		border-bottom: 1px solid var(--rule-firm);
 		padding-bottom: 5px;
 		margin-bottom: 8px;
@@ -125,7 +125,7 @@
 
 	.count {
 		font-family: var(--body);
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--ink-faint);
 		vertical-align: middle;
@@ -135,12 +135,12 @@
 	table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 0.87rem;
+		font-size: var(--text-sm);
 	}
 
 	th {
 		text-align: left;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		color: var(--ink-faint);

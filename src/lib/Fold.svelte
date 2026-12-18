@@ -76,7 +76,7 @@
 	}
 
 	.sub {
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 	}
 
 	.body {

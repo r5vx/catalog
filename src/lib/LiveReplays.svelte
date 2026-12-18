@@ -235,8 +235,8 @@
 	.replay:hover strong { text-decoration: underline; }
 	.replay.unavailable { cursor: default; }
 	.art { display: block; }
-	.kind { justify-self: start; font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: .15rem .5rem; border-radius: 999px; background: var(--accent-bg, #2c1a1d); color: var(--accent, #e994c2); }
-	small, .faint { color: var(--muted, var(--ink-faint, #aaa)); }
+	.kind { justify-self: start; font-size: var(--text-2xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: .15rem .5rem; border-radius: 999px; background: var(--accent-bg, #2c1a1d); color: var(--accent, #e994c2); }
+	small, .faint { color: var(--ink-faint); }
 	details { margin-top: .5rem; }
 	summary { cursor: pointer; }
 	.publishers { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; padding: .75rem 0; }

@@ -77,7 +77,7 @@
 		</a>
 		<a href="/tv/settings/connect" class="option" data-tv-item>
 			<strong>Connect your computer</strong>
-			<span>Type the code from Catalog on your own computer: this profile gets your friends, messages and library. Only this profile.</span>
+			<span>Type the code from Catalog on your computer. This profile gets your friends, messages and library. No other profile does.</span>
 		</a>
 		<button type="button" class="option" data-tv-item onclick={nextLanguage}>
 			<strong>Audio language: {languageName}</strong>
@@ -86,7 +86,7 @@
 		{#if frameRateKnown}
 			<button type="button" class="option" data-tv-item onclick={toggleFrameRate}>
 				<strong>Match frame rate: {frameRateOn ? 'On' : 'Off'}</strong>
-				<span>The TV switches to each video's own frame rate, so films don't judder. The screen goes dark for a moment when it does.</span>
+				<span>The TV matches each video's frame rate, so films don't judder. The screen goes dark for a moment when it switches.</span>
 			</button>
 		{/if}
 		<button type="button" class="option" data-tv-item onclick={normalLayout}>

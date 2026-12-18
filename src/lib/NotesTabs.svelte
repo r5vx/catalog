@@ -106,7 +106,7 @@
 		border-radius: 100px;
 		border: 1px solid var(--rule);
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.subtab:hover {
@@ -132,7 +132,7 @@
 	}
 
 	.n {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		opacity: 0.65;
 	}
 
@@ -161,7 +161,7 @@
 		background: none;
 		color: var(--ink);
 		text-align: left;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -177,11 +177,11 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33) !important;
+		color: var(--danger) !important;
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
+		background: var(--danger) !important;
+		color: var(--danger-ink) !important;
 	}
 </style>

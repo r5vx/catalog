@@ -1020,7 +1020,7 @@
 		border: 0;
 		background: none;
 		color: var(--ink-soft);
-		font: 600 1rem/1 var(--body);
+		font: 600 var(--text-md)/1 var(--body);
 		cursor: pointer;
 	}
 
@@ -1052,7 +1052,7 @@
 	}
 
 	.count {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 500;
 		color: var(--ink-faint);
 	}
@@ -1090,12 +1090,12 @@
 	}
 
 	.picker h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 	}
 
 	.pick-hint {
 		margin: -8px 0 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -1151,7 +1151,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -1187,7 +1187,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -1238,7 +1238,7 @@
 
 	.section-head h2 {
 		margin: 0;
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 	}
 
 	.see-all {
@@ -1248,7 +1248,7 @@
 		background: none;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -1256,7 +1256,7 @@
 	.label {
 		margin: 0;
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -1294,13 +1294,13 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		color: var(--ink);
 		font-variant-numeric: tabular-nums;
 	}
 
 	.score-detail {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
@@ -1323,7 +1323,7 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		white-space: nowrap;
 	}
@@ -1359,7 +1359,7 @@
 	}
 
 	.league {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -1381,7 +1381,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: nowrap;
 		cursor: pointer;
 	}
@@ -1401,13 +1401,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px;
-	}
-
-	.channel-filters select {
-		align-self: flex-start;
-		width: auto;
-		min-width: 200px;
-		max-width: 100%;
 	}
 
 	.channels {
@@ -1465,11 +1458,6 @@
 		object-fit: cover;
 	}
 
-	.chk-on {
-		color: #4ade80;
-		font-weight: 600;
-	}
-
 	.name,
 	.now,
 	.country {
@@ -1479,7 +1467,7 @@
 	}
 
 	.name {
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 
@@ -1487,28 +1475,13 @@
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--accent);
 	}
 
 	.country {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
-	}
-
-	/* Played when last tried (the dot as for a game on now), or didn't: said before it's picked. */
-	.on-air {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 0.78rem;
-		color: var(--ink-faint);
-	}
-
-	.off-air {
-		font-size: 0.78rem;
-		color: var(--ink-faint);
-		font-style: italic;
 	}
 
 	.show-all {
@@ -1566,7 +1539,7 @@
 		border: none;
 		background: none;
 		color: var(--ink);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		white-space: nowrap;
 		overflow: hidden;
@@ -1834,13 +1807,13 @@
 	}
 
 	.pluto-num {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		color: #e5e7eb;
 	}
 
 	.pluto-name {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--ink-faint);
 		white-space: nowrap;
@@ -1860,8 +1833,8 @@
 	}
 
 	.pluto-title {
-		font-size: 0.94rem;
-		font-weight: 650;
+		font-size: var(--text-md);
+		font-weight: 600;
 		line-height: 1.3;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
@@ -1871,7 +1844,7 @@
 	}
 
 	.pluto-ep {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		white-space: nowrap;
 		overflow: hidden;
@@ -1879,7 +1852,7 @@
 	}
 
 	.pluto-left {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 		white-space: nowrap;
 		flex-shrink: 0;
@@ -1887,7 +1860,7 @@
 
 	.pluto-next {
 		margin: 3px 0 0;
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 		white-space: nowrap;
 		overflow: hidden;
@@ -1911,7 +1884,7 @@
 		flex-shrink: 0;
 		display: grid;
 		place-items: center;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 800;
 		letter-spacing: 0.03em;
 		color: #f3f4f6;
@@ -1940,7 +1913,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		padding: 1px 7px;
 		border-radius: 999px;

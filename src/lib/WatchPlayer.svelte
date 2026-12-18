@@ -10074,6 +10074,7 @@
 
 {#if streamUrl || needsLogin || liveWaitFor !== null}
 	<!-- ============================================================= PLAYER VIEW -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="player-page"
 		class:mini={miniMode}
@@ -10083,6 +10084,7 @@
 		data-tv-player={streamUrl ? '' : undefined}
 		onmousemove={wakeCursor}
 	>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="player-bar"
 			class:bar-hidden={(isFullscreen || tvMode) && !showControls}
@@ -10221,6 +10223,7 @@
 
 		<!-- The episode and cast lists count as the player too: their buttons sit in the top bar
 			 right above them, and the bar has to stay up on the way there in full screen. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="player-body"
 			onmousemove={showControlsBriefly}
@@ -10407,6 +10410,7 @@
 					{/if}
 				{#snippet videoClicks()}
 					<!-- click-to-play / double-click-fullscreen layer -->
+					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<div
 						class="click-layer"
 						role="button"

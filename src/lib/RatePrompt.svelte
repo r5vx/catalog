@@ -67,7 +67,7 @@
 	}
 
 	.title {
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		max-width: 260px;
 		white-space: nowrap;

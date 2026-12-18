@@ -394,9 +394,7 @@
 
 		<p class="muted">
 			Optional. Adds a Nyaa copy of every anime episode and film: fan releases, including old shows no site
-			streams. {data.debrid.name} gets the torrent on its own servers and this computer plays it from there, so
-			your internet connection never joins the torrent. A release nobody has asked {data.debrid.name} for yet
-			can take minutes or hours to arrive. Played only when you pick it in Files or nothing else has the episode.
+			streams. {data.debrid.name} downloads the torrent on its own servers and this computer plays it from there, so your connection never joins the torrent. If nobody has asked {data.debrid.name} for a release before, it can take minutes or hours to arrive. Catalog only uses it when you pick it in Files, or when no other source has the episode.
 		</p>
 
 		{#if form?.nyaaOk}
@@ -410,7 +408,7 @@
 
 		{#if data.nyaa && data.nyaaWishes.length}
 			<h3 class="wish-head">Waiting for</h3>
-			<p class="muted">Picked while nobody was sharing them. Looked for again every 6 hours, and sent to {data.debrid.name} once someone shares them.</p>
+			<p class="muted">You picked these while nobody was sharing them. Catalog looks again every 6 hours and sends them to {data.debrid.name} once someone shares them.</p>
 			<ul class="wishes">
 				{#each data.nyaaWishes as w (w.shareKey)}
 					<li>
@@ -454,7 +452,7 @@
 		</div>
 
 		<p class="muted">
-			Built in — no keys or accounts needed. Catalog checks these automatically and picks the best healthy source for each title; you can switch sources on any series page or inside the reader.
+			Built in, no keys or accounts needed. Catalog picks the best working source for each title. You can switch sources on a series page or in the reader.
 		</p>
 
 		<ul class="wishes">
@@ -496,11 +494,11 @@
 
 <style>
 	/* Nyaa's wishlist: one line per episode waited for. */
-	.wish-head { margin: 8px 0 0; font-size: 0.95rem; }
+	.wish-head { margin: 8px 0 0; font-size: var(--text-md); }
 	.wishes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 	.wishes li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 	.wish-name { font-weight: 600; }
-	.wish-note { flex-basis: 100%; font-size: 0.85rem; }
+	.wish-note { flex-basis: 100%; font-size: var(--text-sm); }
 
 	.sections {
 		display: flex;
@@ -533,11 +531,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -613,7 +611,7 @@
 	}
 
 	.saved-row .muted {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.saved-actions {
@@ -627,7 +625,7 @@
 	}
 
 	details summary {
-		font-size: 0.87rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 		padding: 4px 0;
@@ -645,7 +643,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {
@@ -662,7 +660,7 @@
 
 	.usage {
 		display: block;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 
@@ -678,7 +676,7 @@
 
 	.more h3 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	.more p {

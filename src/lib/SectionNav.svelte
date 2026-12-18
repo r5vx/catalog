@@ -174,8 +174,8 @@
 	.shortcut-settings button:disabled { opacity: 0.5; cursor: default; }
 	.vertical { flex-direction:column; flex-wrap:nowrap; align-items:stretch; }
 	a { display:inline-flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink-soft); }
-	.sections:not(.vertical) a { height: 38px; box-sizing: border-box; padding: 0 14px; gap: 7px; font-size: 0.9rem; font-weight: 500; color: var(--ink); }
-	.vertical a { padding:7px 10px; font-size:.86rem; border-radius:var(--radius-sm); }
+	.sections:not(.vertical) a { height: 38px; box-sizing: border-box; padding: 0 14px; gap: 7px; font-size: var(--text-md); font-weight: 500; color: var(--ink); }
+	.vertical a { padding:7px 10px; font-size:var(--text-sm); border-radius:var(--radius-sm); }
 	a.here { color:var(--accent); background:var(--accent-bg); }
 	a.dragging { opacity:0.4; }
 	.drop-before { box-shadow: -4px 0 0 -1px var(--accent); }

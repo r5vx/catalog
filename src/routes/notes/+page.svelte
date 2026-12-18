@@ -385,11 +385,6 @@
 		min-width: 0;
 	}
 
-	.toolbar select {
-		width: auto;
-		min-width: 140px;
-	}
-
 	.view-picker {
 		display: flex;
 		align-items: center;
@@ -405,7 +400,7 @@
 		border-radius: inherit;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 .82rem var(--body);
+		font: 600 var(--text-sm) var(--body);
 		cursor: pointer;
 	}
 	.view-picker button:hover { color: var(--ink); }
@@ -425,7 +420,7 @@
 		border-radius: 100px;
 		background: var(--surface-2);
 		color: var(--ink-soft);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 	}
 	.tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -458,7 +453,7 @@
 		background: none;
 		color: var(--ink);
 		text-align: left;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -477,7 +472,7 @@
 	.ctx-label {
 		display: block;
 		padding: 4px 14px 2px;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -490,12 +485,12 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33) !important;
+		color: var(--danger) !important;
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
+		background: var(--danger) !important;
+		color: var(--danger-ink) !important;
 	}
 
 	@media (max-width: 560px) {
@@ -505,10 +500,6 @@
 
 		.toolbar input {
 			flex-basis: 100%;
-		}
-
-		.toolbar select {
-			flex: 1;
 		}
 	}
 
@@ -520,7 +511,7 @@
 	}
 
 	.count {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		margin: 0 0 12px 2px;
 	}
 
@@ -583,13 +574,13 @@
 	.pages .drop-target a { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
 
 	.name {
-		font: 600 1.14rem/1.3 var(--display);
+		font: 600 var(--text-lg)/1.3 var(--display);
 		padding-right: 24px;
 		overflow-wrap: anywhere;
 	}
 
 	.when {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: nowrap;
 		flex-shrink: 0;
 		margin-top: auto;
@@ -598,7 +589,7 @@
 	}
 
 	.preview {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		display: -webkit-box;
 		-webkit-box-orient: vertical;
@@ -639,6 +630,6 @@
 		box-shadow: var(--shadow);
 	}
 
-	.empty h3 { font-size: 1.4rem; }
+	.empty h3 { font-size: var(--text-xl); }
 	.empty p { margin: 0 0 4px; }
 </style>

@@ -399,8 +399,8 @@
 		border: 0;
 		border-radius: var(--radius-sm, 8px);
 		font: inherit;
-		font-size: 0.9rem;
-		font-weight: 650;
+		font-size: var(--text-md);
+		font-weight: 600;
 		white-space: nowrap;
 		cursor: pointer;
 		color: var(--accent-ink);
@@ -587,7 +587,7 @@
 		margin: 6px 0 0;
 		min-height: 1.3em;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	/* ---------------------------------------------------------- the light */
@@ -695,7 +695,7 @@
 
 	.title {
 		font-family: var(--display);
-		font-size: 1.45rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
 		line-height: 1.15;
 		color: var(--ink);
@@ -710,7 +710,7 @@
 		flex-wrap: wrap;
 		gap: 4px 10px;
 		color: var(--ink-soft);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.score {
@@ -721,7 +721,7 @@
 
 	.overview {
 		margin: 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		display: -webkit-box;
 		-webkit-line-clamp: 4;
@@ -739,7 +739,7 @@
 	.added {
 		margin: 0;
 		color: var(--good);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
@@ -772,7 +772,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -791,7 +791,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px 18px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -924,7 +924,7 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	@keyframes spin {

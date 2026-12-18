@@ -99,14 +99,14 @@
 	}
 
 	h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 0 0 6px;
 		overflow-wrap: anywhere;
 	}
 
 	p {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	input {

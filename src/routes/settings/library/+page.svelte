@@ -293,7 +293,7 @@
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -335,11 +335,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -362,7 +362,7 @@
 		max-width: 100%;
 		align-items: center;
 		gap: 8px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -401,7 +401,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 
@@ -409,7 +409,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.good {
@@ -431,7 +431,7 @@
 	}
 
 	.saved-row .muted {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.paths {
@@ -443,7 +443,7 @@
 	}
 
 	.paths dt {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -457,7 +457,7 @@
 
 	.paths code {
 		font-family: var(--mono);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		overflow-wrap: anywhere;
 	}
 

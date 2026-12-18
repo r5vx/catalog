@@ -365,7 +365,7 @@
 		place-items: center;
 		height: 100%;
 		padding: 6px;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		text-align: center;
 		color: var(--ink-faint);
 		overflow: hidden;
@@ -380,7 +380,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 75%);
 		color: #fff;
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-align: center;
 	}
@@ -435,7 +435,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -480,7 +480,7 @@
 		background: none;
 		color: inherit;
 		font: inherit;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		text-align: start;
 		cursor: pointer;
 	}
@@ -550,7 +550,7 @@
 		background: rgb(0 0 0 / 68%);
 		color: #fff;
 		font: inherit;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 	}
 	@media (hover: none) {
@@ -559,7 +559,7 @@
 		}
 	}
 	.pick-name {
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.25;
 		display: -webkit-box;

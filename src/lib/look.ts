@@ -5,8 +5,8 @@
  * <html> (hooks.server.ts), so it never flashes the default first; Personalization puts it on the
  * page at once while choosing (applyLook).
  *
- * Fonts other than the computer's own come from Google Fonts, as Fraunces (the default headings)
- * already does; with no internet the computer's own font stands in.
+ * Fonts other than the computer's own come from Google Fonts, loaded only when picked; with no
+ * internet the computer's own font stands in. Headings use the body font unless another is picked.
  */
 
 export type Look = {

@@ -175,7 +175,7 @@
 		box-sizing: border-box;
 		padding: 0 14px;
 		gap: 7px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 500;
 		color: var(--ink);
 	}
@@ -207,7 +207,7 @@
 		/* Add the same size as the section chips beside it (SectionNav). */
 		.header-actions > a.action-chip {
 			padding: 6px 9px;
-			font-size: 0.86rem;
+			font-size: var(--text-sm);
 		}
 	}
 
@@ -299,12 +299,12 @@
 	}
 
 	.tile-label {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 
 	.tile-value {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
 		line-height: 1.2;
 		font-variant-numeric: tabular-nums;
@@ -312,7 +312,7 @@
 	}
 
 	.tile-of {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 400;
 		color: var(--ink-faint);
 	}

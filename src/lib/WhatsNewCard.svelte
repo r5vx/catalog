@@ -115,7 +115,7 @@
 
 	.eyebrow {
 		margin: 0;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.09em;
 		text-transform: uppercase;
@@ -125,7 +125,7 @@
 	h2 {
 		margin: 4px 28px 10px 0;
 		font-family: var(--display);
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		line-height: 1.25;
 	}
 
@@ -135,7 +135,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 		color: var(--ink-soft);
 	}

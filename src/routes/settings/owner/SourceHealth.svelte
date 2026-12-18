@@ -56,15 +56,15 @@
 {#if menuAtPoint}<ContextMenu at={menuAtPoint} items={menuItems} close={() => (menuAtPoint = null)} />{/if}
 <style>
 	section { margin-block: 1.5rem; }
-	p, [role="status"] { color: var(--muted); margin-block: .65rem; }
-	.summary { padding: .6rem .8rem; border-radius: 8px; margin-bottom: .75rem; font-size: .88rem; background: color-mix(in srgb, var(--warn, #e6a23c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn, #e6a23c) 35%, transparent); }
-	.summary.bad { background: color-mix(in srgb, var(--danger, #e5534b) 12%, transparent); border-color: color-mix(in srgb, var(--danger, #e5534b) 40%, transparent); }
-	.summary.ok { background: color-mix(in srgb, var(--ok, #3fb950) 12%, transparent); border-color: color-mix(in srgb, var(--ok, #3fb950) 35%, transparent); }
+	p, [role="status"] { color: var(--ink-soft); margin-block: .65rem; }
+	.summary { padding: .6rem .8rem; border-radius: 8px; margin-bottom: .75rem; font-size: var(--text-sm); background: color-mix(in srgb, var(--warn, #e6a23c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn, #e6a23c) 35%, transparent); }
+	.summary.bad { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+	.summary.ok { background: color-mix(in srgb, var(--good) 12%, transparent); border-color: color-mix(in srgb, var(--good) 35%, transparent); }
 	table { width:100%; border-collapse: collapse; }
-	th, td { text-align: start; padding: .45rem .3rem; border-bottom: 1px solid var(--border); font-size: .9rem; }
-	.detail { color: var(--muted); font-size: .84rem; }
-	.pill { display: inline-block; padding: .12rem .48rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
-	.pill.ok { background: color-mix(in srgb, #3fb950 18%, transparent); color: #3fb950; }
-	.pill.warn { background: color-mix(in srgb, #e6a23c 18%, transparent); color: #e6a23c; }
-	.pill.bad { background: color-mix(in srgb, #e5534b 20%, transparent); color: #f47067; }
+	th, td { text-align: start; padding: .45rem .3rem; border-bottom: 1px solid var(--rule); font-size: var(--text-md); }
+	.detail { color: var(--ink-soft); font-size: var(--text-sm); }
+	.pill { display: inline-block; padding: .12rem .48rem; border-radius: 999px; font-size: var(--text-xs); font-weight: 600; }
+	.pill.ok { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+	.pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+	.pill.bad { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
 </style>

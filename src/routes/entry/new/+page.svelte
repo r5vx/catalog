@@ -459,7 +459,7 @@
 <style>
 	.back {
 		display: inline-block;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin-bottom: 14px;
 	}
 
@@ -496,7 +496,7 @@
 	.search input {
 		width: 100%;
 		padding: 16px 52px;
-		font-size: 1.08rem;
+		font-size: var(--text-lg);
 		border-radius: 999px;
 		border: 1px solid var(--rule-firm);
 		background: var(--surface);
@@ -549,7 +549,7 @@
 
 	.hint {
 		margin: 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	/* Kind filters, as pills. */
@@ -570,7 +570,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		transition: border-color 0.15s, color 0.15s, background 0.15s;
 	}
@@ -588,13 +588,13 @@
 	}
 
 	.kind .count {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		opacity: 0.75;
 	}
 
 	.added-count {
 		margin-left: auto;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--accent);
 	}
 
@@ -606,7 +606,7 @@
 		border-radius: var(--radius);
 		padding: 10px 14px;
 		margin: 0 0 16px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.notice a {
@@ -622,7 +622,7 @@
 
 	.group-title {
 		font-family: var(--body);
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		letter-spacing: 0.09em;
 		text-transform: uppercase;
@@ -677,7 +677,7 @@
 		padding: 12px;
 		text-align: center;
 		color: var(--ink-faint);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.tag {
@@ -686,7 +686,7 @@
 		top: 8px;
 		padding: 3px 9px;
 		border-radius: 999px;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		color: #fff;
 		background: rgb(0 0 0 / 0.62);
@@ -711,7 +711,7 @@
 	.card h3 {
 		margin: 0;
 		font-family: var(--body);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.25;
 		display: -webkit-box;
@@ -723,13 +723,13 @@
 
 	.facts {
 		margin: 0 0 6px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
 	.state {
 		margin: 0;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 
@@ -753,7 +753,7 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
@@ -828,7 +828,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 
@@ -842,7 +842,7 @@
 	.guess {
 		margin: 0 0 4px;
 		padding: 0 6px;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		color: var(--warn);
 	}
 
@@ -854,7 +854,7 @@
 		background: none;
 		color: inherit;
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -906,7 +906,7 @@
 	}
 
 	.way .faint {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 	}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -527,7 +528,7 @@
 							<button type="button" class="btn action-chip picker-trigger" class:on={pickerOpen} aria-expanded={pickerOpen} onclick={togglePicker}>
 								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 								<span>Pick chapter</span>
-								<span class="caret" aria-hidden="true">▾</span>
+								<span class="caret" aria-hidden="true"><Caret /></span>
 							</button>
 							{#if pickerOpen}
 								<div class="picker-panel" role="dialog" aria-label="Pick a chapter">
@@ -566,7 +567,7 @@
 							{/if}
 						</div>
 						<div class="picker-wrap">
-							<button type="button" class="btn action-chip" class:on={upToOpen} aria-expanded={upToOpen}
+							<button type="button" class="dropdown-trigger" class:on={upToOpen} aria-expanded={upToOpen}
 								onclick={() => {
 									upToOpen = !upToOpen;
 									const last = [...data.history].filter((h) => h.finished && h.chapter.startsWith('number:')).map((h) => Number(h.chapter.slice(7))).filter(Number.isFinite);
@@ -588,7 +589,7 @@
 							{/if}
 						</div>
 						{#if upToSaid}<span class="faint upto-said" role="status">{upToSaid}</span>{/if}
-						<button type="button" class="btn action-chip sort-toggle" aria-label="Reverse chapter order"
+						<button type="button" class="dropdown-trigger" aria-label="Reverse chapter order"
 							onclick={() => { newestFirst = !newestFirst; }}>
 							<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 								{#if newestFirst}
@@ -798,7 +799,7 @@
 			<details class="library-menu" bind:open={libraryMenu}>
 				<summary class="btn action-chip anime-link" class:is-hidden={inLibrary}>
 					<span>{inLibrary ? `✓ ${shownStatus}` : '+ Add to library'}</span>
-					<span class="caret" aria-hidden="true">▾</span>
+					<span class="caret" aria-hidden="true"><Caret /></span>
 				</summary>
 				<div class="choices" aria-label="Library status">
 					{#each MANGA_STATUSES as option (option.value)}
@@ -900,14 +901,14 @@
 {/snippet}
 
 <style>
-	.series { width: min(var(--page-width), calc(100% - 2rem)); margin: 0 auto 4rem; }
-	.facts { display: block; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.5; }
-	.native-title { font-size: 0.82rem; color: var(--ink-faint); max-width: 52ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.series { margin: 0 auto 4rem; }
+	.facts { display: block; color: var(--ink-soft); font-size: var(--text-md); line-height: 1.5; }
+	.native-title { font-size: var(--text-sm); color: var(--ink-faint); max-width: 52ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.genre-pills { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 6px; max-width: 66ch; }
 	.tags-toggle-chip {
 		display: inline-block;
 		font: inherit;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		padding: 3px 10px;
 		border-radius: 999px;
@@ -918,7 +919,7 @@
 	.tags-toggle-chip:hover { color: var(--ink); border-color: var(--accent); }
 	.genre-pills a {
 		display: inline-block;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		padding: 3px 10px;
 		border-radius: 999px;
@@ -935,7 +936,7 @@
 		align-items: center;
 		gap: 7px;
 		padding: 10px 18px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		text-decoration: none;
 	}
@@ -946,7 +947,7 @@
 	}
 	.title-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
 	.title-actions :global(.btn) { border-radius: var(--radius-sm); }
-	.btn-watch { display: inline-flex; align-items: center; gap: 8px; padding: 11px 22px; font-weight: 600; font-size: 0.95rem; }
+	.btn-watch { display: inline-flex; align-items: center; gap: 8px; padding: 11px 22px; font-weight: 600; font-size: var(--text-md); }
 	.btn-watch.checking, .btn-watch.unavailable {
 		background: var(--surface);
 		border: 1px solid var(--rule);
@@ -962,7 +963,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.source-checks li {
 		display: inline-flex;
@@ -999,7 +1000,7 @@
 	}
 	.source-btn:hover { background: color-mix(in srgb, var(--good) 10%, transparent); }
 	.ch-count {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-variant-numeric: tabular-nums;
 		opacity: 0.78;
 		font-weight: 500;
@@ -1044,7 +1045,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 500;
 		cursor: pointer;
 		transition: color 0.12s;
@@ -1062,7 +1063,7 @@
 		background: var(--accent);
 	}
 	.tab-count {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-variant-numeric: tabular-nums;
 		padding: 1px 7px;
 		border-radius: 999px;
@@ -1081,28 +1082,10 @@
 		gap: 12px;
 		margin-bottom: 14px;
 	}
-	.chapter-heading h2 { margin: 0; font-family: var(--display); font-size: 1.35rem; font-weight: 600; }
-	.chapter-heading h2 span { font-family: var(--body); font-size: 0.85rem; color: var(--ink-faint); font-weight: 400; margin-left: 6px; }
+	.chapter-heading h2 { margin: 0; font-family: var(--display); font-size: var(--text-xl); font-weight: 600; }
+	.chapter-heading h2 span { font-family: var(--body); font-size: var(--text-sm); color: var(--ink-faint); font-weight: 400; margin-left: 6px; }
 	.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-	.tools .action-chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		padding: 7px 14px;
-		border-radius: 999px;
-		font-size: 0.84rem;
-		font-weight: 500;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		color: var(--ink);
-		cursor: pointer;
-	}
-	.tools .action-chip:hover, .tools .action-chip.on {
-		border-color: var(--accent);
-		color: var(--accent);
-		background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-	}
-	.caret { font-size: 0.72rem; opacity: 0.7; }
+	.caret { font-size: var(--text-2xs); opacity: 0.7; }
 
 	/* Pick chapter popover — single clean scroll list, no nested range scrollbox */
 	.picker-wrap { position: relative; }
@@ -1128,7 +1111,7 @@
 		background: var(--sunk);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		box-sizing: border-box;
 	}
 	.picker-panel input:focus { outline: none; border-color: var(--accent); }
@@ -1150,14 +1133,14 @@
 		border-radius: 7px;
 		color: var(--ink);
 		text-decoration: none;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 	.picker-list a:hover { background: var(--accent-bg); color: var(--accent); }
 	.picker-ch-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.badge { font-size: 0.7rem; font-weight: 600; flex-shrink: 0; }
+	.badge { font-size: var(--text-2xs); font-weight: 600; flex-shrink: 0; }
 	.badge.read { color: var(--good); }
 	.badge.reading { color: var(--accent); }
-	.picker-empty { padding: 12px 8px; text-align: center; color: var(--ink-soft); font-size: 0.85rem; }
+	.picker-empty { padding: 12px 8px; text-align: center; color: var(--ink-soft); font-size: var(--text-sm); }
 
 	/* Scrollable chapter tile grid */
 	.chapter-scroll {
@@ -1224,7 +1207,7 @@
 	}
 	.ch-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 	.ch-num {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
@@ -1232,14 +1215,14 @@
 		text-overflow: ellipsis;
 	}
 	.ch-sub {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.ch-state {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.02em;
 		padding: 1px 6px;
@@ -1271,7 +1254,7 @@
 	}
 	.detail-card h3 {
 		margin: 0 0 12px;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		color: var(--ink);
 	}
@@ -1283,18 +1266,18 @@
 		gap: 12px;
 		padding: 8px 0;
 		border-top: 1px solid var(--rule);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 	.detail-rows > div:first-child { border-top: 0; padding-top: 0; }
 	.detail-rows dt { color: var(--ink-faint); flex-shrink: 0; }
 	.detail-rows dd { margin: 0; color: var(--ink); font-weight: 500; text-align: right; }
 	.tag-group { margin-bottom: 12px; }
 	.tag-group:last-child { margin-bottom: 0; }
-	.tag-heading { display: block; font-size: 0.76rem; color: var(--ink-faint); margin-bottom: 7px; }
+	.tag-heading { display: block; font-size: var(--text-xs); color: var(--ink-faint); margin-bottom: 7px; }
 	.tag-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 	.tag-pill {
 		display: inline-block;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		padding: 4px 10px;
 		border-radius: 999px;
 		border: 1px solid var(--rule-firm);
@@ -1316,18 +1299,18 @@
 		padding: 9px 2px;
 		color: var(--ink);
 		text-decoration: none;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 500;
 	}
 	.ext-links a:hover { color: var(--accent); }
-	.ext-arrow { color: var(--accent); font-size: 0.85rem; }
+	.ext-arrow { color: var(--accent); font-size: var(--text-sm); }
 
 	/* Related & Recommendations tab */
 	.related-section { display: grid; gap: 28px; margin-bottom: 36px; }
 	.related-block h3 {
 		margin: 0 0 14px;
 		font-family: var(--display);
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 	.poster-grid {
@@ -1380,13 +1363,13 @@
 		background: rgb(0 0 0 / 0.72);
 		backdrop-filter: blur(6px);
 		color: #fff;
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.03em;
 		text-transform: uppercase;
 	}
 	.poster-title {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.25;
 		display: -webkit-box;
@@ -1396,7 +1379,7 @@
 		overflow: hidden;
 	}
 	.poster-card:hover .poster-title { color: var(--accent); }
-	.poster-meta { font-size: 0.76rem; color: var(--ink-faint); }
+	.poster-meta { font-size: var(--text-xs); color: var(--ink-faint); }
 
 	@media (max-width: 720px) {
 		.series { width: calc(100% - 1.5rem); }
@@ -1411,7 +1394,7 @@
 	.library-menu summary::-webkit-details-marker { display: none; }
 	.library-menu .caret { font-size: 0.7em; opacity: 0.7; margin-left: 2px; }
 	.choices { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 11rem; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--rule-firm); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
-	.choices button { text-align: left; padding: 8px 12px; border-radius: 8px; color: inherit; font: inherit; font-size: 0.86rem; background: none; border: 0; cursor: pointer; }
+	.choices button { text-align: left; padding: 8px 12px; border-radius: 8px; color: inherit; font: inherit; font-size: var(--text-sm); background: none; border: 0; cursor: pointer; }
 	.choices button:hover, .choices button:focus-visible { background: var(--accent-bg); color: var(--accent); }
 	.choices button.on { color: var(--accent); font-weight: 600; }
 	.choices hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 6px; }
@@ -1419,8 +1402,8 @@
 
 	/* Read up to. */
 	.upto-panel { display: grid; gap: 10px; padding: 12px; width: 240px; }
-	.upto-panel label { display: flex; align-items: center; gap: 10px; font-size: 0.88rem; }
+	.upto-panel label { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); }
 	.upto-panel input { flex: 1; min-width: 0; }
-	.upto-panel p { margin: 0; font-size: 0.78rem; line-height: 1.4; }
-	.upto-said { font-size: 0.8rem; align-self: center; }
+	.upto-panel p { margin: 0; font-size: var(--text-xs); line-height: 1.4; }
+	.upto-said { font-size: var(--text-xs); align-self: center; }
 </style>

@@ -734,7 +734,7 @@
 		border: 1px solid var(--accent);
 		box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
 		backdrop-filter: blur(12px);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		color: var(--ink);
 		white-space: nowrap;
 	}
@@ -744,7 +744,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font: 600 0.8rem/1 var(--font-ui);
+		font: 600 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.look-preview-bar .lp-exit {
@@ -753,7 +753,7 @@
 		border-radius: 999px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 500 0.8rem/1 var(--font-ui);
+		font: 500 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.look-preview-bar .lp-exit:hover { color: var(--ink); border-color: var(--ink-soft); }

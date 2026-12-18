@@ -450,18 +450,18 @@
 
 <style>
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		display: inline-block;
 		margin-bottom: 10px;
 	}
 
 	.small {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.eyebrow {
 		margin: 0;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.09em;
 		text-transform: uppercase;
@@ -571,7 +571,7 @@
 		display: grid;
 		place-items: center;
 		font-weight: 700;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 
 	/* ---------------------------------------------- up next */
@@ -611,7 +611,7 @@
 	}
 
 	.un-body h2 {
-		font-size: 1.35rem;
+		font-size: var(--text-xl);
 		margin: 0;
 	}
 
@@ -631,7 +631,7 @@
 
 	.overview {
 		margin-top: 6px !important;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		max-width: 70ch;
 		display: -webkit-box;
@@ -691,7 +691,7 @@
 		border: none;
 		background: var(--surface);
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -710,7 +710,7 @@
 		max-width: 100%;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -723,7 +723,7 @@
 
 	.status {
 		flex: none;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 3px 8px;
 		border-radius: 999px;
@@ -744,7 +744,7 @@
 	}
 
 	.chip {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
@@ -819,7 +819,7 @@
 		padding: 3px 10px;
 		display: inline-block;
 		font-family: var(--body);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		letter-spacing: 0.05em;
 		color: var(--ink-soft);
@@ -909,7 +909,7 @@
 		width: 1.8em;
 		flex: none;
 		text-align: right;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 700;
 		color: var(--ink-faint);
 	}
@@ -939,12 +939,12 @@
 
 	.title {
 		font-weight: 600;
-		font-size: 0.97rem;
+		font-size: var(--text-md);
 		overflow-wrap: anywhere;
 	}
 
 	.meta {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.t-badges {
@@ -1026,7 +1026,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 70%);
 		color: #fff;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		text-align: center;
 	}
@@ -1050,7 +1050,7 @@
 		bottom: 0;
 		padding: 4px;
 		text-align: center;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
@@ -1069,17 +1069,17 @@
 	.tile-title {
 		margin-top: 4px;
 		font-weight: 600;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		line-height: 1.25;
 		overflow-wrap: anywhere;
 	}
 
 	.tile-meta {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 	}
 
 	.coming {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 30px 0 12px;
 	}
 
@@ -1110,7 +1110,7 @@
 		background: none;
 		color: var(--ink);
 		text-align: left;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -1126,12 +1126,12 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33) !important;
+		color: var(--danger) !important;
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
+		background: var(--danger) !important;
+		color: var(--danger-ink) !important;
 	}
 
 	@media (max-width: 620px) {

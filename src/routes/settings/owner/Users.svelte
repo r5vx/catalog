@@ -308,7 +308,7 @@
 
 	h3 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	.top {
@@ -339,7 +339,7 @@
 		background: var(--sunk);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.chips {
@@ -358,13 +358,13 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
 	.chips button span {
 		color: var(--ink-faint);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.chips button.on {
@@ -479,7 +479,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		color: var(--ink-soft);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 	}
 
 	.tag.warn {
@@ -512,7 +512,7 @@
 		padding: 0;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -534,7 +534,7 @@
 		background: var(--sunk);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color-scheme: light dark;
 	}
 
@@ -548,7 +548,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -592,7 +592,7 @@
 		border: 1px solid var(--rule);
 		border-radius: 999px;
 		background: var(--sunk);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	.wl-list button {

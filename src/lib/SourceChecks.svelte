@@ -286,7 +286,7 @@
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
-	.scope-note { margin: 10px 0 0; color: var(--ink-muted); font-size: .85rem; }
+	.scope-note { margin: 10px 0 0; color: var(--ink-soft); font-size: var(--text-sm); }
 	.pass-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.pass {
 		padding: 4px 12px;
@@ -294,7 +294,7 @@
 		border-radius: 8px;
 		background: transparent;
 		color: var(--warn);
-		font-size: .82rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 	.pass:hover:not(:disabled) { background: var(--surface); }

@@ -39,33 +39,7 @@
 {/if}
 
 <style>
-	/* The same shape as the glass buttons beside it on title and library pages. */
-	.to-list {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		height: 42px;
-		box-sizing: border-box;
-		padding: 0 16px;
-		border-radius: var(--radius-sm);
-		white-space: nowrap;
-		background: color-mix(in srgb, var(--surface) 82%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
-		border: 1px solid var(--rule-firm);
-		color: var(--ink);
-		font: inherit;
-		font-size: 0.92rem;
-		font-weight: 600;
-		cursor: pointer;
-		transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
-	}
-	.to-list:hover {
-		border-color: var(--accent);
-		background: var(--surface-2);
-		transform: translateY(-1px);
-	}
-	.to-list.has {
+	.has {
 		color: var(--accent);
 	}
 

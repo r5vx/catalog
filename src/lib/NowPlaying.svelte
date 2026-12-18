@@ -84,7 +84,7 @@
 	}
 
 	.back:hover {
-		background: var(--hover, var(--surface-2));
+		background: var(--hover);
 	}
 
 	img,
@@ -103,10 +103,6 @@
 		color: var(--accent-ink);
 	}
 
-	.play path {
-		fill: currentColor;
-	}
-
 	.words {
 		min-width: 0;
 		display: flex;
@@ -115,7 +111,7 @@
 	}
 
 	.label {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
@@ -123,7 +119,7 @@
 	}
 
 	.name {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -151,10 +147,4 @@
 		color: var(--ink);
 	}
 
-	.close path {
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.7;
-		stroke-linecap: round;
-	}
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Chevron from '$lib/Chevron.svelte';
 	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { onMount, untrack } from 'svelte';
 	import { largeHomeBackdrop } from '$lib/homeBackdrop';
@@ -151,8 +152,8 @@
 	</div>
 	{#if featured && hero.length > 1}
 		<div class="slide-arrows">
-			<button type="button" aria-label="Previous release" onclick={() => moveTo(current - 1)}>‹</button>
-			<button type="button" aria-label="Next release" onclick={() => moveTo(current + 1)}>›</button>
+			<button type="button" aria-label="Previous release" onclick={() => moveTo(current - 1)}><Chevron dir="left" size={22} /></button>
+			<button type="button" aria-label="Next release" onclick={() => moveTo(current + 1)}><Chevron dir="right" size={22} /></button>
 		</div>
 		<div class="slide-dots">
 			{#each hero as item, i (item.key)}
@@ -380,7 +381,7 @@
 		backdrop-filter: blur(8px);
 		-webkit-backdrop-filter: blur(8px);
 		border: 1px solid rgb(255 255 255 / 16%);
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
@@ -403,8 +404,8 @@
 		-webkit-backdrop-filter: blur(10px);
 		border: 1px solid rgb(255 255 255 / 14%);
 		color: #fff;
-		font-size: 0.78rem;
-		font-weight: 650;
+		font-size: var(--text-xs);
+		font-weight: 600;
 		letter-spacing: 0.02em;
 	}
 
@@ -473,7 +474,7 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 		color: rgb(255 255 255 / 90%);
-		font-size: 0.96rem;
+		font-size: var(--text-md);
 		line-height: 1.54;
 		max-width: 52ch;
 		text-shadow: 0 1px 10px rgb(0 0 0 / 75%);
@@ -493,7 +494,7 @@
 		border-radius: 999px;
 		background: #fff;
 		color: #0b0d12;
-		font-size: 0.98rem;
+		font-size: var(--text-md);
 		font-weight: 700;
 		text-decoration: none;
 		text-shadow: none;
@@ -516,7 +517,7 @@
 		-webkit-backdrop-filter: blur(12px);
 		border: 1px solid rgb(255 255 255 / 22%);
 		color: #fff;
-		font-size: 0.96rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		text-decoration: none;
 		text-shadow: none;
@@ -544,7 +545,7 @@
 		.slide-arrows button {
 			width: 36px;
 			height: 36px;
-			font-size: 1.3rem;
+			font-size: var(--text-xl);
 		}
 		.backdrops img { object-position: 55% 28%; width: 100%; -webkit-mask-image: none; mask-image: none; }
 		/* (The words are over the picture here: dark behind them.) */

@@ -293,7 +293,7 @@
 
 	.phones h2 {
 		margin: 0 0 8px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 700;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
@@ -324,7 +324,7 @@
 	.how {
 		flex: 1;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.phones button {
@@ -334,7 +334,7 @@
 		background: transparent;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -396,7 +396,7 @@
 		border-radius: 999px;
 		background: #ff0033;
 		color: #fff;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		font-weight: 800;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -413,7 +413,7 @@
 		margin: -6px 0 0;
 		min-height: 1.4em;
 		color: var(--ink-soft);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		/* (Kept a line tall when empty; wraps on a phone.) */
 		white-space: pre-wrap;
 		text-align: center;
@@ -492,7 +492,7 @@
 
 	.words span {
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 	}
 

@@ -651,7 +651,7 @@
 <style>
 	.off {
 		margin: 0 0 16px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.friends,
@@ -680,11 +680,11 @@
 		align-items: center;
 		gap: 6px 12px;
 		margin: 0;
-		font-size: 1.35rem;
+		font-size: var(--text-xl);
 	}
 
 	.together h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	h3 {
@@ -735,7 +735,7 @@
 		border-radius: 9px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		line-height: 18px;
 		text-align: center;
@@ -991,7 +991,7 @@
 	}
 
 	.name {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		color: var(--ink);
 		text-decoration: none;
@@ -1025,7 +1025,7 @@
 		align-items: baseline;
 		gap: 5px;
 		min-width: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		white-space: nowrap;
 	}
 	.now > * {
@@ -1093,7 +1093,7 @@
 		padding: 10px;
 		border-radius: var(--radius-sm);
 		background: var(--sunk);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.lines li {
@@ -1122,7 +1122,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px 14px;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.person {
@@ -1139,7 +1139,7 @@
 	}
 
 	.code {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		letter-spacing: 0.08em;
 	}
 
@@ -1149,7 +1149,7 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.link {
@@ -1158,7 +1158,7 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		text-decoration: underline;
 	}

@@ -336,6 +336,7 @@
 				{/each}
 			</div>
 			<div class="cs-bottom">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 				<span
 					class="seek-hit"
 					class:seekable={canSeek}
@@ -371,6 +372,7 @@
 				</div>
 				<span class="y2k-gloss" aria-hidden="true"></span>
 			</div>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
 				class="y2k-seek"
 				class:seekable={canSeek}
@@ -517,6 +519,7 @@
 					</div>
 				{:else}
 					<div class="pod-progress">
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 						<span
 							class="pod-track seek-hit"
 							class:seekable={canSeek}
@@ -1546,26 +1549,26 @@
 		position: absolute;
 		left: 5%;
 		top: 9%;
-		font: 800 0.8rem/1 var(--body);
+		font: 800 var(--text-xs)/1 var(--body);
 		color: #2c2c33;
 	}
 	.tape-title {
-		font: 600 1.15rem/1.05 'Caveat', 'Segoe Print', cursive;
+		font: 600 var(--text-lg)/1.05 'Caveat', 'Segoe Print', cursive;
 		color: #1f2a5a;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.tape-artist {
-		font: 600 0.92rem/1.05 'Caveat', 'Segoe Print', cursive;
+		font: 600 var(--text-md)/1.05 'Caveat', 'Segoe Print', cursive;
 		color: #4a4f6a;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.style-cassette.size-large .tape-title { font-size: 1.4rem; }
-	.style-cassette.size-compact .tape-title { font-size: 1rem; }
-	.style-cassette.size-compact .tape-artist { font-size: 0.8rem; }
+	.style-cassette.size-large .tape-title { font-size: var(--text-xl); }
+	.style-cassette.size-compact .tape-title { font-size: var(--text-md); }
+	.style-cassette.size-compact .tape-artist { font-size: var(--text-xs); }
 	/* The window in the label: two reels, the tape running between them. */
 	.tape-window {
 		position: absolute;
@@ -1638,7 +1641,7 @@
 	}
 	.style-cassette.size-compact .deck-side { width: 64px; }
 	.deck-brand {
-		font: 800 0.8rem/1 var(--body);
+		font: 800 var(--text-xs)/1 var(--body);
 		letter-spacing: 0.18em;
 		color: #e9e6e0;
 	}

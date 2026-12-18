@@ -176,12 +176,12 @@
 
 	h2 {
 		margin: 0 0 4px;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.lead {
 		margin: 0 0 14px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.langs {
@@ -223,7 +223,7 @@
 		border-radius: 999px;
 		background: var(--surface);
 		color: var(--ink-faint);
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.04em;
 	}
@@ -234,12 +234,12 @@
 	}
 
 	.native {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 
 	.english {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.rows {
@@ -268,11 +268,11 @@
 	}
 
 	.row-title {
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 
 	.row-sub {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.row :global(.select-menu) {

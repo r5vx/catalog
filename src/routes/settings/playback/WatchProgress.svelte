@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import { onMount } from 'svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { askText } from '$lib/confirm.svelte';
@@ -201,7 +202,7 @@
 									].filter(Boolean).join(' · ')}
 								</span>
 							</div>
-							<span class="chevron" class:open>▸</span>
+							<span class="chevron" class:open><Caret /></span>
 						</button>
 						{#if open}
 							<ul class="episodes">
@@ -260,7 +261,7 @@
 <style>
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -269,7 +270,7 @@
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 0 0 16px;
 	}
 
@@ -281,7 +282,7 @@
 	}
 
 	.count {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.clear-all {
@@ -293,21 +294,21 @@
 	}
 
 	.small {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.btn-danger {
 		padding: 5px 14px;
-		border: 1px solid var(--danger, #c33);
+		border: 1px solid var(--danger);
 		background: transparent;
-		color: var(--danger, #c33);
+		color: var(--danger);
 		border-radius: var(--radius-sm);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 
 	.btn-danger:hover:not(:disabled) {
-		background: var(--danger, #c33);
+		background: var(--danger);
 		color: var(--paper);
 	}
 
@@ -360,13 +361,14 @@
 	}
 
 	.chevron {
-		font-size: 0.9rem;
+		display: inline-flex;
 		color: var(--ink-faint);
+		transform: rotate(-90deg);
 		transition: transform 0.15s ease;
 	}
 
 	.chevron.open {
-		transform: rotate(90deg);
+		transform: none;
 	}
 
 	.episodes {
@@ -391,7 +393,7 @@
 	}
 
 	.ep-label {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
@@ -405,7 +407,7 @@
 		border: none;
 		background: none;
 		color: var(--ink-soft);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 		text-decoration: underline;
 	}
@@ -416,16 +418,16 @@
 
 	.btn-remove-all {
 		padding: 4px 10px;
-		border: 1px solid var(--danger, #c33);
+		border: 1px solid var(--danger);
 		background: transparent;
-		color: var(--danger, #c33);
+		color: var(--danger);
 		border-radius: var(--radius-sm);
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 
 	.btn-remove-all:hover {
-		background: var(--danger, #c33);
+		background: var(--danger);
 		color: var(--paper);
 	}
 
@@ -437,7 +439,7 @@
 	}
 
 	.title {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -445,7 +447,7 @@
 	}
 
 	.details {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.pct {
@@ -462,13 +464,13 @@
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--ink-soft);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
 	.btn-remove:hover {
-		background: var(--danger, #c33);
-		border-color: var(--danger, #c33);
+		background: var(--danger);
+		border-color: var(--danger);
 		color: var(--paper);
 	}
 </style>

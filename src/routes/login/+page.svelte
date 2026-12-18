@@ -145,7 +145,7 @@
 	.ask {
 		margin: -6px 0 0;
 		color: var(--ink-soft);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 
 	/* The real box: still typed into and read by password managers, just not seen. */
@@ -214,7 +214,7 @@
 		border-radius: 12px;
 		background: var(--surface-2);
 		color: var(--ink);
-		font: 600 1.25rem/1 var(--body);
+		font: 600 var(--text-xl)/1 var(--body);
 		cursor: pointer;
 		display: grid;
 		place-items: center;
@@ -240,7 +240,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink, #141414);
-		font: 700 1rem var(--body);
+		font: 700 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -259,6 +259,6 @@
 		color: var(--accent);
 		border-radius: 12px;
 		padding: 8px 12px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 </style>

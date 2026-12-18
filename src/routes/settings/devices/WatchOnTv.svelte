@@ -234,7 +234,7 @@
 <style>
 	h2 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 
 	p {
@@ -244,16 +244,16 @@
 
 	.muted {
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.faint {
 		color: var(--ink-faint);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.small {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.card {
@@ -296,7 +296,7 @@
 
 	.kicker {
 		color: var(--ink-soft);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
@@ -405,7 +405,7 @@
 		padding: 10px 12px;
 		border-radius: 12px;
 		background: var(--sunk);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.45;
 		color: var(--ink-soft);
 	}
@@ -424,7 +424,7 @@
 		background: var(--accent-bg);
 		color: var(--accent);
 		font-weight: 700;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.link {
@@ -434,7 +434,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 		text-decoration: none;
@@ -458,7 +458,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		border: 1px solid var(--rule);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.layout-row {
@@ -543,7 +543,7 @@
 		border: 1px solid var(--rule-firm);
 		background: none;
 		color: var(--ink);
-		font: 600 0.9rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 

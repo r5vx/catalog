@@ -649,7 +649,7 @@
 	}
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -706,7 +706,7 @@
 		border-radius: 5px;
 		background: color-mix(in srgb, var(--accent) 88%, #000);
 		color: #fff;
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -723,7 +723,7 @@
 		border-radius: 999px;
 		padding: 4px 12px;
 		font: inherit;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 	.chip:hover {
@@ -818,7 +818,7 @@
 		background: var(--accent);
 	}
 	.name {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.3;
 		display: -webkit-box;
@@ -828,7 +828,7 @@
 		overflow: hidden;
 	}
 	.meta {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 	.next-label {
@@ -839,7 +839,7 @@
 		opacity: 0.55;
 	}
 	.airs {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		padding: 0 10px;
 		text-align: center;
@@ -853,7 +853,7 @@
 		color: #fff;
 	}
 	.note {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 </style>

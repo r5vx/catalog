@@ -1078,7 +1078,7 @@
 		border: 1px solid transparent;
 		border-radius: 3px;
 		color: var(--ink-soft);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -1258,7 +1258,7 @@
 
 	.status {
 		margin-left: auto;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		padding-right: 4px;
 		min-width: 60px;
 		text-align: right;
@@ -1282,11 +1282,11 @@
 
 	/* The editor writes plain tags, so they're styled here rather than inline. */
 	.page :global(h2) {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		margin: 1.2em 0 0.4em;
 	}
 	.page :global(h3) {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 1.1em 0 0.35em;
 	}
 	.page :global(p) {
@@ -1326,7 +1326,7 @@
 		width: 18px;
 		height: 18px;
 		background: var(--accent);
-		border: 2px solid var(--bg);
+		border: 2px solid var(--paper);
 		border-radius: 3px;
 		cursor: nwse-resize;
 		z-index: 3;
@@ -1344,7 +1344,7 @@
 		border-radius: 3px;
 	}
 	.hint {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 12px 2px 0;
 	}
 

@@ -104,7 +104,7 @@
 <style>
 	.note {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	/* A long-running show scrolls sideways inside the chart, never the page. */
@@ -116,7 +116,7 @@
 	.chart {
 		border-collapse: separate;
 		border-spacing: 3px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-variant-numeric: tabular-nums;
 	}
 

@@ -75,14 +75,14 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 6px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		line-height: 1.2;
 		color: var(--ink);
 	}
 	.top-label {
 		color: var(--ink-faint);
 		font-weight: 600;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
 		margin-right: 2px;
@@ -116,12 +116,12 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 	.rank-num {
 		font-weight: 800;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 	}
 	.rank-1 .rank-num { color: #f5c542; }
@@ -135,7 +135,7 @@
 	}
 	.unit {
 		color: var(--ink-faint);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 	.score {
 		color: var(--accent);

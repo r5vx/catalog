@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import type { Snippet } from 'svelte';
 	let { count, children, clear }: { count: number; children: Snippet; clear: () => void } = $props();
 	let open = $state(false);
@@ -8,9 +9,9 @@
 <svelte:window onmousedown={event => { if (panel && !panel.contains(event.target as Node)) open = false; }}
 	onkeydown={event => { if (event.key === 'Escape') open = false; }} />
 <div class="browse-filter-wrap" bind:this={panel}>
-	<button type="button" class="btn action-chip browse-filter-trigger" class:on={count > 0} aria-expanded={open}
+	<button type="button" class="dropdown-trigger" class:on={count > 0} aria-expanded={open}
 		onclick={() => open = !open}>
-		{count ? `${count} filter${count === 1 ? '' : 's'}` : 'Filter'} <span class="caret" aria-hidden="true">▾</span>
+		{count ? `${count} filter${count === 1 ? '' : 's'}` : 'Filter'} <span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 	{#if open}
 		<div class="browse-filter-panel">
@@ -23,28 +24,6 @@
 <style>
 	.browse-filter-wrap {
 		position: relative;
-	}
-
-	.browse-filter-trigger {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 38px;
-		box-sizing: border-box;
-		padding: 0 12px;
-		border-radius: var(--radius-sm, 8px);
-		font-size: 0.9rem;
-		white-space: nowrap;
-	}
-
-	.browse-filter-trigger.on {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
-	.caret {
-		font-size: 0.7rem;
-		opacity: 0.7;
 	}
 
 	.browse-filter-panel {
@@ -77,7 +56,7 @@
 		border-top: 1px solid var(--rule);
 		padding: 8px 0 0;
 		color: var(--accent);
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
 	}

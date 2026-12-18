@@ -332,7 +332,7 @@
 				{/if}
 			</div>
 			{#if night.available && night.needsPermission}
-				<p class="faint hint">Windows may ask for permission during a manual update. Approve its prompt to continue. You can move an all-users installation to your account to enable automatic updates without that prompt.</p>
+				<p class="faint hint">Windows may ask for permission during a manual update. Approve it to continue. To get automatic updates without that prompt, move an all-users installation to your own account.</p>
 				{#if move.status === 'downloading'}
 					<p class="faint hint">Getting the installer…</p>
 				{:else if move.status === 'closing'}
@@ -425,7 +425,7 @@
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -433,7 +433,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {
@@ -449,12 +449,12 @@
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
 	.mac-heading {
-		font-size: 1rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -509,12 +509,12 @@
 	}
 
 	.switch-title {
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		color: var(--ink);
 	}
 
 	.switch-sub {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 
@@ -619,7 +619,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 
@@ -638,7 +638,7 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.changes {
@@ -696,7 +696,7 @@
 	}
 
 	.version {
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		color: var(--accent);
 	}
@@ -704,11 +704,11 @@
 	.release-subtitle {
 		font-weight: 500;
 		color: var(--ink-soft);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.when {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 400;
 		margin-left: auto;
 		white-space: nowrap;
@@ -730,7 +730,7 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 12px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		line-height: 1.45;
 		color: var(--ink);
 	}

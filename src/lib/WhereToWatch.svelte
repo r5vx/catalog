@@ -170,7 +170,7 @@
 <style>
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -193,7 +193,7 @@
 
 	.kind {
 		flex: 0 0 66px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 	}
 
 	ul {
@@ -210,7 +210,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		padding: 3px 10px 3px 3px;
 		border: 1px solid var(--rule);
 		border-radius: 9px;
@@ -235,7 +235,7 @@
 	}
 
 	.small {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 6px 0 0;
 	}
 

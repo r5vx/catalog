@@ -252,11 +252,11 @@
 	h2 {
 		margin: 0 0 14px;
 		font-family: var(--display);
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 	}
 	h3 {
 		margin: 0 0 6px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 	.high-scores {
 		display: grid;
@@ -276,7 +276,7 @@
 		background: linear-gradient(var(--rule), var(--rule)) 13px 15px / 44% 12px no-repeat,
 			linear-gradient(var(--rule), var(--rule)) 13px 40px / 66% 9px no-repeat, var(--surface-2);
 	}
-	.feed-footer { min-height: 44px; font-size: .86rem; color: var(--ink-faint); }
+	.feed-footer { min-height: 44px; font-size: var(--text-sm); color: var(--ink-faint); }
 	.high-scores button {
 		position: relative;
 		isolation: isolate;
@@ -308,7 +308,7 @@
 	.high-scores time {
 		display: block;
 		color: #c7c3d0;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 	.high-scores time { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 	.score-value {
@@ -339,7 +339,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font-weight: 600;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		transition:
 			background 0.2s ease,
@@ -349,15 +349,6 @@
 		color: var(--ink);
 		background: var(--accent-bg);
 		box-shadow: inset 0 0 0 1px var(--accent);
-	}
-	.genre {
-		padding: 6px 12px;
-		border-radius: 999px;
-		border: 1px solid var(--rule);
-		background: var(--surface-2);
-		color: var(--ink);
-		font-weight: 600;
-		font-size: 0.86rem;
 	}
 	.rows {
 		list-style: none;
@@ -406,20 +397,20 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 	.best strong {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 	.unit {
 		color: var(--ink-faint);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.note {
 		margin: 12px 0 0;
 		color: var(--ink-faint);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 	@media (max-width: 520px) {
 		.leaderboard {

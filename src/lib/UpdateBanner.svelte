@@ -159,7 +159,7 @@
 		border-radius: 12px;
 		padding: 8px 14px;
 		margin-bottom: 14px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		box-shadow: 0 4px 18px -6px rgb(0 0 0 / 28%);
 	}
 
@@ -180,7 +180,7 @@
 
 	.actions .btn {
 		padding: 4px 10px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		border-radius: 8px;
 	}
 

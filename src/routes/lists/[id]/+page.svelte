@@ -350,7 +350,7 @@
 	.back {
 		display: inline-block;
 		margin-bottom: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	/* The name and the words, typed right where they show. */
@@ -385,7 +385,7 @@
 		min-height: 0;
 		margin-bottom: 14px;
 		border-bottom-width: 1px;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 		resize: none;
 		field-sizing: content;
@@ -411,11 +411,6 @@
 	.plane {
 		width: 16px;
 		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 	.dots {
 		padding-inline: 10px;
@@ -432,7 +427,7 @@
 
 	.aside {
 		margin: 0 0 14px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 	.aside a,
@@ -462,7 +457,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -478,7 +473,7 @@
 		text-align: center;
 	}
 	.nothing h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 	.nothing p {
 		margin: 0;

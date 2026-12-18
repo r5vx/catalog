@@ -147,14 +147,14 @@
 	}
 
 	.words strong {
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	.state {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		line-height: 1.3;
 		color: var(--ink-faint);
 	}

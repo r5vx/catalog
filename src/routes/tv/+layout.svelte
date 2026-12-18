@@ -309,11 +309,6 @@
 		width: 2.3vw;
 		height: 2.3vw;
 		flex: none;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.9;
-		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 
 	.avatar {

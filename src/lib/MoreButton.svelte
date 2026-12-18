@@ -60,7 +60,7 @@
 		padding: 0;
 		border: none;
 		border-radius: 50%;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		line-height: 1;
 		cursor: pointer;

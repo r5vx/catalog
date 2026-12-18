@@ -252,7 +252,7 @@
 <style>
 	.back {
 		display: inline-block;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin-bottom: 14px;
 	}
 
@@ -272,7 +272,7 @@
 		color: var(--warn);
 		border-radius: var(--radius);
 		padding: 10px 14px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.sites {
@@ -308,7 +308,7 @@
 	}
 
 	.site .faint {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.give {
@@ -321,7 +321,7 @@
 
 	.help {
 		margin: 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.45;
 	}
 
@@ -338,7 +338,7 @@
 	}
 
 	.file {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.matching {
@@ -381,7 +381,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -445,12 +445,12 @@
 
 	.what select {
 		max-width: 420px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		padding: 4px 6px;
 	}
 
 	.from {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -460,21 +460,21 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.chip {
 		padding: 2px 8px;
 		border-radius: 999px;
 		background: var(--surface-2);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: nowrap;
 	}
 
 	.plain li {
 		padding: 6px 0;
 		border-bottom: 1px solid var(--rule);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.done {

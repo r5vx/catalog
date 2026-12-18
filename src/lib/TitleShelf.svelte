@@ -135,7 +135,7 @@
 		border: 1px solid var(--rule-firm);
 		background: var(--surface);
 		color: var(--ink);
-		font: 600 0.88rem/1 var(--body);
+		font: 600 var(--text-sm)/1 var(--body);
 		cursor: pointer;
 	}
 
@@ -174,7 +174,7 @@
 		place-items: center;
 		padding: 8px;
 		text-align: center;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
@@ -184,7 +184,7 @@
 	}
 
 	.name {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.25;
 		overflow: hidden;
@@ -195,7 +195,7 @@
 	}
 
 	.small {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.rating {

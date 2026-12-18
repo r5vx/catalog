@@ -93,7 +93,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.state {
@@ -104,7 +104,7 @@
 		border-radius: 999px;
 		background: var(--surface-2);
 		color: var(--ink-soft);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 
@@ -116,7 +116,7 @@
 	.muted {
 		margin: 0;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.row {
@@ -149,7 +149,7 @@
 		height: 44px;
 		padding: 0 20px;
 		border-radius: 999px;
-		font: 600 0.9rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -167,16 +167,16 @@
 	}
 
 	.danger {
-		border: 1px solid color-mix(in srgb, #e5484d 60%, transparent);
+		border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
 		background: none;
-		color: #e5484d;
+		color: var(--danger);
 	}
 
 	.msg {
 		margin: 0;
 		border-radius: 12px;
 		padding: 9px 13px;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {

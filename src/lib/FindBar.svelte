@@ -262,7 +262,7 @@
 		background: none;
 		padding: 4px 2px;
 		color: var(--ink);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	input:focus {
@@ -294,7 +294,7 @@
 
 	.count {
 		min-width: 58px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		text-align: right;
 		padding-right: 6px;

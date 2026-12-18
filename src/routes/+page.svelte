@@ -84,6 +84,8 @@
 		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
 	}
 
+	// (Seeded from the page's data; the effect below brings it back in step after a search.)
+	// svelte-ignore state_referenced_locally
 	let searchValue = $state(data.filters.q || '');
 	let searchEl = $state<HTMLInputElement | null>(null);
 	let searchTimer: ReturnType<typeof setTimeout>;
@@ -500,12 +502,12 @@
 	{/if}
 {/if}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if ctxMenu}
 	{@const isMangaEntry = ctxMenu.entry.id < 0}
 	{@const entryKey = 'source' in ctxMenu.entry && ctxMenu.entry.source && ctxMenu.entry.sourceId ? `${ctxMenu.entry.source}:${ctxMenu.entry.sourceId}` : undefined}
 	{@const entryHidden = isEntryHidden(ctxMenu.entry.title, entryKey)}
 	{@const listKey = isMangaEntry ? mangaListKeyFrom('link' in ctxMenu.entry ? String(ctxMenu.entry.link) : '') : entryKey}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
 		{#if isMangaEntry}
@@ -553,9 +555,9 @@
 	</div>
 {/if}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if cwCtx}
 	{@const cwHidden = isEntryHidden(cwCtx.item.title)}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
 		<button type="button" onclick={() => { goto(resumeHref(cwCtx!.item)); closeCwCtx(); }}>
@@ -596,7 +598,7 @@
 	.wrapped-here { margin-bottom: 22px; }
 
 	.count {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.count-breakdown {
@@ -615,7 +617,7 @@
 		gap: 4px 12px;
 		margin: -6px 0 14px;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.narrowed a {
@@ -639,19 +641,9 @@
 		min-width: 0;
 	}
 
-	.toolbar select {
-		width: auto;
-		min-width: 130px;
-		max-width: 220px;
-	}
-
 	@media (max-width: 560px) {
 		.toolbar input {
 			flex-basis: 100%;
-		}
-		.toolbar select {
-			flex: 1;
-			min-width: 0;
 		}
 	}
 
@@ -671,11 +663,11 @@
 			gap: 14px 10px;
 		}
 		.grid .card-title {
-			font-size: 0.86rem;
+			font-size: var(--text-sm);
 		}
 		.grid .meta,
 		.grid .sub {
-			font-size: 0.72rem;
+			font-size: var(--text-2xs);
 		}
 	}
 
@@ -722,7 +714,7 @@
 		top: 6px;
 		right: 7px;
 		color: var(--warn);
-		font-size: 1rem;
+		font-size: var(--text-md);
 		text-shadow: 0 1px 3px rgb(0 0 0 / 45%);
 	}
 
@@ -736,7 +728,7 @@
 		border: none;
 		background: rgba(0,0,0,0.65);
 		color: #fff;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		line-height: 1;
 		display: grid;
 		place-items: center;
@@ -747,7 +739,7 @@
 	}
 
 	li:hover .hover-remove { opacity: 1; }
-	.hover-remove:hover { background: var(--danger, #c33); }
+	.hover-remove:hover { background: var(--danger); }
 
 	.meta {
 		display: flex;
@@ -760,7 +752,7 @@
 	/* At most two lines; a longer title ends in "…". */
 	.card-title {
 		font-family: var(--body);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.3;
 		overflow-wrap: anywhere;
@@ -772,7 +764,7 @@
 	}
 
 	.sub {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 0;
 		white-space: nowrap;
 		overflow: hidden;
@@ -789,7 +781,7 @@
 	}
 
 	.waiting {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 2px 6px;
 		border-radius: var(--radius-sm);
@@ -807,7 +799,7 @@
 	.rating,
 	.rewatch,
 	.sorted {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 2px 6px;
 		border-radius: var(--radius-sm);
@@ -851,7 +843,7 @@
 	}
 
 	.empty h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 
 	.empty .btn {
@@ -875,7 +867,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 
@@ -883,7 +875,7 @@
 		border: none;
 		background: none;
 		color: inherit;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		line-height: 1;
 		padding: 0 3px;
 		cursor: pointer;
@@ -914,7 +906,7 @@
 		background: rgb(0 0 0 / 55%);
 		border: none;
 		color: #fff;
-		font-size: 1rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 		padding: 2px 7px;
 		line-height: 1;
@@ -922,7 +914,7 @@
 	}
 
 	.watching-dismiss:hover {
-		background: var(--danger, #c33);
+		background: var(--danger);
 	}
 
 	.watching-action:hover {
@@ -953,7 +945,7 @@
 		border: none;
 		background: none;
 		color: var(--ink, #eee);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -970,11 +962,11 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33) !important;
+		color: var(--danger) !important;
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
+		background: var(--danger) !important;
+		color: var(--danger-ink) !important;
 	}
 </style>

@@ -241,7 +241,7 @@
 	.watching {
 		min-height: 1.2em;
 		margin-top: -4px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		max-width: 100%;
 		overflow: hidden;
@@ -278,7 +278,7 @@
 
 	.note {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 		text-align: center;
 	}

@@ -457,7 +457,7 @@
 		background: none;
 		color: var(--ink);
 		text-align: left;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -482,7 +482,7 @@
 	.portrait {
 		width: 140px;
 		height: 186px;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		object-fit: cover;
 		object-position: top center;
 		border: 1px solid var(--rule);
@@ -505,7 +505,7 @@
 
 	header p {
 		margin: 2px 0 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.head-title {
@@ -516,17 +516,17 @@
 	}
 
 	.dept-chip {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		padding: 3px 9px;
 		border-radius: 999px;
-		background: var(--accent-soft, rgba(232, 93, 154, 0.14));
+		background: var(--accent-bg);
 		color: var(--accent);
 		border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
 	}
 
 	.life-line {
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	.bio {
@@ -540,9 +540,9 @@
 
 	.bio p {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		line-height: 1.55;
-		color: var(--ink-muted);
+		color: var(--ink-soft);
 		white-space: pre-line;
 	}
 
@@ -560,7 +560,7 @@
 		border: none;
 		background: none;
 		color: var(--accent);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -598,8 +598,8 @@
 		border-radius: 999px;
 		border: 1px solid var(--rule);
 		background: var(--surface);
-		color: var(--ink-muted);
-		font-size: 0.78rem;
+		color: var(--ink-soft);
+		font-size: var(--text-xs);
 		cursor: pointer;
 		transition: border-color 0.12s, background 0.12s, color 0.12s;
 	}
@@ -665,7 +665,7 @@
 
 	.name {
 		font-family: var(--body);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.3;
 		margin: 0;
@@ -674,7 +674,7 @@
 
 	.sub,
 	.role {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
@@ -685,7 +685,7 @@
 	}
 
 	.known h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		margin: 0;
 	}
 
@@ -709,7 +709,7 @@
 	.game-list .year {
 		flex: none;
 		width: 3.2em;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.game-list .game {
@@ -725,11 +725,11 @@
 
 	.game-list .role {
 		font-weight: 400;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.known .small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 2px 0 12px;
 	}
 
@@ -752,7 +752,7 @@
 		border: 1px solid var(--accent);
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		line-height: 1;
 		display: grid;
 		place-items: center;
@@ -774,16 +774,9 @@
 		color: var(--paper);
 		border-radius: 100px;
 		padding: 2px 9px;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
-	}
-
-	.more {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		margin-top: 18px;
 	}
 </style>

@@ -43,7 +43,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 

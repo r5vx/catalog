@@ -22,7 +22,7 @@
 		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);

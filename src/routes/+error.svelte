@@ -115,7 +115,7 @@
 	p {
 		margin: 0;
 		color: var(--ink-soft);
-		font-size: 1rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 	}
 
@@ -164,7 +164,7 @@
 		height: 44px;
 		padding: 0 22px;
 		border-radius: 999px;
-		font: 600 0.95rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 		text-decoration: none;
 	}

@@ -237,14 +237,14 @@
 	}
 
 	h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
 
 	p {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.seasons {
@@ -293,7 +293,7 @@
 	}
 
 	.season .faint {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.choices {
@@ -316,7 +316,7 @@
 		border: 0;
 		border-radius: 999px;
 		background: none;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		color: var(--ink-soft);
 	}
@@ -331,7 +331,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 

@@ -20,7 +20,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		font-weight: 700;
 		text-decoration: none;
 		box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);

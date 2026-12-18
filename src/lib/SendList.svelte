@@ -215,14 +215,14 @@
 		min-width: 0;
 	}
 	h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 	p {
 		margin: 0;
 	}
 	.send-what {
 		margin-top: 3px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 		overflow-wrap: anywhere;
 	}
@@ -326,7 +326,7 @@
 	}
 
 	.send-has {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--good);
 		font-weight: 600;
 	}
@@ -335,7 +335,7 @@
 		border: 0;
 		background: none;
 		font: inherit;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		cursor: pointer;
 	}
@@ -360,7 +360,7 @@
 	}
 
 	.send-note {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 	}
 	form + .send-note {

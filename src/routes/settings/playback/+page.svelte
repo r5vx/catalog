@@ -534,7 +534,7 @@
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -617,12 +617,12 @@
 	}
 
 	.switch-title {
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		color: var(--ink);
 	}
 
 	.switch-sub {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 
@@ -676,7 +676,7 @@
 	}
 
 	.small {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	/* Watch progress, under the playback sections: the same space as between any two. */
@@ -696,11 +696,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -738,7 +738,7 @@
 	}
 
 	.why {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 		white-space: nowrap;
 		overflow: hidden;
@@ -762,7 +762,7 @@
 		grid-template-columns: 130px 1fr;
 		gap: 2px 12px;
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	dt {

@@ -326,13 +326,13 @@
 	}
 
 	.small {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	/* "Your lists", "Franchises", "Friends' lists". */
 	.part {
 		margin: 0 0 12px;
-		font-size: 1.25rem;
+		font-size: var(--text-xl);
 	}
 	.franchises + .part {
 		margin-top: 30px;
@@ -359,7 +359,7 @@
 
 	.hits-heading {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -440,7 +440,7 @@
 		bottom: 0;
 		padding: 3px;
 		text-align: center;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
@@ -450,7 +450,7 @@
 
 	.hit-name {
 		font-weight: 600;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		line-height: 1.25;
 	}
 
@@ -466,7 +466,7 @@
 	}
 
 	.empty h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 
 	.franchises {
@@ -525,7 +525,7 @@
 		z-index: 1;
 		color: #fff;
 		font-weight: 700;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		text-shadow: 0 1px 6px rgb(0 0 0 / 60%);
 	}
 
@@ -547,13 +547,13 @@
 	}
 
 	.info h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 0 0 4px;
 	}
 
 	.progress-text {
 		margin: 0 0 6px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -575,7 +575,7 @@
 
 	.next {
 		margin: 10px 0 0;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
@@ -593,7 +593,7 @@
 		border-radius: 999px;
 		background: var(--good);
 		color: var(--paper);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		text-shadow: none;
@@ -624,7 +624,7 @@
 		background: none;
 		color: var(--ink);
 		text-align: left;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -640,11 +640,11 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33) !important;
+		color: var(--danger) !important;
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
+		background: var(--danger) !important;
+		color: var(--danger-ink) !important;
 	}
 </style>

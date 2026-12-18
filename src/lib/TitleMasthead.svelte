@@ -22,6 +22,7 @@
 	{#if backdrop}
 		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={artMenu}><img src={backdrop} alt="" /></div>
 	{/if}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header oncontextmenu={artMenu}>
 		<div class="poster">
 			{#if cover}
@@ -175,7 +176,7 @@
 		background: transparent;
 		color: var(--ink-faint);
 		font: inherit;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 		transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 	}

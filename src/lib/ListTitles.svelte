@@ -207,7 +207,7 @@
 		height: 100%;
 		padding: 10px;
 		text-align: center;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 
@@ -221,7 +221,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 75%);
 		color: #fff;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		text-align: center;
 	}
@@ -249,7 +249,7 @@
 
 	.name {
 		font-weight: 600;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.28;
 		overflow: hidden;
 		display: -webkit-box;
@@ -259,7 +259,7 @@
 	}
 
 	.meta {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	@media (max-width: 560px) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import { SORTS, SORT_GROUPS, sortLabel } from '$lib/constants';
 
 	/**
@@ -53,7 +54,7 @@
 <div class="wrap" bind:this={panel}>
 	<button
 		type="button"
-		class="btn trigger"
+		class="dropdown-trigger"
 		aria-expanded={open}
 		onclick={(e) => {
 			e.stopPropagation();
@@ -61,7 +62,7 @@
 		}}
 	>
 		<span class="what">{sortLabel(value)}</span>
-		<span class="caret" aria-hidden="true">▾</span>
+		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
@@ -74,7 +75,7 @@
 					aria-expanded={showing}
 					onclick={() => (expanded[group.key] = !showing)}
 				>
-					<span class="arrow" class:down={showing} aria-hidden="true">▸</span>
+					<span class="arrow" class:down={showing} aria-hidden="true"><Caret /></span>
 					{group.label}
 				</button>
 
@@ -105,19 +106,9 @@
 		position: relative;
 	}
 
-	.trigger {
-		gap: 6px;
-		max-width: 100%;
-	}
-
 	.what {
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-
-	.caret {
-		font-size: 0.7em;
-		color: var(--ink-faint);
 	}
 
 	.panel {
@@ -144,7 +135,7 @@
 		border: none;
 		padding: 7px 8px;
 		cursor: pointer;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
@@ -157,13 +148,13 @@
 	}
 
 	.arrow {
-		display: inline-block;
+		display: inline-flex;
+		transform: rotate(-90deg);
 		transition: transform 0.14s ease;
-		font-size: 0.85em;
 	}
 
 	.arrow.down {
-		transform: rotate(90deg);
+		transform: none;
 	}
 
 	ul {
@@ -183,7 +174,7 @@
 		border-radius: var(--radius-sm);
 		padding: 7px 10px 7px 24px;
 		cursor: pointer;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		color: var(--ink-soft);
 	}

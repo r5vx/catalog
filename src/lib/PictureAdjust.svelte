@@ -132,7 +132,7 @@
 	}
 
 	.small {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.link {
@@ -141,7 +141,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 </style>

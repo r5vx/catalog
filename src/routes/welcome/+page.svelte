@@ -150,12 +150,12 @@
 
 	h2 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.aside {
 		color: var(--ink-faint);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.steps {
@@ -174,7 +174,7 @@
 		padding: 12px;
 		border-radius: 12px;
 		background: var(--sunk);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 		color: var(--ink-soft);
 	}
@@ -198,7 +198,7 @@
 		background: var(--accent-bg);
 		color: var(--accent);
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.key-row {
@@ -233,7 +233,7 @@
 		padding: 0;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		box-shadow: none;
 	}
 
@@ -244,7 +244,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink, #141414);
-		font: 700 1rem var(--body);
+		font: 700 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -252,7 +252,7 @@
 		margin: 0;
 		border-radius: 12px;
 		padding: 9px 13px;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 		background: var(--accent-bg);
 		border: 1px solid var(--accent);
 		color: var(--accent);
@@ -264,7 +264,7 @@
 		padding: 0;
 		color: var(--ink-faint);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 

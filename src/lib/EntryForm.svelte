@@ -309,7 +309,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 0.6);
 		color: #fff;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		opacity: 0;
 		transition: opacity 0.12s ease;
@@ -323,11 +323,11 @@
 	.drop-title {
 		font-weight: 600;
 		color: var(--ink);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.drop-sub {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.pill-input {
@@ -339,19 +339,19 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.poster-side .pill-input {
 		height: 40px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		border-color: var(--rule);
 	}
 
 	.problem {
 		margin: 0;
 		color: var(--accent);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.fields {
@@ -418,7 +418,7 @@
 		border: 1px solid var(--rule-firm);
 		background: none;
 		color: var(--ink-soft);
-		font: 600 0.82rem var(--body);
+		font: 600 var(--text-sm) var(--body);
 		cursor: pointer;
 	}
 
@@ -437,7 +437,7 @@
 
 	.soft {
 		color: var(--ink-soft);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	.when {
@@ -468,7 +468,7 @@
 		border: 0;
 		background: none;
 		color: var(--ink-soft);
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		cursor: pointer;
 	}
 
@@ -480,7 +480,7 @@
 	.stepper strong {
 		min-width: 30px;
 		text-align: center;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.divider {
@@ -500,7 +500,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		border: 1px solid var(--rule);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	.date-chip.empty {
@@ -563,7 +563,7 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 		resize: vertical;
 	}
@@ -581,7 +581,7 @@
 		height: 46px;
 		padding: 0 24px;
 		border-radius: 999px;
-		font: 600 0.95rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 		text-decoration: none;
 	}

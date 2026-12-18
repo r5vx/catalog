@@ -122,7 +122,7 @@
 
 	.value {
 		font-family: var(--display);
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		line-height: 1.1;
 	}
@@ -135,7 +135,7 @@
 	}
 
 	.from {
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;

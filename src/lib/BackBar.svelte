@@ -49,7 +49,7 @@
 		align-items: center;
 		gap: 14px;
 		margin-bottom: 14px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	a:hover {
@@ -60,7 +60,7 @@
 	@media (max-width: 700px) {
 		.bar {
 			margin: -6px 0 8px;
-			font-size: 0.98rem;
+			font-size: var(--text-md);
 		}
 
 		a {

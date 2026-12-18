@@ -202,7 +202,7 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		margin: 0;
 	}
 
@@ -215,7 +215,7 @@
 		border: 0;
 		background: none;
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft, var(--ink));
 		cursor: pointer;
 	}
@@ -257,8 +257,8 @@
 
 	.problem {
 		margin: 0;
-		font-size: 0.84rem;
-		color: var(--danger, #c33);
+		font-size: var(--text-sm);
+		color: var(--danger);
 	}
 
 	.row {
@@ -301,13 +301,8 @@
 		transform: scale(1.04);
 	}
 
-	.empty {
-		color: var(--ink-faint);
-		font-size: 1.4rem;
-	}
-
 	.name {
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.25;
 		display: -webkit-box;
@@ -318,11 +313,11 @@
 	}
 
 	.meta {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 	}
 
 	.mark {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		color: var(--good);
 	}
@@ -336,7 +331,7 @@
 
 	.none {
 		margin: 0;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	.head-left {
@@ -349,7 +344,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
@@ -427,7 +422,7 @@
 		background: none;
 		color: var(--ink, #ddd);
 		text-align: left;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 

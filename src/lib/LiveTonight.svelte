@@ -162,7 +162,7 @@
 	}
 	.tonight.solo { grid-template-columns: minmax(0, 1fr); }
 	.head { display: flex; align-items: baseline; gap: 8px; margin: 2px 4px 4px; }
-	.head h2 { margin: 0; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
+	.head h2 { margin: 0; font-size: var(--text-xs); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
 	.rows + .head { margin-top: 10px; }
 
 	/* The best game on now, in its teams' colors. */
@@ -202,13 +202,13 @@
 		padding: 4px 9px;
 		border-radius: 6px;
 		background: #e5383b;
-		font: 800 0.72rem/1 var(--body);
+		font: 800 var(--text-2xs)/1 var(--body);
 		letter-spacing: 0.1em;
 	}
 	.live-tag.soon { background: rgb(255 255 255 / 16%); letter-spacing: 0.02em; }
 	.live-tag i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: pulse 1.6s ease-in-out infinite; }
 	@keyframes pulse { 50% { opacity: 0.35; } }
-	.hero-league { font: 600 0.85rem/1.2 var(--body); color: rgb(255 255 255 / 85%); }
+	.hero-league { font: 600 var(--text-sm)/1.2 var(--body); color: rgb(255 255 255 / 85%); }
 	.hero-match {
 		flex: 1;
 		width: 100%;
@@ -221,7 +221,7 @@
 	}
 	.hero-team { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; min-width: 0; }
 	.hero-team img { width: 72px; height: 72px; object-fit: contain; filter: drop-shadow(0 6px 14px rgb(0 0 0 / 55%)); }
-	.hero-team b { font: 700 1.05rem/1.2 var(--body); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+	.hero-team b { font: 700 var(--text-lg)/1.2 var(--body); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 	.hero-score {
 		display: flex;
 		align-items: center;
@@ -231,7 +231,7 @@
 		text-shadow: 0 4px 18px rgb(0 0 0 / 50%);
 	}
 	.hero-score i { font-style: normal; opacity: 0.5; }
-	.hero-vs { font-size: 1.4rem; opacity: 0.7; }
+	.hero-vs { font-size: var(--text-xl); opacity: 0.7; }
 	.hero-title { flex: 1; display: flex; align-items: flex-end; font: 700 1.8rem/1.15 var(--display); text-shadow: 0 2px 12px rgb(0 0 0 / 60%); }
 	.hero-watch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 	.watch-btn {
@@ -242,9 +242,9 @@
 		border-radius: 999px;
 		background: #fff;
 		color: #111;
-		font: 700 0.9rem/1 var(--body);
+		font: 700 var(--text-md)/1 var(--body);
 	}
-	.hero-channels { font-size: 0.85rem; color: rgb(255 255 255 / 80%); }
+	.hero-channels { font-size: var(--text-sm); color: rgb(255 255 255 / 80%); }
 
 	.side {
 		display: flex;
@@ -274,11 +274,11 @@
 	.row-logos img + img { margin-left: -4px; }
 	.row-art { flex: none; width: 56px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; }
 	.row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-	.row-title { font-weight: 600; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.row-league { font-size: 0.75rem; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.row-score { font: 800 0.95rem/1 var(--body); font-variant-numeric: tabular-nums; white-space: nowrap; }
-	.row-time { font-size: 0.8rem; font-weight: 600; color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
-	.row-live { display: inline-flex; align-items: center; gap: 5px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #ff5a5f; }
+	.row-title { font-weight: 600; font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.row-league { font-size: var(--text-xs); color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.row-score { font: 800 var(--text-md)/1 var(--body); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.row-time { font-size: var(--text-xs); font-weight: 600; color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+	.row-live { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #ff5a5f; }
 	.row-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 	@media (max-width: 900px) {

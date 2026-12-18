@@ -181,9 +181,7 @@
 
 {#if stage === 'paste'}
 	<p class="muted intro">
-		Paste your list straight out of Notes — one title per line. Bullets, numbering and
-		blank lines are fine, they get cleaned up. Each title is looked up and you get to
-		check every match before anything is saved.
+		Paste your list from Notes, one title per line. Bullets, numbers and blank lines are fine. Catalog looks up each title, and you check every match before anything is saved.
 	</p>
 
 	{#if !data.tmdbEnabled}
@@ -348,8 +346,7 @@
 				already there{/if}.
 		</p>
 		<p class="faint small">
-			Ratings and dates were left empty — these are things you watched at some point, and a
-			made-up date is worse than none.
+			Ratings and dates are left empty. You watched these at some point, and a made-up date is worse than none.
 		</p>
 		<p class="faint small">A finished show with movies or specials asks on its own page if you've seen them.</p>
 		<div class="actions">
@@ -368,7 +365,7 @@
 	}
 
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		width: fit-content;
 	}
 	.back:hover {
@@ -380,11 +377,11 @@
 	}
 
 	h2 {
-		font-size: 1.25rem;
+		font-size: var(--text-xl);
 	}
 
 	.intro {
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		max-width: 62ch;
 		margin: 0 0 18px;
 	}
@@ -396,7 +393,7 @@
 		border-radius: var(--radius-sm);
 		padding: 10px 14px;
 		margin: 0 0 18px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.notice code {
@@ -407,7 +404,7 @@
 	.paste {
 		min-height: 300px;
 		font-family: var(--mono);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.7;
 	}
 
@@ -421,7 +418,7 @@
 
 	.count,
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.working {
@@ -455,7 +452,7 @@
 	}
 
 	.summary p {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -500,7 +497,7 @@
 
 	.thumb-empty {
 		color: var(--ink-faint);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.from {
@@ -511,7 +508,7 @@
 	}
 
 	.original {
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		margin: 0;
 		overflow-wrap: anywhere;
@@ -531,13 +528,13 @@
 	.retry input {
 		flex: 1;
 		min-width: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		padding: 5px 8px;
 	}
 
 	.retry .btn {
 		padding: 5px 10px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.progress {
@@ -576,7 +573,7 @@
 		background: none;
 		border: none;
 		padding: 2px 0 0;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--accent);
 		text-decoration: underline;
 		text-underline-offset: 2px;
@@ -592,7 +589,7 @@
 	.pick select {
 		width: auto;
 		max-width: 230px;
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 		padding: 6px 8px;
 	}
 

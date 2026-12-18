@@ -84,7 +84,7 @@
 
 <style>
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		display: inline-block;
 		margin-bottom: 10px;
 	}
@@ -99,7 +99,7 @@
 
 	.lede {
 		margin: 4px 0 18px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		max-width: 70ch;
 	}
 
@@ -152,11 +152,11 @@
 
 	.v-when {
 		font-weight: 600;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.v-meta {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -164,7 +164,7 @@
 
 	.none {
 		padding: 12px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.preview-bar {
@@ -174,7 +174,7 @@
 		gap: 10px;
 		min-height: 38px;
 		margin-bottom: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	@media (max-width: 720px) {

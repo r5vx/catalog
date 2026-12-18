@@ -29,7 +29,7 @@
 		background: none;
 		color: inherit;
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		text-align: start;
 		cursor: pointer;
 	}
@@ -65,7 +65,7 @@
 
 	.on-off-words small {
 		display: block;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		opacity: 0.72;
 	}
 

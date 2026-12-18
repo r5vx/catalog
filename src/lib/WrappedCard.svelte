@@ -107,7 +107,7 @@
 		background: #fff;
 		color: #0a0b0f;
 		font-weight: 700;
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 	}
 	.off {
 		position: absolute;
@@ -120,7 +120,7 @@
 		border-radius: 50%;
 		background: rgb(10 11 15 / 62%);
 		color: rgb(255 255 255 / 80%);
-		font-size: 1.35rem;
+		font-size: var(--text-xl);
 		line-height: 1;
 		cursor: pointer;
 	}

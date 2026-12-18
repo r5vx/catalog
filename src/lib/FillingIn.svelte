@@ -104,11 +104,11 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin: 0;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.done {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 0 0 16px;
 	}
 </style>

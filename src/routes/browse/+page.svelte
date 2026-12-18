@@ -451,6 +451,8 @@
 
 	type ResolvedContent = Awaited<typeof data.content>;
 	let resolvedContent = $state.raw<ResolvedContent | null>(null);
+	// (Seeded from the page's data; the effect below keeps it in step with a new category.)
+	// svelte-ignore state_referenced_locally
 	let resolvedCat = $state<string>(data.cat);
 	/** The search the results on screen are for: while a new one is on its way, the old ones stay as they are. */
 	let resolvedQ = $state(untrack(() => data.q));
@@ -1277,7 +1279,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		padding: 10px 14px 12px;
 		cursor: pointer;
@@ -1303,49 +1305,6 @@
 		background: var(--accent);
 	}
 
-	/* Pushed to the far end: a different question from which category. */
-	.modes {
-		margin-left: auto;
-		margin-bottom: 8px;
-		display: inline-flex;
-		gap: 2px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		border-radius: 8px;
-		padding: 2px;
-	}
-
-	.mode-btn {
-		border: none;
-		background: transparent;
-		color: var(--ink-soft);
-		font: inherit;
-		font-size: 0.82rem;
-		font-weight: 600;
-		padding: 5px 12px;
-		border-radius: 6px;
-		cursor: pointer;
-		transition: background 0.14s ease, color 0.14s ease;
-	}
-
-	.mode-btn:hover {
-		color: var(--ink);
-	}
-
-	.mode-btn.active {
-		background: var(--accent-bg);
-		color: var(--accent);
-	}
-
-
-	.browse-toolbar select {
-		width: auto;
-		min-width: 130px;
-		max-width: 220px;
-	}
-
-
-
 	.browse-year-row {
 		display: flex;
 		align-items: center;
@@ -1355,13 +1314,13 @@
 	.browse-year-row input {
 		flex: 1;
 		min-width: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		padding: 6px 8px;
 	}
 
 	.browse-year-dash {
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.browse-adult {
@@ -1369,25 +1328,17 @@
 		align-items: center;
 		gap: 8px;
 		margin-top: 4px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
-
-	@media (max-width: 560px) {
-		.browse-toolbar select {
-			flex: 1;
-			min-width: 0;
-		}
-
-	}
 
 	.shelf .more {
 		margin-top: 16px;
 	}
 
 	.end {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 16px 0 0;
 	}
 
@@ -1396,7 +1347,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0 0 18px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		background: var(--surface);
 	}
 
@@ -1442,7 +1393,7 @@
 		border-radius: 4px;
 		background: rgba(255, 255, 255, 0.18);
 		color: #fff;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		cursor: pointer;
 		white-space: nowrap;
@@ -1463,7 +1414,7 @@
 		border: none;
 		background: rgba(0,0,0,0.65);
 		color: #fff;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		line-height: 1;
 		display: grid;
 		place-items: center;
@@ -1474,13 +1425,7 @@
 	}
 
 	:global(.browse-layout .card:hover .hover-remove) { opacity: 1; }
-	:global(.hover-remove):hover { background: var(--danger, #c33); }
-
-	.fallback {
-		font-size: 1.8rem;
-		opacity: 0.4;
-	}
-
+	:global(.hover-remove):hover { background: var(--danger); }
 
 	:global(.tick) {
 		position: absolute;
@@ -1493,7 +1438,7 @@
 		border-radius: 50%;
 		display: grid;
 		place-items: center;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 	}
 
@@ -1501,7 +1446,7 @@
 .added {
 		display: inline-block;
 		margin-top: 8px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--good);
 		font-weight: 600;
 	}
@@ -1520,7 +1465,7 @@
 		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
@@ -1540,7 +1485,7 @@
 	/* ---- Actors tab ---- */
 
 	.actor-none {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		margin: 16px 0 0;
 	}
 
@@ -1590,11 +1535,11 @@
 
 	.actor-name {
 		font-weight: 600;
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 	}
 
 	.small {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -1606,7 +1551,7 @@
 
 	.trending-label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -1661,13 +1606,13 @@
 
 	.trend-name {
 		font-weight: 600;
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		line-height: 1.25;
 		transition: color 0.14s;
 	}
 
 	.trend-known {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		line-height: 1.3;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
@@ -1677,41 +1622,11 @@
 	}
 
 
-	.shelf-pills {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		margin: 0 0 18px;
-	}
-
-	.shelf-pill {
-		padding: 6px 13px;
-		border: 1px solid var(--rule);
-		border-radius: 999px;
-		background: var(--surface);
-		color: var(--ink-soft);
-		font-size: 0.84rem;
-		font-weight: 500;
-		cursor: pointer;
-		transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-	}
-
-	.shelf-pill:hover {
-		border-color: var(--rule-firm);
-		color: var(--ink);
-	}
-
-	.shelf-pill.active {
-		border-color: var(--accent);
-		background: var(--accent-bg);
-		color: var(--accent);
-	}
-
 	.search-kbd {
 		position: absolute;
 		right: 12px;
 		padding: 1px 6px;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-family: inherit;
 		color: var(--ink-faint);
 		background: var(--surface-2);
@@ -1728,10 +1643,10 @@
 		display: inline-block;
 		margin-left: 6px;
 		padding: 1px 7px;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		border-radius: 999px;
-		background: var(--accent-soft, rgba(232, 93, 154, 0.14));
+		background: var(--accent-bg);
 		color: var(--accent);
 		vertical-align: middle;
 	}
@@ -1749,7 +1664,7 @@
 		margin-top: 2px;
 	}
 	.browse-filter-hint {
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 	}
 	.tri-chips {
@@ -1765,7 +1680,7 @@
 		border: 1px solid var(--rule);
 		background: var(--sunk);
 		color: var(--ink);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.tag-search-input:focus {
 		outline: none;
@@ -1775,9 +1690,6 @@
 		opacity: 0.65;
 		transition: opacity 0.14s ease;
 	}
-	.tri-chips.tags-box {
-		/* No inner scrollbar — scrolls smoothly with the single filter panel. */
-	}
 	.tags-more-btn {
 		margin-top: 6px;
 		padding: 5px 10px;
@@ -1785,7 +1697,7 @@
 		border: 1px solid var(--rule);
 		background: transparent;
 		color: var(--ink-soft);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 500;
 		cursor: pointer;
 	}
@@ -1803,7 +1715,7 @@
 		background: var(--sunk);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 		transition: border-color 0.12s, background 0.12s, color 0.12s;
 	}
@@ -1825,7 +1737,7 @@
 	}
 	.tri-mark {
 		font-weight: 700;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		text-decoration: none;
 		display: inline-block;
 	}
@@ -1839,7 +1751,7 @@
 	}
 	.skel-poster {
 		aspect-ratio: 2 / 3;
-		border-radius: var(--radius-md, 10px);
+		border-radius: var(--radius);
 		background: linear-gradient(110deg, color-mix(in srgb, var(--surface) 90%, transparent) 8%, color-mix(in srgb, var(--ink) 8%, var(--surface)) 18%, color-mix(in srgb, var(--surface) 90%, transparent) 33%);
 		background-size: 200% 100%;
 		animation: skel-shimmer 1.3s ease-in-out infinite;
@@ -1857,7 +1769,7 @@
 	.adult-hint {
 		display: block;
 		margin-top: 6px;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 	.adult-hint a {

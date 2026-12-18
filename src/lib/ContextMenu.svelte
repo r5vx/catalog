@@ -64,7 +64,7 @@
 		color: var(--ink, #ddd);
 		text-align: left;
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -81,11 +81,11 @@
 	}
 
 	.ctx-danger {
-		color: var(--danger, #c33);
+		color: var(--danger);
 	}
 
 	.ctx-danger:hover {
-		background: var(--danger, #c33);
-		color: #fff;
+		background: var(--danger);
+		color: var(--danger-ink);
 	}
 </style>

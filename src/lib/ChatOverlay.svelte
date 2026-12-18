@@ -481,7 +481,7 @@
 		border-radius: var(--radius-sm);
 		background: rgba(0, 0, 0, 0.55);
 		color: #fff;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.35;
 		text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 		overflow-wrap: anywhere;
@@ -497,7 +497,7 @@
 		background: var(--accent);
 		color: var(--accent-ink);
 		font: inherit;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		text-shadow: none;
 		cursor: pointer;
@@ -539,13 +539,9 @@
 		font-weight: 600;
 	}
 
-	.line.mine {
-		background: rgba(0, 0, 0, 0.4);
-	}
-
 	.where {
 		margin-right: 6px;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
 		opacity: 0.7;
@@ -561,7 +557,7 @@
 		border-radius: var(--radius-sm);
 		background: rgba(0, 0, 0, 0.45);
 		color: rgba(255, 255, 255, 0.8);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 	}
 
 	/* The box for typing: solid, in the page's own colors (the messages that pop up stay see-through). */
@@ -578,23 +574,6 @@
 		color: var(--ink);
 		box-shadow: var(--shadow);
 		animation: in 0.18s ease-out;
-	}
-
-	.history {
-		align-items: stretch;
-		max-height: 40vh;
-		overflow-y: auto;
-	}
-
-	.box .line {
-		padding: 4px 8px;
-		background: var(--surface-2);
-		color: var(--ink);
-		text-shadow: none;
-	}
-
-	.box .line.mine {
-		background: var(--accent-bg);
 	}
 
 	.box form {
@@ -620,7 +599,7 @@
 		border-radius: 999px;
 		background: var(--surface-2);
 		color: var(--ink);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 
@@ -642,7 +621,7 @@
 		border-radius: 8px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		line-height: 16px;
 		text-align: center;
@@ -650,7 +629,7 @@
 
 	.people .all {
 		margin-left: auto;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--accent);
 	}
 
@@ -695,7 +674,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -737,7 +716,7 @@
 		border-radius: 9px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		line-height: 18px;
 		text-align: center;

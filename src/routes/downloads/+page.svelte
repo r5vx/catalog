@@ -306,19 +306,15 @@
 			<strong>Watching with no connection</strong>
 			{#if secureAddress && inApp}
 				<p>
-					Connect the app to {secureAddress.replace('https://', '')} (Settings → TV and phones → Connect to another computer),
-					then press Keep on this phone on a download while still connected. Kept ones play in airplane mode.
+					Connect the app to {secureAddress.replace('https://', '')} (Settings → TV and phones → Connect to another computer). While connected, press Keep on this phone on a download. Kept downloads play in airplane mode.
 				</p>
 			{:else if secureAddress}
 				<p>
-					Open Catalog at <a href={`${secureAddress}/downloads`}>{secureAddress.replace('https://', '')}</a>, add it to
-					the Home Screen, then press Keep on this phone on a download while still connected. Kept ones play in airplane
-					mode from the Home Screen icon.
+					Open Catalog at <a href={`${secureAddress}/downloads`}>{secureAddress.replace('https://', '')}</a> and add it to the Home Screen. While connected, press Keep on this phone on a download. Kept downloads play in airplane mode from the Home Screen icon.
 				</p>
 			{:else}
 				<p>
-					On the computer, turn on Settings → TV and phones, then open Catalog on this phone from the address it shows and
-					press Keep on this phone on a download. This address only works while the phone can reach the computer.
+					On the computer, turn on Settings → TV and phones. On this phone, open Catalog from the address it shows, then press Keep on this phone on a download. That address only works while the phone can reach the computer.
 				</p>
 			{/if}
 		</div>
@@ -327,7 +323,7 @@
 	{#if !downloads}
 		<p class="faint">{failed ? "Downloads can't be reached right now." : 'Loading…'}</p>
 	{:else if !downloads.length}
-		<p class="faint">Nothing downloaded yet. Download on a title's page (a film, a season or a whole show), or in the player, keeps it here to watch without the internet.</p>
+		<p class="faint">Nothing downloaded yet. Use Download on a title's page (a film, a season or a whole show) or in the player to keep it here for watching offline.</p>
 		{#if suggestions.length}
 			<section class="suggested">
 				<h2>Suggested</h2>
@@ -407,11 +403,11 @@
 			{/each}
 		</ul>
 		{#if phoneApp && inApp}
-			<p class="faint small">Kept on this phone, a download plays here with no data used, and with no connection at all: open Catalog and it's listed. Keep Catalog open while one saves.</p>
+			<p class="faint small">Downloads kept on this phone play with no connection and use no data. Open Catalog and they're listed. Keep Catalog open while one saves.</p>
 		{:else if inApp}
-			<p class="faint small">To keep downloads on this phone, the app has to be connected to the computer's secure address (Settings → TV and phones).</p>
+			<p class="faint small">To keep downloads on this phone, connect the app to the computer's secure address (Settings → TV and phones).</p>
 		{:else if phoneApp}
-			<p class="faint small">Kept on this phone, a download plays with no connection: open Catalog from the Home Screen and it's listed there. Keep Catalog open while one saves.</p>
+			<p class="faint small">Downloads kept on this phone play with no connection. Open Catalog from the Home Screen and they're listed there. Keep Catalog open while one saves.</p>
 		{:else}
 			<p class="faint small">On an iPhone, a video saved to this device is in the Files app, under Downloads.</p>
 		{/if}
@@ -453,7 +449,7 @@
 <style>
 	.suggested h2 {
 		margin: 6px 0 10px;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 	.suggested ul {
 		list-style: none;
@@ -501,7 +497,7 @@
 
 	.ahead h2 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 
 	.ahead p {
@@ -522,7 +518,7 @@
 		padding: 12px 14px;
 		border-radius: var(--radius);
 		background: var(--accent-bg);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.offline-how p {
@@ -553,7 +549,7 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	ul {
@@ -572,7 +568,7 @@
 		padding: 10px;
 		border: 1px solid var(--rule);
 		border-radius: var(--radius);
-		background: var(--card, var(--paper));
+		background: var(--paper);
 	}
 
 	.poster {
@@ -605,7 +601,7 @@
 
 	.episode-name,
 	.status {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -638,7 +634,7 @@
 	/* A download that's also on this phone. */
 	.on-phone {
 		align-self: center;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 

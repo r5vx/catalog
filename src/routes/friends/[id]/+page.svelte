@@ -1483,7 +1483,7 @@
 					{t('Try their look')}
 				</button>
 				{/if}
-				<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div class="more-wrap" onclick={(e) => e.stopPropagation()}>
 					<button type="button" class="pill-btn icon-only" aria-label="More friend actions" aria-expanded={moreMenuOpen} onclick={() => (moreMenuOpen = !moreMenuOpen)}>
 						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -2276,7 +2276,7 @@
 		background: color-mix(in srgb, var(--surface) 74%, transparent);
 		backdrop-filter: blur(12px);
 		color: var(--ink);
-		font: 600 0.84rem/1 var(--font-ui);
+		font: 600 var(--text-sm)/1 var(--body);
 		text-decoration: none;
 		cursor: pointer;
 		transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
@@ -2323,12 +2323,12 @@
 		border-radius: 8px;
 		background: transparent;
 		color: var(--ink);
-		font: 500 0.84rem/1.2 var(--font-ui);
+		font: 500 var(--text-sm)/1.2 var(--body);
 		cursor: pointer;
 	}
-	.more-menu button:hover { background: var(--bg); }
-	.more-menu button.danger { color: #f87171; }
-	.more-menu button.danger:hover { background: rgb(248 113 113 / 12%); }
+	.more-menu button:hover { background: var(--paper); }
+	.more-menu button.danger { color: var(--danger); }
+	.more-menu button.danger:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 	.more-menu { min-width: 240px; }
 	.more-menu button.check-item { display: flex; align-items: center; gap: 9px; }
 	.check-box {
@@ -2393,7 +2393,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font: 700 0.7rem/1 var(--body);
+		font: 700 var(--text-2xs)/1 var(--body);
 		white-space: nowrap;
 	}
 	/* Put anywhere on the header (dragged while editing): over everything in it but the buttons. */
@@ -2450,8 +2450,8 @@
 	}
 	.song-now-art { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
 	.song-now-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-	.song-now-words strong { font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.song-now-words span { font-size: 0.8rem; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-now-words strong { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-now-words span { font-size: var(--text-xs); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.song-now .pill-btn { display: inline-flex; align-items: center; gap: 6px; }
 	.song-looks {
 		display: grid;
@@ -2493,7 +2493,7 @@
 	.look-mini.look-cassette { width: 380px; }
 	.look-mini.look-minimal { zoom: 0.5; }
 	.look-mini.look-ipod { zoom: 0.32; }
-	.look-name { padding: 8px 12px; font-size: 0.84rem; font-weight: 600; }
+	.look-name { padding: 8px 12px; font-size: var(--text-sm); font-weight: 600; }
 	.look-card.on .look-name::after {
 		content: '';
 		display: inline-block;
@@ -2520,7 +2520,7 @@
 		text-align: center;
 	}
 	.too-long { white-space: nowrap; padding: 0 6px; }
-	.layout-name { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); }
+	.layout-name { font-size: var(--text-xs); font-weight: 600; color: var(--ink-soft); }
 	.segmented {
 		display: inline-flex;
 		padding: 3px;
@@ -2538,7 +2538,7 @@
 		padding: 6px 12px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 0.8rem/1 var(--body);
+		font: 600 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.segmented button:hover { color: var(--ink); }
@@ -2555,7 +2555,7 @@
 		margin-top: 12px;
 		padding: 5px 6px 5px 14px;
 		border-radius: 999px;
-		background: var(--bg);
+		background: var(--paper);
 		border: 1px solid var(--rule);
 	}
 	.song-search-bar svg { color: var(--ink-soft); flex-shrink: 0; }
@@ -2565,7 +2565,7 @@
 		border: 0;
 		background: transparent;
 		color: var(--ink);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		outline: none;
 	}
 	.song-results {
@@ -2584,12 +2584,12 @@
 		gap: 12px;
 		padding: 7px 10px 7px 7px;
 		border-radius: 10px;
-		background: color-mix(in srgb, var(--bg) 75%, transparent);
+		background: color-mix(in srgb, var(--paper) 75%, transparent);
 		border: 1px solid transparent;
 		transition: border-color 0.14s ease, background 0.14s ease;
 	}
 	.song-results li:hover, .song-results li.playing {
-		background: var(--bg);
+		background: var(--paper);
 		border-color: var(--rule);
 	}
 	.song-results li.playing {
@@ -2620,13 +2620,13 @@
 		place-items: center;
 		background: rgb(0 0 0 / 52%);
 		color: #fff;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		opacity: 0;
 		transition: opacity 0.14s ease;
 	}
 	.song-thumb-btn:hover .thumb-overlay, .thumb-overlay.visible { opacity: 1; }
 	.song-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-	.song-info strong { font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-info strong { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.song-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.use-song-btn {
 		height: 32px;
@@ -2635,7 +2635,7 @@
 		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink);
-		font: 500 0.82rem/1 var(--font-ui);
+		font: 500 var(--text-sm)/1 var(--body);
 		cursor: pointer;
 		flex-shrink: 0;
 		transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
@@ -2669,7 +2669,7 @@
 		background: var(--surface-2);
 		color: var(--ink);
 		font: inherit;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		text-align: left;
 		cursor: pointer;
 		overflow: hidden;
@@ -2685,7 +2685,7 @@
 	}
 
 	.font-label {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 
 	.extra {
@@ -2698,7 +2698,7 @@
 
 	.shimmer-speed {
 		margin-left: 6px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.shimmer-speed input[type='range'] {
@@ -2860,7 +2860,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		cursor: pointer;
-		font: 600 0.74rem/1.2 var(--font-ui);
+		font: 600 var(--text-2xs)/1.2 var(--body);
 		text-align: center;
 	}
 	.shape-option.on { border-color: var(--accent); color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -2922,7 +2922,7 @@
 	}
 
 	.now {
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 
 	.dot {
@@ -2940,7 +2940,7 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		gap: 4px 10px;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 	.friend-code strong {
 		letter-spacing: 0.08em;
@@ -2957,7 +2957,7 @@
 	}
 
 	.bio {
-		font-size: 1.02rem;
+		font-size: var(--text-lg);
 		white-space: pre-line;
 	}
 
@@ -2990,7 +2990,7 @@
 	}
 
 	.counts span {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 
@@ -3087,7 +3087,7 @@
 	.shelf-title {
 		margin: 0 0 10px;
 		font-family: var(--display);
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 
@@ -3116,7 +3116,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -3141,7 +3141,7 @@
 		display: block;
 		margin: 0 0 10px;
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -3175,8 +3175,8 @@
 		border: 1px solid var(--rule);
 		border-radius: 50%;
 		background: transparent;
-		color: var(--ink-muted);
-		font-size: 0.95rem;
+		color: var(--ink-soft);
+		font-size: var(--text-md);
 		line-height: 1;
 		cursor: pointer;
 		transition: border-color 0.15s, color 0.15s, background 0.15s;
@@ -3185,7 +3185,7 @@
 	.add-person:hover {
 		border-color: var(--accent);
 		color: var(--accent);
-		background: var(--accent-soft);
+		background: var(--accent-bg);
 	}
 
 	.edit {
@@ -3212,7 +3212,7 @@
 	.edit-title {
 		margin: 0 0 2px;
 		font-family: var(--display);
-		font-size: 1.25rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
 	}
 
@@ -3260,7 +3260,7 @@
 		border-radius: 9px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 0.85rem/1.1 var(--body);
+		font: 600 var(--text-sm)/1.1 var(--body);
 		cursor: pointer;
 		white-space: nowrap;
 		transition: background 0.12s ease, color 0.12s ease;
@@ -3271,7 +3271,7 @@
 		color: var(--ink);
 		box-shadow: 0 1px 3px rgb(0 0 0 / 25%), inset 0 -2px 0 var(--accent);
 	}
-	.tab-count { font-size: 0.72rem; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+	.tab-count { font-size: var(--text-2xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 
 	.edit-panel { display: contents; }
 
@@ -3316,7 +3316,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 500;
 		cursor: pointer;
 		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -3386,14 +3386,14 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		text-decoration: underline;
 	}
 
 	.link.plain {
 		color: var(--ink);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		text-decoration: none;
 		text-align: left;
 	}
@@ -3403,6 +3403,6 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 </style>

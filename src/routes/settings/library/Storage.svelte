@@ -92,7 +92,7 @@
 				<input type="checkbox" checked={data.songs.friends} onchange={(e) => e.currentTarget.form?.requestSubmit()} />
 				<span>Keep friends' songs on this computer</span>
 			</label>
-			<p class="faint hint">About 4 MB a song, up to 10 minutes each. Off: a friend's song plays from YouTube when you open their profile, a little slower to start. Your own is always kept.</p>
+			<p class="faint hint">Songs take about 4 MB each, up to 10 minutes long. When off, a friend's song plays from YouTube when you open their profile, a little slower to start. Your own is always kept.</p>
 		</form>
 	</section>
 
@@ -134,11 +134,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -158,7 +158,7 @@
 		align-items: baseline;
 		padding: 10px 0;
 		border-bottom: 1px solid var(--rule);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.sizes li > span:first-child {
@@ -170,7 +170,7 @@
 	.sizes li > .faint {
 		grid-column: 1;
 		grid-row: 2;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.sizes li > b {
@@ -183,7 +183,7 @@
 
 	.of {
 		font-weight: 400;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.sizes .total {
@@ -206,17 +206,17 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.hint {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 
 	.done {
 		margin-left: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	@media (max-width: 520px) {
