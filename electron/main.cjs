@@ -233,7 +233,49 @@ try {
 const PORT = Number(process.env.CATALOG_PORT || 4173);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const discordPresence = createPresence();
-const discordPreload = DISCORD_CLIENT_ID ? path.join(__dirname, 'discordPreload.cjs') : undefined;
+const mainPreload = path.join(__dirname, 'preload.cjs');
+
+/**
+ * The window's title bar in the theme's colors (Settings → Personalization → Layout; Windows only).
+ * Windows draws only the minimize, maximize and close buttons, in the colors given here, and the page
+ * draws the rest and the strip you drag by. Whether the window has no frame is fixed when it opens, so
+ * the choice is kept in a file the next start reads before the page loads; changing it asks for a restart,
+ * but a new theme's colors are applied at once.
+ */
+const BAR_FILE = path.join(app.getPath('userData'), 'titlebar.json');
+const BAR_HEIGHT = 32;
+const HEX = /^#[0-9a-f]{6}$/i;
+/** The colors the window was opened with, or null when it has Windows' own bar. */
+let drawnBar = null;
+function savedBar() {
+	if (process.platform !== 'win32') return null;
+	try {
+		const bar = JSON.parse(fs.readFileSync(BAR_FILE, 'utf8'));
+		return bar?.on === true && HEX.test(bar.color) && HEX.test(bar.symbol) ? { color: bar.color, symbol: bar.symbol } : null;
+	} catch {
+		return null;
+	}
+}
+const fromMainWindow = ({ sender, senderFrame }) => window && !window.isDestroyed() && sender === window.webContents && senderFrame === sender.mainFrame;
+ipcMain.handle('catalog-title-bar-info', (event) => ({ drawn: fromMainWindow(event) && Boolean(drawnBar), height: BAR_HEIGHT }));
+ipcMain.handle('catalog-title-bar', (event, request) => {
+	const none = { drawn: false, restart: false };
+	if (!fromMainWindow(event) || process.platform !== 'win32' || typeof request !== 'object' || !request) return none;
+	const on = request.on === true && HEX.test(request.color) && HEX.test(request.symbol);
+	try {
+		fs.writeFileSync(BAR_FILE, JSON.stringify(on ? { on: true, color: request.color, symbol: request.symbol } : { on: false }));
+	} catch {}
+	if (on && drawnBar) {
+		drawnBar = { color: request.color, symbol: request.symbol };
+		window.setTitleBarOverlay({ color: drawnBar.color, symbolColor: drawnBar.symbol, height: BAR_HEIGHT });
+	}
+	return { drawn: Boolean(drawnBar), restart: on !== Boolean(drawnBar) };
+});
+ipcMain.on('catalog-relaunch', (event) => {
+	if (!fromMainWindow(event)) return;
+	app.relaunch();
+	app.quit();
+});
 
 if (DISCORD_CLIENT_ID) {
 	const reports = new Map();
@@ -3025,7 +3067,7 @@ function startServer(restarted = false) {
 
 		// The mini player (miniPlayer.cjs): opened from the player, and back again.
 		if (message?.type === 'mini-open') {
-			openMini(window, ORIGIN, String(message.path ?? ''), iconPath(), discordPreload);
+			openMini(window, ORIGIN, String(message.path ?? ''), iconPath(), mainPreload);
 		}
 		if (message?.type === 'mini-back') closeMini(message);
 
@@ -3960,13 +4002,15 @@ function addTextMenu(contents) {
 }
 
 function createWindow() {
+	drawnBar = savedBar();
 	window = new BrowserWindow({
 		width: 1180,
 		height: 820,
 		minWidth: 420,
 		minHeight: 500,
 		show: false,
-		backgroundColor: '#111614',
+		backgroundColor: drawnBar?.color ?? '#111614',
+		...(drawnBar ? { titleBarStyle: 'hidden', titleBarOverlay: { color: drawnBar.color, symbolColor: drawnBar.symbol, height: BAR_HEIGHT } } : {}),
 		autoHideMenuBar: true,
 		// A multi-size .ico so Windows picks the right one instead of
 		// squashing a 512px image down to taskbar size.
@@ -3975,10 +4019,13 @@ function createWindow() {
 			nodeIntegration: false,
 			contextIsolation: true,
 			webviewTag: true,
-			preload: path.join(__dirname, 'discordPreload.cjs'),
+			preload: mainPreload,
 			backgroundThrottling: true
 		}
 	});
+
+	// The page makes room for the bar from its first frame (src/app.css html.has-titlebar).
+	if (drawnBar) window.webContents.on('dom-ready', () => window.webContents.executeJavaScript("document.documentElement.classList.add('has-titlebar')").catch(() => {}));
 
 	// Keep playback timers at full speed, including muted video. Idle renderers can sleep.
 	const renderer = window.webContents;

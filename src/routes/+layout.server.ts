@@ -108,6 +108,8 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		customTheme: settings.theme === 'custom' ? readCustomTheme(settings.customTheme) : null,
 		// Wide with the sidebar unless turned off (Settings → Personalization → Layout).
 		wideLayout: settings.wideLayout !== '0',
+		// The desktop window's title bar follows the theme's light or dark (off: as Windows has it).
+		titleBar: settings.titleBar === '1',
 		// Rating stars: 5, or 10 for halves like 8.5 (Settings → Personalization → Ratings).
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
 		sideNav,

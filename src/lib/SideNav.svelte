@@ -50,7 +50,7 @@
 <style>
 	.side {
 		position: fixed;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		left: 0;
 		bottom: 0;
 		width: 236px;

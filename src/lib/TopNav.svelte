@@ -95,7 +95,7 @@
 <style>
 	.topnav {
 		position: sticky;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		z-index: 60;
 		background: color-mix(in srgb, var(--paper) 88%, transparent);
 		backdrop-filter: blur(14px);

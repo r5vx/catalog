@@ -11373,7 +11373,7 @@
 	.empty-msg { margin-top: 34px; text-align: center; }
 
 	/* --------------------------------------------------------- player page (full viewport) */
-	.player-page { position: fixed; inset: 0; display: flex; flex-direction: column; z-index: 100; background: #000; }
+	.player-page { position: fixed; inset: var(--titlebar-h, 0px) 0 0 0; display: flex; flex-direction: column; z-index: 100; background: #000; }
 
 	/* ---------------------------------------------------------------- the mini player */
 	/*

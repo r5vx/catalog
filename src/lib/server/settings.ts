@@ -112,6 +112,8 @@ export type Settings = {
 	ratingStars?: string;
 	/** '0' turns off the sidebar with the library's sections, Browse and Settings (on by default). */
 	sideNav?: string;
+	/** '1' makes the desktop window's title bar follow the theme's light or dark (src/lib/titleBar.ts). */
+	titleBar?: string;
 	/** Settings → Library: how many MB Catalog may keep to load things faster (src/lib/server/storage.ts). */
 	storageLimitMb?: string;
 	/** Settings → Library: how many GB the episodes downloaded ahead may take (episodeDownloads.ts). */

@@ -39,6 +39,7 @@
 	import { backgroundsStill, gameSceneFor, hasScene } from '$lib/themeScenes';
 	import ContextMenu, { menuAt } from '$lib/ContextMenu.svelte';
 	import { applyCustomTheme } from '$lib/customTheme';
+	import { colorOf, titleBarBridge, titleBarState } from '$lib/titleBar.svelte';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
 	import { profileBackdrop } from '$lib/profileBackdrop.svelte';
 	import { lookPreview } from '$lib/lookPreview.svelte';
@@ -374,6 +375,44 @@
 		const custom = preview ? (preview.customTheme ?? null) : (data?.customTheme ?? null);
 		applyCustomTheme(t === 'custom' ? custom : null);
 	});
+	// The desktop window's title bar in the theme's colors, when asked to (Settings → Personalization → Layout):
+	// the window says whether it was opened with one, and gets the colors again whenever the theme changes.
+	let bar = $state<{ height: number } | null>(null);
+	let barTitle = $state('Catalog');
+	$effect(() => {
+		const bridge = titleBarBridge();
+		if (!bridge) return;
+		// (The window puts has-titlebar on the page as it loads, so nothing jumps; this makes it certain.)
+		bridge
+			.titleBarInfo()
+			.then((info) => {
+				bar = info.drawn ? { height: info.height } : null;
+				document.documentElement.classList.toggle('has-titlebar', info.drawn);
+			})
+			.catch(() => {});
+	});
+	$effect(() => {
+		if (!bar) return;
+		const follow = () => (barTitle = document.title || 'Catalog');
+		follow();
+		const watcher = new MutationObserver(follow);
+		watcher.observe(document.head, { childList: true, subtree: true, characterData: true });
+		return () => watcher.disconnect();
+	});
+	$effect(() => {
+		const bridge = titleBarBridge();
+		if (!bridge) return;
+		void (preview ? preview.theme : data?.theme);
+		void (preview ? preview.customTheme : data?.customTheme);
+		const on = Boolean(data?.titleBar);
+		// (After the effect above has put the theme on the page.)
+		queueMicrotask(() => {
+			bridge
+				.titleBar(on ? { on, color: colorOf('--paper'), symbol: colorOf('--ink') } : { on: false })
+				.then((answer) => (titleBarState.restart = answer.restart))
+				.catch(() => {});
+		});
+	});
 	// Fonts, text size, corners, poster size and motion (Settings → Personalization, look.ts).
 	$effect(() => {
 		const effective = preview?.look && data?.look ? { ...data.look, ...preview.look } : data?.look;
@@ -434,6 +473,13 @@
 {/if}
 {#if sceneTheme}
 	<ThemeScene theme={sceneTheme} />
+{/if}
+{#if bar}
+	<!-- The window's title bar, drawn here (the buttons at its right are Windows'): drag it to move the window. -->
+	<div class="titlebar" aria-hidden="true">
+		<img src="/icon.png" alt="" width="16" height="16" />
+		<span>{barTitle}</span>
+	</div>
 {/if}
 {#if sideNav}
 	<div style={accentCss}><SideNav /></div>
@@ -623,7 +669,7 @@
 
 .player-crashed {
 		position: fixed;
-		inset: 0;
+		inset: var(--titlebar-h, 0px) 0 0 0;
 		z-index: 100;
 		display: grid;
 		place-content: center;
@@ -651,7 +697,7 @@
 
 	.nav-progress {
 		position: fixed;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		left: 0;
 		height: 3px;
 		width: 100%;

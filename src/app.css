@@ -912,6 +912,49 @@ textarea {
 	padding: 0;
 }
 
+html.has-titlebar {
+	--titlebar-h: 32px;
+}
+
+html.has-titlebar:has(:fullscreen) {
+	--titlebar-h: 0px;
+}
+
+html.has-titlebar body {
+	padding-top: var(--titlebar-h);
+}
+
+.titlebar {
+	position: fixed;
+	inset: 0 0 auto 0;
+	z-index: 5000;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: var(--titlebar-h);
+	padding: 0 12px;
+	background: var(--paper);
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	user-select: none;
+	-webkit-app-region: drag;
+}
+
+.titlebar img {
+	width: 16px;
+	height: 16px;
+}
+
+.titlebar span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+html.has-titlebar:has(:fullscreen) .titlebar {
+	display: none;
+}
+
 .btn-danger {
 	color: var(--accent);
 	border-color: color-mix(in srgb, var(--accent) 40%, transparent);
