@@ -261,7 +261,9 @@ ipcMain.handle('catalog-title-bar-info', (event) => ({ drawn: fromMainWindow(eve
 ipcMain.handle('catalog-title-bar', (event, request) => {
 	const none = { drawn: false, restart: false };
 	if (!fromMainWindow(event) || process.platform !== 'win32' || typeof request !== 'object' || !request) return none;
-	const on = request.on === true && HEX.test(request.color) && HEX.test(request.symbol);
+	// (A request for the bar with colors that aren't #rrggbb is ignored, not taken as "off".)
+	if (request.on === true && !(HEX.test(request.color) && HEX.test(request.symbol))) return none;
+	const on = request.on === true;
 	try {
 		fs.writeFileSync(BAR_FILE, JSON.stringify(on ? { on: true, color: request.color, symbol: request.symbol } : { on: false }));
 	} catch {}

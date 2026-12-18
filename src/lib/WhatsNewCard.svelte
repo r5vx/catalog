@@ -74,7 +74,7 @@
 	.whats-new {
 		position: fixed;
 		right: 20px;
-		top: 20px;
+		top: calc(var(--titlebar-h, 0px) + 20px);
 		z-index: 950;
 		width: min(340px, calc(100vw - 32px));
 		padding: 14px 16px 12px;

@@ -242,7 +242,7 @@
 	/* Top right of the window, like a browser's find bar. */
 	.find {
 		position: fixed;
-		top: 14px;
+		top: calc(var(--titlebar-h, 0px) + 14px);
 		right: 18px;
 		z-index: 60;
 		display: flex;
