@@ -474,6 +474,17 @@
 		if (refresh) await invalidateAll();
 	}
 
+	// The words are saved as they're typed (after a short pause), so the logo everywhere follows the box.
+	let wordsTimer: ReturnType<typeof setTimeout> | undefined;
+	function saveWordsNow() {
+		clearTimeout(wordsTimer);
+		if (logoWords.trim()) void saveLogo({ kind: 'words' });
+	}
+	function saveWordsSoon() {
+		clearTimeout(wordsTimer);
+		wordsTimer = setTimeout(saveWordsNow, 500);
+	}
+
 	function chooseLogoKind(kind: 'catalog' | 'cat' | 'words' | 'picture' | 'theme') {
 		logoKind = kind;
 		// Words and a picture are saved once there are words or a picture to show.
@@ -967,9 +978,8 @@
 			{/if}
 		</div>
 	{:else if logoKind === 'words'}
-		<form class="logo-row" onsubmit={(e) => { e.preventDefault(); if (logoWords.trim()) void saveLogo({ kind: 'words' }); }}>
-			<input type="text" bind:value={logoWords} maxlength={LOGO_WORDS_MOST} placeholder="Your words" aria-label="The logo's words" />
-			<button type="submit" class="btn" disabled={!logoWords.trim()}>Use these words</button>
+		<form class="logo-row" onsubmit={(e) => { e.preventDefault(); saveWordsNow(); }}>
+			<input type="text" bind:value={logoWords} oninput={saveWordsSoon} maxlength={LOGO_WORDS_MOST} placeholder="Your words" aria-label="The logo's words" />
 		</form>
 	{:else}
 		<div class="logo-row">
