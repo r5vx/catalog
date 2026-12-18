@@ -1,5 +1,6 @@
 import { digitsAsWords, hasNumberToSwap, numbersAsDigits } from '../../numberWords';
 import { db, plain, plainAll, toInt } from './index';
+import { rewatchDays } from './rewatches';
 import type { Category, Entry, EntryCard } from './types';
 import { releaseParts } from '../../release';
 import { normalizeTitle } from '../metadata/types';
@@ -31,6 +32,7 @@ const ENTRY_COLUMNS = `
 	notes,
 	started_on       AS startedOn,
 	finished_on      AS finishedOn,
+	rewatch_dates    AS history,
 	poster_url       AS posterUrl,
 	overview,
 	source,
@@ -350,8 +352,8 @@ export function getEntry(id: number): Entry | null {
 	const row = db.prepare(`SELECT ${ENTRY_COLUMNS} FROM entries WHERE id = ?`).get(id);
 	if (!row) return null;
 
-	const entry = plain<Stored<Entry>>(row);
-	return { ...entry, favorite: Boolean(entry.favorite) };
+	const { history, ...entry } = plain<Stored<Entry> & { history: string | null }>(row);
+	return { ...entry, favorite: Boolean(entry.favorite), rewatchDates: Object.values(rewatchDays(history, entry.rewatches)) };
 }
 
 /** Used by the importer to avoid adding the same thing twice. */
@@ -627,8 +629,28 @@ export type QuickFields = {
 	lastEpisode?: number | null;
 };
 
-/** Saves only the fields given; everything else stays. Says the started/finished dates it has now. */
-export function setEntryFields(id: number, fields: QuickFields): { startedOn: string | null; finishedOn: string | null } {
+/** Use the same movie classification as the entry page, including films filed under Anime. */
+function movieHistory(id: number) {
+	const row = db.prepare(`SELECT e.status, e.rewatches, e.rewatch_dates AS history,
+		e.source_id AS sourceId, e.episodes_total AS episodesTotal, c.slug AS categorySlug
+		FROM entries e JOIN categories c ON c.id = e.category_id WHERE e.id = ?`).get(id) as {
+		status: string; rewatches: number; history: string | null;
+		sourceId: string | null; episodesTotal: number | null; categorySlug: string;
+	} | undefined;
+	return row && watchTypeOf(row) === 'movie' ? row : null;
+}
+
+export function setEntryFields(id: number, fields: QuickFields) {
+	const movie = fields.rewatches !== undefined || fields.status ? movieHistory(id) : null;
+	return saveEntryFields(id, fields, movie);
+}
+
+/** Save a completed rewatch and its count in the same update, including manual status changes. */
+function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<typeof movieHistory>) {
+	const finishingRewatch = movie?.status === 'rewatching' && fields.status === 'completed';
+	if (finishingRewatch && fields.rewatches === undefined) {
+		fields = { ...fields, rewatches: movie.rewatches + 1 };
+	}
 	const columns: Record<keyof QuickFields, string> = {
 		rating: 'rating',
 		status: 'status',
@@ -645,6 +667,13 @@ export function setEntryFields(id: number, fields: QuickFields): { startedOn: st
 		sets.push(`${column} = ?`);
 		values.push(typeof value === 'boolean' ? toInt(value) : (value ?? null));
 	}
+	if (movie && fields.rewatches !== undefined) {
+		// Minus undoes the latest watch. A bulk count correction can't date past watches.
+		const days = rewatchDays(movie.history, Math.min(movie.rewatches, fields.rewatches));
+		if (fields.rewatches === movie.rewatches + 1) days[fields.rewatches] = localToday();
+		sets.push('rewatch_dates = ?');
+		values.push(JSON.stringify(days));
+	}
 	// Starting it dates it (a date already there is kept).
 	if (fields.status === 'watching') {
 		sets.push('started_on = COALESCE(started_on, ?)');
@@ -652,12 +681,15 @@ export function setEntryFields(id: number, fields: QuickFields): { startedOn: st
 	}
 	// Finishing it dates it, as "Mark as completed" does (a date already there is kept).
 	if (fields.status === 'completed' || fields.status === 'caught_up') {
-		sets.push('finished_on = COALESCE(finished_on, ?)');
-		values.push(localToday());
+		// An undated first watch stays unknown when a rewatch finishes.
+		if (!finishingRewatch && !(movie && movie.rewatches > 0)) {
+			sets.push('finished_on = COALESCE(finished_on, ?)');
+			values.push(localToday());
+		}
 	}
 	// Completed picked by mistake and taken back the same day: its date goes too. It stayed, and was still
 	// there as the finished date when the title really was finished, weeks later.
-	else if (fields.status && fields.status !== 'rewatching') {
+	else if (fields.status && fields.status !== 'rewatching' && !movie?.rewatches) {
 		sets.push('finished_on = NULLIF(finished_on, ?)');
 		values.push(localToday());
 		if (fields.status === 'planned') {
@@ -666,10 +698,16 @@ export function setEntryFields(id: number, fields: QuickFields): { startedOn: st
 		}
 	}
 	if (sets.length) db.prepare(`UPDATE entries SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...values, new Date().toISOString(), id);
-	const row = db.prepare('SELECT started_on AS startedOn, finished_on AS finishedOn FROM entries WHERE id = ?').get(id) as
-		| { startedOn: string | null; finishedOn: string | null }
+	const row = db.prepare(`SELECT started_on AS startedOn, finished_on AS finishedOn, rewatches,
+		rewatch_dates AS history FROM entries WHERE id = ?`).get(id) as
+		| { startedOn: string | null; finishedOn: string | null; rewatches: number; history: string | null }
 		| undefined;
-	return { startedOn: row?.startedOn ?? null, finishedOn: row?.finishedOn ?? null };
+	return {
+		startedOn: row?.startedOn ?? null,
+		finishedOn: row?.finishedOn ?? null,
+		rewatches: row?.rewatches ?? 0,
+		rewatchDates: Object.values(rewatchDays(row?.history, row?.rewatches ?? 0))
+	};
 }
 
 /** An entry's name, year and status (for the player's end-of-show step). */
@@ -704,7 +742,16 @@ export function updateEntryDetails(
 	);
 }
 
-export function markEntryCompleted(id: number): void {
+export function markEntryCompleted(id: number, fromPlayback = false): void {
+	const movie = movieHistory(id);
+	if (movie) {
+		if (fromPlayback && movie.status === 'completed') {
+			saveEntryFields(id, { rewatches: movie.rewatches + 1 }, movie);
+		} else {
+			saveEntryFields(id, { status: 'completed' }, movie);
+		}
+		return;
+	}
 	db.prepare('UPDATE entries SET status = ?, finished_on = ?, updated_at = ? WHERE id = ?')
 		.run('completed', localToday(), new Date().toISOString(), id);
 }
@@ -733,6 +780,13 @@ export function markEntryCaughtUp(id: number): void {
 }
 
 export function incrementRewatches(id: number): void {
+	const movie = movieHistory(id);
+	if (movie) {
+		const fields: QuickFields = { rewatches: movie.rewatches + 1 };
+		if (movie.status === 'rewatching') fields.status = 'completed';
+		saveEntryFields(id, fields, movie);
+		return;
+	}
 	db.prepare('UPDATE entries SET rewatches = rewatches + 1, updated_at = ? WHERE id = ?')
 		.run(new Date().toISOString(), id);
 }
@@ -999,8 +1053,10 @@ function findEntry(which: string, args: (string | null)[]): FoundEntry | null {
 	return row ? { ...row, rateable: Boolean(row.rateable) } : null;
 }
 
-export const findEntryByTitle = (title: string, year = '', type = '') =>
-	findEntry(`title = ? COLLATE NOCASE AND (? IS NULL OR year = ?) AND (? IS NULL OR source != 'tmdb' OR source_id LIKE ? || ':%')`, [title, year || null, year || null, type || null, type || null]);
+export const findEntryByTitle = (title: string, year = '', type = '', tmdbId?: number | null) =>
+	findEntry(`title = ? COLLATE NOCASE AND (? IS NULL OR year = ?)
+		AND (? IS NULL OR source != 'tmdb' OR source_id LIKE ?)`,
+		[title, year || null, year || null, type || null, `${type}:${tmdbId || '%'}`]);
 
 /** The same by its TMDB number: one renamed in the library is still the one playing. */
 export const findEntryByTmdb = (type: 'movie' | 'tv', id: number | null | undefined) => (id ? findEntry("source = 'tmdb' AND source_id = ?", [`${type}:${id}`]) : null);
@@ -1021,6 +1077,8 @@ interface WatchProgress {
 	subByHand?: boolean;
 	/** The copy it was saved on (0: not known). */
 	fid?: number;
+	shareKey?: string;
+	tmdbId?: number;
 }
 
 /** How far into a film counts as having watched it. */
@@ -1078,7 +1136,7 @@ export function getWatchProgress(
 	episode: number
 ): WatchProgress | null {
 	const row = db
-		.prepare('SELECT title, type, season, episode, "current_time" AS currentTime, duration, sub_url AS subUrl, sub_delay AS subDelay, sub_file_name AS subFileName, sub_rate AS subRate, sub_by_hand AS subByHand, fid FROM watch_progress WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ?')
+		.prepare('SELECT title, type, season, episode, "current_time" AS currentTime, duration, sub_url AS subUrl, sub_delay AS subDelay, sub_file_name AS subFileName, sub_rate AS subRate, sub_by_hand AS subByHand, fid, share_key AS shareKey, tmdb_id AS tmdbId FROM watch_progress WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ?')
 		.get(currentProfile(), title, type, season, episode) as (Omit<WatchProgress, 'subByHand'> & { subByHand: number }) | undefined;
 	return row ? { ...row, subByHand: row.subByHand === 1 } : null;
 }

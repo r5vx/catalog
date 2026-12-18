@@ -46,6 +46,16 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		expect: 'json',
 		headers: { Accept: 'application/json', Referer: 'https://anipm.pk/' }
 	},
+	Fanyme: {
+		url: 'https://fanyme.net/catalog/all?search=Haibane%20Renmei',
+		expect: 'html',
+		contains: '/anime/haibane-renmei-387'
+	},
+	Animegg: {
+		url: 'https://www.animegg.org/series/yokohama-kaidashi-kikou',
+		expect: 'html',
+		contains: 'yokohama-kaidashi-kikou-episode-1'
+	},
 	AnimeSuge: {
 		url: 'https://animesuge.cz/ajax/anime/search?keyword=naruto',
 		expect: 'json',

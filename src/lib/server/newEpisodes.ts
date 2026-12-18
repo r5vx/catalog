@@ -90,15 +90,15 @@ async function getReady(title: string, year: string, spot: Spot): Promise<void> 
 	if (!wantsFetching(key)) return;
 	const files = spot.files ?? [];
 	const file = pickFile(files, PREFERRED_QUALITY);
-	// Showbox's copy is the one that will play: nothing to fetch.
-	if (!file?.source) return;
+	// Showbox's copy is the one that will play, or a source's that sends its video fast: nothing to fetch.
+	const slow = (f: ListedFile) => Boolean(f.shareKey && ['vidrift', 'movy'].includes(downloadKindOf(f.shareKey) ?? ''));
+	if (!file || !slow(file)) return;
 	pending.set(key, { title, year, spot });
 	readyTries.set(key, (readyTries.get(key) ?? 0) + 1);
 	// The copy the player will pick; if its source has no link just now, the next one that's
 	// downloaded this way (the player falls back to it the same way).
-	const downloadable = (f: ListedFile) => Boolean(f.shareKey && downloadKindOf(f.shareKey) && !f.hevc);
-	for (const copy of [file, ...files.filter((f) => f !== file)].filter(downloadable)) {
-		const started = await downloadCopyAhead(copy.shareKey!, copy.fid, Date.now() + KEEP_NEW);
+	for (const copy of [file, ...files.filter((f) => f !== file)].filter((f) => slow(f) && !f.hevc)) {
+		const started = await downloadCopyAhead(copy.shareKey!, copy.fid, { keepUntil: Date.now() + KEEP_NEW });
 		if (!started.length) continue;
 		gettingReady.set(key, started);
 		return;

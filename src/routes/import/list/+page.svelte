@@ -241,6 +241,7 @@
 	<div class="done">
 		<h2>Added {outcome.imported}</h2>
 		<p class="muted">{outcome.skipped ? `${outcome.skipped} were already in your library and were left as they are.` : 'Everything on the list is in your library now.'}</p>
+		<p class="faint">A finished show with movies or specials asks on its own page if you've seen them.</p>
 		<div class="row">
 			<a class="btn btn-primary" href="/?library=1">Open the library</a>
 			<button type="button" class="btn" onclick={again}>Import another</button>

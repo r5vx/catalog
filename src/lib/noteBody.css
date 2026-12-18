@@ -1,0 +1,118 @@
+/*
+ * What's inside a note, in the editor (NoteEditor.svelte) and shown read-only (NoteView.svelte): links, checklists,
+ * code, tables, text colors and highlights. Both put the class "note-body" on the page.
+ */
+
+/* Links are blue on every theme. */
+.note-body a {
+	color: color-mix(in srgb, rgb(45 125 235) 72%, var(--ink));
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.note-body h4 {
+	font-size: 1rem;
+	margin: 1em 0 0.3em;
+	color: var(--ink-soft);
+}
+
+.note-body pre {
+	margin: 0.8em 0;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: var(--sunk);
+	font-family: var(--mono);
+	font-size: 0.86rem;
+	line-height: 1.55;
+	white-space: pre-wrap;
+}
+
+/* ------------------------------------------------ checklists */
+
+.note-body ul.checks {
+	list-style: none;
+	padding-left: 0;
+}
+
+.note-body ul.checks > li {
+	position: relative;
+	padding-left: 28px;
+}
+
+.note-body ul.checks > li::before {
+	content: '';
+	position: absolute;
+	left: 2px;
+	top: 0.36em;
+	width: 16px;
+	height: 16px;
+	box-sizing: border-box;
+	border: 1.6px solid var(--ink-faint);
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.note-body ul.checks > li.done {
+	color: var(--ink-faint);
+	text-decoration: line-through;
+}
+
+.note-body ul.checks > li.done::before {
+	border-color: var(--accent);
+	background: var(--accent);
+}
+
+.note-body ul.checks > li.done::after {
+	content: '';
+	position: absolute;
+	left: 7.5px;
+	top: calc(0.36em + 2.5px);
+	width: 5px;
+	height: 9px;
+	border: solid var(--accent-ink, #141414);
+	border-width: 0 2px 2px 0;
+	transform: rotate(42deg);
+	box-sizing: border-box;
+	pointer-events: none;
+}
+
+/* ------------------------------------------------ tables */
+
+.note-body table {
+	width: 100%;
+	table-layout: fixed;
+	border-collapse: collapse;
+	margin: 0.8em 0;
+}
+
+.note-body td,
+.note-body th {
+	border: 1px solid var(--rule-firm);
+	padding: 6px 10px;
+	vertical-align: top;
+	text-align: left;
+}
+
+/* ------------------------------------------------ text colors (noteColors.ts) */
+
+/* Mixed with the theme's own ink: lighter on a dark theme, darker on a light one. */
+.note-body [style*='rgb(130, 130, 131)'] { color: var(--ink-faint) !important; }
+.note-body [style*='rgb(224, 62, 62)'] { color: color-mix(in srgb, rgb(224 62 62) 74%, var(--ink)) !important; }
+.note-body [style*='rgb(217, 115, 13)'] { color: color-mix(in srgb, rgb(217 115 13) 74%, var(--ink)) !important; }
+.note-body [style*='rgb(203, 160, 20)'] { color: color-mix(in srgb, rgb(203 160 20) 70%, var(--ink)) !important; }
+.note-body [style*='rgb(43, 147, 72)'] { color: color-mix(in srgb, rgb(43 147 72) 74%, var(--ink)) !important; }
+.note-body [style*='rgb(37, 116, 219)'] { color: color-mix(in srgb, rgb(37 116 219) 72%, var(--ink)) !important; }
+.note-body [style*='rgb(144, 83, 190)'] { color: color-mix(in srgb, rgb(144 83 190) 70%, var(--ink)) !important; }
+.note-body [style*='rgb(205, 76, 148)'] { color: color-mix(in srgb, rgb(205 76 148) 74%, var(--ink)) !important; }
+.note-body [style*='rgb(1, 2, 3)'] { color: var(--ink) !important; }
+
+/* ------------------------------------------------ highlights */
+
+.note-body [style*='rgb(255, 221, 87)'] { background-color: rgb(255 221 87 / 0.38) !important; }
+.note-body [style*='rgb(255, 168, 88)'] { background-color: rgb(255 168 88 / 0.38) !important; }
+.note-body [style*='rgb(255, 120, 117)'] { background-color: rgb(255 120 117 / 0.36) !important; }
+.note-body [style*='rgb(110, 207, 130)'] { background-color: rgb(110 207 130 / 0.36) !important; }
+.note-body [style*='rgb(106, 176, 255)'] { background-color: rgb(106 176 255 / 0.36) !important; }
+.note-body [style*='rgb(190, 142, 240)'] { background-color: rgb(190 142 240 / 0.38) !important; }
+.note-body [style*='rgb(1, 2, 4)'] { background-color: transparent !important; }

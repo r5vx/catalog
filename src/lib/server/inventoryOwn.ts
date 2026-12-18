@@ -8,6 +8,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { dbPath } from './db';
+import { animeggShowIds } from '../animegg';
 import { arteNames } from './sources/arte';
 import { locIds } from './sources/libraryOfCongress';
 import { nfbNames } from './sources/nfb';
@@ -28,6 +29,7 @@ export async function ownTitles(source: string): Promise<OwnTitle[] | null> {
 		db.exec('PRAGMA busy_timeout = 10000');
 		if (source === 'Library of Congress') return byNumber(db, locIds().map((id) => ['movie', id]));
 		if (source === 'YouTube') return byNumber(db, placedTitles());
+		if (source === 'Animegg') return byNumber(db, animeggShowIds.map(id => ['tv', id]));
 		const has = source === 'NFB' ? await nfbNames() : source === 'ARTE' ? await arteNames() : null;
 		return has && (await byName(db, has));
 	} finally {

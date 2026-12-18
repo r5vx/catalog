@@ -60,7 +60,7 @@ function isKept(kept: Kept, url: URL): boolean {
 	const wanted = mediaOf(url.searchParams);
 	const previous = new URLSearchParams(kept.search);
 	if (!wanted || wanted !== mediaOf(previous)) return false;
-	if (['mini', 'fid'].some(key => url.searchParams.has(key))) return false;
+	if (['mini', 'fid', 'cut_fid'].some(key => url.searchParams.has(key))) return false;
 	const oldId = previous.get('tmdb');
 	const newId = url.searchParams.get('tmdb');
 	if (oldId && newId && oldId !== newId) return false;

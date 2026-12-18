@@ -83,7 +83,7 @@ const RETIRED = [
 	'available', 'available2', 'available3', 'available5', 'available7', 'available-sources', 'available-sources2', 'available-sources3',
 	'publisher-match-v2', 'publisher-match-v4', 'publisher-match-v5', 'kaa-placed', 'kaa-placed-v2', 'animesuge-placed',
 	'animesuge-placed-v2', 'animesuge-placed-v3', 'anipm-placed-v3', 'anipm-placed-v4', 'home-backdrop-v1', 'home-backdrop-v2',
-	'home-backdrop-v3', 'movie-game-film1', 'movie-game-credits1', 'movie-game-caps-id1', 'movie-game-day1', 'channel-tmdb-names'
+	'home-backdrop-v3', 'home-backdrop-v4', 'movie-game-film1', 'movie-game-credits1', 'movie-game-caps-id1', 'movie-game-day1', 'channel-tmdb-names'
 ];
 
 export function storageLimitMb(): number {

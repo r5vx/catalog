@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { chapterNumber, mangaChapterLabel, type MangaChapter, type MangaPage, type MangaSource, type MangaTitle } from '../manga';
-import { electronSitePageFetch } from './electron-fetch';
+import { electronClearanceCookies, electronSitePageFetch } from './electron-fetch';
 import { atsuChapters, atsuPages, atsuTitles } from './mangaAtsumaru';
 
 const weeb = 'https://weebcentral.com';
@@ -46,6 +46,59 @@ async function atsuJson(path: string, params: Record<string, string>) {
 		const response = await electronSitePageFetch(atsu, atsu + requestPath, { Accept: 'application/json' }, 'GET', undefined, false);
 		if (response?.status !== 200 || response.challenged) throw new Error('Atsumaru unavailable');
 		return JSON.parse(response.body);
+	}
+}
+
+/**
+ * MangaDot serves its page data to a browser, but a plain request to its /api chapter routes gets
+ * a Cloudflare challenge. Ask from a real Electron page as the fallback when plain fetch is refused.
+ */
+async function dotText(path: string) {
+	try {
+		return await publicText(dot, path);
+	} catch (error) {
+		const fetchPage = () => electronSitePageFetch(dot, dot + path, { Accept: 'application/json, text/x-script, */*' }, 'GET', undefined, true);
+		let response = await fetchPage();
+		if (!response || response.status !== 200 || response.challenged || !response.body) {
+			await new Promise(resolve => setTimeout(resolve, 800));
+			response = await fetchPage();
+		}
+		if (!response || response.status !== 200 || response.challenged || !response.body) throw error;
+		return response.body;
+	}
+}
+
+/** MangaDot's chapter images need the cf_clearance cookie from the site-check browser session. */
+export async function fetchMangadotImage(url: string): Promise<Buffer | null> {
+	let target: URL;
+	try {
+		target = new URL(url);
+	} catch {
+		return null;
+	}
+	if (target.origin !== dot || !target.pathname.startsWith('/chapters/')) return null;
+	let clearance = await electronClearanceCookies();
+	let cookie = clearance.cookies.find(c => /(?:^|\.)mangadot\.net$/i.test(c.domain));
+	if (!cookie) {
+		await electronSitePageFetch(dot, dot + '/', { Accept: 'text/html' }, 'GET', undefined, true).catch(() => null);
+		clearance = await electronClearanceCookies();
+		cookie = clearance.cookies.find(c => /(?:^|\.)mangadot\.net$/i.test(c.domain));
+	}
+	if (!cookie) return null;
+	try {
+		const response = await fetch(target, {
+			headers: { Cookie: `cf_clearance=${cookie.value}`, 'User-Agent': clearance.userAgent || userAgent, Referer: dot + '/' },
+			redirect: 'error',
+			signal: AbortSignal.timeout(25_000)
+		});
+		if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+			await response.body?.cancel();
+			return null;
+		}
+		const bytes = Buffer.from(await response.arrayBuffer());
+		return bytes.length >= 12 && bytes.length <= 16 * 1024 * 1024 ? bytes : null;
+	} catch {
+		return null;
 	}
 }
 
@@ -310,7 +363,7 @@ export async function searchMangaSource(source: MangaSource, query: string) {
 	}));
 	if (source === 'weebcentral') return weebTitles(await publicText(weeb, '/search/data?text=' + encodeURIComponent(query)));
 	if (source === 'toonkotsu') return toonkotsuTitles((await toonFetch('/browse' + (query ? '?q=' + encodeURIComponent(query) : ''))).toString());
-	const data = readMangaDotData(await publicText(dot, '/search.data?search=' + encodeURIComponent(query)), 'SearchPage');
+	const data = readMangaDotData(await dotText('/search.data?search=' + encodeURIComponent(query)), 'SearchPage');
 	return (data.payload?.manga_list ?? []).filter((row: { title?: string; id?: number }) =>
 		typeof row.title === 'string' && Number.isSafeInteger(row.id)).map(dotTitle) as MangaTitle[];
 }
@@ -347,8 +400,8 @@ export async function mangaSourceSeries(title: MangaTitle): Promise<{ title: Man
 		return toonkotsuSeries(html.toString(), title, rows);
 	}
 	const [html, list] = await Promise.all([
-		publicText(dot, '/manga/' + title.id + '.data'),
-		publicText(dot, '/api/manga/' + title.id + '/chapters/list?lang=en')
+		dotText('/manga/' + title.id + '.data'),
+		dotText('/api/manga/' + title.id + '/chapters/list?lang=en')
 	]);
 	return { title: dotTitle(readMangaDotData(html, 'MangaDetailPage').mangaData.manga), chapters: dotChapters(JSON.parse(list)) };
 }
@@ -377,10 +430,17 @@ export async function mangaSourcePages(title: MangaTitle, chapter: MangaChapter)
 		return toonkotsuPages((await toonFetch('/read/' + chapter.id, '/manga/' + title.id)).toString(), chapter.id, title.id);
 	}
 	const [id, source] = chapter.id.split(':');
-	const data = readMangaDotData(await publicText(dot, '/chapter/' + id + '.data?source=' + encodeURIComponent(source)), 'ChapterReaderPage');
+	const data = readMangaDotData(await dotText('/chapter/' + id + '.data?source=' + encodeURIComponent(source)), 'ChapterReaderPage');
 	if (String(data.chapter?.manga?.id) !== title.id) return [];
 	return (data.chapter?.images ?? []).flatMap((page: { url: string; w?: number; h?: number }) => {
 		const url = dotPage(page.url);
-		return url ? [{ url, width: page.w || undefined, height: page.h || undefined }] : [];
+		if (!url) return [];
+		const parts = new URL(url).pathname.split('/').filter(Boolean);
+		if (parts.length !== 4 || parts[0] !== 'chapters') return [];
+		return [{
+			url: '/api/manga/mangadot/' + parts.slice(1).map(encodeURIComponent).join('/'),
+			width: page.w || undefined,
+			height: page.h || undefined
+		}];
 	});
 }

@@ -70,6 +70,8 @@ const PACE: Record<string, { at: number; gap: number }> = {
 	HiAnime: { at: 6, gap: 150 },
 	KickAssAnime: { at: 6, gap: 150 },
 	AniPM: { at: 1, gap: 1200 },
+	Fanyme: { at: 1, gap: 3500 },
+	Animegg: { at: 1, gap: 0 },
 	AnimeSuge: { at: 1, gap: 3500 }
 };
 /**
@@ -81,15 +83,14 @@ const GONE = ['Aniwave'];
 const isGone = (source: string) => GONE.includes(source);
 /** For SQL: `source NOT IN ${GONE_SQL}`. */
 const GONE_SQL = `(${GONE.map((name) => `'${name}'`).join(', ')})`;
-const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'AnimeSuge']);
-const SERIES_ONLY = new Set<string>();
+const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'Fanyme', 'AnimeSuge']);
 /**
  * Sources that publish everything they have. Their lists are gone through instead of TMDB's
  * (inventoryOwn.ts), whichever titles were picked, and only what may be in them is asked about: their
  * old and little-known films are far down TMDB's list (27 of the Library of Congress's 862 are among
  * the 200,000 most popular), and going through all 1.4 million titles for them took hours each.
  */
-const OWN_LIST = new Set(['Library of Congress', 'NFB', 'ARTE']);
+const OWN_LIST = new Set(['Library of Congress', 'NFB', 'ARTE', 'Animegg']);
 /** Asked about what it's known to have first, then about the rest like any other: YouTube's videos already placed on a title. */
 const OWN_FIRST = new Set([...OWN_LIST, 'YouTube']);
 const OWN_EVERY_MS = 24 * 60 * 60_000;
@@ -453,7 +454,6 @@ const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
 
 async function nextForAsync(source: string, after: number, limit: number): Promise<{ rows: Title[]; cursor: number }> {
 	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
-	const kinds = SERIES_ONLY.has(source) ? "AND t.kind = 'tv'" : '';
 	const anime = ANIME_ONLY.has(source) ? 'AND t.anime = 1' : '';
 	const isVixsrc = source === 'Vixsrc';
 	const maxCap = isVixsrc ? SCOPES.all : SCOPES[status.scope];
@@ -471,7 +471,7 @@ async function nextForAsync(source: string, after: number, limit: number): Promi
 			ORDER BY t.rank LIMIT ?`)
 		: db().prepare(`SELECT t.kind, t.id, t.title, COALESCE(t.original_title, '') AS original, t.date, t.anime, t.imdb, t.rank FROM titles t
 			LEFT JOIN presence p ON p.source = ? AND p.kind = t.kind AND p.id = t.id
-			WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${kinds} ${anime}
+			WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${anime}
 				AND (p.checked_at IS NULL OR p.checked_at < ?)
 			ORDER BY t.rank LIMIT ?`);
 
@@ -738,8 +738,12 @@ export function startInventory(scope: Scope = 'top') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('KickAssAnime', 'AniPM', 'AnimeSuge') AND kind = 'movie' AND state = 'no'").run();
 				meta('anime_films_v1', '1');
 			}
-			// A lookup that failed on the way used to count as a "no" for 7Movies and Movy (Home Alone,
-			// Interstellar): their "no"s are asked again once (2026-12-13).
+			// Rive used to count a verification page or timeout as a miss. Queue those answers for recheck.
+			if (meta('rive_refusals_v1') !== '1') {
+				db().prepare("UPDATE presence SET state = 'skip', checked_at = '1970-01-01T00:00:00.000Z' WHERE source = 'Rive' AND state = 'no'").run();
+				meta('rive_refusals_v1', '1');
+			}
+			// Ask again after the 7Movies and Movy timeout fixes.
 			if (meta('real_no_v1') !== '1') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('7Movies', 'Movy') AND state = 'no'").run();
 				meta('real_no_v1', '1');
@@ -896,7 +900,7 @@ export function inventoryStatus() {
 /** `listed`: on the source but only copy-protected, so not playable in Catalog (Tubi). */
 export type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed: number; problem: string };
 /** The sources whose own whole list is gone through, so every title is covered though few were asked about. */
-const coversAll = [...OWN_LIST];
+const coversAll = [...OWN_LIST].filter(source => source !== 'Animegg');
 
 /*
  * The counts that read the whole inventory (each source's totals, "Any source", the popularity
@@ -1176,8 +1180,8 @@ export type MissingRow = {
 /**
  * Titles in the top `maxRank` that no source has found yet (`state = 'yes'` count is 0).
  * When `checked === 'major'`, only includes titles already checked by all 5 major VOD sources
- * (Showbox, 7Movies, Movy, Vidfast, Rive) so you see genuinely missing titles rather than ones
- * the slower sources haven't reached yet.
+ * (Showbox, 7Movies, Movy, Vidfast, Vixsrc). Rive can confirm a video but never a miss.
+ * A positive result from any source still excludes the title.
  */
 export function inventoryMissing(options: {
 	maxRank?: number;
@@ -1207,7 +1211,7 @@ export function inventoryMissing(options: {
 
 	const having =
 		checked === 'major'
-			? `SUM(CASE WHEN p.state = 'yes' THEN 1 ELSE 0 END) = 0 AND SUM(CASE WHEN p.source IN ('Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc') AND p.state IN ('no', 'listed') THEN 1 ELSE 0 END) = 6`
+			? `SUM(CASE WHEN p.state = 'yes' THEN 1 ELSE 0 END) = 0 AND SUM(CASE WHEN p.source IN ('Showbox', '7Movies', 'Movy', 'Vidfast', 'Vixsrc') AND p.state IN ('no', 'listed') THEN 1 ELSE 0 END) = 5`
 			: `SUM(CASE WHEN p.state = 'yes' THEN 1 ELSE 0 END) = 0 AND SUM(CASE WHEN p.state IN ('no', 'listed') THEN 1 ELSE 0 END) > 0`;
 
 	const baseSql = `

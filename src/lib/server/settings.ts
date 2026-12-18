@@ -152,6 +152,8 @@ export type Settings = {
 	youtubeWall?: string;
 	/** 'full' when the TV app shows the normal layout instead of the TV one (Settings → TV and phones). */
 	tvLayout?: string;
+	/** '1' to connect Tailscale when Catalog opens (Settings → TV and phones). */
+	tailscaleWithCatalog?: string;
 	openOn?: 'new' | 'library';
 	/** '1' to install a downloaded update by itself at night (Settings → Updates). Off unless turned on. */
 	nightUpdate?: string;
@@ -250,8 +252,8 @@ export type Settings = {
 	discordPresenceByProfile?: string;
 	gamesReset?: string;
 	/**
-	 * '0' turns off the automatic Cloudflare solvers (Showbox: siteRefusals.ts ensureAutoSolve; AllAnime:
-	 * turnstileSolver.cjs); on when unset. Off, Showbox's check is passed by hand (SourceChecks' Pass button).
+	 * '0' enables manual checks for Showbox and AllAnime. Automatic mode skips
+	 * AllAnime copies that require interaction. On when unset.
 	 */
 	autoSolve?: string;
 	/** '1': Browse shows 18+ (ecchi, erotic) anime too. Off unless turned on; searching always finds them. */

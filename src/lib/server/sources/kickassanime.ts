@@ -4,7 +4,8 @@
  */
 import type { FileOption } from '../showbox';
 import { trustVideoHost } from '../relayHosts';
-import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
+import { noteNoAnswer } from '../noAnswer';
+import { looksLikeCheck, noteRefusal, REFUSING_STATUS, sourceFetch } from '../siteRefusals';
 
 const SITE = 'https://kaa.lt';
 const PLAYER_ORIGIN = 'https://krussdomi.com';
@@ -48,29 +49,35 @@ async function kaaJson<T>(path: string, body?: unknown): Promise<T | null> {
 			Referer: `${SITE}/`
 		};
 		if (body !== undefined) headers['Content-Type'] = 'application/json';
-		const resp = await fetch(`${SITE}${path}`, {
+		const resp = await sourceFetch('KickAssAnime', `${SITE}${path}`, {
 			method: body !== undefined ? 'POST' : 'GET',
 			headers,
 			body: body !== undefined ? JSON.stringify(body) : undefined,
-			signal: AbortSignal.timeout(10_000)
+			timeout: 10_000
 		});
 		if (!resp.ok) {
 			if (REFUSING_STATUS.has(resp.status)) noteRefusal('KickAssAnime');
+			else if (resp.status !== 404) noteNoAnswer('KickAssAnime');
 			return null;
 		}
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
 			// Only the site's check page is a refusal; any other page is nothing found.
 			if (looksLikeCheck(await resp.text().catch(() => ''))) noteRefusal('KickAssAnime');
+			else noteNoAnswer('KickAssAnime');
 			return null;
 		}
 		return (await resp.json()) as T;
 	} catch {
-		// (A slow or dropped answer isn't a refusal: siteRefusals.ts REFUSING_STATUS.)
+		noteNoAnswer('KickAssAnime');
 		return null;
 	}
 }
 
+/**
+ * Its full search, with everything of that name: the quick one stops at five, and Attack on Titan's last
+ * season wasn't among them (2026-12-15).
+ */
 export async function searchKaa(query: string): Promise<KaaShow[]> {
 	const key = query.trim().toLowerCase();
 	if (!key) return [];
@@ -84,9 +91,15 @@ export async function searchKaa(query: string): Promise<KaaShow[]> {
 		year?: number;
 		locales?: string[];
 	};
-	const rows = await kaaJson<Row[]>('/api/search', { query: query.trim() });
-	const items: KaaShow[] = (Array.isArray(rows) ? rows : [])
-		.filter((r) => r.slug && (r.title || r.title_en))
+	const found = await kaaJson<{ result?: Row[] }>('/api/fsearch', { page: 1, query: query.trim() });
+	const rows = found?.result;
+	if (!Array.isArray(rows)) {
+		if (found != null) noteNoAnswer('KickAssAnime');
+		return [];
+	}
+	const items: KaaShow[] = rows
+		// (With no languages it's only named there, with nothing to play.)
+		.filter((r) => r.slug && (r.title || r.title_en) && r.locales?.length !== 0)
 		.map((r) => ({
 			slug: r.slug!,
 			name: r.title || r.title_en || '',
@@ -95,7 +108,7 @@ export async function searchKaa(query: string): Promise<KaaShow[]> {
 			start: r.year ? `${r.year}-01-01` : null,
 			locales: Array.isArray(r.locales) ? r.locales : []
 		}));
-	searchCache.set(key, { until: Date.now() + 2 * HOUR, items });
+	if (items.length) searchCache.set(key, { until: Date.now() + 2 * HOUR, items });
 	return items;
 }
 
@@ -138,7 +151,8 @@ export async function kaaShowDetails(slug: string): Promise<KaaShow | null> {
 				locales: Array.isArray(d.locales) ? d.locales : []
 			}
 		: null;
-	showCache.set(slug, { until: Date.now() + 6 * HOUR, item });
+	if (item) showCache.set(slug, { until: Date.now() + 6 * HOUR, item });
+	else if (d != null) noteNoAnswer('KickAssAnime');
 	return item;
 }
 
@@ -147,21 +161,33 @@ export async function kaaEpisodes(slug: string, lang: 'ja-JP' | 'en-US' = 'ja-JP
 	const hit = epCache.get(key);
 	if (hit && Date.now() < hit.until) return hit.items;
 	type Page = {
-		pages?: { number: number }[];
+		pages?: ({ number: number | string } | number | string)[];
 		result?: { slug?: string; episode_number?: number; episode_string?: string }[];
 	};
 	// Page 1, not `ep=1`: a film is episode 0 there, and asking from episode 1 gave an empty page,
 	// so no film was ever found on KickAssAnime (Jujutsu Kaisen 0, Suzume; the inventory, 2026-12-11).
 	const first = await kaaJson<Page>(`/api/show/${encodeURIComponent(slug)}/episodes?page=1&lang=${lang}`);
-	if (!first?.result?.length) {
+	// "No pages" and nothing else is its answer for a language the title isn't in. Taken for no answer at
+	// all, it left nearly every anime's list unfinished, as few have every OVA dubbed (2026-12-14).
+	if (Array.isArray(first?.pages) && !first.pages.length && !first.result?.length) {
 		epCache.set(key, { until: Date.now() + 30 * MINUTE, items: [] });
 		return [];
 	}
+	if (!Array.isArray(first?.result)) {
+		if (first != null) noteNoAnswer('KickAssAnime');
+		return [];
+	}
+	if (!first.result.length) return [];
 	const seen = new Map<number, KaaEpisode>();
 	let zero: KaaEpisode | null = null;
+	let complete = true;
 	const add = (rows?: Page['result']) => {
 		for (const r of rows ?? []) {
-			const n = Number(r.episode_number ?? r.episode_string);
+			const n = Number(r?.episode_number ?? r?.episode_string);
+			if (!r?.slug || !Number.isFinite(n)) {
+				complete = false;
+				continue;
+			}
 			if (n === 0 && r.slug) zero ??= { number: 0, slug: r.slug };
 			if (Number.isInteger(n) && n > 0 && r.slug && !seen.has(n)) {
 				seen.set(n, { number: n, slug: r.slug });
@@ -169,17 +195,24 @@ export async function kaaEpisodes(slug: string, lang: 'ja-JP' | 'en-US' = 'ja-JP
 		}
 	};
 	add(first.result);
-	const pageNums = (first.pages ?? []).map((p) => p.number).filter((n) => n > 1).slice(0, 12);
-	if (pageNums.length) {
+	const pages = first.pages ?? [];
+	const numbers = Array.isArray(pages) ? pages.map(p => Number(typeof p === 'object' ? p?.number : p)) : [];
+	if (!Array.isArray(pages) || numbers.some(n => !Number.isSafeInteger(n) || n < 1)) complete = false;
+	const pageNums = [...new Set(numbers.filter(n => Number.isSafeInteger(n) && n > 1))];
+	for (let i = 0; i < pageNums.length; i += 4) {
 		const rest = await Promise.all(
-			pageNums.map((p) => kaaJson<Page>(`/api/show/${encodeURIComponent(slug)}/episodes?page=${p}&lang=${lang}`))
+			pageNums.slice(i, i + 4).map((p) => kaaJson<Page>(`/api/show/${encodeURIComponent(slug)}/episodes?page=${p}&lang=${lang}`))
 		);
-		for (const page of rest) add(page?.result);
+		for (const page of rest) {
+			if (Array.isArray(page?.result) && page.result.length) add(page.result);
+			else complete = false;
+		}
 	}
 	// Episode 0 counts only when it's all there is (a film, a one-off special); a series' episode 0
 	// (a prologue) would shift its numbering.
 	const items = seen.size ? [...seen.values()].sort((a, b) => a.number - b.number) : zero ? [zero] : [];
-	epCache.set(key, { until: Date.now() + 6 * HOUR, items });
+	if (complete && items.length) epCache.set(key, { until: Date.now() + 6 * HOUR, items });
+	else noteNoAnswer('KickAssAnime');
 	return items;
 }
 

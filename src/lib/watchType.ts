@@ -22,3 +22,10 @@ export function playsAsFilm(title: {
 }
 
 export const watchTypeOf = (title: Parameters<typeof playsAsFilm>[0]): 'movie' | 'tv' => (playsAsFilm(title) ? 'movie' : 'tv');
+
+/** Accept legacy numeric IDs and typed links, keeping movie and TV IDs distinct. */
+export function selectedTmdbId(type: string, value: unknown): number {
+	if (typeof value !== 'string' || (type !== 'movie' && type !== 'tv')) return 0;
+	const match = /^(?:(movie|tv):)?([1-9]\d{0,9})$/.exec(value);
+	return match && (!match[1] || match[1] === type) ? Number(match[2]) : 0;
+}

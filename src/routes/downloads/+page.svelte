@@ -419,11 +419,8 @@
 
 	{#if ahead.length}
 		<section class="ahead">
-			<h2>On this computer for now</h2>
-			<p class="faint small">
-				Fetched ahead so they play without waiting. With all of one here it keeps playing if the internet drops
-				partway. They go by themselves; Keep makes one a download.
-			</p>
+			<h2>Temporary downloads</h2>
+			<p class="faint small">Downloaded ahead for instant playback. Cleared automatically; Keep saves a permanent copy.</p>
 			<ul>
 				{#each ahead as a (a.share)}
 					<li oncontextmenu={(event) => aheadMenu(event, a)}>
@@ -480,6 +477,20 @@
 		line-clamp: 2;
 		overflow: hidden;
 		line-height: 1.25;
+	}
+	.suggested :global(.download-btn) {
+		height: 32px;
+		padding: 0 10px;
+		border-color: transparent;
+		background: transparent;
+		color: var(--ink-soft);
+		font-size: 0.78rem;
+		font-weight: 500;
+	}
+	.suggested :global(.download-btn:hover) {
+		border-color: transparent;
+		background: var(--surface-2);
+		color: var(--ink);
 	}
 	.ahead {
 		display: flex;

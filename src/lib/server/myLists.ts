@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from './db/index';
 import { currentProfile, MAIN_PROFILE } from './profile';
 import { mangaInLibraryKeys, mangaLibraryStatus } from './mangaProgress';
+import { catalogMangaCover } from './mangaIdentity';
 import { normalizeTitle } from './metadata/types';
 import { isWatched } from '$lib/constants';
 import { mangaTitleKey } from '$lib/manga';
@@ -25,7 +26,7 @@ const listRow = (id: string) =>
 	db.prepare(`SELECT ${FIELDS} FROM my_lists WHERE id = ? AND profile = ? AND deleted_at IS NULL`).get(id, currentProfile()) as ListRow | undefined;
 
 const titlesOf = (id: string) =>
-	(db.prepare('SELECT key, title, year, type, poster FROM my_list_titles WHERE list = ? ORDER BY place, added_at').all(id) as ListTitle[]).map((t) => ({ ...t }));
+	(db.prepare('SELECT key, title, year, type, poster FROM my_list_titles WHERE list = ? ORDER BY place, added_at').all(id) as ListTitle[]).map((t) => ({ ...t, poster: catalogMangaCover(t.poster) ?? '' }));
 
 /** One line of text, at most `most` characters. */
 const line = (value: unknown, most: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '');
@@ -37,7 +38,7 @@ export function listTitleFrom(value: unknown): ListTitle | null {
 	const title = line(v.title, 200);
 	if (!LIST_KEY.test(key) || !title) return null;
 	const year = String(v.year ?? '').match(/^\d{4}$/)?.[0] ?? '';
-	const poster = typeof v.poster === 'string' && /^(https:\/\/|\/(?!\/))[^\s"'<>]{1,400}$/.test(v.poster) ? v.poster : '';
+	const poster = typeof v.poster === 'string' && /^(https:\/\/|\/(?!\/))[^\s"'<>]{1,400}$/.test(v.poster) ? (catalogMangaCover(v.poster) ?? v.poster) : '';
 	const type = key.startsWith('manga:') ? 'manga' : key.startsWith('tmdb:movie:') ? 'movie' : key.startsWith('tmdb:tv:') ? 'tv' : v.type === 'movie' ? 'movie' : 'tv';
 	return { key, title, year, type, poster };
 }

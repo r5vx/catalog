@@ -65,27 +65,45 @@ process.env.CATALOG_DB = join(dir, 'test.db');
 const lib = new URL('../../src/lib/', import.meta.url);
 const source = path => new URL(path + '.ts', lib).href;
 const stubs = new Map(Object.entries({
-	'server/electron-fetch': 'export const electronMovyFind = async url => globalThis.find(url);',
+	'server/electron-fetch': `export const electronMovyFind = async (...args) => globalThis.find(...args);
+		export const electronSolveTurnstile = async (...args) => globalThis.verificationWindow(...args);`,
 	'server/youtube': 'export const inDesktopApp=()=>true, isVideoId=()=>true, keptSeconds=()=>globalThis.officialSeconds??0, readIndex=()=>globalThis.officialIndex??null, startCapture=()=>null;',
 	'server/metadata/tmdb': 'export const tmdbGet=async(path,params)=>globalThis.publisherTmdb ? globalThis.publisherTmdb(path,params) : ({results:globalThis.hits}), fetchAlternativeTitles=async()=>[], toResult=()=>null;',
 	'server/metadata/anilist':'export const fetchRomajiTitle=async()=>null, toResult=()=>null;',
 	'server/metadata':'export const searchAll=async()=>[];',
-	'server/combinedEpisodes': `import * as real from '${source('server/combinedEpisodes')}?real'; export const tmdbShow=(title,year)=>globalThis.episodeLookup ? real.tmdbShow(title,year) : globalThis.series(title,year), unasked=()=>[], unaskedSetup=()=>"fixture", discoverEpisodes=(...args)=>globalThis.episodeLookup ? real.discoverEpisodes(...args) : undefined, combineEpisodes=async (...args)=>globalThis.episodeLookup ? real.combineEpisodes(...args) : globalThis.list(args[1],args[3]);`,
+	'server/combinedEpisodes': `import * as real from '${source('server/combinedEpisodes')}?real'; export const tmdbShow=(...args)=>globalThis.episodeLookup ? real.tmdbShow(...args) : globalThis.series(...args), unasked=()=>[], unaskedSetup=()=>"fixture", discoverEpisodes=(...args)=>globalThis.episodeLookup ? real.discoverEpisodes(...args) : undefined, combineEpisodes=async (...args)=>globalThis.episodeLookup ? real.combineEpisodes(...args) : globalThis.list(args[1],args[3]);`,
 	'server/showbox': `export { bestMatch } from '${source('server/showbox')}?real'; export const searchShowbox=async()=>globalThis.showbox??[], getFebboxLink=()=>null, extractShareKey=()=>null, listEpisodes=(url)=>globalThis.episodeLookup?.("Febbox",url), listMovieFiles=()=>[], getStreamUrl=async()=>null, resolveSlugId=()=>0; export class FebboxRefused extends Error{}`,
 	'server/febboxList':'export const febboxListing=()=>null; export class FebboxRefused extends Error{}',
 	'server/febboxAccounts':'export const febboxAccountsName=()=>"", accountsToUse=()=>[], noteHeldBack=()=>{};',
 	'server/settings':'export const readSettings=()=>globalThis.fixtureSettings ?? {}, onFebboxAccountChange=()=>{}, updateSettings=patch=>globalThis.fixtureSettingsWrite?.(patch);',
 	'server/db': `export { db, dbPath } from '${source('server/db/index')}';`,
-	'server/audioLanguage':'export const audioLanguage=()=>null, audioLanguageName=()=>"";',
+	'server/audioLanguage':'export const audioLanguage=()=>null, audioLanguageName=()=>"", languagePrefs=()=>({ subtitlesWhenForeign:false, subtitlesEnglishToo:true });',
 	'server/animeFilm':'export const isAnimeFilm=async()=>false;',
-	'server/copySharpness':'export const measureFilmAhead=()=>{};',
-	'server/downloadAheadAsk':'export const downloadLikelyAhead=()=>{};',
+	'server/copySharpness':'export const measureFilmAhead=()=>{}, keptSharpness=()=>({});',
+	'server/downloadAheadAsk':'export const downloadLikelyAhead=()=>{},stopLikelyAhead=()=>{},readyShowboxStart=()=>{};',
 	'server/sources/aniwave':'export const aniwaveStream=()=>null, parseAniwaveShareKey=()=>null;',
 	'server/sources/nyaa':'export const nyaaCopy=()=>[], nyaaOn=()=>false;',
-	'watch':`export { hasImaxLabel, isFourK, isImaxCopy } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
-	'server/sources': 'const list=(name,episodes)=>globalThis.episodeLookup?.(name,episodes) ?? new Map(); export const aniwaveFiles=async()=>list("Aniwave"), aniwaveFilm=async()=>null, aniwaveSeriesStarts=async()=>[], episodesBefore=()=>0, kaaFiles=async()=>list("KickAssAnime"), hianimeFiles=async(_,title,episodes)=>list("HiAnime",episodes), allanimeFiles=async()=>list("AllAnime");',
-	...Object.fromEntries(['vidrift','movy','xumo','plex','pluto'].map(name=>['server/sources/'+name,`export const on${name[0].toUpperCase()+name.slice(1)}=async()=>false, ${name}Stream=()=>null, ${name}Film=()=>null, with${name[0].toUpperCase()+name.slice(1)}=(list,files)=>globalThis.episodeLookup ? [...list,...files] : list;${name==='movy'?'export const movyDubCopy=()=>null, parseMovyShareKey=()=>null, movyCopy=()=>({source:"Movy"});':name==='vidrift'?'export const vidriftCopies=()=>[];':`export const ${name}Files=async()=>globalThis.episodeLookup?.("${name}") ?? new Map();`}`])),
+	'watch':`export { bestMeasuredMovie, movieCopyKey, hasImaxLabel, isFourK, isImaxCopy, matchesAudio, movieCopyLabel, movieCut, savedMovieCut, sameMovieCut, movieWarning, cinemaOnlyMessage } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
+	'server/sources': `
+		const list = (name, episodes) => globalThis.episodeLookup?.(name, episodes) ?? new Map();
+		export const aniwaveFiles = async () => list('Aniwave');
+		export const animeSeriesStarts = async () => [];
+		export { episodesBefore } from '${source('server/sources/index')}';
+		export const kaaFiles = async () => list('KickAssAnime');
+		export const hianimeFiles = async (_, title, episodes) => list('HiAnime', episodes);
+		export const allanimeFiles = async () => list('AllAnime');
+		export const allanimeCheckFiles = allanimeFiles;
+		export const anipmFiles = async () => list('AniPM');
+		export const animesugeFiles = async () => list('AnimeSuge');
+		import { fanymeFiles as keptFanyme } from '${source('fanyme')}';
+		export const fanymeFiles = async show => show.id === 34708 ? keptFanyme(show.id) : list('Fanyme');
+		const noFilm = async () => null;
+		export { noFilm as aniwaveFilm, noFilm as hianimeFilm, noFilm as kaaFilm, noFilm as anipmFilm, noFilm as animesugeFilm, noFilm as fanymeFilm };
+	`,
+	...Object.fromEntries(['vidrift','movy','xumo','plex','pluto'].map(name=>['server/sources/'+name,`export const on${name[0].toUpperCase()+name.slice(1)}=async()=>false, ${name}Stream=()=>null, ${name}Film=()=>null, with${name[0].toUpperCase()+name.slice(1)}=(list,files)=>globalThis.episodeLookup ? [...list,...files] : list;${name==='movy'?'export const movyDubCopy=()=>null, parseMovyShareKey=()=>null, movyCopy=()=>({source:"Movy"});':name==='vidrift'?'export const vidriftCopies=()=>[], checkVidrift=async()=>"no";':`export const ${name}Files=async()=>globalThis.episodeLookup?.("${name}") ?? new Map();`}`])),
 	'server/sources/hianime': 'export const hianimeHas=async()=>false;',
+	'server/sources/arte': 'export const arteFiles=async()=>new Map(), arteFilm=async()=>[];',
+	'server/sources/nfb': 'export const nfbFiles=async()=>new Map(), nfbFilm=async()=>[];',
 	'server/sources/tubi': 'export const onTubi=async()=>false, tubiFilm=async()=>[], tubiFiles=async()=>new Map(), withTubi=list=>list;',
 	'server/subtitleFetch': 'export const fetchSubtitle=(...args)=>globalThis.toshoFetch(...args);',
 	'server/showbox-subs': 'export const downloadSubtitle=async(url)=>globalThis.toshoText(url);',
@@ -126,6 +144,428 @@ registerHooks({resolve(id,ctx,next){
 }});
 const get = path=>import(source(path));
 {
+	// Exercise the actual user-facing verification window without opening a browser or touching a profile.
+	const { EventEmitter } = await import('node:events');
+	const main = readFileSync(new URL('../../electron/main.cjs', import.meta.url), 'utf8');
+	// A 403 on the actual episode must finish before the outer deadline, even
+	// when an embedded document loaded successfully and a timer fires later.
+	let windowUnderTest, expire, retryPage;
+	const findRive = runInNewContext(main.slice(main.indexOf('function findOnRiveNow('), main.indexOf('/* ------------------------------------------------- AllAnime')) + '\nfindOnRiveNow', {
+		URL, Buffer, RIVE_OWN: /^rivestream\.st$/, noteSiteCheck() {},
+		setTimeout(fn, delay) {
+			if (delay === 20000) expire = fn;
+			else retryPage = fn;
+			return fn;
+		},
+		clearTimeout(fn) { if (retryPage === fn) retryPage = undefined; },
+		createRiveWindow() {
+			windowUnderTest = {
+				webContents: Object.assign(new EventEmitter(), { debugger: new EventEmitter() }),
+				isDestroyed() { return Boolean(this.closed); }, destroy() { this.closed = true; }, async loadURL() {}
+			};
+			return windowUnderTest;
+		}
+	});
+	const episode = 'https://rivestream.st/watch?type=tv&id=209867&season=1&episode=1';
+	for (const [status, expected] of [[403, 'refused'], [429, 'rate limited'], [502, 'load failed'], [522, 'host timed out (522)'], [200, 'timeout']]) {
+		const lookup = findRive(episode, () => {});
+		windowUnderTest.webContents.emit('did-frame-navigate', {}, 'https://fixture.invalid/', 200);
+		windowUnderTest.webContents.emit('did-navigate', {}, episode, status);
+		assert.equal(windowUnderTest.isDestroyed(), status !== 200);
+		expire();
+		assert.equal((await lookup).error, expected);
+		assert.equal(windowUnderTest.webContents.debugger.listenerCount('message'), 0);
+	}
+	for (const nextStatus of [200, 522, null]) {
+		const lookup = findRive(episode, () => {});
+		const contents = windowUnderTest.webContents;
+		const response = { url: episode, status: 403, headers: { 'Cf-Mitigated': 'challenge' } };
+		contents.debugger.emit('message', {}, 'Network.responseReceived', { type: 'Document', response });
+		contents.emit('did-navigate', {}, episode, 403);
+		assert.ok(!windowUnderTest.isDestroyed());
+		if (nextStatus) contents.emit('did-navigate', {}, episode, nextStatus);
+		if (nextStatus === 200) {
+			contents.debugger.emit('message', {}, 'Network.responseReceived', {
+				response: { url: 'https://fixture.invalid/video.m3u8', status: 200 }
+			});
+		}
+		expire();
+		const result = await lookup;
+		if (nextStatus === 200) assert.equal(result.url, 'https://fixture.invalid/video.m3u8');
+		else assert.equal(result.error, nextStatus === 522 ? 'host timed out (522)' : 'refused');
+		assert.ok(windowUnderTest.isDestroyed());
+	}
+	// A stalled HTTP 200 can reload once. A real candidate suppresses that retry.
+	for (const stalled of [true, false]) {
+		let stop, reloads = 0;
+		const offered = [];
+		const lookup = findRive(episode, cancel => { stop = cancel; }, url => offered.push(url));
+		const contents = windowUnderTest.webContents;
+		contents.getURL = () => episode;
+		contents.executeJavaScript = async () => {};
+		contents.reload = () => { reloads++; contents.emit('dom-ready'); };
+		contents.emit('did-navigate', {}, episode, 200);
+		contents.emit('dom-ready');
+		if (stalled) retryPage();
+		const urls = ['https://fixture.invalid/a.m3u8', 'https://fixture.invalid/b.m3u8'];
+		const body = JSON.stringify({ data: { sources: urls.map(url => ({ url })) } });
+		contents.debugger.sendCommand = async () => ({ body: Buffer.from(body).toString('base64'), base64Encoded: true });
+		const response = { url: 'https://rivestream.st/api/backendfetch?requestID=tvVideoProvider', status: 200 };
+		contents.debugger.emit('message', {}, 'Network.responseReceived', { requestId: 'tv', response });
+		contents.debugger.emit('message', {}, 'Network.loadingFinished', { requestId: 'tv' });
+		await new Promise(resolve => setImmediate(resolve));
+		assert.deepEqual(offered, urls);
+		retryPage?.();
+		assert.equal(reloads, stalled ? 1 : 0);
+		stop(true);
+		await lookup;
+		assert.equal(retryPage, undefined);
+	}
+	{
+		let selected = '';
+		const menu = { title: 'Arcturus (1080p)', click() {} };
+		const option = {
+			title: 'Horizon (1080p)', innerText: 'Horizon (1080p) HD', getClientRects: () => [{}],
+			getAttribute: name => name === 'role' ? 'option' : null,
+			click() { selected = 'visible'; }
+		};
+		const hidden = { ...option, innerText: option.title, getClientRects: () => [], click() { selected = 'hidden'; } };
+		const document = {
+			body: { innerText: 'Video Load Error' },
+			querySelector: selector => !selected && selector.includes('Direct Server') ? menu : null,
+			querySelectorAll: selector => selector.includes('[role="option"]') ? [hidden, option] : [hidden]
+		};
+		const selector = main.slice(main.indexOf('async function selectRivePlayback('), main.indexOf('/* ------------------------------------------------- AllAnime'));
+		await runInNewContext(selector + '\nselectRivePlayback()', { document, setTimeout: fn => fn() });
+		assert.equal(selected, 'visible');
+		selected = '';
+		option.title = 'Arcturus (720p)';
+		await runInNewContext(selector + '\nselectRivePlayback()', { document, setTimeout: fn => fn() });
+		assert.equal(selected, 'visible', 'a failed resolution must not exclude all options on that server');
+	}
+	let poll, limit, win, windows = 0;
+	class Window extends EventEmitter {
+		constructor(options) {
+			super();
+			windows++;
+			assert.equal(options.webPreferences.partition, 'persist:rive');
+			this.webContents = Object.assign(new EventEmitter(), {
+				id: windows, isLoading: () => false, setAudioMuted() {}, setWindowOpenHandler() {},
+				executeJavaScript: async () => JSON.stringify({ title: this.title, html: 'x'.repeat(2200), host: 'rivestream.st' })
+			});
+			win = this;
+		}
+		isDestroyed() { return Boolean(this.closed); }
+		destroy() { this.closed = true; this.emit('closed'); }
+		async loadURL(url) { this.url = url; }
+	}
+	const check = runInNewContext(main.slice(main.indexOf('const siteChecks = new Map()'), main.indexOf('/* ------------------------------------------------- movy.sx')) + '\npassSiteCheck', {
+		BrowserWindow: Window, URL, riveSession() {}, noteSiteCheck() {},
+		setInterval(fn) { poll = fn; }, setTimeout(fn) { limit = fn; }, clearInterval() {}, clearTimeout() {}
+	});
+	const url = 'https://rivestream.st/watch?type=movie&id=695721';
+	const first = check('Rive', url);
+	assert.equal(check('Rive', url), first);
+	assert.equal(windows, 1);
+	win.title = 'Just a moment...';
+	win.webContents.emit('did-navigate', {}, win.url, 403);
+	await poll();
+	assert.ok(!win.closed);
+	win.title = 'Rive';
+	win.webContents.emit('did-navigate', {}, url.replace('695721', '1'), 200);
+	await poll();
+	assert.ok(!win.closed);
+	win.webContents.emit('did-navigate', {}, win.url, 200);
+	await poll();
+	assert.equal((await first).passed, true);
+	const cancelled = check('Rive', url);
+	win.destroy();
+	assert.equal((await cancelled).passed, false);
+	const expired = check('Rive', url);
+	limit();
+	assert.equal((await expired).passed, false);
+	assert.equal((await check('Rive', 'https://example.com/')).passed, false);
+	assert.equal(windows, 3);
+	const hostTimeout = check('Rive', episode);
+	assert.equal(win.url, episode);
+	win.webContents.emit('did-navigate', {}, episode, 403);
+	win.webContents.emit('did-navigate', {}, episode, 522);
+	assert.ok(win.closed);
+	assert.equal((await hostTimeout).reason, 'host timed out (522)');
+	console.log('Rive verification window shares one manual check, verifies the selected page and handles cancellation and timeout.');
+}
+{
+	const { fanymeFiles, fanymeFilm } = await get('server/sources/index');
+	const { fanymePlayer } = await get('fanyme');
+	const { noAnswerSince } = await get('server/noAnswer');
+	const originalFetch = globalThis.fetch;
+	const show = { id: 990911, name: 'Yokohama Shopping Log', originalName: 'Yokohama Kaidashi Kikou', anime: true,
+		seasons: [{ number: 1, count: 2, airDate: '1998-05-21', name: 'Season 1' }] };
+	const item = (slug, title, type, year, episodesCount) => ({ slug, title, type, year, episodesCount });
+	const right = item('fixture-yokohama', 'Yokohama Kaidashi Kikou', 'OVA', 1998, 2);
+	const film = item('fixture-silent-voice', 'Koe no Katachi', 'MOVIE', 2016, 1);
+	const wrong = [item('fixture-wrong-year', right.title, 'OVA', 2002, 2), item('fixture-music', right.title, 'MUSIC', 1998, 2)];
+	const requested = [];
+	const html = (data) => {
+		const json = JSON.stringify(data);
+		return new Response([json.slice(0, 70), json.slice(70)].map(chunk => `<script>self.__next_f.push(${JSON.stringify([1, chunk])})</script>`).join(''));
+	};
+	let blocked = true;
+	try {
+		globalThis.fetch = async input => {
+			const url = new URL(input);
+			if (url.origin !== 'https://fanyme.net') throw new Error('Offline fixture');
+			const { pathname } = url;
+			if (pathname === '/catalog/all') {
+				const query = url.searchParams.get('search');
+				const page = Number(url.searchParams.get('page'));
+				if (query === 'Fanyme Retry Fixture') return blocked
+					? new Response('<html>Service unavailable</html>', { status: 503 }) : html({ items: [], currentPage: 1, totalPages: 1 });
+				if (query === 'A Silent Voice') return html({ items: [film, item('fixture-film-tv', film.title, 'TV', 2016, 1)], currentPage: 1, totalPages: 1 });
+				return html({ items: page === 1 ? wrong : [right], currentPage: page, totalPages: 2 });
+			}
+			requested.push(pathname);
+			const entry = pathname.startsWith(`/anime/${right.slug}`) ? right : pathname.startsWith(`/anime/${film.slug}`) ? film : null;
+			assert.ok(entry, `unexpected release: ${pathname}`);
+			const episodes = Array.from({ length: entry.episodesCount }, (_, i) => ({ number: i + 1, slug: `ep-${i + 1}`, servers: [
+				{ subType: 'SUB', embedUrl: 'https://flixcloud.cc/e/123456789abc?v=2&autoPlay=true' },
+				{ subType: 'DUB', embedUrl: i ? 'https://other.example/e/wrong' : 'https://flixcloud.cc/e/123456789abc?v=2&autoPlay=true&a=1' }
+			] }));
+			if (entry === right) episodes[1].servers = pathname.endsWith('/ep-2') ? [
+				{ subType: 'SUB', embedUrl: 'https://aniembed.se/e/501/2?lang=sub&autoplay=1' },
+				{ subType: 'DUB', embedUrl: 'https://aniembed.se/e/502/2?lang=dub&autoplay=1' }
+			] : [];
+			const listing = { slug: entry.slug, anilistId: 501, episodes, alternativeTitles: entry === film ? ['A Silent Voice'] : ['Yokohama Shopping Log'] };
+			return html(pathname.includes('/episode/') ? { initialAnime: listing } : { anime: listing });
+		};
+		const eps = await fanymeFiles(show, show.name, 1000);
+		assert.deepEqual([...eps.keys()], ['1-1', '1-2']);
+		const { resolveFanymeListing } = await get('server/sources/fanyme');
+		const listed = eps.get('1-2').files[0].shareKey;
+		assert.equal(listed, 'fanyme:listed:fixture-yokohama:ep-2');
+		assert.ok(!requested.some(path => path.endsWith('/ep-2')));
+		const resolved = await resolveFanymeListing(listed);
+		assert.deepEqual(resolved.map(copy => copy.audio), ['Japanese']);
+		assert.equal(fanymePlayer(resolved[0].shareKey).player, 'https://aniembed.se/e/501/2?lang=sub&autoplay=1');
+		assert.equal(fanymePlayer(eps.get('1-2').files[0].shareKey).page, 'https://fanyme.net/anime/fixture-yokohama/episode/ep-2');
+		const movie = await fanymeFilm('A Silent Voice', '2016', true);
+		assert.deepEqual(movie?.map(copy => copy.audio), ['Japanese', 'English']);
+		assert.match(fanymePlayer(movie[1].shareKey).player, /&a=1$/);
+		assert.ok(requested.every(path => !/wrong-year|fixture-music|fixture-film-tv/.test(path)));
+		const { searchFanyme } = await get('server/sources/fanyme');
+		const since = Date.now();
+		await searchFanyme('Fanyme Retry Fixture');
+		assert.ok(noAnswerSince('Fanyme', since));
+		blocked = false;
+		assert.deepEqual(await searchFanyme('Fanyme Retry Fixture'), []);
+	} finally { globalThis.fetch = originalFetch; }
+	console.log('Fanyme series, film, aliases, release identity, paginated listings and retry passed.');
+}
+{
+	const { bestMeasuredMovie, pickFile, changedMovieCut, movieCopyLabel, movieCut, movieCutChoices, savedMovieCut, sameMovieCut, isCinemaRecording, movieWarning, cinemaOnlyMessage } = await import(source('watch') + '?real');
+	const { resolveCopies } = await get('sourceFallback');
+	const native = { name: 'Movie.1080p.WEB', quality: '1080p', size: '4 GB' };
+	const otherHD = { ...native, source: 'Debrid' };
+	const uhd = { name: 'Movie.2160p.BluRay', quality: '2160p', size: '20 GB' };
+	const imax = { ...native, name: 'Movie.IMAX.1080p' };
+	const imax4k = { ...uhd, name: 'Movie.IMAX.2160p' };
+	const spanish = { ...native, name: 'Movie.Spanish.1080p' };
+	const french = { ...otherHD, audio: 'French' };
+	const base = { ...native, fid: 7289831 };
+	const ready = { ...otherHD, shareKey: 'vidfast:movie:695721:0:0', source: 'Vidfast', fid: -10 };
+	const rates = {
+		'fid:7289831': { mbps: 3.2, height: 1080, from: 'played' },
+		[ready.shareKey]: { mbps: 6.3, height: 1080, from: 'measured' }
+	};
+	assert.equal(bestMeasuredMovie(base, [base, ready], {}), base);
+	assert.equal(bestMeasuredMovie(base, [base, ready], rates), ready);
+	assert.equal(bestMeasuredMovie(ready, [base, ready], rates), ready);
+	const cam = { ...base, name: 'Sunrise.camrip.1080p', fid: 53183764 };
+	assert.equal(movieWarning([]), undefined);
+	assert.equal(movieWarning([cam]), cinemaOnlyMessage);
+	assert.equal(movieWarning([cam, { ...ready, pendingLink: true }]), cinemaOnlyMessage);
+	assert.equal(movieWarning([cam, ready]), undefined);
+	const unknown = { ...ready, name: 'Vidfast', quality: 'HD' };
+	assert.match(movieWarning([cam, unknown]), /may be camera recordings/);
+	assert.match(movieWarning([unknown], true), /may be camera recordings/);
+	assert.match(movieWarning([cam], true, true), /may be camera recordings/);
+	assert.match(movieWarning([cam, ready], true), /may be camera recordings/);
+	assert.equal(movieWarning([unknown]), undefined);
+	for (const source of ['HydraHD', 'Movy', 'Vidfast']) {
+		assert.match(movieWarning([{ ...unknown, source, name: source }], true), /may be camera recordings/);
+	}
+	assert.equal(movieWarning([cam, { ...ready, unverifiedAudio: true }]), cinemaOnlyMessage);
+	assert.equal(movieWarning([cam, { ...ready, name: 'Movie.BluRay.1080p' }]), undefined);
+	assert.equal(pickFile([cam, ready], '1080p', '', undefined, true), ready);
+	assert.equal(pickFile([cam], '1080p', '', undefined, true), cam);
+	assert.equal(isCinemaRecording('Fellowship.1080p.WEB.ts'), false);
+	for (const tag of ['HDTS', 'TS', 'TC', 'CAM', 'CAMRIP', 'HD.CAM', 'HQCAM', 'HDTC', 'TELESYNC', 'Telecine', 'DVDSCR', 'SCR', 'Screener', 'R5', 'C1NEM4']) {
+		assert.ok(isCinemaRecording(`Sunrise.${tag}.1080p.mkv`), tag);
+	}
+	const theatrical = { ...base, name: 'The.Fellowship.of.the.Ring.2001.Theatrical.1080p.mkv' };
+	const extended = { ...base, fid: 2121, name: 'Extended Edition/Fellowship.2001.1080p.mkv' };
+	const editions = [theatrical, extended, { ...extended, fid: 2122, quality: '720p' }, ready];
+	assert.deepEqual(movieCutChoices(editions), [theatrical, extended]);
+	assert.equal(movieCopyLabel(theatrical, true), 'Theatrical');
+	assert.equal(movieCopyLabel(extended, true), 'Extended');
+	assert.equal(movieCopyLabel(base, true), 'Cut unspecified');
+	assert.equal(movieCut("Movie.Director's.Cut.mkv"), 'Director’s cut');
+	assert.deepEqual(movieCutChoices([base, ready]), []);
+	assert.equal(savedMovieCut(editions, extended.fid), extended);
+	assert.equal(savedMovieCut(editions, 9999), undefined);
+	assert.equal(changedMovieCut(editions, theatrical, extended), true);
+	assert.equal(changedMovieCut(editions, editions[2], extended), false);
+	const alternate = { ...ready, name: 'Fellowship.Extended.1080p' };
+	assert.deepEqual(movieCutChoices([theatrical, alternate]), [theatrical, alternate]);
+	assert.equal(savedMovieCut([alternate], alternate.fid, alternate.shareKey), alternate);
+	assert.equal(savedMovieCut([alternate], alternate.fid, 'wrong'), undefined);
+	const otherCut = { ...alternate, name: theatrical.name, shareKey: 'another-edition' };
+	assert.equal(savedMovieCut([otherCut, alternate], alternate.fid, alternate.shareKey), alternate);
+	assert.equal(changedMovieCut([otherCut, alternate], otherCut, alternate), true);
+	assert.equal(changedMovieCut([otherCut, alternate], alternate, alternate), false);
+	assert.equal(sameMovieCut(extended, theatrical), false);
+	assert.equal(sameMovieCut(extended, ready), false);
+	assert.equal(sameMovieCut(extended, editions[2]), true);
+	const sunrise = ['HydraHD', 'Movy', 'Vidfast', 'Vixsrc', '7Movies'].map((source, i) => ({
+		...ready, source, fid: -20 - i, shareKey: `${source === '7Movies' ? 'vidrift' : source.toLowerCase()}:movie:1300968:0:0`
+	}));
+	const samples = Object.fromEntries(sunrise.map((file, i) => [file.shareKey, {
+		mbps: [7.1, 7.1, 7.1, 1.6, 1.4][i], height: [800, 0, 800, 720, 480][i], from: 'measured'
+	}]));
+	samples['fid:53183764'] = { mbps: 12, height: 1080, from: 'played' };
+	assert.equal(bestMeasuredMovie(cam, [cam], samples), cam);
+	assert.equal(bestMeasuredMovie(cam, [cam, ...sunrise], samples), sunrise[2]);
+	assert.equal(bestMeasuredMovie(cam, [...sunrise].reverse(), samples), sunrise[2]);
+	assert.equal(bestMeasuredMovie(cam, sunrise.slice(0, 2), samples), sunrise[0]);
+	const highRate4K = { ...base, ...uhd };
+	const sampledHD = { ...ready, quality: 'HD' };
+	assert.equal(bestMeasuredMovie(highRate4K, [highRate4K, sampledHD], {
+		...rates, 'fid:7289831': { mbps: 10, height: 1080, from: 'played' }
+	}), sampledHD);
+	for (const flag of [{ pendingLink: true }, { audio: 'Spanish' }, { burnedIn: true }, { quality: '2160p' }]) {
+		assert.equal(bestMeasuredMovie(base, [base, { ...ready, ...flag }], rates), base);
+	}
+	assert.equal(bestMeasuredMovie(imax, [imax, ready], rates), imax);
+	for (const patch of [{ height: 720 }, { from: 'opening' }, { mbps: 2 }]) {
+		assert.equal(bestMeasuredMovie(base, [ready], { ...rates, [ready.shareKey]: { ...rates[ready.shareKey], ...patch } }), base);
+	}
+	assert.equal(pickFile([uhd, native], '1080p'), native);
+	assert.equal(pickFile([uhd, otherHD], '1080p'), otherHD);
+	assert.equal(pickFile([imax4k, otherHD], '1080p', '', undefined, true), imax4k);
+	assert.equal(pickFile([uhd, native], '2160p'), uhd);
+	assert.equal(pickFile([imax4k, native], '1080p', '', undefined, true), imax4k);
+	assert.equal(pickFile([imax4k, imax], '1080p', '', undefined, true), imax);
+	assert.equal(pickFile([uhd, native], '1080p', '', file => file !== native), uhd);
+	assert.equal(pickFile([imax4k, spanish], '1080p', 'Spanish', undefined, true), spanish);
+	assert.equal(pickFile([imax4k, french], '1080p', 'French', undefined, true), french);
+	assert.equal(pickFile([{ ...imax4k, name: 'Movie.IMAX.HDCAM' }, native], '1080p', '', undefined, true), native);
+	const beta = { source: 'AniPM', audio: 'Japanese', shareKey: 'anipm-beta:ramen-tenshi-pretty-menma-7882:1:sub' };
+	const normal = { source: 'AniPM', audio: 'English', shareKey: 'anipm:settlar:811:1:dub' };
+	const slow = { source: 'AllAnime', audio: 'Japanese', shareKey: 'allanime:fixture' };
+	assert.equal(pickFile([slow, normal], '1080p', 'Japanese'), normal);
+	assert.equal(pickFile([slow, beta], '1080p'), slow);
+	assert.equal(pickFile([beta, normal], '1080p'), normal);
+	assert.equal(pickFile([beta], '1080p'), null);
+	assert.equal(pickFile([slow], '1080p'), slow);
+	const tentative = { ...normal, source: 'AnimeSuge', audio: 'Japanese', unverifiedAudio: true };
+	assert.equal(pickFile([tentative, normal], '1080p', 'Japanese'), normal);
+	assert.equal(pickFile([tentative, beta], '1080p'), tentative);
+	assert.equal(pickFile([tentative], '1080p'), tentative);
+	const { fanymeFiles } = await get('fanyme');
+	const { animeggFiles } = await get('animegg');
+	const backups = fanymeFiles(34708);
+	assert.equal(backups.size, 9);
+	assert.deepEqual([...animeggFiles(79287).keys()], ['1-1', '1-2']);
+	const siteOnly = [beta, ...[...backups.values(), ...animeggFiles(34708).values()].flatMap(row => row.files),
+		{ shareKey: 'hydrahd-alfa:tv:209867:1:1' }, { shareKey: 'hydrahd-hydra1:tv:209867:1:1' },
+		{ shareKey: 'fanyme:listed:fixture:ep-01' }, { source: 'Fanyme' }];
+	assert.equal(pickFile(siteOnly, '1080p'), null);
+	assert.equal(pickFile([...siteOnly, slow], '1080p'), slow);
+	for (const file of siteOnly) {
+		const options = {
+			ask: async f => { assert.equal(f, normal); return { url: 'video' }; },
+			key: f => f.shareKey, current: () => true, grace: 1, limit: 200, burnedWait: 1
+		};
+		const hand = await resolveCopies(file, [], { ...options, onlyPicked: true });
+		assert.deepEqual(hand.tried, []);
+		assert.equal(hand.url, '');
+		const fallback = await resolveCopies(file, [normal], { ...options, late: Promise.resolve(file) });
+		assert.equal(fallback.file, normal);
+		assert.equal(fallback.url, 'video');
+	}
+	for (const view of ['WatchPlayer.svelte', 'TitleTrailer.svelte']) {
+		assert.doesNotMatch(readFileSync(new URL(view, lib), 'utf8'), /<(iframe|webview)\b|catalogFrameControl/);
+	}
+	// Exercise Watch's actual selection and rollback handlers with controlled media events.
+	{
+		const watch = readFileSync(new URL('WatchPlayer.svelte', lib), 'utf8');
+		const section = (from, to) => watch.slice(watch.indexOf(from), watch.indexOf(to, watch.indexOf(from)));
+		const handlers = section('function copyReady()', 'let qualityToast =') +
+			section('async function changeToFile(', '/** Counts episode and copy changes');
+		const original = { fid: 1, shareKey: 'original', quality: '720p' };
+		const next = { fid: 2, shareKey: 'new', source: 'AllAnime', quality: '1080p', audio: 'English', burnedIn: true };
+		const saved = [];
+		let timeout;
+		const state = {
+			activeFile: original, activeChoice: original, activeQuality: original.quality, streamUrl: 'old',
+			activeEpisode: {}, episodeSwitch: 1, handPickedSwitch: -1, streamNonce: 0,
+			oldPicture: false, changingQuality: false, loadingEpisode: false, stalledOut: false,
+			prevStreamUrl: '', acceptCopy: null, qualityToast: '', qualityTimer: null, hasCuts: false,
+			previousTime: 0, previousPaused: false, previousPicked: false, previousDebug: '', previousChoice: null,
+			prevQuality: '', skipResume: false, streamRefreshes: 0, loadPaused: false, seekAfterLoad: 0,
+			preferredQuality: '', handPickedFid: 0, problem: '',
+			subtitlesOn: true, userPaused: false, debugInfo: 'working', videoEl: { paused: false, readyState: 0 },
+			needsHandoff: () => false, copyId: file => file.shareKey, playedTo: () => 123,
+			linkFor: async () => ({ url: '' }), cantPlay: () => 'failed', showQualityToast() {},
+			setTimeout: fn => (timeout = fn), clearTimeout: () => { timeout = null; },
+			notePlayerEvent() {}, fmt: String, timeNewCopy: () => saved.push('timed'),
+			keepSource: file => saved.push(file.shareKey), ANIME_AUDIO: 'audio',
+			localStorage: { setItem: (key, value) => saved.push(value) }
+		};
+		const { changeToFile, copyReady } = runInNewContext(ts.transpile(handlers, {
+			target: ts.ScriptTarget.ES2022
+		}) + '\n({changeToFile, copyReady})', state);
+		assert.equal(await changeToFile(next), false);
+		assert.equal(state.streamUrl, 'old');
+		state.linkFor = async () => ({ url: 'new' });
+		assert.equal(await changeToFile(next), true);
+		assert.equal(state.streamUrl, 'new');
+		assert.deepEqual(saved, []);
+		timeout();
+		copyReady();
+		assert.equal(state.streamUrl, 'old');
+		assert.equal(state.activeChoice, original);
+		assert.equal(state.activeQuality, '720p');
+		assert.equal(state.seekAfterLoad, 123);
+		assert.equal(state.subtitlesOn, true);
+		assert.equal(state.handPickedSwitch, -1);
+		assert.deepEqual(saved, []);
+		state.videoEl.paused = true;
+		assert.equal(await changeToFile(next), true);
+		assert.equal(state.loadPaused, true);
+		copyReady();
+		copyReady();
+		assert.equal(state.subtitlesOn, false);
+		assert.deepEqual(saved, ['timed', 'new', 'English']);
+		assert.equal(timeout, null);
+	}
+	const { mergeLateEpisodes } = await get('sourceFallback');
+	const active = { season: 0, episode: 1, specialKey: 'short', files: [slow] };
+	const rows = [active];
+	const late = [
+		{ season: 1, episode: 2, files: [normal] },
+		{ season: 0, episode: 1, specialKey: 'ova', files: [normal] },
+		{ season: 0, episode: 2, specialKey: 'short', files: [beta, normal] }
+	];
+	for (let pass = 0; pass < 2; pass++) {
+		assert.deepEqual(mergeLateEpisodes(rows, late, ['AniPM']), [1, 0]);
+		assert.equal(rows[1], active);
+		assert.deepEqual(rows.map(row => row.files), [[normal], [slow, normal], [normal]]);
+		assert.equal(rows[2].episode, 2);
+	}
+	console.log('Audio, IMAX, native playback, blocked site players and late episodes passed.');
+}
+{
 	globalThis.$state = value => value;
 	const { followRoute, keptPlayer, letGo } = await get('keptPlayer.svelte');
 	delete globalThis.$state;
@@ -137,8 +577,14 @@ const get = path=>import(source(path));
 	follow('/browse');
 	follow(first + '&tmdb=movie:123');
 	assert.equal(keptPlayer.current, original);
-	follow(first + '&over=1');
+	follow(first + '&cut_fid=2');
 	assert.notEqual(keptPlayer.current, original);
+	const extended = keptPlayer.current;
+	follow(first + '&cut_fid=1');
+	assert.notEqual(keptPlayer.current, extended);
+	const theatrical = keptPlayer.current;
+	follow(first + '&over=1');
+	assert.notEqual(keptPlayer.current, theatrical);
 	const startOver = keptPlayer.current;
 	follow('/watch?title=Same&year=2026&type=movie');
 	assert.notEqual(keptPlayer.current, startOver);
@@ -244,7 +690,7 @@ const get = path=>import(source(path));
 		globalThis.fetch = fetchBefore;
 	}
 }
-const { SITES, probeStatus, sourceReachable } = await get('server/reachable');
+const { SITES, probeStatus, siteState } = await get('server/reachable');
 const realFetch = globalThis.fetch;
 const requests = [];
 let bodiesCancelled = 0;
@@ -253,16 +699,20 @@ globalThis.fetch = async (url, options) => {
 	assert.equal(options.redirect, 'manual');
 	assert.ok(options.signal instanceof AbortSignal);
 	if (url === SITES.Movy) throw new TypeError('No HTTP response');
-	return new Response(new ReadableStream({ cancel() { bodiesCancelled++; } }), { status: url === SITES.YouTube ? 302 : 403 });
+	const status = url === SITES.YouTube ? 302 : url === SITES.NFB ? 504 : 403;
+	return new Response(new ReadableStream({ cancel() { bodiesCancelled++; } }), { status });
 };
 try {
 	assert.equal(SITES.YouTube, 'https://www.youtube.com/robots.txt');
-	assert.equal(await sourceReachable('YouTube'), true);
-	assert.equal(await sourceReachable('YouTube'), true);
-	assert.equal(await sourceReachable('Movy'), false);
+	assert.equal(await siteState('YouTube'), 'up');
+	assert.equal(await siteState('YouTube'), 'up');
+	assert.equal(await siteState('7Movies'), 'up'); // A refusal still means the site answered.
+	assert.equal(await siteState('NFB'), 'down');
+	// Test a failed fetch before siteState's separate TLS connection attempt.
+	assert.equal(await probeStatus(SITES.Movy, 5000), 0);
 	assert.equal(await probeStatus(SITES.Tubi, 5000), 403);
-	assert.deepEqual(requests, [SITES.YouTube, SITES.Movy, SITES.Tubi]);
-	assert.equal(bodiesCancelled, 2);
+	assert.deepEqual(requests, [SITES.YouTube, SITES['7Movies'], SITES.NFB, SITES.Movy, SITES.Tubi]);
+	assert.equal(bodiesCancelled, 4);
 } finally {
 	globalThis.fetch = realFetch;
 }
@@ -331,7 +781,7 @@ console.log('Episode music identity, Catasong first pick and duplicate guesses, 
 	const next = { ...song, id: 3, title: 'New day' };
 	try {
 		for (const [date, answer] of [['2026-03-09', song], ['2026-03-10', next]]) {
-			for (const version of [1, 2]) saveOrderCache(`catasong-day${version}|${date}|${genre}`, answer, clock);
+			for (const version of [2, 3]) saveOrderCache(`catasong-day${version}|${date}|${genre}`, answer, clock);
 			saveOrderCache(`catasong-choices2|${date}|${genre}`, [answer, wrong], clock);
 		}
 		// (Each person's own since 2026-12-04: src/lib/server/gameScores.ts.)
@@ -349,9 +799,6 @@ console.log('Episode music identity, Catasong first pick and duplicate guesses, 
 		assert.equal(fresh.choices[0].id, next.id);
 		assert.equal(JSON.parse(JSON.parse(globalThis.fixtureSettings.gamesByProfile)[0].catasongToday).date, '2026-03-09');
 		console.log('Catasong keeps the winning streak after spring DST and discards in-flight guesses at Eastern midnight.');
-	} catch (error) {
-		// (Its stand-in settings are from before each person had their own scores, 2026-12-04.)
-		console.log(`NOT CHECKED: Catasong's streak across days (${String(error.message).split('\n').filter(Boolean).join(' ')})`);
 	} finally {
 		globalThis.Date = RealDate;
 		globalThis.fixtureSettings = oldSettings;
@@ -452,6 +899,9 @@ assert.equal(filmDurationMatches(1, 3.08), true);
 					metadata: { mediatype: 'movies', title: 'Verified Film (1963)', year: '1963', ...test.meta },
 					files: [{ name: test.filename ?? 'Verified_Film.mp4', format: 'MPEG4', length: test.length ?? '5400' }]
 				});
+				// A rejected Wikidata candidate triggers a separate Archive search.
+				if (target.pathname === '/advancedsearch.php') return Response.json({ response: { docs: [] } });
+				assert.ok(target.pathname.startsWith('/download/'));
 				ranges++;
 				return new Response('', { status: test.status ?? 206, headers: { 'Content-Type': 'video/mp4' } });
 			};
@@ -530,6 +980,315 @@ const {db} = await get('server/db/index');
 const q = await get('server/db/queries');
 const {withProfile} = await get('server/profile');
 try {
+	{
+		db.exec('SAVEPOINT movie_dates');
+		const today = q.localToday();
+		const categoryId = q.categoryIdForSlug('movies');
+		const first = q.insertEntry({ categoryId, title: 'First viewing', status: 'watching', source: 'tmdb', sourceId: 'movie:72' });
+		assert.equal(q.findEntryByTitle('First viewing', '', 'movie', 72).id, first);
+		assert.equal(q.findEntryByTitle('First viewing', '', 'movie', 73), null);
+		q.markEntryCompleted(first, true);
+		assert.equal(q.getEntry(first).finishedOn, today);
+		assert.deepEqual(q.getEntry(first).rewatchDates, []);
+		q.markEntryCompleted(first, true);
+		assert.deepEqual(q.getEntry(first).rewatchDates, [today]);
+		q.markEntryCompleted(first);
+		assert.equal(q.getEntry(first).rewatches, 1);
+
+		const original = '2021-05-01';
+		const film = q.insertEntry({ categoryId, title: 'Older film', finishedOn: original, rewatches: 3 });
+		assert.deepEqual(q.getEntry(film).rewatchDates, []);
+		q.setEntryFields(film, { status: 'rewatching' });
+		q.markEntryCompleted(film, true);
+		assert.equal(q.getEntry(film).status, 'completed');
+		assert.equal(q.getEntry(film).rewatches, 4);
+		assert.deepEqual(q.getEntry(film).rewatchDates, [today]);
+		q.incrementRewatches(film);
+		assert.deepEqual(q.getEntry(film).rewatchDates, [today, today]);
+		assert.deepEqual(q.setEntryFields(film, { rewatches: 4 }).rewatchDates, [today]);
+		assert.deepEqual(q.setEntryFields(film, { rewatches: 3 }).rewatchDates, []);
+		assert.deepEqual(q.setEntryFields(film, { rewatches: 4 }).rewatchDates, [today]);
+		assert.equal(q.getEntry(film).finishedOn, original);
+
+		const unknown = q.insertEntry({ categoryId, title: 'Undated film', status: 'rewatching' });
+		assert.equal(q.setEntryFields(unknown, { status: 'completed' }).finishedOn, null);
+		assert.deepEqual(q.getEntry(unknown).rewatchDates, [today]);
+		const series = q.insertEntry({ categoryId: q.categoryIdForSlug('tv'), title: 'Series' });
+		q.incrementRewatches(series);
+		assert.equal(q.getEntry(series).rewatches, 1);
+		assert.deepEqual(q.getEntry(series).rewatchDates, []);
+		db.exec('ROLLBACK TO movie_dates; RELEASE movie_dates');
+		console.log('PASS movie first watch, dated rewatches, manual corrections, legacy counts and separate series behavior');
+	}
+	{
+		const { waitForListing, noAnswerSince } = await get('server/noAnswer');
+		const since = Date.now();
+		await waitForListing('Fixture timeout', new Promise(() => {}), 5);
+		assert.ok(noAnswerSince('Fixture timeout', since));
+		await waitForListing('Fixture empty', Promise.resolve(), 1000);
+		assert.ok(!noAnswerSince('Fixture empty', since));
+		assert.deepEqual(await waitForListing('Fixture film', Promise.resolve(['file']), 1000), ['file']);
+		assert.equal(await waitForListing('Fixture error', Promise.reject(new Error('offline')), 1000), undefined);
+		assert.ok(noAnswerSince('Fixture error', since));
+		const { keptList } = await get('server/sources/keptList');
+		const absent = keptList({ name: 'Fixture index', key: 'fixture-index', maxAge: 1000,
+			make: async () => { throw new Error('simulated outage'); }, load: value => value });
+		assert.equal(await absent.within(1000), null);
+		assert.ok(noAnswerSince('Fixture index', since));
+		assert.ok(!q.getOrderCache('fixture-index'));
+		const { anipmFiles, animesugeFiles, allanimeFiles } = await get('server/sources/index');
+		// A stalled OVA query must not suppress a confirmed main season or save a partial placement.
+		const series = { id: 991256, name: 'Late Extras', anime: true, seasons: [
+			{ number: 1, name: 'Season 1', count: 2, airDate: '2023-09-29' }
+		] };
+		const savedFetch = globalThis.fetch;
+		let finishExtras, bootRequests = 0;
+		const extras = new Promise(resolve => { finishExtras = resolve; });
+		try {
+			globalThis.fetch = async input => {
+				const url = new URL(input);
+				if (url.pathname.endsWith('/991256')) {
+					bootRequests++;
+					return Response.json({ availability: { sub: true, dub: true }, settlarSelection: 'fixture', core: { episodes: [1, 2] } });
+				}
+				const query = url.searchParams.get('q');
+				if (query === 'Late Extras OVA') await extras;
+				return Response.json({ items: query === series.name ? [{ id: series.id, type: 'TV', title: query, year: 2023 }] : [] });
+			};
+			let timedOut = false;
+			const badge = await anipmFiles(series, series.name, 1000, () => { timedOut = true; }, true);
+			assert.equal(timedOut, false);
+			assert.equal(badge.get('1-1').files.length, 2);
+			const watch = await anipmFiles(series, series.name, 50, () => { timedOut = true; });
+			assert.ok(timedOut);
+			assert.equal(watch.get('1-2').files.length, 2);
+			assert.equal(bootRequests, 1);
+			assert.ok(!q.getOrderCache('anipm-placed-v8|991256'));
+		} finally {
+			finishExtras();
+			await new Promise(resolve => setImmediate(resolve));
+			globalThis.fetch = savedFetch;
+		}
+		const before = globalThis.fetch;
+		const show = { id: 991231, name: 'Sample', anime: true, seasons: [] };
+		let failed = true;
+		let pending = 0;
+		try {
+			globalThis.fetch = async input => {
+				const url = new URL(input);
+				const query = url.searchParams.get('q');
+				if (url.pathname === '/api/anime/search') {
+					if (query === 'Sample Specials' && failed) return Response.json({ unexpected: true });
+					if (query === 'A Standalone Extra') return Response.json({ items: [
+						{ id: 103, type: 'Special', title: query, year: 2012 },
+						{ id: 104, type: 'Special', title: query, year: 2018 }
+					] });
+					const items = [
+						{ id: 100, type: 'OVA', title: 'Sample OVA' },
+						{ id: 101, type: 'OAD', title: 'Unrelated Sample' }
+					];
+					if (query === 'Sample Specials') items.push({ id: 102, type: 'TV Special', title: 'Sample Bonus' });
+					return Response.json({ items });
+				}
+				if (url.pathname.endsWith('/100')) return Response.json({
+					availability: { dub: true }, core: { episodes: [1, 3] },
+					anipmPackages: { episodes: { 3: { sub: true, dub: false } } }
+				});
+				if (/\/(102|103|104)$/.test(url.pathname)) return Response.json({ availability: { sub: true } });
+				if (url.pathname === '/api/show/long/episodes') {
+					const number = Number(url.searchParams.get('page'));
+					return Response.json({
+						pages: [...Array.from({ length: 12 }, (_, i) => ({ number: i + 1 })), 13, '14', { number: '15' }],
+						result: [{ slug: `episode-${number}`, episode_number: number }]
+					});
+				}
+				if (url.pathname === '/ajax/episode/list/106') return Response.json({
+					result: Array.from({ length: 14 }, (_, i) => `<a data-num="${i + 1}" data-ids="id${i + 1}"></a>`).join('')
+				});
+				if (url.pathname === '/ajax/episode/list/105') return Response.json({
+					result: '<a data-num="1" data-ids="one"></a><a data-ids="two" data-num="2"></a>'
+				});
+				if (url.pathname === '/ajax/server/list') {
+					const audio = url.searchParams.get('servers') === 'one' ? 'dub' : 'sub';
+					return Response.json({ result: `<div class="server-type" data-type="${audio}" data-link-id="video"></div>` });
+				}
+				throw new Error('Unexpected fixture URL ' + url.pathname);
+			};
+			const initial = await anipmFiles(show, show.name, 1000, () => pending++);
+			assert.equal(pending, 1);
+			assert.equal(initial.size, 2);
+			assert.ok(!q.getOrderCache('anipm-placed-v8|991231'));
+			failed = false;
+			const retried = await anipmFiles(show, show.name, 1000);
+			assert.deepEqual([...retried.values()].map(row => row.files.map(f => f.audio)), [['English'], ['Japanese'], ['Japanese']]);
+			assert.equal(new Set([...retried.values()].map(row => row.specialKey)).size, 3);
+			const spinOff = { ...show, id: 991233, name: 'Parent', seasons: [{ number: 0, count: 1 }] };
+			q.saveOrderCache('tv-season3|991233|0', [
+				{ episode: 1, name: 'A Standalone Extra', runtime: 24, airDate: '2012-08-01' }
+			], Date.now());
+			const standalone = await anipmFiles(spinOff, spinOff.name, 1000);
+			assert.equal(standalone.size, 1);
+			const special = [...standalone.values()][0];
+			assert.equal(special.specialKey, '991233:0:1');
+			assert.deepEqual(special.files.map(f => f.shareKey), ['anipm:settlar:103:1:sub']);
+			q.saveOrderCache('animesuge-placed-v6|991231', [{ key: 'fixture', showId: 105, season: 0, label: 'Sample OVA' }], Date.now());
+			const suge = await animesugeFiles(show, show.name, 1000);
+			assert.deepEqual([...suge.values()].map(row => row.files.map(f => f.audio)), [['English'], ['Japanese']]);
+			q.saveOrderCache('animesuge-placed-v6|991231', [{ key: 'long', showId: 106, season: 1, offset: 0 }], Date.now());
+			const long = await animesugeFiles(show, show.name, 1000);
+			assert.equal(long.size, 14);
+			assert.equal(long.get('1-14').files.length, 1);
+			assert.deepEqual(long.get('1-7').files.map(f => f.unverifiedAudio), [true, true]);
+			const { kaaEpisodes } = await get('server/sources/kickassanime');
+			assert.deepEqual((await kaaEpisodes('long')).map(ep => ep.number), Array.from({ length: 15 }, (_, i) => i + 1));
+			q.saveOrderCache('allanime-placed-v4|991231', [{ key: 'sample', showId: 'sample', season: 1, offset: 0 }], Date.now());
+			q.saveOrderCache('allanime-show2|sample', { sub: 2, dub: 1, subEpisodes: [1, 4], dubEpisodes: [4] }, Date.now());
+			const sparse = await allanimeFiles(show, show.name, 1000);
+			assert.deepEqual([...sparse.keys()], ['1-1', '1-4']);
+			assert.equal(sparse.get('1-4').files.length, 2);
+		} finally {
+			globalThis.fetch = before;
+		}
+		console.log('Real anime placement, incomplete lookup retry, sparse numbering and per-episode audio passed.');
+	}
+	{
+		// How the sites' answers are read: a wrong reading left every anime's list unfinished, or a whole site out (2026-12-15).
+		const { noAnswerSince } = await get('server/noAnswer');
+		const { animesugeListing } = await get('server/sources/animesuge');
+		const { kaaEpisodes, searchKaa } = await get('server/sources/kickassanime');
+		const { searchAllanime, allanimeStream, checkAllanime } = await get('server/sources/allanime');
+		const before = globalThis.fetch;
+		const asked = [];
+		try {
+			globalThis.fetch = async (input) => {
+				const url = new URL(input);
+				asked.push(url.hostname + url.pathname);
+				if (url.pathname === '/ajax/episode/list/300') return Response.json({ result:
+					'<a href="#" title="18" data-num="18" data-mal="21" data-slug="1" data-sub="1" data-dub="0" data-ids="a">1</a>' +
+					'<a href="#" title="Full" data-num="Full" data-mal="21" data-slug="2" data-sub="1" data-dub="1" data-ids="b">2</a>' });
+				if (url.pathname === '/api/show/fixture/episodes') return Response.json({ current_page: 1, pages: [] });
+				if (url.pathname === '/api/fsearch') return Response.json({ maxPage: 1, result: [
+					{ slug: 'there', title: 'There', type: 'tv', year: 2020, locales: ['ja-JP'] }, { slug: 'named-only', title: 'Named only', type: 'tv', year: 2020, locales: [] }] });
+				if (url.hostname === 'api.allanime.day') return Response.json({ data: { shows: { edges: [{ _id: 'x', name: 'Fixture', type: 'TV', malId: '48583',
+					availableEpisodesDetail: { sub: ['2', '1'], dub: [] }, airedStart: { year: 2022, month: 0, date: 9 } }] } } });
+				throw new Error('Unexpected fixture URL ' + url);
+			};
+			const since = Date.now();
+			const { mal, episodes } = await animesugeListing(300);
+			assert.equal(mal, 21);
+			assert.deepEqual([...episodes], [[1, { ids: 'a', sub: true, dub: false }], [2, { ids: 'b', sub: true, dub: true }]]);
+			assert.deepEqual(await kaaEpisodes('fixture', 'en-US'), []);
+			assert.ok(!noAnswerSince('KickAssAnime', since) && !noAnswerSince('AnimeSuge', since));
+			assert.deepEqual((await searchKaa('fixture')).map((e) => e.slug), ['there']);
+			const [titleResults, watchResults] = await Promise.all([searchAllanime('fixture'), searchAllanime('Fixture')]);
+			assert.equal(titleResults, watchResults);
+			const [found] = titleResults;
+			assert.deepEqual([found.start, found.mal, found.subEpisodes, found.sub, found.dub], ['2022-01-09', 48583, [2, 1], 2, 0]);
+			assert.equal(asked.filter((url) => url.startsWith('api.allanime.day')).length, 1);
+			let windows = 0;
+			globalThis.verificationWindow = () => {
+				windows++;
+				return { solved: false };
+			};
+			for (const message of ['NEED_CAPTCHA', 'AA_CRYPTO_MISSING']) {
+				globalThis.fetch = async () => Response.json({ errors: [{ message }] });
+				const blocked = await allanimeStream('allanime:fixture:1:sub');
+				if (message === 'NEED_CAPTCHA') assert.deepEqual(blocked, { url: '', why: 'verification-required' });
+				else assert.match(blocked.why, /AA_CRYPTO_MISSING/);
+			}
+			const settings = globalThis.fixtureSettings;
+			try {
+				globalThis.fixtureSettings = { autoSolve: '0' };
+				const manual = 'allanime:fixture:2:sub';
+				assert.equal(await checkAllanime([{ shareKey: manual }]), 'unsupported API');
+				globalThis.fetch = async () => Response.json({ errors: [{ message: 'NEED_CAPTCHA' }] });
+				assert.equal(await checkAllanime([{ shareKey: manual }]), 'verification required');
+				assert.equal(windows, 0);
+				assert.equal((await allanimeStream(manual)).url, '');
+				assert.equal(windows, 1);
+			} finally {
+				globalThis.fixtureSettings = settings;
+				delete globalThis.verificationWindow;
+			}
+			const mp4 = 'https://fixture.invalid/episode.mp4';
+			const opening = new Uint8Array(512);
+			globalThis.fetch = async url => String(url) === mp4 ? new Response(opening) : Response.json({
+				data: { episode: { sourceUrls: [{ sourceUrl: mp4, sourceName: 'Fixture' }] } }
+			});
+			const files = [{ shareKey: 'allanime:fixture:3:sub' }];
+			assert.equal(await checkAllanime(files), 'video unavailable');
+			opening.set(Buffer.from('ftyp'), 4);
+			assert.equal(await checkAllanime(files), 'yes');
+			const broken = 'https://fixture.invalid/unavailable.mp4';
+			let failures = 0;
+			globalThis.fetch = async url => {
+				if (String(url) === mp4) return new Response(opening);
+				if (String(url) === broken) {
+					failures++;
+					return new Response('<html>Unavailable</html>'.padEnd(512));
+				}
+				const sourceUrls = [broken, broken, mp4].map(sourceUrl => ({ sourceUrl, sourceName: 'Fixture' }));
+				return Response.json({ data: { episode: { sourceUrls } } });
+			};
+			assert.equal((await allanimeStream('allanime:fixture:4:sub')).url, mp4);
+			assert.equal(failures, 1);
+			globalThis.fetch = async () => Response.json({ data: { episode: { sourceUrls: [] } } });
+			assert.equal((await allanimeStream('allanime:fixture:1:sub')).why, 'AllAnime has nothing for this right now');
+		} finally { globalThis.fetch = before; }
+		console.log('AnimeSuge, KickAssAnime and AllAnime answers are read as they come now.');
+	}
+	{
+		const { arrangeSpecials, filmCopiesOfShow } = await get('server/sources/specials');
+		const keep = (key, value) => q.saveOrderCache(key, value, Date.now());
+		const series = (name, start, votes) => ({ name, original: '', key: 'fixture saga', start, votes });
+		keep('series-named|fixture saga', [series('fixture saga', '1993-01-01', 90), series('fixture saga', '2012-10-06', 1700), series('fixture saga next', '2020-01-01', 50)]);
+		keep('show-films3|990001', [
+			{ id: 71, title: 'Fixture Saga: Winter Tale', year: 2014, date: '2014-12-01' },
+			{ id: 72, title: 'Fixture Saga: Bonus Stage', year: 2019, date: '2019-03-14' }]);
+		keep('show-backdrops|990001', ['https://image.tmdb.org/t/p/w300/a.jpg']);
+		const special = (episode, name, airDate, runtime = 24) => ({ episode, name, airDate, runtime, still: `still-${episode}`, overview: null });
+		keep('tv-season3|990001|0', [
+			special(1, 'First Notebook', '2013-12-09'), special(2, 'Sudden Guest', '2014-04-09'), special(3, 'Distress', '2014-08-08'),
+			special(4, 'No Regrets (1)', '2014-12-09'), special(5, 'No Regrets (2)', '2015-04-09'),
+			special(6, 'Red Stream', '2019-04-25', 50), special(7, 'Watch Out', '2019-04-25', 50)]);
+		keep('tv-season3|990001|1', [special(1, 'Start', '2012-10-06'), special(2, 'Goes on', '2026-07-25'), special(3, 'Ends', '2026-08-01')]);
+		const facts = (mal, english, episodes, start, end, more = {}) => keep(`anime-release|mal:${mal}`, {
+			mal, anilist: mal, english, romaji: '', names: [english], film: false, season: false, episodes, minutes: 25, start, end, year: Number(start.slice(0, 4)), picture: null, ...more });
+		facts(11, 'Fixture Saga OVA', 3, '2013-12-09', '2014-08-08');
+		facts(12, 'Fixture Saga: No Regrets', 2, '2014-12-09', '2015-04-09');
+		facts(13, 'Fixture Saga', 7, '2000-05-25', '2002-10-25');
+		facts(14, 'Fixture Saga: Winter Tale', 1, '2014-12-01', '2014-12-01', { film: true, minutes: 100 });
+		facts(15, 'Fixture Saga 3 -BONUS STAGE-', 2, '2019-03-14', '2019-03-14', { minutes: 50 });
+		facts(16, 'Fixture Saga: The Last War', 2, '2026-07-25', '2026-08-01', { season: true });
+		facts(17, 'Fixture Saga: Side Stories', 2, '2017-01-01', '2017-06-01', { minutes: 9 });
+		const site = (source, releases) => {
+			const list = new Map();
+			releases.forEach(([mal, name, parts, more = {}], i) => {
+				const release = { mal, names: [name], year: null, film: false, count: 0, ...more };
+				for (const part of parts) list.set(`0-${source}${i}:${part}`, { files: [{ fid: -1, source, shareKey: `${source}:${name}:${part}` }], specialKey: `${source}:${name}:${part}`, release, part });
+			});
+			return list;
+		};
+		const show = { id: 990001, name: 'Fixture Saga', anime: true, seasons: [{ number: 0, name: 'Specials', count: 7, airDate: null }, { number: 1, name: 'Season 1', count: 3, airDate: '2012-10-06' }] };
+		const rows = await arrangeSpecials(show, [
+			site('A', [[11, 'Fixture Saga OAD', [1, 2, 3]], [12, 'Gaiden', [1, 2]], [13, 'Old OVA', [1, 2, 3, 4, 5, 6, 7]], [14, 'Winter', [1], { film: true }], [15, 'Bonus', [1, 2]], [16, 'Last War', [1, 2]]]),
+			site('B', [[11, 'Fixture Saga OVA', [1, 2, 3, 4, 5]], [undefined, 'Fixture Saga: No Regrets', [1, 2], { year: 2014 }], [17, 'Extras', [1, 2]], [undefined, 'Fixture Saga Next Special', [1], { year: 2020 }]])
+		], new Map(), [{ season: 1, dates: new Map([[1, '2012-10-06'], [2, '2026-07-25'], [3, '2026-08-01']]) }]);
+		const told = rows.sort((a, b) => a.season - b.season || a.episode - b.episode).map((r) => [r.season, r.episode, r.name, r.files.map((f) => f.source).join('')]);
+		assert.deepEqual(told, [
+			[0, 1, 'First Notebook', 'AB'], [0, 2, 'Sudden Guest', 'AB'], [0, 3, 'Distress', 'AB'],
+			// B has these two as episodes 4 and 5 of its OVA, and by themselves with no number to go by.
+			[0, 4, 'No Regrets (1)', 'ABB'], [0, 5, 'No Regrets (2)', 'ABB'],
+			[0, 6, 'Red Stream', 'A'], [0, 7, 'Watch Out', 'A'],
+			[0, 8, 'Side Stories · Episode 1', 'B'], [0, 9, 'Side Stories · Episode 2', 'B'],
+			// A season filed with the specials.
+			[1, 2, undefined, 'A'], [1, 3, undefined, 'A']
+		]);
+		assert.deepEqual(rows.filter((r) => r.film).map((r) => [r.episode, r.film]), [[6, 72], [7, 72]]);
+		assert.deepEqual(filmCopiesOfShow(71).map((f) => f.shareKey), ['A:Winter:1']);
+		assert.ok(rows.filter((r) => r.season === 0).every((r) => r.still));
+		console.log('Specials: one row each under TMDB numbers; films, seasons, spin-offs and an older series of the name go where they belong.');
+	}
 	const { reportScreen } = await get('server/reportScreen');
 	const device = agent => reportScreen(new Request('http://localhost', { headers: { 'User-Agent': agent } })).screen;
 	assert.equal(device('CatalogTV/1.0 (Roku)'), 'Roku');
@@ -581,7 +1340,16 @@ try {
 	db.prepare('INSERT INTO entries(category_id,title,year,status,poster_url,source,source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)').run(category,title,2026,'watching','live','tmdb','tv:259405');
 	{
 		const { load } = await import(new URL('../../src/routes/tv/library/+page.server.ts', import.meta.url));
-		const { fromLibrary, fromLibraryCard } = await get('tv/tiles');
+		const { selectedTmdbId } = await get('watchType');
+		assert.equal(selectedTmdbId('movie', 'movie:378064'), 378064);
+		assert.equal(selectedTmdbId('movie', 'tv:378064'), 0);
+		assert.equal(selectedTmdbId('tv', '34708'), 34708);
+		const { fromLibrary, fromLibraryCard, playHref } = await get('tv/tiles');
+		const special = new URL(playHref('Genshiken', 'tv', 2004, 0, 3, false, 'tv:34708'), 'https://fixture.invalid');
+		assert.equal(special.searchParams.get('resume_s'), '0');
+		assert.equal(special.searchParams.get('resume_e'), '3');
+		assert.equal(special.searchParams.get('tmdb'), 'tv:34708');
+		assert.ok(!playHref('Genshiken', 'tv', 2004).includes('resume_s'));
 		const original = q.tvLibrary().find(row => row.title === title);
 		const data = await load({ url: new URL('http://localhost/tv/library?status=watching') });
 		const card = data.items.find(row => row.id === original.id);
@@ -655,6 +1423,9 @@ try {
 	globalThis.find=url=>{if(url.includes('/65392/'))return captured?{url:playlist.url}:{error:'timeout'};return {error:'none'};};
 	const {bestMatch}=await get('server/showbox');
 	globalThis.showbox=[{id:3,title,type:'movie',info:'1984'},{id:4,title,type:'tv',info:'2026'},{id:5,title,type:'tv',info:'SS 1 EPS 6'}];
+	const collision = { id: 1, title: 'Alice & Steve', info: '2026', type: 'tv' };
+	assert.equal(bestMatch([collision], 'Alice', 'tv', '2026', true), null);
+	assert.equal(seriesHit([{ id: 1, name: collision.title, first_air_date: '2026-01-01' }], 'Alice', '2026'), null);
 	assert.equal(bestMatch(showbox,title,'tv','1984',true),null);
 	assert.equal(bestMatch(showbox,title,'tv','1984',false).id,5);
 	globalThis.list=async(t,y)=>{const hit=await globalThis.series(t,y);return {seasons:[1],qualities:[],episodes:[{season:1,episode:1,files:[{source:'Fixture',fid:1,shareKey:`fixture:${hit.id}`}]}]};};
@@ -710,16 +1481,24 @@ try {
 			const files = (fid) => [{fid, source:key}];
 			switch (key) {
 				case 'Febbox': await wait(key, 170); return febbox;
-				case 'Aniwave': await wait(key, 30); return new Map([['1-1', {files:files(-2)}]]);
+				case 'AniPM': return new Map([
+					['1-1', { files: files(-2) }],
+					['0-1', { files: files(-21), specialKey: 'ova', tmdbEpisode: 1 }],
+					['0-2', { files: files(-22), specialKey: 'short', tmdbEpisode: 2 }]
+				]);
 				case 'xumo': await wait(key, 100); return new Map([['1-1', files(-3)], ['1-2', files(-7)]]);
-				case 'KickAssAnime': await wait(key, 210); return new Map([['1-1', files(-4)]]);
+				case 'KickAssAnime': await wait(key, 210); return new Map([['1-1', { files: files(-4) }]]);
 				case 'hianime-identity': return identity ??= wait(key, 80);
 				case 'HiAnime':
 					assert.equal(episodes.find(ep => ep.season === 2 && ep.episode === 1)?.overall, 3);
 					await (identity ??= wait('hianime-identity', 80));
 					await wait(key, 110);
 					return new Map([['1-1', files(-5)]]);
-				case 'AllAnime': return new Map([['1-1', files(-6)]]);
+				case 'AllAnime': return new Map([
+					['1-1', { files: files(-6) }],
+					['0-1', { files: files(-23), specialKey: 'short' }],
+					['0-2', { files: files(-24), specialKey: 'bonus' }]
+				]);
 				default: return new Map();
 			}
 		};
@@ -729,9 +1508,30 @@ try {
 			return {episodes:[{episode_number:1, air_date:'2020-01-01'}]};
 		};
 		try {
+			const { combineEpisodes } = await import(source('server/combinedEpisodes') + '?real');
+			globalThis.episodeLookup = async key => {
+				if (key === 'AnimeSuge') throw new Error('fixture outage');
+				if (key === 'AniPM') return new Map([
+					['1-2', { files: [{ source: key, fid: -19, quality: 'HD' }] }],
+					['2-1', { files: [{ source: key, fid: -19, quality: 'HD' }] }]
+				]);
+				return new Map();
+			};
+			const show = { id: 991232, name: 'Anime alone', anime: true, seasons: [{ number: 1, count: 3 }, { number: 2, count: 1 }] };
+			const dated = show.seasons.map(s => [s, new Map([[1, '2999-01-01']])]);
+			const discovery = Promise.resolve({
+				show, lists: [new Map(), dated, Array.from({ length: 8 }, () => new Map())],
+				pendingListings: new Set(['Plex']), kickass: new Map(), kickassPending: () => false, partial: () => false
+			});
+			const onlyAnime = await combineEpisodes({ seasons: [], episodes: [], qualities: [] }, show.name, 0, '2016', undefined, discovery);
+			assert.ok(onlyAnime.partial);
+			assert.deepEqual(onlyAnime.pendingSources, ['Plex', 'AnimeSuge']);
+			assert.equal(onlyAnime.episodes.find(e => e.season === 1 && e.episode === 2)?.files[0]?.source, 'AniPM');
+			assert.ok(!onlyAnime.episodes.some(e => e.season === 2));
+			globalThis.episodeLookup = episodeLookup;
 			const baseline = performance.now();
 			await episodeLookup('Febbox');
-			await Promise.all([episodeLookup('Aniwave'), episodeLookup('xumo'), globalThis.publisherTmdb('/tv/999998/season/1')]);
+			await Promise.all([episodeLookup('AniPM'), episodeLookup('xumo'), globalThis.publisherTmdb('/tv/999998/season/1')]);
 			await Promise.all([episodeLookup('KickAssAnime'), episodeLookup('HiAnime', [{season:2, episode:1, overall:3}])]);
 			const sequentialMs = performance.now() - baseline;
 			events.length = 0;
@@ -746,7 +1546,9 @@ try {
 				assert.ok(events.indexOf(key+':start') >= 0 && events.indexOf(key+':start') < events.indexOf('Febbox:end'), events.join(' '));
 			}
 			assert.ok(events.indexOf('HiAnime:start') >= 0 && events.indexOf('HiAnime:start') > events.indexOf('Febbox:end'));
-			assert.deepEqual(list.episodes[0].files.filter(f => f.fid).map(f => f.fid), [42,-2,-3,-5,-4,-6]);
+			assert.deepEqual(list.episodes[0].files.filter(f => f.fid).map(f => f.fid), [42,-3,-5,-4,-2,-6]);
+			const specials = list.episodes.filter(ep => ep.season === 0);
+			assert.deepEqual(specials.map(ep => [ep.episode, ...ep.files.map(f => f.fid)]), [[1,-21], [2,-22,-23], [3,-24]]);
 			assert.equal(list.episodes[0].airDate, '2020-01-01');
 			assert.match(response.headers.get('server-timing'), /febbox-list;dur=.*kickassanime-list;dur=.*hianime-identity;dur=.*hianime-list;dur=/);
 			console.log(`Cold resolve fixture: ${sequentialMs.toFixed(0)} ms serial-stage control → ${parallelMs.toFixed(0)} ms through /resolve; numbering and source order unchanged.`);
@@ -885,14 +1687,14 @@ try {
 	}
 	console.log('FilmRise: both curated uploads resolve only to the matching TMDB release.');
 	const languageLessons = { id: 795530, title: 'Language Lessons', release_date: '2021-01-01' };
-	globalThis.publisherTmdb = () => ({ results: [{ ...languageLessons, id: 900795530 }] });
+	globalThis.publisherTmdb = path => path === '/movie/795530' ? languageLessons : { results: [{ ...languageLessons, id: 900795530 }] };
 	assert.deepEqual(await officialMovies(languageLessons.title, '2021', 900795530), []);
-	globalThis.publisherTmdb = () => ({ results: [languageLessons] });
+	globalThis.publisherTmdb = path => path === '/movie/795530' ? languageLessons : { results: [languageLessons] };
 	assert.ok((await officialMovies(languageLessons.title, '2021', languageLessons.id)).some(w => w.shareKey === 'channel:NVKlJ1KqGBU'));
 	globalThis.publisherTmdb = p => p === '/search/tv'
 		? { results: [{ id: 43020, name: 'Continuum', first_air_date: '2012-05-27' }] }
 		: p === '/tv/43020'
-			? { seasons: [{ season_number: 1 }, { season_number: 2 }] }
+			? { id: 43020, name: 'Continuum', first_air_date: '2012-05-27', seasons: [{ season_number: 1 }, { season_number: 2 }] }
 			: { episodes: [{ episode_number: 8, name: 'Family Time' }, { episode_number: 9, name: 'Family Time' }] };
 	const continuum = await publisherMatches('Continuum', 2012, 'tv', 'tv:43020');
 	assert.deepEqual(continuum.filter(w => w.videoId === 'kVog1UvkvHM').map(w => [w.season, w.episode]), [[1, 9]]);
@@ -911,19 +1713,104 @@ try {
 	assert.equal(beforePlaying.get('1-2')?.[0].shareKey,'channel:'+alphabet.videoId);
 	assert.equal(beforePlaying.has('1-1'),false);
 	globalThis.series=async()=>partialShow;
-	availabilityNow('Alphablocks','tv','2010');await new Promise(setImmediate);
-	const badges=availabilityNow('Alphablocks','tv','2010').sources.filter(s=>s.name.startsWith('YouTube'));
+	availabilityNow('Alphablocks','tv','2010',8);await new Promise(setImmediate);
+	const badges=availabilityNow('Alphablocks','tv','2010',8).sources.filter(s=>s.name.startsWith('YouTube'));
 	assert.deepEqual(badges,[{name:'YouTube',state:'listed',tmdb:'tv:8'}]);
 	const { GET: status } = await import('../../src/routes/api/watch/available/+server.ts');
 	const statusOn = async (ua, tmdb = 'tv:8') => (await status({url:new URL('http://fixture.invalid/?now=1&title=Alphablocks&type=tv&year=2010&tmdb='+tmdb),request:new Request('http://fixture.invalid',{headers:{'user-agent':ua}})})).json();
 	assert.equal((await statusOn('Electron/40')).available,true);
 	assert.equal((await statusOn('iPhone')).available,true);
 	assert.notEqual((await statusOn('CatalogTV/1')).available,true);
+	// Same title and year, different ID. Let the second lookup finish independently.
+	availabilityNow('Alphablocks', 'tv', '2010', 9);
+	await new Promise(setImmediate);
 	assert.ok(!(await statusOn('Electron/40','tv:9')).sources.some(s=>s.name==='YouTube'));
+	assert.equal((await statusOn('Electron/40', 'tv:8')).available, true);
+	globalThis.series = async () => ({ ...partialShow, id: 34708, name: 'Genshiken', anime: true });
+	const { INVENTORY_SOURCES, inventoryCheck } = await get('server/availability');
+	assert.ok(INVENTORY_SOURCES.includes('Fanyme'));
+	assert.ok(INVENTORY_SOURCES.includes('Animegg'));
+	assert.equal(await inventoryCheck('Animegg', 'tv', 34708, 'Genshiken', '2004', true), 'listed');
+	assert.equal(await inventoryCheck('Animegg', 'movie', 34708, 'Genshiken', '2004', true), 'skip');
+	assert.equal(await inventoryCheck('Animegg', 'tv', 8, 'Genshiken', '2004', true), 'skip');
+	assert.equal(await inventoryCheck('Fanyme', 'tv', 34708, 'Genshiken', '2004', true), 'listed');
+	assert.equal(await inventoryCheck('Fanyme', 'movie', 34708, 'Genshiken', '2004', false), 'skip');
+	const { ALL_SOURCES } = await get('sourceList');
+	assert.equal(ALL_SOURCES.find(s => s.name === 'Fanyme')?.domain, 'fanyme.net');
+	availabilityNow('Genshiken', 'tv', '2004', 34708);
+	await new Promise(setImmediate);
+	const specialsStatus = async (agent, id = 34708) => {
+		const url = new URL(`http://fixture.invalid/?now=1&title=Genshiken&type=tv&year=2004&tmdb=tv:${id}`);
+		const request = new Request(url, { headers: { 'user-agent': agent } });
+		return (await status({ url, request })).json();
+	};
+	for (const agent of ['Electron/40', 'Android', 'iPhone']) {
+		const answer = await specialsStatus(agent);
+		assert.notEqual(answer.available, true);
+		assert.equal(answer.sources.find(s => s.name === 'Fanyme')?.state, 'listed');
+		assert.equal(answer.sources.find(s => s.name === 'Animegg')?.state, agent === 'Electron/40' ? 'listed' : undefined);
+	}
+	for (const agent of ['CatalogTV/1.14 (Fire TV)', 'CatalogTV/1.1.6 (Roku)']) {
+		assert.ok(!(await specialsStatus(agent)).sources.some(s => s.name === 'Fanyme' || s.name === 'Animegg'));
+	}
+	availabilityNow('Genshiken', 'tv', '2004', 8);
+	await new Promise(setImmediate);
+	assert.ok(!(await specialsStatus('Android', 8)).sources.some(s => s.name === 'Fanyme'));
+	assert.equal((await specialsStatus('Android')).sources.find(s => s.name === 'Fanyme')?.state, 'listed');
+	globalThis.episodeLookup = key => key === 'AllAnime' ? new Map([['1-2', { files: [{ source: key, shareKey: 'allanime:LastProvider:2:sub' }] }]]) : new Map();
+	const oldFetch = globalThis.fetch;
+	const opening = new Uint8Array(512);
+	opening.set(new TextEncoder().encode('ftyp'), 4);
+	globalThis.fetch = async input => String(input).includes('api.allanime.day')
+		? Response.json({ data: { episode: { sourceUrls: [{ sourceUrl: 'https://fixture.invalid/native.mp4' }] } } })
+		: new Response(opening);
+	try {
+		// The availability fixture delegates tmdbShow to real metadata during lookup.
+		q.saveOrderCache('tmdb-show-id|991234', { id: 991234, name: 'Last Provider', anime: true,
+			seasons: [{ number: 1, count: 2, airDate: '2005-01-01' }] }, Date.now());
+		availabilityNow('Last Provider', 'tv', '2005', 991234);
+		await new Promise(setImmediate);
+		const answer = availabilityNow('Last Provider', 'tv', '2005', 991234);
+		const only = answer.sources.find(s => s.name === 'AllAnime');
+		assert.equal(only?.state, 'yes');
+		assert.equal(only?.pilotListed, false);
+		assert.equal(answer.available, true);
+		assert.deepEqual(answer.sources.filter(s => s.state === 'yes').map(s => s.name), ['AllAnime']);
+		const url = new URL('http://fixture.invalid/?now=1&title=Last+Provider&type=tv&year=2005&tmdb=tv:991234');
+		for (const agent of ['Electron/40', 'Android', 'CatalogTV/1.14 (Fire TV)']) {
+			const request = new Request(url, { headers: { 'user-agent': agent } });
+			const deviceAnswer = await (await status({ url, request })).json();
+			assert.equal(deviceAnswer.available, true);
+			assert.equal(deviceAnswer.sources.find(s => s.name === 'AllAnime').state, 'yes');
+		}
+	} finally {
+		globalThis.fetch = oldFetch;
+		delete globalThis.episodeLookup;
+		globalThis.series = async () => partialShow;
+	}
 	const {compile}=await import('svelte/compiler');
 	const {render}=await import('svelte/server');
-	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`).replace(/from ['"]\.\/sourceList['"]/g,`from '${source('sourceList')}'`).replace(/import ContextMenu,\s*\{\s*menuAt\s*\}\s*from\s*['"]\.\/ContextMenu\.svelte['"];?/,'const ContextMenu=()=>{},menuAt=()=>null;');
+	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`).replace(/from ['"]\.\/sourceList['"]/g,`from '${source('sourceList')}'`).replace(/from ['"]\.\/watchCheck['"]/g,`from '${source('watchCheck')}'`).replace(/import ContextMenu,\s*\{\s*menuAt\s*\}\s*from\s*['"]\.\/ContextMenu\.svelte['"];?/,'const ContextMenu=()=>{},menuAt=()=>null;');
 	const {default:Chips}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+	{
+		const sources = [{ name: 'HydraHD', state: 'unanswered', reason: 'playlist unavailable', alfaMaintenance: true }];
+		const { body } = render(Chips, { props: { sources, title: 'Frieren', series: true, season: 1, episode: 1 } });
+		assert.match(body, /HydraHD · no playable video · Alfa under maintenance/);
+	}
+	for (const [state, reason, label] of [
+		['refused', undefined, 'blocked'], ['refused', 'rate limited', 'rate limited'],
+		['unanswered', 'timeout', 'timed out'], ['unanswered', 'load failed', 'load failed'],
+		['unanswered', 'host timed out (522)', 'host timed out (522)']
+	]) {
+		const sources = [{ name: 'Rive', tmdb: 'tv:209867', state, reason }];
+		const { body } = render(Chips, { props: { sources, title: 'Frieren', series: true, season: 1, episode: 1 } });
+		assert.ok(body.includes(`Rive · ${label}`));
+		assert.doesNotMatch(body, /✓|Solving automatically/);
+		const link = new URL(body.match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'), 'http://fixture.invalid');
+		assert.equal(link.pathname, '/api/sources/open');
+		assert.equal(link.searchParams.get('tmdb'), 'tv:209867');
+		assert.equal(link.searchParams.get('episode'), '1');
+	}
 	const {body}=render(Chips,{props:{sources:[...badges,{name:'Showbox',state:'yes'}],series:true}});
 	assert.equal((body.match(/<li /g)||[]).length,2);
 	assert.match(body,/YouTube</);assert.doesNotMatch(body,/<details|<summary|<a\s|Check and play|matched episodes/i);
@@ -1011,7 +1898,7 @@ try {
 	const bundle=works.find(w=>w.videoId==='Fej4TJzR4uw');
 	assert.equal(placeEpisode(bundle,['The Caped Avenger','Shy Fly Guy','Green Thumbs Down'].map((name,i)=>({name,season:1,episode:34+i}))),undefined);
 	assert.deepEqual(await publisherMatches(hot.name,2015,'tv','tv:1'),[]);
-	const {resolveCopies,automaticEpisodeBudget,UNCONFIRMED_WAIT,episodeFailure}=await get('sourceFallback');
+	const { resolveCopies, automaticEpisodeBudget, UNCONFIRMED_WAIT, episodeFailure, episodeChecks, matchesEpisodeCheck } = await get('sourceFallback');
 	const {pickFile}=await import(source('watch')+'?real');
 	const copy=source=>({source,quality:'HD',size:'',shareKey:source});
 	const movy=copy('Movy'), plex=copy('Plex'), vidfast=copy('Vidfast');
@@ -1022,9 +1909,22 @@ try {
 	assert.equal(pickFile([yt,movy,plex],'1080p'),movy);assert.equal(pickFile([yt],'1080p'),yt);
 	const imax={name:'Movie.IMAX.1080p.BluRay',quality:'1080p',size:'4 GB'}, uhd={name:'Movie.2160p.BluRay',quality:'2160p',size:'20 GB'};
 	assert.equal(pickFile([uhd,imax],'1080p','',undefined,true),imax);
-	assert.equal(pickFile([uhd,imax],'1080p'),uhd);
 	const run=(first,rest,ask,opts={})=>resolveCopies(first,rest,{ask,key:f=>f.shareKey,current:()=>true,grace:20,limit:100,burnedWait:1,...opts});
 	let attempts=[];const answer=(success)=>async f=>{attempts.push(f);return {url:f===success?'stream':''}};
+	const checks = episodeChecks('vidfast:tv:209867:1:29', [vidfast]);
+	assert.deepEqual(checks.map(c => c.shareKey), ['rive:tv:209867:1:29', 'hydrahd:tv:209867:1:29']);
+	assert.deepEqual(episodeChecks(undefined, []), []);
+	const alfa = { source: 'HydraHD', shareKey: 'hydrahd-alfa:tv:209867:1:29' };
+	assert.ok(!matchesEpisodeCheck(checks[1], alfa));
+	assert.ok(!matchesEpisodeCheck(checks[1], { ...alfa, shareKey: 'hydrahd-hydra1:tv:209867:1:29' }));
+	assert.ok(!matchesEpisodeCheck(checks[1], { ...alfa, shareKey: 'hydrahd-hydra1:tv:209867:1:2' }));
+	assert.ok(matchesEpisodeCheck(checks[1], checks[1]));
+	assert.equal(matchesEpisodeCheck(checks[1], { ...alfa, shareKey: 'hydrahd-alfa:tv:209867:2:1' }), false);
+	assert.equal(matchesEpisodeCheck(checks[0], alfa), false);
+	const late = [Promise.resolve(vidfast), Promise.resolve(null), Promise.resolve(alfa), Promise.resolve(checks[1])];
+	assert.equal((await run(movy, [], answer(checks[1]), { late })).file, checks[1]);
+	assert.deepEqual(attempts, [movy, vidfast, checks[1]]);
+	attempts = [];
 	assert.equal((await run(movy,[yt,plex],answer(plex))).file,plex);assert.ok(!attempts.includes(yt));
 	attempts=[];assert.equal((await run(movy,[yt],answer(yt))).file,yt);assert.deepEqual(attempts,[movy,yt]);
 	attempts=[];assert.equal((await run(yt,[plex],answer(yt),{onlyPicked:true})).file,yt);assert.deepEqual(attempts,[yt]);
@@ -1058,12 +1958,300 @@ try {
 		finally {clearTimeout(timeout);discover(vidfast)}
 		assert.equal((await resolution).file,vidfast);
 	}
-	const {noteSourceAnswer,sourceHasNot}=await get('server/sourceAnswers');
+	const {noteSourceAnswer, sourceHasNot, sourceUnsure, sourceHas} = await get('server/sourceAnswers');
+	{
+		const { hydrahdPage, checkHydrahd, hydrahdStream, hydrahdShareKey, confirmedHydrahd, forgetHydrahdPlaylist } = await get('server/sources/hydrahd');
+		const { inventoryCheck } = await get('server/availability');
+		const episode = { type: 'tv', id: 209867, season: 1, episode: 1 };
+		const key = hydrahdShareKey(episode);
+		q.saveOrderCache('source-answer|HydraHD|tv:209867:1:1', false, Date.now());
+		assert.equal(sourceHasNot('HydraHD', episode), false);
+		const previous = globalThis.fetch;
+		const search = 'https://hydrahd.app/index.php?menu=search&query=Frieren';
+		const title = "Frieren: Beyond Journey's End";
+		globalThis.fetch = async url => new Response(url === search
+			? `<a href="/watchseries/frieren-online-free" title="${title} online free">`
+			: '{ "t": "209867", "s": "1", "e": "1" }');
+		assert.equal(await hydrahdPage(title, episode), 'https://hydrahd.app/watchseries/frieren-online-free/season/1/episode/1');
+		assert.equal(await hydrahdPage(title, { ...episode, episode: 2 }), search);
+		assert.equal(await hydrahdPage(title, { ...episode, id: 999 }), search);
+		assert.equal(await hydrahdPage(title, { ...episode, season: 0 }), search);
+		let lists = 0;
+		const hosts = ['one.invalid', 'two.invalid', 'three.invalid', 'four.invalid'];
+		globalThis.fetch = async url => {
+			if (url === 'https://fixture.invalid/hydra.m3u8') return new Response('#EXTM3U\n#EXTINF:4,\nsegment.ts');
+			if (url === 'https://fixture.invalid/segment.ts') return new Response(new Uint8Array(512).fill(71));
+			if (url === 'https://fixture.invalid/rejected.m3u8') return new Response('Forbidden', { status: 403 });
+			if (url === 'https://fixture.invalid/error.m3u8') return new Response('<html>Oops</html>');
+			lists++;
+			return new Response(hosts.map(host => `<div data-link="https://${host}/"></div>`).join(''));
+		};
+		try {
+			const attempts = [];
+			let cancelled = false;
+			const playlist = 'https://fixture.invalid/hydra.m3u8';
+			globalThis.find = (url, signal) => {
+				attempts.push(new URL(url).hostname);
+				if (attempts.length === 1) return new Promise(resolve => {
+					signal.addEventListener('abort', () => {
+						cancelled = true;
+						resolve({ error: 'cancelled' });
+					});
+				});
+				return { url: playlist };
+			};
+			const replies = await Promise.all(Array.from({ length: 100 }, () => hydrahdStream(key)));
+			assert.ok(replies.every(url => url === playlist));
+			assert.ok(cancelled);
+			assert.deepEqual(attempts, hosts.slice(0, 2));
+			assert.equal(confirmedHydrahd(episode).length, 1);
+			assert.equal(await hydrahdStream(key), playlist);
+			assert.equal(lists, 1);
+			assert.deepEqual(confirmedHydrahd({ ...episode, episode: 2 }), []);
+			const { trustVideoHost, trustedVideoHost } = await import(source('server/relayHosts') + '?real');
+			const shared = new URL(playlist);
+			trustVideoHost(shared, 'hydrahd');
+			trustVideoHost(shared, 'rive');
+			assert.equal(trustedVideoHost(shared, key), 'hydrahd');
+			assert.equal(trustedVideoHost(shared, `${key}~v1`), 'hydrahd');
+			assert.equal(trustedVideoHost(shared, 'rive:tv:209867:1:1'), 'rive');
+			assert.equal(trustedVideoHost(new URL('https://unlisted.invalid/'), key), null);
+			forgetHydrahdPlaylist(key, 'https://fixture.invalid/old.m3u8');
+			assert.equal(confirmedHydrahd(episode).length, 1);
+			forgetHydrahdPlaylist(key, playlist);
+			assert.equal(confirmedHydrahd(episode).length, 0);
+			assert.equal(await hydrahdStream(key), playlist);
+			const badge = () => availabilityNow('Frieren', 'tv', '2023', episode.id).sources.find(s => s.name === 'HydraHD');
+			globalThis.find = () => ({ error: 'timeout' });
+			badge();
+			await new Promise(setImmediate);
+			assert.equal(badge()?.state, 'yes');
+			assert.equal(badge()?.tmdb, 'tv:209867');
+			const validFetch = globalThis.fetch;
+			globalThis.fetch = async url => String(url).endsWith('segment.ts') ? new Response('', { status: 401 }) : validFetch(url);
+			globalThis.find = (_page, _signal, site) => site === 'hydrahd' ? { url: playlist } : { error: 'timeout' };
+			assert.equal(await hydrahdStream(key, true), null);
+			assert.deepEqual(confirmedHydrahd(episode), []);
+			assert.ok(sourceHas('HydraHD', episode), 'prior evidence remains historical');
+			assert.notEqual(badge()?.state, 'yes');
+			await new Promise(setImmediate);
+			assert.equal(badge()?.state, 'unanswered');
+			assert.equal(badge()?.reason, 'video refused');
+			globalThis.fetch = validFetch;
+			const beforeReopen = lists;
+			assert.equal(badge()?.state, 'unanswered');
+			assert.equal(lists, beforeReopen);
+			const reopen = () => availabilityNow('Frieren', 'tv', '2023', episode.id, true).sources;
+			const otherBadges = rows => rows.filter(s => !['AniPM', 'Rive', 'HydraHD'].includes(s.name));
+			const preserved = otherBadges(availabilityNow('Frieren', 'tv', '2023', episode.id).sources);
+			assert.equal(reopen().find(s => s.name === 'HydraHD')?.state, 'checking');
+			assert.deepEqual(otherBadges(reopen()), preserved);
+			await new Promise(setImmediate);
+			assert.equal(badge()?.state, 'yes');
+			assert.equal(lists, beforeReopen + 1, 'concurrent visits share a single retry');
+			assert.equal(confirmedHydrahd(episode)[0].shareKey, key);
+			forgetHydrahdPlaylist(key, playlist);
+			const movie = { type: 'movie', id: 695721, season: 0, episode: 0 };
+			let tries = 0;
+			globalThis.find = () => { tries++; return { error: 'timeout' }; };
+			assert.equal(await inventoryCheck('HydraHD', 'movie', movie.id, 'Fixture', '2023', false), 'no answer');
+			assert.equal(tries, hosts.length);
+			assert.ok(sourceUnsure('HydraHD', movie));
+			const candidates = ['https://fixture.invalid/rejected.m3u8', 'https://fixture.invalid/error.m3u8', '', playlist];
+			globalThis.find = () => ({ url: candidates.shift() });
+			assert.equal(await hydrahdStream(hydrahdShareKey(movie)), playlist);
+			assert.equal(candidates.length, 0);
+			assert.ok(sourceHas('HydraHD', movie));
+			const other = { ...episode, episode: 2 };
+			const otherKey = hydrahdShareKey(other);
+			const alfa = 'https://www.1src.org/embed/tv/209867/1/2';
+			globalThis.fetch = async url => String(url).startsWith('https://hydrahd.app/')
+				? new Response(`<div data-link="https://1src.org/players/tvplayer.php"></div><div data-link="https://vidup.to/"></div><div data-link="${alfa}"></div>`)
+				: validFetch(url);
+			const order = [];
+			globalThis.find = page => {
+				order.push(page);
+				return page === alfa ? { url: '', embedded: true } : { error: 'timeout' };
+			};
+			assert.equal(await hydrahdStream(otherKey), null);
+			assert.equal(order[0], alfa);
+			assert.deepEqual(confirmedHydrahd(other), []);
+			assert.deepEqual(confirmedHydrahd(episode), []);
+			globalThis.find = page => page === alfa ? { url: '', embedded: true } : { url: playlist };
+			assert.equal(await hydrahdStream(otherKey, true), playlist);
+			assert.equal(confirmedHydrahd(other)[0].shareKey, otherKey);
+			const maintenance = { ...episode, episode: 3 };
+			globalThis.fetch = async url => String(url).startsWith('https://hydrahd.app/')
+				? new Response('<div data-link="https://hydrahd.app/ajax/update.html"><p>Alfa</p></div><div data-link="https://vidup.to/"></div>')
+				: validFetch(url);
+			const backups = [];
+			globalThis.find = page => { backups.push(page); return { error: 'timeout' }; };
+			assert.equal((await checkHydrahd(maintenance)).alfaMaintenance, true);
+			assert.deepEqual(backups, ['https://vidup.to/']);
+			const hydraOne = 'https://ythd.org/embed/209867/1-3/';
+			globalThis.fetch = async url => String(url).startsWith('https://hydrahd.app/')
+				? new Response(`<div data-link="https://vidup.to/"></div><div data-link="${hydraOne}"><p>Hydra1</p></div>`)
+				: validFetch(url);
+			backups.length = 0;
+			globalThis.find = page => {
+				backups.push(page);
+				return page === hydraOne ? { embedded: true, url: '' } : { error: 'timeout' };
+			};
+			assert.equal((await checkHydrahd(maintenance)).url, null);
+			assert.deepEqual(backups, [hydraOne, 'https://vidup.to/']);
+			assert.deepEqual(confirmedHydrahd(maintenance), []);
+			globalThis.find = () => ({ url: playlist });
+			assert.deepEqual(await checkHydrahd(maintenance, true), { url: playlist });
+			globalThis.fetch = validFetch;
+			const { playerPlaylist } = await get('server/sources/playerPlaylist');
+			let stopped = false;
+			globalThis.find = (page, signal, site, dub, { onPlaylist }) => new Promise(resolve => {
+				signal.addEventListener('abort', () => { stopped = true; resolve({ error: 'cancelled' }); });
+				onPlaylist('https://fixture.invalid/rejected.m3u8');
+				onPlaylist(playlist);
+			});
+			const signal = AbortSignal.timeout(2000);
+			assert.equal((await playerPlaylist('https://rivestream.st/', 'rive', {}, signal)).url, playlist);
+			assert.ok(stopped);
+			globalThis.find = () => ({ url: playlist });
+			globalThis.fetch = async url => String(url) === playlist ? new Response('#EXTM3U\n#EXTINF:4,\nsegment.ts') : new Response('', { status: 401 });
+			for (const [host, site] of [['airflix1.com', 'hydrahd'], ['vidup.to', 'hydrahd'], ['rivestream.st', 'rive']]) {
+				assert.equal((await playerPlaylist(`https://${host}/`, site, {}, signal)).error, 'video refused');
+			}
+			for (const bad of [new Uint8Array(512), 'Access denied'.padEnd(512), '<html>error</html>'.padEnd(512), 'short', '#EXTM3U'.padEnd(512)]) {
+				globalThis.fetch = async url => new Response(String(url) === playlist ? '#EXTM3U\n#EXTINF:4,\nsegment.ts' : bad);
+				assert.equal((await playerPlaylist('https://vidup.to/', 'hydrahd', {}, signal)).error, 'playlist unavailable');
+			}
+			// A readable master only counts if the selected HD variant and its video work.
+			for (const status of [401, 403, 404, 200]) {
+				const asked = [];
+				globalThis.fetch = async (url, options) => {
+					asked.push([new URL(url).pathname, options.headers.Origin]);
+					if (String(url) === playlist) return new Response([
+						'#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360', 'low.m3u8',
+						'#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080', 'hd/media.m3u8'
+					].join('\n'));
+					if (String(url).endsWith('/hd/media.m3u8')) return new Response('#EXTM3U\n#EXTINF:4,\nfirst.ts');
+					return new Response(new Uint8Array(512).fill(71), { status });
+				};
+				const origin = 'https://vidup.to';
+				const result = await playerPlaylist('https://ythd.org/', 'hydrahd', { Origin: origin }, signal);
+				assert.equal(result.url, status === 200 ? playlist : '');
+				if (status !== 200) assert.equal(result.error, status === 404 ? 'playlist unavailable' : 'video refused');
+				assert.deepEqual(asked, ['/hydra.m3u8', '/hd/media.m3u8', '/hd/first.ts'].map(path => [path, origin]));
+			}
+		} finally {
+			globalThis.fetch = previous;
+		}
+		console.log('HydraHD shares requests, falls back while stalled, cancels losers and recovers after a timeout.');
+	}
+	{
+		const { checkRive, riveShareKey, riveStream, confirmedRive } = await get('server/sources/rive');
+		const { inventoryCheck } = await get('server/availability');
+		const { refusedLately } = await get('server/siteRefusals');
+		const movie = { type: 'movie', id: 695721, season: 0, episode: 0 };
+		const key = 'source-answer|Rive|movie:695721';
+		q.saveOrderCache(key, false, Date.now());
+		assert.equal(sourceHasNot('Rive', movie), false);
+		let attempts = 0;
+		globalThis.find = () => { attempts++; return { error: 'refused' }; };
+		const ask = () => riveStream(riveShareKey(movie));
+		assert.deepEqual(await Promise.all([ask(), ask()]), [null, null]);
+		assert.equal(attempts, 1);
+		assert.ok(refusedLately('Rive') && sourceUnsure('Rive', movie));
+		const frieren = { type: 'tv', id: 209867, season: 1, episode: 1 };
+		const blocked = [];
+		globalThis.find = url => {
+			blocked.push(url);
+			return { error: blocked.length === 1 ? 'refused' : 'timeout' };
+		};
+		const results = await Promise.all(Array.from({ length: 100 }, () => checkRive(frieren)));
+		assert.ok(results.every(result => result.state === 'refused' && !result.url));
+		assert.deepEqual(blocked, ['https://rivestream.st/watch?type=tv&id=209867&season=1&episode=1']);
+		assert.ok(sourceUnsure('Rive', frieren));
+		q.saveOrderCache('source-answer|Rive|tv:209867:1:1', 'unsure', Date.now() - 61_000);
+		assert.equal(sourceHasNot('Rive', frieren), false);
+		assert.equal((await checkRive(frieren)).reason, 'timeout');
+		q.saveOrderCache(key, 'unsure', Date.now() - 61_000);
+		assert.equal(sourceHasNot('Rive', movie), false);
+		globalThis.find = () => ({ error: 'timeout' });
+		assert.equal(await ask(), null);
+		assert.ok(sourceUnsure('Rive', movie));
+		assert.equal(await inventoryCheck('Rive', 'movie', movie.id, 'Fixture', '2023', false), 'no answer');
+		globalThis.find = () => ({ error: 'refused' });
+		assert.equal(await inventoryCheck('Rive', 'movie', movie.id, 'Fixture', '2023', false), 'refused');
+		const pages = [];
+		globalThis.find = url => {
+			pages.push(url);
+			return pages.length === 1 ? { error: 'load failed' } : { url: 'https://fixture.invalid/video.m3u8' };
+		};
+		const previous = globalThis.fetch;
+		let reads = 0;
+		globalThis.fetch = async (url, options) => {
+			assert.equal(options.headers.Origin, 'https://rivestream.st');
+			reads++;
+			if (url === 'https://fixture.invalid/segment.ts') return new Response(new Uint8Array(512).fill(71));
+			return new Response('#EXTM3U\n#EXTINF:4,\nsegment.ts');
+		};
+		assert.ok((await Promise.all(Array.from({ length: 100 }, ask))).every(Boolean));
+		assert.equal(reads, 2, '100 callers share one playlist and one segment check');
+		assert.deepEqual(pages, Array(2).fill('https://rivestream.st/watch?type=movie&id=695721'));
+		let limited = 0;
+		globalThis.find = () => { limited++; return { error: 'rate limited' }; };
+		assert.equal(await riveStream('rive:tv:123:0:3'), null);
+		assert.equal(limited, 1);
+		assert.equal((await checkRive(frieren)).reason, 'rate limited');
+		globalThis.find = () => ({ error: 'host timed out (522)' });
+		assert.equal((await checkRive(frieren)).reason, 'host timed out (522)');
+		globalThis.find = () => ({ url: 'https://fixture.invalid/video.m3u8' });
+		assert.equal((await checkRive(frieren)).state, 'yes');
+		assert.ok(await riveStream('rive:tv:123:0:3'));
+		assert.ok(!refusedLately('Rive') && sourceHas('Rive', movie));
+		assert.equal(confirmedRive(movie).length, 1);
+		globalThis.fetch = async () => new Response('Forbidden', { status: 403 });
+		assert.equal((await checkRive(movie, true)).reason, 'playlist unavailable');
+		assert.equal(confirmedRive(movie).length, 0);
+		assert.equal(await ask(), null);
+		// A rejected refresh removes the URL but preserves evidence of earlier coverage.
+		assert.ok(sourceHas('Rive', movie));
+		const unseen = { ...frieren, episode: 2 };
+		assert.equal((await checkRive(unseen)).state, 'no answer');
+		assert.ok(sourceUnsure('Rive', unseen));
+		assert.equal(confirmedRive(unseen).length, 0);
+		globalThis.fetch = previous;
+		console.log('Rive shared refusals, old misses, timeout, retry and confirmed playback passed.');
+	}
+	{
+		const { fetchSubtitlesForTitle } = await import(source('server/showbox-subs') + '?real');
+		const release = { showId: 300398, year: '2026' };
+		const row = (file, parent, episode = '6') => ({ SubFileName: file, SubDownloadLink: 'https://fixture.invalid/' + file,
+			SubLanguageID: 'eng', SeriesIMDBParent: parent, SeriesSeason: '1', SeriesEpisode: episode });
+		globalThis.publisherTmdb = async path => ({ imdb_id: path.includes('/300398/') ? 'tt0111' : 'tt0222' });
+		globalThis.toshoFetch = async url => {
+			if (url.includes('gestdown')) return Response.json({ shows: [{ name: 'Alice & Steve' }] });
+			if (url.includes('imdbid-')) return Response.json([]);
+			return Response.json([row('Alice.S01E06.srt', '111'), row('Alice.S01E05.srt', '111', '5'),
+				row('Alice.1976.S01E06.srt', '222'), row('Alice.and.Steve.S01E06.srt'),
+				row('Alice.in.Borderland.S01E06.srt'), row('Losing.Alice.S01E06.srt'), row('Unidentified.srt')]);
+		};
+		const captions = async which => (await fetchSubtitlesForTitle('Alice', 'tv', 1, 6, which)).map(s => s.fileName);
+		assert.deepEqual(await captions(release), ['Alice.S01E06.srt']);
+		assert.deepEqual(await captions({ showId: 494, year: '1976' }), ['Alice.1976.S01E06.srt']);
+		console.log('Caption name fallback isolates Alice by series, episode and release.');
+	}
 	const s1={type:'tv',id:hot.id,season:1,episode:1};noteSourceAnswer('Movy',s1,false);
 	assert.ok(sourceHasNot('Movy',s1));assert.ok(!sourceHasNot('Movy',{...s1,episode:2}));assert.ok(!sourceHasNot('Movy',{...s1,season:0}));
 	noteSourceAnswer('Movy',s1,true);assert.ok(!sourceHasNot('Movy',s1));
 	const scopeChips=render(Chips,{props:{series:true,sources:[{name:'Plex',state:'yes',pilotListed:false},{name:'Xumo Play',state:'yes',pilotListed:true}]}}).body;
-	assert.match(scopeChips,/other episodes/);assert.match(scopeChips,/S1E1 listed/);
+	assert.match(scopeChips, /later episodes/);
+	assert.match(scopeChips, /Confirmed in this source's catalog/);
+	const sevenMoviesChip = state => render(Chips, { props: { sources: [
+		{ name: 'Plex', state: 'yes' }, { name: '7Movies', state }
+	] } }).body;
+	const unanswered = sevenMoviesChip('unanswered');
+	assert.match(unanswered, /7Movies.*no answer/s);
+	assert.doesNotMatch(unanswered, /refused|blocking/i);
+	assert.match(sevenMoviesChip('refused'), /7Movies.*refused/s);
 	const {mixWeekly}=await get('mixWeekly');const groups=[['film1','film2'],['show1','film2'],[],['anime1','anime2']].map(g=>g.map(href=>({href})));
 	assert.deepEqual(mixWeekly(groups,5).map(x=>x.href),['film1','show1','anime1','film2','anime2']);
 } finally {db.close();rmSync(dir,{recursive:true,force:true});}

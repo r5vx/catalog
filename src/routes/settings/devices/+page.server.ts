@@ -1,9 +1,9 @@
 import { networkInterfaces, hostname } from 'node:os';
 import { fail } from '@sveltejs/kit';
 import { readSettings, setPin, pinIsSet } from '$lib/server/settings';
-import { publicNetwork } from '$lib/server/networkType';
+import { canRepairTvConnections, publicNetwork } from '$lib/server/networkType';
 import { onThisComputer } from '$lib/server/profile';
-import { phoneAddress } from '$lib/server/tailscale';
+import { canInstall, phoneAddress } from '$lib/server/tailscale';
 import type { PageServerLoad, Actions } from './$types';
 
 /**
@@ -38,9 +38,12 @@ export const load: PageServerLoad = async ({ request, getClientAddress }) => {
 		tvLayout: readSettings().tvLayout !== 'full',
 		// Not waited for: asking Windows takes ~0.75 s, and the page shows straight away.
 		publicNetwork: onComputer ? publicNetwork() : Promise.resolve(null),
+		canRepairNetwork: onComputer && canRepairTvConnections(),
 
 		// Phones: the phone app's address, and whether this page is open on the computer Catalog runs on.
-		phone: await phoneAddress(),
+		phone: await phoneAddress(onComputer),
+		canInstallTailscale: canInstall(),
+		tailscaleWithCatalog: readSettings().tailscaleWithCatalog === '1',
 		onComputer,
 
 		// Privacy: whether a PIN is asked for.

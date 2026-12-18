@@ -131,7 +131,7 @@ export function countDeletedNotes(): number {
 /** A note's words without its markup, for the preview line and for search. */
 export function plainText(html: string): string {
 	return html
-		.replace(/<(br|\/p|\/div|\/li|\/h\d)[^>]*>/gi, ' ')
+		.replace(/<(br|\/p|\/div|\/li|\/h\d|\/td|\/th|\/pre|\/blockquote)[^>]*>/gi, ' ')
 		.replace(/<[^>]*>/g, '')
 		.replace(/&nbsp;/g, ' ')
 		.replace(/&lt;/g, '<')

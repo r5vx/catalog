@@ -1,4 +1,6 @@
-import { fetchImdbId, fetchEnglishTitle } from './metadata/tmdb';
+import { fetchImdbId, fetchEnglishTitle, tmdbGet } from './metadata/tmdb';
+import { normalizeTitle } from './metadata/types';
+import { releaseParts } from '../release';
 import { slimSubtitle } from './subtitleFonts';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import xz from 'xz-decompress';
@@ -44,7 +46,11 @@ export interface SubtitleOption {
 	lastAt?: number;
 }
 
+type SubtitleRelease = { year?: string; showId?: number; name?: string; original?: string };
+
 interface OSResult {
+	SeriesIMDBParent?: string;
+	MovieName?: string;
 	IDSubtitleFile?: string;
 	SubDownloadLink?: string;
 	SubLanguageID?: string;
@@ -75,9 +81,32 @@ async function queryOS(path: string): Promise<OSResult[]> {
 }
 
 
+/** The episode number alone also matches every spin-off and remake in a text search. */
+function seriesSubtitleMatches(row: OSResult, title: string, release: SubtitleRelease, imdbId: string | null, byId: boolean) {
+	const expected = Number(imdbId?.replace(/^tt/, ''));
+	const parent = Number(String(row.SeriesIMDBParent ?? '').replace(/^tt/, ''));
+	if (expected && parent && expected !== parent) return false;
+	const names = [title, release.name, release.original].filter((s): s is string => !!s).map(normalizeTitle);
+	const quoted = /^"([^"]+)"/.exec(row.MovieName ?? '')?.[1];
+	const prefix = /^(.*?)[ ._\-]+(?:s\d{1,2}[ ._\-]*e\d+|\d{1,2}x\d+)/i.exec(row.SubFileName ?? '')?.[1];
+	const identified = byId || !!(expected && parent === expected);
+	for (const label of [quoted, prefix]) {
+		if (!label) continue;
+		const plain = normalizeTitle(label);
+		const year = / (19\d\d|20\d\d)$/.exec(plain)?.[1];
+		const base = year && !names.includes(plain) ? plain.slice(0, -5) : plain;
+		if (base !== plain && release.year && release.year !== year) return false;
+		if (names.includes(base)) continue;
+		// An ID lookup can return a localized filename, but a longer title using the query is a collision.
+		if (!identified || names.some(name => name && ` ${base} `.includes(` ${name} `))) return false;
+	}
+	return identified || !!quoted || !!prefix || names.includes(normalizeTitle(row.MovieName ?? ''));
+}
+
 async function queryGestdown(
 	title: string,
 	type: 'movie' | 'tv',
+	release: SubtitleRelease,
 	season?: number,
 	episode?: number
 ): Promise<SubtitleOption[]> {
@@ -95,10 +124,11 @@ async function queryGestdown(
 		// Only a show by the same name, not just the first answer: "ERASED" was given the subtitles of
 		// "Erased: WW2's Heroes of Color" (a friend's report, 2026-11-19). A name in brackets after it
 		// ("Reincarnated as a Sword (Tensei shitara ken deshita)", a year) doesn't count.
-		const plain = (name: string) =>
-			String(name ?? '').replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+		const plain = (name: string) => normalizeTitle(name.replace(/\([^)]*\)/g, ' ').replace(/&/g, ' and '));
 		const want = plain(title);
-		const show = shows.find((s: { name?: string }) => plain(s.name ?? '') === want);
+		const matches = shows.filter((s: { name?: string }) => want && plain(s.name ?? '') === want);
+		const show = matches.find((s: { name: string }) => release.year && releaseParts(s.name).year === release.year)
+			?? (matches.length === 1 && (!release.year || !releaseParts(matches[0].name).year) ? matches[0] : null);
 		if (!show) return [];
 		const subResp = await fetchSubtitle(
 			`${GESTDOWN_API}/subtitles/get/${show.id}/${season}/${episode}/english`,
@@ -134,6 +164,7 @@ async function fromOpenSubtitles(
 	title: string,
 	type: 'movie' | 'tv',
 	imdbId: string | null,
+	release: SubtitleRelease,
 	season?: number,
 	episode?: number
 ): Promise<SubtitleOption[]> {
@@ -195,11 +226,8 @@ async function fromOpenSubtitles(
 		}
 	};
 
-	const collectResults = (results: OSResult[]) => {
-		const matched = results.filter(matchesEpisode);
-		if (matched.length > 0) return matched;
-		return (type === 'tv' && season && episode) ? [] : results;
-	};
+	const collectResults = (results: OSResult[], byId = false) => results.filter(row => matchesEpisode(row) &&
+		(type !== 'tv' || seriesSubtitleMatches(row, title, release, imdbId, byId)));
 
 	// Asked for the one episode: asked for the whole show, OpenSubtitles gives the first hundred
 	// it has, and for a long show (Bleach, 366 episodes) the one playing is hardly ever among
@@ -215,16 +243,16 @@ async function fromOpenSubtitles(
 			queryOS(`${ep}imdbid-${numericId}${se}/sublanguageid-eng`),
 			queryOS(`${ep}imdbid-${numericId}${se}`)
 		]);
-		for (const s of collectResults(engResults)) addResult(s);
+		for (const s of collectResults(engResults, true)) addResult(s);
 		addJoined();
-		for (const s of collectResults(allResults)) addResult(s);
+		for (const s of collectResults(allResults, true)) addResult(s);
 		addJoined();
 	}
 
 	if (subs.length === 0) {
 		const titlesToTry = [title];
-		const engTitle = await fetchEnglishTitle(title, type);
-		if (engTitle) titlesToTry.push(engTitle);
+		const engTitle = type === 'tv' ? release.name : await fetchEnglishTitle(title, type);
+		if (engTitle && engTitle !== title) titlesToTry.push(engTitle);
 
 		for (const t of titlesToTry) {
 			const spaced = t.toLowerCase().replace(/[-_]/g, ' ').replace(/[^a-z0-9 ]/g, '').trim().replace(/\s+/g, '+');
@@ -280,21 +308,23 @@ export async function fetchSubtitlesForTitle(
 	title: string,
 	type: 'movie' | 'tv',
 	season?: number,
-	episode?: number
+	episode?: number,
+	release: SubtitleRelease = {}
 ): Promise<SubtitleOption[]> {
-	const key = `${title.toLowerCase()}|${type}|${season ?? 0}|${episode ?? 0}`;
+	const key = `${title.toLowerCase()}|${type}|${release.year ?? ''}|${release.showId ?? ''}|${season ?? 0}|${episode ?? 0}`;
 	const known = complete.get(key);
 	if (known && Date.now() - known.at < 60 * 60 * 1000) return known.list;
 
 	try {
-		let imdbId = await fetchImdbId(title, type);
-		if (!imdbId) imdbId = await fetchImdbId(title, type === 'tv' ? 'movie' : 'tv');
+		const imdbId = type === 'tv'
+			? release.showId ? (await tmdbGet<{ imdb_id?: string }>(`/tv/${release.showId}/external_ids`))?.imdb_id ?? null : null
+			: await fetchImdbId(title, type) ?? await fetchImdbId(title, 'tv');
 
 		// (SubDL was dropped 2026-10-20: it needed a key and added little.)
 		const answered: (SubtitleOption[] | null)[] = [null, null];
 		const asking = [
-			fromOpenSubtitles(title, type, imdbId, season, episode),
-			queryGestdown(title, type, season, episode)
+			fromOpenSubtitles(title, type, imdbId, release, season, episode),
+			queryGestdown(title, type, release, season, episode)
 		].map((p, i) => p.catch(() => []).then((list) => (answered[i] = list)));
 
 		const all = Promise.all(asking).then((lists) => {

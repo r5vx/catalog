@@ -29,7 +29,11 @@
 							<strong data-no-translate>{item.from.name}</strong>
 							{noticeSays(item)}
 						</span>
-						<span class="notif-title" data-no-translate={item.title ? '' : undefined}>{item.title || 'a title'}</span>
+						{#if item.kind === 'friend'}
+							<span class="notif-title">Accept or decline</span>
+						{:else}
+							<span class="notif-title" data-no-translate={item.title ? '' : undefined}>{item.title || 'a title'}</span>
+						{/if}
 						{#if item.note}
 							<span class="notif-note" data-no-translate>“{item.note}”</span>
 						{/if}

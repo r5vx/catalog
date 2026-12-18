@@ -7,7 +7,7 @@ import { tmdbSeasonOf } from '$lib/server/episodeOrder';
 import type { RequestHandler } from './$types';
 
 /**
- * Episode names for one season of the player's list. When Showbox splits a show into seasons
+ * Episode names for one season of the player's list (?title=&season=&before=&count=&tmdb=). When Showbox splits a show into seasons
  * TMDB doesn't have (Re:Zero: TMDB has one season of 85), `before` — how many episodes come
  * before this season — finds them by counting into TMDB's seasons instead.
  */
@@ -18,7 +18,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	const count = Number(url.searchParams.get('count')) || 0;
 
 	if (!title || !Number.isInteger(season) || season < 0) return error(400, 'Missing title or season');
-	const show = await tmdbShow(title, '');
+	// (By its number when it's known: there are two Hunter x Hunters.)
+	const show = await tmdbShow(title, '', Number(url.searchParams.get('tmdb')) || 0);
 	if (!show) return json(await fetchEpisodeNames(title, season));
 	const tmdbSeason = tmdbSeasonOf(show.id, season);
 	const namesOf = async (number: number) => Object.fromEntries(

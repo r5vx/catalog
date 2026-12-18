@@ -4,7 +4,7 @@
 	 * editor's quote and clear buttons), drawn in the text's own color like the sidebar's TabIcon.
 	 * They replaced emoji, which came in their own colors and looked out of place.
 	 */
-	let { name, size = 15 }: { name: 'pin' | 'lock' | 'history' | 'trash' | 'quote' | 'clear' | 'check' | 'bullets' | 'numbers' | 'divider'; size?: number } = $props();
+	let { name, size = 15 }: { name: 'pin' | 'lock' | 'history' | 'trash' | 'quote' | 'clear' | 'check' | 'bullets' | 'numbers' | 'divider' | 'checks' | 'link' | 'table' | 'left' | 'center' | 'right' | 'undo' | 'redo' | 'indent' | 'outdent' | 'marker' | 'code' | 'down'; size?: number } = $props();
 </script>
 
 <svg class="note-icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -45,6 +45,37 @@
 	{:else if name === 'divider'}
 		<path d="M3 12h18" />
 		<path d="M8 6h8M8 18h8" stroke-width="1.4" opacity="0.5" />
+	{:else if name === 'checks'}
+		<rect x="3" y="4" width="6" height="6" rx="1.4" stroke-width="1.6" />
+		<path d="M3.5 17l2 2 3.5-4M13 7h8M13 17h8" />
+	{:else if name === 'link'}
+		<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.3 1.3" />
+		<path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.3-1.3" />
+	{:else if name === 'table'}
+		<rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+		<path d="M3.5 10h17M3.5 15h17M12 4.5v15" />
+	{:else if name === 'left'}
+		<path d="M4 6h16M4 12h10M4 18h13" />
+	{:else if name === 'center'}
+		<path d="M4 6h16M7 12h10M5.5 18h13" />
+	{:else if name === 'right'}
+		<path d="M4 6h16M10 12h10M7 18h13" />
+	{:else if name === 'undo'}
+		<path d="M8 5L4 9l4 4" />
+		<path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3" />
+	{:else if name === 'redo'}
+		<path d="M16 5l4 4-4 4" />
+		<path d="M20 9H10a5.5 5.5 0 0 0 0 11h3" />
+	{:else if name === 'indent'}
+		<path d="M4 5h16M11 10h9M11 14h9M4 19h16M4 9.5l3 2.5-3 2.5" />
+	{:else if name === 'outdent'}
+		<path d="M4 5h16M11 10h9M11 14h9M4 19h16M7 9.5L4 12l3 2.5" />
+	{:else if name === 'marker'}
+		<path d="M9 14l-3 3v2h5l2-2M9 14l8-9 4 4-9 8zM9 14l3 3" />
+	{:else if name === 'code'}
+		<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5" />
+	{:else if name === 'down'}
+		<path d="M7 10l5 5 5-5" />
 	{/if}
 </svg>
 

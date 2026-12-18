@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			.catch(() => null);
 
 	const params = new URLSearchParams();
-	for (const name of ['title', 'type', 'season', 'episode', 'year', 'share']) {
+	for (const name of ['title', 'type', 'season', 'episode', 'year', 'share', 'tmdb']) {
 		const value = url.searchParams.get(name);
 		if (value && value !== '0') params.set(name, value);
 	}

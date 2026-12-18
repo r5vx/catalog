@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /*
  * Windows sets a network it thinks is new to Public (after a router restart or update, a new
@@ -20,6 +23,9 @@ let found: PublicNetwork | null = null;
 let checking: Promise<void> | null = null;
 
 const wanted = () => process.platform === 'win32' && process.env.CATALOG_DESKTOP === '1';
+
+/** The TV connection repair is offered only in the Windows desktop app. */
+export const canRepairTvConnections = () => wanted();
 
 function powershell(command: string): Promise<{ ok: boolean; out: string }> {
 	return new Promise((resolve) => {
@@ -62,4 +68,54 @@ export async function makePrivate(): Promise<boolean> {
 	await powershell(`Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile','-Command','${set}'`);
 	await check();
 	return !found;
+}
+
+/** Runs a short PowerShell script with Windows' permission (one UAC prompt), true when it exited cleanly. */
+async function elevatedScript(script: string): Promise<boolean> {
+	const file = join(tmpdir(), `catalog-network-${process.pid}-${Date.now()}.ps1`);
+	try {
+		writeFileSync(file, script, 'utf8');
+	} catch {
+		return false;
+	}
+	const quoted = file.replaceAll("'", "''");
+	try {
+		const answer = await powershell(
+			`$ErrorActionPreference = 'Stop'; try { $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${quoted}'; exit $p.ExitCode } catch { exit 1 }`
+		);
+		return answer.ok;
+	} finally {
+		try {
+			unlinkSync(file);
+		} catch {}
+	}
+}
+
+/**
+ * Lets Catalog.exe receive connections on Private and Domain networks: adds the inbound rule
+ * Windows Firewall needs for a TV to reach the computer. This is what a person otherwise does
+ * by hand in "Allow an app through Windows Firewall" (one Windows permission prompt).
+ */
+export async function allowThroughFirewall(): Promise<boolean> {
+	if (!wanted()) return false;
+	const exe = process.execPath.replaceAll("'", "''");
+	const script = [
+		"$ErrorActionPreference = 'Stop'",
+		`$exe = '${exe}'`,
+		'netsh.exe advfirewall firewall delete rule name="Catalog" dir=in program="$exe" | Out-Null',
+		'netsh.exe advfirewall firewall add rule name="Catalog" dir=in action=allow program="$exe" enable=yes profile=private,domain | Out-Null',
+		'if ($LASTEXITCODE -ne 0) { throw "Windows did not add the firewall rule." }',
+		'exit 0'
+	].join('\r\n');
+	return elevatedScript(script);
+}
+
+/** One button for the two things that block a TV: the firewall allow rule, and a Public Wi-Fi. */
+export async function fixTvConnections(): Promise<{ ok: boolean; step?: 'firewall' | 'private' }> {
+	if (!wanted()) return { ok: false, step: 'firewall' };
+	checkedAt = 0;
+	await publicNetwork();
+	if (!(await allowThroughFirewall())) return { ok: false, step: 'firewall' };
+	if (found && !(await makePrivate())) return { ok: false, step: 'private' };
+	return { ok: true };
 }

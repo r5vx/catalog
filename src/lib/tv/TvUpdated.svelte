@@ -153,6 +153,15 @@
 	onMount(() => {
 		const tv = tvApp();
 		if (!tv) return;
+		// Let the computer know which app version is here, for its update prompt.
+		const version = tv.appVersion?.();
+		if (typeof version === 'number') {
+			void fetch('/api/tv-client', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ version })
+			}).catch(() => {});
+		}
 		let putOff = 0;
 		try {
 			putOff = Number(localStorage.getItem(LATER)) || 0;

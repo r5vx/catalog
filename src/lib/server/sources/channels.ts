@@ -21,7 +21,7 @@ import { cachedListing, videoListing } from './videoListing';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { tmdbGet } from '../metadata/tmdb';
-import { noAnswerSince } from '../noAnswer';
+import { noAnswerSince, waitForListing } from '../noAnswer';
 import { inDesktopApp, isVideoId, keptSeconds, readIndex, settleCapture, startCapture } from '../youtube';
 
 /** The channels, by their handle. `name` is what the copy is called in the player. */
@@ -342,9 +342,9 @@ export async function channelFiles(show: TmdbShow, wait: number): Promise<Map<st
 				}
 			}
 		}
-	})().catch((e) => console.warn('[channels]', e));
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
-	return out;
+	})();
+	await waitForListing('YouTube', work, wait);
+	return new Map(out);
 }
 
 /**

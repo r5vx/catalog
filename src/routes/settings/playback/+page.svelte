@@ -423,7 +423,7 @@
 			<label class="switch-row">
 				<span class="switch-copy">
 					<span class="switch-title">Solve Cloudflare checks automatically</span>
-					<span class="switch-sub">Solves Showbox's security check in the background (including for phones and TVs). When off, title pages offer a manual button instead.</span>
+					<span class="switch-sub">Checks Showbox in the background for all devices. Skips AllAnime copies that need human verification. Turn off for manual checks.</span>
 				</span>
 				<span class="switch">
 					<input type="checkbox" checked={autoSolve} onchange={(e) => saveAutoSolve(e.currentTarget.checked)} />

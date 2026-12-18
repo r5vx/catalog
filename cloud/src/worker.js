@@ -337,6 +337,35 @@ async function befriend(env, one, other, now) {
 		env.DB.prepare('INSERT OR IGNORE INTO friends (a, b, since) VALUES (?, ?, ?)').bind(other, one, now),
 		env.DB.prepare('DELETE FROM friend_requests WHERE (from_account = ?1 AND to_account = ?2) OR (from_account = ?2 AND to_account = ?1)').bind(one, other)
 	]);
+	await forgetAskCards(env, one, other);
+	await forgetAskCards(env, other, one);
+}
+
+/** The "wants to be friends" card on `to`'s Home goes once it's answered or taken back. */
+async function forgetAskCards(env, from, to) {
+	await env.DB.prepare("DELETE FROM notifications WHERE to_account = ? AND from_account = ? AND kind = 'friend'").bind(to, from).run().catch(() => {});
+}
+
+/**
+ * `account` asks `to` to be friends: kept until they answer, with a card on their Home and word of it
+ * at once. When they had asked already, that's a yes from both. Answers whether they're friends now.
+ */
+async function askToBeFriends(env, ctx, account, to) {
+	const now = Date.now();
+	if (await env.DB.prepare('SELECT 1 FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(to, account.id).first()) {
+		await befriend(env, account.id, to, now);
+		return true;
+	}
+	const made = await env.DB.prepare('INSERT OR IGNORE INTO friend_requests (from_account, to_account, at) VALUES (?, ?, ?)').bind(account.id, to, now).run();
+	// (Asked before and still waiting: not told a second time.)
+	if (!made.meta?.changes) return false;
+	await ensureCommunityTables(env.DB);
+	await forgetAskCards(env, account.id, to);
+	await env.DB.prepare('INSERT INTO notifications (to_account, from_account, kind, tkey, title, poster, href, note, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+		.bind(to, account.id, 'friend', '', '', '', '/?cat=friends', '', now)
+		.run();
+	ringAccount(env, ctx, to, { t: 'notice', to });
+	return false;
 }
 
 /** Old leftovers go, now and then. */
@@ -589,7 +618,7 @@ async function answer(request, env, ctx) {
 	}
 
 	// `library`: this server keeps library rows (kind "entry", up to ENTRY_MOST characters each) and can list one kind.
-	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1, mangaLately: 1, lists: 1 });
+	if (is('GET', '') || is('GET', '/v1/info')) return json({ ok: true, name: 'Catalog meeting point', google: googleOn(env), library: 1, seenAll: 1, push: 1, mangaLately: 1, lists: 1, friendAsks: 1 });
 
 	// A TV with only a short code: where its computer is. Open to anyone, so it's limited per address.
 	const pairCode = path.match(/^\/v1\/pair\/(\d{6})$/);
@@ -892,6 +921,8 @@ async function answer(request, env, ctx) {
 		}
 		return bad(503, 'Try again');
 	}
+	// A friend's code asks them; they say yes or no (owner, 2026-12-16: it added both at once). `name` is
+	// only sent when they're friends now: older Catalogs say "is your friend now" whenever there is one.
 	if (is('POST', '/v1/friends/add')) {
 		const sent = await body(request);
 		if (!(await allowed(env, `code:${house.id}`, 40))) return bad(429, 'Too many tries today');
@@ -901,10 +932,9 @@ async function answer(request, env, ctx) {
 		if (!row) return bad(404, "That code isn't right, or it ran out");
 		if (await env.DB.prepare('SELECT 1 FROM friends WHERE a = ? AND b = ?').bind(account.id, row.account).first()) return bad(400, "You're friends already");
 		if (row.account === account.id) return bad(400, "That's your own code");
-		// (befriend also clears a request either had sent, which otherwise stayed waiting for an answer.)
-		await befriend(env, account.id, row.account, Date.now());
-		const friend = await env.DB.prepare('SELECT name FROM accounts WHERE id = ?').bind(row.account).first();
-		return json({ ok: true, name: friend?.name ?? '' });
+		const friends = await askToBeFriends(env, ctx, account, row.account);
+		const name = (await env.DB.prepare('SELECT name FROM accounts WHERE id = ?').bind(row.account).first())?.name ?? '';
+		return json(friends ? { ok: true, friends, name } : { ok: true, friends, asked: name });
 	}
 	/** What someone keeps from their friends (PUT /v1/privacy). */
 	const privacyOf = async (who) => {
@@ -932,7 +962,7 @@ async function answer(request, env, ctx) {
 
 	if (is('GET', '/v1/friends')) {
 		await statusTable(env.DB);
-		const [rows, asked, known] = await env.DB.batch([
+		const [rows, asked, known, sent] = await env.DB.batch([
 			env.DB.prepare(
 				'SELECT a.id, a.name, v.rev AS avatar, p.what, p.at, l.name_style, l.banner_rev, st.status, st.seen, fc.code, pv.hide_profile FROM friends f JOIN accounts a ON a.id = f.b LEFT JOIN avatars v ON v.account = a.id LEFT JOIN presence p ON p.account = f.b AND p.at > ? LEFT JOIN looks l ON l.account = a.id LEFT JOIN status st ON st.account = a.id LEFT JOIN friend_codes fc ON fc.account = a.id LEFT JOIN privacy pv ON pv.account = a.id WHERE f.a = ? ORDER BY a.name'
 			).bind(Date.now() - 3 * MINUTE, account.id),
@@ -949,7 +979,9 @@ async function answer(request, env, ctx) {
 					'AND f2.b NOT IN (SELECT account FROM privacy WHERE hide_friends = 1) ' +
 					'AND f2.b NOT IN (SELECT from_account FROM friend_requests WHERE to_account = ?1) ' +
 					'GROUP BY a.id HAVING count(DISTINCT f1.b) >= 2 ORDER BY mutual DESC, a.name LIMIT 12'
-			).bind(account.id)
+			).bind(account.id),
+			// People this account asked, who haven't answered yet.
+			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar FROM friend_requests r JOIN accounts a ON a.id = r.to_account LEFT JOIN avatars v ON v.account = a.id WHERE r.from_account = ? ORDER BY r.at DESC LIMIT 20').bind(account.id)
 		]);
 		// (Codes for friends who never made one, at most a few at a time.)
 		const codes = new Map();
@@ -962,6 +994,7 @@ async function answer(request, env, ctx) {
 				return { id: r.id, name: r.name, avatar: r.avatar ?? 0, watching, at: watching ? r.at : null, nameStyle: lookOf(r.name_style), banner: r.banner_rev ?? 0, state: stateOf(r.status, r.seen, Boolean(watching)), code: codes.get(r.id) || null };
 			}),
 			requests: asked.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0 })),
+			sent: sent.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0 })),
 			suggestions: known.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0, via: r.via, mutual: r.mutual, requested: Boolean(r.requested) }))
 		});
 	}
@@ -996,18 +1029,13 @@ async function answer(request, env, ctx) {
 		if (await env.DB.prepare('SELECT 1 FROM friends WHERE a = ? AND b = ?').bind(account.id, to).first()) return json({ ok: true, friends: true });
 		const known = await env.DB.prepare('SELECT 1 FROM friends f1 JOIN friends f2 ON f2.a = f1.b WHERE f1.a = ? AND f2.b = ? LIMIT 1').bind(account.id, to).first();
 		if (!known) return bad(403, "Only someone a friend knows can be asked");
-		const now = Date.now();
-		if (await env.DB.prepare('SELECT 1 FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(to, account.id).first()) {
-			await befriend(env, account.id, to, now);
-			return json({ ok: true, friends: true });
-		}
-		await env.DB.prepare('INSERT OR IGNORE INTO friend_requests (from_account, to_account, at) VALUES (?, ?, ?)').bind(account.id, to, now).run();
-		return json({ ok: true, friends: false });
+		return json({ ok: true, friends: await askToBeFriends(env, ctx, account, to) });
 	}
 	// Taking back a request this account made.
 	if (is('POST', '/v1/friends/unrequest')) {
 		const sent = await body(request);
 		await env.DB.prepare('DELETE FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(account.id, text(sent.to, 16)).run();
+		await forgetAskCards(env, account.id, text(sent.to, 16));
 		return json({ ok: true });
 	}
 	// Yes or no to someone who asked.
@@ -1017,7 +1045,10 @@ async function answer(request, env, ctx) {
 		const asked = await env.DB.prepare('SELECT 1 FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(from, account.id).first();
 		if (!asked) return bad(404, 'No such request');
 		if (sent.yes === true) await befriend(env, account.id, from, Date.now());
-		else await env.DB.prepare('DELETE FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(from, account.id).run();
+		else {
+			await env.DB.prepare('DELETE FROM friend_requests WHERE from_account = ? AND to_account = ?').bind(from, account.id).run();
+			await forgetAskCards(env, from, account.id);
+		}
 		return json({ ok: true });
 	}
 
@@ -1684,8 +1715,14 @@ async function answer(request, env, ctx) {
 		if (!to && !roomCode) return bad(400, 'To whom?');
 		if (to && !(to !== account.id && (await knownAs(to)))) return bad(403, 'Only friends can be sent messages');
 		if (roomCode && !(await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ?').bind(roomCode, account.id).first())) return bad(403, 'Join the room first');
-		if (!(await allowed(env, `message:${account.id}`, 600))) return bad(429, 'Enough messages for today');
 		const now = Date.now();
+		if (to && /^Watch together with me: room [A-Z0-9]{6}$/.test(said)) {
+			// Invites are whispers and ring the friend's Windows notifications, so keep a
+			// one-minute gap between them (same as the app's own guard).
+			const recent = await env.DB.prepare("SELECT max(at) AS last FROM messages WHERE from_account = ? AND to_account = ? AND at > ? AND body LIKE 'Watch together with me: room %'").bind(account.id, to, now - 60_000).first();
+			if (Number(recent?.last ?? 0)) return bad(429, 'You already invited them. Try again in a minute.');
+		}
+		if (!(await allowed(env, `message:${account.id}`, 600))) return bad(429, 'Enough messages for today');
 		const row = await env.DB.prepare('INSERT INTO messages (from_account, to_account, room, body, at) VALUES (?, ?, ?, ?, ?) RETURNING id').bind(account.id, to, to ? '' : roomCode, said, now).first();
 		// (Writing to someone counts as having read what they'd sent.)
 		if (to) await env.DB.prepare('INSERT INTO message_reads (account, other, last) VALUES (?, ?, ?) ON CONFLICT (account, other) DO UPDATE SET last = max(last, excluded.last)').bind(account.id, to, row.id).run();
@@ -1964,7 +2001,7 @@ async function answer(request, env, ctx) {
 				'a.id AS fromId, a.name AS fromName, v.rev AS fromAvatar, l.name_style ' +
 				'FROM notifications n JOIN accounts a ON a.id = n.from_account ' +
 				'LEFT JOIN avatars v ON v.account = n.from_account LEFT JOIN looks l ON l.account = n.from_account ' +
-				`WHERE n.to_account = ?${url.searchParams.get('lists') === '1' ? '' : " AND n.kind != 'list'"} ORDER BY n.at DESC LIMIT 40`
+				`WHERE n.to_account = ?${url.searchParams.get('lists') === '1' ? '' : " AND n.kind != 'list'"}${url.searchParams.get('friends') === '1' ? '' : " AND n.kind != 'friend'"} ORDER BY n.at DESC LIMIT 40`
 		).bind(account.id).all();
 		const allowed = await nameWhitelist(env.DB);
 		const items = (rows.results ?? []).map((r) => ({

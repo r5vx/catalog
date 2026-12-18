@@ -26,19 +26,29 @@ export function stripKey(title: string, type: string, season: number, episode: n
 	return `${title.trim().toLowerCase()}|${type}|${type === 'tv' ? season : 0}|${type === 'tv' ? episode : 0}|${Math.round(length / 10)}`;
 }
 
+/** Pictures past the video's end aren't its own (they're from a copy a few seconds longer). */
+function within(frames: Record<string, string>, length: number): Record<string, string> {
+	return Object.fromEntries(Object.entries(frames).filter(([t]) => Number(t) < length));
+}
+
 /** The strip kept for a video this long: its own, or one of a copy within about 10 s of it. */
 export function stripFor(title: string, type: string, season: number, episode: number, length: number): Strip {
 	const key = stripKey(title, type, season, episode, length);
-	const own = readStrip(key);
-	if (Object.keys(own.frames).length) return own;
-	for (const near of [length - 10, length + 10]) {
-		const other = readStrip(stripKey(title, type, season, episode, near));
-		if (Object.keys(other.frames).length) return { key, frames: other.frames };
+	for (const near of [length, length - 10, length + 10]) {
+		const kept = readStrip(stripKey(title, type, season, episode, near));
+		if (Object.keys(kept.frames).length) return { key, frames: within(kept.frames, length) };
 	}
-	return own;
+	return { key, frames: {} };
 }
 
-const fileFor = (key: string) => join(dir, `${createHash('sha1').update(key).digest('hex').slice(0, 24)}.json`);
+/*
+ * Until 2026-12-14 the player put the last pictures it gathered of one video under the next one's
+ * name as it moved on: Wonder Man S1E4 showed a scene in its credits that was S1E3's, and a film's
+ * two cuts got each other's. Nothing in an old file says which pictures those are, so they're made
+ * again: strips are kept under a new kind of name now, and the old files go at startup.
+ */
+const OLD_NAME = /^[0-9a-f]{24}\.json$/;
+const fileFor = (key: string) => join(dir, `${createHash('sha1').update(key).digest('hex').slice(0, 24)}.strip.json`);
 
 export function readStrip(key: string): Strip {
 	try {
@@ -75,14 +85,14 @@ export function stripSize(key: string): number {
 	}
 }
 
-/** Strips not opened for 60 days go (at startup). */
+/** Strips not opened for 60 days go (at startup), and all from before they kept apart (OLD_NAME). */
 export function clearOldStrips(): void {
 	if (!existsSync(dir)) return;
 	const cutoff = Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000;
 	for (const name of readdirSync(dir)) {
 		try {
 			const file = join(dir, name);
-			if (statSync(file).mtimeMs < cutoff) unlinkSync(file);
+			if (OLD_NAME.test(name) || statSync(file).mtimeMs < cutoff) unlinkSync(file);
 		} catch {}
 	}
 }

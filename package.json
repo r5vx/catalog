@@ -1,7 +1,7 @@
 {
 	"name": "catalog",
 	"private": true,
-	"version": "4.16.2",
+	"version": "4.17.0",
 	"type": "module",
 	"description": "Your personal library of everything you've watched.",
 	"main": "electron/main.cjs",
@@ -29,6 +29,7 @@
 	"dependencies": {
 		"@tesseract.js-data/eng": "^1.0.0",
 		"@xhayper/discord-rpc": "1.5.1",
+		"dashjs": "^5.3.0",
 		"electron-updater": "^6.8.9",
 		"jpeg-js": "^0.4.4",
 		"parse-torrent": "^11.0.24",
@@ -66,6 +67,8 @@
 			"electron/**/*",
 			"android/assets/youtube-tv.js",
 			"android/assets/twitch.js",
+			"android/assets/twitch-vaft.js",
+			"android/assets/twitch-vaft.LICENSE.txt",
 			"data/**/*",
 			"node_modules/**/*",
 			"package.json",

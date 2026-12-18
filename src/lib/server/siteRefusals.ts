@@ -110,13 +110,20 @@ export const CHECK_PAGES: Record<string, string> = {
 };
 
 /**
- * 7Movies: a firewall block on non-browser requests. Lookups go through fetch() inside a page on
- * the site (the base URL is loaded in a BrowserWindow, then the API URL is fetched from within it
- * as a same-origin XHR). Showbox can't use this: its WAF blocks in-page XHR the same as direct
- * requests, so its lookups load each URL directly in a BrowserWindow instead.
+ * Sites whose lookups go through fetch() inside a page on the site (the base URL is loaded in a
+ * BrowserWindow, then the API URL is fetched from within it as a same-origin XHR, which Cloudflare
+ * lets through). Showbox can't use this: its WAF blocks in-page XHR the same as direct requests,
+ * so its lookups load each URL directly in a BrowserWindow instead.
+ *
+ * When the base page itself gets a Cloudflare challenge, the CDP Turnstile solver auto-clicks it
+ * before the in-page fetch runs (autoSolve, added 2026-12-15).
  */
-const FETCH_VIA_PAGE: Record<string, string> = {
-	'7Movies': 'https://embed.vidrift.net/embed2/play'
+const FETCH_VIA_PAGE: Record<string, { base: string; autoSolve: boolean }> = {
+	'7Movies': { base: 'https://embed.vidrift.net/embed2/play', autoSolve: false },
+	AnimeSuge: { base: 'https://animesuge.cz/', autoSolve: true },
+	HiAnime: { base: 'https://zokoanime.video/', autoSolve: true },
+	Fanyme: { base: 'https://fanyme.net/', autoSolve: true },
+	KickAssAnime: { base: 'https://kaa.lt/', autoSolve: true }
 };
 
 /** Whether a source's lookups can be routed through the desktop app's browser. */
@@ -140,9 +147,11 @@ const sessionRefusedAt = new Map<string, number>();
  * without asking, so Watch never looked up Shrek 2's film page or Febbox link, 2026-12-03.)
  */
 function workedAgain(source: string): void {
+	const wasRefused = sessionRefusedAt.has(source);
 	sessionRefusedAt.delete(source);
 	viaSession.set(source, Date.now());
 	answeredAgain(source);
+	if (wasRefused) console.log(`[verification] ${source}: session recovered, lookups working again`);
 }
 
 /**
@@ -154,11 +163,13 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 	const refusedAt = sessionRefusedAt.get(source);
 	if (refusedAt && Date.now() - refusedAt < 60_000) return null;
 
-	const fetchBase = FETCH_VIA_PAGE[source];
-	if (fetchBase) {
-		const answer = await electronSitePageFetch(fetchBase, url, ask.headers, ask.method, ask.body);
-		if (!answer || (!answer.status && answer.error)) return null;
+	const fetchEntry = FETCH_VIA_PAGE[source];
+	if (fetchEntry) {
+		console.log(`[verification] ${source}: in-page fetch ${new URL(url).pathname} via ${new URL(fetchEntry.base).host} (autoSolve ${fetchEntry.autoSolve ? 'on' : 'off'})`);
+		const answer = await electronSitePageFetch(fetchEntry.base, url, ask.headers, ask.method, ask.body, fetchEntry.autoSolve);
+		if (!answer || !answer.status) return new Response('', { status: 502 });
 		if (answer.challenged) {
+			console.log(`[verification] ${source}: in-page fetch got challenged, session refused`);
 			viaSession.delete(source);
 			sessionRefusedAt.set(source, Date.now());
 			noteRefusal(source, true);
@@ -206,7 +217,9 @@ async function ensureAutoSolve(source: string): Promise<boolean> {
 	if (running) return running;
 
 	const work = (async () => {
+		console.log(`[verification] ${source}: auto-solving Cloudflare check on ${page}`);
 		const result = await electronAutoSolveCheck(source, page);
+		console.log(`[verification] ${source}: auto-solve ${result?.passed ? 'PASSED' : 'FAILED'}`);
 		if (result?.passed) {
 			sessionRefusedAt.delete(source);
 			viaSession.set(source, Date.now());
@@ -241,6 +254,7 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 	const sessionRoute = isSessionRoute(source);
 	const at = sessionRoute ? viaSession.get(source) : undefined;
 	if (at && Date.now() - at < SESSION_LASTS) {
+		console.log(`[verification] ${source}: using browser session for ${new URL(url).pathname}`);
 		const answer = await throughSession(source, url, ask);
 		if (answer && !refusedLately(source)) return answer;
 		// Pass expired mid-session: auto-solve once and retry through the session before refusing.
@@ -262,6 +276,7 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 		return response;
 	}
 	if (!(await isCloudflareRefusal(response))) return response;
+	console.log(`[verification] ${source}: Cloudflare blocked ${new URL(url).pathname} (${response.status}), falling back to browser session`);
 	if (!sessionRoute) {
 		noteRefusal(source);
 		return response;

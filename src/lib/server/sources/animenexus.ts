@@ -11,6 +11,7 @@
  * `electron/main.cjs`). No human check is involved. Outside the desktop app there are none.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { noteNoAnswer } from '../noAnswer';
 import { electronPageAnswer } from '../electron-fetch';
 import { fetchSubtitle } from '../subtitleFetch';
 
@@ -47,9 +48,13 @@ async function ask<T>(path: string): Promise<T | null> {
 			headers: { 'User-Agent': UA, Accept: 'application/json', Origin: SITE, Referer: `${SITE}/` },
 			signal: AbortSignal.timeout(12000)
 		});
-		if (!resp.ok) return null;
+		if (!resp.ok) {
+			if (resp.status !== 404) noteNoAnswer('Anime Nexus');
+			return null;
+		}
 		return (await resp.json()) as T;
 	} catch {
+		noteNoAnswer('Anime Nexus');
 		return null;
 	}
 }
@@ -62,12 +67,15 @@ function saved<T>(key: string, maxAge: number): T | undefined {
 export async function searchNexus(query: string): Promise<NexusShow[]> {
 	const key = `nexus-search|${query.toLowerCase()}`;
 	const known = saved<NexusShow[]>(key, 24 * HOUR);
-	if (known) return known;
+	if (known?.length) return known;
 
 	type Show = { id: string; name: string; name_alt?: string; type?: string; release_date?: string; episode_count?: number };
 	const data = await ask<{ data?: Show[] }>(`/shows?search=${encodeURIComponent(query)}&sortBy=name+asc&page=1&hasVideos=1`);
-	if (!data) return [];
-	const shows = (data.data ?? []).map((s) => ({
+	if (!Array.isArray(data?.data)) {
+		if (data) noteNoAnswer('Anime Nexus');
+		return [];
+	}
+	const shows = data.data.map((s) => ({
 		id: s.id,
 		name: s.name,
 		alt: s.name_alt ?? '',
@@ -75,24 +83,30 @@ export async function searchNexus(query: string): Promise<NexusShow[]> {
 		start: s.release_date ?? null,
 		count: s.episode_count ?? 0
 	}));
-	saveOrderCache(key, shows, Date.now());
+	if (shows.length) saveOrderCache(key, shows, Date.now());
 	return shows;
 }
 
 export async function nexusEpisodes(showId: string): Promise<NexusEpisode[]> {
 	const key = `nexus-episodes|${showId}`;
 	const known = saved<NexusEpisode[]>(key, 6 * HOUR);
-	if (known) return known;
+	if (known?.length) return known;
 
 	type Page = { data?: { id: string; number: number; slug: string }[]; meta?: { last_page?: number } };
 	const episodes: NexusEpisode[] = [];
 	for (let page = 1; page <= 20; page++) {
 		const data = await ask<Page>(`/details/episodes?id=${showId}&page=${page}&perPage=100&order=asc&fillers=true&recaps=true`);
-		if (!data) return episodes; // couldn't ask: use what there is, don't remember
-		for (const e of data.data ?? []) episodes.push({ id: e.id, number: Number(e.number), slug: e.slug });
-		if (page >= (data.meta?.last_page ?? 1)) break;
+		if (!Array.isArray(data?.data)) {
+			if (data) noteNoAnswer('Anime Nexus');
+			return episodes;
+		}
+		for (const e of data.data) episodes.push({ id: e.id, number: Number(e.number), slug: e.slug });
+		if (page >= (data.meta?.last_page ?? 1)) {
+			if (episodes.length) saveOrderCache(key, episodes, Date.now());
+			return episodes;
+		}
 	}
-	saveOrderCache(key, episodes, Date.now());
+	noteNoAnswer('Anime Nexus');
 	return episodes;
 }
 

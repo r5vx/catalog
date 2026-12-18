@@ -6,8 +6,10 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal } from '../siteRefusals';
+import { noteRefusal, REFUSING_STATUS } from '../siteRefusals';
+import { noteNoAnswer } from '../noAnswer';
 
+const ANIPM_BETA_ORIGIN = 'https://beta.cno.to';
 export const ANIPM_DOMAINS = [
 	'https://anipm.pk',
 	'https://ani.nz',
@@ -46,27 +48,36 @@ export interface AnipmItem {
 	native: string;
 	year: number | null;
 	type: string;
+	/** Its numbers on MyAnimeList and AniList, its other names, and how many episodes it has in all (0: not said). */
+	mal?: number;
+	anilist?: number;
+	names: string[];
+	count: number;
 }
+
+type AudioOptions = { sub: boolean; dub: boolean };
 
 export interface AnipmBootstrap {
 	id: number;
-	availability: { sub: boolean; dub: boolean };
+	availability: AudioOptions;
+	episodeAudio?: Map<number, AudioOptions>;
 	episodes: number[];
 	settlarSelection: string;
+	betaSlug?: string;
 }
 
 const searchCache = new Map<string, { until: number; items: AnipmItem[] }>();
-const bootCache = new Map<string, { until: number; data: AnipmBootstrap | null }>();
+const bootCache = new Map<string, { until: number; data: AnipmBootstrap }>();
 const streamCache = new Map<string, { until: number; url: string }>();
 
-async function tryDomainJson<T>(origin: string, path: string, timeoutMs = 8000): Promise<{ ok: true; data: T } | { ok: false; clientError?: boolean }> {
+async function tryDomainJson<T>(origin: string, path: string, timeoutMs = 8000): Promise<{ ok: true; data: T } | { ok: false; clientError?: boolean; refused?: boolean }> {
 	try {
 		const resp = await fetch(`${origin}${path}`, {
 			headers: { 'User-Agent': UA, Accept: 'application/json', Referer: `${origin}/` },
 			signal: AbortSignal.timeout(timeoutMs)
 		});
 		if (!resp.ok) {
-			return { ok: false, clientError: resp.status === 404 || resp.status === 400 };
+			return { ok: false, clientError: resp.status === 404 || resp.status === 400, refused: REFUSING_STATUS.has(resp.status) };
 		}
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json/i.test(ct)) return { ok: false };
@@ -89,7 +100,18 @@ async function findWorkingMirror(failedOrigin: string): Promise<string | null> {
 	return null;
 }
 
-async function anipmJson<T>(path: string): Promise<T | null> {
+// Title checks and Watch can request the same search or episode at once.
+const pendingListings = new Map<string, Promise<unknown>>();
+function anipmJson<T>(path: string): Promise<T | null> {
+	if (path.startsWith('/api/anime/settlar/session')) return requestJson<T>(path);
+	const pending = pendingListings.get(path);
+	if (pending) return pending as Promise<T | null>;
+	const request = requestJson<T>(path).finally(() => pendingListings.delete(path));
+	pendingListings.set(path, request);
+	return request;
+}
+
+async function requestJson<T>(path: string): Promise<T | null> {
 	const tried = activeSite;
 	const first = await tryDomainJson<T>(tried, path, 10_000);
 	if (first.ok) return first.data;
@@ -106,12 +128,15 @@ async function anipmJson<T>(path: string): Promise<T | null> {
 		}
 		await failoverWork;
 	}
+	let refused = first.refused;
 	if (activeSite !== tried) {
 		const retry = await tryDomainJson<T>(activeSite, path, 8000);
 		if (retry.ok) return retry.data;
 		if (retry.clientError) return null;
+		refused = retry.refused;
 	}
-	noteRefusal('AniPM');
+	if (refused) noteRefusal('AniPM');
+	else noteNoAnswer('AniPM');
 	return null;
 }
 
@@ -120,12 +145,21 @@ export async function searchAnipm(query: string): Promise<AnipmItem[]> {
 	if (!key) return [];
 	const hit = searchCache.get(key);
 	if (hit && hit.until > Date.now()) return hit.items;
-	const data = await anipmJson<{ items?: Array<{ id?: number; source?: string; slug?: string; title?: string; native?: string; year?: number | null; type?: string }> }>(
+	type Row = {
+		id?: number; source?: string; slug?: string; title?: string; native?: string; year?: number | null; type?: string;
+		malId?: number | null; anilistId?: number | null; episodeCount?: number | null; providerTitles?: string[] | null;
+	};
+	const number = (value: unknown) => (Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : undefined);
+	const data = await anipmJson<{ items?: Row[] }>(
 		`/api/anime/search?q=${encodeURIComponent(query.trim())}`
 	);
 	if (!data) return [];
-	const items: AnipmItem[] = (data.items ?? [])
-		.filter((r) => typeof r.id === 'number' && r.id > 0 && r.title)
+	if (!Array.isArray(data.items)) {
+		noteNoAnswer('AniPM');
+		return [];
+	}
+	const items: AnipmItem[] = data.items
+		.filter((r) => typeof r?.id === 'number' && r.id > 0 && typeof r.title === 'string' && r.title.trim())
 		.map((r) => ({
 			id: r.id!,
 			source: r.source === 'anilist' ? 'anilist' : 'settlar',
@@ -133,9 +167,14 @@ export async function searchAnipm(query: string): Promise<AnipmItem[]> {
 			title: String(r.title ?? ''),
 			native: String(r.native ?? ''),
 			year: typeof r.year === 'number' ? r.year : null,
-			type: String(r.type ?? '')
+			type: String(r.type ?? ''),
+			mal: number(r.malId),
+			anilist: number(r.anilistId) ?? (r.source === 'anilist' ? r.id : undefined),
+			names: (Array.isArray(r.providerTitles) ? r.providerTitles : []).filter((name) => typeof name === 'string' && name.trim()),
+			count: number(r.episodeCount) ?? 0
 		}));
-	searchCache.set(key, { until: Date.now() + 24 * HOUR, items });
+	if (items.length !== data.items.length) noteNoAnswer('AniPM');
+	else if (items.length) searchCache.set(key, { until: Date.now() + 6 * HOUR, items });
 	return items;
 }
 
@@ -154,25 +193,64 @@ export async function anipmBootstrap(
 		core?: { episodes?: Array<{ number?: number; ep?: number } | number> };
 		anipmPackages?: { episodes?: Record<string, { sub?: boolean; dub?: boolean }> };
 	}>(`/api/anime/playback-bootstrap/${source}/${id}?ep=${ep}&lang=${lang}`);
-	if (!data) {
-		bootCache.set(key, { until: Date.now() + 2 * MINUTE, data: null });
-		return null;
-	}
+	if (!data) return null;
 	const eps = new Set<number>();
-	for (const e of data.core?.episodes ?? []) {
+	const episodes = data.core?.episodes ?? [];
+	const packages = data.anipmPackages?.episodes ?? {};
+	let complete = Array.isArray(episodes) && typeof packages === 'object' && !Array.isArray(packages);
+	for (const e of Array.isArray(episodes) ? episodes : []) {
 		const n = typeof e === 'number' ? e : Number(e?.number ?? e?.ep);
-		if (Number.isFinite(n) && n > 0) eps.add(n);
+		if (Number.isSafeInteger(n) && n > 0) eps.add(n);
+		else if (!Number.isFinite(n)) complete = false;
 	}
-	for (const k of Object.keys(data.anipmPackages?.episodes ?? {})) {
-		const n = Number(k);
-		if (Number.isFinite(n) && n > 0) eps.add(n);
+	// The top-level availability describes the requested episode only. For
+	// example, Genshiken OVA adds Japanese audio on episodes 2 and 3.
+	const availability = { sub: data.availability?.sub === true, dub: data.availability?.dub === true };
+	const episodeAudio = new Map<number, AudioOptions>();
+	for (const [key, tracks] of Object.entries(packages)) {
+		const number = Number(key);
+		if (!Number.isSafeInteger(number) || number < 1) continue;
+		eps.add(number);
+		episodeAudio.set(number, {
+			sub: tracks?.sub === undefined ? availability.sub : tracks.sub === true,
+			dub: tracks?.dub === undefined ? availability.dub : tracks.dub === true
+		});
 	}
 	const result: AnipmBootstrap = {
-		id,
-		availability: { sub: Boolean(data.availability?.sub), dub: Boolean(data.availability?.dub) },
+		id, availability, episodeAudio,
 		episodes: [...eps].sort((a, b) => a - b),
 		settlarSelection: typeof data.settlarSelection === 'string' ? data.settlarSelection : ''
 	};
+	if (!complete || (!data.availability && !episodeAudio.size)) noteNoAnswer('AniPM');
+	else if (hasAnipmAudio(result)) bootCache.set(key, { until: Date.now() + 4 * HOUR, data: result });
+	return result;
+}
+
+export function hasAnipmAudio(boot: AnipmBootstrap): boolean {
+	if (boot.availability.sub || boot.availability.dub) return true;
+	return Array.from(boot.episodeAudio?.values() ?? []).some(tracks => tracks.sub || tracks.dub);
+}
+
+/** Some AniList specials have a subtitle track in AniPM's Beta player only.
+ * Keep those in the site's player so they retain its subtitle renderer. */
+export async function anipmSpecial(id: number, source: AnipmItem['source']): Promise<AnipmBootstrap | null> {
+	const boot = await anipmBootstrap(id, 1, 'sub', source);
+	if (source !== 'anilist' || (boot && hasAnipmAudio(boot))) return boot;
+	const key = `beta:${id}`;
+	const hit = bootCache.get(key);
+	if (hit && hit.until > Date.now()) return hit.data;
+	const data = await anipmJson<{
+		available?: boolean; origin?: string; path?: string; sub?: boolean; dub?: boolean; episodes?: number[];
+	}>(`/api/anime/beta-server/${id}?ep=1&lang=sub`);
+	const slug = typeof data?.path === 'string' ? data.path.match(/^\/watch\/([a-z0-9-]+)$/)?.[1] : undefined;
+	if (!data?.available || data.origin !== ANIPM_BETA_ORIGIN || !slug?.endsWith(`-${id}`) || !Array.isArray(data.episodes)) return null;
+	const episodes = data.episodes.filter(n => Number.isSafeInteger(n) && n > 0);
+	if (!episodes.length) return null;
+	const result = {
+		id, episodes, betaSlug: slug, settlarSelection: '',
+		availability: { sub: data.sub === true, dub: data.dub === true }
+	};
+	if (!hasAnipmAudio(result)) return null;
 	bootCache.set(key, { until: Date.now() + 4 * HOUR, data: result });
 	return result;
 }
@@ -190,8 +268,9 @@ export function parseAnipmShareKey(key: string): { source: 'anilist' | 'settlar'
 export function anipmCopies(
 	id: number,
 	ep: number,
-	avail: { sub: boolean; dub: boolean },
-	source: 'anilist' | 'settlar' = 'settlar'
+	avail: AudioOptions,
+	source: 'anilist' | 'settlar' = 'settlar',
+	betaSlug?: string
 ): FileOption[] {
 	const out: FileOption[] = [];
 	if (avail.sub) {
@@ -215,6 +294,14 @@ export function anipmCopies(
 			audio: 'English',
 			shareKey: anipmShareKey(id, ep, 'dub', source)
 		});
+	}
+	if (betaSlug) {
+		for (const file of out) {
+			const kind = file.audio === 'English' ? 'dub' : 'sub';
+			file.name += ' · Beta player';
+			file.quality = 'Auto';
+			file.shareKey = `anipm-beta:${betaSlug}:${ep}:${kind}`;
+		}
 	}
 	return out;
 }

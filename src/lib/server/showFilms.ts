@@ -64,12 +64,22 @@ export async function isAnimeShow(showId: number): Promise<boolean> {
 	return isAnime(show);
 }
 
+const askingFilms = new Map<number, Promise<ShowFilm[]>>();
 /** The show's films, oldest first (TMDB, three pages of its search at most). Kept a week. */
 export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
-	const cacheKey = `show-films2|${showId}`;
-	const kept = getOrderCache(cacheKey);
+	const kept = getOrderCache(`show-films3|${showId}`);
 	if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as ShowFilm[];
+	// (Its page, the player and the Specials list all ask at about the same moment.)
+	let films = askingFilms.get(showId);
+	if (!films) {
+		films = findFilms(showId).finally(() => askingFilms.delete(showId));
+		askingFilms.set(showId, films);
+	}
+	return films;
+}
 
+async function findFilms(showId: number): Promise<ShowFilm[]> {
+	const cacheKey = `show-films3|${showId}`;
 	const show = await aboutShow(showId);
 	if (!show?.name) return [];
 	const key = franchiseKey(show.name);
@@ -80,13 +90,25 @@ export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 	const today = new Date().toISOString().slice(0, 10);
 	const films = new Map<number, ShowFilm>();
 	const since = Date.now();
+	const series = await seriesNamed(key);
+	const own = normalizeTitle(show.name);
+	// A series whose name goes on from this one's has its films itself (Naruto Shippuden's aren't Naruto's).
+	const longer = series.map((s) => s.name).filter((name) => name !== own && name.startsWith(`${own} `));
+	// Films named without a ": " or "the Movie" in between: "HAIKYU!! The Dumpster Battle", "One Piece Film Red".
+	// (Not for a name of one plain word: "Monster Strike" isn't Monster's.)
+	const goesOn = key.includes(' ') || /[^\p{L}\p{N}\s]$/u.test(show.name);
+	const isOurs = (title: string) => {
+		const name = normalizeTitle(title);
+		if (longer.some((other) => name === other || name.startsWith(`${other} `))) return false;
+		return franchiseKey(title) === key || (goesOn && `${name} `.startsWith(`${key} `) && !/\b(?:ova|oad|live|stage|concert|musical|fan made|fan film)\b/.test(name));
+	};
 	for (let page = 1; page <= 3; page++) {
 		const found = await tmdbGet<Found>('/search/movie', { query: key, page: String(page) });
 		if (!found) break;
 		for (const r of found.results) {
 			if (!r.release_date || r.release_date > today) continue;
 			if (r.original_language !== 'ja' || !(r.genre_ids ?? []).includes(16)) continue;
-			if (franchiseKey(r.title) !== key) continue;
+			if (!isOurs(r.title)) continue;
 			films.set(r.id, {
 				id: r.id,
 				title: r.title,
@@ -103,24 +125,55 @@ export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 	// Several series of one name (Doraemon 1979 and 2005, Fullmetal Alchemist and Brotherhood): each
 	// film goes with the series that started last before it came out, the earliest series taking
 	// any older. Both Doraemons showed all 49 films (owner, 2026-12-06).
-	const siblings = await seriesOfName(key);
+	// Not a small spin-off, which has only the films named after it: Attack on Titan had no films at all,
+	// all of them going to its Chibi Theater and Junior High (2026-12-14).
 	const mine = show.first_air_date ?? '';
-	if (siblings.length > 1 && mine && siblings.includes(mine)) {
-		const owner = (date: string) => [...siblings].reverse().find((start) => start <= date) ?? siblings[0];
+	const starts = startsAmong(series, key);
+	if (starts.includes(mine)) {
+		const owner = (date: string) => [...starts].reverse().find((start) => start <= date) ?? starts[0];
 		list = list.filter((film) => owner(film.date) === mine);
-	}
+	} else if (series.some((s) => s.start === mine)) list = list.filter((film) => normalizeTitle(film.title).startsWith(own));
 	// (A page TMDB didn't answer: asked again next time. "No films" was kept a week.)
 	if (!noAnswerSince('TMDB', since)) saveOrderCache(cacheKey, list, Date.now());
 	return list;
 }
 
-/** First air dates (oldest first) of the Japanese animated series whose names start with `key`. */
-async function seriesOfName(key: string): Promise<string[]> {
-	const found = await tmdbGet<{ results?: { name?: string; first_air_date?: string; original_language?: string; genre_ids?: number[] }[] }>('/search/tv', { query: key });
-	const dates = (found?.results ?? [])
-		.filter((r) => r.first_air_date && r.original_language === 'ja' && (r.genre_ids ?? []).includes(16) && franchiseKey(r.name ?? '') === key)
-		.map((r) => r.first_air_date!);
-	return [...new Set(dates)].sort();
+/** `votes`: how many rated it on TMDB, which tells a series from a small spin-off. `original`: its Japanese name. */
+type Series = { name: string; original: string; key: string; start: string; votes: number };
+/** The Japanese animated series TMDB finds by a name. Kept a week. */
+async function seriesNamed(key: string): Promise<Series[]> {
+	const cacheKey = `series-named|${key}`;
+	const kept = getOrderCache(cacheKey);
+	if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as Series[];
+	type Row = { name?: string; original_name?: string; first_air_date?: string; original_language?: string; genre_ids?: number[]; vote_count?: number };
+	const found = await tmdbGet<{ results?: Row[] }>('/search/tv', { query: key });
+	if (!found) return [];
+	const series = (found.results ?? [])
+		.filter((r) => r.name && r.first_air_date && r.original_language === 'ja' && (r.genre_ids ?? []).includes(16))
+		.map((r) => ({ name: normalizeTitle(r.name!), original: normalizeTitle(r.original_name ?? ''), key: franchiseKey(r.name!), start: r.first_air_date!, votes: r.vote_count ?? 0 }));
+	saveOrderCache(cacheKey, series, Date.now());
+	return series;
+}
+
+/** When each series of a name began, oldest first: remakes, and others about as well known, but no small spin-offs. */
+function startsAmong(series: Series[], key: string): string[] {
+	const sharing = series.filter((s) => s.key === key).sort((a, b) => b.votes - a.votes);
+	const [main] = sharing;
+	return [...new Set(sharing.filter((s) => s.name === main.name || s.votes >= main.votes / 5).map((s) => s.start))].sort();
+}
+
+/** When each series of a show's name began (Doraemon: 1979 and 2005), oldest first. */
+export async function startsOfName(name: string): Promise<string[]> {
+	const key = franchiseKey(name);
+	return key ? startsAmong(await seriesNamed(key), key) : [];
+}
+
+/** The names of the series that go on from this one's: "fairy tail 100 years quest", "naruto shippuden". */
+export async function spinOffsOf(name: string): Promise<string[]> {
+	const key = franchiseKey(name);
+	const own = normalizeTitle(name);
+	if (!key) return [];
+	return (await seriesNamed(key)).filter((s) => s.name !== own && s.name.startsWith(`${own} `)).flatMap((s) => [s.name, s.original]).filter(Boolean);
 }
 
 /* ------------------------------------------------ Browse */

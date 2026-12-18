@@ -17,7 +17,7 @@
  * The Catalog server keeps the index; connected devices play the plain HLS playlist.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '$lib/server/noAnswer';
+import { noteNoAnswer, waitForListing } from '$lib/server/noAnswer';
 import { kept } from '../kept';
 import { tmdbGet } from '../metadata/tmdb';
 import type { FileOption } from '../showbox';
@@ -158,8 +158,9 @@ function readIndex(): typeof index {
 
 async function indexWithin(wait: number): Promise<typeof index> {
 	const now = readIndex();
-	if (now || !building) return now;
-	await Promise.race([building, new Promise((r) => setTimeout(r, wait))]);
+	if (now) return now;
+	if (building) await waitForListing('Tubi', building, wait);
+	if (!index) noteNoAnswer('Tubi');
 	return index;
 }
 
@@ -314,8 +315,8 @@ export async function tubiFiles(show: TmdbShow, wait: number, locked?: () => voi
 			}
 			if (out.size) break;
 		}
-	})().catch((error) => console.warn('[tubi] could not list a show:', error));
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	})();
+	await waitForListing('Tubi', work, wait);
 	return new Map(out);
 }
 

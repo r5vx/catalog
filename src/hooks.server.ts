@@ -38,6 +38,7 @@ import { lookCss, lookFontsUrl, readLook } from '$lib/look';
 import { startYouTubeForPhones } from '$lib/server/youtubePhone';
 import { noteFireTv } from '$lib/server/fireTvInstall';
 import { tellDesktopIcon } from '$lib/server/appIcon';
+import { tailscaleWithCatalog } from '$lib/server/tailscale';
 import { checkNyaaWishes } from '$lib/server/sources/nyaa';
 import { db } from '$lib/server/db';
 import { closeInventory, resumeInventory, noteUserActivity } from '$lib/server/inventory';
@@ -97,6 +98,9 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 
 	// The app icon chosen in Settings → Personalization, for the desktop app's windows and shortcuts.
 	tellDesktopIcon();
+
+	// Tailscale on with Catalog, when that's chosen in Settings → TV and phones.
+	if (!building) setTimeout(() => void tailscaleWithCatalog().catch(() => {}), 2_000).unref?.();
 
 	// What's kept to load faster stays within the limit in Settings → Library: now, and every hour.
 	tellAppItsShare();

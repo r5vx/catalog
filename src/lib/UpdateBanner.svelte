@@ -19,6 +19,9 @@
 	const RELEASES = 'https://github.com/r5vx/catalog/releases/latest';
 	let dismissed = $state(false);
 	let starting = $state(false);
+	type TvAppUpdate = { kind: 'Roku' | 'Fire TV'; name: string; address: string; version: number; newest: number };
+	let tvUpdates = $state<TvAppUpdate[]>([]);
+	let tvChecked = false;
 	// Plain variables, not state: when the effect below read them, every finished check (no
 	// update) set them back and started another straight away — hundreds a second, forever.
 	let polling = false;
@@ -65,6 +68,13 @@
 			const state = payload.state;
 			offer = payload.offer ?? null;
 			failed = payload.failed ?? null;
+			if ((offer || failed) && !tvChecked) {
+				tvChecked = true;
+				void fetch('/api/tv-app-updates')
+					.then((answer) => (answer.ok ? answer.json() : null))
+					.then((answer: { updates?: TvAppUpdate[] } | null) => { tvUpdates = answer?.updates ?? []; })
+					.catch(() => {});
+			}
 
 			if (offer || failed) return 'found';
 			if (state?.status === 'none' || state?.status === 'error') return 'none';
@@ -128,6 +138,11 @@
 			<button type="button" class="btn" onclick={notNow}>Not now</button>
 			<button type="button" class="btn quiet" onclick={never}>Don't ask again</button>
 		</span>
+		{#if tvUpdates.length}
+			<div class="tv-update">
+				<a class="tv-link" href="/settings/devices?tab=tv">Update the TV app too: <span data-no-translate>{tvUpdates.map((tv) => `${tv.name}${tv.name.toLowerCase().includes(tv.kind.toLowerCase()) ? '' : ` (${tv.kind})`}`).join(', ')}</span></a>
+			</div>
+		{/if}
 	</div>
 {/if}
 
@@ -178,5 +193,19 @@
 	.quiet:hover {
 		background: var(--surface-2);
 		color: var(--ink);
+	}
+
+	.tv-update {
+		flex-basis: 100%;
+		border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+		padding-top: 8px;
+		font-size: 0.82rem;
+	}
+
+	.tv-link {
+		color: var(--accent);
+		font-weight: 600;
+		text-decoration: underline;
+		text-underline-offset: 2px;
 	}
 </style>

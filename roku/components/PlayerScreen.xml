@@ -17,6 +17,7 @@
     <script type="text/brightscript" uri="pkg:/components/look.brs" />
     <children>
         <Rectangle width="1920" height="1080" color="0x000000FF" />
+        <Timer id="bufferLimit" duration="25" repeat="false" />
         <Video id="video" width="1920" height="1080" enableUI="true" notificationInterval="1" />
         <!-- Captions: the words twice, a dark copy just behind for a shadow (or a dark box behind). -->
         <Group id="captions" visible="false">

@@ -9,3 +9,23 @@ export const noteNoAnswer = (site: string): void => void silent.set(site, Date.n
 
 /** Whether `site` failed to answer anyone since `since`: an empty lookup from then says nothing. */
 export const noAnswerSince = (site: string, since: number): boolean => (silent.get(site) ?? 0) >= since;
+
+/** Preserve rows collected before a deadline, but never treat the snapshot as
+ * a complete listing. A late result can warm the provider's own cache. */
+export async function waitForListing<T>(site: string, work: Promise<T>, wait: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<undefined>(resolve => {
+		timer = setTimeout(() => {
+			noteNoAnswer(site);
+			resolve(undefined);
+		}, wait);
+	});
+	try {
+		return await Promise.race([work, deadline]);
+	} catch {
+		noteNoAnswer(site);
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+}

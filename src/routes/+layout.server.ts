@@ -24,12 +24,8 @@ import type { LayoutServerLoad } from './$types';
 let browseWarmed = false;
 
 /** On a phone, with more than one person in the house: who this device watches as. */
-function whoIsWatching(request: Request, getClientAddress: () => string) {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	if (onThisComputer(request.headers, address)) return null;
+function whoIsWatching(local: boolean) {
+	if (local) return null;
 	const profiles = listProfiles();
 	if (profiles.length < 2) return null;
 	return profiles.find((one) => one.id === currentProfile()) ?? null;
@@ -39,6 +35,11 @@ function whoIsWatching(request: Request, getClientAddress: () => string) {
 export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies, url }) => {
 	// TV preview can select a different profile on the same device.
 	void url.pathname;
+	let address = '';
+	try {
+		address = getClientAddress();
+	} catch {}
+	const local = onThisComputer(request.headers, address);
 	const settings = readSettings();
 	const seen = cookies.get(WHATS_NEW_SEEN);
 	const updateCard = whatsNewCard(seen);
@@ -81,6 +82,8 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		// The profile's language (Settings → Language): the root layout translates the page with it.
 		language: languagePrefs(),
 		playbackProfile: currentProfile(),
+		checkTailscale: settings.tailscaleWithCatalog === '1' && process.env.CATALOG_DESKTOP === '1' &&
+			!cookies.get('catalog_tv_preview') && local,
 		discordPresence: !cookies.get('catalog_tv_preview') && discordAvailable(request, getClientAddress) ? discordPreference() : null,
 		onlineMe,
 		// The status beside My profile (online, away, dnd, invisible).
@@ -116,7 +119,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		// A background or picture logo friends' "Try their look" doesn't have yet: the page sends a smaller copy (src/lib/lookPictures.ts).
 		lookShare: online ? lookPicturesToShare(settings) : [],
 		showboxSignin: showboxSignin(),
-		whoIsWatching: whoIsWatching(request, getClientAddress),
+		whoIsWatching: whoIsWatching(local),
 		// After an update: a few lines once per device (WhatsNewCard.svelte).
 		whatsNew: updateCard
 	};

@@ -40,7 +40,7 @@
 		}
 		const box = button?.getBoundingClientRect();
 		if (!box) return;
-		const width = Math.min(280, window.innerWidth - 32);
+		const width = Math.min(310, window.innerWidth - 32);
 		if (wide) {
 			// The sidebar's is at the bottom of the screen: up from the dot.
 			place = `left:${Math.max(16, box.left - 12)}px;bottom:${window.innerHeight - box.top + 8}px;width:${width}px`;
@@ -94,9 +94,10 @@
 
 {#if wide}
 	<!-- The sidebar: a button that says the status, under "My profile" (the dot on the picture shows it too). -->
-	<button type="button" class="status-pill" bind:this={button} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+	<button type="button" class="status-button" bind:this={button} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
 		<span class="dot {status}" aria-hidden="true"></span>
 		<span>{current.name}</span>
+		<svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" /></svg>
 	</button>
 {:else}
 	<button
@@ -112,12 +113,30 @@
 {/if}
 {#if open}
 	<div class="status-menu" role="menu" bind:this={menuEl} style={place}>
+		<p class="menu-label" aria-hidden="true">Set your status</p>
 		{#each OPTIONS as option (option.value)}
 			<button type="button" role="menuitemradio" aria-checked={option.value === status} class:chosen={option.value === status} onclick={() => choose(option.value)}>
-				<span class="dot {option.value}" aria-hidden="true"></span>
+				<span class="glyph" aria-hidden="true">
+					<svg viewBox="0 0 20 20">
+						{#if option.value === 'online'}
+							<circle cx="10" cy="10" r="7.5" fill="var(--status-online)" />
+						{:else if option.value === 'away'}
+							<path d="M12.9 2.9a7.2 7.2 0 1 0 5 10.8A5.9 5.9 0 0 1 12.9 2.9z" fill="var(--status-away)" />
+						{:else if option.value === 'dnd'}
+							<circle cx="10" cy="10" r="7.5" fill="var(--status-dnd)" />
+							<path d="M6.5 10h7" stroke="var(--paper)" stroke-width="2.1" stroke-linecap="round" />
+						{:else}
+							<circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--status-offline)" stroke-width="1.8" />
+							<circle cx="10" cy="10" r="2.4" fill="var(--status-offline)" />
+						{/if}
+					</svg>
+				</span>
 				<span class="words">
 					<span class="option-name">{option.name}</span>
 					{#if option.note}<span class="option-note">{option.note}</span>{/if}
+				</span>
+				<span class="check" aria-hidden="true">
+					{#if option.value === status}<svg viewBox="0 0 16 16"><path d="M3 8.4l3.2 3.2L13 4.8" /></svg>{/if}
 				</span>
 			</button>
 		{/each}
@@ -162,29 +181,44 @@
 		background: var(--status-online);
 	}
 
-	/* The sidebar's button: a pill with the dot, the status and a little arrow. */
-	.status-pill {
+	/* The sidebar's button: a quiet ghost control with the dot, the status and a small chevron. */
+	.status-button {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
 		justify-self: start;
-		padding: 3px 10px;
-		border: 1px solid var(--rule);
-		border-radius: 100px;
-		background: var(--surface);
+		min-height: 28px;
+		padding: 0 6px;
+		margin: 1px 0 0 -6px;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
 		font-size: 0.78rem;
+		line-height: 1;
 		cursor: pointer;
+		transition: background 0.14s ease, color 0.14s ease;
 	}
-	.status-pill:hover,
-	.status-pill[aria-expanded='true'] {
-		border-color: var(--rule-firm);
+	.status-button:hover,
+	.status-button[aria-expanded='true'] {
+		background: var(--surface-2);
 		color: var(--ink);
 	}
-	.status-pill .dot {
+	.status-button .dot {
 		width: 8px;
 		height: 8px;
+	}
+	.status-button .chev {
+		width: 10px;
+		height: 10px;
+		margin-left: 1px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.7;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		opacity: 0.8;
 	}
 
 	.status-menu {
@@ -192,9 +226,18 @@
 		z-index: 3000;
 		padding: 6px;
 		border: 1px solid var(--rule);
-		border-radius: var(--radius);
+		border-radius: 12px;
 		background: var(--surface);
 		box-shadow: var(--shadow);
+	}
+	.menu-label {
+		margin: 0;
+		padding: 5px 10px 6px;
+		color: var(--ink-faint);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.11em;
+		text-transform: uppercase;
 	}
 
 	.status-menu button {
@@ -202,20 +245,23 @@
 		align-items: flex-start;
 		gap: 10px;
 		width: 100%;
-		padding: 8px 10px;
+		padding: 8px 9px;
 		border: 0;
-		border-radius: var(--radius-sm);
+		border-radius: 8px;
 		background: none;
 		color: var(--ink);
 		font: inherit;
 		text-align: left;
 		cursor: pointer;
 	}
-	.status-menu button .dot { margin-top: 5px; }
 	.status-menu button:hover { background: var(--hover); }
 	.status-menu button.chosen { background: var(--accent-bg); }
 
-	.words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-	.option-name { font-size: 0.9rem; font-weight: 600; color: var(--ink); }
-	.option-note { font-size: 0.78rem; line-height: 1.35; color: var(--ink-faint); }
+	.glyph { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px; }
+	.glyph svg { display: block; width: 20px; height: 20px; }
+	.words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+	.option-name { font-size: 0.88rem; font-weight: 600; line-height: 1.25; color: var(--ink); }
+	.option-note { font-size: 0.75rem; line-height: 1.4; color: var(--ink-soft); }
+	.check { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--accent); }
+	.check svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>

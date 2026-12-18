@@ -1,7 +1,7 @@
 /**
- * Getting a 7Movies or Movy copy onto this computer before it's played (episodeDownloads.ts says
- * why: their servers are slow over pieces nobody has asked for yet, and the newest episode of a
- * show is exactly that).
+ * Getting a copy onto this computer before it's played (episodeDownloads.ts says why: 7Movies' and
+ * Movy's servers are slow over pieces nobody has asked for yet, and the newest episode of a show is
+ * exactly that).
  *
  * Asked three ways: the player, for the episode after the one playing; the new-episode check, the
  * moment a new episode can be played (newEpisodes.ts), kept until it's watched; and a title's
@@ -12,6 +12,8 @@
  */
 import { downloadAhead, downloadKindOf, stopAhead } from './episodeDownloads';
 import { ownFetch } from './ownFetch';
+import { whatWillPlay, type SoundWanted } from './playlistChoice';
+export { whatWillPlay, type SoundWanted } from './playlistChoice';
 
 /** This server's own address for a playlist, as a path ownFetch can ask for. */
 const pathOf = (address: string) => {
@@ -26,60 +28,55 @@ async function text(path: string): Promise<string> {
 	return answer.ok ? answer.text() : '';
 }
 
+type How = {
+	/** When it may be deleted if nobody has played it (else the usual six hours). */
+	keepUntil?: number;
+	/** A title preview can be replaced while its playlist is loading. */
+	wanted?: () => boolean;
+	/** Only this many pieces from its start. */
+	most?: number;
+	/** A Showbox copy (a Febbox share key and a file number): only the next episode the player asks for, or `start`. */
+	showbox?: boolean;
+	/** Nothing of the video, only what it needs before its first piece (Showbox's: showboxKept.ts). */
+	start?: boolean;
+	sound?: SoundWanted;
+	/** The tallest picture the player will take (a 4K file playing as 1080p). */
+	height?: number;
+};
+
 /**
- * Starts downloading a copy (`shareKey` + `fid`, as the player names it): the quality the player
- * picks (the highest H.264 one; the highest of any when it has none) and its sound track when
- * that's separate. `keepUntil`: when it may be deleted if nobody has played it (else the usual six
- * hours). Answers with the copies' names being downloaded, none if it couldn't be started.
+ * Starts downloading a copy (`shareKey` + `fid`, as the player names it): the picture the player
+ * picks and its sound track when that's separate. Answers with the copies' names being downloaded,
+ * none if it couldn't be started.
  */
-export async function downloadCopyAhead(shareKey: string, fid: number, keepUntil = 0, most = 0, showbox = false): Promise<string[]> {
-	// Showbox's copies (a Febbox share key and a file number) only when the player asks for the next
-	// episode, never from a page being looked at: that would spend Febbox's allowance on browsing.
+export async function downloadCopyAhead(shareKey: string, fid: number, { keepUntil = 0, most = 0, showbox = false, start = false, sound, height, wanted }: How = {}): Promise<string[]> {
+	// (Never Showbox's from a page being looked at: that would spend Febbox's allowance on browsing.)
 	const isShowbox = showbox && fid > 0 && !downloadKindOf(shareKey);
 	if (!shareKey || !fid || (!downloadKindOf(shareKey) && !isShowbox)) return [];
 	const started: string[] = [];
+	const take = async (address: string, loaded?: string): Promise<void> => {
+		const copy = copyOf(address);
+		const list = loaded ?? await text(pathOf(address)).catch(() => '');
+		if (!copy || !list.includes('#EXTINF')) return;
+		// Its opening file, which the player asks for before anything else.
+		const opening = /#EXT-X-MAP:[^\n]*URI="([^"]+)"/.exec(list)?.[1];
+		if (isShowbox && opening) await ownFetch(pathOf(opening), { signal: AbortSignal.timeout(60_000) }).then((r) => r.arrayBuffer());
+		if (start || (wanted && !wanted())) return;
+		downloadAhead(copy, keepUntil, most);
+		started.push(copy);
+	};
 	try {
 		const stream = (await (await ownFetch(`/api/watch/stream?share_key=${encodeURIComponent(shareKey)}&fid=${fid}${isShowbox ? '&ahead=1' : ''}`, { signal: AbortSignal.timeout(120_000) })).json()) as { url?: string };
-		// (Showbox comes back as Febbox's own address when there's no room: nothing to download then.)
+		// (Showbox comes back as Febbox's own address when it's held to 360p: nothing to download then.)
 		if (!stream.url || !stream.url.startsWith('/api/watch/relay')) return [];
-		let playlist = pathOf(stream.url);
-		let list = await text(playlist);
+		const playlist = pathOf(stream.url);
+		const list = await text(playlist);
 		// A choice of qualities: the one the player picks.
 		if (list && !list.includes('#EXTINF')) {
-			const lines = list.split('\n');
-			type Choice = { address: string; bandwidth: number; avc: boolean };
-			let best: Choice | null = null;
-			for (let i = 0; i < lines.length; i++) {
-				const info = lines[i];
-				if (!info.startsWith('#EXT-X-STREAM-INF')) continue;
-				const codecs = /CODECS="([^"]*)"/.exec(info)?.[1] ?? '';
-				const avc = !codecs || /avc1/.test(codecs);
-				const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(info)?.[1] ?? 0);
-				const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
-				if (!address) continue;
-				if (!best || (avc && !best.avc) || (avc === best.avc && bandwidth > best.bandwidth)) best = { address, bandwidth, avc };
-			}
-			if (!best) return [];
-			// Its sound, where that's a track of its own: the one that plays first.
-			const sounds = lines.filter((l) => l.startsWith('#EXT-X-MEDIA') && /TYPE=AUDIO/.test(l) && /URI="/.test(l));
-			const sound = sounds.find((l) => /DEFAULT=YES/.test(l)) ?? sounds[0];
-			const soundAddress = sound ? /URI="([^"]*)"/.exec(sound)?.[1] : '';
-			if (soundAddress) {
-				const soundCopy = copyOf(soundAddress);
-				const soundList = await text(pathOf(soundAddress)).catch(() => '');
-				if (soundCopy && soundList.includes('#EXTINF')) {
-					downloadAhead(soundCopy, keepUntil, most);
-					started.push(soundCopy);
-				}
-			}
-			playlist = pathOf(best.address);
-			list = await text(playlist);
-		}
-		const copy = copyOf(playlist);
-		if (copy && list.includes('#EXTINF')) {
-			downloadAhead(copy, keepUntil, most);
-			started.push(copy);
-		}
+			const picked = whatWillPlay(list, sound, height);
+			if (!picked) return [];
+			await Promise.all([take(picked.picture), picked.sound ? take(picked.sound) : null]);
+		} else await take(playlist, list);
 	} catch {
 		// Not now: it plays the usual way when it comes.
 	}
@@ -93,19 +90,48 @@ export async function downloadCopyAhead(shareKey: string, fid: number, keepUntil
  */
 let looked: { key: string; copies: Promise<string[]> } | null = null;
 /** The first three minutes or so (pieces are about six seconds). */
-const START_PIECES = 30;
+export const START_PIECES = 30;
 /** Looked at for this long first: a highlight passing over a row of shows starts nothing. */
 const RESTED_MS = 3000;
 
-export function downloadLikelyAhead(shareKey: string, fid: number): void {
+export function stopLikelyAhead(): void {
+	const before = looked;
+	looked = null;
+	void before?.copies.then(copies => {
+		if (looked?.key !== before.key) copies.forEach(stopAhead);
+	}).catch(() => {});
+}
+
+export function downloadLikelyAhead(shareKey: string, fid: number, movie = false): void {
 	const key = `${shareKey}:${fid}`;
 	if (looked?.key === key) return;
-	const before = looked;
+	stopLikelyAhead();
 	const rested = new Promise<void>((resolve) => setTimeout(resolve, RESTED_MS));
 	const mine: { key: string; copies: Promise<string[]> } = {
 		key,
-		copies: rested.then((): Promise<string[]> | string[] => (looked === mine ? downloadCopyAhead(shareKey, fid, 0, START_PIECES) : []))
+		copies: rested.then(async () => {
+			if (looked !== mine) return [];
+			const copies = await downloadCopyAhead(shareKey, fid, {
+				most: START_PIECES, height: movie ? 1080 : undefined, wanted: () => looked === mine
+			});
+			if (!copies.length && looked === mine) looked = null;
+			return copies;
+		})
 	};
 	looked = mine;
-	void before?.copies.then((copies) => copies.forEach(stopAhead)).catch(() => {});
+}
+
+/** The copies whose playlists were asked for lately (a page opened again doesn't ask again). */
+const readied = new Map<number, number>();
+
+/**
+ * A Showbox video likely to be played next (its page is open): its link, its playlists and their
+ * opening files, so Play goes straight to the first piece. None of the video itself.
+ */
+export function readyShowboxStart(shareKey: string, fid: number, height?: number): void {
+	const now = Date.now();
+	if (!shareKey || !(fid > 0) || now - (readied.get(fid) ?? 0) < 30 * 60_000) return;
+	readied.set(fid, now);
+	if (readied.size > 200) readied.delete(readied.keys().next().value!);
+	void downloadCopyAhead(shareKey, fid, { showbox: true, start: true, height });
 }

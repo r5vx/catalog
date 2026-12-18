@@ -39,6 +39,8 @@ sub init()
     m.capBox = m.top.findNode("capBox")
     m.capText = m.top.findNode("capText")
     m.capShadow = m.top.findNode("capShadow")
+    m.bufferLimit = m.top.findNode("bufferLimit")
+    m.bufferLimit.observeField("fire", "onBufferLimit")
     m.cueTimer = m.top.findNode("cueTimer")
     m.cueTimer.observeField("fire", "showCue")
     m.capPoll = m.top.findNode("capPoll")
@@ -74,7 +76,10 @@ sub init()
 end sub
 
 sub start()
+    m.movieSeconds = 0.0
+    m.movieMarked = false
     params = m.top.params
+    m.seriesId = text(params.tmdb)
     if params.live = true then
         playLive(params)
     else if text(params.replay) <> "" then
@@ -99,7 +104,13 @@ end sub
 ' Asks Catalog what to play: the copy, its address, and where to start (/api/roku/play).
 sub load(title as String, kind as String, year as String, season as Integer, episode as Integer, fromStart as Boolean, fresh = false as Boolean)
     m.fromStart = fromStart
-    if not fresh then m.retried = false
+    m.bufferLimit.control = "stop"
+    if not fresh then
+        m.retried = false
+        m.stalledSource = ""
+    end if
+    oldPlan = m.plan
+    sameEpisode = oldPlan <> invalid and text(oldPlan.title) = title and text(oldPlan.type) = kind and text(oldPlan.season) = text(season) and text(oldPlan.episode) = text(episode)
     m.plan = invalid
     m.skipsAsk = invalid
     m.steps = []
@@ -114,9 +125,14 @@ sub load(title as String, kind as String, year as String, season as Integer, epi
         showWaiting(loc("Loading…"))
     end if
     m.asking = { title: title, type: kind, year: year, season: season, episode: episode }
+    if m.seriesId <> "" then m.asking.tmdb = m.seriesId
     if fresh then m.asking.refresh = "1"
-    m.capByHand = -1
-    m.capPicked = -1
+    if m.stalledSource <> "" then m.asking.skipSource = m.stalledSource
+    ' A fresh-link or other-source retry is the same episode: a caption picked by hand stays picked.
+    if not sameEpisode then
+        m.capByHand = -1
+        m.capPicked = -1
+    end if
     ' A source picked in the menu, for this episode or film only.
     if m.wantCopy <> invalid then
         m.asking.fid = text(m.wantCopy.fid)
@@ -142,6 +158,8 @@ sub onPlan(event as Object)
     end if
     plan = answer.data
     m.plan = plan
+    m.moviePosition = -1
+    if plan.tmdbId <> invalid then m.seriesId = text(plan.tmdbId)
     content = CreateObject("roSGNode", "ContentNode")
     content.url = plan.url
     content.streamFormat = plan.format
@@ -154,6 +172,7 @@ sub onPlan(event as Object)
         name = name + "  ·  S" + text(plan.season) + " E" + text(plan.episode)
         if plan.episodeName <> "" then name = name + "  ·  " + plan.episodeName
     end if
+    if text(plan.warning) <> "" then name = name + "  ·  " + text(plan.warning)
     content.title = name
     ' Preview pictures while fast-forwarding and rewinding: the computer's (/api/roku/bif).
     if plan.bif <> invalid then
@@ -176,6 +195,7 @@ sub onPlan(event as Object)
     ' Captions are drawn here, not by the Roku (its own were in capitals, in its own style).
     if m.captionsBefore = invalid then m.captionsBefore = m.video.globalCaptionMode
     m.video.globalCaptionMode = "Off"
+    m.bufferLimit.control = "start"
     m.video.control = "play"
     m.video.setFocus(true)
     m.saver.control = "start"
@@ -219,6 +239,10 @@ sub loadCaptions()
     plan = m.plan
     if plan = invalid or m.capOff then return
     query = { title: plan.title, type: plan.type, year: text(plan.year), season: text(plan.season), episode: text(plan.episode), copy: text(plan.copy), from: Int(m.video.position).ToStr() }
+    ' Which sound is actually selected (anime starts in Japanese): the computer must hear that
+    ' track, not the audio stream's default, when it times captions.
+    query.lang = currentTrackLanguage()
+    if plan.type = "tv" then query.tmdb = m.seriesId
     if plan.source = "Showbox" then
         query.fid = text(plan.fid)
     else
@@ -376,6 +400,7 @@ sub showMenu(level as String)
             acts.Push("next")
         end if
         if plan <> invalid and plan.source <> invalid then hint = loc("Playing from ") + text(plan.source) + ". Back closes the menu."
+        if plan <> invalid and text(plan.warning) <> "" then hint = text(plan.warning)
     else if level = "captions" then
         m.menuTitle.text = loc("Captions")
         lines.Push(loc("Off"))
@@ -458,6 +483,19 @@ function currentTrack() as String
     return text(m.video.currentAudioTrack)
 end function
 
+function currentTrackLanguage() as String
+    tracks = m.video.availableAudioTracks
+    if tracks = invalid then return ""
+    cur = currentTrack()
+    for each one in tracks
+        if text(one.Track) = cur then
+            if text(one.Language) <> "" then return text(one.Language)
+            return text(one.Name)
+        end if
+    end for
+    return ""
+end function
+
 function trackName(track as String) as String
     tracks = m.video.availableAudioTracks
     if tracks = invalid then return loc("Main")
@@ -518,11 +556,17 @@ sub onMenuPick()
         closeMenu()
         m.wantCopy = copy
         m.retryAt = Int(m.video.position)
+        if text(copy.cut) <> text(m.plan.cut) then
+            m.movieSeconds = 0.0
+            m.retryAt = 0
+            m.fromStart = true
+        end if
         saveProgress()
         load(m.plan.title, m.plan.type, text(m.plan.year), m.plan.season, m.plan.episode, true)
     else if Left(act, 5) = "track" then
         tracks = m.video.availableAudioTracks
         m.video.audioTrack = tracks[Mid(act, 6).ToInt()].Track
+        if not m.capOff and m.plan <> invalid and m.plan.subtitles <> invalid then loadCaptions()
         showMenu("main")
     end if
 end sub
@@ -616,16 +660,41 @@ sub playLive(params as Object)
     m.played = false
 end sub
 
+' A player can stay at 33% without a Video error. Try adaptive playback once,
+' then ask Catalog for a different source for this same episode.
+sub onBufferLimit()
+    if m.top.closing or m.planAsk <> invalid or m.plan = invalid then return
+    state = m.video.state
+    if state <> "buffering" and state <> "loading" then return
+    plan = m.plan
+    at = Int(m.video.position)
+    if m.steps.Count() > 0 then
+        m.steps = [m.steps[m.steps.Count() - 1]]
+        if fallBack() then return
+    end if
+    if m.stalledSource = "" then
+        m.stalledSource = plan.source
+        m.retryAt = at
+        m.wantCopy = invalid
+        load(plan.title, plan.type, text(plan.year), plan.season, plan.episode, m.fromStart, true)
+        return
+    end if
+    m.saver.control = "stop"
+    m.video.control = "stop"
+    showWaiting(loc("That can't be played right now."))
+end sub
+
 sub onState()
     if m.planAsk <> invalid or m.top.closing then return
     state = m.video.state
+    if state = "playing" or state = "paused" or state = "finished" or state = "error" then m.bufferLimit.control = "stop"
+    if state = "buffering" and m.plan <> invalid then m.bufferLimit.control = "start"
     if state = "buffering" then
         ' The Roku's player shows its own loading circle: ours goes, so there aren't two.
         m.waiting.visible = false
     else if state = "playing" then
         m.played = true
         m.waiting.visible = false
-        m.retried = false
         if m.japanese = true and not m.audioPicked then pickJapanese()
         if m.live <> invalid and not m.liveNoted then
             m.liveNoted = true
@@ -667,14 +736,17 @@ end sub
 sub pickJapanese()
     m.audioPicked = true
     tracks = m.video.availableAudioTracks
-    if tracks = invalid then return
-    for each track in tracks
-        language = LCase(text(track.Language))
-        if language = "jpn" or language = "ja" or Instr(1, LCase(text(track.Name)), "japan") > 0 then
-            m.video.audioTrack = track.Track
-            return
-        end if
-    end for
+    if tracks <> invalid then
+        for each track in tracks
+            language = LCase(text(track.Language))
+            if language = "jpn" or language = "ja" or Instr(1, LCase(text(track.Name)), "japan") > 0 then
+                m.video.audioTrack = track.Track
+                exit for
+            end if
+        end for
+    end if
+    ' The first caption ask went out before the sound was switched; ask again for the chosen track.
+    if not m.capOff and m.plan <> invalid and m.plan.subtitles <> invalid then loadCaptions()
 end sub
 
 ' Intro, recap and credits (/api/roku/skips: the same as Catalog's player has them).
@@ -690,10 +762,27 @@ sub onSkips(event as Object)
     if answer.ok then m.skips = answer.data.segments
 end sub
 
+' Count only continuous playback, as in the web player.
+sub trackMovie(at as Float)
+    if m.movieMarked or m.plan.libraryEntryId = invalid then return
+    if m.video.state <> "playing" then
+        m.moviePosition = -1
+        return
+    end if
+    elapsed = at - m.moviePosition
+    if m.moviePosition >= 0 and elapsed > 0 and elapsed < 3 then m.movieSeconds = m.movieSeconds + elapsed
+    m.moviePosition = at
+    length = m.video.duration
+    if length < 600 or at < length * 0.95 or m.movieSeconds < length * 0.7 then return
+    m.movieMarked = true
+    api("/api/entries", {}, "ignore", "PATCH", { id: m.plan.libraryEntryId, action: "complete", fromPlayback: true })
+end sub
+
 ' As Catalog's player on a TV: an intro, a recap or the credits skipped by themselves (unless the story
 ' goes on over the song), the last credits going on to the next episode; otherwise a Skip button.
 sub onPosition()
     at = m.video.position
+    if m.plan <> invalid and m.plan.type = "movie" then trackMovie(at)
     if m.skips = invalid or m.skips.Count() = 0 or m.video.state <> "playing" then return
     segment = invalid
     for each one in m.skips
@@ -791,6 +880,7 @@ sub saveProgress()
 end sub
 
 sub onClosing()
+    m.bufferLimit.control = "stop"
     saveProgress()
     m.planAsk = invalid
     m.capAsk = invalid
@@ -922,7 +1012,9 @@ function fallBack() as Boolean
     if at > 0 then content.playStart = at
     if at <= 0 and one.start > 0 then content.playStart = one.start
     m.played = false
+    m.video.control = "stop"
     m.video.content = content
+    if m.plan <> invalid then m.bufferLimit.control = "start"
     m.video.control = "play"
     return true
 end function

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as release from '../../src/lib/release.ts';
+import * as watchType from '../../src/lib/watchType.ts';
 import { videoFromShare } from '../../src/lib/youtubeDevice.ts';
 
 // Run with node --test scripts/dev/roku-check.mjs. Mock upstream responses, not the Roku routes.
@@ -74,17 +76,50 @@ const requestAt = (path) => {
 	return { url, request: new Request(url, { headers: { cookie, 'user-agent': 'CatalogTV/1.0 (Roku)' } }) };
 };
 
+test('Continue Watching warms and resumes the saved Alice release or requests a release choice', async () => {
+	const tiles = loadTs(new URL('../../src/lib/tv/tiles.ts', import.meta.url), {
+		'$lib/watchType': {}, '$lib/airs': {}
+	});
+	const saved = {
+		title: 'Alice', type: 'tv', season: 1, episode: 6, currentTime: 67, duration: 3000,
+		href: '/watch?title=Alice&type=tv&resume_s=1&resume_e=6', releaseYear: '2020', tmdbId: 97267
+	};
+	const rows = route('rows', {
+		'$lib/release': release,
+		'$lib/constants': { isWatched: () => false },
+		'$lib/server/db/queries': { tvLibrary: () => [] },
+		'$lib/server/nextAirs': { withNextAir: items => items },
+		'$lib/server/continueWatching': { continueWatchingWithPosters: async () => [saved, { ...saved, needsRelease: true }] },
+		'$lib/server/tvLinks': { continueTitleLink: item => item.needsRelease ? null : { source: 'tmdb', id: 'tv:97267' } },
+		'$lib/server/metadata': { browseShelves: async () => [] },
+		'$lib/server/tvBrowse': {}, '$lib/tv/tiles': tiles
+	});
+	const result = await (await rows(requestAt('/api/roku/rows'))).json();
+	const [resume, ambiguous] = result.rows[0].tiles;
+	const selection = { title: 'Alice', type: 'tv', year: '2020', tmdb: 'tv:97267', season: 1, episode: 6 };
+	assert.deepEqual(resume.warm, selection);
+	assert.deepEqual(resume.go, { place: 'play', ...selection });
+	assert.equal(ambiguous.warm, null);
+	assert.deepEqual(ambiguous.go, { place: 'search', query: 'Alice' });
+});
+
 const file = { fid: -1, source: 'Test source', shareKey: 'test:tv:42:1:1', quality: '1080p' };
 const seasonOne = { season: 1, episode: 1, files: [file] };
 const seasonTwo = { season: 2, episode: 1, files: [file] };
 
-function playback(t, { episodes = [seasonOne, seasonTwo], address = '/api/test/media.m3u8', debug, playlist } = {}) {
+const fallback = loadTs(new URL('../../src/lib/sourceFallback.ts', import.meta.url));
+const watch = loadTs(new URL('../../src/lib/watch.ts', import.meta.url), {
+	'./i18n/languages': {},
+	'./sourceFallback': fallback
+});
+
+function playback(t, { title = 'Fixture', resolved = title, tmdbId, libraryEntry, files, inCinemas, cutFid, saved = null, episodes = [seasonOne, seasonTwo], address = '/api/test/media.m3u8', debug, playlist } = {}) {
 	const fetched = [];
 	const probed = [];
 	t.mock.method(globalThis, 'fetch', async (addressToFetch, options) => {
 		const url = new URL(addressToFetch);
 		fetched.push({ url, cookie: new Headers(options.headers).get('cookie') });
-		if (url.pathname === '/api/watch/resolve') return Response.json({ title: 'Fixture', episodes: { episodes } });
+		if (url.pathname === '/api/watch/resolve') return Response.json({ title: resolved, tmdbId, libraryEntry, files, inCinemas, cutFid, shareKey: files ? 'movie-folder' : undefined, episodes: { episodes } });
 		if (url.pathname === '/api/watch/is-anime') return Response.json({ anime: false });
 		if (url.pathname === '/api/watch/stream') return Response.json({ url: address, debug });
 		if (url.pathname === '/api/watch/strip/prepare') return Response.json({});
@@ -95,8 +130,12 @@ function playback(t, { episodes = [seasonOne, seasonTwo], address = '/api/test/m
 		'$lib/youtubeDevice': { videoFromShare },
 		'$lib/server/online': { reportProblem: () => {} },
 		'$lib/server/reportScreen': { reportScreen: () => ({}) },
-		'$lib/server/db/queries': { getWatchProgress: () => null },
-		'$lib/watch': { pickFile: (files) => files[0], hasImaxLabel: () => false, isFourK: () => false, PREFERRED_QUALITY: '1080p' },
+		'$lib/server/db/queries': { getWatchProgress: () => saved },
+		'$lib/release': release,
+		'$lib/sourceFallback': fallback,
+		'$lib/server/copySharpness': { keptSharpness: () => ({}) },
+		'$lib/watchType': watchType,
+		'$lib/watch': watch,
 		'$lib/server/settings': { readSettings: () => ({}) },
 		'$lib/server/tvEpisodes': { seasonEpisodes: () => Promise.resolve([{ episode: 1, runtime: 42 }]) },
 		'$lib/server/rokuQualities': {
@@ -104,8 +143,49 @@ function playback(t, { episodes = [seasonOne, seasonTwo], address = '/api/test/m
 			qualitiesAt: async (...args) => { probed.push(args); return [2500, 1500]; }
 		}
 	});
-	return { play: async (query = '') => (await play(requestAt(`/api/roku/play?title=Fixture&${query}`))).json(), fetched, probed };
+	return { play: async (query = '') => (await play(requestAt(`/api/roku/play?title=${encodeURIComponent(title)}&${query}`))).json(), fetched, probed };
 }
+
+test('Roku resumes the saved movie cut and respects an explicit switch', async t => {
+	const files = ['Theatrical', 'Extended'].map((cut, i) => ({ fid: i + 1, quality: '1080p', size: '4 GB', name: `Fellowship.${cut}.mkv` }));
+	const { play, fetched } = playback(t, { title: 'Fellowship', tmdbId: 120, libraryEntry: { id: 72 }, files, cutFid: 2, saved: { fid: 2, currentTime: 3600, duration: 13000 } });
+	const query = 'type=movie&tmdb=movie:120';
+	const plan = await play(query);
+	assert.equal(plan.fid, 2);
+	assert.equal(plan.libraryEntryId, 72);
+	assert.match(plan.copies[1].label, /Extended/);
+	assert.equal(plan.start, 3600);
+	assert.equal(plan.cut, 'Extended');
+	const switched = await play(query + '&fid=1');
+	assert.equal(switched.fid, 1);
+	assert.equal(switched.start, 0);
+	assert.equal(switched.cut, 'Theatrical');
+	assert.equal(fetched.find(r => r.url.pathname.endsWith('/resolve')).url.searchParams.get('tmdb'), '120');
+	assert.match((await play(query + '&fid=3')).error, /unavailable/);
+});
+
+test('Roku does not replace a failed extended cut with theatrical', async t => {
+	const files = ['Theatrical', 'Extended'].map((name, i) => ({ fid: i + 1, name, quality: '1080p' }));
+	const { play, fetched } = playback(t, { files, address: '' });
+	assert.ok((await play('type=movie&fid=2')).error);
+	const tries = fetched.filter(r => r.url.pathname.endsWith('/stream'));
+	assert.deepEqual(tries.map(r => r.url.searchParams.get('fid')), ['2']);
+});
+
+test('Roku warns about unlabeled HD copies during the cinema window', async t => {
+	const files = [{ fid: 1, name: 'Vidfast', quality: 'HD' }];
+	const { play } = playback(t, { files, inCinemas: true });
+	assert.match((await play('type=movie')).warning, /may be camera recordings/);
+});
+
+test('Roku clears the CAM warning on a WEB release outside the cinema window', async t => {
+	const files = [{ fid: 1, quality: '1080p', name: 'Sunrise.camrip.1080p' }];
+	const { play, fetched } = playback(t, { files });
+	assert.match((await play('type=movie')).warning, /camera recordings/);
+	files.push({ fid: 2, quality: '1080p', name: 'Sunrise.WEB.1080p' });
+	assert.equal((await play('type=movie')).warning, undefined);
+	assert.equal(fetched.filter(r => r.url.pathname.endsWith('/stream')).at(-1).url.searchParams.get('fid'), '2');
+});
 
 test('play the requested episode; never substitute another for an unavailable selection', async (t) => {
 	const { play, fetched } = playback(t, { episodes: [{ ...seasonOne, season: 0 }, seasonOne, seasonTwo, { ...seasonTwo, episode: 2, available: false }] });
@@ -115,6 +195,29 @@ test('play the requested episode; never substitute another for an unavailable se
 	fetched.length = 0;
 	assert.match((await play('season=2&episode=2')).error ?? '', /episode/i);
 	assert.ok(!fetched.some(({ url }) => url.pathname === '/api/watch/stream'));
+});
+
+test('Alice S1E6 rejects a different series, episode and stalled source, retaining the selected release', async (t) => {
+	const files = [
+		{ ...file, shareKey: 'vidrift:tv:494:1:6:avc' },
+		{ ...file, shareKey: 'movy:tv:300398:1:5' },
+		{ ...file, source: 'Vidfast', shareKey: 'vidfast:tv:300398:1:6' },
+		{ ...file, source: 'Rive', shareKey: 'rive:tv:300398:1:6' }
+	];
+	const { play, fetched } = playback(t, { title: 'Alice', resolved: 'Alice (2026)', tmdbId: 300398, episodes: [{ season: 1, episode: 6, files }] });
+	const plan = await play('year=2026&tmdb=300398&season=1&episode=6&skipSource=Vidfast');
+	assert.equal(plan.source, 'Rive');
+	assert.equal(plan.episode, 6);
+	assert.equal(new URL(plan.subtitles).searchParams.get('tmdb'), '300398');
+	assert.equal(fetched.find(r => r.url.pathname.endsWith('/resolve')).url.searchParams.get('tmdb'), '300398');
+	assert.deepEqual(fetched.filter(r => r.url.pathname.endsWith('/stream')).map(r => r.url.searchParams.get('share_key')), ['rive:tv:300398:1:6']);
+	assert.match((await play('year=1976&tmdb=494&season=1&episode=6')).error, /different show/);
+});
+
+test('a similarly named show cannot replace Alice', async t => {
+	const { play, fetched } = playback(t, { title: 'Alice', resolved: 'Alice & Steve', episodes: [{ ...seasonOne, episode: 6 }] });
+	assert.match((await play('season=1&episode=6')).error, /different show/);
+	assert.ok(!fetched.some(r => r.url.pathname.endsWith('/stream')));
 });
 
 test('reject malformed episode coordinates before resolving playback', async (t) => {

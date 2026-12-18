@@ -11,7 +11,9 @@
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
+	import MovieOptions from '$lib/MovieOptions.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
+	import { filmsBeside, sameSeasons } from '$lib/inlineExtras';
 	import { page } from '$app/state';
 
 	// The highlight resting on Play (or an episode) for a moment starts the lookup and the video
@@ -25,9 +27,14 @@
 	// The library's name for it plays (it's what Showbox was matched by); else this page's.
 	const playTitle = $derived(data.entry?.title ?? d.title ?? '');
 	let sources = $state<SourceCheck[]>([]);
+	let inCinemas = $state(false);
 	$effect(() => {
 		sources = [];
-		if (playTitle && !d.unreleased) return checkWatchable(new URLSearchParams({ title: playTitle, type: data.type, year: String(d.year ?? ''), tmdb: data.source === 'tmdb' ? data.id : '' }), (_, checks) => sources = checks.filter(c => c.state === 'yes' || c.state === 'listed'));
+		inCinemas = false;
+		if (playTitle && !d.unreleased) return checkWatchable(new URLSearchParams({ title: playTitle, type: data.type, year: String(d.year ?? ''), tmdb: data.source === 'tmdb' ? data.id : '' }), (available, checks, cinema) => {
+			inCinemas = cinema && available === true;
+			sources = checks.filter(c => c.state === 'yes' || c.state === 'listed');
+		});
 	});
 	const resumeLabel = $derived(
 		data.continuing
@@ -135,14 +142,13 @@
 		if (!show || data.type !== 'tv') return;
 		const params = new URLSearchParams({ title: playTitle, year: String(d.year ?? '') });
 		playerList = null;
+		playable = [];
 		let tries = 0;
 		let timer: ReturnType<typeof setTimeout>;
 		const use = (list: PlayerList | null) => {
 			if (!list?.seasons?.length) return;
-			const same =
-				list.seasons.length === show.seasons.length &&
-				list.seasons.every((s, i) => s.number === show.seasons[i].number && Math.abs(s.count - show.seasons[i].count) <= 2);
-			if (same) return;
+			playable = list.episodes.filter((e) => e.season === 0);
+			if (sameSeasons(list, show.seasons)) return;
 			playerList = list;
 			// (-1, not 0, when nothing's being watched: 0 is Specials, which stays a tab whatever the list has.)
 			const resumeSeason = data.continuing?.season ?? -1;
@@ -163,23 +169,28 @@
 		return () => clearTimeout(timer);
 	});
 	/** The show's films, at the front of Specials (as on the computer's title page, EpisodePicker). */
-	type Film = { id: number; title: string; year: number | null; backdrop: string | null };
-	let films = $state<Film[]>([]);
+	type Film = { id: number; title: string; year: number | null; backdrop: string | null; poster: string | null };
+	let allFilms = $state<Film[]>([]);
+	/** The specials there are copies of, whichever list is shown. */
+	let playable = $state<PlayerList['episodes']>([]);
+	const films = $derived(filmsBeside(allFilms, playable));
 	$effect(() => {
 		const id = data.show?.showId;
-		films = [];
+		allFilms = [];
 		if (!id) return;
 		let stale = false;
 		fetch(`/api/tv/films?show=${id}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((found: { films: Film[] } | null) => {
-				if (!stale && found) films = found.films;
+				if (!stale && found) allFilms = found.films;
 			})
 			.catch(() => {});
 		return () => (stale = true);
 	});
 	/** TMDB's Specials when the player's own list has none: still there, marked Not available (as on the computer's title page, EpisodePicker). */
-	const tmdbSpecials = $derived(playerList && !playerList.seasons.some((s) => s.number === 0) ? data.show?.seasons.find((s) => s.number === 0) : undefined);
+	const tmdbSpecials = $derived(
+		playerList && !playerList.seasons.some((s) => s.number === 0) && (playerList.retryIn || !films.length) ? data.show?.seasons.find((s) => s.number === 0) : undefined
+	);
 	const noSpecialsToPlay = $derived(Boolean(tmdbSpecials && !playerList?.retryIn));
 	const listedSeasons = $derived(playerList ? [...playerList.seasons, ...(tmdbSpecials ? [tmdbSpecials] : [])] : (data.show?.seasons ?? []));
 	const seasonsShown = $derived(films.length && !listedSeasons.some((s) => s.number === 0) ? [...listedSeasons, { number: 0, count: 0 }] : listedSeasons);
@@ -199,9 +210,10 @@
 	async function playerSeason(list: PlayerList, wanted: number): Promise<SeasonEpisode[]> {
 		const eps = list.episodes.filter((e) => e.season === wanted);
 		let before = 0;
-		for (const s of list.seasons) if (s.number < wanted) before += s.count;
+		// (Not the specials, season 0: every name was that many episodes out.)
+		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
 		const names: Record<number, string> = await fetch(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length) })}`
+			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`
 		)
 			.then((r) => (r.ok ? r.json() : {}))
 			.catch(() => ({}));
@@ -213,8 +225,9 @@
 		// TMDB's pictures (as on the computer's EpisodePicker): from its season of the same number and
 		// near the same length, or, where TMDB has the whole show as one long season (Re:Zero's 85),
 		// counted on from the seasons before.
+		// (Specials have TMDB's numbers, with the sites' own after its last: each has its own name.)
 		const base = untrack(() => data.show);
-		const same = base?.seasons.find((s) => s.number === wanted && Math.abs(s.count - eps.length) <= 2);
+		const same = base?.seasons.find((s) => s.number === wanted && (!wanted || Math.abs(s.count - eps.length) <= 2));
 		// (Specials don't count: The Apothecary Diaries is TMDB's one season of 60 plus its specials.)
 		const regular = base?.seasons.filter((s) => s.number > 0) ?? [];
 		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
@@ -226,17 +239,19 @@
 					.catch(() => [])
 			: [];
 		const offset = whole ? before : 0;
-		const tmdbFor = (episode: number) => tmdb.find((t) => t.episode === episode + offset);
-		return eps.map((e) => ({
-			episode: e.episode,
-			name: names[e.episode] ?? `Episode ${e.episode}`,
-			still: tmdbFor(e.episode)?.still ?? null,
-			airDate: e.airDate,
-			runtime: tmdbFor(e.episode)?.runtime ?? null,
-			overview: tmdbFor(e.episode)?.overview ?? null,
-			progress: Math.min(1, watched.find((w) => w.season === wanted && w.episode === e.episode)?.pct ?? 0),
-			missing: !e.available
-		}));
+		return eps.map((e) => {
+			const theirs = tmdb.find((t) => t.episode === e.episode + offset && (!e.name || t.name === e.name));
+			return {
+				episode: e.episode,
+				name: e.name ?? names[e.episode] ?? `Episode ${e.episode}`,
+				still: theirs?.still ?? e.still ?? null,
+				airDate: e.airDate,
+				runtime: theirs?.runtime ?? e.runtime ?? null,
+				overview: theirs?.overview ?? null,
+				progress: Math.min(1, watched.find((w) => w.season === wanted && w.episode === e.episode)?.pct ?? 0),
+				missing: !e.available
+			};
+		});
 	}
 
 	$effect(() => {
@@ -309,6 +324,9 @@
 				{#if data.continuing.left}<span>{data.continuing.left} min left</span>{/if}
 			</p>
 		{/if}
+		{#if data.type === 'movie' && playTitle && !d.unreleased}
+			<MovieOptions item={{ title: playTitle, type: data.type, year: d.year, tmdb: data.source === 'tmdb' ? data.id : undefined }} {sources} {inCinemas} delay={1500} />
+		{/if}
 		<SourceChecks {sources} series={data.type === 'tv'} />
 		{#if d.overview}<p class="overview" data-no-translate>{d.overview}</p>{/if}
 
@@ -321,7 +339,7 @@
 					class="button primary"
 					data-tv-item
 					data-tv-autofocus
-					href={playHref(playTitle, data.type, d.year, data.continuing?.season, data.continuing?.episode)}
+					href={playHref(playTitle, data.type, d.year, data.continuing?.season, data.continuing?.episode, false, data.source === 'tmdb' ? data.id : undefined)}
 					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode, tmdb: data.source === 'tmdb' ? data.id : undefined })}
 					onblur={watchWarm.stop}
 				>
@@ -373,7 +391,7 @@
 				<div class="eps" data-tv-row data-tv-strip>
 					{#each season === 0 ? films : [] as film (film.id)}
 						<a class="ep" data-tv-item href={playHref(film.title, 'movie', film.year)}>
-							<span class="still">{#if film.backdrop}<img src={film.backdrop} alt="" loading="lazy" />{/if}</span>
+							<span class="still">{#if film.backdrop ?? film.poster}<img class:poster={!film.backdrop} src={film.backdrop ?? film.poster} alt="" loading="lazy" />{/if}</span>
 							<span class="ep-name" data-no-translate>{film.title}</span>
 							<span class="ep-meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
 						</a>
@@ -717,6 +735,11 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+
+	/* A film with only a poster: the upper part of it, where the faces are. */
+	.still img.poster {
+		object-position: center 22%;
 	}
 
 	.ep:focus .still,

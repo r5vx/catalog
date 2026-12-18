@@ -97,9 +97,9 @@
 		return new Date(y, m - 1, day);
 	};
 	const short = (d: string) => asDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-	const daysFrom = (d: string) => Math.round((asDate(d).getTime() - asDate(data.week.today).getTime()) / 86_400_000);
+	const daysFrom = (d: string) => Math.round((asDate(d).getTime() - asDate((data.week?.today ?? '')).getTime()) / 86_400_000);
 	/** On a poster or a list: "Today", "Yesterday", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts). */
-	const dayName = (d: string) => relativeDay(d, data.week.today);
+	const dayName = (d: string) => relativeDay(d, (data.week?.today ?? ''));
 	/** A day of the anime week strip, which shows its date beside it: "Today", "Yesterday", else the weekday. */
 	function stripDay(d: string): string {
 		const n = daysFrom(d);
@@ -111,7 +111,9 @@
 	/** The seven days of the week strip, oldest first, ending today. */
 	const days = $derived.by(() => {
 		const out: string[] = [];
-		const start = asDate(data.week.start);
+		const startText = data.week?.start ?? data.week?.today ?? '';
+		if (!startText) return out;
+		const start = asDate(startText);
 		for (let i = 0; i < 7; i++) {
 			const d = new Date(start);
 			d.setDate(start.getDate() + i);
@@ -398,7 +400,7 @@
 			<div class="week" {@attach toToday}>
 				{#each days as d (d)}
 					{@const that = anime.filter((a) => a.date === d)}
-					<div class="day" class:today={d === data.week.today}>
+					<div class="day" class:today={d === (data.week?.today ?? '')}>
 						<p class="day-name">{stripDay(d)}<span>{short(d)}</span></p>
 						{#each openDays.includes(d) ? that : that.slice(0, 6) as item (item.key)}
 							<a class="ep" href={item.href} title={item.title}>

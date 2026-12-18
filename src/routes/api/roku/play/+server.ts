@@ -1,8 +1,11 @@
+import { selectedTmdbId } from '$lib/watchType';
+import { expandedSeriesName, releaseParts, tmdbIdFromCopy } from '$lib/release';
 import { videoFromShare } from '$lib/youtubeDevice';
-import { officialPlayer } from '$lib/officialPlayers';
+import { nativeCopy } from '$lib/sourceFallback';
 import { error, json } from '@sveltejs/kit';
 import { getWatchProgress } from '$lib/server/db/queries';
-import { PREFERRED_QUALITY, hasImaxLabel, isFourK, pickFile } from '$lib/watch';
+import { PREFERRED_QUALITY, bestMeasuredMovie, changedMovieCut, cutOf, hasImaxLabel, isFourK, matchesAudio, movieCopyKey, movieCopyLabel, savedMovieCut, sameMovieCut, movieWarning, pickFile } from '$lib/watch';
+import { keptSharpness } from '$lib/server/copySharpness';
 import { readSettings } from '$lib/server/settings';
 import { seasonEpisodes } from '$lib/server/tvEpisodes';
 import { qualitiesAt, rokuScreen } from '$lib/server/rokuQualities';
@@ -21,15 +24,16 @@ import type { RequestHandler } from './$types';
  * English subtitles on, as in Catalog's player). The Roku saves its place with
  * /api/watch/progress, as the player does.
  */
-type FileOption = { fid: number; quality: string; name: string; size: string; source?: string; shareKey?: string; audio?: string; hevc?: boolean; burnedIn?: boolean };
-type Episode = { season: number; episode: number; files: FileOption[]; shareKey?: string; available?: boolean; name?: string };
-/** A copy the Roku can be handed a video of: not YouTube's, nor one in NFB's or ARTE's own player. */
-const hasVideo = (f: FileOption) => !videoFromShare(f.shareKey) && !officialPlayer(f.shareKey);
+type FileOption = { fid: number; quality: string; name: string; size: string; source?: string; shareKey?: string; audio?: string; hevc?: boolean; burnedIn?: boolean; cut?: string };
+type Episode = { season: number; episode: number; vidfastCandidate?: string; files: FileOption[]; shareKey?: string; available?: boolean; name?: string };
+const hasVideo = (f: FileOption) => !videoFromShare(f.shareKey) && nativeCopy(f);
 
 export const GET: RequestHandler = async ({ url, request }) => {
-	const title = url.searchParams.get('title')?.trim() ?? '';
+	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = url.searchParams.get('type') === 'movie' ? 'movie' : 'tv';
-	const year = url.searchParams.get('year') ?? '';
+	const selected = type === 'tv' ? Number(url.searchParams.get('tmdb')?.replace(/^tv:/, '') ?? 0) : selectedTmdbId(type, url.searchParams.get('tmdb'));
+	if (!Number.isSafeInteger(selected) || selected < 0) return error(400, 'Invalid show.');
+	const skipSource = url.searchParams.get('skipSource');
 	const wanted = { season: Number(url.searchParams.get('season') ?? 0), episode: Number(url.searchParams.get('episode') ?? 0) };
 	// A fresh link (the last one stopped working on the Roku).
 	const fresh = url.searchParams.get('refresh') === '1';
@@ -51,25 +55,29 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		const value = request.headers.get(name);
 		if (value) forward[name] = value;
 	}
-	const ask = <T>(path: string): Promise<T | null> =>
-		fetch(new URL(path, url.origin), { headers: forward, signal: AbortSignal.timeout(90_000) })
+	// Leave room inside the Roku task's two-minute limit for another copy and playlist inspection.
+	const deadline = AbortSignal.timeout(100_000);
+	const ask = <T>(path: string, ms = 40_000): Promise<T | null> =>
+		fetch(new URL(path, url.origin), { headers: forward, signal: AbortSignal.any([deadline, request.signal, AbortSignal.timeout(ms)]) })
 			.then((r) => (r.ok ? (r.json() as Promise<T>) : null))
 			.catch(() => null);
 
-	const params = new URLSearchParams({ title, type, nostream: '1' });
+	const params = new URLSearchParams({ title, type, nostream: '1', playing: '1' });
 	if (year) params.set('year', year);
+	if (selected) params.set('tmdb', String(selected));
 	if (wanted.season || wanted.episode) params.set('resume_s', String(wanted.season));
 	if (wanted.episode) params.set('resume_e', String(wanted.episode));
 	const [found, anime] = await Promise.all([
-		ask<{ title: string; tmdbId?: number; shareKey?: string; files?: FileOption[]; episodes?: { episodes: Episode[] }; posterUrl?: string; error?: string; audioLanguage?: string }>(`/api/watch/resolve?${params}`),
-		ask<{ anime?: boolean }>(`/api/watch/is-anime?${new URLSearchParams({ title, type, year })}`)
+		ask<{ title: string; tmdbId?: number; inCinemas?: boolean; libraryEntry?: { id: number }; cutFid?: number; cutKey?: string; shareKey?: string; files?: FileOption[]; episodes?: { episodes: Episode[] }; posterUrl?: string; error?: string; audioLanguage?: string }>(`/api/watch/resolve?${params}`),
+		ask<{ anime?: boolean }>(`/api/watch/is-anime?${new URLSearchParams({ title, type, year })}`, 8000)
 	]);
 	if (!found || found.error) return cantPlay("Couldn't find that to play.", { why: found?.error ?? 'no answer from the title lookup' });
-	// Only in NFB's or ARTE's own player: nothing went wrong, so it's said without a report.
-	const every = type === 'tv' ? (found.episodes?.episodes ?? []).filter((ep) => !wanted.episode || (ep.season === wanted.season && ep.episode === wanted.episode)).flatMap((ep) => ep.files) : (found.files ?? []);
-	const own = every.some((f) => !f.hevc && hasVideo(f)) ? undefined : every.map((f) => officialPlayer(f.shareKey)?.source).find(Boolean);
-	if (own) return json({ error: 'This only plays on the computer or a phone.' });
-
+	if (type === 'movie' && selected && found.tmdbId !== selected) return cantPlay('The source returned a different movie.');
+	const resolved = releaseParts(found.title);
+	if (type === 'tv' && ((selected && found.tmdbId !== selected) || expandedSeriesName(title, resolved.title) ||
+		(year && resolved.year && resolved.year !== year))) {
+		return cantPlay('The source returned a different show.', { selected, found: found.tmdbId });
+	}
 	// Only an unspecific Play request can fall back to the first episode.
 	const playable = (found.episodes?.episodes ?? []).filter((ep) => ep.available !== false && ep.files.some(hasVideo));
 	const episode =
@@ -79,7 +87,17 @@ export const GET: RequestHandler = async ({ url, request }) => {
 				: playable.find((ep) => ep.season > 0) ?? playable[0]
 			: null;
 	if (type === 'tv' && !episode) return cantPlay(wanted.episode > 0 ? 'That episode can’t be played right now.' : 'No episode of that can be played right now.');
-	const listed = (type === 'tv' ? episode!.files : (found.files ?? [])).filter((f) => !f.hevc && hasVideo(f));
+	// The player may renumber episodes. The probe on its row retains the original TMDB coordinates.
+	const slot = episode?.vidfastCandidate?.split(':').slice(3, 5).join(':') || `${episode?.season}:${episode?.episode}`;
+	const listed = (episode?.files ?? found.files ?? []).filter((f) => {
+		if (f.hevc || !hasVideo(f) || (f.source ?? 'Showbox') === skipSource) return false;
+		const id = tmdbIdFromCopy(f.shareKey ?? '', type);
+		if (!id) return true;
+		if (!episode) return !found.tmdbId || id === found.tmdbId;
+		const match = /:tv:\d+:(\d+:\d+)/.exec(f.shareKey ?? '');
+		return (!found.tmdbId || id === found.tmdbId) && match?.[1] === slot;
+	});
+	if (!listed.length) return cantPlay('No compatible copy is available for this selection.');
 	// Showbox is optional: not signed in to Febbox, its copies go whenever another source has it
 	// (the same as the computer's and Fire TV's player).
 	const others = listed.filter((f) => f.source);
@@ -93,30 +111,50 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const pickedFid = url.searchParams.get('fid');
 	const pickedCopy = url.searchParams.get('copy') ?? '';
 	const byHand = pickedFid !== null ? files.find((f) => String(f.fid) === pickedFid && (!pickedCopy || (f.shareKey ?? '') === pickedCopy || !f.source)) : undefined;
-	const first = byHand ?? files.find((f) => found.audioLanguage && f.audio === found.audioLanguage) ?? pickFile(files, PREFERRED_QUALITY, audio, (f) => !isFourK(f), type === 'movie');
-	const order = first ? [first, ...files.filter((f) => f !== first)] : files;
+	const hd = files.filter((f) => !isFourK(f));
+	const automatic = hd.length ? hd : files;
+	const preferred = automatic.filter((f) => matchesAudio(f, found.audioLanguage ?? ''));
+	const candidates = preferred.length ? preferred : automatic;
+	const initial = pickFile(candidates, PREFERRED_QUALITY, preferred.length ? '' : audio, undefined, type === 'movie');
+	if (type === 'movie' && pickedFid && !byHand) return cantPlay('That file is unavailable.');
+	const resumed = type === 'movie' && !byHand ? savedMovieCut(files, found.cutFid, found.cutKey) : undefined;
+	if (!byHand && found.cutFid && !resumed) return cantPlay('That cut is unavailable on this device.');
+	const first = byHand ?? resumed ?? (initial && type === 'movie'
+		? bestMeasuredMovie(initial, candidates, keptSharpness(candidates.map(movieCopyKey))) : initial);
+	const hasCuts = type === 'movie' && files.some(f => cutOf(f));
+	const selectedCut = hasCuts && first && (!first.source || cutOf(first)) ? first : null;
+	const remaining = files.filter(f => f !== first && (selectedCut ? sameMovieCut(selectedCut, f) : !hasCuts || !cutOf(f)))
+		.sort((a, b) => Number(isFourK(a)) - Number(isFourK(b)));
+	const order = first ? [first, ...remaining] : remaining;
 	// How long the episode is (TMDB), to turn down another source's copy that's some other video:
 	// Movy answered The Odyssey (1968)'s 50-minute first episode with a 2-hour film (2026-11-08).
-	const tmdbShow = Number(/:tv:(\d+):/.exec(listed.find((f) => /:tv:\d+:/.test(f.shareKey ?? ''))?.shareKey ?? '')?.[1] ?? 0);
+	const tmdbShow = found.tmdbId || Number(/:tv:(\d+):/.exec(listed.find((f) => /:tv:\d+:/.test(f.shareKey ?? ''))?.shareKey ?? '')?.[1] ?? 0);
 	const runtime = type === 'tv' && episode && tmdbShow ? ((await seasonEpisodes(tmdbShow, episode.season).catch(() => [])).find((e) => e.episode === episode.episode)?.runtime ?? 0) : 0;
 	const headersAt = (address: URL) => address.origin === url.origin ? forward : { 'user-agent': forward['user-agent'] ?? '' };
 	let chosen: { file: FileOption; url: URL; format: StreamFormat } | null = null;
 	let wrongVideo = false;
 	for (const file of order.slice(0, 4)) {
+		if (deadline.aborted || request.signal.aborted) break;
 		const share = file.shareKey || episode?.shareKey || found.shareKey || '';
 		if (!share) continue;
 		const streamParams = new URLSearchParams(params);
 		streamParams.set('share_key', share);
 		streamParams.set('fid', String(file.fid));
 		if (fresh && file === first) streamParams.set('refresh', '1');
-		const stream = await ask<{ url?: string; debug?: string }>(`/api/watch/stream?${streamParams}`);
+		// A Showbox link can take up to ~35 s (hidden Electron window on its 20 s timeout + direct
+		// fallback; Penguins of Madagascar took 23.6 s just to start). 24 s called a slow but
+		// valid copy dead (#253), while its lookup carried on and worked on the next try.
+		const stream = await ask<{ url?: string; debug?: string }>(`/api/watch/stream?${streamParams}`, 45_000);
 		if (stream?.url) {
 			const address = URL.parse(stream.url, url.origin);
 			if (!address || !['http:', 'https:'].includes(address.protocol)) continue;
-			const format = formatOf(address.pathname) ?? (address.origin !== url.origin ? formatOf(stream.debug ?? '') : undefined) ?? 'hls';
+			// Movy's DASH copies are marked on Catalog's relay URL; Roku's Video node plays DASH.
+			const format = address.searchParams.get('dash') === '1'
+				? 'dash'
+				: formatOf(address.pathname) ?? (address.origin !== url.origin ? formatOf(stream.debug ?? '') : undefined) ?? 'hls';
 			// Far longer than the episode (more than double, and 10 minutes over): another video.
 			if (runtime > 0 && file.source && format === 'hls') {
-				const length = await playlistLength(address, headersAt);
+				const length = await playlistLength(address, headersAt, deadline);
 				if (length > runtime * 60 * 2 + 600) {
 					wrongVideo = true;
 					continue;
@@ -131,7 +169,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const season = episode?.season ?? 0;
 	const number = episode?.episode ?? 0;
 	const saved = getWatchProgress(found.title, type, season, number);
-	const start = saved && saved.duration > 0 && saved.currentTime > 10 && saved.currentTime / saved.duration < 0.95 ? Math.floor(saved.currentTime) : 0;
+	const reset = type === 'movie' && saved && ((saved.tmdbId && found.tmdbId && saved.tmdbId !== found.tmdbId) ||
+		changedMovieCut(files, chosen.file, saved));
+	const start = !reset && saved && saved.duration > 0 && saved.currentTime > 10 && saved.currentTime / saved.duration < 0.95 ? Math.floor(saved.currentTime) : 0;
 	const at = episode ? playable.indexOf(episode) : -1;
 	// Its number counted from the show's first episode (how AniSkip counts), for /api/roku/skips.
 	let overall = number;
@@ -156,6 +196,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// English subtitles (/api/roku/subtitles), unless they're part of the picture.
 	const subtitles = new URLSearchParams({ title: found.title, type, year, share: chosen.file.source ? shareKey : '' });
 	if (episode) {
+		if (found.tmdbId) subtitles.set('tmdb', String(found.tmdbId));
 		subtitles.set('season', String(season));
 		subtitles.set('episode', String(number));
 	}
@@ -176,7 +217,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const copies = files.map((f) => ({
 		fid: f.fid,
 		copy: f.shareKey ?? '',
-		label: [f.source ?? 'Showbox', f.quality, hasImaxLabel(f.name) ? 'IMAX' : '', f.audio, f.size].filter(Boolean).join(' · ')
+		cut: hasCuts ? cutOf(f) : undefined,
+		label: [f.source ?? 'Showbox', type === 'movie' ? movieCopyLabel(f, hasCuts) : '', f.quality, hasImaxLabel(f.name) ? 'IMAX' : '', f.audio, f.size].filter(Boolean).join(' · ')
 	}));
 
 	// What the Roku falls back to when it can't play Showbox's one quality: its playlist with all
@@ -187,6 +229,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		url: address,
 		fallback,
 		copies,
+		cutFid: selectedCut ? chosen.file.fid : undefined,
+		cut: hasCuts ? cutOf(chosen.file) : undefined,
+		warning: type === 'movie' ? movieWarning(files, found.inCinemas) : undefined,
 		format,
 		minBandwidth,
 		qualities,
@@ -194,6 +239,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		headers: fromShowbox ? ['Referer: https://www.febbox.com/'] : [],
 		title: found.title,
 		tmdbId: found.tmdbId,
+		libraryEntryId: type === 'movie' ? found.libraryEntry?.id : undefined,
 		type,
 		year,
 		season,
@@ -223,10 +269,10 @@ function formatOf(name: string): StreamFormat | undefined {
 }
 
 /** A playlist's length in seconds (its first quality's pieces added up); 0 when it can't be read. */
-async function playlistLength(address: URL, headersAt: (url: URL) => Record<string, string>): Promise<number> {
+async function playlistLength(address: URL, headersAt: (url: URL) => Record<string, string>, deadline: AbortSignal): Promise<number> {
 	try {
 		const read = async (at: URL) => {
-			const r = await fetch(at, { headers: headersAt(at), signal: AbortSignal.timeout(15_000) });
+			const r = await fetch(at, { headers: headersAt(at), signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]) });
 			return { text: r.ok ? await r.text() : '', base: r.url || at.href };
 		};
 		let { text, base } = await read(address);

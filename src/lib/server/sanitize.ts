@@ -7,10 +7,12 @@
  * and none of that belongs in your notes.
  */
 
+import { isNoteColor } from '../noteColors';
+
 /** Formatting worth keeping. Anything else is unwrapped or dropped. */
 const ALLOWED = new Set([
 	'p', 'br', 'div', 'span',
-	'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark', 'code', 'pre',
+	'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark', 'code', 'pre', 'sub', 'sup',
 	'h1', 'h2', 'h3', 'h4',
 	'ul', 'ol', 'li',
 	'blockquote', 'hr',
@@ -23,10 +25,32 @@ const STRIP_WHOLE = /<(script|style|iframe|object|embed|noscript|template)[\s\S]
 
 const ATTRIBUTES: Record<string, string[]> = {
 	a: ['href', 'title'],
+	ol: ['start'],
 	img: ['src', 'alt', 'width', 'height'],
 	td: ['colspan', 'rowspan'],
 	th: ['colspan', 'rowspan']
 };
+
+/** The editor's own classes: a checklist, a ticked line, an address whose link was taken off. */
+const CLASSES: Record<string, string> = { ul: 'checks', li: 'done', span: 'nolink' };
+
+/** The editor's own styles: its colors and highlights, how a line is aligned, and how wide a picture was dragged. */
+function safeStyle(tag: string, value: string): string {
+	const kept: string[] = [];
+	for (const part of value.replace(/&quot;/g, '"').split(';')) {
+		const at = part.indexOf(':');
+		const name = part.slice(0, at).trim().toLowerCase();
+		const what = part.slice(at + 1).trim().toLowerCase();
+		const ok =
+			name === 'text-align'
+				? /^(?:center|right|justify)$/.test(what)
+				: name === 'color' || name === 'background-color'
+					? isNoteColor(what)
+					: name === 'width' && tag === 'img' && /^\d{2,4}(?:\.\d+)?px$/.test(what);
+		if (ok) kept.push(`${name}: ${what}`);
+	}
+	return kept.join('; ');
+}
 
 function safeUrl(value: string): boolean {
 	const url = value.trim().toLowerCase();
@@ -45,7 +69,9 @@ export function sanitizeHtml(input: string): string {
 		.replace(STRIP_WHOLE, '')
 		// Svelte leaves marker comments inside the editor; without this they'd be
 		// saved back and pile up a little more on every keystroke.
-		.replace(/<!--[\s\S]*?-->/g, '');
+		.replace(/<!--[\s\S]*?-->/g, '')
+		// The invisible mark the editor puts after `code`, to type on outside it.
+		.replace(/\u200b/g, '');
 
 	// Rewrite every tag: drop the ones we don't allow, and strip attributes
 	// that aren't on the list for that tag (which removes all on* handlers).
@@ -60,9 +86,14 @@ export function sanitizeHtml(input: string): string {
 
 			for (const attr of rawAttrs.matchAll(/([a-zA-Z-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g)) {
 				const key = attr[1].toLowerCase();
+				const value = attr[2].replace(/^["']|["']$/g, '');
+				if (key === 'class' && CLASSES[name] && value.split(/\s+/).includes(CLASSES[name])) kept.push(`class="${CLASSES[name]}"`);
+				if (key === 'style') {
+					const style = safeStyle(name, value);
+					if (style) kept.push(`style="${style}"`);
+				}
 				if (!permitted.includes(key)) continue;
 
-				const value = attr[2].replace(/^["']|["']$/g, '');
 				if ((key === 'href' || key === 'src') && !safeUrl(value)) continue;
 
 				kept.push(`${key}="${value.replace(/"/g, '&quot;')}"`);

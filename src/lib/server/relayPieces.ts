@@ -17,7 +17,7 @@
 
 import { noteRelayPiece } from './playbackLog';
 import { trustedVideoHost } from './relayHosts';
-import { keepPiece, pieceKeyOf, storedPiece, watching } from './episodeDownloads';
+import { keepPiece, pieceComing, pieceFailedApart, pieceKeyOf, storedPiece, watching } from './episodeDownloads';
 import { RELAY_PIECE_TIMEOUT_MS } from '../relayTimeout';
 
 /** Pieces longer than this are split. */
@@ -48,15 +48,18 @@ const KEEP_MS = 3 * 60 * 1000;
  * try is stopped. Not for Movy, whose server refuses more than five downloads at once and is
  * already sent four.
  */
-async function firstAnswer(url: URL | string, headers: Record<string, string>): Promise<{ response: Response; controller: AbortController }> {
+async function firstAnswer(url: URL | string, headers: Record<string, string>, stop?: AbortSignal): Promise<{ response: Response; controller: AbortController }> {
 	const address = typeof url === 'string' ? new URL(url) : url;
 	const tries: AbortController[] = [];
+	const stopAll = () => tries.forEach((t) => t.abort());
+	stop?.addEventListener('abort', stopAll, { once: true });
 	const ask = (): Promise<{ response: Response; controller: AbortController }> => {
+		if (stop?.aborted) return Promise.reject(new Error('stopped'));
 		const controller = new AbortController();
 		tries.push(controller);
 		return fetch(address, { headers, signal: controller.signal }).then((response) => ({ response, controller }));
 	};
-	const giveUp = setTimeout(() => tries.forEach((t) => t.abort()), STALL_MS);
+	const giveUp = setTimeout(stopAll, STALL_MS);
 	let again: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const first = ask();
@@ -81,9 +84,10 @@ async function firstAnswer(url: URL | string, headers: Record<string, string>): 
  * within 30 s (asked again after 4 s), and once going, each next bit must come within 12 s. (A limit on the whole cut
  * big pieces off partway when a TV fetched them slowly — the TV then threw the piece away and
  * started it again.) `read()` only counts the time spent waiting on the video server.
+ * `stop`: no longer wanted, before it has answered or after.
  */
-export async function fetchSteadily(url: URL | string, headers: Record<string, string>) {
-	const { response, controller } = await firstAnswer(url, headers);
+export async function fetchSteadily(url: URL | string, headers: Record<string, string>, stop?: AbortSignal) {
+	const { response, controller } = await firstAnswer(url, headers, stop);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const reader = response.body?.getReader();
 	const silence = trustedVideoHost(typeof url === 'string' ? new URL(url) : url) === 'movy' ? STALL_MS : HUNG_MS;
@@ -390,6 +394,8 @@ function download(url: string, headers: Record<string, string>, clock: { track: 
 	})().catch(() => {
 		piece.failed = true;
 		pieces.delete(url);
+		const key = pieceKeyOf(url);
+		if (key) pieceFailedApart(key.copy, key.n);
 		piece.tell();
 	});
 	return piece;
@@ -410,15 +416,18 @@ export async function piecePart(
 	let piece = pieces.get(url);
 	const clock = { track: where.track, timescale: where.timescale };
 	const key = pieceKeyOf(url);
-	if (key) watching(key.copy, key.n);
+	const fresh = !piece || piece.failed;
+	if (key) watching(key.copy, key.n, fresh && !pieceComing(key.copy, key.n));
 	if (!piece || piece.failed) {
 		piece = download(url, headers, clock, key ? storedPiece(key.copy, key.n) : null);
 		pieces.set(url, piece);
 	}
 	piece.usedAt = Date.now();
 	// Nearing its end: the next piece starts downloading, so it's here when the player gets there.
+	// (Unless it's being downloaded ahead already, or is here.)
 	const next = nextLong.get(url);
-	if (next && where.part >= where.of - 2 && !pieces.has(next)) pieces.set(next, download(next, headers, clock));
+	const nextKey = next ? pieceKeyOf(next) : null;
+	if (next && where.part >= where.of - 2 && !pieces.has(next) && !(nextKey && pieceComing(nextKey.copy, nextKey.n))) pieces.set(next, download(next, headers, clock));
 
 	const partOf = (at: number) => Math.min(where.of - 1, Math.max(0, Math.floor((at + 0.05) / where.len)));
 	// Ready once a later part's chunk has begun arriving, or the piece is all here.

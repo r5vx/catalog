@@ -1,5 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { fetchSubtitlesForTitle, type SubtitleOption } from '$lib/server/showbox-subs';
+import { releaseParts } from '$lib/release';
 import { tmdbShow } from '$lib/server/combinedEpisodes';
 import { imdbEpisodeOf, malChainEpisodeOf, tmdbSeasonOf } from '$lib/server/episodeOrder';
 import { subtitleEpisodeMatches } from '$lib/server/subtitleEpisode';
@@ -40,11 +41,12 @@ const within = <T>(work: Promise<T>, ms: number, fallback: T) =>
  * player's own (Aniwave S-Sub).
  */
 export const GET: RequestHandler = async ({ url }) => {
-	const title = url.searchParams.get('title')?.trim();
+	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = (url.searchParams.get('type') ?? 'movie') as 'movie' | 'tv';
 	const season = Number(url.searchParams.get('season') ?? 0) || undefined;
 	const episode = Number(url.searchParams.get('episode') ?? 0) || undefined;
-	const year = url.searchParams.get('year') ?? '';
+	const selection = url.searchParams.get('tmdb') ?? '';
+	const selectedId = /^\d{1,10}$/.test(selection) ? Number(selection) : 0;
 	const dub = url.searchParams.get('audio') === 'dub';
 	const share = parseAniwaveShareKey(url.searchParams.get('share') ?? '');
 	const ref = parseAniwaveShareKey(url.searchParams.get('ref') ?? '');
@@ -67,8 +69,12 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!title) return error(400, 'Missing title');
 
 	// A later season's year isn't when the show started, so without the year if that finds nothing.
-	let show = type === 'tv' ? await tmdbShow(title, year) : null;
-	if (type === 'tv' && year && !show?.anime) show = (await tmdbShow(title, '')) ?? show;
+	let show = type === 'tv' ? await tmdbShow(title, year, selectedId) : null;
+	if (type === 'tv' && year && !show && !selectedId) {
+		const series = await tmdbShow(title, '');
+		if (series?.anime) show = series;
+	}
+	const release = { year, showId: selectedId || show?.id, original: show?.original, name: show?.name };
 	// An anime film: it plays from Aniwave (Re:Zero's Memory Snow), or AniList knows it and TMDB
 	// agrees it's Japanese animation (AniList alone made The Odyssey, 2026, an anime). TMDB not
 	// answering leaves AniList's word.
@@ -107,13 +113,13 @@ export const GET: RequestHandler = async ({ url }) => {
 	const othersSoon = extra?.film
 		? fetchSubtitlesForTitle(extra.name, 'movie')
 		: Promise.all([
-				fetchSubtitlesForTitle(title, type, releaseSlot.season, releaseSlot.episode),
+				fetchSubtitlesForTitle(title, type, releaseSlot.season, releaseSlot.episode, release),
 				!reordered && tmdb && (tmdb.season !== season || tmdb.episode !== episode)
-					? fetchSubtitlesForTitle(title, type, tmdb.season, tmdb.episode).catch(() => [])
+					? fetchSubtitlesForTitle(title, type, tmdb.season, tmdb.episode, release).catch(() => [])
 					: Promise.resolve([]),
 				// Not a series anywhere (One Piece Heroines: a one-episode special to AniList, a film
 				// to everyone else): asked for as the film too.
-				type === 'tv' && !show && (episode ?? 1) === 1
+				type === 'tv' && !show && !selectedId && (episode ?? 1) === 1
 					? fetchSubtitlesForTitle(title, 'movie').catch(() => [])
 					: Promise.resolve([])
 			]).then(([ours, theirs, asFilm]) => {

@@ -7,7 +7,7 @@
  * so phones and TVs play it too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '$lib/server/noAnswer';
+import { noteNoAnswer, waitForListing } from '$lib/server/noAnswer';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -155,13 +155,21 @@ async function searchDiscover(query: string, type: 'movies' | 'tv'): Promise<Ple
 	});
 	const data = await ask<PlexContainer>(`${DISCOVER_URL}/library/search?${params}`);
 	if (!data) return [];
+	if (data === 'none') return [];
+	if (!data.MediaContainer || !Array.isArray(data.MediaContainer.SearchResults ?? [])) {
+		noteNoAnswer('Plex');
+		return [];
+	}
 	const items: PlexMeta[] = [];
-	for (const group of data === 'none' ? [] : (data.MediaContainer?.SearchResults ?? [])) {
+	for (const group of data.MediaContainer.SearchResults ?? []) {
 		for (const sr of group.SearchResult ?? []) {
 			if (sr.Metadata?.ratingKey) items.push(sr.Metadata);
 		}
 	}
-	searchCache.set(cacheKey, { at: Date.now(), items }); keepAtMost(searchCache);
+	if (items.length) {
+		searchCache.set(cacheKey, { at: Date.now(), items });
+		keepAtMost(searchCache);
+	}
 	return items;
 }
 
@@ -171,7 +179,10 @@ async function vodMeta(ratingKey: string, fresh = false): Promise<PlexMeta | nul
 	const data = await ask<PlexContainer>(`${VOD_URL}/library/metadata/${encodeURIComponent(ratingKey)}`);
 	if (!data) return null;
 	const meta = listOf(data)[0] ?? null;
-	vodCache.set(ratingKey, { at: Date.now(), meta }); keepAtMost(vodCache);
+	if (meta?.ratingKey) {
+		vodCache.set(ratingKey, { at: Date.now(), meta });
+		keepAtMost(vodCache);
+	} else if (data !== 'none') noteNoAnswer('Plex');
 	return meta;
 }
 
@@ -209,11 +220,8 @@ export async function plexFilm(title: string, year: string, wait = 5000): Promis
 			if (hls) return [copy(item.ratingKey!, hls.quality)];
 		}
 		return [];
-	})().catch((err) => {
-		console.warn('[plex] film lookup failed:', err);
-		return [] as FileOption[];
-	});
-	return Promise.race([work, new Promise<FileOption[]>((r) => setTimeout(() => r([]), wait))]);
+	})();
+	return (await waitForListing('Plex', work, wait)) ?? [];
 }
 
 /** Plex's free copies of a show's episodes, by "season-episode". */
@@ -248,8 +256,8 @@ export async function plexFiles(show: TmdbShow, wait = 6000): Promise<Map<string
 				out.set(`${sNum}-${eNum}`, [copy(ep.ratingKey, hls.quality)]);
 			}
 		}));
-	})().catch((err) => console.warn('[plex] show lookup failed:', err));
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	})();
+	await waitForListing('Plex', work, wait);
 	return new Map(out);
 }
 

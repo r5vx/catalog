@@ -1,9 +1,12 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { confirmAction } from '$lib/confirm.svelte';
+	import { askText, confirmAction } from '$lib/confirm.svelte';
 	import FindBar from '$lib/FindBar.svelte';
 	import NoteIcon from '$lib/NoteIcon.svelte';
+	import { HIGHLIGHTS, NO_COLOR, NO_HIGHLIGHT, TEXT_COLORS } from '$lib/noteColors';
+	import { caretPath, cleanPaste, escapeHtml, hrefFor, isOneLink, linkAll, linksIn, linkText, markedUp, putCaret, putRight } from '$lib/noteEditing';
+	import '$lib/noteBody.css';
 
 	type Props = {
 		initialTitle: string;
@@ -81,41 +84,73 @@
 
 	let timer: ReturnType<typeof setTimeout>;
 
-	let undoStack: string[] = [];
-	let redoStack: string[] = [];
-	let lastSnapshot = untrack(() => initialBody);
+	/** What the page said, and where the caret was. */
+	type Step = { html: string; caret: number[] | null };
+	let undoStack: Step[] = [];
+	let redoStack: Step[] = [];
+	let lastSnapshot: Step = { html: untrack(() => initialBody), caret: null };
 	let undoTimer: ReturnType<typeof setTimeout>;
 
+	onMount(() => {
+		if (!editor) return;
+		// Addresses in pages written before links were made by themselves.
+		linkAll(editor);
+		lastSnapshot = { html: editor.innerHTML, caret: null };
+		countWords();
+	});
+
 	function pushUndoState() {
-		const html = editor?.innerHTML ?? '';
-		if (html === lastSnapshot) return;
+		clearTimeout(undoTimer);
+		const now = { html: editor?.innerHTML ?? '', caret: editor && caretPath(editor) };
+		if (now.html === lastSnapshot.html) {
+			if (now.caret) lastSnapshot.caret = now.caret;
+			return;
+		}
 		undoStack.push(lastSnapshot);
-		lastSnapshot = html;
+		lastSnapshot = now;
 		redoStack = [];
 		if (undoStack.length > 100) undoStack.shift();
 	}
 
 	function scheduleUndoSnapshot() {
 		clearTimeout(undoTimer);
-		undoTimer = setTimeout(pushUndoState, 400);
+		undoTimer = setTimeout(() => {
+			pushUndoState();
+			countWords();
+		}, 400);
+	}
+
+	function show(step: Step) {
+		if (!editor) return;
+		lastSnapshot = step;
+		editor.innerHTML = step.html;
+		resizingImg = null;
+		linkCard = null;
+		editor.focus({ preventScroll: true });
+		putCaret(editor, step.caret);
+		queueSave();
+		countWords();
+		readState();
 	}
 
 	function customUndo() {
-		if (!editor) return;
 		pushUndoState();
-		if (undoStack.length === 0) return;
+		const step = undoStack.pop();
+		if (!step) return;
 		redoStack.push(lastSnapshot);
-		lastSnapshot = undoStack.pop()!;
-		editor.innerHTML = lastSnapshot;
-		queueSave();
+		show(step);
 	}
 
 	function customRedo() {
-		if (redoStack.length === 0 || !editor) return;
+		const step = redoStack.pop();
+		if (!step) return;
 		undoStack.push(lastSnapshot);
-		lastSnapshot = redoStack.pop()!;
-		editor.innerHTML = lastSnapshot;
-		queueSave();
+		show(step);
+	}
+
+	let words = $state(0);
+	function countWords() {
+		words = editor?.innerText.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
 	}
 
 	function queueSave() {
@@ -136,7 +171,10 @@
 		timer = setTimeout(save, 4000);
 	}
 
-	onDestroy(() => clearTimeout(timer));
+	onDestroy(() => {
+		clearTimeout(timer);
+		clearTimeout(undoTimer);
+	});
 
 	/** False when it couldn't be saved. */
 	async function save(): Promise<boolean> {
@@ -166,7 +204,239 @@
 		editor?.focus();
 		pushUndoState();
 		document.execCommand(command, false, value);
+		changed();
+	}
+
+	/** After any change that isn't typing: saved soon, its own step for Ctrl+Z, the toolbar up to date. */
+	function changed() {
+		pushUndoState();
 		queueSave();
+		countWords();
+		readState();
+	}
+
+	/* ------------------------------------------------ the toolbar: what's on where the caret is */
+
+	const STYLES = [
+		{ tag: 'div', name: 'Normal text' },
+		{ tag: 'h2', name: 'Heading 1' },
+		{ tag: 'h3', name: 'Heading 2' },
+		{ tag: 'h4', name: 'Heading 3' },
+		{ tag: 'blockquote', name: 'Quote' },
+		{ tag: 'pre', name: 'Code block' }
+	];
+	let on = $state({ bold: false, italic: false, underline: false, strike: false, code: false, list: '', align: 'left', block: 'div', table: false, link: false });
+
+	/** The element the caret is in. */
+	function caretElement(): Element | null {
+		const node = getSelection()?.anchorNode;
+		if (!node || !editor?.contains(node)) return null;
+		return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+	}
+	const caretIn = (selector: string) => {
+		const found = caretElement()?.closest(selector);
+		return found && found !== editor && editor?.contains(found) ? (found as HTMLElement) : null;
+	};
+
+	function readState() {
+		const at = caretElement();
+		if (!at) return;
+		const list = caretIn('ul, ol');
+		const align = getComputedStyle(at).textAlign;
+		on = {
+			bold: document.queryCommandState('bold'),
+			italic: document.queryCommandState('italic'),
+			underline: document.queryCommandState('underline'),
+			strike: document.queryCommandState('strikeThrough'),
+			code: Boolean(caretIn('code')),
+			list: !list ? '' : list.localName === 'ol' ? 'numbers' : list.classList.contains('checks') ? 'checks' : 'bullets',
+			align: align === 'center' || align === 'right' ? align : 'left',
+			block: caretIn('h2, h3, h4, blockquote, pre')?.localName ?? 'div',
+			table: Boolean(caretIn('table')),
+			link: Boolean(caretIn('a'))
+		};
+	}
+
+	/** The open menu under the toolbar, and where. */
+	let menu = $state<{ name: 'style' | 'color' | 'marker' | 'table'; x: number; y: number } | null>(null);
+	function openMenu(name: NonNullable<typeof menu>['name'], event: MouseEvent) {
+		if (menu?.name === name) return void (menu = null);
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		menu = { name, x: Math.max(8, Math.min(box.left, innerWidth - 232)), y: box.bottom + 5 };
+	}
+	function closeMenus(event: PointerEvent) {
+		const at = event.target as HTMLElement;
+		if (menu && !at.closest('.menu, .toolbar')) menu = null;
+		if (linkCard && !at.closest('.link-card')) linkCard = null;
+	}
+
+	function setBlock(tag: string) {
+		menu = null;
+		// (A quote is put around the line: it has to come off first.)
+		if (caretIn('blockquote') && tag !== 'blockquote') {
+			editor?.focus();
+			document.execCommand('outdent');
+		}
+		run('formatBlock', tag);
+	}
+
+	function setColor(kind: 'foreColor' | 'hiliteColor', value: string) {
+		menu = null;
+		editor?.focus();
+		pushUndoState();
+		// As a style rather than the old <font> tag. Off again after: bold and the rest stay plain tags.
+		document.execCommand('styleWithCSS', false, 'true');
+		document.execCommand(kind, false, value);
+		document.execCommand('styleWithCSS', false, 'false');
+		changed();
+	}
+
+	function toggleCode() {
+		const selection = getSelection();
+		if (!editor || !selection?.rangeCount) return;
+		editor.focus();
+		pushUndoState();
+		const code = caretIn('code');
+		if (code) code.replaceWith(...code.childNodes);
+		else if (!selection.isCollapsed) document.execCommand('insertHTML', false, `<code>${escapeHtml(selection.toString())}</code>`);
+		changed();
+	}
+
+	/** Bullets, numbers or checkboxes; the one that's on already turns the list off. */
+	function setList(kind: 'bullets' | 'numbers' | 'checks') {
+		editor?.focus();
+		pushUndoState();
+		const list = caretIn('ul, ol');
+		if (kind === 'numbers') document.execCommand('insertOrderedList');
+		else if (list?.localName === 'ul' && on.list !== kind) {
+			list.classList.toggle('checks', kind === 'checks');
+			if (kind === 'bullets') for (const line of list.querySelectorAll('li.done')) line.classList.remove('done');
+		} else {
+			document.execCommand('insertUnorderedList');
+			if (kind === 'checks') caretIn('ul')?.classList.add('checks');
+		}
+		changed();
+	}
+
+	/* ------------------------------------------------ links */
+
+	let linkCard = $state<{ link: HTMLAnchorElement; x: number; y: number } | null>(null);
+
+	function showLink(link: HTMLAnchorElement) {
+		const box = link.getBoundingClientRect();
+		const page = editor!.parentElement!.getBoundingClientRect();
+		linkCard = { link, x: Math.max(0, Math.min(box.left - page.left, page.width - 300)), y: box.bottom - page.top + 6 };
+	}
+
+	const openLink = (link: HTMLAnchorElement) => window.open(link.href, '_blank', 'noopener');
+
+	/** Ctrl+K: a link on what's selected, the one the caret is in, or a new one. */
+	async function editLink(existing: HTMLAnchorElement | null = caretIn('a') as HTMLAnchorElement | null) {
+		const selection = getSelection();
+		if (!editor || !selection) return;
+		if (!selection.rangeCount || !editor.contains(selection.anchorNode)) {
+			editor.focus();
+			putCaret(editor, null);
+		}
+		const range = selection.getRangeAt(0).cloneRange();
+		linkCard = null;
+		const typed = await askText({ title: 'Link', value: existing?.getAttribute('href') ?? '', placeholder: 'https://', confirmLabel: 'Save' });
+		if (!typed?.trim()) return;
+		await tick();
+		const href = hrefFor(typed);
+		editor.focus({ preventScroll: true });
+		selection.removeAllRanges();
+		selection.addRange(range);
+		pushUndoState();
+		if (existing) {
+			// An address shown as itself changes with it.
+			if (hrefFor(existing.textContent ?? '') === existing.getAttribute('href')) existing.textContent = typed.trim();
+			existing.setAttribute('href', href);
+		} else if (range.collapsed) document.execCommand('insertHTML', false, `<a href="${escapeHtml(href)}">${escapeHtml(typed.trim())}</a>`);
+		else document.execCommand('createLink', false, href);
+		changed();
+	}
+
+	function removeLink(link: HTMLAnchorElement) {
+		linkCard = null;
+		pushUndoState();
+		// (Marked, or opening the page again would make it a link again.)
+		const plain = document.createElement('span');
+		plain.className = 'nolink';
+		plain.append(...link.childNodes);
+		link.replaceWith(plain);
+		changed();
+	}
+
+	/* ------------------------------------------------ tables */
+
+	let size = $state({ rows: 0, columns: 0 });
+
+	function addTable(rows: number, columns: number) {
+		menu = null;
+		const row = `<tr>${'<td><br></td>'.repeat(columns)}</tr>`;
+		run('insertHTML', `<table data-new><tbody>${row.repeat(rows)}</tbody></table><div><br></div>`);
+		const table = editor?.querySelector('table[data-new]');
+		table?.removeAttribute('data-new');
+		const first = table?.querySelector('td');
+		if (first) intoCell(first);
+	}
+
+	function intoCell(cell: Element) {
+		const range = document.createRange();
+		range.selectNodeContents(cell);
+		range.collapse(false);
+		getSelection()?.removeAllRanges();
+		getSelection()?.addRange(range);
+		readState();
+	}
+
+	/** One more row or column after the caret's, or the caret's own taken away. */
+	function changeTable(what: 'row' | 'column' | 'no-row' | 'no-column' | 'no-table') {
+		const cell = caretIn('td, th') as HTMLTableCellElement | null;
+		const row = cell?.parentElement as HTMLTableRowElement | null;
+		const table = cell?.closest('table');
+		if (!cell || !row || !table) return;
+		pushUndoState();
+		const at = cell.cellIndex;
+		const blank = () => {
+			const one = document.createElement('td');
+			one.append(document.createElement('br'));
+			return one;
+		};
+		if (what === 'row') {
+			const next = document.createElement('tr');
+			for (let i = 0; i < row.cells.length; i++) next.append(blank());
+			row.after(next);
+			intoCell(next.cells[at]);
+		} else if (what === 'column') {
+			for (const one of table.rows) (one.cells[Math.min(at, one.cells.length - 1)] ?? one).after(blank());
+			intoCell(row.cells[at + 1]);
+		} else if (what === 'no-row' && table.rows.length > 1) {
+			const next = table.rows[row.rowIndex + 1] ?? table.rows[row.rowIndex - 1];
+			row.remove();
+			intoCell(next.cells[Math.min(at, next.cells.length - 1)]);
+		} else if (what === 'no-column' && row.cells.length > 1) {
+			for (const one of table.rows) one.cells[at]?.remove();
+			intoCell(row.cells[Math.min(at, row.cells.length - 1)]);
+		} else {
+			const line = document.createElement('div');
+			line.append(document.createElement('br'));
+			table.replaceWith(line);
+			intoCell(line);
+		}
+		changed();
+	}
+
+	/** Find's Replace. */
+	function replaceFound(found: Range[], text: string) {
+		pushUndoState();
+		for (const range of found.reverse()) {
+			range.deleteContents();
+			if (text) range.insertNode(document.createTextNode(text));
+		}
+		editor?.normalize();
+		changed();
 	}
 
 	async function upload(file: File) {
@@ -189,10 +459,18 @@
 		}
 	}
 
+	/** Ctrl+Shift+V: the words alone. */
+	let plainPaste = false;
+
 	function onPaste(event: ClipboardEvent) {
+		const wordsOnly = plainPaste;
+		plainPaste = false;
+		const html = wordsOnly ? '' : (event.clipboardData?.getData('text/html') ?? '');
+		const text = event.clipboardData?.getData('text/plain') ?? '';
 		const image = [...(event.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
 
-		if (image) {
+		// (Word and spreadsheets put a picture of the text beside the text: the text is meant.)
+		if (image && !text.trim()) {
 			const file = image.getAsFile();
 			if (file) {
 				event.preventDefault();
@@ -200,18 +478,24 @@
 			}
 			return;
 		}
+		if (!text && !html) return;
+		event.preventDefault();
+		pushUndoState();
 
-		const text = event.clipboardData?.getData('text/plain');
-		if (text !== undefined) {
-			event.preventDefault();
-			pushUndoState();
+		const picked = getSelection()?.toString() ?? '';
+		const rich = html && !caretIn('pre, code') ? cleanPaste(html) : '';
+		if (isOneLink(text) && picked.trim() && !picked.includes('\n') && !caretIn('pre, code')) {
+			// An address pasted over words becomes their link.
+			document.execCommand('createLink', false, hrefFor(text));
+		} else if (/<(?!\/|br|div|p>)/.test(rich)) {
+			document.execCommand('insertHTML', false, rich);
+		} else {
 			document.execCommand('insertText', false, text);
-			// (The paste is its own step for Ctrl+Z at once, not 400 ms later: owner, 2026-11-18, a
-			// long pasted chain that Ctrl+Z wouldn't take back.)
-			clearTimeout(undoTimer);
-			pushUndoState();
-			queueSave();
 		}
+		if (editor && linksIn(text).length) linkAll(editor);
+		// (The paste is its own step for Ctrl+Z at once, not 400 ms later: owner, 2026-11-18, a
+		// long pasted chain that Ctrl+Z wouldn't take back.)
+		changed();
 	}
 
 	function onDrop(event: DragEvent) {
@@ -283,6 +567,9 @@
 		return { block, before, after, inList: Boolean(at?.closest('li')) };
 	}
 
+	/** What a line starting with these and a space becomes. */
+	const HEADINGS: Record<string, string> = { '#': 'h2', '##': 'h3', '###': 'h4', '>': 'blockquote' };
+	const CHECK = /^\s*\[\s?\]$/;
 	const BULLET = /^(\s*)([-*•])$/;
 	const NUMBER = /^(\s*)(\d+)([.)])$/;
 	const TYPED_BULLET = /^(\s*)([-*•])\s+(.*)$/s;
@@ -296,9 +583,65 @@
 	 * "3. ") carry on numbering too.
 	 */
 	function onEditorKey(event: KeyboardEvent) {
+		if (event.isComposing || shortcut(event)) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+		if (event.key === 'Tab' && caretIn('td, th') && !caretIn('li')) {
+			event.preventDefault();
+			const cells = [...caretIn('table')!.querySelectorAll('td, th')];
+			const next = cells.indexOf(caretIn('td, th')!) + (event.shiftKey ? -1 : 1);
+			if (cells[next]) intoCell(cells[next]);
+			else if (!event.shiftKey) {
+				changeTable('row');
+				const row = caretIn('tr') as HTMLTableRowElement | null;
+				if (row) intoCell(row.cells[0]);
+			}
+			return;
+		}
+
 		const line = caretLine();
 		if (!line) return;
+
+		if (event.key === 'Tab' && !line.inList) {
+			event.preventDefault();
+			if (!event.shiftKey) run('insertText', '\u2003');
+			return;
+		}
+
+		if (event.key === 'Enter' && !event.shiftKey && caretIn('pre')) {
+			// Code goes on in its block; Enter on an empty last line leaves it.
+			event.preventDefault();
+			const pre = caretIn('pre')!;
+			pushUndoState();
+			if (/(?:^|\n)$/.test(line.before.toString()) && !line.after.toString().trim() && pre.textContent?.trim()) {
+				pre.textContent = pre.textContent.replace(/\n+$/, '');
+				const next = document.createElement('div');
+				next.append(document.createElement('br'));
+				pre.after(next);
+				intoCell(next);
+			} else document.execCommand('insertLineBreak');
+			changed();
+			return;
+		}
+
+		if (event.key === 'Enter' && !event.shiftKey && !line.inList && caretIn('blockquote') && !line.block.textContent?.trim()) {
+			event.preventDefault();
+			run('outdent');
+			return;
+		}
+
+		if (event.key === 'Enter' && !line.inList && /^(?:-{3,}|\*{3,}|_{3,})$/.test(line.before.toString().trim()) && !line.after.toString().trim()) {
+			event.preventDefault();
+			pushUndoState();
+			getSelection()?.removeAllRanges();
+			getSelection()?.addRange(line.before);
+			document.execCommand('insertHTML', false, '<hr><div data-next><br></div>');
+			const next = editor?.querySelector('[data-next]');
+			next?.removeAttribute('data-next');
+			if (next) intoCell(next);
+			changed();
+			return;
+		}
 
 		if (event.key === 'Tab' && line.inList) {
 			event.preventDefault();
@@ -310,17 +653,25 @@
 			const typed = line.before.toString();
 			const bullet = typed.match(BULLET);
 			const number = typed.match(NUMBER);
-			if (!bullet && !number) return;
+			const check = CHECK.test(typed);
+			const heading = caretIn('pre, td, th') ? undefined : HEADINGS[typed.trim()];
+			if ((!bullet && !number && !check && !heading) || caretIn('pre')) return;
 			event.preventDefault();
 			pushUndoState();
 			// The marker goes; the line becomes a list item.
 			getSelection()?.removeAllRanges();
 			getSelection()?.addRange(line.before);
 			document.execCommand('delete');
+			if (heading) {
+				document.execCommand('formatBlock', false, heading);
+				changed();
+				return;
+			}
 			document.execCommand(number ? 'insertOrderedList' : 'insertUnorderedList');
+			if (check) caretIn('ul')?.classList.add('checks');
 			const start = number ? Number(number[2]) : 1;
-			if (start > 1) getSelection()?.anchorNode?.parentElement?.closest('ol')?.setAttribute('start', String(start));
-			queueSave();
+			if (start > 1) caretIn('ol')?.setAttribute('start', String(start));
+			changed();
 			return;
 		}
 
@@ -328,7 +679,7 @@
 			const typed = line.before.toString();
 			const bullet = typed.match(TYPED_BULLET);
 			const number = typed.match(TYPED_NUMBER);
-			if (!bullet && !number) return;
+			if ((!bullet && !number) || caretIn('pre')) return;
 			event.preventDefault();
 			pushUndoState();
 			const rest = (bullet ? bullet[3] : number![4]).trim();
@@ -344,8 +695,101 @@
 				const next = bullet ? `${bullet[1]}${bullet[2]} ` : `${number![1]}${Number(number![2]) + 1}${number![3]} `;
 				document.execCommand('insertText', false, next);
 			}
-			queueSave();
+			changed();
 		}
+	}
+
+	/** The keys Google Docs has. True when it was one. */
+	function shortcut(event: KeyboardEvent): boolean {
+		if (!(event.ctrlKey || event.metaKey) || event.getModifierState('AltGraph')) return false;
+		const key = event.key.toLowerCase();
+		const what =
+			event.altKey && !event.shiftKey
+				? { Digit0: () => setBlock('div'), Digit1: () => setBlock('h2'), Digit2: () => setBlock('h3'), Digit3: () => setBlock('h4') }[event.code]
+				: event.shiftKey
+					? {
+							Digit7: () => setList('numbers'),
+							Digit8: () => setList('bullets'),
+							Digit9: () => setList('checks'),
+							KeyX: () => run('strikeThrough'),
+							KeyL: () => run('justifyLeft'),
+							KeyE: () => run('justifyCenter'),
+							KeyR: () => run('justifyRight')
+						}[event.code]
+					: ({ k: () => void editLink(), b: () => run('bold'), i: () => run('italic'), u: () => run('underline'), '\\': () => run('removeFormat'), ']': () => run('indent'), '[': () => run('outdent') } as Record<string, () => void>)[key];
+		if (event.shiftKey && !event.altKey && key === 'v') plainPaste = true;
+		if (!what) return false;
+		event.preventDefault();
+		what();
+		return true;
+	}
+
+	/* ------------------------------------------------ put right as you type */
+
+	/** Links, dashes, arrows, **bold**: what a document does by itself. Ctrl+Z takes back only that. */
+	function asTyped(event: InputEvent) {
+		if (!editor || event.isComposing) return;
+		const selection = getSelection();
+
+		if (event.inputType === 'insertParagraph') {
+			// The address that ended the line before, and a new line of a checklist starts unticked.
+			const line = caretLine()?.block;
+			if (line?.matches('li.done') && !line.textContent?.trim()) line.classList.remove('done');
+			// (A page's first line has no block of its own: it's bare text.)
+			let above: Node | null | undefined = line?.previousSibling ?? (line === editor ? null : line?.parentElement?.previousSibling);
+			// (Past Svelte's own marker comments and empty bits.)
+			while (above && (above.nodeType === Node.COMMENT_NODE || !above.textContent?.trim()) && above.previousSibling) above = above.previousSibling;
+			if (above && linksIn(above.textContent ?? '').length) {
+				pushUndoState();
+				if (above.nodeType === Node.TEXT_NODE ? linkText(above as Text) : linkAll(above as HTMLElement)) pushUndoState();
+			}
+			return;
+		}
+
+		const node = selection?.anchorNode;
+		if (event.inputType !== 'insertText' || !event.data || node?.nodeType !== Node.TEXT_NODE || !selection?.isCollapsed) return;
+		const text = node as Text;
+		const typed = text.data.slice(0, selection.anchorOffset);
+
+		if (/^[\s\u00a0]$/.test(event.data)) {
+			if (caretIn('pre, code')) return;
+			const before = typed.slice(0, -1);
+			const better = putRight(before);
+			if (better) {
+				pushUndoState();
+				const start = before.length - better.length;
+				text.replaceData(start, better.length, better.instead);
+				selection.collapse(text, start + better.instead.length + 1);
+				pushUndoState();
+			} else if (linksIn(before).at(-1)?.end === before.length || /[.,;:!?)\]]$/.test(before)) {
+				pushUndoState();
+				if (linkText(text)) pushUndoState();
+			}
+		} else if (/[*~`]$/.test(event.data)) {
+			if (caretIn('pre, code')) return;
+			const marked = markedUp(typed);
+			if (!marked) return;
+			pushUndoState();
+			const range = document.createRange();
+			range.setStart(text, typed.length - marked.length);
+			range.setEnd(text, typed.length);
+			range.deleteContents();
+			const made = document.createElement(marked.tag);
+			made.textContent = marked.words;
+			// (An invisible mark after it, so typing goes on outside; it isn't saved.)
+			const after = document.createTextNode('\u200b');
+			range.insertNode(after);
+			range.insertNode(made);
+			selection.collapse(after, 1);
+			pushUndoState();
+		}
+	}
+
+	function onInput(event: Event) {
+		asTyped(event as InputEvent);
+		queueSave();
+		scheduleUndoSnapshot();
+		linkCard = null;
 	}
 
 	function onEditorClick(event: MouseEvent) {
@@ -357,6 +801,20 @@
 			resizingImg = target as HTMLImageElement;
 		} else {
 			resizingImg = null;
+		}
+		const link = target.closest('a');
+		if (link && editor?.contains(link)) {
+			event.preventDefault();
+			if (event.ctrlKey || event.metaKey) openLink(link);
+			else showLink(link);
+			return;
+		}
+		// A checklist's box: the strip left of its line.
+		const line = target.closest('ul.checks > li') as HTMLElement | null;
+		if (line && target === line && event.clientX - line.getBoundingClientRect().left < 24) {
+			pushUndoState();
+			line.classList.toggle('done');
+			changed();
 		}
 	}
 
@@ -383,7 +841,7 @@
 			document.removeEventListener('touchmove', onMove);
 			document.removeEventListener('touchend', onEnd);
 			setTimeout(() => { isResizing = false; }, 0);
-			queueSave();
+			changed();
 		}
 		document.addEventListener('mousemove', onMove);
 		document.addEventListener('mouseup', onEnd);
@@ -392,7 +850,8 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpointerdown={closeMenus} onscroll={() => (menu = null)} />
+<svelte:document onselectionchange={readState} />
 
 <div class="wrap">
 	<input
@@ -404,29 +863,51 @@
 		aria-label="Page title"
 	/>
 
-	<div class="toolbar" role="toolbar" aria-label="Formatting">
-		<button type="button" title="Bold" onclick={() => run('bold')}><b>B</b></button>
-		<button type="button" title="Italic" onclick={() => run('italic')}><i>I</i></button>
-		<button type="button" title="Underline" onclick={() => run('underline')}><u>U</u></button>
-		<button type="button" title="Strikethrough" onclick={() => run('strikeThrough')}>
-			<s>S</s>
+	{#snippet tool(title: string, icon: Parameters<typeof NoteIcon>[1]['name'], press: () => void, isOn = false)}
+		<button type="button" {title} aria-label={title} class:on={isOn} aria-pressed={isOn} onclick={press}><NoteIcon name={icon} /></button>
+	{/snippet}
+
+	<!-- (Pressing a button leaves what's selected in the note selected.) -->
+	<!-- svelte-ignore a11y_interactive_supports_focus -->
+	<div class="toolbar" role="toolbar" aria-label="Formatting" onmousedown={(event) => event.preventDefault()}>
+		{@render tool('Undo (Ctrl+Z)', 'undo', customUndo)}
+		{@render tool('Redo (Ctrl+Y)', 'redo', customRedo)}
+
+		<span class="sep" aria-hidden="true"></span>
+
+		<button type="button" class="wide" title="Text style" aria-haspopup="menu" aria-expanded={menu?.name === 'style'} onclick={(event) => openMenu('style', event)}>
+			<span>{STYLES.find((style) => style.tag === on.block)?.name ?? 'Normal text'}</span><NoteIcon name="down" size={13} />
 		</button>
 
 		<span class="sep" aria-hidden="true"></span>
 
-		<button type="button" title="Large heading" onclick={() => run('formatBlock', 'h2')}>H1</button>
-		<button type="button" title="Small heading" onclick={() => run('formatBlock', 'h3')}>H2</button>
-		<button type="button" title="Normal text" onclick={() => run('formatBlock', 'p')}>Normal</button>
+		<button type="button" title="Bold (Ctrl+B)" class:on={on.bold} onclick={() => run('bold')}><b>B</b></button>
+		<button type="button" title="Italic (Ctrl+I)" class:on={on.italic} onclick={() => run('italic')}><i>I</i></button>
+		<button type="button" title="Underline (Ctrl+U)" class:on={on.underline} onclick={() => run('underline')}><u>U</u></button>
+		<button type="button" title="Strikethrough (Ctrl+Shift+X)" class:on={on.strike} onclick={() => run('strikeThrough')}><s>S</s></button>
+		{@render tool('Code', 'code', toggleCode, on.code)}
+		<button type="button" title="Text color" aria-haspopup="menu" aria-expanded={menu?.name === 'color'} onclick={(event) => openMenu('color', event)}><span class="color-a">A</span></button>
+		<button type="button" title="Highlight" aria-label="Highlight" aria-haspopup="menu" aria-expanded={menu?.name === 'marker'} onclick={(event) => openMenu('marker', event)}><NoteIcon name="marker" /></button>
 
 		<span class="sep" aria-hidden="true"></span>
 
-		<button type="button" title="Bulleted list" aria-label="Bulleted list" onclick={() => run('insertUnorderedList')}><NoteIcon name="bullets" /></button>
-		<button type="button" title="Numbered list" aria-label="Numbered list" onclick={() => run('insertOrderedList')}><NoteIcon name="numbers" /></button>
-		<button type="button" title="Quote" aria-label="Quote" onclick={() => run('formatBlock', 'blockquote')}><NoteIcon name="quote" /></button>
-		<button type="button" title="Divider" aria-label="Divider" onclick={() => run('insertHorizontalRule')}><NoteIcon name="divider" /></button>
+		{@render tool('Checklist (Ctrl+Shift+9)', 'checks', () => setList('checks'), on.list === 'checks')}
+		{@render tool('Bulleted list (Ctrl+Shift+8)', 'bullets', () => setList('bullets'), on.list === 'bullets')}
+		{@render tool('Numbered list (Ctrl+Shift+7)', 'numbers', () => setList('numbers'), on.list === 'numbers')}
+		{@render tool('Less indent', 'outdent', () => run('outdent'))}
+		{@render tool('More indent', 'indent', () => run('indent'))}
 
 		<span class="sep" aria-hidden="true"></span>
 
+		{@render tool('Align left', 'left', () => run('justifyLeft'), on.align === 'left')}
+		{@render tool('Center', 'center', () => run('justifyCenter'), on.align === 'center')}
+		{@render tool('Align right', 'right', () => run('justifyRight'), on.align === 'right')}
+
+		<span class="sep" aria-hidden="true"></span>
+
+		{@render tool('Link (Ctrl+K)', 'link', () => void editLink(), on.link)}
+		<button type="button" title="Table" aria-label="Table" class:on={on.table} aria-haspopup="menu" aria-expanded={menu?.name === 'table'} onclick={(event) => openMenu('table', event)}><NoteIcon name="table" /></button>
+		{@render tool('Divider', 'divider', () => run('insertHorizontalRule'))}
 		<label class="image-btn" title="Add an image">
 			{#if uploading}…{:else}<svg class="icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2.5 11.5 6 8l2.5 2.5L10.5 9l3 3" /></svg>{/if}
 			<input
@@ -454,17 +935,63 @@
 		<span class="status faint" aria-live="polite">{status}</span>
 	</div>
 
+	{#if menu}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="menu" style="left: {menu.x}px; top: {menu.y}px" onmousedown={(event) => event.preventDefault()}>
+			{#if menu.name === 'style'}
+				{#each STYLES as style (style.tag)}
+					<button type="button" class="line {style.tag}" class:on={on.block === style.tag} onclick={() => setBlock(style.tag)}>{style.name}</button>
+				{/each}
+			{:else if menu.name === 'color'}
+				<div class="swatches note-body">
+					{#each TEXT_COLORS as color (color.value)}
+						<button type="button" title={color.name} aria-label={color.name} onclick={() => setColor('foreColor', color.value)}><b style="color: {color.value}">A</b></button>
+					{/each}
+				</div>
+				<button type="button" class="line" onclick={() => setColor('foreColor', NO_COLOR)}>No color</button>
+			{:else if menu.name === 'marker'}
+				<div class="swatches note-body">
+					{#each HIGHLIGHTS as color (color.value)}
+						<button type="button" title={color.name} aria-label={color.name} onclick={() => setColor('hiliteColor', color.value)}><span class="dab" style="background-color: {color.value}"></span></button>
+					{/each}
+				</div>
+				<button type="button" class="line" onclick={() => setColor('hiliteColor', NO_HIGHLIGHT)}>No highlight</button>
+			{:else if on.table}
+				<button type="button" class="line" onclick={() => changeTable('row')}>Add a row</button>
+				<button type="button" class="line" onclick={() => changeTable('column')}>Add a column</button>
+				<button type="button" class="line" onclick={() => changeTable('no-row')}>Delete row</button>
+				<button type="button" class="line" onclick={() => changeTable('no-column')}>Delete column</button>
+				<button type="button" class="line" onclick={() => changeTable('no-table')}>Delete table</button>
+			{:else}
+				<div class="grid" role="presentation" onmouseleave={() => (size = { rows: 0, columns: 0 })}>
+					{#each { length: 36 } as _, i (i)}
+						{@const row = Math.floor(i / 6) + 1}
+						{@const column = (i % 6) + 1}
+						<button
+							type="button"
+							class:on={row <= size.rows && column <= size.columns}
+							aria-label="{column} × {row}"
+							onmouseenter={() => (size = { rows: row, columns: column })}
+							onclick={() => addTable(row, column)}
+						></button>
+					{/each}
+				</div>
+				<p class="size">{size.rows ? `${size.columns} × ${size.rows}` : 'Table'}</p>
+			{/if}
+		</div>
+	{/if}
+
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="page-wrap">
 		<div
-			class="page"
+			class="page note-body"
 			bind:this={editor}
 			contenteditable="true"
 			role="textbox"
 			tabindex="0"
 			aria-multiline="true"
 			aria-label="Page contents"
-			oninput={() => { queueSave(); scheduleUndoSnapshot(); }}
+			oninput={onInput}
 			onblur={save}
 			onpaste={onPaste}
 			onkeydown={onEditorKey}
@@ -483,15 +1010,24 @@
 				ontouchstart={startResize}
 			></div>
 		{/if}
+		{#if linkCard}
+			{@const link = linkCard.link}
+			<div class="link-card" style="left: {linkCard.x}px; top: {linkCard.y}px">
+				<a href={link.href} target="_blank" rel="noreferrer" data-no-translate>{link.getAttribute('href')?.replace(/^(?:https?:\/\/|mailto:)/, '')}</a>
+				<button type="button" title="Edit link" aria-label="Edit link" onclick={() => editLink(link)}><NoteIcon name="link" /></button>
+				<button type="button" title="Remove link" aria-label="Remove link" onclick={() => removeLink(link)}><NoteIcon name="clear" /></button>
+			</div>
+		{/if}
 	</div>
 
 	<p class="hint faint">
 		<span class="keys">Paste or drop images straight in. Saves as you type; Ctrl+S saves now; Ctrl+F finds.</span>
 		<span class="touch">Saves as you type.</span>
+		<span class="count">{words === 1 ? '1 word' : `${words} words`}</span>
 	</p>
 </div>
 
-<FindBar bind:this={finder} root={editor} onclose={afterFind} />
+<FindBar bind:this={finder} root={editor} onclose={afterFind} onreplace={replaceFound} />
 
 <style>
 	.wrap {
@@ -553,8 +1089,157 @@
 		color: var(--ink);
 	}
 
+	.toolbar button.on {
+		background: var(--accent-bg);
+		color: var(--accent);
+	}
+
+	.toolbar .wide {
+		min-width: 118px;
+		justify-content: space-between;
+		gap: 6px;
+		white-space: nowrap;
+	}
+
+	.color-a {
+		font-weight: 700;
+		line-height: 1;
+		border-bottom: 3px solid var(--accent);
+	}
+
 	.image-btn input {
 		display: none;
+	}
+
+	/* The toolbar's menus: fixed, so the toolbar can scroll sideways on a phone without cutting them off. */
+	.menu {
+		position: fixed;
+		z-index: 40;
+		min-width: 150px;
+		padding: 6px;
+		background: var(--surface);
+		border: 1px solid var(--rule-firm);
+		border-radius: 12px;
+		box-shadow: var(--shadow);
+	}
+
+	.menu button {
+		border: 0;
+		background: none;
+		color: var(--ink);
+		cursor: pointer;
+	}
+
+	.menu .line {
+		display: block;
+		width: 100%;
+		padding: 7px 12px;
+		border-radius: 8px;
+		text-align: left;
+		font: 400 0.9rem var(--body);
+	}
+
+	.menu .line:hover,
+	.menu .swatches button:hover {
+		background: var(--surface-2);
+	}
+
+	.menu .line.on {
+		color: var(--accent);
+	}
+
+	.menu .line.h2 { font-size: 1.25rem; font-weight: 700; }
+	.menu .line.h3 { font-size: 1.08rem; font-weight: 700; }
+	.menu .line.h4 { font-weight: 700; }
+	.menu .line.blockquote { color: var(--ink-soft); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; }
+	.menu .line.pre { font-family: var(--mono); font-size: 0.84rem; }
+
+	.swatches {
+		display: grid;
+		grid-template-columns: repeat(4, 36px);
+		gap: 2px;
+		margin-bottom: 4px;
+	}
+
+	.swatches button {
+		height: 34px;
+		border-radius: 8px;
+		display: grid;
+		place-items: center;
+		font-size: 1rem;
+	}
+
+	.dab {
+		width: 20px;
+		height: 20px;
+		border-radius: 5px;
+		border: 1px solid var(--rule-firm);
+	}
+
+	.grid {
+		display: grid;
+		grid-template-columns: repeat(6, 24px);
+		gap: 3px;
+		padding: 4px;
+	}
+
+	.grid button {
+		height: 24px;
+		padding: 0;
+		border: 1px solid var(--rule-firm);
+		border-radius: 4px;
+	}
+
+	.grid button.on {
+		background: var(--accent-bg);
+		border-color: var(--accent);
+	}
+
+	.size {
+		margin: 4px 0 2px;
+		text-align: center;
+		font-size: 0.8rem;
+		color: var(--ink-soft);
+	}
+
+	.link-card {
+		position: absolute;
+		z-index: 4;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		max-width: 300px;
+		padding: 4px 5px 4px 12px;
+		background: var(--surface);
+		border: 1px solid var(--rule-firm);
+		border-radius: 10px;
+		box-shadow: var(--shadow);
+		font-size: 0.86rem;
+	}
+
+	.link-card a {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: color-mix(in srgb, rgb(45 125 235) 72%, var(--ink));
+	}
+
+	.link-card button {
+		flex: none;
+		width: 30px;
+		height: 30px;
+		display: grid;
+		place-items: center;
+		border: 0;
+		border-radius: 6px;
+		background: none;
+		color: var(--ink-soft);
+		cursor: pointer;
+	}
+
+	.link-card button:hover {
+		background: var(--surface-2);
+		color: var(--ink);
 	}
 
 	.icon {
@@ -651,10 +1336,6 @@
 		border-top: 1px solid var(--rule-firm);
 		margin: 1.2em 0;
 	}
-	.page :global(a) {
-		color: var(--accent);
-		text-decoration: underline;
-	}
 	.page :global(code) {
 		font-family: var(--mono);
 		font-size: 0.88em;
@@ -662,19 +1343,26 @@
 		padding: 0.1em 0.3em;
 		border-radius: 3px;
 	}
-	.page :global(table) {
-		border-collapse: collapse;
-		margin: 0.6em 0;
-	}
-	.page :global(td),
-	.page :global(th) {
-		border: 1px solid var(--rule);
-		padding: 5px 9px;
-	}
-
 	.hint {
 		font-size: 0.78rem;
 		margin: 12px 2px 0;
+	}
+
+	.count {
+		float: right;
+	}
+
+	/* One row to swipe along on a phone, rather than four rows of buttons over the page. */
+	@media (max-width: 700px) {
+		.toolbar {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+
+		.toolbar > :global(*) {
+			flex: none;
+		}
 	}
 
 	/* A phone has no keyboard shortcuts to tell about. */

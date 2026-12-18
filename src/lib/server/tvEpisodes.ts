@@ -1,4 +1,4 @@
-import { releaseParts } from '../release';
+import { expandedSeriesName, releaseParts } from '../release';
 import { tmdbGet } from './metadata/tmdb';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason, tmdbSeasonOf } from './episodeOrder';
@@ -69,7 +69,10 @@ export async function showSeasons(source: string, id: string, title: string): Pr
  * turn). Silver Fang Legend Weed has no still for any of its 26 episodes, and its list was all
  * grey boxes (2026-11-15). Empty when the show has none either.
  */
-async function showBackdrops(showId: number): Promise<string[]> {
+export async function showBackdrops(showId: number): Promise<string[]> {
+	const key = `show-backdrops|${showId}`;
+	const known = saved<string[]>(key, 7 * DAY);
+	if (known?.length) return known;
 	type Images = { backdrops?: { file_path: string }[] };
 	const images = await tmdbGet<Images>(`/tv/${showId}/images`, { include_image_language: 'null,en,ja' });
 	const paths = (images?.backdrops ?? []).map((b) => b.file_path).slice(0, 30);
@@ -77,7 +80,9 @@ async function showBackdrops(showId: number): Promise<string[]> {
 		const show = await tmdbGet<{ backdrop_path?: string | null }>(`/tv/${showId}`);
 		if (show?.backdrop_path) paths.push(show.backdrop_path);
 	}
-	return paths.map((path) => `https://image.tmdb.org/t/p/w300${path}`);
+	const pictures = paths.map((path) => `https://image.tmdb.org/t/p/w300${path}`);
+	if (pictures.length) saveOrderCache(key, pictures, Date.now());
+	return pictures;
 }
 
 /** One season's episodes, with their pictures. */
@@ -89,7 +94,7 @@ export async function tmdbSeasonEpisodes(showId: number, season: number): Promis
 	// ("tv-season3": lists kept before every season counted from 1, countFromOne in tmdb.ts.)
 	const key = `tv-season3|${showId}|${season}`;
 	const known = saved<TvEpisode[]>(key, DAY);
-	if (known) return realDates(showId, season, known);
+	if (known?.length) return realDates(showId, season, known);
 	type Episode = {
 		episode_number: number;
 		name: string;
@@ -113,7 +118,7 @@ export async function tmdbSeasonEpisodes(showId: number, season: number): Promis
 		let turn = 0;
 		if (backdrops.length) for (const e of episodes) if (!e.still) e.still = backdrops[turn++ % backdrops.length];
 	}
-	saveOrderCache(key, episodes, Date.now());
+	if (episodes.length) saveOrderCache(key, episodes, Date.now());
 	return realDates(showId, season, episodes);
 }
 
@@ -122,12 +127,17 @@ export async function tmdbSeasonEpisodes(showId: number, season: number): Promis
 /** A show's episode list as the player numbers it, for the TV's title page (/api/tv/player-episodes). */
 export type PlayerList = {
 	title: string;
+	tmdbId?: number;
 	retryIn?: number;
 	/** Showbox's own list (its seasons), not another source's numbering. Unset on lists kept before 2026-11-23. */
 	fromShowbox?: boolean;
+	/** Its specials are numbered as TMDB does (sources/specials.ts, 2026-12-15). Those of a list kept before aren't used. */
+	arranged?: boolean;
 	seasons: { number: number; count: number }[];
-	episodes: { season: number; episode: number; available: boolean; airDate: string | null }[];
+	episodes: PlayerEpisode[];
 };
+/** A special also has its own name, picture and length (minutes), and the film it's part of where TMDB has it as one. */
+export type PlayerEpisode = { season: number; episode: number; available: boolean; airDate: string | null; name?: string; still?: string | null; runtime?: number | null; film?: number };
 
 /** A complete list is kept this long (looked up again in the background each visit). */
 const PLAYER_LIST_KEPT = 60 * 24 * 60 * 60 * 1000;
@@ -139,7 +149,14 @@ const playerListKey = (label: string, requestedYear: string) => {
 
 export function keptPlayerList(title: string, year: string): { list: PlayerList; at: number } | null {
 	const kept = getOrderCache(playerListKey(title, year));
-	return kept && Date.now() - kept.at < PLAYER_LIST_KEPT ? { list: kept.value as PlayerList, at: kept.at } : null;
+	if (!kept || Date.now() - kept.at >= PLAYER_LIST_KEPT) return null;
+	const list = kept.value as PlayerList;
+	if (!list?.title || expandedSeriesName(title, list.title)) return null;
+	// (Their old numbers would open another special now.)
+	if (!list.arranged) {
+		return { list: { ...list, retryIn: 10, seasons: list.seasons.filter((s) => s.number > 0), episodes: list.episodes.filter((e) => e.season > 0) }, at: kept.at };
+	}
+	return { list, at: kept.at };
 }
 
 export function keepPlayerList(title: string, year: string, list: PlayerList): void {

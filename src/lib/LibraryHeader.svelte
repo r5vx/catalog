@@ -150,6 +150,10 @@
 		:global(.beside-nav) .brand {
 			display: none;
 		}
+		/* The sidebar already carries Browse, Settings, Add and My profile on a desktop. */
+		:global(.beside-nav) .title-row {
+			display: none;
+		}
 	}
 
 	/* TopNav already shows the brand, sections, profile and + Add when the sidebar is off. */

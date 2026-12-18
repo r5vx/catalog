@@ -2,13 +2,14 @@
  * Keeps a menu inside the window: `<div class="ctx-menu" use:fitOnScreen ...>`. A menu opens where
  * it was clicked, and on a phone a ⋯ near the right edge put most of it off the screen, out of
  * reach (owner, 2026-11-15). It's moved back in after it's drawn (and again when it's moved to
- * another spot while open); one taller than the window scrolls.
+ * another spot while open); one taller than the window scrolls. `share`: how much of the window's
+ * height it may take (the player's Sources, over the video).
  */
-export function fitOnScreen(node: HTMLElement) {
+export function fitOnScreen(node: HTMLElement, share = 1) {
 	const EDGE = 8;
 	const place = () => {
 		node.style.translate = '';
-		node.style.maxHeight = `${window.innerHeight - EDGE * 2}px`;
+		node.style.maxHeight = `${Math.min(window.innerHeight - EDGE * 2, Math.max(260, Math.round(window.innerHeight * share)))}px`;
 		node.style.overflowY = 'auto';
 		const box = node.getBoundingClientRect();
 		let dx = 0;

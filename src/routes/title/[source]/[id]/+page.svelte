@@ -31,12 +31,14 @@
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
 	import { warmUpTitle, warmWhenResting } from '$lib/watch';
+	import MovieOptions from '$lib/MovieOptions.svelte';
 
 	// The lookup and the video link start half a second after the check says it can be
 	// watched (flicking straight past a page starts nothing), or when the pointer rests on Watch.
 	const watchWarm = warmWhenResting(250);
 
 	let { data }: { data: PageData } = $props();
+	const watchTmdb = $derived(data.source === 'tmdb' ? data.sourceId : undefined);
 
 	// Scores and the profile's language can come after the page shows (+page.server.ts).
 	let lateScores = $state<PageData['scores']>(null);
@@ -115,9 +117,10 @@
 		});
 	});
 	$effect(() => {
-		const tmdb = data.source === 'tmdb' && !details.unreleased ? data.sourceId.replace(/^(?:movie|tv):/, '') : undefined;
+		const tmdb = !details.unreleased ? watchTmdb : undefined;
 		if (!tmdb && watchAvailable !== true) return;
 		const item = { title: details.title ?? '', type: data.watchType, year: details.year, tmdb };
+		if (item.type === 'movie') return;
 		const timer = setTimeout(() => warmUpTitle(item), watchAvailable === true ? 100 : 250);
 		return () => clearTimeout(timer);
 	});
@@ -130,6 +133,7 @@
 	);
 
 	// The player's own seasons once the episode picker knows them (Bleach's 18, not TMDB's 2).
+	let sourcePosition = $state<{ season: number; episode: number }>();
 	let playerSeasons = $state<{ number: number }[] | null>(null);
 	const facts = $derived(
 		[
@@ -222,10 +226,10 @@
 				{:else if !details.unreleased}
 					{#if watchAvailable === true}
 						<TitlePrimaryAction
-							href="/watch?title={encodeURIComponent(details.title ?? '')}&type={data.watchType}{details.year ? `&year=${details.year}` : ''}&auto=1"
-							onpointerenter={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
+							href="/watch?title={encodeURIComponent(details.title ?? '')}&type={data.watchType}{details.year ? `&year=${details.year}` : ''}{watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1"
+							onpointerenter={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb })}
 							onpointerleave={watchWarm.stop}
-							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year })}
+							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb })}
 							onblur={watchWarm.stop} label="Watch" />
 					{:else if watchAvailable === false}
 						<span class="btn action-chip btn-watch unavailable">Not available</span>
@@ -269,12 +273,14 @@
 				{/if}
 				{#if addError}<p class="add-error">{addError}</p>{/if}
 			</div>
-			{#if details.inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			{#if !details.unreleased}<SourceChecks sources={watchSources} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} tmdb={data.source === 'tmdb' ? data.sourceId : ''} onretry={() => recheck++} />{/if}
+			{#if data.watchType === 'movie' && !details.unreleased && (watchTmdb || watchAvailable === true)}
+				<MovieOptions item={{ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb }} sources={watchSources} inCinemas={details.inCinemas && watchAvailable === true} delay={watchAvailable === true ? 100 : 250} />
+			{/if}
+			{#if !details.unreleased}<SourceChecks sources={watchSources} season={sourcePosition?.season} episode={sourcePosition?.episode} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} tmdb={data.source === 'tmdb' ? data.sourceId : ''} onretry={() => recheck++} />{/if}
 	</TitleMasthead>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
-		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onseasons={(list) => (playerSeasons = list)} />
+		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = list)} />
 	{/if}
 
 	<Synopsis trailer={details.trailerKeys?.length ? details.trailerKeys : details.trailerKey} title={details.title ?? "Title"} text={details.overview} tagline={details.tagline} />
@@ -339,11 +345,6 @@
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
-	.cinema-note {
-		margin: 8px 0 0;
-		font-size: 0.85rem;
-		color: var(--warn);
-	}
 	article {
 		display: flex;
 		flex-direction: column;

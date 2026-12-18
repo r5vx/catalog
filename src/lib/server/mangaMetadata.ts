@@ -3,7 +3,7 @@ import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
 import { plainText } from './metadata/types';
 import { pickHomeBackdrop, type TmdbBackdrop, type TmdbLogo } from '../homeBackdrop';
 import { hasTmdbKey, tmdbGet } from './metadata/tmdb';
-import { baseAdaptationLogo, baseMangaAdaptation, localizedManga, mangaDexCover } from './mangaIdentity';
+import { baseAdaptationLogo, baseMangaAdaptation, catalogMangaCover, localizedManga, mangaDexCover } from './mangaIdentity';
 import { getOrderCache, saveOrderCache } from './db/queries';
 
 const fields = `
@@ -146,7 +146,7 @@ async function metadata(row: Record<string, any>, fast = false): Promise<MangaMe
 		endYear: row.endDate?.year ?? undefined,
 		startDate: formatDate(row.startDate),
 		endDate: formatDate(row.endDate),
-		cover: localized?.cover ?? cover, fallbackCover: localized?.cover ? cover : undefined,
+		cover: catalogMangaCover(localized?.cover ?? cover), fallbackCover: localized?.cover ? cover : undefined,
 		banner: row.bannerImage ?? undefined, description: plainText(row.description) ?? undefined,
 		genres: row.genres ?? [],
 		tags: tags?.length ? tags : undefined,
@@ -228,7 +228,7 @@ async function fetchMangaDexLocale(id: number, native: string, delay: number) {
 			})).then((rows) => { complete = true; return rows; }).catch(() => []);
 			const cover = covers.find((row: { attributes: { locale?: string; volume?: string; fileName?: string } }) =>
 				row.attributes.locale === 'en' && (!row.attributes.volume || row.attributes.volume === '1'))?.attributes.fileName;
-			if (cover) item.cover = mangaDexCover(item.id, cover);
+			if (cover) item.cover = mangaDexCover(item.id, cover, '512');
 		}
 		if (complete) saveOrderCache(localeKey(id), item, Date.now());
 		return item;
@@ -293,6 +293,11 @@ const rows = (page?: { media: Record<string, any>[] }) => {
 		.map(row => [row.id, metadata(row)]));
 	return Promise.all(entries.map(row => jobs.get(row.id)!));
 };
+/** Metadata cached before MangaDex blocked hotlinks may still carry a direct MangaDex cover. */
+const withCatalogCovers = (item: MangaMetadata): MangaMetadata =>
+	item.cover || item.fallbackCover
+		? { ...item, cover: catalogMangaCover(item.cover) ?? item.cover, fallbackCover: catalogMangaCover(item.fallbackCover) }
+		: item;
 const pageFields = `pageInfo { hasNextPage } media(type: MANGA, isAdult: false`;
 type MediaPage = { media: Record<string, any>[]; pageInfo: { hasNextPage: boolean } };
 
@@ -319,7 +324,7 @@ export function featuredManga(): Promise<MangaMetadata[]> {
 			.catch(() => [])
 			.finally(() => { refreshingFeatured = undefined; });
 	}
-	return kept?.length ? Promise.resolve(kept) : refreshingFeatured!;
+	return kept?.length ? Promise.resolve(kept.map(withCatalogCovers)) : refreshingFeatured!;
 }
 
 async function fetchFeatured(): Promise<MangaMetadata[]> {
@@ -353,7 +358,7 @@ export function filteredManga(filters: MangaFilters): Promise<MangaFilterPage | 
 			return result;
 		}).finally(() => { refreshingDefault = undefined; });
 	}
-	return cached ? Promise.resolve(cached) : refreshingDefault!;
+	return cached ? Promise.resolve({ ...cached, results: cached.results.map(withCatalogCovers) }) : refreshingDefault!;
 }
 
 async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | null> {
@@ -654,7 +659,8 @@ export function cachedMangaMetadata(title: string, year?: number, id?: number): 
 	const cacheKey = `manga-meta-v3|${id ?? ''}|${mangaTitleKey(title)}|${year ?? ''}`;
 	const saved = getOrderCache(cacheKey);
 	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) {
-		return saved.value as MangaMetadata | null;
+		const item = saved.value as MangaMetadata | null;
+		return item ? withCatalogCovers(item) : null;
 	}
 	void mangaMetadata(title, year, id).catch(() => null);
 	return (saved?.value as MangaMetadata | null) ?? null;
@@ -664,7 +670,8 @@ export async function mangaMetadata(title: string, year?: number, id?: number) {
 	const cacheKey = `manga-meta-v3|${id ?? ''}|${mangaTitleKey(title)}|${year ?? ''}`;
 	const saved = getOrderCache(cacheKey);
 	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) {
-		return saved.value as MangaMetadata | null;
+		const item = saved.value as MangaMetadata | null;
+		return item ? withCatalogCovers(item) : null;
 	}
 	if (id) {
 		const result = await query<{ Media: Record<string, any> }>(`query($id: Int!) {

@@ -45,12 +45,18 @@ interface DebugCookiesResult {
 const pending = new Map<string, (result: any) => void>();
 /** Movy lookups whose page is still going through its other servers, by the lookup's id. */
 const movyServers = new Map<string, (servers: { server: string; url: string }[]) => void>();
+/** A page can offer several potential playlists before its player stops. */
+const playlistCandidates = new Map<string, (url: string, key?: string) => void>();
 
 try {
 	if (typeof process.send === 'function') {
 		process.on('message', (msg: unknown) => {
 			const m = msg as Record<string, unknown>;
 			// (Comes some seconds after the lookup's own answer, which is no longer waited for by then.)
+			if (m?.type === 'movy-playlist' && typeof m.url === 'string') {
+				playlistCandidates.get(String(m.id))?.(m.url, typeof m.key === 'string' && m.key ? m.key : undefined);
+				return;
+			}
 			if (m?.type === 'movy-servers') {
 				movyServers.get(String(m.id))?.(Array.isArray(m.servers) ? m.servers : []);
 				movyServers.delete(String(m.id));
@@ -79,15 +85,15 @@ try {
 					pending.delete(m.id);
 				}
 				if (m.type === 'site-page-fetch-result') {
-					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
+					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined, contentType: typeof m.contentType === 'string' ? m.contentType : undefined });
 					pending.delete(m.id);
 				}
 				if (m.type === 'site-clearance-cookies-result') {
-					pending.get(m.id)!({ cookies: (m.cookies as { domain: string; value: string }[]) ?? [] });
+					pending.get(m.id)!({ cookies: (m.cookies as { domain: string; value: string }[]) ?? [], userAgent: typeof m.userAgent === 'string' ? m.userAgent : '' });
 					pending.delete(m.id);
 				}
 				if (m.type === 'site-pass-result') {
-					pending.get(m.id)!({ passed: Boolean(m.passed) });
+					pending.get(m.id)!({ passed: Boolean(m.passed), reason: m.reason === 'host timed out (522)' ? m.reason : undefined });
 					pending.delete(m.id);
 				}
 				if (m.type === 'fetch-febbox-result') {
@@ -300,9 +306,9 @@ export function electronSyncCookies(): Promise<CookieSyncResult> {
 export function electronMovyFind(
 	pageUrl: string,
 	signal?: AbortSignal,
-	site: 'movy' | 'vidfast' | 'allanime' | 'rive' | 'vixsrc' | 'animeembed' | 'nfb' | 'hydrahd' = 'movy',
+	site: 'movy' | 'vidfast' | 'allanime' | 'rive' | 'vixsrc' | 'animeembed' | 'nfb' | 'hydrahd' | 'flixcloud' = 'movy',
 	dub?: string,
-	movy: { server?: string; onServers?: (servers: { server: string; url: string }[]) => void } = {}
+	movy: { server?: string; onServers?: (servers: { server: string; url: string }[]) => void; onPlaylist?: (url: string, key?: string) => void } = {}
 ): Promise<{ url: string; error?: string; server?: string; sources?: { sourceUrl: string; sourceName: string; type: string; className: string; streamerId: string }[] }> {
 	if (typeof process.send !== 'function') {
 		return Promise.resolve({ url: '', error: 'not in Electron' });
@@ -310,21 +316,25 @@ export function electronMovyFind(
 	if (signal?.aborted) return Promise.resolve({ url: '', error: 'cancelled' });
 	const id = String(++counter);
 	return new Promise((resolve) => {
-		pending.set(id, resolve);
+		const stop = () => process.send!({ type: 'movy-stop', id, checked: signal?.reason === 'playlist checked' });
+		const timer = setTimeout(() => {
+			stop();
+			pending.get(id)?.({ url: '', error: 'timeout' });
+		}, 150000);
+		pending.set(id, result => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', stop);
+			playlistCandidates.delete(id);
+			pending.delete(id);
+			resolve(result);
+		});
+		if (movy.onPlaylist) playlistCandidates.set(id, movy.onPlaylist);
 		if (movy.onServers) {
 			movyServers.set(id, movy.onServers);
 			setTimeout(() => movyServers.delete(id), 200_000).unref?.();
 		}
-		process.send!({ type: 'movy-find', id, url: pageUrl, site, dub, server: movy.server, look: Boolean(movy.onServers) });
-		// Called off (no longer needed, or making way): its window closes, its answer is 'cancelled'.
-		signal?.addEventListener('abort', () => process.send!({ type: 'movy-stop', id }), { once: true });
-		// Its own limit is 45 s, after waiting for its turn (two at once).
-		setTimeout(() => {
-			if (pending.has(id)) {
-				pending.delete(id);
-				resolve({ url: '', error: 'timeout' });
-			}
-		}, 150000);
+		process.send!({ type: 'movy-find', id, url: pageUrl, site, dub, server: movy.server, look: Boolean(movy.onServers), playlists: Boolean(movy.onPlaylist) });
+		signal?.addEventListener('abort', stop, { once: true });
 	});
 }
 
@@ -403,7 +413,7 @@ export function electronSiteFetch(
  * Shows a site's own page in a window on the computer for the person there to pass its security
  * check by hand (electron/main.cjs `passSiteCheck`). Null outside the app.
  */
-export function electronSitePass(name: string, url: string): Promise<{ passed: boolean } | null> {
+export function electronSitePass(name: string, url: string): Promise<{ passed: boolean; reason?: 'host timed out (522)' } | null> {
 	if (typeof process.send !== 'function') return Promise.resolve(null);
 	const id = String(++counter);
 	return new Promise((resolve) => {
@@ -451,12 +461,12 @@ export function electronSitePage(url: string, autoSolve = false, urgent = false)
  * For sites that block direct API navigation but let same-origin XHR through.
  * Own queue, doesn't block the page-load queue. Desktop app only.
  */
-export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?: Record<string, string>, method?: string, body?: string, autoSolve?: boolean): Promise<{ status: number; body: string; challenged: boolean; error?: string } | null> {
+export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?: Record<string, string>, method?: string, body?: string, autoSolve?: boolean, binary?: boolean): Promise<{ status: number; body: string; challenged: boolean; error?: string; contentType?: string } | null> {
 	if (typeof process.send !== 'function') return Promise.resolve(null);
 	const id = String(++counter);
 	return new Promise((resolve) => {
 		pending.set(id, resolve);
-		process.send!({ type: 'site-page-fetch', id, baseUrl, url: apiUrl, headers, method, body, autoSolve });
+		process.send!({ type: 'site-page-fetch', id, baseUrl, url: apiUrl, headers, method, body, autoSolve, binary });
 		setTimeout(() => {
 			if (pending.has(id)) {
 				pending.delete(id);
@@ -470,7 +480,7 @@ export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?:
  * Proactively solves a site's Cloudflare check in the background. Loads the page in a
  * hidden window, auto-clicks any Turnstile, and waits for clearance. Desktop app only.
  */
-export function electronClearanceCookies(): Promise<{ cookies: { domain: string; value: string }[] }> {
+export function electronClearanceCookies(): Promise<{ cookies: { domain: string; value: string }[]; userAgent?: string }> {
 	if (typeof process.send !== 'function') return Promise.resolve({ cookies: [] });
 	const id = String(++counter);
 	return new Promise((resolve) => {

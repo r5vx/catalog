@@ -46,7 +46,8 @@
 					const ep = (data?.episodes?.episodes as Episode[] | undefined)?.find((e) => e.season === season && e.episode === episode);
 					share = ep?.shareKey || share;
 				}
-				link = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}`)
+				// (Through the computer's own downloads: the next episode's sound is fetched ahead anyway, once.)
+				link = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}&ahead=1`)
 					.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : {}))
 					.then((r: { url?: string }) => r.url ?? '');
 			}

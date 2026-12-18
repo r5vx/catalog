@@ -9,7 +9,8 @@
 	 * Twitch from the sidebar, laid out like the YouTube page (src/routes/youtube/+page.svelte): a
 	 * drifting wall of what's live behind one big button. The desktop app opens Twitch's own website
 	 * in tabs inside Catalog or in its own window, signed in separately for each Catalog profile
-	 * (persist:twitch-<profile>); ads it can spot are covered (android/assets/twitch.js).
+	 * (persist:twitch-<profile>). On desktop vaft (android/assets/twitch-vaft.js) blocks
+	 * in-video ads; android/assets/twitch.js hides display-ad slots.
 	 */
 	let { profile, thumbs: first = [] }: { profile: number; thumbs?: string[] } = $props();
 	let desktop = $state(false), ready = $state(false), detached = $state(false), problem = $state('');

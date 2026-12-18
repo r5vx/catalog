@@ -37,11 +37,13 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 		sources: [
 			{ name: 'HiAnime', domain: 'hianime.to', color: '#ffa7c4', about: 'Sub and English dub' },
 			{ name: 'AniPM', domain: 'anipm.pk', color: '#6ee7b7', about: 'Sub and English dub' },
+			{ name: 'Fanyme', domain: 'fanyme.net', color: '#a89aff', about: 'Site listings for anime series, films, OVAs and specials' },
+			{ name: 'Animegg', domain: 'www.animegg.org', color: '#ffbd7a', about: 'Site listings for Genshiken and Yokohama Shopping Log OVAs' },
 			{ name: 'AnimeSuge', domain: 'animesuge.cz', color: '#ff9e5e', about: 'Sub and English dub' },
 			// Disabled while aniwaves.ru is down/parked — keep aniwave.ts for later if it returns.
 			// { name: 'Aniwave', domain: 'aniwaves.ru', color: '#a294ff', about: 'Sub and English dub' },
 			{ name: 'KickAssAnime', domain: 'kaa.lt', color: '#e44a61', about: 'Sub and English dub' },
-			{ name: 'AllAnime', domain: 'allmanga.to', color: '#61b4cf', about: 'Sub and English dub (fallback)' },
+			{ name: 'AllAnime', domain: 'allmanga.to', color: '#61b4cf', about: 'Sub and English dub when direct video is available' },
 			{ name: 'Anime Nexus', domain: 'anime.nexus', color: '#97a7ff', about: 'Anime subtitles' },
 			{ name: 'AnimeTosho', domain: 'animetosho.net', color: '#5e9fd8', about: 'Anime subtitles' },
 			{ name: 'Kitsunekko', domain: 'kitsunekko.net', color: '#d9894a', about: 'Classic anime subtitles' }

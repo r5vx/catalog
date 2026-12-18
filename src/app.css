@@ -854,10 +854,15 @@ textarea {
 	align-items: center;
 	justify-content: center;
 	gap: 7px;
+	min-height: 36px;
+	box-sizing: border-box;
 	background: var(--surface);
 	border: 1px solid var(--rule-firm);
-	border-radius: var(--radius-sm);
-	padding: 8px 14px;
+	border-radius: min(9px, calc(var(--radius-sm) + 6px));
+	padding: 0 13px;
+	font-size: 0.84rem;
+	font-weight: 550;
+	line-height: 1;
 	cursor: pointer;
 	white-space: nowrap;
 	transition:
@@ -883,7 +888,28 @@ textarea {
 }
 
 .action-chip {
-	border-radius: var(--radius-sm);
+	border-radius: min(9px, calc(var(--radius-sm) + 6px));
+}
+
+/* The quieter corners of the button family: repeated row actions and familiar icons. */
+.btn-quiet {
+	padding: 0 9px;
+	border-color: transparent;
+	background: transparent;
+	color: var(--ink-soft);
+	font-weight: 500;
+}
+
+.btn-quiet:hover {
+	border-color: transparent;
+	background: var(--surface-2);
+	color: var(--ink);
+}
+
+.btn-icon {
+	width: 36px;
+	min-width: 36px;
+	padding: 0;
 }
 
 .btn-danger {

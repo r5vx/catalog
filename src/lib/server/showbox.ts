@@ -3,9 +3,11 @@ export { FebboxRefused };
 import { sourceFetch, hurryRead } from './siteRefusals';
 import { electronFetch, electronGetVideoUrl } from './electron-fetch';
 import { withoutQualifier } from './metadata/types';
+import { expandedSeriesName } from '../release';
 import { onFebboxAccountChange } from './settings';
 import { accountsToUse, noteHeldBack, type FebboxAccount } from './febboxAccounts';
-import { isImaxCopy } from '../watch';
+import { isImaxCopy, movieCut } from '../watch';
+import { febboxLinkEnds, keepShowboxPlaylist } from './showboxKept';
 
 // (showbox.media sends everything to www. since 2026-12; the search box's POST lost its words
 // on that redirect, so the www. address is asked straight away.)
@@ -32,6 +34,17 @@ let cachedAt = 0;
 const streamCache = new Map<number, { url: string; debug: string; ts: number }>();
 const streamInFlight = new Map<number, Promise<{ url: string | null; debug?: string }>>();
 const STREAM_CACHE_TTL = 15 * 60 * 1000;
+/**
+ * A link lasts four hours (its `t=`), and is used again for the first of them, so whatever starts on
+ * it has three left: the next episode, downloaded ahead from halfway through this one, then starts
+ * on the link its playlists came with. One held to 360p is asked for again sooner.
+ */
+const linkStillGood = (kept: { url: string; ts: number }) => {
+	const age = Date.now() - kept.ts;
+	if (age < STREAM_CACHE_TTL) return true;
+	const ends = febboxLinkEnds(kept.url);
+	return !heldTo360p(kept.url) && ends !== null && ends - Date.now() > 3 * 60 * 60 * 1000;
+};
 
 export function invalidateStreamCache(fid: number) {
 	streamCache.delete(fid);
@@ -381,8 +394,14 @@ export interface FileOption {
 	shareKey?: string;
 	/** "Japanese" or "English", when the source says. */
 	audio?: string;
+	/** Listed by ID, still waiting for a provider answer on this title. */
+	pendingLink?: boolean;
+	/** A candidate track to verify before it appears in Sources. */
+	unverifiedAudio?: boolean;
 	/** The language of a copy in the film's usual sound (no dub, so no `audio`), when the source says. Only for the player's list. */
 	language?: string;
+	/** A movie cut worked out from its measured length when the file name has no explicit tag. */
+	cut?: string;
 	/** English subtitles are part of the picture: Catalog's own aren't switched on over them. */
 	burnedIn?: boolean;
 	/** HEVC video, which not every TV or computer can play: skipped where it can't. */
@@ -510,18 +529,21 @@ export async function listEpisodes(
 
 export async function listMovieFiles(shareUrl: string): Promise<FileOption[]> {
 	const root = await listFebboxFiles(shareUrl);
-	let videos = root.filter((f) => !f.isDir && VIDEO_EXTS.test(f.name));
-
-	if (!videos.length) {
-		const listings = root.filter((f) => f.isDir).map((dir) =>
-			listFebboxFiles(shareUrl, dir.fid).then((value) => ({ value }), (error: unknown) => ({ error }))
-		);
-		for (const listing of listings) {
-			const result = await listing;
-			if ('error' in result) throw result.error;
-			videos.push(...result.value.filter((f) => !f.isDir && VIDEO_EXTS.test(f.name)));
+	const videos = root.filter((f) => !f.isDir && VIDEO_EXTS.test(f.name));
+	// An alternate cut can be in its own folder alongside the main feature.
+	const folders = root.filter(f => f.isDir && (!videos.length || movieCut(f.name)));
+	const listings = await Promise.allSettled(folders.map(dir => listFebboxFiles(shareUrl, dir.fid)));
+	for (const [index, listing] of listings.entries()) {
+		if (listing.status === 'rejected') continue;
+		const folder = folders[index].name;
+		for (const file of listing.value) {
+			if (file.isDir || !VIDEO_EXTS.test(file.name)) continue;
+			const name = movieCut(folder) && !movieCut(file.name) ? `${folder}/${file.name}` : file.name;
+			videos.push({ ...file, name });
 		}
 	}
+	const failed = listings.find(listing => listing.status === 'rejected');
+	if (!videos.length && failed) throw failed.reason;
 
 	return videos
 		.map((f) => ({
@@ -607,6 +629,8 @@ async function probeAndUpgrade(url: string, debug: string[]): Promise<string> {
 				return `${res}/${codec}`;
 			}).join(', ');
 			debug.push(`master (${infos.length} lvl: ${summary})`);
+			// (The player asks for this very list next: up to 2.6 s each time on a busy evening.)
+			keepShowboxPlaylist(url, text, resp.url || url);
 			return url;
 		}
 		debug.push('media playlist, looking for master');
@@ -651,7 +675,7 @@ export async function getStreamUrl(
 	token: string
 ): Promise<{ url: string | null; debug?: string }> {
 	const cached = streamCache.get(fid);
-	if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL) {
+	if (cached && linkStillGood(cached)) {
 		return { url: cached.url, debug: cached.debug + ' | cached' };
 	}
 
@@ -668,7 +692,9 @@ export async function getStreamUrl(
 }
 
 /** A link Febbox held to 360p (its "quality=" is left on when there's nothing better): that account's allowance is used up. */
-const heldTo360p = (url: string) => /[?&]quality=/.test(url);
+export function heldTo360p(url: string): boolean {
+	return /[?&]quality=/.test(url);
+}
 
 /**
  * With more than one Febbox account (febboxAccounts.ts), the link is asked for with the one with
@@ -854,7 +880,7 @@ export function prefetchStreamUrls(shareKey: string, fids: number[], token: stri
 	let chain = Promise.resolve<unknown>(undefined);
 	for (const fid of fids) {
 		const cached = streamCache.get(fid);
-		if (cached && Date.now() - cached.ts < STREAM_CACHE_TTL) continue;
+		if (cached && linkStillGood(cached)) continue;
 		chain = chain.then(() => getStreamUrl(shareKey, fid, token).catch(() => {}));
 	}
 }
@@ -930,6 +956,7 @@ export function bestMatch(
 		// Reject making-of / behind-the-scenes / featurette titles unless the query asked for one
 		// (e.g. "Turning Red" must never match "Embrace the Panda: Making Turning Red").
 		if (!wantCompanion && COMPANION_RE.test(t)) continue;
+		if (r.type === 'tv' && expandedSeriesName(query, r.title)) continue;
 		const rWords = titleWords(r.title);
 
 		if (wantNum) {

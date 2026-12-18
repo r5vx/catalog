@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { keepPlayerList, keptPlayerList, type PlayerList } from '$lib/server/tvEpisodes';
+import { keepPlayerList, keptPlayerList, type PlayerEpisode, type PlayerList } from '$lib/server/tvEpisodes';
 import type { RequestHandler } from './$types';
 
 /** A kept list older than this is looked up again in the background. */
@@ -24,10 +24,12 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 	const title = url.searchParams.get('title')?.trim();
 	if (!title) return json(null);
 	const year = url.searchParams.get('year') ?? '';
-	const key = `${title.toLowerCase()}|${year}`;
+	const tmdb = Number(url.searchParams.get('tmdb')) || 0;
+	const key = `${title.toLowerCase()}|${year}|${tmdb}`;
 
 	const lookUp = async (): Promise<PlayerList | { retryIn: number } | null> => {
 		const params = new URLSearchParams({ title, type: 'tv', year, nostream: '1' });
+		if (tmdb) params.set('tmdb', String(tmdb));
 		const data = await fetch(`/api/watch/resolve?${params}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
@@ -41,7 +43,7 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 		// Bleach's 18 seasons went back to 2 that way (2026-11-23).
 		const standIn = data?.showboxStandIn === true;
 		const before = keptPlayerList(title, year);
-		const showboxKept = before?.list.fromShowbox === true && Date.now() - before.at < SHOWBOX_LIST_WINS;
+		const showboxKept = (!tmdb || before?.list.tmdbId === tmdb) && before?.list.fromShowbox === true && Date.now() - before.at < SHOWBOX_LIST_WINS;
 		if (list && 'seasons' in list && showboxAnswered && !standIn && (fromShowbox || !showboxKept)) {
 			keepPlayerList(title, year, { ...list, retryIn: undefined, fromShowbox });
 		}
@@ -49,11 +51,12 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 	};
 
 	const kept = keptPlayerList(title, year);
-	if (kept) {
+	if (kept && (!tmdb || kept.list.tmdbId === tmdb)) {
 		// One not known to be Showbox's (kept before 2026-11-23, or a show only other sources have) is
 		// looked up again at once, and the page asks again shortly for the answer: Bleach's TV page
-		// kept showing a wrong 2-season list on the first visit after the fix.
-		const unsure = kept.list.fromShowbox !== true;
+		// kept showing a wrong 2-season list on the first visit after the fix. (So is one from before its
+		// specials were put in order: it comes without them.)
+		const unsure = kept.list.fromShowbox !== true || !kept.list.arranged;
 		const busy = rechecking.has(key);
 		if ((unsure || Date.now() - kept.at > RECHECK) && !busy) {
 			rechecking.add(key);
@@ -68,7 +71,7 @@ export const GET: RequestHandler = async ({ url, fetch }) => {
 
 /** The player's lookup answer as the TV page wants it. */
 function playerList(data: any): PlayerList | { retryIn: number } | null {
-	type Listed = { season: number; episode: number; available?: boolean; airDate?: string | null; files: unknown[] };
+	type Listed = Omit<PlayerEpisode, 'available' | 'airDate'> & { available?: boolean; airDate?: string | null; files: unknown[] };
 	const listed: Listed[] = data?.episodes?.episodes ?? [];
 	// (A stand-in for Showbox's list: asked again in half a minute, for Showbox's own.)
 	const retryIn = Number(data?.showboxBusy || (data?.error === 'busy' ? data.retryIn : 0) || (data?.episodes?.partial ? 5 : 0) || (data?.showboxStandIn ? 30 : 0)) || 0;
@@ -81,7 +84,9 @@ function playerList(data: any): PlayerList | { retryIn: number } | null {
 		.map((number) => ({ number, count: listed.filter((e) => e.season === number).length }));
 	return {
 		title: data.title as string,
+		tmdbId: Number(data.tmdbId) || undefined,
 		...(retryIn ? { retryIn } : {}),
+		arranged: true,
 		seasons,
 		episodes: listed
 			.filter((e) => e.season >= 0)
@@ -89,7 +94,9 @@ function playerList(data: any): PlayerList | { retryIn: number } | null {
 				season: e.season,
 				episode: e.episode,
 				available: e.available !== false && e.files.length > 0,
-				airDate: e.airDate ?? null
+				airDate: e.airDate ?? null,
+				// (Or an episode TMDB has among the specials: Attack on Titan's S4E29.)
+				...(e.season === 0 || e.still ? { name: e.name, still: e.still, runtime: e.runtime, film: e.film } : {})
 			}))
 	};
 }

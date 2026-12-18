@@ -117,7 +117,8 @@
 	function eligibleLabel(source: string, asked: number | null): string {
 		const t = report?.titles;
 		if (!t) return '';
-		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge') {
+		if (source === 'Animegg') return 'selected OVA episodes only';
+		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'Fanyme' || source === 'AnimeSuge') {
 			const denom = Math.max(t.eligibleAnime ?? 0, asked ?? 0);
 			return denom ? `of ${nf(denom)} anime` : '';
 		}
@@ -409,7 +410,7 @@
 				<option value={200000}>Top 200,000</option>
 			</select>
 			<select bind:value={missingChecked} onchange={() => (missingOffset = 0)} aria-label="How thoroughly checked">
-				<option value="major">Checked by all 6 major sources</option>
+				<option value="major">Checked by all 5 major sources</option>
 				<option value="any">Checked by any source</option>
 			</select>
 			<select bind:value={missingKind} onchange={() => (missingOffset = 0)} aria-label="Films or shows">
@@ -425,7 +426,7 @@
 				Looking…
 			{:else}
 				{nf(missingTotal)} missing in the top {nf(missingRank)}{missingTotal > 100 ? `, ${nf(missingOffset + 1)}–${nf(Math.min(missingOffset + 100, missingTotal))} shown` : ''}
-				{missingChecked === 'major' ? ' (checked on Showbox, 7Movies, Movy, Vidfast, Rive and Vixsrc)' : ' (includes titles slower sources have not reached yet)'}
+				{missingChecked === 'major' ? ' (checked on Showbox, 7Movies, Movy, Vidfast and Vixsrc)' : ' (includes titles slower sources have not reached yet)'}
 			{/if}
 		</p>
 		{#if missingRows.length}

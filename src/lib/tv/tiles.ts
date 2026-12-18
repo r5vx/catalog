@@ -46,11 +46,12 @@ export const titleHref = (source: string, sourceId: string) => `/tv/title/${sour
 
 /** Straight into the player, picking up where it was left. */
 /** `over`: from the episode's (or film's) start, not where it was left. */
-export function playHref(title: string, type: string, year?: number | string | null, season?: number, episode?: number, over = false) {
+export function playHref(title: string, type: string, year?: number | string | null, season?: number, episode?: number, over = false, tmdb?: string) {
 	const params = new URLSearchParams({ title, type, auto: '1' });
 	if (over) params.set('over', '1');
 	if (year) params.set('year', String(year));
-	if (type === 'tv' && season && episode) {
+	if (tmdb) params.set('tmdb', tmdb);
+	if (type === 'tv' && season !== undefined && season >= 0 && episode) {
 		params.set('resume_s', String(season));
 		params.set('resume_e', String(episode));
 	}

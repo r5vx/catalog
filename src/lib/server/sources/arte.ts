@@ -14,7 +14,7 @@
  * director) and its player (whether it may be shown elsewhere, and plays in this country).
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '$lib/server/noAnswer';
+import { noteNoAnswer, waitForListing } from '$lib/server/noAnswer';
 import { filmFacts, nameKey, sameFilm, type FilmFacts } from '../filmFacts';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -59,7 +59,7 @@ async function make(): Promise<Row[]> {
 }
 
 const list = keptList<Row[], { films: Map<string, string[]>; series: Map<string, string[]>; counts: { entries: number } }>({
-	name: 'arte',
+	name: 'ARTE',
 	key: 'arte-list1',
 	maxAge: 24 * HOUR,
 	make,
@@ -262,6 +262,6 @@ export async function arteFiles(show: TmdbShow, wait: number): Promise<Map<strin
 		noteNoAnswer('ARTE');
 		console.warn('[arte] could not list a series:', error instanceof Error ? error.message : error);
 	});
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	await waitForListing('ARTE', work, wait);
 	return new Map(out);
 }

@@ -6,9 +6,9 @@ import { fetchSteadily, piecePart, splitLongPieces } from '$lib/server/relayPiec
 import { MOVY_HEADERS } from '$lib/server/sources/movy';
 import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
-import { RIVE_HEADERS } from '$lib/server/sources/rive';
+import { forgetRivePlaylist, RIVE_HEADERS } from '$lib/server/sources/rive';
 import { VIXSRC_HEADERS } from '$lib/server/sources/vixsrc';
-import { HYDRAHD_HEADERS } from '$lib/server/sources/hydrahd';
+import { forgetHydrahdPlaylist, HYDRAHD_HEADERS, hydrahdHeadersFor } from '$lib/server/sources/hydrahd';
 import { NFB_HEADERS } from '$lib/server/sources/nfb';
 import { ARTE_HEADERS } from '$lib/server/sources/arte';
 import { ANIPM_HEADERS, activeAnipmSite } from '$lib/server/sources/anipm';
@@ -20,12 +20,15 @@ import { plexHeaders } from '$lib/server/sources/plex';
 import { plutoHeaders } from '$lib/server/sources/pluto';
 import { LOC_HEADERS } from '$lib/server/sources/libraryOfCongress';
 import { febboxPieceKey, isNotedPiece, keepRecentPiece, LIBRARY_PACE, notePieces, pieceAhead, pieceInParts, recentPiece } from '$lib/server/relayReadAhead';
-import { downloadKindOf, noteEpisode, storedPiece, wantedPiece } from '$lib/server/episodeDownloads';
+import { downloadKindOf, noteEpisode, pieceInTurn, storedPiece, wantedPiece } from '$lib/server/episodeDownloads';
+import { isShowboxOpening, showboxOpening, showboxPlaylist } from '$lib/server/showboxKept';
 import { isPicture, videoFromPicture } from '$lib/server/pictureVideo';
 import { sharedLivePiece } from '$lib/server/liveShare';
 import { repairFrameTimes } from '$lib/server/pieceRepair';
 import { electronFetch } from '$lib/server/electron-fetch';
 import { isWebPage, openingLength, readOpening } from '$lib/server/readOpening';
+import { decodeFlixcloudPlaylist, hydrahdPhotoBytes, inheritPlaylistToken, stripFlixcloudSegment, stripHydrahdPhoto } from '$lib/server/sourceTransforms';
+import { rewriteDashManifest } from '$lib/server/dashManifest';
 
 /** Febbox's video servers (Showbox), when its copy plays through here to be downloaded ahead (streamLink.ts). */
 const FEBBOX_HEADERS = {
@@ -36,6 +39,22 @@ const FEBBOX_HEADERS = {
 /** Video servers that only answer a browser (see below). */
 const BROWSER_ONLY = /(^|\.)cdndirector\.dailymotion\.com$/;
 import type { RequestHandler } from './$types';
+
+/** How long each of a playlist's pieces is, and how big where it says so (Showbox's does, in kbps). */
+function pieceFacts(playlist: string): { seconds: number; bytes: number }[] {
+	const facts: { seconds: number; bytes: number }[] = [];
+	let seconds = 0;
+	let kbps = 0;
+	for (const line of playlist.split('\n').map((l) => l.trim())) {
+		if (line.startsWith('#EXTINF:')) seconds = parseFloat(line.slice(8)) || 0;
+		else if (line.startsWith('#EXT-X-BITRATE:')) kbps = parseFloat(line.slice(15)) || 0;
+		else if (line && !line.startsWith('#')) {
+			facts.push({ seconds, bytes: Math.round((kbps * 1000 * seconds) / 8) });
+			seconds = 0;
+		}
+	}
+	return facts;
+}
 
 /** The relay address for a file on another source's video server. */
 const relayed = (url: string) => `/api/watch/relay?u=${encodeURIComponent(url)}`;
@@ -53,13 +72,16 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	} catch {
 		return error(400, 'Bad address');
 	}
-	const kind = isVidriftVideo(target) ? 'vidrift' : isAniwaveVideo(target) ? 'aniwave' : trustedVideoHost(target);
+	const copy = url.searchParams.get('copy') ?? '';
+	const kind = isVidriftVideo(target) ? 'vidrift' : isAniwaveVideo(target) ? 'aniwave' : trustedVideoHost(target, copy);
 	if (!kind) return error(403, 'Not a video server Catalog was sent to');
+	// FlixCloud's page key (to read its playlists / unwrap picture-headed pieces), and HydraHD's
+	// JPEG prefix length (to cut the picture off its pieces). Both are carried on nested relay links.
+	const flixKey = kind === 'flixcloud' ? (url.searchParams.get('fk') ?? '') : '';
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? HYDRAHD_HEADERS : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
+		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? hydrahdHeadersFor(target) : kind === 'flixcloud' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' } : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
-	const copy = url.searchParams.get('copy') ?? '';
 	const pieceNumber = url.searchParams.has('n') ? Number(url.searchParams.get('n')) : null;
 	const downloadedAhead = Boolean(copy && downloadKindOf(copy)) && pieceNumber !== null && Number.isInteger(pieceNumber);
 
@@ -77,6 +99,29 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	}
 
 	const range = request.headers.get('range');
+	const hydraPhoto = kind === 'hydrahd' ? hydrahdPhotoBytes(target.href) : 0;
+	const answerBytes = (bytes: Uint8Array, contentType: string) => {
+		const asked = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null;
+		if (!asked) {
+			return new Response(new Uint8Array(bytes), {
+				headers: { 'Content-Type': contentType, 'Content-Length': String(bytes.length), 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=21600' }
+			});
+		}
+		const start = Number(asked[1]);
+		const end = asked[2] ? Math.min(Number(asked[2]), bytes.length - 1) : bytes.length - 1;
+		if (start >= bytes.length || start > end) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${bytes.length}` } });
+		const slice = bytes.subarray(start, end + 1);
+		return new Response(new Uint8Array(slice), {
+			status: 206,
+			headers: {
+				'Content-Type': contentType,
+				'Content-Length': String(slice.length),
+				'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+				'Accept-Ranges': 'bytes',
+				'Cache-Control': 'private, max-age=21600'
+			}
+		});
+	};
 	// 7Movies' HEVC pieces have a frame on the keyframe's time, which can cost 2 s of picture
 	// (pieceRepair.ts): mended on the way, whichever way the piece comes.
 	const mended = (bytes: Uint8Array<ArrayBuffer>) => {
@@ -86,14 +131,25 @@ export const GET: RequestHandler = async ({ url, request }) => {
 
 	// A piece of an episode downloaded ahead: from this computer's disk, or as soon as it comes
 	// (the one asked for goes first). The progress-bar pictures (`whole=1`) only take what's there.
+	// The player says how soon the video gets to it (fetchAhead.ts); what only listens to the sound,
+	// to time subtitles, says "later" (soundTrack.ts).
 	if (downloadedAhead && !range) {
-		const stored = url.searchParams.has('whole') ? storedPiece(copy, pieceNumber!) : await wantedPiece(copy, pieceNumber!);
+		const needed = request.headers.get('x-needed-in');
+		const stored = url.searchParams.has('whole')
+			? storedPiece(copy, pieceNumber!)
+			: needed === 'later'
+				? await pieceInTurn(copy, pieceNumber!)
+				: await wantedPiece(copy, pieceNumber!, Number(needed) || 0);
 		if (stored) {
-			const bytes = mended(new Uint8Array(stored));
-			return new Response(bytes, {
+			let bytes: Uint8Array = mended(new Uint8Array(stored));
+			if (hydraPhoto) bytes = stripHydrahdPhoto(bytes, target.href);
+			if (kind === 'flixcloud' && flixKey) bytes = stripFlixcloudSegment(bytes, target.href);
+			return new Response(new Uint8Array(bytes), {
 				headers: { 'Content-Type': 'video/mp2t', 'Content-Length': String(bytes.length), 'Cache-Control': 'private, max-age=21600' }
 			});
 		}
+		// The player gave it up meanwhile (a jump, another episode): not fetched for nobody.
+		if (request.signal.aborted) return new Response(null, { status: 499 });
 	}
 
 	// The video's pieces come fetched a few ahead (relayReadAhead.ts): three for Movy (slow per
@@ -105,6 +161,15 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// The progress-bar pictures' pieces (`whole=1`) set off more downloads each, past the five
 	// Movy allows at once, and the video's were refused.
 	const background = url.searchParams.has('whole');
+	// Showbox's playlists and its tracks' opening files: from memory once they've been asked for.
+	if (kind === 'febbox' && !range && target.pathname.endsWith('.m3u8')) {
+		const playlist = await showboxPlaylist(target.href, askWith);
+		if (playlist) return servePlaylist(playlist.text, new URL(playlist.base));
+	}
+	if (kind === 'febbox' && !range && isShowboxOpening(target)) {
+		const start = await showboxOpening(target, askWith);
+		if (start) return new Response(new Uint8Array(start), { headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(start.length), 'Cache-Control': 'private, max-age=21600' } });
+	}
 	// Showbox's pieces: the one asked for in parts at once, the next four fetched ahead when the
 	// playlist came through here (relayReadAhead.ts). Its servers send each download at about
 	// 1 Mbps on busy evenings, whatever the line (2026-12-05). A TV asks this way for the piece it
@@ -113,7 +178,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		// (One handed over in the last 90 s comes from memory: the mini player starting where the big one is.)
 		const pieceKey = febboxPieceKey(target);
 		const kept = pieceKey ? recentPiece(pieceKey) : null;
-		const bytes = kept ?? (isNotedPiece(target.href) ? await pieceAhead(target.href, askWith, 4, true) : await pieceInParts(target.href, askWith));
+		const bytes = kept ?? (isNotedPiece(target.href) && !downloadedAhead ? await pieceAhead(target.href, askWith, 4, true) : await pieceInParts(target.href, askWith));
 		if (bytes && !isWebPage(new Uint8Array(bytes.subarray(0, 64)))) {
 			if (pieceKey && !kept) keepRecentPiece(pieceKey, bytes);
 			const body = new Uint8Array(bytes);
@@ -126,8 +191,10 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	if (!range && !background && isNotedPiece(target.href)) {
 		const ahead = kind === 'loc' ? await pieceAhead(target.href, askWith, 1, false, LIBRARY_PACE) : await pieceAhead(target.href, askWith, kind === 'movy' ? 3 : kind === 'vidrift' ? 6 : 2);
 		if (ahead) {
-			const bytes = mended(new Uint8Array(ahead));
-			return new Response(bytes, {
+			let bytes: Uint8Array = mended(new Uint8Array(ahead));
+			if (hydraPhoto) bytes = stripHydrahdPhoto(bytes, target.href);
+			if (kind === 'flixcloud' && flixKey) bytes = stripFlixcloudSegment(bytes, target.href);
+			return new Response(new Uint8Array(bytes), {
 				headers: { 'Content-Type': 'video/mp2t', 'Content-Length': String(bytes.length), 'Cache-Control': 'private, max-age=21600' }
 			});
 		}
@@ -154,7 +221,10 @@ export const GET: RequestHandler = async ({ url, request }) => {
 
 	let upstream: Awaited<ReturnType<typeof fetchSteadily>>;
 	try {
-		upstream = await fetchSteadily(target, { ...askWith, ...(range ? { Range: range } : {}) });
+		// HydraHD's picture-prefixed pieces and FlixCloud's wrapped pieces are transformed as a
+		// whole below, so fetch those whole rather than a byte range.
+		const sendRange: Record<string, string> = range && !hydraPhoto && !flixKey ? { Range: range } : {};
+		upstream = await fetchSteadily(target, { ...askWith, ...sendRange });
 		if ((kind === 'allanime' || kind === 'anipm' || kind === 'animesuge') && upstream.response.status === 403 && upstream.response.headers.get('cf-mitigated') !== 'challenge') {
 			upstream.cancel();
 			// First try with the active AniPM site origin if embed.settlar.io was rejected.
@@ -188,13 +258,21 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	} catch {
 		return error(502, 'The video server did not answer');
 	}
+	// Only invalidate a matching root playlist. A delayed error from an old
+	// player must not clear a newer link for the same episode.
+	function forgetPlaylist() {
+		if (kind === 'hydrahd') forgetHydrahdPlaylist(copy, target.href);
+		if (kind === 'rive') forgetRivePlaylist(copy, target.href);
+	}
 	const { response } = upstream;
 	if (response.headers.get('cf-mitigated') === 'challenge') {
 		upstream.cancel();
+		forgetPlaylist();
 		return error(403, 'The source requires verification');
 	}
 	if (!response.ok) {
 		upstream.cancel();
+		forgetPlaylist();
 		return error(response.status, 'The video server refused');
 	}
 
@@ -218,9 +296,57 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		return error(502, 'The video server stopped answering');
 	}
 	const opening = first.value ?? new Uint8Array();
+	const wholeBody = async (): Promise<Buffer | null> => {
+		const parts: Uint8Array[] = [opening];
+		try {
+			for (let more = first; !more.done; ) {
+				more = await upstream.read();
+				if (more.value) parts.push(more.value);
+			}
+		} catch {
+			return null;
+		}
+		return Buffer.concat(parts);
+	};
+	// FlixCloud: playlists arrive base64/XOR-coded; pieces can carry a WebP/PNG header (and XOR).
+	if (kind === 'flixcloud' && flixKey) {
+		const whole = await wholeBody();
+		if (!whole) return error(502, 'The video server stopped answering');
+		const text = whole.toString('utf8');
+		if (/\.m3u8(?:\?|$)/i.test(target.pathname) || /mpegurl/i.test(type)) {
+			const plain = text.trimStart().startsWith('#EXTM3U') ? text : decodeFlixcloudPlaylist(text, flixKey);
+			if (plain) return servePlaylist(plain, response.url ? new URL(response.url) : target);
+		}
+		const piece = stripFlixcloudSegment(new Uint8Array(whole), target.href);
+		const contentType = /\.(?:webp|png)(?:\?|$)/i.test(target.pathname) ? 'video/mp2t' : (type || 'application/octet-stream');
+		return answerBytes(piece, contentType);
+	}
+	// HydraHD: /staticp/ pieces are a JPEG photo followed by MPEG-TS. Drop the photo.
+	if (hydraPhoto) {
+		const whole = await wholeBody();
+		if (!whole) return error(502, 'The video server stopped answering');
+		return answerBytes(stripHydrahdPhoto(new Uint8Array(whole), target.href), 'video/mp2t');
+	}
 	const midFile = response.status === 206 && /^bytes [1-9]\d*-/i.test(response.headers.get('content-range') ?? '');
+	// DASH (Movy's VP9/Opus WebM copies): hls.js can't read an MPD. Rewrite its BaseURLs and
+	// SegmentTemplate addresses back through this relay and let the player's dash.js fetch it.
+	const dashOpening = new TextDecoder().decode(opening.subarray(0, 64));
+	if (!midFile && (target.pathname.toLowerCase().endsWith('.mpd') || /dash\+xml/i.test(type) ||
+		/^\s*<\?xml[\s\S]*<MPD[\s>]/i.test(dashOpening) || /^\s*<MPD[\s>]/i.test(dashOpening))) {
+		const whole = await wholeBody();
+		if (!whole) return error(502, 'The video server stopped answering');
+		const text = whole.toString('utf8');
+		if (!/<MPD[\s>]/i.test(text)) return error(502, 'The video server did not return a DASH manifest');
+		return new Response(rewriteDashManifest(text, response.url ? new URL(response.url) : target, (full) => {
+			trustVideoHost(full, kind!);
+			return relayed(full.href) + (copy ? `&copy=${encodeURIComponent(copy)}` : '');
+		}), {
+			headers: { 'Content-Type': 'application/dash+xml', 'Cache-Control': 'no-store' }
+		});
+	}
 	if (!midFile && isWebPage(opening)) {
 		upstream.cancel();
+		forgetPlaylist();
 		return error(502, 'The source returned a web page instead of video');
 	}
 	// Live TV's pieces are pictures with the video inside (pictureVideo.ts): read whole, unwrapped.
@@ -298,6 +424,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		const direct = (full: URL) => playsDirect(full) && !(copy && downloadKindOf(copy));
 		const point = (address: string) => {
 			const full = new URL(address, base);
+			// HydraHD drops its token from every address in the playlist; its own player puts
+			// the master's token back on each request. Do the same before sending it to the relay.
+			if (kind === 'hydrahd') inheritPlaylistToken(full, base);
 			if (direct(full)) return full.href;
 			// A server this playlist names is one the source sent us to as well.
 			if (kind === 'addon') trustAddonHost(full, addonHeadersFor(target));
@@ -306,11 +435,22 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			// The progress-bar pictures' playlists keep saying so, down to each piece. 7Movies'
 			// pieces carry which mend they had (pieceRepair.ts), so a browser never plays one it
 			// kept from a build that mended them wrongly.
-			return relayed(full.href) + (kind === 'vidrift' ? '&mend=2' : '') + (background ? '&whole=1' : '');
+			return relayed(full.href) + (kind === 'vidrift' ? '&mend=2' : '') + (background ? '&whole=1' : '') + (flixKey ? `&fk=${encodeURIComponent(flixKey)}` : '');
 		};
 		// The copy's name goes on down: each quality's playlist is "<copy>~v<n>" (each sound track
-		// "~a<n>"), and each piece carries its number.
+		// "~a<n>"), and each piece carries its number. A playlist listed twice has one name: Showbox
+		// lists each quality once for each kind of sound, and the next episode was downloaded as the
+		// second of them while the player played the first, so all of it was fetched again
+		// (2026-12-14). Showbox's go by their file ("~video_1080p", "~audio_1").
 		const media = text.includes('#EXTINF');
+		const names = new Map<string, string>();
+		const nameOf = (address: string, letter: 'v' | 'a') => {
+			const full = new URL(address, base);
+			const file = kind === 'febbox' ? /\/((?:video|audio)_\w+)\.m3u8$/i.exec(full.pathname)?.[1] : undefined;
+			const name = names.get(letter + full.href) ?? file ?? `${letter}${[...names.keys()].filter((k) => k[0] === letter).length}`;
+			names.set(letter + full.href, name);
+			return `${copy}~${name}`;
+		};
 		// ARTE's pieces are byte ranges of one big file: they share an address, so they can't be numbered,
 		// kept or fetched ahead by it (that would be the whole film each time). The player asks by range.
 		const ranged = text.includes('#EXT-X-BYTERANGE');
@@ -322,9 +462,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			const n = numbers.get(full);
 			return copy && !ranged && n !== undefined && !direct(new URL(full)) ? `${point(full)}&copy=${encodeURIComponent(copy)}&n=${n}` : point(full);
 		};
-		if (copy && media && !ranged && !background) noteEpisode(copy, pieceUrls, askWith);
-		let variants = 0;
-		let tracks = 0;
+		if (copy && media && !ranged && !background) noteEpisode(copy, pieceUrls, askWith, pieceFacts(text));
 		// Very long pieces are listed as short parts (relayPieces.ts says why) — except for the
 		// progress-bar pictures (?whole=1), which only want each piece's first picture.
 		const split = background ? async (lines: string[]) => lines : splitLongPieces;
@@ -343,9 +481,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 				// Addresses inside tags: URI="…" (encryption keys, audio tracks, init pieces).
 				if (trimmed.startsWith('#')) {
 					const audio = trimmed.startsWith('#EXT-X-MEDIA') && /TYPE=AUDIO/.test(trimmed);
-					return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${audio ? named(uri, `${copy}~a${tracks++}`) : point(uri)}"`);
+					return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${audio ? named(uri, nameOf(uri, 'a')) : point(uri)}"`);
 				}
-				return media ? pointPiece(trimmed) : named(trimmed, `${copy}~v${variants++}`);
+				return media ? pointPiece(trimmed) : named(trimmed, nameOf(trimmed, 'v'));
 			})
 			.join('\n');
 		return new Response(pointed, {

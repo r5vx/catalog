@@ -15,7 +15,8 @@
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal, REFUSING_STATUS } from '../siteRefusals';
+import { noteNoAnswer, noAnswerSince } from '../noAnswer';
+import { noteRefusal, REFUSING_STATUS, sourceFetch } from '../siteRefusals';
 import type { FileOption } from '../showbox';
 
 const PLAYER = 'https://zokoanime.video';
@@ -59,33 +60,48 @@ function findPlaylist(value: unknown): string | null {
 	return null;
 }
 
+/**
+ * Its page for an episode it hasn't got. It used to come as a 404; now as an ordinary page that says 404
+ * (2026-12-14), which counted as no answer: episodes it hasn't got were listed all the same.
+ */
+const notThere = (page: string) => /class="code">\s*404\b|couldn't find anything to play/i.test(page);
+
 async function ask(mal: number, episode: number, kind: HianimeKind): Promise<HianimeStream | null> {
 	let page: Response;
 	try {
-		page = await fetch(`${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
+		page = await sourceFetch('HiAnime', `${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
 			headers: { 'User-Agent': UA, Accept: 'text/html' },
-			signal: AbortSignal.timeout(15_000)
+			timeout: 15_000
 		});
 	} catch {
-		// (A slow or dropped answer isn't a refusal: siteRefusals.ts REFUSING_STATUS.)
+		noteNoAnswer('HiAnime');
 		return null;
 	}
 	if (!page.ok) {
 		if (REFUSING_STATUS.has(page.status)) noteRefusal('HiAnime');
+		if (page.status !== 404) noteNoAnswer('HiAnime');
 		return null;
 	}
-	const blob = /window\.__P="([^"]*)"/.exec(await page.text())?.[1];
-	if (!blob) return null;
+	const text = await page.text();
+	const blob = /window\.__P="([^"]*)"/.exec(text)?.[1];
+	if (!blob) {
+		if (!notThere(text)) noteNoAnswer('HiAnime');
+		return null;
+	}
 	const bytes = Buffer.from(blob, 'base64');
 	for (let i = 0; i < bytes.length; i++) bytes[i] ^= KEY[i % KEY.length];
 	let setup: { subtitles?: { src?: string; label?: string; lang?: string }[] } & Record<string, unknown>;
 	try {
 		setup = JSON.parse(bytes.toString('utf8'));
 	} catch {
+		noteNoAnswer('HiAnime');
 		return null;
 	}
 	const url = findPlaylist(setup)?.replace(/\\\//g, '/');
-	if (!url || !/^https:\/\//.test(url)) return null;
+	if (!url || !/^https:\/\//.test(url)) {
+		noteNoAnswer('HiAnime');
+		return null;
+	}
 	trustVideoHost(url, 'hianime');
 	const tracks = (Array.isArray(setup.subtitles) ? setup.subtitles : [])
 		.filter((s) => typeof s?.src === 'string' && /^https:\/\//.test(s.src))
@@ -123,10 +139,11 @@ export function warmHianimeStream(mal: number, episode: number, kind: HianimeKin
 export async function hianimeHas(mal: number, kind: HianimeKind): Promise<boolean> {
 	const key = `hianime-has|${mal}|${kind}`;
 	const kept = getOrderCache(key);
-	if (kept && Date.now() - kept.at < 12 * HOUR) return kept.value === true;
+	const since = Date.now();
+	if (kept && since - kept.at < (kept.value === true ? 12 * HOUR : 10 * MINUTE)) return kept.value === true;
 	const stream = await hianimeStream(mal, 1, kind);
 	// A refusal of the whole site (it didn't answer) isn't kept: asked again next time.
-	if (stream || (await siteAnswers())) saveOrderCache(key, Boolean(stream), Date.now());
+	if (stream || (!noAnswerSince('HiAnime', since) && await siteAnswers())) saveOrderCache(key, Boolean(stream), Date.now());
 	return Boolean(stream);
 }
 
@@ -136,16 +153,20 @@ export async function hianimeHas(mal: number, kind: HianimeKind): Promise<boolea
  */
 async function hasEpisode(mal: number, episode: number, kind: HianimeKind): Promise<boolean | null> {
 	try {
-		const page = await fetch(`${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
+		const page = await sourceFetch('HiAnime', `${PLAYER}/stream/mal/${mal}/${episode}/${kind}`, {
 			headers: { 'User-Agent': UA, Accept: 'text/html' },
-			signal: AbortSignal.timeout(10_000)
+			timeout: 10_000
 		});
 		if (page.status === 404) return false;
-		if (!page.ok) return null;
-		return /window\.__P="/.test(await page.text());
+		const text = page.ok ? await page.text() : '';
+		if (/window\.__P="/.test(text)) return true;
+		if (notThere(text)) return false;
+		if (REFUSING_STATUS.has(page.status)) noteRefusal('HiAnime');
 	} catch {
-		return null;
+		// A timeout leaves the episode count unknown.
 	}
+	noteNoAnswer('HiAnime');
+	return null;
 }
 
 /**
@@ -192,7 +213,7 @@ export async function hianimeEpisodeCount(mal: number, kind: HianimeKind, upTo: 
 
 async function siteAnswers(): Promise<boolean> {
 	try {
-		const r = await fetch(`${PLAYER}/`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+		const r = await sourceFetch('HiAnime', `${PLAYER}/`, { headers: { 'User-Agent': UA }, timeout: 8000 });
 		return r.status < 500;
 	} catch {
 		return false;

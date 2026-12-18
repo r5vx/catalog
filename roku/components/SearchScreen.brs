@@ -10,11 +10,18 @@ sub init()
     m.keyboard.observeField("text", "onTyping")
     m.pause.observeField("fire", "search")
     m.results.observeField("itemSelected", "onPick")
+    m.top.observeField("params", "onParams")
     m.top.observeField("focusedChild", "onFocus")
     m.asked = ""
     gridLook()
     m.global.observeFieldScoped("look", "gridLook")
     translateLabels(m.top)
+end sub
+
+' A saved title with more than one release needs a choice before playback.
+sub onParams()
+    query = text(m.top.params.query)
+    if query <> "" then m.keyboard.text = query
 end sub
 
 sub gridLook()

@@ -93,12 +93,12 @@
 		return () => el.removeEventListener('catalog:tv-slide', move);
 	};
 	/** "Today", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts): a weekday alone read as last or next week. */
-	const day = (date: string) => relativeDay(date, data.week.today);
+	const day = (date: string) => relativeDay(date, (data.week?.today ?? ''));
 	const short = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	function itemsFor(key: Name): Item[] {
 		const items = lists[key]?.items ?? [];
 		return key === 'anime' ? [...items].sort((a, b) =>
-			Number(b.date === data.week.today) - Number(a.date === data.week.today) || b.date.localeCompare(a.date)) : items;
+			Number(b.date === (data.week?.today ?? '')) - Number(a.date === (data.week?.today ?? '')) || b.date.localeCompare(a.date)) : items;
 	}
 	export const snapshot = {
 		capture: () => selected,

@@ -4,6 +4,7 @@
  * the very first time is there anything to wait for.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { noteNoAnswer, waitForListing } from '../noAnswer';
 
 const MINUTE = 60_000;
 
@@ -54,8 +55,9 @@ export function keptList<Saved, Loaded>(options: {
 	/** The list, waiting up to `wait` ms for the first one. */
 	async function within(wait: number): Promise<Loaded | null> {
 		const list = now();
-		if (list || !making) return list;
-		await Promise.race([making, new Promise((r) => setTimeout(r, wait))]);
+		if (list) return list;
+		if (making) await waitForListing(options.name, making, wait);
+		if (!loaded) noteNoAnswer(options.name);
 		return loaded ? (loaded as { list: Loaded }).list : null;
 	}
 

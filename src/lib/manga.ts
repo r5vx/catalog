@@ -75,12 +75,18 @@ export const mangaTitleKey = (title: string) => title.normalize('NFKC').toLowerC
 export function matchingMangaCopy(items: MangaTitle[], title: string, year?: number, edition?: string, meta?: MangaMetadata | null) {
 	const name = mangaTitleKey(title);
 	const names = new Set([name, ...(meta?.names.map(mangaTitleKey) ?? [])]);
-	const eligible = items.filter(copy => names.has(mangaTitleKey(copy.title)) && (!year || !copy.year || Math.abs(copy.year - year) <= 1));
+	// Some sites (MangaDot) suffix every edition: "ONE-PUNCH MAN (VIZ Weekly)", "… (Tankobon)".
+	const family = (value: string) => mangaTitleKey(value.replace(/\s*\([^()]*\)\s*$/, ''));
+	const eligible = items.filter(copy => (names.has(mangaTitleKey(copy.title)) || names.has(family(copy.title))) && (!year || !copy.year || Math.abs(copy.year - year) <= 1));
 	if (edition) return eligible.find(copy => copy.source + ':' + copy.id === edition);
 	const exactYear = year ? eligible.filter(copy => copy.year === year) : [];
 	const pool = exactYear.length ? exactYear : eligible;
 	const exact = pool.filter(copy => mangaTitleKey(copy.title) === name);
-	return exact.length === 1 ? exact[0] : !exact.length && pool.length === 1 ? pool[0] : undefined;
+	if (exact.length === 1) return exact[0];
+	if (exact.length > 1) return undefined;
+	if (pool.length === 1) return pool[0];
+	// Only when there is no plain-title copy, take the first edition with the same base title.
+	return pool.find(copy => family(copy.title) === name);
 }
 
 export function mangaHref(title: string, year?: number, source?: MangaSource, chapter?: string, edition?: string, metadata?: number) {

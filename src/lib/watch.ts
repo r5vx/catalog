@@ -1,9 +1,12 @@
-import { ordinaryCopies } from './sourceFallback';
+import { languageFromLabel, nameMentions } from './i18n/languages';
+import { nativeCopy, ordinaryCopies } from './sourceFallback';
 
 /** The quality the player reaches for first. */
 export const PREFERRED_QUALITY = '1080p';
 
-type Pickable = { quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; burnedIn?: boolean };
+type Pickable = { pendingLink?: boolean; quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; burnedIn?: boolean; unverifiedAudio?: boolean;
+	/** A cut the resolver worked out from its measured length (e.g. Theatrical), when the name has no tag. */
+	cut?: string };
 
 let hevcAnswer: boolean | null = null;
 
@@ -23,29 +26,88 @@ export function canPlayHevc(): boolean {
 /** A copy this device can play: anything but HEVC where HEVC can't be played. */
 export const playableHere = (file: { hevc?: boolean }) => !file.hevc || canPlayHevc();
 
+/** A profile dub can be labelled on the source or in the file name. */
+export function matchesAudio(file: Pick<Pickable, 'audio' | 'name'>, audio: string): boolean {
+	if (!audio) return false;
+	if (file.audio) return file.audio === audio;
+	const language = languageFromLabel(audio);
+	return Boolean(language && nameMentions(language, file.name));
+}
+
+export type MovieCopy = Pickable & { fid: number; shareKey?: string };
+export const movieCopyKey = (f: MovieCopy) => f.shareKey ?? `fid:${f.fid}`;
+
+// On equal measurements prefer a clean Showbox file, then a known resolution and a stable source order.
+function movieTieRank(file: MovieCopy, height: number): number {
+	if (!file.source) return 0;
+	const order = ['Vidfast', 'Movy', 'HydraHD', 'Rive', 'Vixsrc', '7Movies'];
+	const index = order.indexOf(file.source);
+	return (height ? 1 : 2 + order.length) + (index < 0 ? order.length : index);
+}
+
+/** Rank already measured copies at startup. Never wait for a probe or compare opening credits. */
+export function bestMeasuredMovie<T extends MovieCopy>(
+	first: T, files: T[], samples: Record<string, { mbps: number; height: number; from: string }>
+): T {
+	if (isImaxCopy(first) && !isCinemaRecording(first.name)) return first;
+	let best = first;
+	let rate = 0;
+	let rank = Infinity;
+	// Apply the same checks to the starting file. Even a high-bitrate CAM is still a CAM.
+	for (const file of [first, ...files]) {
+		if (file.pendingLink || file.unverifiedAudio || file.burnedIn || !playableHere(file)) continue;
+		if ((file.audio ?? '') !== (first.audio ?? '') || isFourK(file) || isCinemaRecording(file.name)) continue;
+		const sample = samples[movieCopyKey(file)];
+		if (!sample || sample.from === 'opening' || !sample.mbps) continue;
+		// Allow a cropped widescreen 1080p encode, but never promote a 720p stream on bitrate alone.
+		const height = sample.height || parseInt(file.quality);
+		if (!(height > 720 && height <= 1100)) continue;
+		const tie = movieTieRank(file, sample.height);
+		const winsTie = tie < rank || (tie === rank && movieCopyKey(file) < movieCopyKey(best));
+		if (sample.mbps > rate || (sample.mbps === rate && winsTie)) {
+			best = file;
+			rate = sample.mbps;
+			rank = tie;
+		}
+	}
+	return best;
+}
+
 /** A 4K file by its quality label ("2160p"). */
 export const isFourK = (file: { quality: string }) => (parseInt(file.quality) || 0) >= 2160;
 
 /**
- * The wanted quality if it's there, otherwise the highest (then largest) file.
- * Showbox's files come first; another source's (Aniwave) only when Showbox has none, and then
- * the one in the wanted audio ("Japanese" or "English") if there is one.
+ * Within the requested language, prefer an eligible IMAX movie, then the
+ * requested quality. Use Showbox's size and audio ranking to break ties.
  *
- * When 1080p is wanted, a 4K file comes before a plain 1080p one: the player plays the 4K
- * file's own 1080p (Febbox makes one of every file, all at the same rate), which is made from a
- * sharper source. `fourK` says which 4K files may stand in (the player leaves out ones found to
- * have no 1080p; the Roku, which picks its own quality, none).
+ * Prefer a native 1080p release over a 4K downscale, which can look dark even
+ * when the file doesn't say HDR. The player remembers copies missing a 1080p level.
  */
 export function pickFile<T extends Pickable>(files: T[], wanted: string, audio = '', fourK: (file: T) => boolean = () => true, movie = false): T | null {
-	files = ordinaryCopies(files.filter(playableHere));
+	files = files.filter(f => nativeCopy(f) && playableHere(f));
+	const confirmed = files.filter(f => !f.unverifiedAudio);
+	files = ordinaryCopies(confirmed.length ? confirmed : files);
 	if (!files.length) return null;
+	// Explicit picks and profile dubs have already narrowed the choices. An
+	// implicit anime language should not force a manual check or torrent.
+	const instant = files.filter(f => f.source !== 'AllAnime' && f.source !== 'Nyaa');
+	if (instant.length) files = instant;
+	const preferred = files.filter(f => matchesAudio(f, audio));
+	if (preferred.length) files = preferred;
+	if (movie) {
+		const ready = files.filter(f => !f.pendingLink && !f.unverifiedAudio && !isCinemaRecording(f.name));
+		if (ready.length) files = ready;
+	}
 	if (movie && parseInt(wanted) >= 1080) {
-		// IMAX is highest priority across all sources (even if the IMAX cut is 1080p while wanted is 4K).
-		const named = files.filter((f) => isImaxCopy(f) && parseInt(f.quality) >= 1080 &&
-			(!f.source && wanted.toLowerCase() === '1080p' ? fourK(f) : true) &&
-			f.source !== 'AllAnime' && f.source !== 'Nyaa' &&
-			(!audio || f.audio === audio || !files.some((other) => other.audio === audio)));
+		const named = files.filter((f) => isImaxCopy(f) &&
+			(f.source || wanted.toLowerCase() !== '1080p' || fourK(f)));
 		if (named.length) files = named;
+	}
+	// A native copy can be on a different source from the 4K release.
+	if (wanted.toLowerCase() === '1080p' && files.some(isFourK)) {
+		const native = files.filter((f) => parseInt(f.quality) === 1080 && !isCinemaRecording(f.name) &&
+			(f.source || fourK(f)));
+		if (native.length) files = native;
 	}
 	const showbox = files.filter((f) => !f.source);
 	// No Showbox copy: the language asked for; failing that, never the English dub unless it was
@@ -55,17 +117,9 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
 	if (!showbox.length) {
 		// (Only among copies known to be in that audio: a 7Movies or Movy copy listed without being
 		// checked has no audio said, and isn't preferred over a copy that's really there.)
-		// Prefer instant sources over AllAnime (human Cloudflare check) and Nyaa (torrent).
-		const instant = (list: T[]) => list.filter((f) => f.source !== 'AllAnime' && f.source !== 'Nyaa');
-		const pickFrom = (list: T[]) => {
-			const fast = instant(list);
-			const pool = fast.length ? fast : list;
-			return pool.find((f) => !f.burnedIn) ?? pool[0];
-		};
-		const inAudio = files.filter((f) => audio && f.audio === audio);
-		if (inAudio.length) return pickFrom(inAudio);
 		const langOk = files.filter((f) => audio === 'English' || f.audio !== 'English');
-		return pickFrom(langOk.length ? langOk : files);
+		const pool = langOk.length ? langOk : files;
+		return pool.find(f => !f.burnedIn) ?? pool[0];
 	}
 	// Of the wanted quality: one with both languages first, then the largest. (It took the first
 	// one listed: Dungeon Meshi E8 lists a 503 MB single-file copy before its 2.45 GB one. Then
@@ -84,23 +138,11 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
 	const exactOk = wanted.toLowerCase() === '1080p' ? exactAll.filter((f) => fourK(f)) : exactAll;
 	const exact = exactOk.length ? exactOk : exactAll;
 	if (wanted.toLowerCase() === '1080p') {
-		// A 4K file's 1080p first, unless only a 1080p copy has both languages (anime's "dual";
-		// "Multi" 4K films are Hindi/Tamil/Telugu dubs plus English, so it counts for nothing here).
+		if (exactOk.length) return best(exactOk);
 		const standIns = pool.filter((f) => isFourK(f) && fourK(f));
-		const both = [...standIns, ...exact];
 		if (standIns.length) {
-			const dual = both.filter((f) => /(^|[^a-z])dual([^a-z]|$)/i.test(f.name ?? ''));
-			const from = dual.length ? dual : both;
-			if (!from.some(isFourK)) return best(from);
-			// An SDR one first: its 1080p streams at the 1080p file's rate (3.4 Mbps), an HDR or Dolby
-			// Vision one's at ~2.3 (colors converted fine). Brand New Day, measured 2026-11-06.
-			const fourKs = from.filter(isFourK);
-			const sdr = fourKs.filter((f) => !isHdr(f.name));
-			if (sdr.length) return best(sdr);
-			// Only HDR or Dolby Vision 4K: a real 1080p file wins. Their 1080p is the lower rate, and
-			// Febbox's conversion of a Dolby Vision file tore up the picture (Wonder Man, 2026-12-05).
-			const plain = from.filter((f) => !isFourK(f));
-			return best(plain.length ? plain : fourKs);
+			const sdr = standIns.filter((f) => !isHdr(f.name));
+			return best(sdr.length ? sdr : standIns);
 		}
 	}
 	if (exact.length) return best(exact);
@@ -114,8 +156,84 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
  * alike. (R5 subtitles are loosely timed, two speakers to a line: Ice Age 3's came first in the list
  * and auto-timing took 20 minutes to fit them, 2026-11-07.)
  */
-export const isCinemaRecording = (name: string | undefined) =>
-	/(^|[^a-z])(hd)?(cam|ts|tc|telesync|telecine|hdts|hdtc|hqcam|scr|dvdscr|screener|r5)([^a-z]|$)|c1nem4|sunscreen/i.test(name ?? '');
+export function isCinemaRecording(name?: string): boolean {
+	// .ts is also a transport stream extension. A TS tag before the extension still counts.
+	const stem = name?.replace(/\.ts$/i, '') ?? '';
+	return /(^|[^a-z])(?:(?:hd|hq)?[ ._-]?(?:cam(?:rip)?|ts|tc|telesync|telecine)|scr|dvdscr|screener|r5)([^a-z]|$)|c1nem4|sunscreen/i.test(stem);
+}
+
+/** Explicit release tags in a name: Extended, Theatrical, Director's cut... (see cutOf for length-inferred cuts). */
+export function movieCut(name = ''): string {
+	const words = name.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+	if (/\bextended\b/.test(words)) return 'Extended';
+	if (/\btheatrical\b/.test(words)) return 'Theatrical';
+	if (/\bdirectors? cut\b/.test(words)) return 'Director’s cut';
+	if (/\bfinal cut\b/.test(words)) return 'Final cut';
+	if (/\bunrated\b/.test(words)) return 'Unrated';
+	if (/\buncut\b/.test(words)) return 'Uncut';
+	return '';
+}
+
+/** The file's cut: its explicit name tag, else the one the resolver inferred from its measured length. */
+export function cutOf(file: Pickable): string {
+	return movieCut(file.name) || file.cut || '';
+}
+
+export function movieCopyLabel(file: Pickable, showUnspecified: boolean, cinemaLikely = false): string {
+	const cut = cutOf(file) || (showUnspecified ? 'Theatrical' : '');
+	// While a film is only in cinemas, even a provider-named copy (just "7Movies", "Movy") is a
+	// recording or a screener in practice. The title's warning says so; the copy rows should
+	// say so too, not leave only a filename tag for Showbox.
+	return [cut, isCinemaRecording(file.name) || cinemaLikely ? 'CAM / screener' : ''].filter(Boolean).join(' · ');
+}
+
+/** Resume only the actual file that was saved, in the current release's list. */
+export function savedMovieCut<T extends MovieCopy>(files: T[], fid?: number, shareKey?: string): T | undefined {
+	if (!fid || !files.some(f => cutOf(f))) return;
+	return files.find(f => f.fid === fid && !f.pendingLink && !f.unverifiedAudio && !isCinemaRecording(f.name) &&
+		(f.source ? Boolean(shareKey && f.shareKey === shareKey && cutOf(f)) : fid > 0));
+}
+
+/** When the cut is unspecified, only the original file is a confirmed match. */
+export function sameMovieCut(selected: MovieCopy, file: MovieCopy): boolean {
+	const cut = cutOf(selected);
+	return cut ? cutOf(file) === cut : movieCopyKey(selected) === movieCopyKey(file);
+}
+
+/** A timestamp and its subtitle offset belong to one edit of the film. */
+export function changedMovieCut(files: MovieCopy[], selected: MovieCopy, saved: { fid?: number; shareKey?: string }): boolean {
+	if (!saved.fid || !files.some(f => cutOf(f))) return false;
+	const previous = files.find(f => f.fid === saved.fid && (!f.source || f.shareKey === saved.shareKey));
+	if (!previous) return Boolean(cutOf(selected));
+	return cutOf(previous) !== cutOf(selected);
+}
+
+export function movieCutChoices(files: MovieCopy[]): MovieCopy[] {
+	const available = files.filter(f => (!f.source || (f.shareKey && cutOf(f))) &&
+		!f.pendingLink && !f.unverifiedAudio && playableHere(f) && !isCinemaRecording(f.name));
+	const cuts = new Set(available.map(f => cutOf(f)));
+	if (cuts.size < 2) return [];
+	return [...cuts].flatMap(cut => {
+		const file = pickFile(available.filter(f => cutOf(f) === cut), PREFERRED_QUALITY, '', undefined, true);
+		return file ? [file] : [];
+	});
+}
+
+export const cinemaOnlyMessage = 'Only camera recordings or screeners found so far.';
+
+const possibleCinemaMessage = 'These copies may be camera recordings. No home release confirmed yet.';
+
+/** A provider name, HD resolution or bitrate says nothing about how a movie was recorded. */
+export function movieWarning(files: Pickable[], inCinemas = false, anotherCopy = false): string | undefined {
+	const ready = files.filter(f => !f.pendingLink && !f.unverifiedAudio && playableHere(f));
+	const marked = ready.filter(f => isCinemaRecording(f.name));
+	if (marked.length && marked.length === ready.length && !anotherCopy) return cinemaOnlyMessage;
+	if (inCinemas) return possibleCinemaMessage;
+	if (!marked.length) return;
+	const homeCopy = ready.some(f => !isCinemaRecording(f.name) &&
+		/\b(?:web(?:[ ._-]?(?:dl|rip))?|blu[ ._-]?ray|b[rd]rip|dvd(?:rip)?|hdtv)\b/i.test(f.name?.replaceAll('_', ' ') ?? ''));
+	if (!homeCopy) return possibleCinemaMessage;
+}
 
 export const hasImaxLabel = (name?: string) => /(^|[^a-z0-9])imax([^a-z0-9]|$)/i.test(name ?? '');
 
@@ -136,9 +254,18 @@ export function bytesOf(size: string): number {
 	return parseFloat(match[1]) * 1024 ** ' KMGT'.indexOf(match[2].toUpperCase() || ' ');
 }
 
+/**
+ * Catalog's own window on the computer it runs on, not a TV or a phone: its video can come through
+ * the computer and be downloaded there as it's watched (server/streamLink.ts, `ahead`).
+ */
+export const inCatalogsWindow = () =>
+	typeof location !== 'undefined' && /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && !/CatalogTV\//.test(navigator.userAgent);
+
 /** When each title was last warmed up: again after 10 minutes, as links last 15 (a TV stays open for days). */
 const warmed = new Map<string, number>();
 const WARM_AGAIN_MS = 10 * 60 * 1000;
+let lastWarmKey = '';
+let moviePreview: Promise<MovieCopy[]> = Promise.resolve([]);
 
 /**
  * Finds a title and starts its video link in the background, so opening it is near-instant:
@@ -146,24 +273,40 @@ const WARM_AGAIN_MS = 10 * 60 * 1000;
  * server caches), with `warm=1` so the computer also starts the link for the episode the player
  * will start (the one given, else where it was left off). Films get theirs as part of the lookup.
  */
-export async function warmUpTitle(item: { title: string; type: string; year?: number | string | null; season?: number; episode?: number; tmdb?: string }) {
-	const key = `${item.title}:${item.type}:${item.year ?? ''}:${item.season ?? 0}:${item.episode ?? 0}`;
-	if (Date.now() - (warmed.get(key) ?? 0) < WARM_AGAIN_MS) return;
+export type WarmTitle = { title: string; type: string; year?: number | string | null; season?: number; episode?: number; tmdb?: string };
+export async function warmUpTitle(item: WarmTitle) {
+	const key = `${item.title}:${item.type}:${item.year ?? ''}:${item.tmdb ?? ''}:${item.season ?? ''}:${item.episode ?? 0}`;
+	// A different title replaces the opening being preloaded. Re-select it on return.
+	const recent = Date.now() - (warmed.get(key) ?? 0);
+	const skip = item.type === 'movie' ? lastWarmKey === key && recent < 4 * 60_000 : recent < WARM_AGAIN_MS;
+	lastWarmKey = key;
+	if (skip) return item.type === 'movie' ? moviePreview : [];
 	warmed.set(key, Date.now());
-	try {
-		const params = new URLSearchParams({ title: item.title, nostream: '1', warm: '1' });
-		if (item.type) params.set('type', item.type);
-		if (item.year) params.set('year', String(item.year));
-		if (item.type === 'movie' && item.tmdb) params.set('tmdb', item.tmdb);
-		if (item.type === 'tv' && item.season && item.episode) {
-			params.set('resume_s', String(item.season));
-			params.set('resume_e', String(item.episode));
-		}
-		const resp = await fetch(`/api/watch/resolve?${params}`);
-		if (!resp.ok) throw new Error();
-	} catch {
+	const result = previewFiles(item).catch(() => {
 		warmed.delete(key);
+		return [];
+	});
+	if (item.type === 'movie') moviePreview = result;
+	return result;
+}
+
+async function previewFiles(item: WarmTitle): Promise<MovieCopy[]> {
+	const params = new URLSearchParams({ title: item.title, nostream: '1', warm: '1', preview: '1' });
+	if (item.type) params.set('type', item.type);
+	if (item.year) params.set('year', String(item.year));
+	if (item.tmdb) params.set('tmdb', item.tmdb);
+	if (inCatalogsWindow()) params.set('ahead', '1');
+	if (item.type === 'tv' && item.season !== undefined && item.season >= 0 && item.episode) {
+		params.set('resume_s', String(item.season));
+		params.set('resume_e', String(item.episode));
 	}
+	const resp = await fetch(`/api/watch/resolve?${params}`);
+	if (!resp.ok) throw new Error();
+	if (item.type !== 'movie') return [];
+	const answer = await resp.json();
+	if (answer.error) throw new Error();
+	const files: MovieCopy[] = answer.files ?? [];
+	return files.filter(f => (answer.hasToken || f.source) && playableHere(f));
 }
 
 /**

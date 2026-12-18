@@ -11,7 +11,7 @@
 	 * Friends on the TV (owner, 2026-11-16: family shouldn't have to go to the laptop to add
 	 * friends). For whoever's watching on this TV: friends watching now (Watch along falls in step
 	 * with them, in their room), people who asked to be friends, this profile's friend code to give
-	 * out, adding a friend by their code with the TV's keyboard, and people friends know.
+	 * out, asking a friend by their code with the TV's keyboard (they say yes or no), and people friends know.
 	 * The same meeting point as the computer's Friends (src/lib/OnlineFriends.svelte).
 	 */
 	type Watching = { title: string; type: 'tv' | 'movie'; year: string; season: number; episode: number; poster: string; room?: string };
@@ -112,7 +112,7 @@
 			note = answer.data?.error ?? "That code didn't work";
 			return;
 		}
-		note = answer.data?.name ? `${answer.data.name} is your friend now` : 'Added';
+		note = answer.data?.name ? `${answer.data.name} is your friend now` : answer.data?.asked ? `Request sent to ${answer.data.asked}` : 'Request sent';
 		typed = '';
 		adding = false;
 		await load();
@@ -140,7 +140,7 @@
 			<div class="right">
 				<div data-tv-row>
 					<button type="button" class="option" data-tv-item disabled={busy || !typed.trim()} onclick={addFriend}>
-						<strong>Add</strong>
+						<strong>Send request</strong>
 						<span>Their friend code is on their Friends screen, on a TV or the computer.</span>
 					</button>
 				</div>

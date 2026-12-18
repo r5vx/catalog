@@ -11,7 +11,7 @@ import type { RequestHandler } from './$types';
  * time, one after another), and answers with all of them.
  */
 const MAX_KEYS = 60;
-const MAX_MEASURE = 6;
+const MAX_MEASURE = 12;
 
 export const GET: RequestHandler = async ({ url }) => {
 	const keys = (url.searchParams.get('keys') ?? '').split(',').filter(Boolean).slice(0, MAX_KEYS);
@@ -27,14 +27,14 @@ export const POST: RequestHandler = async ({ request }) => {
 	} | null;
 	if (Array.isArray(body?.measure)) {
 		const out: Record<string, Sharpness> = {};
-		for (const copy of body.measure.slice(0, MAX_MEASURE)) {
+		await Promise.all(body.measure.slice(0, MAX_MEASURE).map(async (copy) => {
 			const key = String(copy?.key ?? '').slice(0, 300);
 			const shareKey = String(copy?.shareKey ?? '').slice(0, 300);
 			const fid = Number(copy?.fid);
-			if (!key || !shareKey || !Number.isFinite(fid)) continue;
+			if (!key || !shareKey || !Number.isFinite(fid)) return;
 			const found = await measureCopy(key, shareKey, fid);
 			if (found) out[key] = found;
-		}
+		}));
 		return json(out);
 	}
 	const kept = noteSharpness(String(body?.key ?? '').slice(0, 300), Number(body?.mbps), Number(body?.height), 'played');

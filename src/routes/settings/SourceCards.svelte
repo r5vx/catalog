@@ -135,24 +135,13 @@
 		column-gap: 12px;
 		row-gap: 8px;
 		padding: 13px 14px;
-		border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--rule));
+		border: 1px solid var(--rule);
 		border-radius: 12px;
-		background:
-			linear-gradient(135deg, color-mix(in srgb, var(--brand) 16%, transparent), transparent 70%),
-			var(--surface);
+		background: var(--surface);
 		overflow: hidden;
 		color: inherit;
 		text-decoration: none;
 		transition: border-color 0.3s, opacity 0.3s;
-	}
-
-	.source-card::before {
-		content: '';
-		position: absolute;
-		inset: 0 0 auto 0;
-		height: 3px;
-		background: var(--brand);
-		opacity: 0.85;
 	}
 
 	.source-card.down {

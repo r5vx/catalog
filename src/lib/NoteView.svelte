@@ -4,16 +4,26 @@
 -->
 <script lang="ts">
 	import FindBar from '$lib/FindBar.svelte';
+	import '$lib/noteBody.css';
 
 	let { title, body }: { title: string; body: string } = $props();
 	let page = $state<HTMLDivElement | null>(null);
+
+	/** A link opens in the browser, not over Catalog. */
+	function openLink(event: MouseEvent) {
+		const link = (event.target as HTMLElement).closest('a');
+		if (!link) return;
+		event.preventDefault();
+		window.open(link.href, '_blank', 'noopener');
+	}
 </script>
 
 <FindBar root={page} />
 
 <div class="wrap">
 	<h1 class="title" data-no-translate>{title}</h1>
-	<div class="page" data-plain bind:this={page}>
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="page note-body" data-plain bind:this={page} onclick={openLink}>
 		{#if body.trim()}
 			{@html body}
 		{:else}
@@ -84,24 +94,11 @@
 		border-top: 1px solid var(--rule-firm);
 		margin: 1.2em 0;
 	}
-	.page :global(a) {
-		color: var(--accent);
-		text-decoration: underline;
-	}
 	.page :global(code) {
 		font-family: var(--mono);
 		font-size: 0.88em;
 		background: var(--sunk);
 		padding: 0.1em 0.3em;
 		border-radius: 3px;
-	}
-	.page :global(table) {
-		border-collapse: collapse;
-		margin: 0.6em 0;
-	}
-	.page :global(td),
-	.page :global(th) {
-		border: 1px solid var(--rule);
-		padding: 5px 9px;
 	}
 </style>

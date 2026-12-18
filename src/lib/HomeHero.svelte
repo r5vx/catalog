@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { largeHomeBackdrop } from '$lib/homeBackdrop';
 	import type { HomeHeroSize } from '$lib/homeSections';
 
@@ -22,6 +22,45 @@
 	let manualMove = $state(0);
 	const current = $derived(shown % (hero.length || 1));
 	const featured = $derived(hero[current]);
+
+	/*
+	 * What each slide is drawn with. The better picture and the logo can come seconds after the page: the
+	 * slide being looked at keeps what it opened with, and has them the next time round (it changed under
+	 * the owner's eyes, 2026-12-16). Slides out of sight take them at once.
+	 */
+	type Art = { backdrop?: string; logo?: string };
+	let art = $state.raw<Record<string, Art>>({});
+	let lastSeen: string | undefined;
+	let seenSince = 0;
+	$effect.pre(() => {
+		const inSight = featured?.key;
+		if (inSight !== lastSeen) seenSince = performance.now();
+		// (Still fading in, or the only slide there is: changed at once.)
+		const settled = performance.now() - seenSince > 500 && (hero.length > 1 || pending);
+		const next: Record<string, Art> = {};
+		const had = untrack(() => art);
+		for (const item of hero) {
+			const latest = { backdrop: heroBackdrops[item.key] ?? item.backdrop ?? undefined, logo: heroLogos[item.key] };
+			// (The one just left is still fading out: it waits for the next turn too.)
+			next[item.key] = had[item.key] && ((item.key === inSight && settled) || (item.key === lastSeen && item.key !== inSight)) ? had[item.key] : latest;
+		}
+		art = next;
+		lastSeen = inSight;
+	});
+
+	// The lists come in one by one and are mixed in a fixed order, so a slide can change places: the one in
+	// sight stays in sight.
+	let inPlace: string | undefined;
+	$effect.pre(() => {
+		const slides = hero;
+		untrack(() => {
+			const at = inPlace ? slides.findIndex((item) => item.key === inPlace) : -1;
+			if (at >= 0 && at !== current) shown = at;
+		});
+	});
+	$effect(() => {
+		inPlace = featured?.key;
+	});
 	let failedLogo = $state<string>();
 	function moveTo(index: number) {
 		shown = (index + hero.length) % hero.length;
@@ -54,7 +93,7 @@
 	<div class="backdrops" aria-hidden="true">
 		{#each hero as item, i (item.key)}
 			{#if item.backdrop}
-				{@const backdrop = heroBackdrops[item.key] ?? item.backdrop}
+				{@const backdrop = art[item.key]?.backdrop ?? item.backdrop}
 				{@const large = largeHomeBackdrop(backdrop)}
 				<picture class:on={i === current}>
 					<!-- The picture sits on the right close to its own shape, so a wide banner doesn't show only
@@ -73,10 +112,11 @@
 	<div class="hero-words">
 		{#if featured}
 			{#key featured.key}
+				{@const logo = art[featured.key]?.logo}
 				<div class="featured">
 					<a class="hero-title-link" href={featured.infoHref ?? featured.href}>
-						{#if homeLogos && heroLogos[featured.key] && heroLogos[featured.key] !== failedLogo}
-							<img class="hero-logo" src={heroLogos[featured.key]} alt={featured.title} data-logo-wait use:readableLogo={{ src: heroLogos[featured.key], over: 'dark' }} onerror={() => failedLogo = heroLogos[featured.key]} />
+						{#if homeLogos && logo && logo !== failedLogo}
+							<img class="hero-logo" src={logo} alt={featured.title} data-logo-wait use:readableLogo={{ src: logo, over: 'dark' }} onerror={() => failedLogo = logo} />
 						{:else}
 							<h1 data-no-translate>{featured.title}</h1>
 						{/if}

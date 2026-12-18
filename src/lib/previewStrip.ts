@@ -1,4 +1,5 @@
 import Hls from 'hls.js';
+import { rollTail } from './creditRoll';
 
 /**
  * A strip of small pictures across a video, for the preview above the progress bar — the way
@@ -18,6 +19,8 @@ type Copy = { video: HTMLVideoElement; hls: Hls; ready: boolean; busy: boolean }
 
 const WIDTH = 192;
 const HEIGHT = 108;
+/** Copies of the same cut are a few seconds apart at most. */
+const OTHER_CUT = 12;
 
 export class PreviewStrip {
 	/** Pictures by the second they show. */
@@ -41,10 +44,33 @@ export class PreviewStrip {
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private stopped = false;
 
+	/**
+	 * `length`: how long the video is that the pictures are for, in seconds, when `url` is another
+	 * copy of it. One of another length is another cut, with other pictures at each time, so they're
+	 * gathered from `instead` (none if that's empty).
+	 */
 	constructor(
-		private readonly url: string,
-		private readonly options: { copies?: number; step?: number; max?: number } = {}
+		private url: string,
+		private readonly options: { copies?: number; step?: number; max?: number; length?: number; instead?: string } = {}
 	) {}
+
+	/** The copy turned out to be another cut of the video. */
+	private otherCut(seconds: number): boolean {
+		const { length, instead } = this.options;
+		if (!length || Math.abs(seconds - length) <= OTHER_CUT) return false;
+		for (const copy of this.copies) {
+			copy.hls.destroy();
+			copy.video.removeAttribute('src');
+			copy.video.load();
+		}
+		this.copies = [];
+		this.options.length = undefined;
+		clearInterval(this.timer);
+		this.timer = undefined;
+		this.url = instead ?? '';
+		if (this.url) this.start();
+		return true;
+	}
 
 	get step() {
 		return this.options.step ?? 10;
@@ -57,7 +83,7 @@ export class PreviewStrip {
 
 	/** Starts gathering (does nothing without hls.js support). */
 	start(): void {
-		if (!Hls.isSupported() || this.copies.length || this.timer) return;
+		if (this.stopped || !Hls.isSupported() || this.copies.length || this.timer) return;
 		this.timer = setInterval(() => this.pump(), 1000);
 		this.pictureOnly().then((source) => {
 			if (this.stopped) return;
@@ -126,7 +152,7 @@ export class PreviewStrip {
 			hls.startLoad(0);
 		});
 		hls.on(Hls.Events.LEVEL_LOADED, (_e, data) => {
-			if (copy.ready) return;
+			if (copy.ready || this.otherCut(data.details.totalduration)) return;
 			copy.ready = true;
 			if (!copy.busy) hls.stopLoad();
 			if (!this.pieceStarts.length) {
@@ -229,12 +255,12 @@ export class PreviewStrip {
 	}
 
 	/**
-	 * The next picture to gather: rough pass (a minute apart) first, then the last 9 minutes every
+	 * The next picture to gather: rough pass (a minute apart) first, then the end (rollTail) every
 	 * `step` (the player looks for the black credit roll in them: creditRoll.ts), then the rest.
 	 */
 	private nextTarget(): number | null {
 		if (this.frames.size >= (this.options.max ?? 600) || !this.duration) return null;
-		const passes: [number, number][] = [[60, 0], [this.step, Math.max(0, this.duration - 9 * 60)], [this.step, 0]];
+		const passes: [number, number][] = [[60, 0], [this.step, Math.max(0, this.duration - rollTail(this.duration))], [this.step, 0]];
 		for (const [step, first] of passes) {
 			const from = Math.floor(Math.max(first, this.playhead()) / step) * step;
 			const order = [];

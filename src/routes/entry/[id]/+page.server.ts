@@ -21,6 +21,7 @@ import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { nextAirOf } from '$lib/server/nextAirs';
 import { homeBackdropFor } from '$lib/server/thisWeek';
+import { extrasAnswered } from '$lib/server/extrasSeen';
 import { playsAsFilm } from '$lib/watchType';
 import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
@@ -99,6 +100,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 			key: entry.sourceId ? `${entry.source}:${entry.sourceId}` : undefined
 		}),
 		showHideButton: onlineSwitches().hideButton,
+		// "Seen all of it?" was answered (src/lib/SeenAllOfIt.svelte).
+		extrasAnswered: extrasAnswered(entry.id),
 		// A caught-up show's next episode as last asked of TMDB (nextAirs.ts), over the stored one.
 		entry: { ...entry, nextAirDate: nextAirOf(entry.title, entry.year)?.date ?? entry.nextAirDate },
 		heroBackdrop: initialHeroArt?.url ?? null,

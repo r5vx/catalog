@@ -38,6 +38,7 @@
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import type { PageData, ActionData } from './$types';
 	import { warmUpTitle, warmWhenResting } from '$lib/watch';
+	import MovieOptions from '$lib/MovieOptions.svelte';
 
 	// The lookup and the video link start half a second after the check says it can be
 	// watched (flicking straight past a page starts nothing), or when the pointer rests on Watch.
@@ -82,6 +83,21 @@
 	});
 	const entry = $derived({ ...data.entry, ...changed });
 
+	/** "Not finished", said beside the episodes: the status at the top is drawn again as Watching. */
+	let quickAgain = $state(0);
+	async function notFinished() {
+		const saved = await fetch('/api/entries', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: data.entry.id, action: 'set', fields: { status: 'watching' } })
+		})
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		if (!saved) return;
+		changed = { ...changed, status: 'watching', startedOn: saved.startedOn ?? null, finishedOn: saved.finishedOn ?? null };
+		quickAgain++;
+	}
+
 	const category = $derived(
 		data.categories.find((one) => one.id === entry.categoryId) ?? null
 	);
@@ -89,8 +105,9 @@
 	const watchType = $derived(watchTypeOf({ categorySlug: category?.slug, sourceId: entry.sourceId, episodesTotal: entry.episodesTotal }));
 	// (Its own copy of the title, so a click below doesn't ask again whether it can be watched.)
 	const checkKey = $derived(`${data.entry.title}|${watchType}|${data.entry.year ?? ''}`);
+	const watchTmdb = $derived(entry.source === 'tmdb' && entry.sourceId ? entry.sourceId : undefined);
 	const watchHref = $derived(
-		`/watch?title=${encodeURIComponent(entry.title)}&type=${watchType}${entry.year ? `&year=${entry.year}` : ''}&auto=1`
+		`/watch?title=${encodeURIComponent(entry.title)}&type=${watchType}${entry.year ? `&year=${entry.year}` : ''}${watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1`
 	);
 
 	// Asked once the page shows, as on a title's page from Browse, so Watch only shows when
@@ -119,8 +136,8 @@
 	});
 	$effect(() => {
 		if (watchAvailable !== true) return;
-		const tmdb = entry.source === 'tmdb' && entry.sourceId ? entry.sourceId.replace(/^(?:movie|tv):/, '') : undefined;
-		const item = { title: entry.title, type: watchType, year: entry.year, tmdb };
+		const item = { title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb };
+		if (item.type === 'movie') return;
 		const timer = setTimeout(() => warmUpTitle(item), 100);
 		return () => clearTimeout(timer);
 	});
@@ -142,10 +159,12 @@
 		return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 	}
 
+	const rewatches = $derived(watchType === 'movie' ? entry.rewatchDates ?? [] : []);
 	const watchDates = $derived(
 		[
 			entry.startedOn ? `Started ${formatDay(entry.startedOn)}` : null,
-			entry.finishedOn ? `Finished ${formatDay(entry.finishedOn)}` : null
+			entry.finishedOn ? `${rewatches.length ? 'First watched' : 'Finished'} ${formatDay(entry.finishedOn)}` : null,
+			...rewatches.slice(-1).map((day) => `Rewatched ${formatDay(day)}`)
 		]
 			.filter(Boolean)
 			.join(' · ')
@@ -214,6 +233,7 @@
 	});
 
 	// Declared after `scores` because box office only arrives with them.
+	let sourcePosition = $state<{ season: number; episode: number }>();
 	let playerSeasons = $state<{ id: number; list: { number: number }[] } | null>(null);
 	const facts = $derived(
 		[
@@ -455,9 +475,9 @@
 					<a
 						href={watchHref}
 						class="btn-hero-watch"
-						onpointerenter={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
+						onpointerenter={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb })}
 						onpointerleave={watchWarm.stop}
-						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year })}
+						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb })}
 						onblur={watchWarm.stop}
 					>
 						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
@@ -513,9 +533,9 @@
 
 			<!-- Your rating, status and progress shown directly by default (no dropdown). -->
 			<div class="quick-edit-card">
-				{#key data.entry.id}
+				{#key `${data.entry.id}:${quickAgain}`}
 					<QuickEdit
-						entry={data.entry}
+						{entry}
 						series={watchType === 'tv' && category?.slug !== 'movies'}
 						onsaved={({ marked, ...fields }) => {
 							changed = { ...changed, ...fields };
@@ -527,8 +547,10 @@
 
 			<!-- Below your rating, not above it: these come in a moment after the page opens, and above it they
 			     pushed the rating down while you went to click it (owner, 2026-11-16). -->
-			{#if inCinemas && watchAvailable === true}<p class="cinema-note">In cinemas: copies online are likely recorded in a cinema</p>{/if}
-			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} episode={(entry.episodesWatched ?? 0) + 1} tmdb={entry.source === 'tmdb' ? (entry.sourceId ?? '') : ''} onretry={() => recheck++} />
+			{#if watchType === 'movie' && watchAvailable === true}
+				<MovieOptions item={{ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb }} sources={watchSources} inCinemas={inCinemas && watchAvailable === true} delay={watchAvailable === true ? 100 : 250} />
+			{/if}
+			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} season={sourcePosition?.season} episode={sourcePosition?.episode ?? (entry.episodesWatched ?? 0) + 1} tmdb={entry.source === 'tmdb' ? (entry.sourceId ?? '') : ''} onretry={() => recheck++} />
 			{#if scoresSettled && !looking && !entry.sourceId}
 				<p class="faint hint why-none">Not matched to a title on TMDB, so there are no ratings or details. Pick it under More details → Wrong match?</p>
 			{:else if scoresSettled && !looking && entry.externalRating == null && entry.rating == null && scores?.imdbRating == null && scores?.rtScore == null && scores?.metascore == null}
@@ -544,6 +566,14 @@
 
 			{#if watchDates}
 				<p class="airing faint tabular">{watchDates}</p>
+				{#if rewatches.length > 1}
+					<details class="earlier-watches airing faint tabular">
+						<summary>Earlier rewatches ({rewatches.length - 1})</summary>
+						{#each rewatches.slice(0, -1).reverse() as day}
+							<div><time datetime={day}>{formatDay(day)}</time></div>
+						{/each}
+					</details>
+				{/if}
 			{/if}
 
 			{#if entry.notes}
@@ -555,7 +585,8 @@
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<!-- Drawn again when "up to S2E3" marked episodes watched, so their ticks show. -->
 		{#key episodesMarked}
-			<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onseasons={(list) => (playerSeasons = { id: entry.id, list })} />
+			<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = { id: entry.id, list })}
+				finishedEntry={!data.extrasAnswered && (entry.status === 'completed' || entry.status === 'caught_up') ? entry.id : null} onnotfinished={notFinished} />
 		{/key}
 	{/if}
 
@@ -668,11 +699,6 @@
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
-	.cinema-note {
-		margin: 8px 0 0;
-		font-size: 0.85rem;
-		color: var(--warn);
-	}
 	.notice {
 		border-radius: var(--radius-sm);
 		padding: 10px 14px;
@@ -796,6 +822,10 @@
 		font-size: 0.87rem;
 	}
 
+	.earlier-watches summary {
+		cursor: pointer;
+		color: var(--ink-soft);
+	}
 	.airing {
 		font-size: 0.9rem;
 		margin: 2px 0 0;

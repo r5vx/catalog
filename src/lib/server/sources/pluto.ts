@@ -6,7 +6,7 @@
  * playlists through Catalog's relay so phones and TVs play them too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '$lib/server/noAnswer';
+import { noteNoAnswer, waitForListing } from '$lib/server/noAnswer';
 import { randomUUID } from 'node:crypto';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -147,8 +147,16 @@ async function searchPluto(query: string): Promise<PlutoSearchItem[]> {
 	const params = new URLSearchParams({ q: query, limit: '15' });
 	const data = await ask<{ data?: PlutoSearchItem[] }>(`${SEARCH_URL}?${params}`);
 	if (!data) return [];
-	const items = data === 'none' ? [] : (data.data ?? []);
-	searchCache.set(key, { at: Date.now(), items }); keepAtMost(searchCache);
+	if (data === 'none') return [];
+	if (!Array.isArray(data.data)) {
+		noteNoAnswer('Pluto TV');
+		return [];
+	}
+	const items = data.data;
+	if (items.length) {
+		searchCache.set(key, { at: Date.now(), items });
+		keepAtMost(searchCache);
+	}
 	return items;
 }
 
@@ -158,7 +166,10 @@ async function vodItem(id: string, fresh = false): Promise<PlutoItem | null> {
 	const data = await ask<PlutoItem[]>(`${VOD_URL}/items?ids=${encodeURIComponent(id)}`);
 	if (!data) return null;
 	const item = Array.isArray(data) ? (data[0] ?? null) : null;
-	itemCache.set(id, { at: Date.now(), item }); keepAtMost(itemCache);
+	if (item?._id) {
+		itemCache.set(id, { at: Date.now(), item });
+		keepAtMost(itemCache);
+	} else if (data !== 'none') noteNoAnswer('Pluto TV');
 	return item;
 }
 
@@ -193,11 +204,8 @@ export async function plutoFilm(title: string, year: string, wait = 5000): Promi
 			if (hlsPathOf(item.stitched)) return [copy(item._id)];
 		}
 		return [];
-	})().catch((err) => {
-		console.warn('[pluto] film lookup failed:', err);
-		return [] as FileOption[];
-	});
-	return Promise.race([work, new Promise<FileOption[]>((r) => setTimeout(() => r([]), wait))]);
+	})();
+	return (await waitForListing('Pluto TV', work, wait)) ?? [];
 }
 
 /** The year an episode first showed, as its address has it ("the-eraser-1986-2-23"). Not all of them do. */
@@ -247,6 +255,10 @@ export async function plutoFiles(show: TmdbShow, wait = 6000): Promise<Map<strin
 		for (const match of named) {
 			const data = await ask<PlutoSeriesSeasons>(`${VOD_URL}/series/${encodeURIComponent(match.id!)}/seasons?offset=1000&page=1`);
 			if (!data || data === 'none') continue;
+			if (!Array.isArray(data.seasons)) {
+				noteNoAnswer('Pluto TV');
+				continue;
+			}
 			if (!(sameShow(data, show) ?? !(await ambiguousRelease(show.name, 'tv', started)))) continue;
 			await Promise.all((data.seasons ?? []).map(async (season) => {
 				const sNum = season.number;
@@ -264,8 +276,8 @@ export async function plutoFiles(show: TmdbShow, wait = 6000): Promise<Map<strin
 				}
 			}));
 		}
-	})().catch((err) => console.warn('[pluto] show lookup failed:', err));
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	})();
+	await waitForListing('Pluto TV', work, wait);
 	return new Map(out);
 }
 

@@ -32,8 +32,27 @@ export function localizedManga(id: number, rows: {
 	if (!match) return null;
 	const title = match.attributes.title.en || match.attributes.altTitles?.find(name => name.en)?.en;
 	const cover = match.relationships?.find(row => row.type === 'cover_art' && row.attributes?.locale === 'en')?.attributes?.fileName;
-	return { id: match.id, title, cover: cover ? mangaDexCover(match.id, cover) : undefined };
+	return { id: match.id, title, cover: cover ? mangaDexCover(match.id, cover, '512') : undefined };
 }
 
-export const mangaDexCover = (id: string, file: string) =>
-	'https://uploads.mangadex.org/covers/' + encodeURIComponent(id) + '/' + encodeURIComponent(file);
+/** MangaDex covers are only valid through Catalog's proxy: hotlinked image requests get HTML back. */
+export const mangaDexCover = (id: string, file: string, size: '256' | '512' = '256') =>
+	`/api/manga/cover?id=${encodeURIComponent(id)}&file=${encodeURIComponent(file)}&size=${size}`;
+
+const MANGA_DEX_COVER = /^https:\/\/uploads\.mangadex\.org\/covers\/([0-9a-f-]{36})\/(.+?)(?:\.(256|512)\.jpg)?$/i;
+/**
+ * Old library/list rows and cached metadata kept MangaDex's direct cover addresses. Those are
+ * now an anti-hotlink HTML response, so turn them back into Catalog's proxied (and cached) URL
+ * when reading them. Other sites' covers are left alone.
+ */
+export function catalogMangaCover(url?: string | null): string | undefined {
+	if (!url) return undefined;
+	const match = MANGA_DEX_COVER.exec(url);
+	if (!match) return url;
+	let file = match[2];
+	try {
+		file = decodeURIComponent(file);
+	} catch {}
+	const size = match[3] === '512' ? '512' : '256';
+	return `/api/manga/cover?id=${match[1]}&file=${encodeURIComponent(file)}&size=${size}`;
+}

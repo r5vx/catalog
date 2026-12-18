@@ -2,28 +2,23 @@
  * AllAnime (api.allanime.day): anime by its own show IDs, searched by name. Japanese audio
  * with English subtitles and English dubs, up to 1080p.
  *
- * The API (api.allanime.day/api, GraphQL) returns NEED_CAPTCHA for episode-source queries.
- * The desktop app then shows AllAnime's Turnstile check in a small window
- * (electron/turnstileSolver.cjs) for the person at the computer to tick, and the token it
- * gives is passed in the retry request as extensions.captcha = { token, provider: "turnstile" }.
- * A token counts once, so each ask that needs one gets its own.
+ * In automatic mode a required human check returns immediately so Watch can
+ * continue with another copy. Only manual mode may open a verification window.
  *
  * Searches and show details work without a token and never open the check.
  *
- * The video servers only answer their own player (various embedded domains), so the video
- * comes through Catalog's relay.
- *
- * Desktop app only (the check needs its window). Every stage is written to
- * %TEMP%\catalog-turnstile.log, next to the window's own lines.
+ * Catalog verifies opening media with the relay headers before caching a link.
  */
 import { appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getOrderCache, saveOrderCache } from '../db/queries';
-import { electronSolveTurnstile } from '../electron-fetch';
+import { electronMovyFind, electronSolveTurnstile } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
+import { readableMp4, readablePlaylist } from '../readOpening';
 import { readSettings } from '../settings';
 import { noteSourceAnswer } from '../sourceAnswers';
+import { noteNoAnswer } from '../noAnswer';
 import type { FileOption } from '../showbox';
 
 const API = 'https://api.allanime.day/api';
@@ -32,14 +27,25 @@ const FALLBACK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
-export interface AllanimeShow {
-	id: string;
-	name: string;
+/** What it says about a title. */
+export interface AllanimeDetails {
 	type: string;
+	/** The day it came out. */
+	start: string | null;
+	/** How many episodes it has in each audio, and which. */
 	sub: number;
 	dub: number;
-	start: string | null;
+	subEpisodes: number[];
+	dubEpisodes: number[];
+	/** How many episodes there are in all (0: not said). */
+	count: number;
+	/** Its numbers on MyAnimeList and AniList, and all its names. */
+	mal?: number;
+	anilist?: number;
+	english?: string;
+	names: string[];
 }
+export type AllanimeShow = AllanimeDetails & { id: string; name: string };
 
 export type AllanimeKind = 'sub' | 'dub';
 
@@ -76,12 +82,14 @@ function log(msg: string): void {
  * finished on the computer, `turned-down` = the person ticked it and Cloudflare said no,
  * `refused` = still NEED_CAPTCHA with a token, `unreachable` = no usable answer at all.
  */
-type Problem = '' | 'check' | 'not-done' | 'turned-down' | 'refused' | 'unreachable';
+type Problem = '' | 'unsupported' | 'check' | 'not-done' | 'turned-down' | 'refused' | 'unreachable';
 
 interface Answer<T> {
 	data: T | null;
 	problem: Problem;
 	streamUrl?: string;
+	/** "Too many requests": how many seconds it wants to be left alone. */
+	waitFor?: number;
 }
 
 interface Captcha {
@@ -119,11 +127,14 @@ async function ask<T>(query: string, variables: Record<string, unknown>, captcha
 
 		const json = (await resp.json()) as { data?: T; errors?: { message: string }[] };
 		const errors = (json.errors ?? []).map((e) => e.message);
-		if (errors.includes('NEED_CAPTCHA') || errors.includes('AA_CRYPTO_MISSING')) {
-			if (errors.includes('AA_CRYPTO_MISSING')) log('the API returned AA_CRYPTO_MISSING; opening AllManga episode page for human check');
-			return { data: null, problem: 'check' };
+		if (errors.includes('AA_CRYPTO_MISSING')) {
+			log('the API returned AA_CRYPTO_MISSING');
+			return { data: null, problem: 'unsupported' };
 		}
+		if (errors.includes('NEED_CAPTCHA')) return { data: null, problem: 'check' };
 		if (errors.length) log(`the API answered with errors${captcha ? ' (token sent)' : ''}: ${errors.join('; ').slice(0, 300)}`);
+		const tooMany = errors.find((e) => /too many requests/i.test(e));
+		if (tooMany) return { data: null, problem: 'unreachable', waitFor: Math.min(30, Number(/in (\d+) second/.exec(tooMany)?.[1]) || 10) };
 		return json.data ? { data: json.data, problem: '' } : { data: null, problem: 'unreachable' };
 	} catch (error) {
 		log(`ask failed${captcha ? ' (token sent)' : ''}: ${error instanceof Error ? error.message : String(error)}`);
@@ -131,11 +142,26 @@ async function ask<T>(query: string, variables: Record<string, unknown>, captcha
 	}
 }
 
+/** "Too many requests" (about eight in ten seconds): it's left alone until then, and for a minute after a second one in a row. */
+let restUntil = 0;
+let refusals = 0;
+
 /** Searches and show details: never open the check. */
 async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T | null> {
-	const answer = await ask<T>(query, variables);
-	if (answer.problem === 'check') log('a search or show ask was answered NEED_CAPTCHA; the check is only opened for an episode');
-	return answer.data;
+	for (let tries = 0; tries < 2; tries++) {
+		if (refusals > 1 && Date.now() < restUntil) return null;
+		await new Promise((rested) => setTimeout(rested, Math.max(0, restUntil - Date.now())));
+		const answer = await ask<T>(query, variables);
+		if (answer.waitFor) {
+			// (Several asked at the same moment are refused together: that's once.)
+			if (Date.now() >= restUntil) restUntil = Date.now() + (++refusals > 1 ? 60 : answer.waitFor) * 1000;
+			continue;
+		}
+		if (answer.data) refusals = 0;
+		if (answer.problem === 'check') log('a search or show ask was answered NEED_CAPTCHA; the check is only opened for an episode');
+		return answer.data;
+	}
+	return null;
 }
 
 /* ------------------------------------------------ the check */
@@ -166,6 +192,8 @@ async function askWithCheck<T>(
 	}
 	log(`${what}: check required${lastPassed ? `, ${since(lastPassed)} after the last passed check` : ''}`);
 
+	if (!episodeUrl || readSettings().autoSolve !== '0') return first;
+
 	const mine = turn.then(async (): Promise<Answer<T>> => {
 		// A check passed while this ask waited its turn: see whether it still counts before asking the person again.
 		if (lastPassed > asked) {
@@ -176,7 +204,7 @@ async function askWithCheck<T>(
 			}
 			log(`${what}: check required again right after another ask's check passed`);
 		}
-		const result = await electronSolveTurnstile(episodeUrl || API, CHECK_WAIT, readSettings().autoSolve !== '0');
+		const result = await electronSolveTurnstile(episodeUrl || API, CHECK_WAIT, false);
 		if (result.solved && result.episodeData) {
 			lastPassed = Date.now();
 			log(`${what}: episode sourceUrls captured directly from MKissa API`);
@@ -207,60 +235,100 @@ async function askWithCheck<T>(
 
 /* ------------------------------------------------ search */
 
-const SEARCH_QUERY = `query($search:SearchInput,$limit:Int,$page:Int,$translationType:VaildTranslationTypeEnumType!,$countryOrigin:VaildCountryOriginEnumType){shows(search:$search,limit:$limit,page:$page,translationType:$translationType,countryOrigin:$countryOrigin){edges{_id name availableEpisodes __typename}}}`;
+/**
+ * Everything the lists need, asked for with the search itself. It used to be a question more for each
+ * entry found, some 40 a show, which is far past its limit: the first look at a show went without
+ * AllAnime, or with half of it (2026-12-15).
+ */
+const SHOW_FIELDS = '_id name englishName nativeName altNames malId aniListId episodeCount availableEpisodesDetail airedStart type';
+const SEARCH_QUERY = `query($search:SearchInput,$limit:Int,$page:Int,$translationType:VaildTranslationTypeEnumType!,$countryOrigin:VaildCountryOriginEnumType){shows(search:$search,limit:$limit,page:$page,translationType:$translationType,countryOrigin:$countryOrigin){edges{${SHOW_FIELDS}}}}`;
 
-export async function searchAllanime(query: string): Promise<AllanimeShow[]> {
-	const key = `allanime-search|${query.toLowerCase()}`;
+type Row = {
+	_id: string; name: string; englishName?: string | null; nativeName?: string | null; altNames?: string[] | null;
+	malId?: string | number | null; aniListId?: string | number | null; episodeCount?: string | number | null;
+	availableEpisodesDetail?: { sub?: string[] | null; dub?: string[] | null } | null;
+	airedStart?: { year: number; month?: number; date?: number } | null; type?: string;
+};
+
+/** Null when its episodes aren't in the answer as they should be. */
+function detailsOf(row: Row): AllanimeDetails | null {
+	const eps = row.availableEpisodesDetail;
+	if (!eps || (eps.sub != null && !Array.isArray(eps.sub)) || (eps.dub != null && !Array.isArray(eps.dub))) return null;
+	const numbers = (rows?: string[] | null) => [...new Set((rows ?? []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
+	// (Its numbers come as text.)
+	const number = (value: unknown) => (Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : undefined);
+	const subEpisodes = numbers(eps.sub);
+	const dubEpisodes = numbers(eps.dub);
+	// Its months count from 0. Taken as they are, a season that starts in January had no date at all, and
+	// went missing from its show (2026-12-15).
+	const { year, month = 0, date = 1 } = row.airedStart ?? { year: 0 };
+	const names = [row.name, row.englishName, row.nativeName, ...(Array.isArray(row.altNames) ? row.altNames : [])];
+	return {
+		type: row.type || 'TV',
+		start: year ? `${year}-${String(month + 1).padStart(2, '0')}-${String(date).padStart(2, '0')}` : null,
+		sub: subEpisodes.length, dub: dubEpisodes.length, subEpisodes, dubEpisodes,
+		count: number(row.episodeCount) ?? 0,
+		mal: number(row.malId), anilist: number(row.aniListId),
+		english: row.englishName || undefined,
+		names: names.filter((name): name is string => typeof name === 'string' && Boolean(name.trim()))
+	};
+}
+
+// Title checks and Watch often request the same aliases concurrently.
+const searches = new Map<string, Promise<AllanimeShow[]>>();
+
+export function searchAllanime(query: string): Promise<AllanimeShow[]> {
+	const key = 'allanime-search2|' + query.toLowerCase();
+	const pending = searches.get(key);
+	if (pending) return pending;
+	const request = searchShows(query, key).finally(() => searches.delete(key));
+	searches.set(key, request);
+	return request;
+}
+
+async function searchShows(query: string, key: string): Promise<AllanimeShow[]> {
 	const known = saved<AllanimeShow[]>(key, 24 * HOUR);
-	if (known) return known;
+	if (known?.length) return known;
 
-	type Edge = { _id: string; name: string; availableEpisodes: { sub: number; dub: number } };
-	const data = await graphql<{ shows: { edges: Edge[] } }>(SEARCH_QUERY, {
-		search: { allowAdult: false, allowUnknown: false, query: query.replace(/ /g, '+') },
+	const data = await graphql<{ shows: { edges: Row[] } }>(SEARCH_QUERY, {
+		search: { allowAdult: false, allowUnknown: false, query },
 		limit: 40,
 		page: 1,
 		translationType: 'sub',
 		countryOrigin: 'ALL'
 	});
-	if (!data) return [];
-	const shows = data.shows.edges.map((e) => ({
-		id: e._id,
-		name: e.name,
-		type: 'TV',
-		sub: e.availableEpisodes.sub,
-		dub: e.availableEpisodes.dub,
-		start: null as string | null
-	}));
-	saveOrderCache(key, shows, Date.now());
+	if (!Array.isArray(data?.shows?.edges)) {
+		noteNoAnswer('AllAnime');
+		return [];
+	}
+	const shows = data.shows.edges.flatMap((row): AllanimeShow[] => {
+		const details = row?._id && row.name ? detailsOf(row) : null;
+		return details ? [{ id: row._id, name: row.name, ...details }] : [];
+	});
+	if (shows.length !== data.shows.edges.length) noteNoAnswer('AllAnime');
+	else if (shows.length) saveOrderCache(key, shows, Date.now());
 	return shows;
+}
+
+/** What a search said about one that's wanted, for allanimeShowDetails. */
+export function keepAllanimeDetails({ id, name, ...details }: AllanimeShow): void {
+	if (details.sub || details.dub) saveOrderCache(`allanime-show2|${id}`, details, Date.now());
 }
 
 /* ------------------------------------------------ show details */
 
-const SHOW_QUERY = `query($showId:String!){show(_id:$showId){_id name availableEpisodesDetail airedStart type}}`;
+const SHOW_QUERY = `query($showId:String!){show(_id:$showId){${SHOW_FIELDS}}}`;
 
-export async function allanimeShowDetails(showId: string): Promise<{ sub: number; dub: number; start: string | null; type: string } | null> {
-	const key = `allanime-show|${showId}`;
-	const known = saved<{ sub: number; dub: number; start: string | null; type: string }>(key, 12 * HOUR);
-	if (known) return known;
+export async function allanimeShowDetails(showId: string): Promise<AllanimeDetails | null> {
+	const key = `allanime-show2|${showId}`;
+	const known = saved<AllanimeDetails>(key, 12 * HOUR);
+	if (known && (known.sub > 0 || known.dub > 0)) return known;
 
-	type Detail = { sub: string[]; dub: string[] };
-	type Start = { year: number; month: number; date: number } | null;
-	const data = await graphql<{ show: { availableEpisodesDetail: Detail; airedStart: Start; type: string } }>(SHOW_QUERY, { showId });
-	if (!data?.show) return null;
-	const { availableEpisodesDetail: eps, airedStart, type } = data.show;
-	const sub = eps.sub?.length ?? 0;
-	const dub = eps.dub?.length ?? 0;
-	let start: string | null = null;
-	if (airedStart?.year) {
-		const y = String(airedStart.year);
-		const m = String(airedStart.month ?? 1).padStart(2, '0');
-		const d = String(airedStart.date ?? 1).padStart(2, '0');
-		start = `${y}-${m}-${d}`;
-	}
-	const result = { sub, dub, start, type: type || 'TV' };
-	saveOrderCache(key, result, Date.now());
-	return result;
+	const data = await graphql<{ show: Row | null }>(SHOW_QUERY, { showId });
+	const details = data?.show ? detailsOf(data.show) : null;
+	if (!details) noteNoAnswer('AllAnime');
+	else if (details.sub || details.dub) saveOrderCache(key, details, Date.now());
+	return details;
 }
 
 /* ------------------------------------------------ episode sources */
@@ -283,11 +351,11 @@ function decryptSourceUrl(enc: string): string {
 	return out;
 }
 
-async function resolveClockUrl(clockUrl: string): Promise<string | null> {
+async function resolveClockUrl(clockUrl: string, signal: AbortSignal): Promise<string | null> {
 	try {
 		const resp = await fetch(clockUrl, {
 			headers: { 'User-Agent': FALLBACK_UA, Referer: `${SITE}/` },
-			signal: AbortSignal.timeout(10_000)
+			signal
 		});
 		if (!resp.ok) {
 			log(`video link ask: HTTP ${resp.status} from ${clockUrl.slice(0, 120)}`);
@@ -306,25 +374,19 @@ async function resolveClockUrl(clockUrl: string): Promise<string | null> {
 	}
 }
 
-async function resolveSources(sources: SourceUrl[]): Promise<string | null> {
-	log(`${sources.length} servers listed: ${sources.map((s) => `${s.sourceName} [${decryptSourceUrl(s.sourceUrl).slice(0, 60)}]`).join(', ').slice(0, 900)}`);
-	for (const src of sources) {
-		const decoded = decryptSourceUrl(src.sourceUrl);
-		if (/allanime|clock|apivtwo/i.test(decoded)) {
-			const full = decoded.startsWith('http')
-				? decoded
-				: decoded.startsWith('/')
-					? `https://allanime.day${decoded}`
-					: `https://${decoded}`;
-			const url = await resolveClockUrl(full);
-			if (url) return url;
-		}
+/** A listed link can resolve to HTML or an expired file. Try each distinct native candidate once. */
+async function* mediaCandidates(sources: SourceUrl[], signal: AbortSignal) {
+	const links = sources.map(s => decryptSourceUrl(s.sourceUrl));
+	for (const link of links) {
+		if (!/allanime|clock|apivtwo/i.test(link) || /\.(m3u8|mp4)(?:[?#]|$)/i.test(link)) continue;
+		const address = link.startsWith('http') ? link : link.startsWith('/') ? 'https://allanime.day' + link : 'https://' + link;
+		if (signal.aborted) return;
+		const url = await resolveClockUrl(address, signal);
+		if (url) yield url;
 	}
-	for (const src of sources) {
-		const decoded = decryptSourceUrl(src.sourceUrl);
-		if (/\.(m3u8|mp4)(\?|$)/i.test(decoded)) return decoded.startsWith('http') ? decoded : `https://${decoded}`;
+	for (const link of links) {
+		if (/\.(m3u8|mp4)(?:[?#]|$)/i.test(link)) yield link.startsWith('http') ? link : 'https://' + link.replace(/^\/\//, '');
 	}
-	return null;
 }
 
 /* ------------------------------------------------ stream */
@@ -339,6 +401,7 @@ export interface AllanimeFound {
 }
 
 const WHY: Record<Exclude<Problem, '' | 'check'>, string> = {
+	unsupported: 'AllAnime declined the episode request (AA_CRYPTO_MISSING)',
 	'not-done': "AllAnime's check wasn't ticked on the computer running Catalog",
 	'turned-down': 'Cloudflare turned down the check on the computer running Catalog',
 	refused: "AllAnime didn't accept the check; try again",
@@ -349,16 +412,19 @@ const WHY: Record<Exclude<Problem, '' | 'check'>, string> = {
 const urlCache = new Map<string, { until: number; found: AllanimeFound }>();
 const asking = new Map<string, Promise<AllanimeFound>>();
 
-export function allanimeStream(shareKey: string, fresh = false): Promise<AllanimeFound> {
+export function allanimeStream(shareKey: string, fresh = false, background = false): Promise<AllanimeFound> {
 	const parsed = parseAllanimeShareKey(shareKey);
 	if (!parsed) return Promise.resolve({ url: '', why: '' });
 	const kept = urlCache.get(shareKey);
 	if (kept && !fresh && Date.now() < kept.until) return Promise.resolve(kept.found);
-	const under = asking.get(shareKey);
+	// A title check never opens or waits on a manual verification window.
+	const interactive = !background && readSettings().autoSolve === '0';
+	const requestKey = interactive ? 'manual:' + shareKey : shareKey;
+	const under = asking.get(requestKey);
 	if (under) return under;
 	const keep = (found: AllanimeFound, time: number): AllanimeFound => {
 		if (time) urlCache.set(shareKey, { until: Date.now() + time, found });
-		else urlCache.delete(shareKey);
+		else if (urlCache.get(shareKey) === kept) urlCache.delete(shareKey);
 		return found;
 	};
 	const result = (async (): Promise<AllanimeFound> => {
@@ -372,32 +438,93 @@ export function allanimeStream(shareKey: string, fresh = false): Promise<Allanim
 				translationType: parsed.kind,
 				episodeString: String(parsed.episode)
 			},
-			`https://mkissa.to/anime/${parsed.showId}/p-${parsed.episode}-${parsed.kind}`
+			interactive ? `https://mkissa.to/anime/${parsed.showId}/p-${parsed.episode}-${parsed.kind}` : undefined
 		);
-		if (streamUrl) {
-			log(`${what}: video captured from AllManga page on ${streamUrl.replace(/^(https?:\/\/[^/]+).*/, '$1')}`);
-			trustVideoHost(streamUrl, 'allanime');
-			return keep({ url: streamUrl, why: '' }, 30 * MINUTE);
+		if (problem === 'unsupported') {
+			// The API needs crypto Catalog can't provide. Load the MKissa page and
+			// let its JavaScript make the request; CDP intercepts the sourceUrls.
+			const episodeUrl = `https://mkissa.to/anime/${parsed.showId}/p-${parsed.episode}-${parsed.kind}`;
+			log(`${what}: trying browser fallback via MKissa page`);
+			const timeout = background ? 45_000 : 60_000;
+			const browserResult = await electronMovyFind(episodeUrl, AbortSignal.timeout(timeout), 'allanime');
+			// Since December 2026 MKissa answers the episode API with an encrypted envelope
+			// (`tobeparsed`). Its own page decrypts it and plays a media file in a player frame;
+			// the video element's request names that file, which AllAnime's headers can fetch.
+			if (browserResult.url) {
+				const deadline = AbortSignal.timeout(9000);
+				const playerUrl = browserResult.url;
+				const readable = /\.m3u8(?:[?#]|$)/i.test(playerUrl)
+					? await readablePlaylist(playerUrl, ALLANIME_HEADERS, deadline)
+					: await readableMp4(playerUrl, { ...ALLANIME_HEADERS, Range: 'bytes=0-2047' }, deadline);
+				if (readable) {
+					trustVideoHost(playerUrl, 'allanime');
+					log(`${what}: browser player URL is readable`);
+					return keep({ url: playerUrl, why: '' }, 30 * MINUTE);
+				}
+				log(`${what}: browser player URL was not readable (${playerUrl.slice(0, 140)})`);
+			}
+			if (browserResult.sources?.length) {
+				const tried = new Set<string>();
+				const deadline = AbortSignal.timeout(9000);
+				for await (const url of mediaCandidates(browserResult.sources as SourceUrl[], deadline)) {
+					if (deadline.aborted) break;
+					if (tried.has(url)) continue;
+					tried.add(url);
+					const readable = /\.m3u8(?:[?#]|$)/i.test(url)
+						? await readablePlaylist(url, ALLANIME_HEADERS, deadline)
+						: await readableMp4(url, ALLANIME_HEADERS, deadline);
+					if (!readable) continue;
+					trustVideoHost(url, 'allanime');
+					log(`${what}: browser fallback found a working stream`);
+					return keep({ url, why: '' }, 30 * MINUTE);
+				}
+				log(`${what}: browser fallback found ${browserResult.sources.length} sources but none readable`);
+				return keep({ url: '', why: tried.size ? 'Video unavailable' : 'No native video link' }, 0);
+			}
+			log(`${what}: browser fallback returned no sources (${browserResult.error || 'unknown'}${browserResult.url ? ', player URL unreadable' : ''})`);
+			if (browserResult.error === 'not in Electron') return keep({ url: '', why: WHY.unsupported }, 0);
+			if (browserResult.url) return keep({ url: '', why: 'Video unavailable' }, 2 * MINUTE);
+			return keep({ url: '', why: WHY.unsupported }, 2 * MINUTE);
 		}
+		if (problem === 'check') return keep({ url: '', why: 'verification-required' }, 0);
 		if (problem === 'not-done' || problem === 'turned-down' || problem === 'refused') return keep({ url: '', why: WHY[problem] }, 2 * MINUTE);
 		if (problem) return keep({ url: '', why: WHY.unreachable }, 0);
 		const sources = data?.episode?.sourceUrls ?? [];
-		if (sources.length) {
-			const url = await resolveSources(sources);
-			if (url) {
-				log(`${what}: video found on ${url.replace(/^(https?:\/\/[^/]+).*/, '$1')}`);
+		if (streamUrl || sources.length) {
+			const tried = new Set<string>();
+			const deadline = AbortSignal.timeout(9000);
+			const candidates = streamUrl ? [streamUrl] : mediaCandidates(sources, deadline);
+			for await (const url of candidates) {
+				if (deadline.aborted) break;
+				if (tried.has(url)) continue;
+				tried.add(url);
+				const readable = /\.m3u8(?:[?#]|$)/i.test(url)
+					? await readablePlaylist(url, ALLANIME_HEADERS, deadline)
+					: await readableMp4(url, ALLANIME_HEADERS, deadline);
+				if (!readable) continue;
 				trustVideoHost(url, 'allanime');
 				return keep({ url, why: '' }, 30 * MINUTE);
 			}
-			log(`${what}: ${sources.length} servers listed, none gave a video link`);
-		} else {
-			log(`${what}: answered, with no servers listed (${data?.episode ? 'an empty episode' : 'no episode'})`);
+			return keep({ url: '', why: tried.size ? 'Video unavailable' : 'No native video link' }, 0);
 		}
+		if (!data?.episode) return keep({ url: '', why: WHY.unreachable }, 0);
 		noteSourceAnswer('AllAnime', { type: 'tv', id: 0, season: 0, episode: 0 }, false);
 		return keep({ url: '', why: 'AllAnime has nothing for this right now' }, 6 * 60 * MINUTE);
-	})().finally(() => asking.delete(shareKey));
-	asking.set(shareKey, result);
+	})().finally(() => asking.delete(requestKey));
+	asking.set(requestKey, result);
 	return result;
+}
+
+/** Check an actual episode, including its opening media, before reporting it as playable. */
+export async function checkAllanime(files: FileOption[]) {
+	const keys = [...new Set(files.map(f => f.shareKey).filter((key): key is string => !!key && !!parseAllanimeShareKey(key)))];
+	for (const key of keys) {
+		const found = await allanimeStream(key, false, true);
+		if (found.url) return 'yes';
+		if (found.why === WHY.unsupported) return 'Cloudflare check failed';
+		if (found.why === 'verification-required') return 'verification required';
+	}
+	return 'video unavailable';
 }
 
 /* ------------------------------------------------ copies */

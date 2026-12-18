@@ -86,7 +86,20 @@ async function drive(port, folder) {
 			return result?.result?.value;
 		},
 		async key(key, code = key) {
-			for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code });
+			const number = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8 }[key];
+			for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, ...(number ? { windowsVirtualKeyCode: number } : {}), ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
+		},
+		/** Text typed a character at a time, as on a keyboard. */
+		async type(text) {
+			for (const one of text) {
+				await send('Input.dispatchKeyEvent', { type: 'keyDown', key: one, text: one });
+				await send('Input.dispatchKeyEvent', { type: 'keyUp', key: one });
+			}
+		},
+		/** A key with Ctrl, Shift or Alt held. */
+		async keys(key, held = []) {
+			const modifiers = (held.includes('alt') ? 1 : 0) + (held.includes('ctrl') ? 2 : 0) + (held.includes('shift') ? 8 : 0);
+			for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: `Key${key.toUpperCase()}`, modifiers, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) });
 		},
 		async click(x, y) {
 			await mouse('mousePressed', x, y);

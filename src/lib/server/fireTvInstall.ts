@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { Socket } from 'node:net';
 import { AdbConnection, AdbError, newAdbKey, type Step } from './adb';
 import { readSettings, updateSettings } from './settings';
+import { TV_APP_VERSION } from '$lib/tvInstall';
 import { homeAddresses, isHomeAddress } from './rokuInstall';
 
 /** The developer connection's port (CATALOG_FIRETV_TEST_PORT: a pretend TV on this computer, scripts/dev/firetv-adb-test.mjs --serve). */
@@ -34,7 +35,7 @@ export type FoundFireTv = {
 	open: boolean;
 };
 
-type Known = Record<string, { seen?: number; name?: string }>;
+type Known = Record<string, { seen?: number; name?: string; version?: number }>;
 
 function known(): Known {
 	try {
@@ -64,6 +65,21 @@ export function noteFireTv(address: string, agent: string): void {
 			.slice(0, 40)
 	);
 	updateSettings({ fireTvKnown: JSON.stringify(kept) });
+}
+
+/**
+ * The TV page reports its own app version (`CatalogTV.appVersion()`) when it opens. Kept with the
+ * TV by address, so the PC update banner can tell when a Fire TV app is older than the newest one.
+ */
+const versionNoted = new Map<string, number>();
+export function noteFireTvVersion(address: string, version: number): void {
+	const clean = address.replace(/^::ffff:/, '');
+	if (!isHomeAddress(clean) || !Number.isInteger(version) || version <= 0 || version > 100_000) return;
+	if (versionNoted.get(clean) === version && Date.now() - (known()[clean]?.seen ?? 0) < 60 * 60_000) return;
+	versionNoted.set(clean, version);
+	const all = known();
+	all[clean] = { ...all[clean], seen: Date.now(), version };
+	updateSettings({ fireTvKnown: JSON.stringify(all) });
 }
 
 /** Whether something answers on the developer connection's port. */
@@ -191,7 +207,7 @@ export function startFireTvInstall(address: string): string {
 			Object.assign(job, { status: 'opening' });
 			await connection.shell(`am start -n ${APP}`, 20_000).catch(() => '');
 			const all = known();
-			all[address] = { ...all[address], name };
+			all[address] = { ...all[address], name, version: TV_APP_VERSION };
 			updateSettings({ fireTvKnown: JSON.stringify(all) });
 			Object.assign(job, { status: 'done', message: `Installed on ${name}. Catalog is opening on the TV.` });
 		} catch (error) {

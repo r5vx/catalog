@@ -30,9 +30,7 @@
 	const long = $derived((text?.length ?? 0) > LONG);
 
 	const trailers = $derived(Array.isArray(trailer) ? trailer : trailer ? [trailer] : []);
-	/** Every trailer was refused by YouTube: the box goes rather than showing its error. */
-	let refusedFor = $state('');
-	const showTrailer = $derived(trailers.length > 0 && refusedFor !== trailers.join(','));
+	const showTrailer = $derived(trailers.length > 0);
 </script>
 
 {#if text || pending || showTrailer}
@@ -55,7 +53,7 @@
 	</section>
 {/if}
 
-{#if showTrailer}<TitleTrailer videoIds={trailers} {title} onrefused={() => (refusedFor = trailers.join(','))} />{/if}
+{#if showTrailer}<TitleTrailer videoIds={trailers} {title} />{/if}
 </div>
 {/if}
 

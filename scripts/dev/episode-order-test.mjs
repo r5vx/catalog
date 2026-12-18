@@ -1,6 +1,6 @@
 // node scripts/dev/episode-order-test.mjs
 import assert from 'node:assert/strict';
-import { inlineFilmDate } from '../../src/lib/inlineFilmDate.ts';
+import { inlineFilmDate } from '../../src/lib/inlineExtras.ts';
 import { catalogSeason, imdbEpisodeForCatalog, imdbEpisodeOf, malChainEpisodeOf, overlappingSeasonSlots, tmdbSeasonOf } from '../../src/lib/server/episodeOrder.ts';
 
 const seasons = (...counts) => counts.map((count, i) => ({ number: i + 1, count }));

@@ -91,10 +91,16 @@ function cleanAnimeTitle(title: string): string {
 		.trim() || title.trim();
 }
 
+/**
+ * The wide picture and logo for a title. Kept by the title alone (the list's own picture was in the key too,
+ * and TMDB changes a new film's every few days: each time, Home opened with the plain one and swapped it
+ * seconds later, The Hunger Games: Sunrise on the Reaping, 2026-12-16). An older answer, up to a month, is
+ * given at once and asked for again behind it.
+ */
 export function homeBackdropFor(item: Pick<WeekItem, 'key' | 'title' | 'year' | 'backdrop'>) {
 	const [source, kind, id] = item.key.split(':');
 	const lookup = source === 'anilist' ? `anilist:${kind}` : `${source}:${kind}:${id}`;
-	return kept(`home-backdrop-v4|${lookup}|${item.backdrop}`, 24, async () => {
+	return kept(`home-backdrop-v5|${lookup}`, 24, async () => {
 		let path: string;
 		if (source === 'anilist') {
 			const base = cleanAnimeTitle(item.title);
@@ -124,8 +130,8 @@ export function homeBackdropFor(item: Pick<WeekItem, 'key' | 'title' | 'year' | 
 			path = `/${kind}/${id}`;
 		} else return null;
 		const result = await tmdbGet<{ backdrops: TmdbBackdrop[]; logos?: TmdbLogo[] }>(`${path}/images`);
-		return result ? { url: pickHomeBackdrop(result.backdrops, item.backdrop), logo: pickHomeLogo(result.logos) } : null;
-	});
+		return result ? { url: pickHomeBackdrop(result.backdrops, null), logo: pickHomeLogo(result.logos) } : null;
+	}, undefined, { behind: 24 * 30 });
 }
 
 function fromTmdb(kind: 'movie' | 'tv', r: TmdbListItem, what: string): WeekItem {

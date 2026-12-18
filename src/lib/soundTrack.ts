@@ -68,11 +68,17 @@ const initCache = new Map<string, Uint8Array<ArrayBuffer>>();
  */
 async function pieceBytes(url: string, signal?: AbortSignal, range?: Range): Promise<Uint8Array<ArrayBuffer>> {
 	let problem = '';
+	// (Through this computer: the video's own pieces go before these, server/episodeDownloads.ts.)
+	const headers: Record<string, string> = {
+		...(range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}),
+		...(new URL(url, globalThis.location?.href).origin === globalThis.location?.origin ? { 'X-Needed-In': 'later' } : {})
+	};
 	for (let attempt = 0; attempt < 3; attempt++) {
 		if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 1000 : 3000));
 		if (signal?.aborted) break;
 		try {
-			const response = await fetch(url, { signal, ...(range ? { headers: { Range: `bytes=${range[0]}-${range[1]}` } } : {}) });
+			// (A browser has six downloads at once from one server, and takes the video's own first.)
+			const response = await fetch(url, { signal, headers, priority: 'low' });
 			// (The whole file instead of the part asked for: hung up on, not downloaded.)
 			if (range && response.status === 200 && Number(response.headers.get('content-length')) > range[1] - range[0] + 1) {
 				await response.body?.cancel();
@@ -92,6 +98,19 @@ async function pieceBytes(url: string, signal?: AbortSignal, range?: Range): Pro
 		}
 	}
 	throw new Error(signal?.aborted ? 'stopped' : `a sound piece didn't load (${problem})`);
+}
+
+let videoWaits: () => boolean = () => false;
+/**
+ * Whether the video playing on this page stands still for its own pieces (WatchPlayer says): no more
+ * sound is asked for meanwhile. After a jump, a hundred pieces of sound for timing subtitles came
+ * before the one the video was waiting for (2026-12-14).
+ */
+export function soundGivesWayTo(waits: () => boolean): () => void {
+	videoWaits = waits;
+	return () => {
+		if (videoWaits === waits) videoWaits = () => false;
+	};
 }
 
 export class SoundPieceError extends Error {
@@ -130,6 +149,10 @@ export async function soundBetween(
 		await Promise.all(
 			Array.from({ length: Math.min(10, pieces.length) }, async () => {
 				while (next < pieces.length && !groupSignal.aborted) {
+					if (videoWaits()) {
+						await new Promise((resolve) => setTimeout(resolve, 300));
+						continue;
+					}
 					const i = next++;
 					try {
 						parts[i] = await pieceBytes(pieces[i].url, groupSignal, pieces[i].range);

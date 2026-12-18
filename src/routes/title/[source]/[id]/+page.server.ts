@@ -11,7 +11,7 @@ import { knownPeople } from '$lib/server/db/people';
 import { addFromSource } from '$lib/server/entries';
 import { safeBack } from '$lib/back';
 import { mangaForAnime } from '$lib/server/mangaMetadata';
-import { playsAsFilm } from '$lib/watchType';
+import { playsAsFilm, selectedTmdbId } from '$lib/watchType';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { localizedTitle } from '$lib/server/metadata/localized';
 import { error, redirect } from '@sveltejs/kit';
@@ -59,7 +59,8 @@ export const load: PageServerLoad = async ({ params, url }) => {
 
 	// Started now, so the Watch button's own check (sent once the page shows) finds it under way.
 	if (!details.unreleased) {
-		isAvailable(details.title, watchType, details.year ? String(details.year) : '').catch(() => {});
+		const selectedId = source === 'tmdb' ? selectedTmdbId(watchType, id) : 0;
+		isAvailable(details.title, watchType, details.year ? String(details.year) : '', selectedId).catch(() => {});
 	}
 
 	// No cast from the title's own site (AniList's anime often come back with none when it's

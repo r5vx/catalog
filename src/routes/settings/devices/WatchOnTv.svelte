@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import NetworkBanner from '$lib/NetworkBanner.svelte';
 	import RokuInstall from '$lib/RokuInstall.svelte';
 	import FireTvInstall from '$lib/FireTvInstall.svelte';
@@ -63,6 +64,27 @@
 	}
 
 	let showSteps = $state(false);
+	let fixingNetwork = $state(false);
+	let networkResult = $state<'' | 'ok' | 'no'>('');
+
+	async function fixNetwork() {
+		fixingNetwork = true;
+		networkResult = '';
+		try {
+			const r = await fetch('/api/desktop/network', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'fix-tv' })
+			});
+			const answer = await r.json().catch(() => ({}));
+			networkResult = answer.ok ? 'ok' : 'no';
+			if (answer.ok) await invalidateAll();
+		} catch {
+			networkResult = 'no';
+		} finally {
+			fixingNetwork = false;
+		}
+	}
 </script>
 
 {#await data.publicNetwork then network}<NetworkBanner {network} />{/await}
@@ -77,7 +99,7 @@
 	<section class="connect">
 		{#if where}
 			<div class="connect-part">
-				<span class="kicker">This computer</span>
+				<span class="kicker">If the TV asks, enter this address</span>
 				<div class="address-row">
 					<strong class="address tabular">{where}</strong>
 					<button type="button" class="copy" onclick={copyAddress} aria-label="Copy the address">
@@ -88,7 +110,7 @@
 						{/if}
 					</button>
 				</div>
-				<span class="faint">{data.name} · keep it on with Catalog open, on the same Wi-Fi as the TV</span>
+				<span class="faint">{data.name} · Keep Catalog open here. Both on the same Wi-Fi.</span>
 			</div>
 			{#if pairCode}
 				<div class="connect-part code-part">
@@ -106,6 +128,23 @@
 		{/if}
 	</section>
 
+	{#if data.canRepairNetwork}
+		<section class="card slim fix-network">
+			<div>
+				<h2>TV still can't find this computer?</h2>
+				<p class="muted">Allow Catalog through Windows Firewall and set this Wi-Fi to Private.</p>
+			</div>
+			<button type="button" class="btn btn-primary" disabled={fixingNetwork} onclick={fixNetwork}>
+				{fixingNetwork ? 'Waiting for Windows…' : 'Fix TV connection'}
+			</button>
+			{#if networkResult === 'ok'}
+				<p class="good small">Fixed. Try the TV again.</p>
+			{:else if networkResult === 'no'}
+				<p class="warn small">Windows didn't allow the change.</p>
+			{/if}
+		</section>
+	{/if}
+
 	<div class="tvs">
 		<section class="card">
 			<div class="card-head">
@@ -114,12 +153,12 @@
 				</span>
 				<div>
 					<h2>Fire TV</h2>
-					<p class="muted">Installs and updates from here once ADB debugging is on.</p>
+					<p class="muted">Install or update the Fire TV app from this computer.</p>
 				</div>
 			</div>
 			<FireTvInstall />
 			<button type="button" class="link" aria-expanded={showSteps} onclick={() => (showSteps = !showSteps)}>
-				{showSteps ? 'Hide' : 'Install it on the TV itself instead'}
+				{showSteps ? 'Hide' : 'Use Downloader instead'}
 			</button>
 			{#if showSteps}
 				<ol class="steps">
@@ -151,7 +190,6 @@
 						<span>Open <strong>Catalog</strong>. It finds this computer by itself, or type the address above.</span>
 					</li>
 				</ol>
-				<p class="faint small">If Windows asks whether Catalog may use the network, allow it on private networks.</p>
 			{/if}
 		</section>
 
@@ -162,7 +200,7 @@
 				</span>
 				<div>
 					<h2>Roku</h2>
-					<p class="muted">Plays from this computer too. Catalog installs the app on it from here.</p>
+					<p class="muted">Install or update the Roku app from this computer.</p>
 				</div>
 			</div>
 			<RokuInstall />
@@ -428,6 +466,30 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 18px;
+	}
+
+	.fix-network {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+	}
+
+	.fix-network > div {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.fix-network .good {
+		flex-basis: 100%;
+		color: var(--good);
+	}
+
+	.fix-network .warn {
+		flex-basis: 100%;
+		color: var(--warn);
 	}
 
 	.layout-row > div {

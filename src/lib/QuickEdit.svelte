@@ -17,6 +17,7 @@
 		status?: string;
 		favorite?: boolean;
 		rewatches?: number;
+		rewatchDates?: string[];
 		lastSeason?: number | null;
 		lastEpisode?: number | null;
 		startedOn?: string | null;
@@ -68,9 +69,10 @@
 			});
 			if (!resp.ok) throw new Error();
 			// (Watching / Completed date it, so those dates are passed on too.)
-			const { startedOn, finishedOn, marked } = (await resp.json()) as { startedOn?: string | null; finishedOn?: string | null; marked?: number };
+			const { startedOn, finishedOn, marked, rewatches: count, rewatchDates } = (await resp.json()) as Fields;
+			if (count !== undefined && fields.status === 'completed') rewatches = count;
 			said = marked ? `Saved · ${marked} episode${marked === 1 ? '' : 's'} marked watched` : 'Saved';
-			onsaved?.({ ...fields, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null, marked: marked ?? 0 });
+			onsaved?.({ ...fields, rewatches: count, rewatchDates, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null, marked: marked ?? 0 });
 		} catch {
 			said = "Couldn't save";
 		}
@@ -137,7 +139,10 @@
 				aria-label="One time more"
 				onclick={() => {
 					rewatches += 1;
-					save({ rewatches });
+					if (!series && status === 'rewatching') {
+						status = 'completed';
+						save({ status, rewatches });
+					} else save({ rewatches });
 				}}>+</button
 			>
 		</div>

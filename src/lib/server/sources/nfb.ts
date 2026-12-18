@@ -14,7 +14,7 @@
  * one is listed too when French is the film's own language.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '$lib/server/noAnswer';
+import { noteNoAnswer, waitForListing } from '$lib/server/noAnswer';
 import { filmFacts, nameKey, sameFilm, type FilmFacts } from '../filmFacts';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
@@ -93,7 +93,7 @@ function byName<Row extends [string, string, ...unknown[]]>(rows: Row[]): Map<st
 }
 
 const list = keptList<Saved, { films: Map<string, Film[]>; series: Map<string, Series[]>; counts: { movies: number; shows: number } }>({
-	name: 'nfb',
+	name: 'NFB',
 	key: 'nfb-list1',
 	maxAge: 3 * DAY,
 	make,
@@ -188,7 +188,7 @@ export async function nfbFiles(show: TmdbShow, wait: number): Promise<Map<string
 		noteNoAnswer('NFB');
 		console.warn('[nfb] could not list a series:', error instanceof Error ? error.message : error);
 	});
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	await waitForListing('NFB', work, wait);
 	return new Map(out);
 }
 

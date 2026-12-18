@@ -6,6 +6,7 @@
 	import TvUpdated from '$lib/tv/TvUpdated.svelte';
 	import SigninBanner from '$lib/SigninBanner.svelte';
 	import TmdbBanner from '$lib/TmdbBanner.svelte';
+	import TailscaleBanner from '$lib/TailscaleBanner.svelte';
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
 	import ListPicker from '$lib/ListPicker.svelte';
 	import RatePrompt from '$lib/RatePrompt.svelte';
@@ -450,6 +451,7 @@
 	<TvUpdated />
 	<SigninBanner signin={data?.showboxSignin} />
 	<TmdbBanner missing={data?.tmdbMissing} />
+	{#if data?.checkTailscale}<TailscaleBanner />{/if}
 	{@render children()}
 	{#if hostedId !== null}
 		{#key hostedId}

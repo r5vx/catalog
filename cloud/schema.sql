@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS activity (
 	updated INTEGER NOT NULL
 );
 
--- Asked to be friends: from someone a friend knows (a friend's friend), until answered.
+-- Asked to be friends: by friend code, or from someone a friend knows (a friend's friend), until answered.
 CREATE TABLE IF NOT EXISTS friend_requests (
 	from_account TEXT NOT NULL,
 	to_account TEXT NOT NULL,

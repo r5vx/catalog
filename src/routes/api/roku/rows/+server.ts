@@ -1,3 +1,4 @@
+import { releaseParts } from '$lib/release';
 import { isWatched } from '$lib/constants';
 import { error, json } from '@sveltejs/kit';
 import { tvLibrary } from '$lib/server/db/queries';
@@ -28,7 +29,17 @@ export const GET: RequestHandler = async ({ url }) => {
 		const links = await Promise.all(continuing.map(continueTitleLink));
 		const overviewOf = (title: string) => library.find((item) => item.title.toLowerCase() === title.toLowerCase())?.overview ?? null;
 		rows = [
-			{ label: 'Continue Watching', tiles: continuing.map((item, i) => fromContinue({ ...item, link: links[i] }, overviewOf(item.title))) },
+			{ label: 'Continue Watching', tiles: continuing.map((item, i) => {
+				const tile = fromContinue({ ...item, link: links[i] }, overviewOf(item.title));
+				if (item.type === 'tv' && !item.needsRelease && tile.href.startsWith('/watch?')) {
+					const url = new URL(tile.href, 'http://catalog');
+					const link = links[i];
+					if (link?.source === 'tmdb') url.searchParams.set('tmdb', link.id);
+					if (item.releaseYear) url.searchParams.set('year', item.releaseYear);
+					tile.href = url.pathname + url.search;
+				}
+				return tile;
+			}) },
 			{ label: 'Watching', tiles: library.filter((item) => item.status === 'watching').map(fromLibrary) },
 			{ label: 'Want to watch', tiles: library.filter((item) => item.status === 'planned').map(fromLibrary) },
 			{ label: 'Watch again', tiles: library.filter((item) => isWatched(item.status)).slice(0, 40).map(fromLibrary) }
@@ -70,7 +81,12 @@ function goOf(href: string) {
 		return { place: 'title', source, sourceId: decodeURIComponent(id) };
 	}
 	const q = new URL(href, 'http://catalog').searchParams;
-	return { place: 'play', title: q.get('title') ?? '', type: q.get('type') ?? 'movie', year: q.get('year') ?? '', season: Number(q.get('resume_s') ?? 0), episode: Number(q.get('resume_e') ?? 0) };
+	if (href.startsWith('/tv/search?')) return { place: 'search', query: q.get('q') ?? '' };
+	return {
+		place: 'play', title: q.get('title') ?? '', type: q.get('type') ?? 'movie',
+		year: q.get('year') ?? '', tmdb: q.get('tmdb') ?? '',
+		season: Number(q.get('resume_s') ?? 0), episode: Number(q.get('resume_e') ?? 0)
+	};
 }
 
 type Call = { method: string; path: string; body?: unknown };
@@ -107,7 +123,10 @@ function actionsFor(what: TileMenu): { label: string; calls: Call[] }[] {
  * Fire TV does: /api/watch/resolve?warm=1), so pressing Play is near-instant.
  */
 function warmOf(tile: Tile) {
-	if (tile.menu?.kind !== 'continue') return null;
+	if (tile.menu?.kind !== 'continue' || tile.href.startsWith('/tv/search?') || tile.menu.type === 'replay') return null;
 	const at = /S(\d+)E(\d+)/.exec(tile.note ?? '');
-	return { title: tile.menu.title, type: tile.menu.type, season: Number(at?.[1] ?? 0), episode: Number(at?.[2] ?? 0) };
+	const { title, type, link } = tile.menu;
+	const year = new URL(tile.href, 'http://catalog').searchParams.get('year') || releaseParts(title).year;
+	const tmdb = link?.source === 'tmdb' ? link.id : '';
+	return { title, type, year, tmdb, season: Number(at?.[1] ?? 0), episode: Number(at?.[2] ?? 0) };
 }

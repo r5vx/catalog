@@ -45,6 +45,10 @@ const LEAGUE_SPORT: Record<string, Sport> = {
 	nba: 'basketball',
 	nhl: 'hockey',
 	mlb: 'baseball',
+	'copa-del-rey': 'soccer',
+	'efl-cup': 'soccer',
+	'uefa-conference-league': 'soccer',
+	ncaa: 'basketball',
 	'premier-league': 'soccer',
 	laliga: 'soccer',
 	'serie-a': 'soccer',
@@ -73,6 +77,10 @@ const LEAGUE_LABEL: Record<string, string> = {
 	nba: 'NBA',
 	nhl: 'NHL',
 	mlb: 'MLB',
+	'copa-del-rey': 'Copa del Rey',
+	'efl-cup': 'EFL Cup',
+	'uefa-conference-league': 'UEFA Conference League',
+	ncaa: 'NCAA',
 	'premier-league': 'Premier League',
 	laliga: 'LaLiga',
 	'serie-a': 'Serie A',
@@ -149,18 +157,22 @@ async function fetchSchedule(): Promise<void> {
 function parseSchedule(html: string): LiveGame[] {
 	const games: LiveGame[] = [];
 	const seen = new Set<string>();
-	const linkRe = /<a[^>]*href="\/tv-live\/([^/]+)\/([^/]+)\/(\d+)"[^>]*>([\s\S]*?)<\/a>/gi;
+	const linkRe = /<a[^>]*href="((?:https?:\/\/(?:[a-z0-9-]+\.)?thetvapp\.plus)?)\/tv-live\/([^/]+)\/([^/]+)\/(\d+)"[^>]*>([\s\S]*?)<\/a>/gi;
 	let m: RegExpExecArray | null;
 
 	while ((m = linkRe.exec(html)) !== null) {
-		const league = m[1];
-		const teamsSlug = m[2];
-		const eventId = m[3];
-		const inner = m[4];
+		const origin = m[1] || SITE;
+		const league = m[2];
+		const teamsSlug = m[3];
+		const eventId = m[4];
+		const inner = m[5];
 		if (seen.has(eventId)) continue;
 		seen.add(eventId);
 
-		const text = inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+		const text = inner.replace(/<[^>]+>/g, ' ')
+			.replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"')
+			.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+			.replace(/\s+/g, ' ').trim();
 
 		const title = extractTitle(text);
 		if (!title) continue;
@@ -177,7 +189,7 @@ function parseSchedule(html: string): LiveGame[] {
 		const sport: Sport = LEAGUE_SPORT[league] ?? sportOf(title) ?? 'other';
 		const eventPath = `/tv-live/${league}/${teamsSlug}/${eventId}`;
 		const channelId = hashId(eventPath);
-		idToPage.set(channelId, `${SITE}${eventPath}`);
+		idToPage.set(channelId, `${origin}${eventPath}`);
 
 		const prettyLeague = LEAGUE_LABEL[league] ?? league.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 		games.push({
@@ -275,7 +287,7 @@ function askStream(id: number): Promise<Link | null> {
 			page = idToPage.get(id);
 		}
 		if (!page) return null;
-		const found = await electronLiveCapture(page, `${SITE}/`);
+		const found = await electronLiveCapture(page, `${new URL(page).origin}/`);
 		if (!found?.url) return null;
 		const headers = { 'User-Agent': UA, ...found.headers };
 		const expires = Number(/[?&]t=(\d+)/.exec(found.url)?.[1]) * 1000;

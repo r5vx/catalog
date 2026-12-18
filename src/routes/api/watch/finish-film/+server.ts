@@ -4,10 +4,9 @@ import { aniwaveExtra } from '$lib/server/sources';
 import { parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { tmdbGet } from '$lib/server/metadata/tmdb';
 import { normalizeTitle } from '$lib/server/metadata/types';
-import { entryIdForSource, entryIdByTitle, markEntryCompleted } from '$lib/server/db/queries';
+import { entryIdForSource, findEntryByTitle, markEntryCompleted, profileTitleFor, completeProfileTitle } from '$lib/server/db/queries';
 import { addFromSource } from '$lib/server/entries';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
-import { profileTitleFor, completeProfileTitle } from '$lib/server/db/queries';
 import { addProfileTitleFromSource } from '$lib/server/profileTitles';
 import type { RequestHandler } from './$types';
 
@@ -46,9 +45,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		const id = await addProfileTitleFromSource('tmdb', sourceId, 'completed');
 		return json({ ok: Boolean(id), id });
 	}
-	const owned = entryIdForSource('tmdb', sourceId) ?? entryIdByTitle(film.title, film.release_date?.slice(0, 4));
+	const filmYear = film.release_date?.slice(0, 4);
+	const owned = entryIdForSource('tmdb', sourceId) ?? (filmYear && findEntryByTitle(film.title, filmYear, 'movie', film.id)?.id);
 	if (owned) {
-		markEntryCompleted(owned);
+		markEntryCompleted(owned, true);
 		return json({ ok: true, id: owned });
 	}
 	const added = await addFromSource('tmdb', sourceId, 'completed');

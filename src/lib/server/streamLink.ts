@@ -1,13 +1,14 @@
+import { nativeCopy } from '../sourceFallback';
 /**
  * The playlist address for one copy of a video, by its share key and file number: what the player
  * asks /api/watch/stream for, and what a download (downloads.ts) starts from. Another source's
  * copy (Aniwave, 7Movies, Movy) comes back as a relay address on this server ("/api/watch/relay…");
  * Showbox's is Febbox's own.
  */
-import { getStreamUrl, invalidateStreamCache } from './showbox';
+import { getStreamUrl, heldTo360p, invalidateStreamCache } from './showbox';
 import { readSettings } from './settings';
 import { aniwaveStream, parseAniwaveShareKey } from './sources/aniwave';
-import { vidriftStream, parseVidriftShareKey } from './sources/vidrift';
+import { parseVidriftShareKey, vidriftPlayback } from './sources/vidrift';
 import { movyCopyName, movyStream, parseMovyShareKey } from './sources/movy';
 import { hianimeStream, parseHianimeShareKey } from './sources/hianime';
 import { vidfastStream, parseVidfastShareKey } from './sources/vidfast';
@@ -31,16 +32,20 @@ import { addonStream, parseAddonShareKey } from './sources/addons';
 import { nyaaStream, parseNyaaShareKey } from './sources/nyaa';
 import { channelStream, parseChannelShareKey } from './sources/channels';
 import { allanimeStream, parseAllanimeShareKey } from './sources/allanime';
+import { fanymeStream, parseFanymeShareKey } from './sources/fanyme';
 import { kaaStream, parseKaaShareKey } from './sources/kickassanime';
-import { showboxAheadAllowed } from './showboxDownloadRoom';
 import { trustVideoHost } from './relayHosts';
 
 /**
  * `ahead`: asked by the computer's own player (not a TV or phone, whose Showbox video would then
  * cross the house's Wi-Fi twice). Showbox's copy then comes through the relay, named as a copy, so
- * it's downloaded ahead onto this computer (episodeDownloads.ts) while Febbox's allowance has room.
+ * it's downloaded ahead onto this computer (episodeDownloads.ts): all of it and the next episode
+ * while Febbox's allowance has room, else a good way past the spot. (It depended on the room being
+ * known at that moment, and played straight from Febbox when it wasn't: Wonder Man S1E4 started
+ * that way, 2026-12-14, so nothing of it or of the next episode was downloaded.)
  */
 export async function streamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
+	if (!nativeCopy({ shareKey })) return { url: '', debug: 'Site player only' };
 	const result = await resolveStreamLink(shareKey, fid, refresh, ahead);
 	// Automatically attach `copy=` to every relayed HLS stream (current & future sources) so
 	// episodeDownloads.ts pre-downloads segments ahead onto disk for fast startup and seeking.
@@ -102,16 +107,23 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 	// 7Movies: its playlist comes through the relay too (the video pieces mostly don't). It and
 	// Movy say which copy they are (`copy`), as their episodes are downloaded ahead by that name.
 	if (parseVidriftShareKey(shareKey)) {
-		const playlist = await vidriftStream(shareKey, refresh);
-		if (!playlist) return { url: '', debug: await nothingFrom('7Movies', '7Movies has nothing for this right now') };
-		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(shareKey)}` };
+		const found = await vidriftPlayback(shareKey, refresh);
+		if (!found) return { url: '', debug: await nothingFrom('7Movies', '7Movies has nothing for this right now') };
+		// BigBang pieces must not share storage with the old Atlas H.264 pieces: Atlas wrapped TS in
+		// PNGs and left WebP placeholders, which the player can't read (reports 247, 259).
+		const copyName = shareKey + (found.provider === 'bigbang' ? '~bb' : '');
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}&copy=${encodeURIComponent(copyName)}` };
 	}
 
 	// Movy: found by its own page, out of sight (sources/movy.ts); played through the relay.
 	if (parseMovyShareKey(shareKey)) {
 		const playlist = await movyStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Movy', 'Movy has nothing for this right now') };
-		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(movyCopyName(shareKey))}` };
+		// Movy's page now hands out a DASH manifest for some titles (VP9/Opus WebM). The relay
+		// rewrites that manifest's URLs back through itself; the player sees `dash=1` and uses
+		// dash.js instead of hls.js. HLS from Movy keeps its old path.
+		const dash = /\.mpd(?:$|[?#])/i.test(playlist) || /[?&]dash=1(?:&|$)/i.test(playlist);
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(movyCopyName(shareKey))}${dash ? '&dash=1' : ''}` };
 	}
 
 	// Vidfast: found by its own page, out of sight (sources/vidfast.ts); played through the relay.
@@ -125,7 +137,10 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 	if (parseRiveShareKey(shareKey)) {
 		const playlist = await riveStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Rive', 'Rive has nothing for this right now') };
-		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
+		// Rive now also hands out whole MP4 files (its CORS proxy answers a byte range); those
+		// must not be fed to hls.js. A playlist still goes through the relay as before.
+		const direct = !/\.m3u8(?:\?|$|#|%3f)|master\.m3u8|playlist\.m3u8/i.test(playlist);
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}${direct ? '&direct=1' : ''}` };
 	}
 
 	// Vixsrc: found by its own page, out of sight (sources/vixsrc.ts); played through the relay.
@@ -138,7 +153,7 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 	// HydraHD: embed servers picked from its AJAX endpoint, played through the relay.
 	if (parseHydrahdShareKey(shareKey)) {
 		const playlist = await hydrahdStream(shareKey, refresh);
-		if (!playlist) return { url: '', debug: await nothingFrom('HydraHD', 'HydraHD has nothing for this right now') };
+		if (!playlist) return { url: '', debug: await nothingFrom('HydraHD', 'HydraHD did not return a readable playlist in time') };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}` };
 	}
 
@@ -198,12 +213,20 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 		return { url: found.url };
 	}
 
-	// AllAnime (sources/allanime.ts): asked directly, after its check is ticked on the computer; played through the relay.
+	// AllAnime can require a human check even when the listing was available.
 	if (parseAllanimeShareKey(shareKey)) {
 		const found = await allanimeStream(shareKey, refresh);
+		if (found.why === 'verification-required') return { url: '', debug: found.why };
 		if (!found.url) return { url: '', debug: await nothingFrom('AllAnime', found.why) };
 		const direct = !/\.m3u8(\?|$|#)|master\.m3u8|playlist\.m3u8/i.test(found.url);
 		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}${direct ? '&direct=1' : ''}` };
+	}
+
+	// Fanyme (sources/fanyme.ts): FlixCloud embed loaded in a hidden window, HLS intercepted.
+	if (parseFanymeShareKey(shareKey)) {
+		const found = await fanymeStream(shareKey, refresh);
+		if (!found.url) return { url: '', debug: await nothingFrom('Fanyme', found.why) };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}${found.key ? `&fk=${encodeURIComponent(found.key)}` : ''}` };
 	}
 
 	// KickAssAnime (sources/kickassanime.ts): open JSON API + direct HLS through the relay.
@@ -234,7 +257,8 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 
 	const result = await getStreamUrl(shareKey, fid, febboxToken);
 	const url = result.url ?? '';
-	if (ahead && fid > 0 && url.startsWith('https:') && url.includes('.m3u8') && (await showboxAheadAllowed())) {
+	// (Not one Febbox holds to 360p, the allowance used up: its pieces would be kept as the real copy's.)
+	if (ahead && fid > 0 && url.startsWith('https:') && url.includes('.m3u8') && !heldTo360p(url)) {
 		trustVideoHost(url, 'febbox');
 		return { url: `/api/watch/relay?u=${encodeURIComponent(url)}&copy=${encodeURIComponent(`showbox:${fid}`)}`, debug: result.debug };
 	}

@@ -10,7 +10,7 @@ import type { RequestHandler } from './$types';
  * opens exactly that one; otherwise TMDB's, with their pictures.
  * ?source=&id=&title=<the name it plays under>&year=&season=
  */
-type PlayerList = { title: string; seasons: { number: number; count: number }[]; episodes: { season: number; episode: number; available: boolean; airDate: string | null }[] };
+type PlayerList = { title: string; tmdbId?: number; seasons: { number: number; count: number }[]; episodes: { season: number; episode: number; available: boolean; airDate: string | null }[] };
 
 export const GET: RequestHandler = async ({ url, request }) => {
 	const forward: Record<string, string> = {};
@@ -29,7 +29,10 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// The player's own list can take up to 12 s (Showbox's listings), and the episodes waited for it
 	// ("showed up super later", 2026-11-08). Asked alongside TMDB's; not there in 2.5 s, TMDB's go
 	// first and `again` has the Roku ask once more (by then the player's is usually known).
-	const asking = ask<PlayerList & { retryIn?: number }>(`/api/tv/player-episodes?${new URLSearchParams({ title, year: get('year') })}`, 12_000);
+	const params = new URLSearchParams({ title, year: get('year') });
+	const showId = get('source') === 'tmdb' ? Number(get('id').replace(/^tv:/, '')) : 0;
+	if (showId) params.set('tmdb', String(showId));
+	const asking = ask<PlayerList & { retryIn?: number }>(`/api/tv/player-episodes?${params}`, 12_000);
 	// Not Specials on the Roku yet (both lists have them since 2026-11-15): its app would call them "Season 0".
 	const allSeasons = await showSeasons(get('source'), get('id'), title).catch(() => null);
 	const show = allSeasons ? { ...allSeasons, seasons: allSeasons.seasons.filter((s) => s.number > 0) } : null;
@@ -37,7 +40,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const quick = url.searchParams.get('full') !== '1';
 	const got = await Promise.race([asking, new Promise<typeof late>((resolve) => setTimeout(() => resolve(late), quick && show ? 2500 : 12_000))]);
 	const again = got === late;
-	const fetched = got === late ? null : got;
+	const fetched = got === late || (showId && got?.tmdbId !== showId) ? null : got;
 	const list = fetched && fetched.seasons ? { ...fetched, seasons: fetched.seasons.filter((s) => s.number > 0), episodes: (fetched.episodes ?? []).filter((e) => e.season > 0) } : fetched;
 	const same =
 		!list?.seasons?.length ||
@@ -54,12 +57,12 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		for (const s of list.seasons) if (s.number < wanted) before += s.count;
 		const names =
 			(await ask<Record<number, string>>(
-				`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length) })}`,
+				`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(showId || '') })}`,
 				10_000
 			)) ?? {};
 		const watched = watchedEpisodesForTitle(list.title);
 		return json({
-			title: list.title,
+			title,
 			seasons: list.seasons,
 			season: wanted,
 			episodes: eps.map((e) => ({

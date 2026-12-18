@@ -12,10 +12,22 @@ const notCompanion = (candidate: string | undefined, query: string) =>
 	!candidate || COMPANION_TITLE_RE.test(query) || !COMPANION_TITLE_RE.test(candidate);
 
 export const sameName = (hit: SeriesHit, title: string) => [hit.name, hit.original_name].some(n => n && plain(n) === plain(title));
+/** A one-word show name isn't enough evidence for a longer title (Alice & Steve). */
+export function expandedSeriesName(title: string, candidate: string): boolean {
+	const words = (label: string): string[] => releaseParts(label).title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+	const query = words(title);
+	const found = words(candidate);
+	return query.length === 1 && found.length > 1 && found.includes(query[0]);
+}
+
 export function seriesHit(hits: SeriesHit[], title: string, year: string) {
 	const clean = hits.filter(h => notCompanion(h.name, title) && notCompanion(h.original_name, title));
 	const valid = year ? clean.filter(hit => hit.first_air_date?.slice(0, 4) === year) : clean;
-	return valid.find(hit => sameName(hit, title)) ?? (year && clean.some(hit => sameName(hit, title)) ? null : valid[0] ?? null);
+	const exact = valid.find(hit => sameName(hit, title));
+	if (exact) return exact;
+	if (year && clean.some(hit => sameName(hit, title))) return null;
+	const first = valid[0];
+	return first && !expandedSeriesName(title, first.name ?? '') ? first : null;
 }
 export function filmHit<T extends { title?: string; original_title?: string; release_date?: string }>(hits: T[], title: string, year: string) {
 	const clean = hits.filter(h => notCompanion(h.title, title) && notCompanion(h.original_title, title));
@@ -34,7 +46,7 @@ export function isRemake(hits: SeriesHit[], title: string) {
 
 /** Only share keys whose numeric field is a TMDB title id, not a provider id. */
 export function tmdbIdFromCopy(copy: string, type: string): number {
-	const keyed = /^(?:movy|vidfast|vidrift|nyaa|debrid:(?:1080p|2160p)|addon:[a-f0-9]{8}:(?:1080p|2160p)):(tv|movie):(\d+):\d+:\d+(?::(?:avc|hevc|es|fr|de|hi))?$/.exec(copy);
+	const keyed = /^(?:movy|vidfast|vidrift|rive|vixsrc|hydrahd|nyaa|debrid:(?:1080p|2160p)|addon:[a-f0-9]{8}:(?:1080p|2160p)):(tv|movie):(\d+):\d+:\d+(?::(?:avc|hevc|es|fr|de|hi|@[\w.-]+))?$/.exec(copy);
 	const archive = type === 'movie' && /^archive:tmdb:(\d+)$/.exec(copy);
 	const id = Number(keyed?.[1] === type ? keyed?.[2] : archive ? archive[1] : 0);
 	return Number.isSafeInteger(id) && id > 0 ? id : 0;

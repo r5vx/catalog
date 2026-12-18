@@ -16,6 +16,7 @@ export type Entry = {
 	status: string;
 	rating: number | null;
 	rewatches: number;
+	rewatchDates?: string[];
 	favorite: boolean;
 	notes: string;
 

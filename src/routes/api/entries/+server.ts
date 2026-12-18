@@ -58,7 +58,7 @@ export const POST: RequestHandler = async ({ request }) => {
 };
 
 export const PATCH: RequestHandler = async ({ request }) => {
-	const body = (await request.json()) as { id: number; action: string; season?: number; episode?: number; status?: string; fields?: Record<string, unknown> };
+	const body = (await request.json()) as { id: number; action: string; fromPlayback?: boolean; season?: number; episode?: number; status?: string; fields?: Record<string, unknown> };
 	if (!body.id) return error(400, 'Missing id');
 
 	// Someone else's profile on the TV: the id is a title on their own list. Only what the
@@ -75,7 +75,7 @@ export const PATCH: RequestHandler = async ({ request }) => {
 	}
 
 	if (body.action === 'complete') {
-		markEntryCompleted(body.id);
+		markEntryCompleted(body.id, body.fromPlayback === true);
 		// Marked completed by hand: out of Continue Watching too.
 		hideCompletedFromContinueWatching(body.id);
 	} else if (body.action === 'finished_show') {

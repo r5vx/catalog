@@ -193,6 +193,7 @@ sub onAction(event as Object)
         clearStack()
         if go = "home" and m.menuScreen <> invalid then m.menuScreen.resumed = true
         showMenuScreen(go)
+        if go = "search" and text(action.query) <> "" then m.menuScreen.params = action
     else
         push(go, action)
     end if

@@ -1,6 +1,6 @@
 import Hls from 'hls.js';
 import { RELAY_PIECE_TIMEOUT_MS } from './relayTimeout';
-import type { FragmentLoaderConstructor, FragmentLoaderContext, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext } from 'hls.js';
+import type { FragmentLoaderConstructor, FragmentLoaderContext, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext, PlaylistLoaderConstructor } from 'hls.js';
 
 /**
  * The player's video pieces, fetched a couple ahead.
@@ -27,9 +27,14 @@ import type { FragmentLoaderConstructor, FragmentLoaderContext, Loader, LoaderCa
  * quality isn't picked by itself: the owner turned that down.)
  *
  * Every piece's download is also noted (`recentPieces`), for the stats and the stop log.
+ *
+ * Six downloads at once is all a browser allows from one server that isn't HTTP/2, and Showbox's piece
+ * servers aren't. Five whole pieces fetched ahead held five of them for 17 s each while the piece the
+ * video needed next had the sixth (2026-12-14). So four at most are whole pieces, which leaves two for
+ * the sound and whatever else there is, and none start while a piece needed soon is still coming.
  */
 const AHEAD = 2;
-const AHEAD_WHEN_SLOW = 5;
+const AHEAD_WHEN_SLOW = 3;
 /** Single downloads this many times as fast as the video plays, or slower, count as slow. */
 const SLOW_SPEED = 3;
 const KEEP_MS = 2 * 60 * 1000;
@@ -158,12 +163,79 @@ export function fetchNextStart(pieces: { url: string; kind: PieceNote['kind']; s
 		if (fetched.has(key)) continue;
 		const stop = new AbortController();
 		const progress: Progress = { got: 0, total: 0, firstAt: 0, lastAt: 0 };
-		fetched.set(key, { at: Date.now(), bytes: fetchPiece(piece.url, piece.kind, piece.seconds, stop.signal, progress), kind: piece.kind, stop, progress, forNext: true });
+		const whole = () => fetchPiece(piece.url, piece.kind, piece.seconds, stop.signal, progress);
+		// (A piece of picture in parts: whole, it took 17 s on a busy evening, and Next Episode came first.)
+		const inParts = piece.kind === 'video' && piece.seconds > 0 && !isRelayed(piece.url) && !inTvApp();
+		const bytes = inParts ? fetchInParts(piece.url, stop.signal).then((data) => data ?? (stop.signal.aborted ? null : whole())) : whole();
+		fetched.set(key, { at: Date.now(), bytes, kind: piece.kind, stop, progress, forNext: true });
+	}
+}
+
+/*
+ * The next episode's playlists, read to find those first pieces and handed to its player as they are:
+ * three of them one after the other took about 5 s of its start on a busy evening (2026-12-14).
+ */
+const playlists = new Map<string, { text: string; at: number }>();
+export function keepPlaylist(url: string, text: string): void {
+	if (!text.startsWith('#EXTM3U')) return;
+	playlists.delete(url);
+	playlists.set(url, { text, at: Date.now() });
+	while (playlists.size > 12) playlists.delete(playlists.keys().next().value!);
+}
+
+/** A playlist loader that has the kept ones at hand, and gets the rest the usual way. */
+export function keptPlaylistLoader(): PlaylistLoaderConstructor {
+	const Plain = Hls.DefaultConfig.loader as unknown as Base;
+	return class extends Plain {
+		private over = false;
+		load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>) {
+			const kept = playlists.get(context.url);
+			if (!kept || Date.now() - kept.at > NEXT_KEEP_MS) return super.load(context, config, callbacks);
+			const stats = this.stats;
+			stats.loading.start = stats.loading.first = stats.loading.end = performance.now();
+			stats.loaded = stats.total = kept.text.length;
+			this.context = context;
+			setTimeout(() => {
+				if (!this.over) callbacks.onSuccess({ url: context.url, data: kept.text, code: 200 }, stats, context, null);
+			});
+		}
+		abort() {
+			this.over = true;
+			super.abort();
+		}
+		destroy() {
+			this.over = true;
+			super.destroy();
+		}
+	} as unknown as PlaylistLoaderConstructor;
+}
+
+/**
+ * Where a Skip button lands (WatchPlayer `readyLandings`): the picture and the sound there, and the
+ * next piece when it lands at the end of one. Kept like the next episode's start, until they're played.
+ */
+export function fetchLandings(hls: Hls, seconds: number[]): void {
+	const tracks = [
+		{ kind: 'video' as const, details: hls.levels[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel]?.details },
+		{ kind: 'audio' as const, details: hls.audioTracks[hls.audioTrack]?.details }
+	];
+	for (const at of seconds.slice(0, 2)) {
+		for (const { kind, details } of tracks) {
+			const n = details?.fragments.findIndex((f) => at >= f.start && at < f.end) ?? -1;
+			if (!details || n < 0) continue;
+			const pieces = details.fragments.slice(n, details.fragments[n].end - at < 5 ? n + 2 : n + 1);
+			fetchNextStart(pieces.filter((f) => f.url && !f.byteRange.length).map((f) => ({ url: f.url, kind, seconds: f.duration })));
+		}
 	}
 }
 
 /** More than half of it here already: cheaper to let it finish than to throw it away. */
 const mostlyHere = (p: Progress) => p.total > 0 && p.got >= p.total / 2;
+/** About how long the rest of it will take, in ms; Infinity while nothing says. */
+function timeLeft(p: Progress): number {
+	const going = performance.now() - p.firstAt;
+	return p.firstAt && p.total && p.got && going > 50 ? ((p.total - p.got) / p.got) * going : Infinity;
+}
 
 /**
  * A download that is going about as fast as the others is left alone: asking for the same piece
@@ -191,6 +263,14 @@ function aheadNow(kind: PieceNote['kind']): number {
 	return speeds[Math.floor(speeds.length / 2)] < SLOW_SPEED ? AHEAD_WHEN_SLOW : AHEAD;
 }
 
+/**
+ * Pieces straight from a video server go past the browser's cache: it lets one request for an address
+ * go at a time, so a second ask, or the next part of a piece, waited until the first was answered.
+ * Parts "at once" came a second apart on a busy evening (2026-12-14). Ones through the computer
+ * keep it: they may be there already.
+ */
+const pastCache = (url: string): RequestInit => (url.includes('/api/watch/relay?') ? {} : { cache: 'no-store' });
+
 /** `stop`: aborts it from outside (no longer wanted). `progress` is kept up to date as bytes come. */
 async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number, stop: AbortSignal, progress: Progress, ahead = true): Promise<ArrayBuffer | null> {
 	const start = performance.now();
@@ -200,7 +280,7 @@ async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number,
 		if (stopped) return Promise.reject(new Error('stopped'));
 		const controller = new AbortController();
 		tries.push(controller);
-		return fetch(url, { signal: controller.signal }).then((response) => ({ response, controller }));
+		return fetch(url, { signal: controller.signal, ...pastCache(url) }).then((response) => ({ response, controller }));
 	};
 	let again: ReturnType<typeof setTimeout> | undefined;
 	let noSecond: (reason: Error) => void = () => {};
@@ -246,8 +326,9 @@ async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number,
 			progress.lastAt = performance.now();
 			bytesCame();
 		}
-		// A refusal can come back as a tiny reply rather than an error.
-		if (size < 1000) return null;
+		// A refusal can come back as a tiny reply rather than an error. (A track's opening file is that
+		// small too: it's the one with no length of its own.)
+		if (size < (seconds ? 1000 : 100)) return null;
 		progress.total = size;
 		const data = new Uint8Array(size);
 		let at = 0;
@@ -276,9 +357,54 @@ async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number,
  * is. Anything unclear (a part that fails twice, an end it can't tell) gives null: the usual download.
  */
 const PART_BYTES = 600_000;
-const PARTS_AT_ONCE = 6;
+/** (One of the six downloads a browser allows is left for the sound.) */
+const PARTS_AT_ONCE = 5;
+/**
+ * A piece the video gets to within this many seconds is fetched in parts too, not only one it already
+ * stands still for: whole, it takes up to 20 s. Skip Recap landed near the end of a piece, and the
+ * video stopped again two seconds later for the next one (Wonder Man S1E5, 2026-12-14).
+ */
+const SOON_SECONDS = 20;
 
-async function fetchInParts(url: string, stop: AbortSignal): Promise<ArrayBuffer | null> {
+/**
+ * An answer to one or two asks, the second one ASK_AGAIN_MS after the first when nothing has come by
+ * then: a busy server leaves one hanging now and then. The other is stopped.
+ */
+function askTwice(url: string, headers: Record<string, string>, stop: AbortSignal): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const asks = new Set<AbortController>();
+		let answered = false;
+		const ask = () => {
+			const controller = new AbortController();
+			asks.add(controller);
+			fetch(url, { signal: controller.signal, headers, ...pastCache(url) }).then(
+				(response) => {
+					if (answered) return;
+					answered = true;
+					clearTimeout(again);
+					for (const other of asks) if (other !== controller) other.abort();
+					resolve(response);
+				},
+				(error) => {
+					asks.delete(controller);
+					if (answered || asks.size) return;
+					clearTimeout(again);
+					reject(error);
+				}
+			);
+		};
+		const again = setTimeout(ask, ASK_AGAIN_MS);
+		stop.addEventListener('abort', () => {
+			clearTimeout(again);
+			asks.forEach((controller) => controller.abort());
+		}, { once: true });
+		ask();
+	});
+}
+
+/** `likely`: how big the piece is, near enough (Showbox's playlists say): all its parts are then asked for at once. */
+async function fetchInParts(url: string, stop: AbortSignal, likely = 0): Promise<ArrayBuffer | null> {
+	const size = Math.max(PART_BYTES, Math.ceil((likely * 1.02) / PARTS_AT_ONCE));
 	const parts: Uint8Array[] = [];
 	let end = Infinity;
 	let next = 1;
@@ -298,25 +424,28 @@ async function fetchInParts(url: string, stop: AbortSignal): Promise<ArrayBuffer
 	const asking = new Map<number, AbortController>();
 	const endAt = (bytes: number) => {
 		end = Math.min(end, bytes);
-		for (const [i, ask] of asking) if (i * PART_BYTES >= end) ask.abort();
+		for (const [i, ask] of asking) if (i * size >= end) ask.abort();
 	};
 	/** Part `i`: true when it came, false when it failed. */
 	const getPart = async (i: number): Promise<boolean> => {
-		const from = i * PART_BYTES;
+		const from = i * size;
 		const ask = new AbortController();
 		const onAbort = () => ask.abort();
 		controller.signal.addEventListener('abort', onAbort);
 		asking.set(i, ask);
 		try {
-			const response = await fetch(url, { signal: ask.signal, headers: { Range: `bytes=${from}-${from + PART_BYTES - 1}` } });
+			const response = await askTwice(url, { Range: `bytes=${from}-${from + size - 1}` }, ask.signal);
 			if (response.status === 416) {
 				endAt(from);
 				return true;
 			}
-			if (response.status !== 206) return false;
+			if (response.status !== 206) {
+				ask.abort();
+				return false;
+			}
 			const bytes = await readAll(response);
 			parts[i] = bytes;
-			if (bytes.length < PART_BYTES) endAt(from + bytes.length);
+			if (bytes.length < size) endAt(from + bytes.length);
 			return true;
 		} catch {
 			return false;
@@ -325,15 +454,25 @@ async function fetchInParts(url: string, stop: AbortSignal): Promise<ArrayBuffer
 			controller.signal.removeEventListener('abort', onAbort);
 		}
 	};
+	const worker = async (until = Infinity) => {
+		while (next * size < Math.min(end, until) && next < failedFrom && !controller.signal.aborted) {
+			const i = next++;
+			if (!(await getPart(i))) {
+				failed.push(i);
+				failedFrom = Math.min(failedFrom, i);
+			}
+		}
+	};
 	try {
-		const first = await fetch(url, { signal: controller.signal, headers: { Range: `bytes=0-${PART_BYTES - 1}` } });
+		const early = likely > 2 * size ? Array.from({ length: PARTS_AT_ONCE - 1 }, () => worker(likely * 0.99)) : [];
+		const first = await askTwice(url, { Range: `bytes=0-${size - 1}` }, controller.signal);
 		// No parts here: this answer is the whole piece. Unless it's exactly one part long: then the
 		// part came back labelled "200", as an Android app's browser does when the app fetches the
 		// request itself (the Fire TV app), and the piece was handed over cut to its first 600 KB:
 		// the TV showed a piece's first picture and failed, over and over (2026-11-23).
 		if (first.status === 200) {
 			const data = await readAll(first);
-			return data.length === PART_BYTES ? null : (data.buffer as ArrayBuffer);
+			return data.length === size ? null : (data.buffer as ArrayBuffer);
 		}
 		if (first.status !== 206) return null;
 		// Its size, where the server lets the page read it (Febbox's doesn't: then the short last part tells).
@@ -341,28 +480,21 @@ async function fetchInParts(url: string, stop: AbortSignal): Promise<ArrayBuffer
 		if (total > 0) end = total;
 		const reading = readAll(first).then((data) => {
 			parts[0] = data;
-			if (data.length < PART_BYTES) endAt(data.length);
+			if (data.length < size) endAt(data.length);
 		});
-		const worker = async () => {
-			while (next * PART_BYTES < end && next < failedFrom && !controller.signal.aborted) {
-				const i = next++;
-				if (!(await getPart(i))) {
-					failed.push(i);
-					failedFrom = Math.min(failedFrom, i);
-				}
-			}
-		};
-		await Promise.all([reading, ...Array.from({ length: PARTS_AT_ONCE - 1 }, worker)]);
+		await Promise.all([reading, ...early]);
+		// (Its size wasn't known, or it's bigger than it was said to be.)
+		if (end === Infinity) await Promise.all(Array.from({ length: PARTS_AT_ONCE - 1 }, () => worker()));
 		if (controller.signal.aborted || !Number.isFinite(end)) return null;
 		// Parts past the end fail on some servers; only ones before it matter, and get one more try.
-		for (const i of failed) if (i * PART_BYTES < end && !(await getPart(i))) return null;
-		const count = Math.ceil(end / PART_BYTES);
+		for (const i of failed) if (i * size < end && !(await getPart(i))) return null;
+		const count = Math.ceil(end / size);
 		const data = new Uint8Array(end);
 		for (let i = 0; i < count; i++) {
 			const part = parts[i];
-			const expected = Math.min(PART_BYTES, end - i * PART_BYTES);
+			const expected = Math.min(size, end - i * size);
 			if (!part || part.length !== expected) return null;
-			data.set(part, i * PART_BYTES);
+			data.set(part, i * size);
 		}
 		return data.buffer;
 	} catch {
@@ -431,7 +563,11 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const kind: PieceNote['kind'] = frag?.type === 'audio' ? 'audio' : 'video';
 			// (hls.js always fills these in, with 0s for a whole piece.)
 			const ranged = Boolean(context.rangeEnd);
-			if (!frag || ranged || (isRelayed(context.url) && onTheComputer())) return this.plain(context, config, callbacks, kind);
+			if (!frag || ranged) return this.plain(context, config, callbacks, kind);
+			// The computer fetches these, and goes by how soon the video gets to each (episodeDownloads.ts).
+			if (isRelayed(context.url) && onTheComputer()) {
+				return this.plain({ ...context, headers: { ...context.headers, 'X-Needed-In': this.neededIn(frag).toFixed(1) } } as LoaderContext, config, callbacks, kind);
+			}
 
 			forgetOld();
 			/*
@@ -442,9 +578,10 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			 * back waited behind pieces fetched ahead of the old spot.
 			 */
 			const urgent = this.waitedFor(frag);
+			const soon = this.neededIn(frag) < SOON_SECONDS;
 			this.dropUnwanted(frag, kind, urgent);
 			const fetchAfter = () => this.fetchNext(frag, kind);
-			if (!urgent) this.fetchNext(frag, kind);
+			if (!soon) this.fetchNext(frag, kind);
 			const key = keyOf(context.url);
 			let entry = fetched.get(key);
 			// (Never through the relay: it serves parts straight from the site, past its own copy
@@ -454,9 +591,11 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			// it "200 OK" whatever the server said (Chromium's android_stream_reader_url_loader). Every
 			// piece waited for arrived as its first 600 KB: since 4.2.1 (14 November) a Fire TV showed
 			// one picture, failed and reloaded, over and over, on every Showbox video.
-			const inPartsHere = urgent && kind === 'video' && typeof frag.sn === 'number' && !isRelayed(context.url) && !inTvApp();
-			// Coming whole and not half here yet: in parts is quicker, even starting over.
-			if (entry && inPartsHere && !mostlyHere(entry.progress)) {
+			const inPartsHere = soon && kind === 'video' && typeof frag.sn === 'number' && !isRelayed(context.url) && !inTvApp();
+			// Coming whole and not half here yet: in parts is quicker, even starting over. (Not when the
+			// rest of it is here in a moment anyway, and the video doesn't stand still for it; nor the
+			// ones fetched for when the video gets here, which come in parts already.)
+			if (entry && !entry.forNext && inPartsHere && !mostlyHere(entry.progress) && (urgent || timeLeft(entry.progress) > 3000)) {
 				drop(key, entry);
 				entry = undefined;
 			}
@@ -471,14 +610,16 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 				return this.inParts(context, config, callbacks, fetchAfter, fetchViaComputer);
 			}
 			/*
-			 * Any other piece waited for (the sound at a spot jumped back to) is fetched the way the
+			 * Any other piece (the sound at a spot jumped back to) is fetched the way the
 			 * ones ahead are: asked again alongside after ASK_AGAIN_MS, the first ask kept. The
 			 * player's own way gives up on a piece with no answer after 5 s and starts over, and
 			 * with Showbox answering everything in 4–15 s (2026-11-14) the sound piece a jump back
-			 * needed was cut off and asked again every 5 s, over and over: 13 s and counting.
+			 * needed was cut off and asked again every 5 s, over and over: 13 s and counting. (Only the
+			 * ones waited for went this way until 2026-12-14, when Wonder Man S1E4 stopped for 13 s on
+			 * one that had been cut off while there was still video to play.)
 			 */
-			if (!entry && urgent && typeof frag.sn === 'number') return this.viaFetch(context, config, callbacks, kind, fetchAfter);
-			if (!entry) return this.plain(context, config, callbacks, kind, urgent ? fetchAfter : undefined);
+			if (!entry && typeof frag.sn === 'number' && (urgent || !isRelayed(context.url))) return this.viaFetch(context, config, callbacks, kind, soon ? fetchAfter : () => {});
+			if (!entry) return this.plain(context, config, callbacks, kind, soon ? fetchAfter : undefined);
 
 			// Already on its way (or here): handed over from memory. Handed over, it has none of the
 			// player's own time limits, so one arriving in a trickle held the player until it was
@@ -501,7 +642,8 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 				};
 			const check = () => {
 				if (!this.waiting) return;
-				if (!worthAskingAgain(entry.progress, kind)) {
+				// (In parts, its progress isn't counted: given the time those take.)
+				if (entry.forNext ? performance.now() - stats.loading.start < GIVE_UP_MS / 2 : !worthAskingAgain(entry.progress, kind)) {
 					slow = setTimeout(check, 1000);
 					return;
 				}
@@ -516,13 +658,13 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 				if (!data) {
 					if (alsoAsked) return;
 					this.waiting = false;
-					return this.plain(context, config, callbacks, kind, urgent ? fetchAfter : undefined);
+					return this.plain(context, config, callbacks, kind, soon ? fetchAfter : undefined);
 				}
 				this.waiting = false;
 				stats.loading.first = stats.loading.end = performance.now();
 				stats.loaded = stats.total = data.byteLength;
 				this.context = context;
-				if (urgent) fetchAfter();
+				if (soon) fetchAfter();
 				callbacks.onSuccess({ url: context.url, data }, stats, context, null);
 			});
 		}
@@ -573,7 +715,8 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const stats = this.stats;
 			const start = performance.now();
 			stats.loading.start = start;
-			fetcher(context.url, stop.signal).then((data) => {
+			const frag = (context as FragmentLoaderContext).frag;
+			fetcher(context.url, stop.signal, fromShowbox(context.url) ? ((frag?.bitrate ?? 0) * (frag?.duration ?? 0)) / 8 : 0).then((data) => {
 				if (!this.waiting || this.partsStop !== stop) return;
 				this.partsStop = null;
 				this.waiting = false;
@@ -597,6 +740,13 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const media = hls()?.media;
 			if (!media) return false;
 			return media.buffered.length === 0 || media.seeking || media.readyState < 3 || frag.start <= media.currentTime + 1;
+		}
+
+		/** Seconds until the video gets to this piece: 0 when it can't go on without it. */
+		private neededIn(frag: FragmentLoaderContext['frag']): number {
+			const media = hls()?.media;
+			if (!media || this.waitedFor(frag)) return 0;
+			return Math.max(0, (frag.start - media.currentTime) / (media.playbackRate || 1));
 		}
 
 		/**
@@ -667,6 +817,9 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const at = frag.sn - details.startSN;
 			for (const next of details.fragments.slice(at + 1, at + 1 + aheadNow(kind))) {
 				if (!next.url || next.byteRange.length || fetched.has(keyOf(next.url))) continue;
+				// (So near that it's fetched in parts when its turn comes, a moment from now: none after it
+				// take the downloads it needs.)
+				if (kind === 'video' && !isRelayed(next.url) && !inTvApp() && this.neededIn(next) < SOON_SECONDS) break;
 				const stop = new AbortController();
 				const progress: Progress = { got: 0, total: 0, firstAt: 0, lastAt: 0 };
 				fetched.set(keyOf(next.url), { at: Date.now(), bytes: fetchPiece(next.url, kind, next.duration, stop.signal, progress), kind, stop, progress });

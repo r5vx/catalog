@@ -27,7 +27,7 @@
  * those are left out. The video comes through Catalog's relay, so phones and TVs play it too.
  */
 import { keepAtMost } from '$lib/server/keepAtMost';
-import { noteNoAnswer } from '../noAnswer';
+import { noteNoAnswer, waitForListing } from '../noAnswer';
 import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
@@ -202,8 +202,9 @@ function readIndex(): typeof index {
 /** The list, waiting up to `wait` ms for it the first time it's made. */
 async function indexWithin(wait: number): Promise<typeof index> {
 	const now = readIndex();
-	if (now || !building) return now;
-	await Promise.race([building, new Promise((r) => setTimeout(r, wait))]);
+	if (now) return now;
+	if (building) await waitForListing('Xumo Play', building, wait);
+	if (!index) noteNoAnswer('Xumo Play');
 	return index;
 }
 
@@ -322,8 +323,8 @@ export async function xumoFiles(show: TmdbShow, wait: number): Promise<Map<strin
 				out.set(`${season.season}-${number}`, [copy(e.id, source, `Xumo Play`)]);
 			}
 		}));
-	})().catch((error) => console.warn('[xumo] could not list a show:', error));
-	await Promise.race([work, new Promise((r) => setTimeout(r, wait))]);
+	})();
+	await waitForListing('Xumo Play', work, wait);
 	return new Map(out);
 }
 

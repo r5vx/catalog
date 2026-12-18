@@ -29,13 +29,15 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const get = (name: string) => url.searchParams.get(name) ?? '';
 
 	const params = new URLSearchParams();
-	for (const name of ['title', 'type', 'season', 'episode', 'year', 'share']) {
+	for (const name of ['title', 'type', 'season', 'episode', 'year', 'share', 'tmdb']) {
 		const value = get(name);
 		if (value && value !== '0') params.set(name, value);
 	}
 	const options = ((await ask<Option[]>(`/api/watch/subtitles?${params}`)) ?? []).filter((s) => !s.check);
 	const english = options.filter((s) => s.language === 'English');
-	const usual = options.indexOf(options.find((s) => s.default) ?? english.find((s) => /\bCC\b|SDH/i.test(s.fileName)) ?? english[0] ?? options[0]);
+	// An in-file default can be another language; Roku starts English captions like the web
+	// player does (default English first, then English CC, then any English).
+	const usual = options.indexOf(english.find((s) => s.default) ?? english.find((s) => /\bCC\b|SDH/i.test(s.fileName)) ?? english[0] ?? options.find((s) => s.default) ?? options[0]);
 	const asked = url.searchParams.has('pick') ? Number(get('pick')) : -1;
 	const chosenByHand = asked >= 0 && asked < options.length;
 
@@ -74,7 +76,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		// sources' are heard from the computer's own player's downloads): as they are.
 		if (!heard && !(fid > 0)) break;
 		// Not heard enough yet to say: these, as they are, until it has.
-		if (!heard || partial || plan === null) {
+		// Heard and complete with no fit is a real "these don't match" answer: try the next
+		// English caption, then report nomatch. Only a missing or partial hearing is "waiting".
+		if (!heard || partial) {
 			waiting = true;
 			if (!heard && fid > 0) {
 				await ask('/api/watch/speech/prepare', {

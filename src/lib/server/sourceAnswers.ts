@@ -10,7 +10,7 @@
  *   - 7Movies: its site answered but had nothing that plays. Six hours only, as its answers can
  *     be a passing fault (a 502 for an SVU episode it had, 2026-11-14).
  * No real answer at all (it failed half-way, or took too long) is noted as 'unsure': left out for ten
- * minutes, like a no, so the title page and the player agree, then listed again. Inventory never counts
+ * minutes (one for 7Movies), like a no, so the title page and the player agree, then listed again. Inventory never counts
  * one as a no (it had 7Movies down as without Home Alone and Interstellar, 2026-12-13).
  * Episode answers apply only to that episode, including the pilot. A "yes" clears a miss.
  */
@@ -20,7 +20,7 @@ type What = { type: 'tv' | 'movie'; id: number; season?: number; episode?: numbe
 
 const HOUR = 60 * 60 * 1000;
 const KEPT: Record<string, number> = { '7Movies': 6 * HOUR, Movy: 48 * HOUR, Vidfast: 48 * HOUR };
-const UNSURE = 10 * 60 * 1000;
+const unsureFor = (source: string) => source === '7Movies' || source === 'Rive' || source === 'HydraHD' ? 60_000 : 10 * 60_000;
 const keyOf = (source: string, what: string) => `source-answer|${source}|${what}`;
 
 const mediaKey = (w: What) => w.type === 'movie' ? `movie:${w.id}` : `tv:${w.id}:${w.season ?? 1}:${w.episode ?? 1}`;
@@ -36,7 +36,9 @@ export function noteSourceAnswer(source: string, what: What, yes: boolean | 'uns
 
 function saidNo(source: string, key: string, real = false): boolean {
 	const kept = getOrderCache(keyOf(source, key));
-	if (kept?.value === 'unsure') return !real && Date.now() - kept.at < UNSURE;
+	if (kept?.value === 'unsure') return !real && Date.now() - kept.at < unsureFor(source);
+	// Earlier Rive and HydraHD lookups saved stalled players as definitive misses.
+	if (source === 'Rive' || source === 'HydraHD') return false;
 	return Boolean(kept && kept.value === false && Date.now() - kept.at < (KEPT[source] ?? 6 * HOUR));
 }
 
@@ -54,7 +56,7 @@ export function sourceHas(source: string, what: What): boolean {
 export function sourceUnsure(source: string, what: What): boolean {
 	try {
 		const kept = getOrderCache(keyOf(source, mediaKey(what)));
-		return kept?.value === 'unsure' && Date.now() - kept.at < UNSURE;
+		return kept?.value === 'unsure' && Date.now() - kept.at < unsureFor(source);
 	} catch {
 		return false;
 	}

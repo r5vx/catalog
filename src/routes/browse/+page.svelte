@@ -189,6 +189,8 @@
 
 	/** Added during this visit — the page doesn't reload, so it tracks its own. */
 	let justAdded = $state<Record<string, number>>({});
+	/** Clicked but still waiting for the server (adding fetches its details): the card says so at once. */
+	let adding = $state<Record<string, boolean>>({});
 	let justRemoved = $state<Set<number>>(new Set());
 	let problem = $state('');
 	let extraActors = $state<{ id: number; name: string; photo: string; knownFor: string }[]>([]);
@@ -417,7 +419,10 @@
 	});
 
 	async function add(result: SearchResult, status: string) {
+		const cardKey = keyOf(result);
+		if (adding[cardKey]) return;
 		problem = '';
+		adding = { ...adding, [cardKey]: true };
 
 		try {
 			const response = await fetch('/api/add', {
@@ -435,6 +440,12 @@
 			justAdded = { ...justAdded, [keyOf(result)]: added.id };
 		} catch {
 			problem = 'That could not be added — no connection.';
+		} finally {
+			if (adding[cardKey]) {
+				const next = { ...adding };
+				delete next[cardKey];
+				adding = next;
+			}
 		}
 	}
 
@@ -1060,6 +1071,10 @@
 			<MoreButton onopen={(e) => onCardContext(e, result)} top={mine ? 36 : 6} />
 			{#if film && mine}
 				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); remove(film); }}>&times;</button>
+			{:else if film && adding[keyOf(film)]}
+				<span class="hover-actions">
+					<button type="button" disabled>Adding…</button>
+				</span>
 			{:else if film}
 				<span class="hover-actions">
 					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(film, 'completed'); }}>+ Add</button>
@@ -1075,7 +1090,9 @@
 			{/if}
 		{/snippet}
 		{#snippet footer()}
-		{#if film && mine && justAdded[keyOf(film)]}
+		{#if film && adding[keyOf(film)]}
+			<span class="added">Adding…</span>
+		{:else if film && mine && justAdded[keyOf(film)]}
 			<a class="added" href={entryLink(justAdded[keyOf(film)])}>{pm ? p('alt:Added →') : 'Added →'}</a>
 		{:else if mine}
 			<span class="added">{pm ? p('In your library') : 'In your library'}</span>

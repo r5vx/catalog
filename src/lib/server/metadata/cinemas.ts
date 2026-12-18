@@ -6,6 +6,7 @@
  * recording on 7Movies, and showed "Watch" (and Movy was searched for 50 s).
  */
 import { tmdbGet } from './tmdb';
+import { keepBounded } from '../boundedCache';
 
 export type ReleaseDate = { type: number; release_date: string };
 
@@ -33,8 +34,14 @@ export function allDates(releaseDates: { results?: { release_dates?: ReleaseDate
 	return (releaseDates?.results ?? []).flatMap((country) => country.release_dates ?? []);
 }
 
-/** onlyInCinemas for TMDB film `id`, asked separately (the Watch check has only the film's name). */
+/** Share release evidence between the title check, Watch and Roku. Re-evaluate the day at playback. */
+const releases = new Map<number, { at: number; dates: ReleaseDate[] }>();
 export async function filmOnlyInCinemas(id: number): Promise<string | null> {
+	const known = releases.get(id);
+	if (known && Date.now() - known.at < 6 * 60 * 60 * 1000) return onlyInCinemas(known.dates);
 	const answer = await tmdbGet<{ results?: { release_dates?: ReleaseDate[] }[] }>(`/movie/${id}/release_dates`);
-	return answer ? onlyInCinemas(allDates(answer)) : null;
+	if (!answer) return known ? onlyInCinemas(known.dates) : null;
+	const dates = allDates(answer);
+	keepBounded(releases, id, { at: Date.now(), dates }, 200);
+	return onlyInCinemas(dates);
 }

@@ -3,21 +3,22 @@
 	import { invalidateAll } from '$app/navigation';
 	import { inPhoneApp, tellPhoneApp } from '$lib/phoneApp';
 	import qrcode from 'qrcode-generator';
+	import Switch from '$lib/Switch.svelte';
 	import type { PageData } from './$types';
 
-	/**
-	 * Catalog on a phone as an app (src/lib/server/tailscale.ts, static/offline.html): the secure
-	 * address to open, as a picture the phone's camera can read, and the button that turns it on.
-	 */
 	let { data }: { data: PageData } = $props();
-
-	let working = $state(false);
-	let enableLink = $state('');
-	let problem = $state('');
+	const wifi = $derived(data.addresses.find((a) => !a.tailscale)?.address);
 	let inApp = $state(false);
 	onMount(() => { inApp = inPhoneApp(); });
 
-	const address = $derived(data.phone.on ? data.phone.address : null);
+	type Action = 'install' | 'connect' | 'withCatalog' | 'serve';
+	let working = $state<Action | 'refresh' | ''>('');
+	let problem = $state('');
+	let waitingFor = $state<'' | 'install' | 'signIn'>('');
+	let signInLink = $state('');
+	let enableLink = $state('');
+	let phone = $derived(data.phone);
+	const address = $derived(phone.on ? phone.address : null);
 	const picture = $derived.by(() => {
 		if (!address) return '';
 		const code = qrcode(0, 'M');
@@ -26,315 +27,217 @@
 		return code.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
 	});
 
-	async function turnOn() {
-		working = true;
-		problem = '';
-		enableLink = '';
+	function stopWaiting() {
+		waitingFor = '';
+		signInLink = '';
+	}
+
+	// Poll only Tailscale while setup is open. Refresh the other device cards
+	// once on a transition, without reloading the whole page every few seconds.
+	let polling = false;
+	let revision = 0;
+	async function refresh(manual = false) {
+		if (working || polling) return;
+		polling = true;
+		const current = revision;
+		if (manual) working = 'refresh';
 		try {
-			const answer = await fetch('/api/phone-address', { method: 'POST' }).then((r) => r.json());
-			if (answer.enable) enableLink = answer.enable;
-			else if (!answer.ok) problem = answer.message ?? "Tailscale didn't turn it on.";
+			const response = await fetch('/api/phone-address');
+			if (!response.ok) throw new Error();
+			const next: PageData['phone'] = await response.json();
+			if (current !== revision) return;
+			const changed = next.state !== phone.state || next.on !== phone.on || next.tailscale !== phone.tailscale;
+			phone = next;
+			if (changed || manual || problem === "Tailscale didn't answer.") problem = '';
+			if (changed) await invalidateAll();
+		} catch {
+			if (current === revision) problem = "Tailscale didn't answer.";
+		} finally {
+			polling = false;
+			if (manual) working = '';
+		}
+	}
+
+	async function run(action: Action, on?: boolean) {
+		if (working) return;
+		revision++;
+		working = action;
+		problem = '';
+		try {
+			const response = await fetch('/api/phone-address', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action, on })
+			});
+			const answer = await response.json();
+			if (answer.signIn) {
+				signInLink = answer.signIn;
+				waitingFor = 'signIn';
+			} else if (answer.enable) enableLink = answer.enable;
+			else if (!answer.ok) problem = answer.message ?? "Tailscale didn't answer.";
+			else if (action === 'install') waitingFor = 'install';
 			await invalidateAll();
 		} catch {
 			problem = "Tailscale didn't answer.";
 		} finally {
-			working = false;
+			working = '';
 		}
 	}
+
+	$effect(() => {
+		if (phone.tailscale || phone.state === 'approval' || (waitingFor === 'install' && phone.state !== 'missing')) stopWaiting();
+		if (phone.on || !phone.tailscale) enableLink = '';
+	});
+	// (Tailscale is waited for ten minutes: src/lib/server/tailscale.ts.)
+	$effect(() => {
+		if (!waitingFor && !enableLink) return;
+		const timeout = setTimeout(() => { stopWaiting(); enableLink = ''; }, 10 * 60_000);
+		return () => clearTimeout(timeout);
+	});
+	$effect(() => {
+		if (!data.onComputer) return;
+		const pending = waitingFor || enableLink || phone.state === 'approval';
+		const timer = setInterval(() => {
+			if (!document.hidden) void refresh();
+		}, pending ? 4000 : 20000);
+		return () => clearInterval(timer);
+	});
 </script>
 
-
-<section class="hero">
-	<span class="phone" aria-hidden="true">
-		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
-	</span>
-	<div class="hero-words">
-		<h2>Catalog on a phone</h2>
-		<p class="muted">Through Tailscale, at home or away. On the secure address it goes on the Home Screen as an app, with downloads that play offline.</p>
-		<div class="facts">
-			<span class="fact">Home Screen app</span>
-			<span class="fact">Offline downloads</span>
-			<span class="fact">Works away from home</span>
-		</div>
-	</div>
+<section class="card home">
+	<h2>Catalog on a phone</h2>
+	{#if wifi}
+		<p>On the same Wi-Fi, open this address on your phone.</p>
+		<strong>http://{wifi}:{data.port}</strong>
+	{/if}
+	<p>Away from home: use Tailscale. Offline downloads: turn on HTTPS.</p>
 	{#if inApp}
-		<button type="button" class="pill-btn" onclick={() => tellPhoneApp('setup')}>Connect to another computer</button>
+		<button type="button" class="btn" onclick={() => tellPhoneApp('setup')}>Connect to another computer</button>
 	{/if}
 </section>
 
-{#if !data.phone.tailscale}
-	<section class="card">
-		<div class="state-row"><span class="state warn">Needs Tailscale</span></div>
-		<h3>Tailscale first</h3>
-		<ol class="steps">
-			<li><span class="num">1</span><span>Install Tailscale on this computer from <strong>tailscale.com/download</strong></span></li>
-			<li><span class="num">2</span><span>Sign in, and sign in on the phone with the same account</span></li>
-			<li><span class="num">3</span><span>Come back here</span></li>
-		</ol>
-	</section>
-{:else if address}
+<section class="card">
+	<div class="row">
+		<h3>Tailscale</h3>
+		<span class="state" class:good={phone.tailscale} class:warn={!phone.tailscale && phone.state !== 'missing'} role="status">
+			{#if phone.tailscale}Connected
+			{:else if phone.state === 'missing'}Optional
+			{:else if phone.state === 'approval'}Waiting for approval
+			{:else if phone.state === 'signedOut'}Signed out
+			{:else if phone.state === 'offline'}Offline
+			{:else}Off{/if}
+		</span>
+		{#if data.onComputer}
+			<button type="button" class="btn refresh" onclick={() => refresh(true)} disabled={!!working}>{working === 'refresh' ? 'Checking…' : 'Refresh'}</button>
+		{/if}
+	</div>
+	{#if phone.state === 'missing'}
+		<p>Install Tailscale on this computer and your phone. Sign in with the same account on both.</p>
+		{#if data.onComputer && data.canInstallTailscale}
+			<button type="button" class="btn btn-primary" onclick={() => run('install')} disabled={!!working || !!waitingFor}>
+				{working === 'install' ? 'Downloading…' : waitingFor === 'install' ? 'Waiting for the installer…' : 'Install Tailscale'}
+			</button>
+		{:else}
+			<a href="https://tailscale.com/download" target="_blank" rel="noreferrer">tailscale.com/download</a>
+		{/if}
+	{:else if phone.state === 'approval'}
+		<p>Approve this computer in Tailscale first.</p>
+		{#if data.onComputer}<a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noreferrer">Review devices</a>{/if}
+	{:else if phone.state === 'offline'}
+		<p>Check your Tailscale connection.</p>
+	{:else if !phone.tailscale}
+		<p>{phone.state === 'signedOut' ? 'Sign in to Tailscale' : 'Tailscale is off on this computer'}</p>
+		{#if signInLink}
+			<a class="btn btn-primary" href={signInLink} target="_blank" rel="noreferrer">Open the sign-in page</a>
+		{:else if data.onComputer}
+			<button type="button" class="btn btn-primary" onclick={() => run('connect')} disabled={!!working}>
+				{working === 'connect' ? 'Connecting…' : phone.state === 'signedOut' ? 'Sign in' : 'Turn Tailscale on'}
+			</button>
+		{/if}
+	{:else}
+		<strong>{data.name} · {phone.plain ?? phone.address}</strong>
+		<p>Keep Catalog open on this computer. On your phone, <a href="https://tailscale.com/download" target="_blank" rel="noreferrer">install Tailscale</a> and sign in with the same account.</p>
+		<p>Keep Tailscale connected on both devices. Turn on the HTTPS address below for offline downloads.</p>
+	{/if}
+	{#if waitingFor}<button type="button" class="btn" onclick={stopWaiting}>Stop waiting</button>{/if}
+	{#if data.onComputer}
+		{#if phone.health}<p class="problem" role="status">{phone.health}</p>{/if}
+		{#if phone.state !== 'missing' || data.tailscaleWithCatalog}
+			<Switch on={data.tailscaleWithCatalog} text="Turn Tailscale on when Catalog opens" hint="Check the connection at startup and tell me if it needs attention." onchange={(on) => run('withCatalog', on)} />
+		{/if}
+	{/if}
+	{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+</section>
+
+{#if address}
 	<section class="card scan">
 		<div class="qr" aria-hidden="true">{@html picture}</div>
-		<div class="scan-words">
-			<div class="state-row"><span class="state good">On</span></div>
+		<div class="instructions">
 			<h3>The phone's address</h3>
-			<p class="big">{address}</p>
-			<ol class="steps">
-				<li><span class="num">1</span><span>Turn Tailscale on on the phone</span></li>
-				<li><span class="num">2</span><span>Point the camera at the picture, or type the address in Safari</span></li>
-				<li><span class="num">3</span><span>Tap <strong>Share</strong>, then <strong>Add to Home Screen</strong></span></li>
+			<strong>{address}</strong>
+			<ol>
+				<li>Connect your phone to Tailscale.</li>
+				<li>Scan the QR code or open the address in Safari or Chrome.</li>
+				<li>Choose <b>Add to Home Screen</b> from Share on iPhone or the browser menu on Android.</li>
 			</ol>
 		</div>
 	</section>
-{:else}
+{:else if phone.tailscale}
 	<section class="card">
-		<div class="state-row"><span class="state">Not turned on</span></div>
-		<h3>The phone's address</h3>
-		{#if data.onComputer}
-			<p class="muted">Only reachable on your Tailscale network.</p>
-			<button type="button" class="primary" onclick={turnOn} disabled={working}>{working ? 'Turning it on…' : 'Turn on the phone address'}</button>
-			{#if enableLink}
-				<p class="muted">
-					Tailscale wants HTTPS turned on for your network first (once). Open
-					<a href={enableLink} target="_blank" rel="noreferrer">this Tailscale page</a>, sign in with the Tailscale
-					account, click Enable, then press the button again.
-				</p>
+		<h3>The phone's address · HTTPS</h3>
+		{#if phone.serveUnknown}
+			<p class="problem">Couldn't check the HTTPS address. Refresh and try again.</p>
+		{:else if phone.busy}
+			<p class="problem">The HTTPS address is already in use. Check Tailscale Serve and Funnel.</p>
+		{:else if !phone.address}
+			<p class="problem">Check the connection and MagicDNS in Tailscale.</p>
+		{:else if data.onComputer}
+			<p>Needed for offline downloads. Only your Tailscale devices can use this address.</p>
+			{#if !enableLink}
+				<button type="button" class="btn btn-primary" onclick={() => run('serve')} disabled={!!working}>{working === 'serve' ? 'Turning it on…' : 'Turn on the phone address'}</button>
+			{:else}
+				<p>Turn on HTTPS for your Tailscale network first (once).</p>
+				<a class="btn btn-primary" href={enableLink} target="_blank" rel="noreferrer">Open the Tailscale page</a>
+				<p>Sign in with the same account and click Enable. This address turns on by itself.</p>
 			{/if}
-			{#if problem}<p class="problem">{problem}</p>{/if}
 		{:else}
-			<p class="muted">Turn it on in Settings → TV and phones on the computer Catalog runs on.</p>
-		{/if}
-		{#if data.phone.plain}
-			<p class="muted">Meanwhile phones can open <strong>{data.phone.plain}</strong> (no offline downloads there).</p>
+			<p>Turn it on in Settings → TV and phones on the computer Catalog runs on.</p>
 		{/if}
 	</section>
 {/if}
 
 <style>
-	h2 {
-		margin: 0;
-		font-size: 1.2rem;
-	}
-
-	h3 {
-		margin: 0;
-		font-size: 1.02rem;
-	}
-
-	p {
-		margin: 0;
-	}
-
-	.muted {
-		color: var(--ink-soft);
-		font-size: 0.9rem;
-		max-width: 62ch;
-	}
-
-	.hero {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 18px;
-		padding: 20px 22px;
-		margin-bottom: 14px;
-		border-radius: 16px;
-		border: 1px solid var(--rule);
-		background: linear-gradient(135deg, color-mix(in srgb, var(--accent-bg) 70%, var(--surface)), var(--surface) 70%);
-	}
-
-	.phone {
-		flex: none;
-		display: grid;
-		place-items: center;
-		width: 64px;
-		height: 64px;
-		border-radius: 18px;
-		background: var(--accent-bg);
-		color: var(--accent);
-	}
-
-	.phone svg {
-		width: 32px;
-		height: 32px;
-	}
-
-	.hero-words {
-		flex: 1 1 320px;
+	.card, .instructions {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-	}
-
-	.facts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-
-	.fact {
-		display: inline-flex;
-		align-items: center;
-		height: 28px;
-		padding: 0 12px;
-		border-radius: 999px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		color: var(--ink-soft);
-		font-size: 0.78rem;
-		font-weight: 600;
-	}
-
-	.card {
-		display: flex;
-		flex-direction: column;
+		align-items: flex-start;
 		gap: 12px;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.card {
+		margin-bottom: 14px;
 		padding: 18px 20px;
 		border-radius: 16px;
 		border: 1px solid var(--rule);
 		background: var(--surface);
 	}
-
-	.scan {
-		flex-direction: row;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 22px;
-	}
-
-	.scan-words {
-		flex: 1 1 300px;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-
-	.qr {
-		width: 200px;
-		height: 200px;
-		flex: none;
-		padding: 8px;
-		box-sizing: border-box;
-		border-radius: 16px;
-		background: #fff;
-	}
-
-	.qr :global(svg) {
-		width: 100%;
-		height: 100%;
-		display: block;
-	}
-
-	.big {
-		font-size: 1.15rem;
-		font-weight: 700;
-		word-break: break-all;
-	}
-
-	.state-row {
-		display: flex;
-	}
-
-	.state {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 24px;
-		padding: 0 10px;
-		border-radius: 999px;
-		background: var(--surface-2);
-		color: var(--ink-soft);
-		font-size: 0.75rem;
-		font-weight: 700;
-	}
-
-	.state::before {
-		content: '';
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: currentColor;
-	}
-
-	.state.good {
-		color: var(--good);
-		background: color-mix(in srgb, var(--good) 14%, transparent);
-	}
-
-	.state.warn {
-		color: var(--warn);
-		background: color-mix(in srgb, var(--warn) 14%, transparent);
-	}
-
-	.steps {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-
-	.steps li {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 9px 12px;
-		border-radius: 12px;
-		background: var(--sunk);
-		font-size: 0.88rem;
-		color: var(--ink-soft);
-	}
-
-	.steps strong {
-		color: var(--ink);
-	}
-
-	.num {
-		flex: none;
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		background: var(--accent-bg);
-		color: var(--accent);
-		font-weight: 700;
-		font-size: 0.8rem;
-	}
-
-	.primary,
-	.pill-btn {
-		align-self: flex-start;
-		height: 42px;
-		padding: 0 20px;
-		border-radius: 999px;
-		font: 700 0.9rem var(--body);
-		cursor: pointer;
-	}
-
-	.primary {
-		border: 0;
-		background: var(--accent);
-		color: var(--accent-ink, #141414);
-	}
-
-	.primary:disabled {
-		opacity: 0.6;
-	}
-
-	.pill-btn {
-		border: 1px solid var(--rule-firm);
-		background: var(--surface);
-		color: var(--ink);
-		font-weight: 600;
-	}
-
-	.problem {
-		color: var(--accent);
-	}
-
-	a {
-		color: var(--accent);
-	}
+	.home { background: linear-gradient(135deg, color-mix(in srgb, var(--accent-bg) 70%, var(--surface)), var(--surface) 70%); }
+	h2, h3, p, ol { margin: 0; }
+	h2 { font-size: 1.2rem; }
+	h3 { font-size: 1.02rem; }
+	p, ol { color: var(--ink-soft); font-size: 0.9rem; line-height: 1.5; }
+	ol { padding-inline-start: 1.3em; }
+	li + li { margin-top: 8px; }
+	strong { font-size: 1.05rem; }
+	a:not(.btn) { color: var(--accent); }
+	.row, .scan { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; }
+	.row { width: 100%; }
+	.refresh { margin-inline-start: auto; }
+	.state { padding: 5px 10px; border-radius: 999px; background: var(--surface-2); font-size: 0.8rem; font-weight: 700; }
+	.good { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+	.warn, .problem { color: var(--warn); }
+	.instructions { flex: 1 1 300px; }
+	.qr { width: min(200px, 100%); padding: 8px; box-sizing: border-box; border-radius: 16px; background: white; }
+	.qr :global(svg) { width: 100%; height: auto; display: block; }
 </style>

@@ -12,6 +12,158 @@ without both.
 
 ## Unreleased
 
+## 4.17.0 — 2026-12-18 — Movie cuts, friend requests and better Notes
+
+### New
+
+- **Movies**
+  - Choose between cuts such as Theatrical and Extended in Sources when the files identify different editions. Switching cuts starts at the beginning and loads the matching subtitles.
+  - Movies warn you about camera recordings and screeners. If a movie is still in theaters with no known home release, even an unlabeled HD stream gets a warning.
+  - See your first watch and latest rewatch on a movie’s library page. Open Earlier rewatches for the rest. Catalog starts recording rewatch dates with this update.
+  - Use Watched + to record a rewatch by hand. If the movie is marked Rewatching, this also marks it Completed.
+
+- **Friends**
+  - Typing a friend's code sends them a request, and you're friends once they accept. Home tells you when someone asks.
+- **Library**
+  - A show you marked Completed asks on its own page if you've seen its movies and specials too. One click answers it, and it isn't asked again.
+  - Importing a pasted list lets you say which shows you finished and which you're still watching.
+
+- **Notes**
+  - Web addresses turn into blue links, pasted or typed, also in pages you already have. Click one to open, change or remove it, or paste an address over a word to link the word.
+  - Checklists, tables, text colors, highlights, alignment, code and a third heading size.
+  - The toolbar shows what's on where you're typing, and the usual keyboard shortcuts work, like Ctrl+K for a link.
+  - Type `[]` for a checklist, `#` for a heading, `**bold**`, or `---` for a divider. `--`, `->` and `...` become —, → and ….
+  - Find has Replace and Replace all, and there's a word count.
+- **Phones**
+  - In Settings → TV and phones → Phones, use the local Wi-Fi address or set up Tailscale for access away from home.
+  - Install Tailscale on Windows, sign in and set up a secure phone address with a QR code.
+  - Choose whether Catalog connects Tailscale at startup and alerts you if it needs attention.
+
+### Improved
+
+- **Friends:** The Friends page has a calmer layout: slim banner strips above solid, readable cards; offline friends in compact rows; quiet Messages for people not watching; and one clear Watch action plus an overflow menu. Your banner, each friend's status and what they are watching stay visible. The duplicate desktop header controls are gone.
+- **Online status:** The control beside My profile is now a quiet button with a chevron. Its menu uses distinct status icons, readable notes and a tick on the current choice.
+- **Buttons:** Primary, secondary, quiet and icon buttons share one rounded shape, height and hover treatment. Filter and tag pills keep their shape, and each Game keeps its custom look.
+- **Title pages:** The wall of source pills is now a single **Sources** button that opens a grouped menu: Available now, Check needed, Checking and Unavailable.
+- **Downloads and Settings:** Suggested Download buttons are quiet text actions, and source cards on Settings use neutral cards with brand-colored icons and status.
+- **Showbox:** Using Catalog without connecting Showbox still works: Browse, title checks, Watch and Sources use the other available sources, and movies or episodes with another source play without a Showbox copy or sign-in prompt.
+- **Friends:** Inviting a friend to watch together now locks sending another invite for one minute, and repeat invites to the same room replace one Windows notification instead of stacking.
+- **Twitch:** The desktop Twitch page now uses vaft to block Twitch's in-video ad breaks instead of only covering the player with a “Stream resumes after the ad break” message. Separate display-ad slots on the page are still hidden.
+- **TV and phones:** If an update is waiting and a Roku or Fire TV app on this network is older, the update banner names the TV and links to Settings → TV and phones.
+- **TV and phones:** If a TV can't find this computer, a new **Fix TV connection** button asks Windows once to let Catalog through the firewall and set the Wi-Fi to Private. The TV, Roku and phone directions use shorter, direct steps.
+- **Downloads:** The temporary-downloads section now explains in one short line that they are preloaded, cleared automatically, and Keep saves a permanent copy.
+- **Player**
+  - Movy copies that come as DASH now play too, with their sound-track choices and Mbps shown.
+  - A Watch click from a loaded title page starts the highest measured 1080p-class copy among the available sources, in your preferred audio; a source or copy you picked yourself stays picked.
+  - Switching a movie's cut automatically picks subtitles for that cut.
+  - A long Sources list takes up about half the screen and scrolls.
+  - The next episode is ready before this one ends, so Next Episode and Skip start right away.
+  - Showbox videos download to your computer while you watch, movies too.
+  - A video that keeps stopping offers one fix instead of five buttons, and the message goes away once it plays.
+  - A source that never starts gives way to another, or Catalog says so.
+  - Automatic playback looks for your preferred audio language first, then IMAX for movies.
+  - Catalog prefers native 1080p over a 4K conversion that can look dim, even across sources.
+  - Movie pages preload the best ready HD copy and switch the preload when a sharper one arrives. Press Play anytime to start with what’s ready.
+  - Catalog gives lower priority to copies marked as camera recordings and breaks quality ties consistently.
+  - Roku tries HD copies before 4K when choosing automatically.
+- **Anime**
+  - Specials have their real names, pictures and order, and each one is listed once.
+  - Specials that go by their own names can be found and played.
+  - More seasons, specials and dubs turn up, and the list is complete the first time.
+- **Sources**
+  - Anime sources that only name themselves no longer sit in "Other sources": they follow the show's original audio language until a stream says otherwise.
+  - A source picker now has one section per audio language; English dub comes before the other-language list so a long Japanese group doesn't bury it.
+  - Movy's server copies are ranked by measured picture quality, so the best server is chosen rather than the first one to answer. A TV switches to a better server near the start of the same-length copy too.
+  - Desktop and phone now search Fanyme for anime series, movies, OVAs and specials. You can also find Fanyme in Settings.
+  - Watch follows split seasons and checks the selected episode for subtitle and dub options, even on long series.
+  - Watch uses Catalog’s player. Site-only listings stay out of Sources, saved choices and automatic fallback.
+  - Fanyme and Animegg listings show “Site only” when Catalog has no direct video.
+  - Trailers open on YouTube.
+  - Catalog lets Rive’s own verification finish automatically on the PC, including when you watch from a phone or TV. You can also open the selected movie or episode from the Rive badge.
+  - AnimeSuge, HiAnime, Fanyme and KickAssAnime now try automatic verification on desktop.
+  - 7Movies boot check has more time to finish when the browser session takes a moment to load.
+  - AniPM can show a confirmed first season while it keeps looking for specials and later seasons.
+  - Rive can try a different resolution on the same Direct server when a stream fails. It reloads a stalled page once if time permits.
+  - Reopening a title retries unanswered AllAnime, AniPM, Rive and HydraHD checks while keeping confirmed sources.
+  - Watch checks Vidfast, Rive and HydraHD for the selected episode, even if you press Play before the title page finishes checking.
+  - HydraHD tries Alfa first for episodes and skips maintenance pages. If the backups also fail, the badge tells you when Alfa is down for maintenance.
+  - Catalog checks Hydra 1 as well as Alfa. Click the HydraHD badge to open the matching episode on the site when Catalog can confirm it.
+  - AllAnime checks video from a matching episode before showing a checkmark. Catalog reports API errors and verification requests separately.
+  - AllAnime plays through the site's own page when the API declines a direct request. The check runs faster on title pages.
+  - AllAnime and Rive pass Cloudflare checks automatically, the same way Showbox does.
+  - AllAnime no longer shows a visible verification window.
+  - Fanyme plays natively in Catalog's player instead of showing "Site only."
+  - HydraHD tries more servers, in a better order, and matches each server's headers to its own domain.
+  - HydraHD gives servers more time to respond, so the ones that work aren't cut off.
+  - With automatic checks on, Catalog skips AllAnime copies that require verification. If you pick one by hand, your current video keeps playing.
+- **Notes**
+  - Pasting from a web page, Word or Google Docs keeps headings, bold, lists, links and tables. Ctrl+Shift+V pastes the words alone.
+  - Undo puts the cursor back where it was.
+
+### Fixed
+
+- **Manga & Webtoons:** MangaDot is a working source again. Its chapter list and chapter images were blocked by the site's browser check; Catalog now loads them through its own desktop session and image proxy. Titles whose MangaDot entry has an edition label (such as `(VIZ Weekly)`, `(Tankobon)` or `(Fan Colored)`) also match again.
+- **Live TV:** TheTVApp events and channels are back in the guide. The site switched to absolute links, which Catalog's schedule reader didn't recognize; it now follows them and reads titles such as `Brighton & Hove Albion` correctly. TheTVApp channels also show on games that merge with another guide source.
+- **Player** — 7Movies' HEVC (Orion) copy is checked before it is offered. If that copy is dead, Catalog falls back to 7Movies' working H.264 stream and removes the dead HEVC copy from the source list instead of failing. The H.264 copy is unchanged.
+- **Manga & Webtoons:** Marking a title **Want to read** no longer leaves its poster blank in the library or in lists. MangaDex's cover images now always go through Catalog's own image cache instead of its blocked hotlink address; posters saved by older versions repair themselves when their page opens.
+- **Browse:** Clicking Add to watchlist now shows **Adding…** at once, instead of looking unresponsive until the title appears in the library.
+- **Home:** the banner no longer changes its picture a few seconds after Catalog opens.
+- **Player**
+  - Starting HiAnime episodes now tries the chosen copy first instead of asking every source at once, fixing the long “Stuck loading” wait.
+  - 7Movies' H.264 copies now play from its BigBang stream. Old Atlas downloads are kept apart, so placeholder pieces no longer freeze the picture.
+  - Closing the Febbox login window no longer reports a video error; Catalog says no account was added.
+  - Internet Archive, AllAnime and other direct-MP4 copies now show their Mbps in Sources. Catalog measures them from the file without downloading it.
+  - Long credits, like the extended Lord of the Rings ones, are found from where they start, so stopping there counts as finished.
+  - The picture above the progress bar is always from the video you're watching.
+  - Opening Sources no longer closes the player when a copy is listed twice.
+  - Files marks bitrate estimates with ≈ and keeps the playback measurement when a late estimate arrives.
+  - Watch saves a new source after playback starts or a paused copy is ready. If startup stalls, it returns to your previous copy and position.
+  - Unplugging headphones no longer stops a video for good.
+- **Roku**
+  - Resuming or picking an episode keeps the selected show and release year, even when another series has a similar title. If an older entry is ambiguous, Continue Watching opens Search so you can choose the release.
+  - A video stuck buffering retries with adaptive quality when available, then tries a different source for the same episode.
+  - Captions filter out unrelated shows, other releases and wrong episodes.
+  - Roku 1.1.8 shows cut labels in Sources and warns about camera recordings. Automatic retries respect your selected edition.
+  - Finishing a movie in your library on Roku now records the watch or rewatch on your PC.
+  - Roku 1.1.9 fixes caption timing getting stuck, uses the language of the sound you chose, keeps a caption you picked after a retry, and gives slow copies more time to start. A cut movie can fall back to another source, and a failed fresh link is retried once instead of looping.
+- **Movies**
+  - Every copy of a movie still only in cinemas is labeled CAM / screener, including copies named only by their source.
+  - Movie copies no longer show "Cut unspecified": every untagged copy is labeled Extended or Theatrical (using its measured length, then Theatrical by default). Choose the edition from Sources after pressing Watch; the old Play Extended / Play Theatrical buttons on the title page are gone.
+- **Sources**
+  - Rive's first check now waits up to 45 seconds for a late server answer, so a copy that appears at the 30-second mark can still play.
+  - Internet Archive searches get more time; a slow search no longer makes the title page say "No answer".
+  - A Movy check that times out says "No answer" until it really answers, instead of "Unavailable".
+  - AllAnime and Rive pass their Cloudflare checks and play the selected episode again. Rive's servers that only offer a direct MP4 copy now work too.
+  - AllAnime finds the episode's video through MKissa's own player.
+  - HydraHD's selected files now load: its per-request token reaches every playlist link, and the picture wrapped around each video piece is removed.
+  - Fanyme's streams play again: its FlixCloud embed loads in a frame as the site intends, and its encrypted playlist and video pieces are handled before Catalog's player.
+  - HydraHD's green check now means a real video piece loaded, not just a playlist listing.
+  - Source checks keep separate results for releases with the same name and year. Fanyme can find the selected release even when title search is offline.
+  - Rive and AllAnime now clear an expired Cloudflare pass and get a new one instead of failing silently. Previously a pass that Cloudflare revoked would be trusted until it expired locally, blocking every attempt.
+  - Fanyme streams load again. A routing mistake sent FlixCloud embeds to the wrong handler, so the page timed out every time.
+  - HydraHD tries the next server when a video host rejects the relay. Previously the first playlist found was accepted even when the relay couldn't reach it.
+  - Rive and HydraHD check the playlist and first video segment before offering a stream. HydraHD reports when the video server refuses playback.
+  - Rive reports a server timeout (522), failed verification, rate limit or unavailable playlist separately. Other sources keep loading during the check.
+  - HydraHD checks finish within 18 seconds, including time in the queue. A stalled player no longer marks an episode missing for later searches.
+  - Overlapping 7Movies requests share a lookup. Slow replies time out sooner and show “no answer” separately from a refusal.
+  - The Specials tab can find all nine Genshiken episodes on AniPM and Fanyme. Episodes that require a site player appear only as listings.
+  - AniPM and AnimeSuge check audio options by episode, including when a dub appears later in a series.
+  - Watch can find a show when only AllAnime lists it or HiAnime has a later season.
+  - A slow or failed source check gets another chance while you browse the episodes already found.
+- **Anime**
+  - Episode names on title pages no longer belong to other episodes when a show has specials.
+  - The second half of a season no longer takes the place of the first.
+  - AnimeSuge works again.
+  - Movies show under the right series.
+  - Selecting a special keeps the episode you chose, including specials listed under season zero.
+  - Regular episodes and specials can appear even when only one anime source lists them or it answers late.
+  - Catalog looks for separately titled specials and keeps different releases numbered “Episode 1” apart.
+  - Films no longer show twice between the episodes, once as a film and once as a special.
+  - Recaps, guides and talk shows stay in the Specials tab.
+- **Notes**
+  - A picture keeps the size you dragged it to.
+  - A numbered list that starts at 3 still does when you open the page again.
+
 ## 4.16.2 — 2026-12-14 — Fixes all over, and safer PINs
 
 ### Improved

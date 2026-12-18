@@ -16,15 +16,18 @@
 		root: HTMLElement | null;
 		/** For the editor: called on close with the match that was current, to put the caret there. */
 		onclose?: (current: Range | null) => void;
+		/** For the editor: puts `text` in place of these matches. Without it there's no Replace. */
+		onreplace?: (found: Range[], text: string) => void;
 	};
 
-	let { root, onclose }: Props = $props();
+	let { root, onclose, onreplace }: Props = $props();
 
 	let open = $state(false);
 	let query = $state('');
 	let matches = $state<Range[]>([]);
 	let current = $state(0);
 	let input = $state<HTMLInputElement | null>(null);
+	let instead = $state('');
 
 	const canHighlight = typeof CSS !== 'undefined' && 'highlights' in CSS;
 
@@ -142,6 +145,16 @@
 		reveal();
 	}
 
+	function replace(all: boolean) {
+		if (!matches.length) return;
+		onreplace?.(all ? [...matches] : [matches[current]], instead);
+		const at = current;
+		matches = findAll(query);
+		current = Math.min(at, Math.max(0, matches.length - 1));
+		draw();
+		reveal();
+	}
+
 	function onKey(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
 			event.preventDefault();
@@ -205,6 +218,22 @@
 		<button type="button" title="Close (Esc)" aria-label="Close" onclick={close}>
 			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
 		</button>
+		{#if onreplace}
+			<div class="replace">
+				<input
+					bind:value={instead}
+					onkeydown={(event) => {
+						if (event.key === 'Enter') replace(false);
+						else if (event.key === 'Escape') close();
+					}}
+					placeholder="Replace with"
+					aria-label="Replace with"
+					spellcheck="false"
+				/>
+				<button type="button" class="words" disabled={!matches.length} onclick={() => replace(false)}>Replace</button>
+				<button type="button" class="words" disabled={!matches.length} onclick={() => replace(true)}>Replace all</button>
+			</div>
+		{/if}
 	</div>
 {/if}
 
@@ -216,8 +245,10 @@
 		right: 18px;
 		z-index: 60;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 2px;
+		max-width: 400px;
 		padding: 5px 6px 5px 10px;
 		background: var(--surface);
 		border: 1px solid var(--rule-firm);
@@ -237,6 +268,28 @@
 	input:focus {
 		outline: none;
 		box-shadow: none;
+	}
+
+	.replace {
+		flex-basis: 100%;
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		padding-top: 4px;
+		border-top: 1px solid var(--rule);
+	}
+
+	.replace input {
+		flex: 1;
+		width: auto;
+		min-width: 0;
+	}
+
+	.words {
+		width: auto;
+		padding: 0 8px;
+		font-size: 0.8rem;
+		white-space: nowrap;
 	}
 
 	.count {

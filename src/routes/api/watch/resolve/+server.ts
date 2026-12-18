@@ -1,4 +1,6 @@
+import { nativeCopy } from '$lib/sourceFallback';
 import { json, error } from '@sveltejs/kit';
+import { selectedTmdbId } from '$lib/watchType';
 import { refusedLately, urgently } from '$lib/server/siteRefusals';
 import {
 	searchShowbox,
@@ -13,13 +15,14 @@ import {
 	resolveSlugId
 } from '$lib/server/showbox';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
-import { releaseParts, filmHit } from '$lib/release';
+import { expandedSeriesName, releaseParts, filmHit } from '$lib/release';
 import { readSettings } from '$lib/server/settings';
 import { febboxAccountsName } from '$lib/server/febboxAccounts';
 import {
 	findEntryByTitle,
 	findEntryByTmdb,
 	getSavedShowboxMatch,
+	getWatchProgress,
 	saveShowboxMatch,
 	forgetShowboxMatch,
 	watchedEpisodesForTitle,
@@ -29,18 +32,21 @@ import {
 	libraryProgressTmdbId
 } from '$lib/server/db/queries';
 import { currentProfile } from '$lib/server/profile';
-import { pickFile, PREFERRED_QUALITY } from '$lib/watch';
+import { filmOnlyInCinemas } from '$lib/server/metadata/cinemas';
+import { bestMeasuredMovie, isFourK, matchesAudio, movieCopyKey, movieCut, movieWarning, pickFile, savedMovieCut, PREFERRED_QUALITY } from '$lib/watch';
 import { fetchAlternativeTitles, tmdbGet } from '$lib/server/metadata/tmdb';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
 import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
 import { aniwaveFilm, hianimeFilm, kaaFilm, anipmFilm, animesugeFilm } from '$lib/server/sources';
+import { filmCopiesOfShow } from '$lib/server/sources/specials';
+import { waitForListing } from '$lib/server/noAnswer';
 import { aniwaveStream, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { sourceHas, sourceHasNot } from '$lib/server/sourceAnswers';
 import { confirmedVidfast, parseVidfastShareKey, vidfastStream } from '$lib/server/sources/vidfast';
 import { confirmedRive, parseRiveShareKey, riveStream } from '$lib/server/sources/rive';
 import { confirmedVixsrc, vixsrcStream } from '$lib/server/sources/vixsrc';
-import { confirmedHydrahd } from '$lib/server/sources/hydrahd';
-import { vidriftStream } from '$lib/server/sources/vidrift';
+import { confirmedHydrahd, hydrahdStream } from '$lib/server/sources/hydrahd';
+import { vidriftCopyBroken, vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
 import { audioLanguage, audioLanguageName, dubLanguage, languagePrefs, subtitleLanguageName } from '$lib/server/audioLanguage';
@@ -58,10 +64,53 @@ import { nfbFilm } from '$lib/server/sources/nfb';
 import { arteFilm } from '$lib/server/sources/arte';
 import { filmFacts } from '$lib/server/filmFacts';
 import { isAnimeFilm } from '$lib/server/animeFilm';
-import { measureFilmAhead } from '$lib/server/copySharpness';
-import { downloadLikelyAhead } from '$lib/server/downloadAheadAsk';
+import { ensureMinutes, keptMinutes, keptSharpness, measureEpisodeAhead, measureFilmAhead } from '$lib/server/copySharpness';
+import { downloadLikelyAhead, readyShowboxStart, stopLikelyAhead } from '$lib/server/downloadAheadAsk';
+import { streamLink } from '$lib/server/streamLink';
 import { ResolveTiming, timed } from '$lib/server/resolveTiming';
 import type { RequestHandler } from './$types';
+
+/**
+ * A film's cuts by length: an explicitly named Extended file is longer than the theatrical
+ * runtime; a provider-named copy (just "Movy") whose measured length matches a named cut, or
+ * TMDB's runtime, gets that cut too. This is what lets the movie page's cut picker offer
+ * Theatrical as well as Showbox's Extended files (owner, 2026-12-16).
+ */
+function applyLengthCuts(files: { fid: number; shareKey?: string; name?: string; cut?: string }[], runtimeMinutes: number): void {
+	const keyOf = (f: { fid: number; shareKey?: string }) => f.shareKey ?? `fid:${f.fid}`;
+	const labelled = new Map<string, number[]>();
+	for (const f of files) {
+		const label = movieCut(f.name ?? '');
+		if (!label) continue;
+		f.cut = label;
+		const minutes = keptMinutes(keyOf(f));
+		if (minutes) labelled.set(label, [...(labelled.get(label) ?? []), minutes]);
+	}
+	for (const f of files) {
+		if (movieCut(f.name ?? '')) continue;
+		const minutes = keptMinutes(keyOf(f));
+		if (!minutes) continue;
+		let inferred = '';
+		for (const [label, lengths] of labelled) {
+			if (lengths.some((len) => Math.abs(len - minutes) <= Math.max(3, len * 0.02))) {
+				inferred = label;
+				break;
+			}
+		}
+		if (!inferred && runtimeMinutes > 0 && Math.abs(minutes - runtimeMinutes) <= Math.max(3, runtimeMinutes * 0.03)) inferred = 'Theatrical';
+		if (inferred) f.cut = inferred;
+	}
+	// A film with any known cut has no "unspecified" copies in the UI: a copy without its own
+	// release tag and without a matching measured length is the ordinary theatrical version.
+	const hasCut = files.some((f) => Boolean(movieCut(f.name ?? '') || f.cut));
+	if (hasCut) {
+		for (const f of files) {
+			const explicit = movieCut(f.name ?? '');
+			if (explicit) f.cut = explicit;
+			else if (!f.cut) f.cut = 'Theatrical';
+		}
+	}
+}
 
 /**
  * A Showbox folder listing, or how long until Febbox will list again. Febbox's host refuses
@@ -137,10 +186,14 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 				])
 			)
 		: [];
+	// Found with its show's specials (sources/specials.ts): the very film, where a search by its name may
+	// find nothing, or the first of two (Gintama's Love Incense Arc). So those sites aren't believed besides.
+	const ofShow = filmCopiesOfShow(id);
+	const besides = (found: FileOption[]) => found.filter((f) => !ofShow.some((other) => other.source === f.source));
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
 	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
 	// The Library of Congress's scan before the Archive's; NFB's and ARTE's last.
-	return [...official, ...locFilm(id), ...archive, ...verified, ...animeCopies, ...freeCopies, ...nfb, ...arte, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
+	return [...official, ...locFilm(id), ...archive, ...verified, ...ofShow, ...besides(animeCopies), ...freeCopies, ...nfb, ...arte, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
 
 async function findOnShowbox(title: string, type: string, year: string) {
@@ -153,15 +206,16 @@ async function findOnShowbox(title: string, type: string, year: string) {
  * Not on Showbox at all: a show other sources have (7Movies; Aniwave for anime). Same
  * one-list-per-show numbering as everything else. Null when no source has it.
  */
-async function fromOtherSources(title: string, year: string, timing?: ResolveTiming) {
+async function fromOtherSources(title: string, year: string, timing?: ResolveTiming, selectedId = 0) {
 	const seasonPart = title.match(/\s+(season|s)\s*(\d+)\s*$/i);
 	const base = seasonPart ? title.replace(/\s+(season|s)\s*\d+\s*$/i, '').trim() : title;
 	// A later season's year isn't the year the show started.
 	const showYear = seasonPart ? '' : year;
-	const show = await timed(timing, 'fallback-tmdb-show', () => tmdbShow(base, showYear));
+	const show = await timed(timing, 'fallback-tmdb-show', () => tmdbShow(base, showYear, selectedId));
 	if (!show) return null;
 	const episodes = await timed(timing, 'combined-episodes', () =>
-		combineEpisodes({ seasons: [], episodes: [], qualities: [] }, base, 0, showYear, timing));
+		combineEpisodes({ seasons: [], episodes: [], qualities: [] }, base, 0, showYear, timing,
+			selectedId ? discoverEpisodes(base, showYear, 0, timing, selectedId) : undefined));
 	if (!episodes.episodes.some((e) => e.available !== false && (e.files.length || e.vidfastCandidate))) return null;
 	return { title: base, episodes, startSeason: seasonPart ? Number(seasonPart[2]) : 0 };
 }
@@ -190,33 +244,37 @@ const completingResumes = new Map<string, Promise<ResolveCache>>();
  */
 /** The title other sources' links were last warmed for. */
 let warming = '';
-let warmingFilm = '';
-const warmedFilms = new Map<number, number>();
+// Only the latest title can change the speculative download. Other screens can
+// still reuse its links and measurements, and playback owns its own download.
+let warmRequest = 0;
+let warmingFilm = 0;
 
-function warmFilmLinks(title: string, year: string, tmdb: number): void {
-	const request = JSON.stringify([title, year]);
-	warmingFilm = request;
-	const wanted = () => warmingFilm === request;
+function warmFilmLinks(title: string, year: string, tmdb: number, wanted: () => boolean, refresh: () => void): void {
 	void (tmdb > 0 && Number.isSafeInteger(tmdb) ? Promise.resolve(tmdb) : tmdbFilmId(title, year)).then(id => {
-		const now = Date.now();
-		if (!id || !wanted() || now - (warmedFilms.get(id) ?? 0) < 4 * 60_000) return;
-		warmedFilms.set(id, now);
-		if (warmedFilms.size > 250) for (const [film, at] of warmedFilms) if (now - at >= 4 * 60_000) warmedFilms.delete(film);
+		if (!id || !wanted()) return;
+		// Each source shares in-flight requests and caches its own links. Caching the
+		// promises here too would prevent a retry after a cancelled or timed-out lookup.
+		warmingFilm = id;
+		const sameFilm = () => warmingFilm === id;
 		const what = { type: 'movie' as const, id };
-		if (!sourceHasNot('7Movies', what)) void vidriftStream(`vidrift:movie:${id}:0:0:avc`).catch(() => {});
-		if (!sourceHasNot('Movy', what)) void movyStream(`movy:movie:${id}:0:0`, false, { start: wanted, keep: wanted }).catch(() => {});
-		if (!sourceHasNot('Vidfast', what)) void vidfastStream(`vidfast:movie:${id}:0:0`).catch(() => {});
-		if (!sourceHasNot('Rive', what)) void riveStream(`rive:movie:${id}:0:0`).catch(() => {});
-		if (!sourceHasNot('Vixsrc', what)) void vixsrcStream(`vixsrc:movie:${id}:0:0`).catch(() => {});
+		const links: Promise<unknown>[] = [];
+		if (!sourceHasNot('7Movies', what)) links.push(vidriftStream(`vidrift:movie:${id}:0:0:avc`));
+		if (!sourceHasNot('Movy', what)) links.push(movyStream(`movy:movie:${id}:0:0`, false, { start: sameFilm, keep: sameFilm }));
+		if (!sourceHasNot('Vidfast', what)) links.push(vidfastStream(`vidfast:movie:${id}:0:0`));
+		if (!sourceHasNot('Rive', what)) links.push(riveStream(`rive:movie:${id}:0:0`));
+		if (!sourceHasNot('Vixsrc', what)) links.push(vixsrcStream(`vixsrc:movie:${id}:0:0`));
+		if (!sourceHasNot('HydraHD', what)) links.push(hydrahdStream(`hydrahd:movie:${id}:0:0`));
+		for (const link of links) void link.then(() => { if (wanted()) refresh(); }).catch(() => {});
 	}).catch(() => {});
 }
 
-function warmLikelyEpisode(list: EpisodeList, share: string, title: string, startSeason: number, asked: { season: number; episode: number }) {
+function warmLikelyEpisode(list: EpisodeList, share: string, title: string, startSeason: number, asked: { season: number; episode: number }, here: boolean) {
 	if (!list.episodes.length) return;
 	const episodes = list.episodes;
 	const at = (season: number, episode: number) => episodes.find((e) => e.season === season && e.episode === episode);
-	let target = asked.season && asked.episode ? at(asked.season, asked.episode) : undefined;
-	if (!target && !asked.season) {
+	const specific = asked.season >= 0 && asked.episode > 0;
+	let target = specific ? at(asked.season, asked.episode) : undefined;
+	if (!specific) {
 		const watched = watchedEpisodesForTitle(title);
 		if (watched.length) {
 			const last = watched.reduce((best, e) => (e.season > best.season || (e.season === best.season && e.episode > best.episode) ? e : best));
@@ -226,7 +284,7 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 		if (!target && startSeason) target = episodes.find((e) => e.season === startSeason);
 	}
 	const plays = (e: (typeof episodes)[number]) => e.available !== false && e.files.length > 0;
-	if (asked.season && asked.episode && (!target || !plays(target))) return;
+	if (specific && (!target || !plays(target))) return;
 	target ??= episodes[0];
 	if (!plays(target)) target = episodes.find((e) => e.season === target!.season && plays(e)) ?? episodes.find(plays);
 	if (!target) return;
@@ -255,7 +313,9 @@ function warmLikelyEpisode(list: EpisodeList, share: string, title: string, star
 	const { febboxToken } = readSettings();
 	const file = pickFile(target.files, PREFERRED_QUALITY);
 	if (!febboxToken || !file || file.source || !(target.shareKey ?? share)) return;
-	getStreamUrl(target.shareKey ?? share, file.fid, febboxToken).catch(() => {});
+	// (The computer's own player starts on these playlists; a TV or phone only on the link.)
+	if (here) readyShowboxStart(target.shareKey ?? share, file.fid, isFourK(file) ? 1080 : undefined);
+	else getStreamUrl(target.shareKey ?? share, file.fid, febboxToken).catch(() => {});
 }
 
 /**
@@ -268,13 +328,16 @@ const lookingUp = new Map<string, Promise<unknown>>();
 export const GET: RequestHandler = async (event) => {
 	const params = event.url.searchParams;
 	const key = `${params.get('title')?.trim().toLowerCase()}:${params.get('type') ?? ''}:${params.get('year') ?? ''}`;
+	const request = params.get('warm') === '1' || params.get('playing') === '1' ? ++warmRequest : 0;
+	if (request && params.get('type') !== 'movie') warmingFilm = 0;
+	if (request && params.get('playing') !== '1') stopLikelyAhead();
 	const before = lookingUp.get(key);
 	const timing = params.get('timing') === '1' ? new ResolveTiming() : undefined;
 	const queued = before && timing?.begin('queue');
 	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => {
 		queued?.();
 		// Watch (and a Watch button rested on): its Showbox pages go before background checks.
-		return urgently(() => lookUp(event.url, timing));
+		return urgently(() => lookUp(event.url, request, timing));
 	});
 	lookingUp.set(key, mine);
 	try {
@@ -286,24 +349,34 @@ export const GET: RequestHandler = async (event) => {
 	}
 };
 
-async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
+async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promise<Response> {
 	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = url.searchParams.get('type') ?? '';
 	// For series the player picks the episode itself, then asks for that stream.
 	const skipEpisodeStream = url.searchParams.get('nostream') === '1';
 	// The player (or a Watch button pointed at) wants the likely episode's link started.
 	const warm = skipEpisodeStream && url.searchParams.get('warm') === '1';
-	const asked = { season: Number(url.searchParams.get('resume_s') ?? 0), episode: Number(url.searchParams.get('resume_e') ?? 0) };
+	// Asked by Catalog's own window, not a TV or a phone (streamLink.ts `ahead`).
+	const here = url.searchParams.get('ahead') === '1';
+	const asked = { season: Number(url.searchParams.get('resume_s') ?? -1), episode: Number(url.searchParams.get('resume_e') ?? 0) };
 
 	if (!title) return error(400, 'Missing title');
-	const progress = progressIdentityForRelease(title, type, year);
-	const knownId = progress?.tmdbId || libraryProgressTmdbId(title, type, year);
-	const rawTmdbParam = (url.searchParams.get('tmdb') ?? '').replace(/^(?:movie|tv):/, '');
-	if (warm && type === 'movie') warmFilmLinks(title, year, knownId || Number(rawTmdbParam));
+	const selectedId = selectedTmdbId(type, url.searchParams.get('tmdb'));
+	const prior = progressIdentityForRelease(title, type, year);
+	const progress = selectedId && prior?.tmdbId && prior.tmdbId !== selectedId ? null : prior;
+	const knownId = selectedId || progress?.tmdbId || libraryProgressTmdbId(title, type, year);
+	// Start alongside the source lookups so a cold release-date request has time to finish.
+	const releaseCheck = type === 'movie' && knownId ? filmOnlyInCinemas(knownId).catch(() => null) : null;
+	const playing = url.searchParams.get('playing') === '1';
+	// Only the title page explicitly opts out of a stream in a movie response.
+	const preview = warm && !playing && url.searchParams.get('preview') === '1';
+	const wanted = () => warm && request === warmRequest;
+	let refreshMovie: (() => void) | undefined;
+	if (wanted() && type === 'movie') warmFilmLinks(title, year, knownId, wanted, () => refreshMovie?.());
 
 	const dated = await timed(timing, 'release-identity', () => ambiguousRelease(title, type, year));
 	const cacheKey = `${title.toLowerCase()}:${type}:${year}${dated ? ':dated' : ''}`;
-	const runtimeKey = knownId ? `${cacheKey}:tmdb:${knownId}` : cacheKey;
+	const runtimeKey = selectedId ? `${cacheKey}:selected:${selectedId}` : knownId ? `${cacheKey}:tmdb:${knownId}` : cacheKey;
 	const cached = resolveCache.get(runtimeKey);
 	const setup = unaskedSetup();
 	const continuationKey = JSON.stringify([runtimeKey, setup, currentProfile()]);
@@ -345,14 +418,15 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		episodeData = reuse.episodes;
 		movieFileList = reuse.files;
 		startSeason = reuse.startSeason;
-		if (warm && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked);
+		if (wanted() && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked, here);
 	} else {
 		// Remembered from an earlier session: skips the Showbox search, but re-lists so new episodes show.
 		// (One kept with no folder is no use: it was looked for afresh. Before 2026-11-23 a busy Febbox
 		// on a new lookup kept the match without its folder, and the show came from other sources
 		// from then on: Bleach's 18 seasons became another source's 2.)
 		const kept = getSavedShowboxMatch(cacheKey);
-		const saved = kept?.shareKey && !isBadCompanionMatch(kept.title, title) ? kept : null;
+		const saved = kept?.shareKey && !isBadCompanionMatch(kept.title, title) &&
+			!(type === 'tv' && (kept.type !== type || expandedSeriesName(title, kept.title))) ? kept : null;
 		let restored = false;
 		let discovery: ReturnType<typeof discoverEpisodes> | undefined;
 		/** Playing from another source because Showbox's folder came back empty this time. */
@@ -360,7 +434,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		if (saved) {
 			const shareUrl = `https://www.febbox.com/share/${saved.shareKey}`;
 			if (saved.type === 'tv') {
-				discovery = discoverEpisodes(saved.title, year, saved.showboxId, timing);
+				discovery = discoverEpisodes(saved.title, year, saved.showboxId, timing, selectedId);
 				const listed = await timed(timing, 'febbox-list', () => listing(listEpisodes(shareUrl)));
 				if ('busy' in listed) showboxBusy = listed.busy;
 				else if (listed.value.episodes.length) { episodeData = listed.value; restored = true; }
@@ -387,7 +461,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 			} else if (saved.type === 'tv') {
 				// Busy, or an empty folder (which can be the host acting up too): the match is kept,
 				// and another source plays it in the meantime if it has it.
-				const other = await fromOtherSources(saved.title, year, timing);
+				const other = await fromOtherSources(saved.title, year, timing, selectedId);
 				if (other) {
 					matchTitle = other.title;
 					matchType = 'tv';
@@ -431,7 +505,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 				const origWords = new Set(title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1));
 				for (const alt of altTitles) {
 					const candidate = await findOnShowbox(alt, type, year);
-					if (!candidate) continue;
+					if (!candidate || (candidate.type === 'tv' && expandedSeriesName(title, candidate.title))) continue;
 					const matchWords = candidate.title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
 					const altWords = alt.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
 					const related = matchWords.some(w => origWords.has(w)) || altWords.some(w => origWords.has(w));
@@ -464,15 +538,15 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 					filmCopies(title, year, knownId)
 				]);
 				void aniwaveFilm;
-				const seen = new Set(sevenMovies.map((f) => f.shareKey).filter(Boolean));
-				const extraAnime = [...(hi ?? []), ...(kaa ?? []), ...(pm ?? []), ...(suge ?? []), ...(ani ?? [])].filter((f) => !f.shareKey || !seen.has(f.shareKey));
+				const seen = new Set(sevenMovies.map((f) => f.source).filter(Boolean));
+				const extraAnime = [...(hi ?? []), ...(kaa ?? []), ...(pm ?? []), ...(suge ?? []), ...(ani ?? [])].filter((f) => !seen.has(f.source));
 				const film = [...extraAnime, ...sevenMovies];
 				if (!film.length) return json({ error: missing });
 				matchTitle = title;
 				matchType = 'movie';
 				movieFileList = film;
 			} else if (!match) {
-				const other = await fromOtherSources(title, year, timing);
+				const other = await fromOtherSources(title, year, timing, selectedId);
 				if (!other) return json({ error: missing });
 				matchTitle = other.title;
 				matchType = 'tv';
@@ -488,14 +562,14 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 				shareKey = sk;
 
 				if (match.type === 'tv') {
-					discovery = discoverEpisodes(matchTitle, year, matchId, timing);
+					discovery = discoverEpisodes(matchTitle, year, matchId, timing, selectedId);
 					const answer = await timed(timing, 'febbox-list', () => listing(listEpisodes(link)));
 					if ('busy' in answer) showboxBusy = answer.busy;
 					const listed = 'busy' in answer ? { seasons: [], episodes: [], qualities: [] } : answer.value;
 					episodeData = listed;
 					if (!listed.episodes.length) {
 						// Same as above: another source plays it while Showbox's folder is busy or empty.
-						const other = await fromOtherSources(match.title, year, timing);
+						const other = await fromOtherSources(match.title, year, timing, selectedId);
 						if (!other) return json(showboxBusy ? { error: 'busy', retryIn: showboxBusy } : { error: 'no_file' });
 						matchTitle = other.title;
 						episodeData = other.episodes;
@@ -531,7 +605,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		// Other Showbox entries for the same show (JoJo's Steel Ball Run) and other sources join
 		// the list, and episodes no one has yet show greyed out. (Already done for a show only
 		// other sources have.)
-		if (warm && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked);
+		if (wanted() && matchType === 'tv' && episodeData) warmLikelyEpisode(episodeData as EpisodeList, shareKey ?? '', dated ? `${title} (${year})` : matchTitle, startSeason, asked, here);
 		standIn = otherInstead;
 		const keep = (episodes: unknown): ResolveCache => {
 			const result = {
@@ -593,9 +667,12 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const copy = movyDubCopy(movy, dub);
 		return [copy, ...list.filter((file) => file.shareKey !== copy.shareKey)];
 	};
-	const libraryEntry = findEntryByTitle(title || matchTitle, year, matchType) ?? findEntryByTitle(matchTitle, year, matchType);
+	const filmId = matchType === 'movie' ? (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year) : null;
+	const cinemaCheck = filmId && filmId === knownId && releaseCheck ? releaseCheck :
+		filmId ? filmOnlyInCinemas(filmId).catch(() => null) : null;
+	const libraryEntry = findEntryByTmdb('movie', filmId) ?? findEntryByTitle(title || matchTitle, year, matchType, filmId) ?? findEntryByTitle(matchTitle, year, matchType, filmId);
 	const progressTitle = (matchType === type ? progress?.title : null) ?? (dated ? `${title} (${year})` : (title || matchTitle));
-	const tmdbSeries = matchType === 'tv' ? await timed(timing, 'tmdb-response', () => tmdbShow(matchTitle, year)) : null;
+	const tmdbSeries = matchType === 'tv' ? await timed(timing, 'tmdb-response', () => tmdbShow(matchTitle, year, selectedId)) : null;
 	// The library's poster, else TMDB's (Showbox's can be missing or broken, and a show only
 	// another source has has none) — it's what Continue Watching shows.
 	const tmdbPoster = libraryEntry?.posterUrl
@@ -611,7 +688,7 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const original = episodeData as EpisodeList;
 		const epData = { ...original, episodes: original.episodes.map(ep => {
 			const candidate = parseVidfastShareKey(ep.vidfastCandidate ?? '');
-			const files = ep.files.filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)));
+			const files = ep.files.filter(f => nativeCopy(f) && f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)) && !vidriftCopyBroken(f));
 			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
 			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : []), ...(riveWhat ? confirmedHydrahd(riveWhat) : [])] : files) };
 		}) };
@@ -632,6 +709,9 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		const firstFile = targetEp ? (pickFile(targetEp.files, PREFERRED_QUALITY) ?? targetEp.files[0]) : undefined;
 		// An episode from another Showbox entry plays from that entry's share.
 		const targetShare = targetEp?.shareKey ?? shareKey;
+		// The title page's preview asks early, while the person may still be waiting for all the
+		// source badges. Read this episode's copies' quality now so Watch can take the best one.
+		if (preview && targetEp) measureEpisodeAhead(targetEp.files, targetShare);
 		let streamUrl = '';
 		let streamDebug: string | undefined;
 
@@ -672,58 +752,135 @@ async function lookUp(url: URL, timing?: ResolveTiming): Promise<Response> {
 		});
 	}
 
-	const filmId = (matchType === type ? knownId : 0) || await tmdbFilmId(matchTitle, year);
 	// 7Movies and Movy are listed by the film's id before they've answered, and this list is often made
 	// (and kept) while the title page is still asking them. So their answers are read again each time:
 	// a "no" since then takes the copy out, as the title page does (The Girl Who Cried Pearls started
 	// on 7Movies, which its page didn't list, 2026-12-13), and one still not answered goes after the
 	// copies that are known to be there.
-	const film = { type: 'movie' as const, id: filmId ?? 0 };
+	const film = { type: 'movie' as const, id: filmId ?? 0, season: 0, episode: 0 };
 	const listedUnasked = (f: FileOption) => Boolean(filmId) && (f.source === '7Movies' || f.source === 'Movy');
-	const known = (movieFileList as FileOption[]).filter(f => f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(listedUnasked(f) && sourceHasNot(f.source!, film)));
-	const unanswered = (f: FileOption) => listedUnasked(f) && !sourceHas(f.source!, film);
-	const otherFilms = [...known.filter(f => !unanswered(f)), ...known.filter(unanswered)];
-	const files = withDub([...otherFilms, ...(filmId ? [...confirmedVidfast({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedRive({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedVixsrc({ type: 'movie', id: filmId, season: 0, episode: 0 }), ...confirmedHydrahd({ type: 'movie', id: filmId, season: 0, episode: 0 })] : [])]);
-	if (!files.length) return json({ error: 'no_file' });
-	// Showbox's best file first; the player asks for another source's link itself.
-	const showboxFiles = files.filter((f) => !f.source);
-	const defaultFile = pickFile(showboxFiles, PREFERRED_QUALITY, '', undefined, true) ?? showboxFiles[0] ??
-		pickFile(files, PREFERRED_QUALITY, '', undefined, true) ?? files[0];
+	const preferredAudio = audioLanguageName(dubLanguage());
+	const requestedCut = Number(url.searchParams.get('cut_fid'));
+	const saved = getWatchProgress(progressTitle, 'movie', 0, 0);
+	const movieResume = saved && saved.currentTime > 5 && saved.currentTime < saved.duration * 0.95 &&
+		(!saved.tmdbId || !filmId || saved.tmdbId === filmId) &&
+		(!saved.shareKey || !saved.fid || saved.fid < 0 || saved.shareKey === shareKey) ? saved : null;
+	function movieChoice() {
+		const known = (movieFileList as FileOption[]).filter(f => nativeCopy(f) && !['Vidfast', 'Rive', 'Vixsrc', 'HydraHD'].includes(f.source ?? '') && !(listedUnasked(f) && sourceHasNot(f.source!, film)) && !vidriftCopyBroken(f));
+		const unanswered = (f: FileOption) => listedUnasked(f) && !sourceHas(f.source!, film);
+		const confirmed = filmId ? [...confirmedVidfast(film), ...confirmedRive(film), ...confirmedVixsrc(film), ...confirmedHydrahd(film)] : [];
+		const files = withDub([...known.filter(f => !unanswered(f)), ...confirmed, ...known.filter(unanswered).map(f => ({ ...f, pendingLink: true }))]);
+		if (!files.length) return null;
+		const available = files.filter(f => febboxToken || f.source);
+		const preferred = available.filter(f => matchesAudio(f, preferredAudio));
+		const candidates = preferred.length ? preferred : available.length ? available : files;
+		const cut = requestedCut
+			? savedMovieCut(available, requestedCut, url.searchParams.get('cut_key') ?? undefined)
+			: savedMovieCut(available, movieResume?.fid, movieResume?.shareKey);
+		const initial = cut ?? pickFile(candidates, PREFERRED_QUALITY, '', undefined, true) ?? files[0];
+		const sharpness = keptSharpness(files.map(movieCopyKey));
+		return { files, initial, sharpness, cut, defaultFile: cut ?? bestMeasuredMovie(initial, candidates, sharpness) };
+	}
 
+	let choice = movieChoice();
+	if (wanted() && !playing) {
+		const sampled = new Set<string>();
+		let selected = '';
+		const prepare = (current: ReturnType<typeof movieChoice>) => {
+			if (!wanted() || !current) return;
+			const file = current.defaultFile;
+			// Movy and 7Movies keep the same key when a pending link becomes ready.
+			const key = file.pendingLink || file.unverifiedAudio ? '' : movieCopyKey(file);
+			if (selected === key) return;
+			selected = key;
+			if (key && file.shareKey && /^(vidfast|rive|vixsrc|hydrahd|movy|vidrift):movie:/.test(file.shareKey)) {
+				downloadLikelyAhead(file.shareKey, file.fid, true);
+			} else {
+				stopLikelyAhead();
+				if (!file.source && febboxToken) {
+					if (here) readyShowboxStart(shareKey, file.fid, isFourK(file) ? 1080 : undefined);
+					else void getStreamUrl(shareKey, file.fid, febboxToken).catch(() => {});
+				}
+			}
+		};
+		const sample = (current: ReturnType<typeof movieChoice>) => {
+			if (!current || !wanted()) return;
+			prepare(current);
+			measureFilmAhead(shareKey, current.initial, current.files, sampled, () => {
+				if (wanted()) prepare(movieChoice());
+			});
+		};
+		refreshMovie = () => sample(movieChoice());
+		sample(choice);
+	}
+	if (!choice) return json({ error: 'no_file' });
+	if (type === 'movie' && filmId) {
+		const runtimeAsk = tmdbGet<{ runtime?: number }>(`/movie/${filmId}`)
+			.then((film) => film?.runtime ?? 0)
+			.catch(() => 0);
+		if (preview) {
+			// The title page's preview is where the cut picker learns each copy's length. A slow
+			// source must not hold the whole preview hostage: answers that land later are cached
+			// for the next look. (Usually these are playlist reads, a second or two.)
+			const asks = choice.files
+				.filter((f) => !f.pendingLink && !f.unverifiedAudio && f.fid)
+				.slice(0, 10)
+				.map((f) => ensureMinutes(f.shareKey ?? `fid:${f.fid}`, f.shareKey ?? shareKey, f.fid));
+			await Promise.race([Promise.allSettled(asks), new Promise<void>((done) => setTimeout(done, 12000))]);
+		}
+		const runtimeMinutes = await Promise.race([runtimeAsk, new Promise<number>((done) => setTimeout(() => done(0), 800))]);
+		applyLengthCuts(choice.files, runtimeMinutes);
+		const refreshed = movieChoice();
+		if (refreshed) {
+			// Source confirmations made while the lengths were read are new file objects: give
+			// them the cuts their newly cached lengths imply too (Vixsrc's 178.2-minute copy).
+			applyLengthCuts(refreshed.files, runtimeMinutes);
+			choice = refreshed;
+		}
+	}
+	const { files, sharpness, defaultFile } = choice;
+	if (playing && warm) measureFilmAhead(shareKey, choice.initial, files);
 	let streamUrl = '';
 	let streamDebug: string | undefined;
-	// About to be watched: how sharp its copies are, found out ahead (the player starts on a clearly
-	// sharper one when Showbox's is weak).
-	if (warm && shareKey) measureFilmAhead(shareKey, defaultFile, files);
 	const aniwave = parseAniwaveShareKey(defaultFile.shareKey ?? '');
-	if (aniwave) {
+	if (aniwave && !preview) {
 		// Another source's film plays through Catalog's relay, like its episodes.
 		const stream = await aniwaveStream(aniwave.id, aniwave.episode, aniwave.kind);
 		if (stream) streamUrl = `/api/watch/relay?u=${encodeURIComponent(stream.url)}`;
-	} else if (febboxToken && !defaultFile.source) {
-		const result = await getStreamUrl(shareKey, defaultFile.fid, febboxToken);
-		streamUrl = result.url ?? '';
+	} else if (febboxToken && !defaultFile.source && !preview) {
+		// (For the computer's own player, through the relay: downloaded as it's watched, like an
+		// episode. It was Febbox's own address here, so no Showbox film ever was, 2026-12-14.)
+		const result = await streamLink(shareKey, defaultFile.fid, false, here);
+		streamUrl = result.url;
 		streamDebug = result.debug;
 	}
 
+	// Allow a short grace period for metadata without delaying video startup on a TMDB outage.
+	const homeRelease = await Promise.race([cinemaCheck, new Promise<null>(resolve => setTimeout(() => resolve(null), 750))]);
+	const inCinemas = homeRelease !== null;
 	return json({
 		title: progressTitle,
 		tmdbId: filmId,
+		inCinemas,
 		showboxId: matchId,
 		type: matchType,
 		shareKey,
 		streamUrl,
 		fid: defaultFile.fid,
+		cutFid: choice.cut?.fid,
+		cutKey: choice.cut?.shareKey,
+		warning: movieWarning(files.filter(f => febboxToken || f.source), inCinemas),
+		sharpness,
 		hasToken: Boolean(febboxToken),
 		febboxAccount: febboxAccountsName(),
 		files,
-		audioLanguage: audioLanguageName(dubLanguage()),
+		audioLanguage: preferredAudio,
 			subtitleLanguage: subtitleLanguageName(),
 			subtitlesWhenForeign: languagePrefs().subtitlesWhenForeign,
 			subtitlesEnglishToo: languagePrefs().subtitlesEnglishToo,
 		debug: streamDebug,
 		posterUrl,
-		libraryEntry: libraryEntry ?? findEntryByTmdb('movie', filmId),
+		libraryEntry,
 		showboxBusy
 	});
 }

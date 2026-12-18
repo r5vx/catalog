@@ -43,7 +43,7 @@
 	/** A word under each card's name: how it stands now. */
 	const standing = $derived({
 		tv: data.addresses.length ? 'Ready for Fire TV and Roku' : 'Not on a network',
-		phones: !data.phone.tailscale ? 'Needs Tailscale' : data.phone.on ? 'Phone address on' : 'Not turned on',
+		phones: data.phone.on ? 'Phone address on' : data.phone.tailscale ? 'Tailscale connected' : 'Wi-Fi or Tailscale',
 		pin: data.pinSet ? 'On' : 'Off'
 	} as Record<Tab, string>);
 	const good = $derived({ tv: data.addresses.length > 0, phones: Boolean(data.phone.on), pin: data.pinSet } as Record<Tab, boolean>);
@@ -155,10 +155,8 @@
 		align-items: center;
 		gap: 6px;
 		font-size: 0.8rem;
+		line-height: 1.3;
 		color: var(--ink-faint);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.state .dot {

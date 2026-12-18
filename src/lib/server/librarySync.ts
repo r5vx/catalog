@@ -23,6 +23,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { db, dbPath } from './db/index';
+import { rewatchDays } from './db/rewatches';
 import { readSettings, updateSettings } from './settings';
 import { categoryIdForSlug, existingSourceKeysWithIds, insertEntry, listProfiles, noteRemoved } from './db/queries';
 import { cloud, everyRound, onlineConnected, onlineServerInfo, profileList } from './online';
@@ -54,6 +55,7 @@ type Value = {
 	r?: number | null;
 	f?: number;
 	w?: number;
+	wd?: Record<number, string>;
 	n?: string;
 	a?: string | null;
 	b?: string | null;
@@ -147,6 +149,7 @@ function localRows(profile: number): Local[] {
 		rating?: number | null;
 		favorite?: number;
 		rewatches?: number;
+		history?: string | null;
 		notes?: string;
 		started?: string | null;
 		finished?: string | null;
@@ -157,7 +160,7 @@ function localRows(profile: number): Local[] {
 			? db
 					.prepare(
 						`SELECT e.source, e.source_id AS sourceId, e.title, e.year, c.slug AS category, e.status, e.poster_url AS poster,
-							e.last_season AS ls, e.last_episode AS le, e.rating, e.favorite, e.rewatches, e.notes,
+							e.last_season AS ls, e.last_episode AS le, e.rating, e.favorite, e.rewatches, e.rewatch_dates AS history, e.notes,
 							e.started_on AS started, e.finished_on AS finished, e.updated_at AS updated
 						 FROM entries e LEFT JOIN categories c ON c.id = e.category_id
 						 WHERE e.source IN ('tmdb', 'anilist') AND e.source_id IS NOT NULL AND e.source_id != ''`
@@ -180,6 +183,7 @@ function localRows(profile: number): Local[] {
 			value.r = row.rating ?? null;
 			value.f = row.favorite ? 1 : 0;
 			value.w = row.rewatches ?? 0;
+			if (row.history) value.wd = rewatchDays(row.history, value.w);
 			value.n = row.notes ?? '';
 			value.a = row.started ?? null;
 			value.b = row.finished ?? null;
@@ -525,7 +529,8 @@ function add(profile: number, row: Remote): number {
 			lastSeason: int(v.ls),
 			lastEpisode: int(v.le)
 		});
-		db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').run(new Date(row.updated).toISOString(), id);
+		const history = v.wd ? JSON.stringify(rewatchDays(v.wd, int(v.w) ?? 0)) : null;
+		db.prepare('UPDATE entries SET updated_at = ?, rewatch_dates = ? WHERE id = ?').run(new Date(row.updated).toISOString(), history, id);
 		return id;
 	}
 	const result = db
@@ -556,7 +561,13 @@ function change(profile: number, id: number, row: Remote): void {
 	if (profile === 0) {
 		if ('r' in v) set('rating', typeof v.r === 'number' && v.r >= 0 && v.r <= 10 ? v.r : null);
 		if ('f' in v) set('favorite', v.f === 1 ? 1 : 0);
-		if ('w' in v) set('rewatches', int(v.w) ?? 0);
+		if ('w' in v) {
+			const count = int(v.w) ?? 0;
+			set('rewatches', count);
+			// An older client can change the count without sending dates. Keep known watches up to that count.
+			const history = v.wd ?? db.prepare('SELECT rewatch_dates FROM entries WHERE id = ?').get(id)?.rewatch_dates;
+			if (history) set('rewatch_dates', JSON.stringify(rewatchDays(history, count)));
+		}
 		if (typeof v.n === 'string') set('notes', v.n);
 		if ('a' in v) set('started_on', day(v.a));
 		if ('b' in v) set('finished_on', day(v.b));

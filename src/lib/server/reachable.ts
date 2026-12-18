@@ -35,6 +35,8 @@ export const SITES: Record<string, string> = {
 	ARTE: 'https://www.arte.tv/robots.txt',
 	HiAnime: 'https://zokoanime.video/robots.txt',
 	AniPM: 'https://anipm.pk/robots.txt',
+	Fanyme: 'https://fanyme.net/robots.txt',
+	Animegg: 'https://www.animegg.org/robots.txt',
 	AnimeSuge: 'https://animesuge.cz/robots.txt',
 	// Aniwave disabled while aniwaves.ru is down/parked — uncomment if it returns.
 	// Aniwave: 'https://aniwaves.ru/robots.txt',

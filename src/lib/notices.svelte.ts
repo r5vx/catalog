@@ -1,5 +1,6 @@
 /**
- * What friends sent you: a title they recommend, one of their lists, a reply to your comment.
+ * What friends sent you: a title they recommend, one of their lists, a reply to your comment. And
+ * who wants to be friends, until you've answered.
  * Home keeps them (HomeNotifications.svelte), the dot beside Home is lit while one is unread, and a
  * new one shows in the corner for a few seconds wherever you are (ChatOverlay.svelte), like a whisper.
  *
@@ -8,7 +9,7 @@
  */
 export type Notice = {
 	id: number;
-	kind: 'recommend' | 'reply' | 'list' | string;
+	kind: 'recommend' | 'reply' | 'list' | 'friend' | string;
 	title: string;
 	poster: string | null;
 	href: string;
@@ -35,7 +36,7 @@ let looking: Promise<void> | null = null;
 let lastLook = 0;
 
 /** "Ann sent you a list": what comes after the name. */
-export const noticeSays = (notice: Notice) => (notice.kind === 'list' ? 'sent you a list' : notice.kind === 'recommend' ? 'recommends' : 'replied to you on');
+export const noticeSays = (notice: Notice) => (notice.kind === 'friend' ? 'wants to be friends' : notice.kind === 'list' ? 'sent you a list' : notice.kind === 'recommend' ? 'recommends' : 'replied to you on');
 
 /** Looks now. `quiet` (Do not disturb): they're counted, with nothing in the corner. */
 export function lookForNotices(quiet = false): Promise<void> {

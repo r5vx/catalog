@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import { parseList } from '$lib/parseTitle';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -14,7 +15,17 @@
 		/** Where you left off, read from "(S1E23)" on the line. */
 		season: number | null;
 		episode: number | null;
+		/** A series: finished, unless you say otherwise. */
+		status?: string;
 	};
+
+	const HOW_FAR = [
+		{ value: 'completed', label: 'Finished it' },
+		{ value: 'watching', label: 'Still watching' },
+		{ value: 'paused', label: 'Paused' },
+		{ value: 'dropped', label: 'Dropped' }
+	];
+	const isSeries = (option: SearchResult) => option.categorySlug !== 'movies' && !option.sourceId?.startsWith('movie:');
 
 	let stage = $state<'paste' | 'matching' | 'review' | 'done'>('paste');
 	let raw = $state('');
@@ -135,7 +146,7 @@
 		try {
 			const items = rows
 				.filter((row) => row.selected !== 'skip')
-				.map((row) => ({ result: optionFor(row), categoryId: categoryFor(row), lastSeason: row.season, lastEpisode: row.episode }))
+				.map((row) => ({ result: optionFor(row), categoryId: categoryFor(row), lastSeason: row.season, lastEpisode: row.episode, status: row.status }))
 				.filter((item) => item.result);
 
 			const response = await fetch('/api/import', {
@@ -321,6 +332,9 @@
 								<span class="flag">close call</span>
 							{/if}
 						</span>
+						{#if isSeries(option)}
+							<SelectMenu ariaLabel="How far you got" value={row.status ?? 'completed'} options={HOW_FAR} onchange={(next) => (row.status = next)} />
+						{/if}
 					{/if}
 				</div>
 			</li>
@@ -337,6 +351,7 @@
 			Ratings and dates were left empty — these are things you watched at some point, and a
 			made-up date is worse than none.
 		</p>
+		<p class="faint small">A finished show with movies or specials asks on its own page if you've seen them.</p>
 		<div class="actions">
 			<a href="/?library=1" class="btn btn-primary">See your library</a>
 			<button type="button" class="btn" onclick={startOver}>Import another list</button>

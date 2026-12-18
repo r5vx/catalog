@@ -268,8 +268,10 @@ sub warmUp()
     at = m.rows.rowItemFocused
     choice = playChoice(at[0], at[1])
     if choice = invalid then return
-    query = { title: choice.title, type: choice.type, nostream: "1", warm: "1" }
+    query = { title: choice.title, type: choice.type, nostream: "1", warm: "1", preview: "1" }
+    if choice.type = "movie" and m.title.source = "tmdb" then query.tmdb = text(m.title.id)
     if choice.year <> "" then query.year = choice.year
+    if choice.type = "tv" and m.title.source = "tmdb" then query.tmdb = text(m.title.showId)
     if choice.season > 0 then
         query.resume_s = choice.season
         query.resume_e = choice.episode
@@ -300,9 +302,7 @@ function playChoice(row as Integer, column as Integer) as Dynamic
     else if kind = "episodes" then
         one = m.items[row][column]
         if one.available <> true then return invalid
-        year = ""
-        if title.continuing = invalid then year = title.playYear
-        return { title: m.seasonData.title, type: "tv", year: year, season: m.seasonData.season, episode: one.episode }
+        return { title: title.playTitle, type: "tv", year: title.playYear, season: m.seasonData.season, episode: one.episode }
     end if
     return invalid
 end function
@@ -325,5 +325,8 @@ sub onPick()
     end if
     choice = playChoice(at[0], at[1])
     if choice = invalid then return
-    m.top.action = { go: "play", title: choice.title, type: choice.type, year: choice.year, season: choice.season, episode: choice.episode, fromStart: choice.fromStart = true }
+    if choice.type = "tv" and m.title.source = "tmdb" then choice.tmdb = text(m.title.showId)
+    if choice.type = "movie" and m.title.source = "tmdb" then choice.tmdb = text(m.title.id)
+    choice.go = "play"
+    m.top.action = choice
 end sub

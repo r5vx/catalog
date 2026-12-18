@@ -2,7 +2,7 @@ import { db } from './db';
 import { currentProfile } from './profile';
 import { mangaChapterLabel, mangaHref, mangaTitleKey, type MangaSource } from '../manga';
 import { mangaCopyLookups, mangaCover } from './mangaCatalog';
-import { mangaDexCover } from './mangaIdentity';
+import { catalogMangaCover, mangaDexCover } from './mangaIdentity';
 import { mangaMetadata, cachedMangaMetadata } from './mangaMetadata';
 
 db.exec(`
@@ -288,7 +288,7 @@ export async function mangaLibraryEntries() {
 		]);
 		const title = item?.title ?? baseTitle;
 		const resolvedYear = year ?? item?.year ?? null;
-		const cover = item?.cover || item?.fallbackCover || row.cover || null;
+		const cover = catalogMangaCover(item?.cover || item?.fallbackCover || row.cover || null) ?? null;
 		const kind = item?.kind || 'Manga';
 		const num = row.chapter.startsWith('number:') ? Number(row.chapter.slice(7)) : NaN;
 		const chapterLabel = Number.isFinite(num)
@@ -340,7 +340,7 @@ function addedMangaEntries(after: number, readKeys: Set<string>) {
 				id: -(after + idx + 1),
 				title: row.title,
 				year: year ?? cached?.year ?? null,
-				posterUrl: row.cover || cached?.cover || cached?.fallbackCover || null,
+				posterUrl: catalogMangaCover(row.cover || cached?.cover || cached?.fallbackCover || null) ?? null,
 				categoryId: -1,
 				categoryName: cached?.kind || 'Manga',
 				categorySlug: 'manga',
@@ -429,7 +429,7 @@ export function mangaReadLately(profile: number, most: number): MangaRead[] {
 	return [...found.values()]
 		.sort((a, b) => b.at - a.at)
 		.slice(0, most)
-		.map(({ last: _last, done: _done, ...one }) => one);
+		.map(({ last: _last, done: _done, ...one }) => ({ ...one, cover: catalogMangaCover(one.cover) ?? null }));
 }
 
 /** Out of the library: its status and every read chapter. (Off Home's row only: hideFromContinueReading.) */
@@ -501,7 +501,7 @@ export function continueReading() {
 		const chapter = Number.isFinite(number) ? mangaChapterLabel(number, row.label || undefined) : row.label || row.chapter.replace(/^label:/, '');
 		const metadata = mangaMetadata(title, year ?? undefined, row.metadata);
 		const item = await metadata;
-		const cover = item?.cover ?? await mangaCover(metadata, mangaCopyLookups(title, year ?? undefined, edition || undefined, metadata)) ?? row.cover ?? undefined;
+		const cover = catalogMangaCover(item?.cover ?? await mangaCover(metadata, mangaCopyLookups(title, year ?? undefined, edition || undefined, metadata)) ?? row.cover ?? undefined);
 		return { key: row.series, title: item?.title ?? title, cover, fallbackCover: item?.fallbackCover, href: link + '&resume=1',
 			subtitle: row.finished ? 'Up next' : `${chapter} · Page ${row.page + 1}`,
 			progress: row.finished ? 100 : 100 * (row.page + 1) / (row.page_count || 100) };
@@ -510,9 +510,13 @@ export function continueReading() {
 
 /** A cover address from the page, kept only when it's one of the manga sites' own (as /api/manga POST checks). */
 export function safeMangaCover(cover: unknown): string | undefined {
-	// (Browse loads MangaDex's through Catalog: kept as the cover's own address.)
+	// (Browse loads MangaDex's through Catalog: keep that proxied address, never MangaDex's hotlink.)
 	const through = typeof cover === 'string' && /^\/api\/manga\/cover\?id=([0-9a-f-]{36})&file=([\w.%-]{4,160})(?:&|$)/i.exec(cover);
 	if (through) return mangaDexCover(through[1], decodeURIComponent(through[2]));
+	if (typeof cover === 'string') {
+		const catalog = catalogMangaCover(cover);
+		if (catalog !== cover) return catalog;
+	}
 	return typeof cover === 'string' && cover.length <= 500 &&
 		/^(?:\/api\/manga\/toonkotsu\/cover\/|https:\/\/(?:s4\.anilist\.co\/file\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/))/.test(cover)
 		? cover

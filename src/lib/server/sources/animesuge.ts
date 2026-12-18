@@ -6,7 +6,8 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
-import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
+import { noteNoAnswer } from '../noAnswer';
+import { looksLikeCheck, noteRefusal, REFUSING_STATUS, sourceFetch } from '../siteRefusals';
 
 const SITE = 'https://animesuge.cz';
 const PLAYER_ORIGIN = 'https://megaplay.buzz';
@@ -32,50 +33,70 @@ export interface AnimesugeEntry {
 	jp: string;
 	type: string;
 	year: number | null;
+	/** Its number there, when the search says. */
+	showId?: number;
 }
 
 const searchCache = new Map<string, { until: number; items: AnimesugeEntry[] }>();
 const showInfoCache = new Map<string, { until: number; info: { id: number; start: string | null } | null }>();
-const epCache = new Map<number, { until: number; eps: Map<number, string> }>();
+/** An episode in its list: what its servers are asked by, and which audio it has (when the list says). */
+type AnimesugeEpisode = { ids: string; sub?: boolean; dub?: boolean };
+/** A title's episodes by number, and its number on MyAnimeList. */
+type AnimesugeListing = { mal?: number; episodes: Map<number, AnimesugeEpisode> };
+const epCache = new Map<number, { until: number; listing: AnimesugeListing }>();
 const serverCache = new Map<string, { until: number; servers: { sub?: string; dub?: string } }>();
 const streamCache = new Map<string, { until: number; url: string }>();
 
 const unescape = (s: string) =>
 	s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&eacute;/g, 'é').replace(/&[a-z]+;/g, '');
 
+/** When it last answered: a search it fails while answering others fails by itself ("KONOSUBA" with any second word, 2026-12-15). */
+let answeredAt = 0;
+
 async function ajaxJson<T>(path: string, referer = `${SITE}/`): Promise<T | null> {
 	try {
-		const resp = await fetch(`${SITE}${path}`, {
+		const resp = await sourceFetch('AnimeSuge', `${SITE}${path}`, {
 			headers: { 'User-Agent': UA, 'X-Requested-With': 'XMLHttpRequest', Referer: referer },
-			signal: AbortSignal.timeout(10_000)
+			timeout: 10_000
 		});
 		if (!resp.ok) {
+			const thisSearch = resp.status >= 500 && path.startsWith('/ajax/anime/search') && Date.now() - answeredAt < 10 * MINUTE;
 			if (BLOCKING.has(resp.status)) noteRefusal('AnimeSuge');
+			else if (resp.status !== 404 && !thisSearch) noteNoAnswer('AnimeSuge');
 			return null;
 		}
+		answeredAt = Date.now();
 		const ct = resp.headers.get('content-type') ?? '';
 		if (ct && !/json|javascript|text\/plain/i.test(ct)) {
 			// A web page instead of an answer: the site's check page is a refusal, anything else
 			// (an empty episode list's page) is only nothing found.
 			if (looksLikeCheck(await resp.text().catch(() => ''))) noteRefusal('AnimeSuge');
+			else noteNoAnswer('AnimeSuge');
 			return null;
 		}
 		return (await resp.json()) as T;
 	} catch {
 		// A dropped connection or a slow answer isn't the site turning Catalog away: counting it as
 		// one hid AnimeSuge for the next 10 minutes and sent a "refused" problem report (2026-12-11).
+		noteNoAnswer('AnimeSuge');
 		return null;
 	}
 }
 
 export async function searchAnimesuge(query: string): Promise<AnimesugeEntry[]> {
-	const key = query.trim().toLowerCase();
+	// A sign standing by itself ("KONOSUBA - God's blessing…") makes its search fail every time.
+	const asked = query.replace(/(^|\s)[-–—+~<>()*"@]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+	const key = asked.toLowerCase();
 	if (!key) return [];
 	const hit = searchCache.get(key);
 	if (hit && hit.until > Date.now()) return hit.items;
-	const data = await ajaxJson<{ result?: { html?: string } }>(`/ajax/anime/search?keyword=${encodeURIComponent(query.trim())}`);
+	const data = await ajaxJson<{ result?: { html?: string } }>(`/ajax/anime/search?keyword=${encodeURIComponent(asked)}`);
 	if (!data) return [];
-	const html = data.result?.html ?? '';
+	const html = data.result?.html;
+	if (typeof html !== 'string') {
+		noteNoAnswer('AnimeSuge');
+		return [];
+	}
 	const items: AnimesugeEntry[] = [];
 	for (const chunk of html.split('<a class="item"').slice(1)) {
 		const slug = chunk.match(/href="(?:https?:\/\/[^"/]+)?\/anime\/([^"/?#]+)"/)?.[1];
@@ -84,7 +105,7 @@ export async function searchAnimesuge(query: string): Promise<AnimesugeEntry[]> 
 		const jp = chunk.match(/data-jp="([^"]*)"/)?.[1] ?? '';
 		const meta = chunk.match(/class="(?:meta|info)"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? chunk;
 		const yearMatch = meta.match(/\b(19\d{2}|20\d{2})\b/);
-		const typeMatch = meta.match(/\b(TV|MOVIE|OVA|ONA|SPECIAL)\b/i);
+		const typeMatch = meta.match(/\b(TV[ _-]SPECIAL|TV|MOVIE|OVA|OAD|ONA|SPECIALS?)\b/i);
 		items.push({
 			slug,
 			name: unescape(name.trim()),
@@ -93,7 +114,43 @@ export async function searchAnimesuge(query: string): Promise<AnimesugeEntry[]> 
 			year: yearMatch ? Number(yearMatch[1]) : null
 		});
 	}
-	searchCache.set(key, { until: Date.now() + 24 * HOUR, items });
+	if (items.length) searchCache.set(key, { until: Date.now() + 6 * HOUR, items });
+	else if (html.includes('class="item"')) noteNoAnswer('AnimeSuge');
+	return items;
+}
+
+/**
+ * Its search page, with everything of a name (the quick search above stops at five, without Attack on
+ * Titan's first season). No years on it, so a film is still looked for with the quick one.
+ */
+export async function findAnimesuge(query: string): Promise<AnimesugeEntry[]> {
+	const asked = query.replace(/\s+/g, ' ').trim();
+	const key = `page|${asked.toLowerCase()}`;
+	if (!asked) return [];
+	const hit = searchCache.get(key);
+	if (hit && hit.until > Date.now()) return hit.items;
+	let html: string;
+	try {
+		const resp = await sourceFetch('AnimeSuge', `${SITE}/filter?keyword=${encodeURIComponent(asked)}`, { headers: { 'User-Agent': UA, Referer: `${SITE}/` }, timeout: 10_000 });
+		if (!resp.ok) {
+			if (BLOCKING.has(resp.status)) noteRefusal('AnimeSuge');
+			else noteNoAnswer('AnimeSuge');
+			return [];
+		}
+		html = await resp.text();
+	} catch {
+		noteNoAnswer('AnimeSuge');
+		return [];
+	}
+	const items = html.split('<div class="item">').slice(1).flatMap((chunk): AnimesugeEntry[] => {
+		const showId = Number(chunk.match(/data-tip="(\d+)"/)?.[1]);
+		const slug = chunk.match(/href="[^"]*\/anime\/([^"/?#]+)/)?.[1];
+		const [, jp, name] = chunk.match(/data-jp="([^"]*)"[^>]*>\s*([^<]+?)\s*</) ?? [];
+		if (!showId || !slug || !name) return [];
+		return [{ slug, showId, name: unescape(name), jp: unescape(jp.trim()), type: chunk.match(/class="type">\s*([^<]+?)\s*</)?.[1].toUpperCase() ?? '', year: null }];
+	});
+	if (items.length) searchCache.set(key, { until: Date.now() + 6 * HOUR, items });
+	else if (looksLikeCheck(html)) noteRefusal('AnimeSuge');
 	return items;
 }
 
@@ -114,22 +171,25 @@ export async function animesugeShowInfo(slug: string): Promise<{ id: number; sta
 	const hit = showInfoCache.get(slug);
 	if (hit && hit.until > Date.now()) return hit.info;
 	try {
-		const resp = await fetch(`${SITE}/anime/${slug}`, {
+		const resp = await sourceFetch('AnimeSuge', `${SITE}/anime/${slug}`, {
 			headers: { 'User-Agent': UA, Referer: `${SITE}/` },
-			signal: AbortSignal.timeout(10_000)
+			timeout: 10_000
 		});
 		if (!resp.ok) {
 			if (BLOCKING.has(resp.status)) noteRefusal('AnimeSuge');
+			else if (resp.status !== 404) noteNoAnswer('AnimeSuge');
 			return null;
 		}
 		const html = await resp.text();
 		const id = Number(html.match(/data-id="(\d+)"/)?.[1] ?? 0) || null;
 		const info = id ? { id, start: parseAiredDate(html) } : null;
-		showInfoCache.set(slug, { until: Date.now() + 7 * 24 * HOUR, info });
+		if (info) showInfoCache.set(slug, { until: Date.now() + 7 * 24 * HOUR, info });
+		else noteNoAnswer('AnimeSuge');
 		return info;
 	} catch {
 		// A dropped connection or a slow answer isn't the site turning Catalog away: counting it as
 		// one hid AnimeSuge for the next 10 minutes and sent a "refused" problem report (2026-12-11).
+		noteNoAnswer('AnimeSuge');
 		return null;
 	}
 }
@@ -138,26 +198,36 @@ export async function animesugeShowId(slug: string): Promise<number | null> {
 	return (await animesugeShowInfo(slug))?.id ?? null;
 }
 
-export async function animesugeEpisodes(showId: number): Promise<Map<number, string>> {
+export async function animesugeListing(showId: number): Promise<AnimesugeListing> {
 	const hit = epCache.get(showId);
-	if (hit && hit.until > Date.now()) return hit.eps;
+	if (hit && hit.until > Date.now()) return hit.listing;
 	const data = await ajaxJson<{ result?: string }>(`/ajax/episode/list/${showId}`);
-	const eps = new Map<number, string>();
-	if (!data?.result) return eps;
-	for (const m of data.result.matchAll(/<a[^>]+data-num="(\d+)"[^>]+data-ids="([^"]+)"/g)) {
-		eps.set(Number(m[1]), m[2]);
+	const listing: AnimesugeListing = { episodes: new Map() };
+	const { episodes } = listing;
+	if (!data?.result) return listing;
+	for (const [tag] of data.result.matchAll(/<[^>]*\bdata-ids="[^"]+"[^>]*>/g)) {
+		const said = (name: string) => tag.match(new RegExp(`\\bdata-${name}="([^"]*)"`))?.[1];
+		// The number is its "slug"; "num" has the episode's name there now. Read as the number, it left
+		// every show on AnimeSuge without a single episode (2026-12-14).
+		const number = [said('slug'), said('num')].find((value) => value && /^\d+$/.test(value));
+		const ids = said('ids');
+		if (!number || !ids) continue;
+		const has = (kind: 'sub' | 'dub') => (said(kind) === undefined ? undefined : said(kind) === '1');
+		episodes.set(Number(number), { ids, sub: has('sub'), dub: has('dub') });
+		listing.mal ??= Number(said('mal')) || undefined;
 	}
-	if (eps.size === 0) {
-		for (const m of data.result.matchAll(/data-ids="([^"]+)"[^>]+data-num="(\d+)"/g)) {
-			eps.set(Number(m[2]), m[1]);
-		}
+	if (!episodes.size) {
+		const singles = [...data.result.matchAll(/data-ids="([^"]+)"/g)];
+		if (singles.length === 1 && !data.result.includes('data-num=')) episodes.set(1, { ids: singles[0][1] });
+		else noteNoAnswer('AnimeSuge');
 	}
-	if (eps.size === 0) {
-		const single = data.result.match(/data-ids="([^"]+)"/)?.[1];
-		if (single) eps.set(1, single);
-	}
-	epCache.set(showId, { until: Date.now() + 6 * HOUR, eps });
-	return eps;
+	if (episodes.size) epCache.set(showId, { until: Date.now() + 6 * HOUR, listing });
+	return listing;
+}
+
+/** Its episodes by number, with what their servers are asked by. */
+export async function animesugeEpisodes(showId: number): Promise<Map<number, string>> {
+	return new Map([...(await animesugeListing(showId)).episodes].map(([number, { ids }]) => [number, ids]));
 }
 
 export async function animesugeServers(dataIds: string): Promise<{ sub?: string; dub?: string }> {
@@ -172,7 +242,7 @@ export async function animesugeServers(dataIds: string): Promise<{ sub?: string;
 		if (kind === 'sub' && linkId && !servers.sub) servers.sub = linkId;
 		if (kind === 'dub' && linkId && !servers.dub) servers.dub = linkId;
 	}
-	serverCache.set(dataIds, { until: Date.now() + 6 * HOUR, servers });
+	if (servers.sub || servers.dub) serverCache.set(dataIds, { until: Date.now() + 6 * HOUR, servers });
 	return servers;
 }
 

@@ -118,6 +118,8 @@ sub warmUp()
     tile = focusedTile()
     if tile = invalid or tile.warm = invalid then return
     query = { title: tile.warm.title, type: tile.warm.type, nostream: "1", warm: "1" }
+    if text(tile.warm.tmdb) <> "" then query.tmdb = tile.warm.tmdb
+    if text(tile.warm.year) <> "" then query.year = tile.warm.year
     if tile.warm.season > 0 then
         query.resume_s = tile.warm.season
         query.resume_e = tile.warm.episode

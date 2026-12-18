@@ -23,6 +23,7 @@ import { tmdbGet } from '../metadata/tmdb';
 import { playlistFacts, type PlaylistFacts } from '../playlistFacts';
 import { trustVideoHost } from '../relayHosts';
 import { noteSourceAnswer } from '../sourceAnswers';
+import { noteNoAnswer } from '../noAnswer';
 
 const SITE = 'https://www.movy.sx';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -107,13 +108,13 @@ function wholeOnes(copies: Served[], runtime: number): Served[] {
 	return near(lengths[Math.floor(lengths.length / 2)]);
 }
 
-/** The one to play: the first to answer (its own choice), unless another is clearly better. HEVC only when there's nothing else. */
+/** The best measured copy: full-length first, then height/bitrate. The fastest server is not preferred. HEVC only when there's nothing else. */
 function bestOf(copies: Served[], first: string, runtime: number): Served | undefined {
 	const plain = copies.filter((copy) => !copy.hevc);
 	const whole = wholeOnes(plain.length ? plain : copies, runtime);
 	const best = [...whole].sort((a, b) => worth(b) - worth(a))[0];
 	const started = whole.find((copy) => copy.server === first);
-	return started && best && worth(best) < worth(started) * 1.4 ? started : best;
+	return best ?? started;
 }
 
 async function runtimeOf(what: What): Promise<number> {
@@ -139,7 +140,9 @@ function lookingAt(shareKey: string, what: What, rest: Promise<Found[]>): Promis
 
 /** Looks at what each server that has it gave, keeps that, and makes the best the one Movy plays next time. */
 async function noteServers(shareKey: string, what: What, found: Found[]): Promise<Served[]> {
-	const copies = (await Promise.all(found.map(async ({ server, url }): Promise<Served[]> => {
+	// (A server named twice counts once.)
+	const each = [...new Map(found.map((one) => [one.server, one])).values()];
+	const copies = (await Promise.all(each.map(async ({ server, url }): Promise<Served[]> => {
 		trustVideoHost(url, 'movy');
 		known.set(movyShareKey({ ...what, server }), { at: Date.now(), url, server });
 		const facts = await playlistFacts(url, MOVY_HEADERS).catch(() => null);
@@ -155,7 +158,7 @@ async function noteServers(shareKey: string, what: What, found: Found[]): Promis
 }
 
 export type MovyServers = {
-	/** The server whose copy was started, and the best one, when that's clearly better. */
+	/** The server whose copy was started, and the best measured one (always chosen when different). */
 	playing: string;
 	better: string;
 	/** The copies are of one length: moving between them keeps the place. */
@@ -359,7 +362,11 @@ async function lookUp(shareKey: string, what: What, signal: AbortSignal, look: b
 		known.set(shareKey, { at: Date.now(), url: null });
 		if (any) noteSourceAnswer('Movy', what, false);
 	}
-	if (error === 'timeout' && any) noteSourceAnswer('Movy', what, 'unsure');
+	if (error === 'timeout' && any) {
+		noteSourceAnswer('Movy', what, 'unsure');
+		// The title page reads this: a timed-out lookup is "no answer", not "unavailable".
+		noteNoAnswer('Movy');
+	}
 	if (error === 'timeout') known.set(shareKey, { at: Date.now() - 6 * 60 * MINUTE + 10 * MINUTE, url: null });
 	return null;
 }

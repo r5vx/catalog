@@ -95,7 +95,8 @@ end function
 function actionFor(go as Object) as Object
     if go.place = "title" then return { go: "title", source: go.source, sourceId: go.sourceId }
     if go.place = "replay" then return { go: "play", replay: go.replay, label: go.label }
-    return { go: "play", title: go.title, type: go.type, year: text(go.year), season: number(go.season), episode: number(go.episode) }
+    if go.place = "search" then return { go: "search", query: text(go.query) }
+    return { go: "play", title: go.title, type: go.type, year: text(go.year), tmdb: text(go.tmdb), season: number(go.season), episode: number(go.episode) }
 end function
 
 ' The remote's * on a tile: what it offers (its `actions`, as the Fire TV's menu button), in a

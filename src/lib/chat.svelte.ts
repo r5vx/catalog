@@ -147,6 +147,24 @@ export function inviteRoom(text: string): string | null {
 	return text.match(/^Watch together with me: room ([A-Z0-9]{6})$/)?.[1] ?? null;
 }
 
+/** The same friend isn't invited again for a minute (Windows notifications must not pile up). */
+const INVITE_GAP = 60_000;
+const inviteStoreKey = (friend: string) => `catalog:invite-sent:${friend}`;
+export function inviteWaitLeft(friend: string): number {
+	if (!friend || typeof localStorage === 'undefined') return 0;
+	try {
+		const at = Number(localStorage.getItem(inviteStoreKey(friend)) || 0);
+		return Math.max(0, Math.min(INVITE_GAP, at + INVITE_GAP - Date.now()));
+	} catch {
+		return 0;
+	}
+}
+function rememberInvite(friend: string): void {
+	try {
+		localStorage.setItem(inviteStoreKey(friend), String(Date.now()));
+	} catch {}
+}
+
 /** Do not disturb (the status beside My profile): messages come in and count, with no pop-ups. */
 let quiet = false;
 export function setChatQuiet(on: boolean): void {
@@ -174,7 +192,9 @@ function notify(message: Message): void {
 	try {
 		if (Notification.permission === 'default') void Notification.requestPermission();
 		if (Notification.permission !== 'granted') return;
-		const notice = new Notification(message.name, { body: message.text, tag: `whisper-${message.id}` });
+		const code = inviteRoom(message.text);
+		// A repeat invite to the same room replaces its Windows notice instead of stacking.
+		const notice = new Notification(message.name, { body: message.text, tag: code ? `invite-${message.from}-${code}` : `whisper-${message.id}` });
 		notice.onclick = () => {
 			window.focus();
 			onNoticeClick(message);
@@ -338,6 +358,8 @@ export async function startChat(): Promise<void> {
 export async function sendMessage(text: string, to: { room?: string; friend?: string }): Promise<Message | null> {
 	const clean = text.trim().slice(0, 500);
 	if (!clean) return null;
+	const invite = Boolean(to.friend) && inviteRoom(clean) !== null;
+	if (invite && to.friend && inviteWaitLeft(to.friend) > 0) return null;
 	try {
 		const response = await fetch('/api/online/c/messages', {
 			method: 'POST',
@@ -347,6 +369,7 @@ export async function sendMessage(text: string, to: { room?: string; friend?: st
 		const answer = await response.json().catch(() => null);
 		if (!response.ok || !answer?.message) return null;
 		const message = { ...answer.message, mine: true } as Message;
+		if (invite && to.friend) rememberInvite(to.friend);
 		lastTalk = Date.now();
 		if (message.room) chat.room = [...chat.room, message].slice(-100);
 		else chat.whispers = [...chat.whispers, message].slice(-50);

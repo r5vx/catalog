@@ -345,7 +345,9 @@ async function discoverSeriesEpisodes(show: Show, title: string, year: string, t
 	url.searchParams.set('rows', '25');
 	url.searchParams.set('output', 'json');
 	const res = await fetch(url, {
-		signal: AbortSignal.timeout(Math.min(timeoutMs, 4500)),
+		// Its search API is regularly slow (5-10 s). A 4.5 s cap called that "no answer" while
+		// the same search succeeded a minute later.
+		signal: AbortSignal.timeout(Math.min(timeoutMs, 12000)),
 		headers: { Accept: 'application/json', 'User-Agent': 'Catalog/4 (https://github.com/r5vx/catalog)' }
 	});
 	if (!res.ok) {
@@ -372,7 +374,7 @@ async function discoverSeriesEpisodes(show: Show, title: string, year: string, t
 	// Often one upload a season: each is checked on its own, and an episode comes from the first that has it.
 	const uploads = await Promise.all(candidates.map(async (doc) => {
 		const id = doc.identifier!;
-		const found = await fetchSeriesEpisodes({ id, title: clean, year: targetYear, found: true, season: oneSeason(String(doc.title ?? '')) }, Math.min(timeoutMs, 5000));
+		const found = await fetchSeriesEpisodes({ id, title: clean, year: targetYear, found: true, season: oneSeason(String(doc.title ?? '')) }, Math.min(timeoutMs, 8000));
 		const episodes = await ownEpisodes(found, show);
 		if (!episodes) return new Map<string, ArchiveEpisode[]>();
 		allowedSeriesIds.add(id);

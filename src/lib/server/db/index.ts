@@ -178,7 +178,9 @@ const laterColumns: Record<string, string> = {
 	other_titles: 'TEXT',
 	// When it was last finished (or started again), set by the triggers below. Not updated_at:
 	// changing a rating moves that, and friends saw a re-rated film as just watched (owner, 2026-11-16).
-	watched_at: 'TEXT'
+	watched_at: 'TEXT',
+	// Movie rewatch number → local completion day. Older counts have no dated events.
+	rewatch_dates: 'TEXT'
 };
 
 for (const [name, type] of Object.entries(laterColumns)) {
@@ -378,6 +380,14 @@ db.exec(`
 	CREATE TABLE IF NOT EXISTS watched_extras (
 		source_id TEXT PRIMARY KEY,
 		watched_at TEXT NOT NULL DEFAULT (datetime('now'))
+	)
+`);
+
+// Finished shows whose "Seen all of it?" was answered (src/lib/server/extrasSeen.ts): not asked again.
+db.exec(`
+	CREATE TABLE IF NOT EXISTS extras_answered (
+		entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+		answered_at TEXT NOT NULL
 	)
 `);
 

@@ -8,7 +8,18 @@ import { appleMobile } from './youtubeDevice';
  * asking (for when the page changes).
  */
 /** `skipped`: not asked, or called off, because another source had it. */
-export type SourceCheck = { pilotListed?: boolean; tmdb?: string; name: string; state: 'checking' | 'yes' | 'no' | 'listed' | 'skipped' | 'refused' };
+export type SourceCheck = {
+	alfaMaintenance?: boolean;
+	pilotListed?: boolean;
+	tmdb?: string;
+	name: string;
+	state: 'checking' | 'yes' | 'no' | 'listed' | 'skipped' | 'refused' | 'unanswered';
+	reason?: 'rate limited' | 'timeout' | 'load failed' | 'host timed out (522)' | 'playlist unavailable' | 'video refused' | 'verification required' | 'unsupported API' | 'Cloudflare check failed' | 'video unavailable';
+};
+
+export function watchableSource(source: SourceCheck) {
+	return source.state === 'yes' || (source.state === 'listed' && source.name === 'YouTube');
+}
 
 export function checkWatchable(
 	params: URLSearchParams,
@@ -20,11 +31,13 @@ export function checkWatchable(
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const query = new URLSearchParams(params);
 	query.set('now', '1');
+	query.set('opening', '1');
 	if (typeof navigator !== 'undefined' && appleMobile(navigator.userAgent, navigator.maxTouchPoints)) query.set('handoff', '1');
 	const ask = async () => {
 		try {
 			const answer: { available: boolean | null; sources?: SourceCheck[]; inCinemas?: boolean } = await fetch(`/api/watch/available?${query}`).then((r) => r.json());
 			if (stopped) return;
+			query.delete('opening');
 			const sources = answer.sources ?? [];
 			onChange(answer.available, sources, Boolean(answer.inCinemas));
 			const cinemaWait = answer.inCinemas === undefined && cinemaTries-- > 0;

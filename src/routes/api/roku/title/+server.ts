@@ -51,7 +51,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		rating: details.externalRating ?? null,
 		runtime: details.runtimeMinutes ?? null,
 		unreleased: details.unreleased ?? false,
-		showId: show?.showId ?? null,
+		showId: source === 'tmdb' && type === 'tv' ? Number(id.replace(/^tv:/, '')) : show?.showId ?? null,
 		seasons: show?.seasons.map((s) => ({ number: s.number, name: s.name, count: s.count })) ?? [],
 		season,
 		big: bigPicture(details.posterUrl),
@@ -74,8 +74,8 @@ export const GET: RequestHandler = async ({ url }) => {
 					: `Resume S${continuing.season}E${continuing.episode}`
 				: 'Resume'
 			: 'Play',
-		// The year goes with it only when it isn't being picked up where it was left (as on the Fire TV).
-		playYear: continuing ? '' : String(details.year ?? ''),
+		// Resume and newly selected episodes need the same release identity.
+		playYear: String(details.year ?? ''),
 		source,
 		id,
 		inList: Boolean(entry),

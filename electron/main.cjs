@@ -12,7 +12,6 @@ const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cj
 const { handleProfileMusic } = require('./profileMusic.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
-const { watchOfficialPlayers } = require('./officialPlayers.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
 const { captureLive } = require('./liveCapture.cjs');
 const { solveTurnstile, closeTurnstile } = require('./turnstileSolver.cjs');
@@ -202,6 +201,11 @@ app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // Chromium stopped drawing it and slowed it to save power, so a friend's Discord stream of Catalog
 // dropped to ~5 frames a second while she was away (2026-11-23).
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// Catalog's pages may have as many answers under way from Catalog's own server as they like. A browser
+// allows six from one address, shared by all of its windows, and the video's pieces, the preview
+// pictures, the sound for timing subtitles and the news line all come from here: on a slow evening
+// the piece the video needed waited its turn behind them (2026-12-14).
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1,localhost');
 // Windows shows a page's notices (a whisper while a game is in front) only for a named app: the
 // installer's shortcuts carry this same name (package.json build.appId).
 if (process.platform === 'win32') app.setAppUserModelId('com.blura.catalog');
@@ -277,12 +281,14 @@ function isFebbox(url) {
 }
 
 /*
- * Every <webview> a page makes (the player's hidden Febbox one) runs without Node and with no
+ * The separate Twitch browser runs without Node and with no
  * preload of its own, whatever its tag asks for: a page tricked into making one can't reach the
  * computer through it (2026-11-16).
  */
 const twitchSessions = new WeakSet();
 const { installTwitchAdFilter } = require('./twitchAds.cjs');
+/** MIT-licensed vaft (android/assets/twitch-vaft.js): stops Twitch's stitched video ads. */
+const twitchVaftScript = fs.readFileSync(path.join(__dirname, '../android/assets/twitch-vaft.js'), 'utf8');
 app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-attach-webview', (_e, webPreferences, params) => {
 		if (/^persist:twitch-\d+$/.test(params.partition)) {
@@ -291,6 +297,9 @@ app.on('web-contents-created', (_event, contents) => {
 			installTwitchAdFilter(partition);
 			twitchSessions.add(partition);
 			webPreferences.sandbox = true;
+		} else {
+			_e.preventDefault();
+			return;
 		}
 		delete webPreferences.preload;
 		webPreferences.nodeIntegration = false;
@@ -303,6 +312,15 @@ app.on('web-contents-created', (_event, contents) => {
 function attachTwitchGuests(host) {
 	host.on('did-attach-webview', (_event, guest) => {
 		if (!twitchSessions.has(guest.session)) return;
+		// vaft hooks fetch and Worker before Twitch's own scripts start, so it must be installed
+		// at document-start (a dom-ready injection is too late). Its own ad banner stays hidden.
+		try {
+			guest.debugger.attach('1.3');
+			guest.debugger.sendCommand('Page.enable').catch(() => {});
+			guest.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+				source: "try { localStorage.setItem('twitchAdSolutions_hideAdOverlay', 'true'); } catch {}\n" + twitchVaftScript
+			}).catch(() => {});
+		} catch {}
 		const allowed = (url) => /^https:\/\/(?:[a-z0-9-]+\.)*twitch\.tv(?:\/|$)/i.test(url);
 		guest.setWindowOpenHandler(({ url }) => {
 			if (allowed(url)) guest.loadURL(url).catch(() => {});
@@ -662,19 +680,48 @@ function cfSetupCDPSolver(wc) {
 		autoAttach: true, waitForDebuggerOnStart: false, flatten: true
 	}).catch(() => {});
 	dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-		source: "Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});"
+		source: "Object.defineProperty(navigator,'webdriver',{get:()=>false,configurable:true});" +
+			"Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});" +
+			"Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});"
 	}).catch(() => {});
 
 	const clickAt = async (x, y) => {
-		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-		await new Promise(r => setTimeout(r, 40));
+		const sx = Math.max(5, x + Math.round((Math.random() - 0.5) * 100));
+		const sy = Math.max(5, y + Math.round((Math.random() - 0.5) * 60));
+		const n = 6 + Math.floor(Math.random() * 5);
+		for (let i = 0; i <= n; i++) {
+			const t = i / n, e = t * t * (3 - 2 * t);
+			const mx = Math.round(sx + (x - sx) * e + (Math.random() - 0.5) * 2);
+			const my = Math.round(sy + (y - sy) * e + (Math.random() - 0.5) * 2);
+			await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my });
+			await new Promise(r => setTimeout(r, 8 + Math.random() * 16));
+		}
+		await new Promise(r => setTimeout(r, 25 + Math.random() * 50));
 		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-		await new Promise(r => setTimeout(r, 45));
+		await new Promise(r => setTimeout(r, 40 + Math.random() * 60));
 		await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 	};
 
+	let busy = false;
+	let warmupDone = false;
+	const warmup = async () => {
+		if (warmupDone) return;
+		warmupDone = true;
+		try {
+			for (let i = 0; i < 3 + Math.floor(Math.random() * 3); i++) {
+				const mx = 100 + Math.floor(Math.random() * 800);
+				const my = 50 + Math.floor(Math.random() * 400);
+				await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my });
+				await new Promise(r => setTimeout(r, 60 + Math.random() * 120));
+			}
+			await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400, y: 300 });
+		} catch {}
+	};
 	const interval = setInterval(async () => {
-		if (!running || Date.now() - lastTick < 2500) return;
+		if (!running || busy || Date.now() - lastTick < 3000) return;
+		busy = true;
+		try {
+		await warmup();
 		// 1. Try attached Turnstile OOPIF targets first (CDP focus + Space).
 		for (const tsSession of turnstiles) {
 			try {
@@ -731,6 +778,7 @@ function cfSetupCDPSolver(wc) {
 				}
 			}
 		} catch {}
+		} finally { busy = false; }
 	}, 700);
 
 	return () => {
@@ -932,6 +980,118 @@ function autoSolveSiteCheck(name, url) {
 	return work;
 }
 
+/**
+ * Auto-solve Cloudflare on a specific session partition, like autoSolveSiteCheck but for
+ * sessions that aren't sitecheck (MKissa, Rive, etc.). Opens a hidden window on the site's
+ * root, attaches the CDP solver + stealth evasions, and waits for cf_clearance.
+ * Returns { passed: true } once clearance is set, or { passed: false } on timeout.
+ * One at a time per name; asking again while one is in progress joins that one.
+ */
+const sessionAutoSolves = new Map();
+
+function autoSolveSession(name, url, partitionName) {
+	const already = sessionAutoSolves.get(name);
+	if (already) return already;
+	const work = new Promise(async (resolve) => {
+		const ses = session.fromPartition(partitionName);
+		const host = new URL(url).hostname;
+		noteSiteCheck(`${name}: session auto-solve starting (${host})`);
+
+		const hasClearance = async () => {
+			const cookies = await ses.cookies.get({ name: 'cf_clearance' }).catch(() => []);
+			const now = Date.now() / 1000;
+			return cookies.some(c =>
+				(host === c.domain.replace(/^\./, '') || host.endsWith(c.domain.startsWith('.') ? c.domain : '.' + c.domain)) &&
+				(!c.expirationDate || c.expirationDate > now)
+			);
+		};
+
+		if (await hasClearance()) {
+			// Cloudflare can revoke cf_clearance server-side before it expires locally, and a
+			// cookie that still opens the site's home page can fail on a protected page. Verify
+			// the exact page we're about to load (a HEAD to the root once said "fine" while the
+			// episode page was still serving a challenge).
+			try {
+				const probe = await ses.fetch(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+				const text = await probe.text().catch(() => '');
+				const challenged = probe.headers.get('cf-mitigated') === 'challenge' ||
+					((probe.status === 403 || probe.status === 429 || probe.status === 503) &&
+						/Just a moment|Attention Required|Verify you are human|_cf_chl_opt|challenge-platform/i.test(text.slice(0, 8000)));
+				if (!challenged) {
+					if (probe.status < 400) {
+						noteSiteCheck(`${name}: session auto-solve skipped, cf_clearance verified (${probe.status})`);
+						resolve({ passed: true });
+						return;
+					}
+					// The origin itself is down (520-524): the clearance is not the problem.
+					// Let the caller report the host's answer instead of spending the budget re-solving.
+					if ([520, 521, 522, 523, 524].includes(probe.status)) {
+						noteSiteCheck(`${name}: cf_clearance not challenged; origin answered ${probe.status}`);
+						resolve({ passed: true });
+						return;
+					}
+				}
+				noteSiteCheck(`${name}: cf_clearance stale (${probe.status}${challenged ? ' challenge' : ''}), clearing and re-solving`);
+			} catch (e) {
+				noteSiteCheck(`${name}: cf_clearance probe failed (${e?.message || e}), re-solving`);
+			}
+			const stale = await ses.cookies.get({ name: 'cf_clearance' }).catch(() => []);
+			for (const c of stale) {
+				const domain = c.domain.replace(/^\./, '');
+				await ses.cookies.remove(`https://${domain}${c.path || '/'}`, c.name).catch(() => {});
+			}
+		}
+
+		let win = null;
+		let finished = false;
+		let cleanupSolver = null;
+		let poll = null;
+		const finish = (passed, why) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (poll) clearInterval(poll);
+			if (cleanupSolver) cleanupSolver();
+			try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
+			noteSiteCheck(`${name}: session auto-solve ${passed ? 'done' : `failed (${why || 'timeout'})`}`);
+			resolve({ passed });
+		};
+		const timer = setTimeout(() => finish(false, 'timeout'), 30000);
+
+		try {
+			win = new BrowserWindow({
+				show: true, x: -32000, y: -32000, width: 1280, height: 800,
+				webPreferences: { partition: partitionName, contextIsolation: true, nodeIntegration: false, images: true, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			win.setSkipTaskbar(true);
+
+			try { win.webContents.debugger.attach('1.3'); } catch {}
+			cleanupSolver = cfSetupCDPSolver(win.webContents);
+			win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: stealthEvasionScript() }).catch(() => {});
+
+			poll = setInterval(async () => {
+				if (finished) return;
+				try {
+					if (win.webContents.isLoading()) return;
+					const title = win.webContents.getTitle();
+					const challenged = /Just a moment|Attention Required|Verify you are human/i.test(title);
+					if (challenged) return;
+					if (await hasClearance()) finish(true);
+				} catch {}
+			}, 1500);
+
+			const bust = url + (url.includes('?') ? '&' : '?') + '_=' + Date.now();
+			win.loadURL(bust).catch(() => {});
+		} catch (e) {
+			finish(false, e.message);
+		}
+	}).finally(() => sessionAutoSolves.delete(name));
+	sessionAutoSolves.set(name, work);
+	return work;
+}
+
 /*
  * For sites that block direct API navigation but let page-originated fetches through (7Movies):
  * open a normal page on the domain, then `fetch()` the API URL from that page's JavaScript.
@@ -940,7 +1100,7 @@ function autoSolveSiteCheck(name, url) {
 let fetchPageQueue = Promise.resolve();
 let fetchPageLast = 0;
 
-function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve) {
+function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve, binary) {
 	return new Promise((resolve) => {
 		let win = null;
 		let finished = false;
@@ -994,12 +1154,14 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 					const fetchOpts = { headers: headers || {} };
 					if (method) fetchOpts.method = method;
 					if (body != null) fetchOpts.body = body;
-					const js = `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)})` +
-						`.then(async r => JSON.stringify({ s: r.status, b: await r.text() }))` +
-						`.catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`;
+					const js = binary
+						? `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)}).then(async r => { const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return JSON.stringify({ s: r.status, b: btoa(s), ct: r.headers.get('content-type') || '' }); }).catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`
+						: `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)})` +
+							`.then(async r => JSON.stringify({ s: r.status, b: await r.text() }))` +
+							`.catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`;
 					const raw = await win.webContents.executeJavaScript(js);
 					const answer = JSON.parse(raw || '{}');
-					finish({ status: answer.s || 0, body: answer.b || '', challenged: false, error: answer.e });
+					finish({ status: answer.s || 0, body: answer.b || '', challenged: false, error: answer.e, ...(answer.ct ? { contentType: answer.ct } : {}) });
 				} catch (e) {
 					finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
 				}
@@ -1011,12 +1173,12 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 	});
 }
 
-function fetchFromSitePage(baseUrl, apiUrl, headers, method, body, autoSolve) {
+function fetchFromSitePage(baseUrl, apiUrl, headers, method, body, autoSolve, binary) {
 	const run = async () => {
 		const wait = fetchPageLast + 1500 - Date.now();
 		if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 		try {
-			return await fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve);
+			return await fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve, binary);
 		} finally {
 			fetchPageLast = Date.now();
 		}
@@ -1031,15 +1193,20 @@ const CHECK_PROOF = { Showbox: '/search?keyword=shrek' };
 
 /** One window per site at a time; asking again while it's open waits for that one. */
 const siteChecks = new Map();
+let interactiveRiveId;
 
 /**
- * The site's page in a window, for the person to pass its check. Done when the page is the site's
- * own again and Cloudflare's pass is among the session's cookies, or when the window is closed
- * (not passed), or after five minutes.
+ * Open the site's own verification page and confirm access in the session its lookups use.
+ * Closing the window or waiting five minutes ends the check.
  */
 function passSiteCheck(name, url) {
+	const rive = name === 'Rive';
+	if (rive) {
+		if (new URL(url).origin !== 'https://rivestream.st') return Promise.resolve({ passed: false });
+		riveSession();
+	}
 	const already = siteChecks.get(name);
-	if (already) return already;
+	if (already) return already.url === url ? already.work : Promise.resolve({ passed: false });
 	const work = new Promise((resolve) => {
 		const host = new URL(url).hostname;
 		// Never the copy the browser kept: with an old pass cookie in the session, the kept home page
@@ -1051,13 +1218,31 @@ function passSiteCheck(name, url) {
 			height: 720,
 			title: `${name} · security check`,
 			autoHideMenuBar: true,
-			webPreferences: { partition: 'persist:sitecheck', contextIsolation: true, nodeIntegration: false }
+			webPreferences: { partition: rive ? 'persist:rive' : 'persist:sitecheck', contextIsolation: true, nodeIntegration: false }
 		});
+		let riveLoaded = false;
+		if (rive) {
+			const expected = new URL(url);
+			interactiveRiveId = win.webContents.id;
+			const restrict = (event, target) => {
+				if (new URL(target).origin !== expected.origin) event.preventDefault();
+			};
+			win.webContents.on('will-navigate', restrict);
+			win.webContents.on('will-redirect', (event, target, _inPlace, isMainFrame) => {
+				if (isMainFrame) restrict(event, target);
+			});
+			win.webContents.on('did-navigate', (_event, target, status) => {
+				const loaded = new URL(target);
+				const samePage = loaded.origin === expected.origin && loaded.pathname === expected.pathname &&
+					[...expected.searchParams].every(([key, value]) => loaded.searchParams.get(key) === value);
+				riveLoaded = samePage && status >= 200 && status < 300;
+				if (status === 522) finish(false, 'host timed out (522)');
+			});
+		}
 		win.webContents.setAudioMuted(true);
 		win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 		// The site's own title would hide which site and why.
 		win.on('page-title-updated', (event) => event.preventDefault());
-		win.loadURL(fresh(), noCache).catch(() => {});
 		let finished = false;
 		let confirming = false;
 		let refusedReads = 0;
@@ -1066,9 +1251,10 @@ function passSiteCheck(name, url) {
 			finished = true;
 			clearInterval(poll);
 			clearTimeout(limit);
+			if (rive) interactiveRiveId = undefined;
 			noteSiteCheck(`${name}: ${passed ? 'passed' : `not passed (${why || 'closed or timed out'})`}`);
 			if (!win.isDestroyed()) win.destroy();
-			resolve({ passed });
+			resolve({ passed, reason: rive && why === 'host timed out (522)' ? why : undefined });
 		};
 		/*
 		 * Passed only when the window shows the site itself (loaded, and not Cloudflare's page) AND a
@@ -1089,6 +1275,11 @@ function passSiteCheck(name, url) {
 				// (Not "challenge-platform": the site's own pages load a Cloudflare script by that name too.)
 				const check = /Just a moment|Attention Required|Verify you are human/i.test(title) || /_cf_chl_opt|cf-chl-/i.test(html);
 				if (check || !at.endsWith(host.replace(/^www\./, '')) || html.length < 2000) return;
+				// Rive verifies the actual watch page in its visible window. Its next lookup retries playback.
+				if (rive) {
+					if (riveLoaded && at === host) finish(true);
+					return;
+				}
 				confirming = true;
 				// Read like a lookup reads, on the page lookups ask for most (in the owner's log the home
 				// page passed while the search page straight after got the check).
@@ -1110,8 +1301,10 @@ function passSiteCheck(name, url) {
 		const limit = setTimeout(() => finish(false), 5 * 60 * 1000);
 		win.on('closed', () => finish(false));
 		noteSiteCheck(`${name}: check window opened (${host})`);
+		// Rive should see the same episode URL as the automatic check and browser link.
+		win.loadURL(rive ? url : fresh(), rive ? {} : noCache).catch(() => {});
 	}).finally(() => siteChecks.delete(name));
-	siteChecks.set(name, work);
+	siteChecks.set(name, { url, work });
 	return work;
 }
 
@@ -1142,14 +1335,18 @@ function movySession() {
 	const movy = session.fromPartition('persist:movy');
 	if (movySessionReady) return movy;
 	movySessionReady = true;
-	movy.setUserAgent(movy.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
 	movy.webRequest.onBeforeRequest((details, callback) => {
 		let host = '';
 		try {
 			host = new URL(details.url).hostname;
 		} catch {}
 		const own = MOVY_OWN.test(host) || /^(data|blob):/.test(details.url);
-		callback({ cancel: !own && details.resourceType !== 'xhr' });
+		// Its player now fetches its playlist with fetch() (resourceType `fetch`), not XHR:
+		// allowing only XHR left Movy's page playing in a normal browser while Catalog's hidden
+		// copy silently timed out after 24 s (Frieren, 2026-12-16). Keep fetching/streams from
+		// its servers and its own page; pictures, fonts and stylesheets stay away.
+		const allowed = ['xhr', 'fetch'].includes(details.resourceType);
+		callback({ cancel: !own && !allowed });
 	});
 	movy.setPermissionRequestHandler((_contents, _permission, done) => done(false));
 	return movy;
@@ -1264,7 +1461,7 @@ function findOnMovyNow(pageUrl, onStop, dub, server, onServers) {
 						host = new URL(params.request.url).hostname;
 					} catch {}
 					const type = params.responseHeaders?.find((header) => header.name.toLowerCase() === 'content-type')?.value ?? '';
-					const through = MOVY_OWN.test(host) || /mpegurl/i.test(type);
+					const through = MOVY_OWN.test(host) || /mpegurl|dash\+xml/i.test(type);
 					dbg.sendCommand(through ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId: params.requestId, ...(through ? {} : { errorReason: 'Aborted' }) }).catch(() => {});
 					return;
 				}
@@ -1305,7 +1502,9 @@ function findOnMovyNow(pageUrl, onStop, dub, server, onServers) {
 				try {
 					host = new URL(url).hostname;
 				} catch {}
-				if (status !== 200 || !/mpegurl/i.test(mimeType) || MOVY_OWN.test(host)) return;
+				// Movy's own page now picks between HLS and DASH (Frieren's Nashville server is
+				// VP9/Opus WebM DASH, 2026-12-16). Accept its MPD the same way as a playlist.
+				if (status !== 200 || !/mpegurl|dash\+xml/i.test(mimeType) || MOVY_OWN.test(host)) return;
 				const server = playlistOf.get(params.requestId) || answered;
 				if (finished) told?.({ server, url });
 				else finish({ url, server });
@@ -1410,7 +1609,6 @@ function findOnVidfastNow(pageUrl, onStop) {
 const RIVE_OWN = /(^|\.)(rivestream\.(st|app|pro|cz)|mothership\.rivestream\.st)$/;
 const RIVE_BLOCKED_HOSTS = /(^|\.)(gstatic\.com|rezesubs\.com|google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|cloudflareinsights\.com|sentry\.io|image\.tmdb\.org)$/;
 let riveSessionReady = false;
-let riveWarmWin = null;
 /* ------------------------------------------------- Vixsrc: its own page finds the video */
 
 const VIXSRC_OWN = /(^|\.)vixsrc\.to$/;
@@ -1523,7 +1721,7 @@ function hydrahdSession() {
 	return hydrahd;
 }
 
-function findOnHydrahdNow(pageUrl, onStop) {
+function findOnHydrahdNow(pageUrl, onStop, onPlaylist) {
 	return new Promise((resolve) => {
 		let win = null;
 		let wcId = null;
@@ -1538,7 +1736,7 @@ function findOnHydrahdNow(pageUrl, onStop) {
 			} catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 15000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), pageUrl.startsWith('https://www.1src.org/') ? 15000 : 8000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			hydrahdSession();
@@ -1549,13 +1747,23 @@ function findOnHydrahdNow(pageUrl, onStop) {
 			win.webContents.setAudioMuted(true);
 			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			wcId = win.webContents.id;
+			const plainLists = ['airflix1.com', 'ythd.org'].includes(new URL(pageUrl).hostname);
 			hydrahdWatchers.set(wcId, (details) => {
+				if (details.resourceType === 'mainFrame' && details.statusCode >= 400) {
+					return finish({ url: '', error: 'load failed' });
+				}
 				if (details.statusCode !== 200) return;
 				const ct = (
 					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
 				).toLowerCase();
 				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8/i.test(details.url)) {
-					finish({ url: details.url });
+					// Keep listening while the relay validates, including on backup players.
+					if (onPlaylist) onPlaylist(details.url);
+					else finish({ url: details.url });
+				} else if (plainLists && details.resourceType === 'xhr' && ct.startsWith('text/plain') && details.method === 'GET') {
+					// These players return ordinary text before their HLS lists, all with the same type.
+					// Keep listening until the relay confirms an actual playlist.
+					onPlaylist?.(details.url);
 				}
 			});
 			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
@@ -1563,6 +1771,222 @@ function findOnHydrahdNow(pageUrl, onStop) {
 			});
 			win.on('closed', () => finish({ url: '', error: 'closed' }));
 			win.loadURL(pageUrl, { httpReferrer: 'https://hydrahd.app/' }).catch((err) => finish({ url: '', error: String(err?.message || err) }));
+		} catch (err) {
+			finish({ url: '', error: String(err?.message || err) });
+		}
+	});
+}
+
+/* ------------------------------------------------ FlixCloud (Fanyme's player) */
+
+let flixcloudSessionReady = false;
+const flixcloudWatchers = new Map();
+
+function flixcloudSession() {
+	const ses = session.fromPartition('persist:flixcloud');
+	if (flixcloudSessionReady) return ses;
+	flixcloudSessionReady = true;
+	ses.setUserAgent(ses.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
+	ses.webRequest.onBeforeSendHeaders((details, callback) => {
+		if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+			callback({ requestHeaders: { ...details.requestHeaders, Referer: 'https://fanyme.net/', Origin: 'https://fanyme.net' } });
+			return;
+		}
+		callback({});
+	});
+	ses.webRequest.onBeforeRequest((details, callback) => {
+		const skip = ['image', 'font', 'stylesheet', 'ping', 'cspReport'].includes(details.resourceType);
+		callback({ cancel: skip });
+	});
+	ses.webRequest.onHeadersReceived((details, callback) => {
+		const headers = { ...details.responseHeaders };
+		delete headers['content-security-policy'];
+		delete headers['Content-Security-Policy'];
+		delete headers['content-security-policy-report-only'];
+		delete headers['Content-Security-Policy-Report-Only'];
+		delete headers['x-frame-options'];
+		delete headers['X-Frame-Options'];
+		callback({ responseHeaders: headers });
+		flixcloudWatchers.get(details.webContentsId)?.(details);
+	});
+	ses.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+	return ses;
+}
+
+/*
+ * FlixCloud serves its embed only when it is inside a frame. Loaded as the top-level page it
+ * answers 404 ("This file could not be found"), which is what Catalog used to do. Serve a tiny
+ * loopback page that frames it, the same way Fanyme's episode page does. A data: URL breaks
+ * localStorage/hydration, so it needs a real (http) origin.
+ */
+let flixcloudFramePort = null;
+function flixcloudFrameServer() {
+	if (flixcloudFramePort) return flixcloudFramePort;
+	flixcloudFramePort = new Promise((resolve, reject) => {
+		const server = http.createServer((req, res) => {
+			try {
+				const asked = new URL(req.url || '/', 'http://127.0.0.1');
+				const target = asked.searchParams.get('u') || '';
+				const parsed = new URL(target);
+				if (asked.pathname !== '/flixcloud' || parsed.protocol !== 'https:' || !/(^|\.)flixcloud\.cc$/i.test(parsed.hostname) || !parsed.pathname.startsWith('/e/')) {
+					res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+					res.end('Bad embed');
+					return;
+				}
+				const escaped = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+				const page = '<!doctype html><html><head><meta charset="utf-8">' +
+					'<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;background:#000}</style></head><body>' +
+					'<iframe id="player" src="' + escaped + '" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock" ' +
+					'allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe></body></html>';
+				res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+				res.end(page);
+			} catch {
+				res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+				res.end('Bad embed');
+			}
+		});
+		server.once('error', reject);
+		server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+	});
+	return flixcloudFramePort;
+}
+
+function findOnFlixcloudNow(pageUrl, onStop, onPlaylist) {
+	return new Promise((resolve) => {
+		let win = null;
+		let wcId = null;
+		let finished = false;
+		let responseCount = 0;
+		let offered = false;
+		const finish = (result) => {
+			if (finished) return;
+			finished = true;
+			clearTimeout(timer);
+			if (wcId !== null) flixcloudWatchers.delete(wcId);
+			try {
+				if (win && !win.isDestroyed()) {
+					if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach();
+					win.destroy();
+				}
+			} catch {}
+			resolve(result);
+		};
+		const timer = setTimeout(() => {
+			noteSiteCheck(`flixcloud: timeout after 35 s, saw ${responseCount} responses`);
+			finish({ url: '', error: 'timeout' });
+		}, 35000);
+		onStop(() => finish({ url: '', error: 'cancelled' }));
+		try {
+			flixcloudSession();
+			win = new BrowserWindow({
+				show: false,
+				webPreferences: { partition: 'persist:flixcloud', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+			});
+			win.webContents.setAudioMuted(true);
+			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+			wcId = win.webContents.id;
+
+			// The page makes its own playlist key (window.__pk) while it starts its player.
+			// It is needed to read the base64/XOR-coded master playlist; ask the FlixCloud
+			// frame for it rather than guessing.
+			const flixFrame = () => {
+				try {
+					for (const frame of win.webContents.mainFrame.framesInSubtree) {
+						if (frame.url.startsWith('https://flixcloud.cc/')) return frame;
+					}
+				} catch {}
+				return null;
+			};
+			const findKey = async () => {
+				const until = Date.now() + 6000;
+				while (!finished && Date.now() < until) {
+					const frame = flixFrame();
+					if (frame) {
+						try {
+							const key = await frame.executeJavaScript('window.__pk || ""');
+							if (typeof key === 'string' && key) return key;
+						} catch {}
+					}
+					await new Promise((r) => setTimeout(r, 100));
+				}
+				return '';
+			};
+			const offerMaster = (url) => {
+				if (offered || finished || !/master\.m3u8(?:\?|$)/i.test(url)) return;
+				offered = true;
+				noteSiteCheck(`flixcloud: master playlist seen, waiting for page key: ${url.substring(0, 120)}`);
+				findKey().then((key) => {
+					if (finished) return;
+					noteSiteCheck(`flixcloud: master key ${key ? 'found (' + key.length + ' chars)' : 'not found'}`);
+					if (onPlaylist) onPlaylist(url, key || undefined);
+					else finish({ url, ...(key ? { key } : {}) });
+				}).catch(() => { if (!finished) { if (onPlaylist) onPlaylist(url); else finish({ url }); } });
+			};
+
+			flixcloudWatchers.set(wcId, (details) => {
+				responseCount++;
+				const ct = (
+					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
+				).toLowerCase();
+				if (!/\.(?:png|jpe?g|webp|gif|woff2?|css)(?:\?|$)/i.test(details.url || '')) {
+					noteSiteCheck(`flixcloud-net: ${details.statusCode} ${details.resourceType} ${ct.substring(0, 40)} ${details.url?.substring(0, 120)}`);
+				}
+				const embed = (details.url || '').startsWith('https://flixcloud.cc/e/') && (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame');
+				if (embed && details.statusCode >= 400) {
+					noteSiteCheck(`flixcloud: embed ${details.statusCode} — unavailable`);
+					return finish({ url: '', error: details.statusCode === 404 ? 'embed not found' : 'load failed' });
+				}
+				if (details.statusCode !== 200) return;
+				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8/i.test(details.url || '')) {
+					if (/master\.m3u8(?:\?|$)/i.test(details.url || '')) offerMaster(details.url);
+					else noteSiteCheck(`flixcloud: ignoring non-master playlist ${details.url?.substring(0, 120)}`);
+				}
+			});
+			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+				noteSiteCheck(`flixcloud: did-fail-load code=${code} desc=${desc} url=${url?.substring(0, 120)} isMain=${isMain}`);
+				if (isMain && code !== -3 && (url || '').startsWith('https://flixcloud.cc/e/')) finish({ url: '', error: desc || `load failed (${code})` });
+			});
+			win.on('closed', () => finish({ url: '', error: 'closed' }));
+
+			// CDP Network monitoring sees XHRs in the frame as a backup to the session watcher.
+			const dbg = win.webContents.debugger;
+			try { dbg.attach('1.3'); } catch {}
+			dbg.sendCommand('Network.enable').catch(() => {});
+			dbg.on('message', (_e, method, params) => {
+				if (finished) return;
+				if (method === 'Network.responseReceived') {
+					const { url, status, mimeType } = params.response || {};
+					if (!/\.(?:png|jpe?g|webp|gif|woff2?|css)(?:\?|$)/i.test(url || '') && method === 'Network.responseReceived') {
+						noteSiteCheck(`flixcloud-cdp: ${status} ${params.type} ${(mimeType || '').substring(0, 40)} ${(url || '').substring(0, 120)}`);
+					}
+					if (status === 200 && ((mimeType || '').includes('mpegurl') || /\.m3u8/i.test(url || ''))) {
+						if (/master\.m3u8(?:\?|$)/i.test(url || '')) offerMaster(url);
+					}
+				}
+				if (method === 'Network.requestWillBeSent') {
+					const rUrl = params.request?.url || '';
+					if (/\.m3u8|mpegurl/i.test(rUrl)) noteSiteCheck(`flixcloud-cdp: request for ${rUrl.substring(0, 120)}`);
+				}
+			});
+
+			win.webContents.on('did-finish-load', () => {
+				if (finished) return;
+				noteSiteCheck(`flixcloud: page loaded, url=${win.webContents.getURL().substring(0, 120)}`);
+			});
+			win.webContents.on('did-navigate', (_e, url, code) => {
+				noteSiteCheck(`flixcloud: did-navigate ${code} ${url?.substring(0, 120)}`);
+			});
+
+			flixcloudFrameServer().then((port) => {
+				if (finished) return;
+				win.loadURL(`http://127.0.0.1:${port}/flixcloud?u=${encodeURIComponent(pageUrl)}`).catch((err) => {
+					noteSiteCheck(`flixcloud: loadURL failed for ${pageUrl}: ${err?.message || err}`);
+					finish({ url: '', error: String(err?.message || err) });
+				});
+			}).catch((err) => {
+				noteSiteCheck(`flixcloud: frame server failed: ${err?.message || err}`);
+				finish({ url: '', error: String(err?.message || err) });
+			});
 		} catch (err) {
 			finish({ url: '', error: String(err?.message || err) });
 		}
@@ -1652,22 +2076,23 @@ function findOnAnimeEmbedNow(pageUrl, onStop, referer) {
 	});
 }
 
-let riveWarmBusy = false;
-
 function riveSession() {
 	const rive = session.fromPartition('persist:rive');
 	if (riveSessionReady) return rive;
 	riveSessionReady = true;
-	rive.setUserAgent(rive.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
 	rive.webRequest.onBeforeRequest((details, callback) => {
 		let host = '';
 		try {
 			host = new URL(details.url).hostname;
 		} catch {}
 		const own = RIVE_OWN.test(host);
+		// The visible, user-requested window needs the site's styles and verification form.
+		if (interactiveRiveId && details.webContentsId === interactiveRiveId) {
+			return callback({ cancel: !own && host !== 'challenges.cloudflare.com' });
+		}
 		const skip =
-			['image', 'font', 'stylesheet', 'media', 'ping', 'cspReport', 'websocket'].includes(details.resourceType) ||
-			(details.resourceType === 'subFrame' && !own) ||
+			['media', 'ping', 'cspReport', 'websocket'].includes(details.resourceType) ||
+			(details.resourceType === 'subFrame' && !own && host !== 'challenges.cloudflare.com') ||
 			RIVE_BLOCKED_HOSTS.test(host);
 		callback({ cancel: skip });
 	});
@@ -1689,11 +2114,12 @@ function riveSession() {
 function createRiveWindow() {
 	riveSession();
 	const win = new BrowserWindow({
-		show: false,
+		show: true, x: -32000, y: -32000, width: 1280, height: 800,
 		webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
 	});
 	win.webContents.setAudioMuted(true);
 	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	win.setSkipTaskbar(true);
 	win.webContents.on('will-navigate', (event, url) => {
 		if (url === 'about:blank') return;
 		try {
@@ -1707,47 +2133,6 @@ function createRiveWindow() {
 	dbg.sendCommand('Network.enable').catch(() => {});
 	return win;
 }
-
-/** The one that's kept ready. Closed, its place is free (unless another has taken it since). */
-function createWarmRiveWindow() {
-	const win = createRiveWindow();
-	win.on('closed', () => {
-		if (riveWarmWin !== win) return;
-		riveWarmWin = null;
-		riveWarmBusy = false;
-	});
-	return win;
-}
-
-/** Pre-warms a hidden Rive renderer + Next.js bundle cache on startup so lookups skip cold boot. */
-function warmRiveWindow() {
-	if (quitting || riveWarmWin || riveWarmBusy) return;
-	try {
-		riveWarmBusy = true;
-		riveWarmWin = createWarmRiveWindow();
-		const done = () => {
-			if (!riveWarmBusy) return;
-			riveWarmBusy = false;
-			try {
-				if (riveWarmWin && !riveWarmWin.isDestroyed()) riveWarmWin.loadURL('about:blank').catch(() => {});
-			} catch {}
-		};
-		const t = setTimeout(done, 8000);
-		riveWarmWin.webContents.once('did-finish-load', () => { clearTimeout(t); done(); });
-		riveWarmWin.loadURL('https://rivestream.st/').catch(() => { clearTimeout(t); done(); });
-	} catch {
-		riveWarmBusy = false;
-	}
-}
-
-app.whenReady().then(() => {
-	setTimeout(() => warmRiveWindow(), 5_000);
-});
-
-app.on('before-quit', () => {
-	try { if (riveWarmWin && !riveWarmWin.isDestroyed()) riveWarmWin.destroy(); } catch {}
-	riveWarmWin = null;
-});
 
 let nfbSessionReady = false;
 const nfbWatchers = new Map();
@@ -1818,55 +2203,106 @@ function findOnNfbNow(pageUrl, onStop) {
 	});
 }
 
-function findOnRiveNow(pageUrl, onStop) {
+async function findOnRiveNow(pageUrl, onStop, onPlaylist) {
+	// Pass Cloudflare's interstitial on rivestream.st first, like Showbox does.
+	// The CDP solver clicks the Turnstile checkbox; once cf_clearance is set in the
+	// persist:rive session the watch page loads without a 403.
+	const solved = await autoSolveSession('Rive', pageUrl, 'persist:rive');
+	noteSiteCheck(`rive: auto-solve passed=${solved.passed} for ${pageUrl}`);
+
 	return new Promise((resolve) => {
 		let win = null;
-		let reused = false;
 		let finished = false;
 		let onMessage = null;
+		const started = Date.now();
+		let status = 0;
+		let checking = false;
+		let retryTimer;
+		let retried = false;
+		let candidates = 0;
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
 			clearTimeout(timer);
+			clearTimeout(retryTimer);
+			const outcome = result.url ? 'playlist found' : result.error;
+			noteSiteCheck(`rive: ${pageUrl} · ${status ? 'HTTP ' + status : 'no page response'} · ${outcome} after ${Date.now() - started} ms`);
+			if (stopSolver) stopSolver();
 			try {
 				if (win && !win.isDestroyed()) {
 					if (onMessage) win.webContents.debugger.removeListener('message', onMessage);
-					// Closed, the warmed one too: kept on an empty page after a lookup, it went on holding
-					// what the site's page had used, 3 GB of two friends' memory (2026-12-12).
 					win.destroy();
 				}
-			} catch {
-				if (reused) riveWarmBusy = false;
-			}
+			} catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 20000); // Rive's later servers answer up to ~14 s in (2026-12-10).
-		onStop(() => finish({ url: '', error: 'cancelled' }));
+		let stopSolver = null;
+		const timer = setTimeout(() => finish({ url: '', error: status === 403 ? 'refused' : 'timeout' }), 30000);
+		onStop(checked => finish({ url: '', error: checked ? 'playlist verified' : 'cancelled' }));
 		try {
-			if (!riveWarmBusy) {
-				if (!riveWarmWin || riveWarmWin.isDestroyed()) {
-					riveWarmWin = createWarmRiveWindow();
+			win = createRiveWindow();
+			stopSolver = cfSetupCDPSolver(win.webContents);
+			win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: stealthEvasionScript() }).catch(() => {});
+			win.webContents.on('did-navigate', (_event, navUrl, code) => {
+				status = code;
+				if (code === 522) return finish({ url: '', error: 'host timed out (522)' });
+				if (code === 429) return finish({ url: '', error: 'rate limited' });
+				if (code === 401) return finish({ url: '', error: 'refused' });
+				if (code === 403) {
+					checking = true;
+					noteSiteCheck(`rive: ${pageUrl} · HTTP 403 · waiting for challenge`);
+					return;
 				}
-				win = riveWarmWin;
-				riveWarmBusy = true;
-				reused = true;
-			} else {
-				win = createRiveWindow();
-			}
+				checking = false;
+				if (code >= 400) finish({ url: '', error: 'load failed' });
+			});
+			win.webContents.once('render-process-gone', () => finish({ url: '', error: 'load failed' }));
+
+			win.webContents.on('dom-ready', () => {
+				clearTimeout(retryTimer);
+				if (status !== 200 || win.webContents.getURL() !== pageUrl) return;
+				win.webContents.executeJavaScript(`(${selectRivePlayback.toString()})()`).catch(() => {});
+				// A loaded page can stay on an empty Direct menu for the whole lookup.
+				// Give a second page load time to start within the original deadline.
+				const delay = Math.min(9000, 14000 - (Date.now() - started));
+				if (retried || delay < 4000) return;
+				retryTimer = setTimeout(() => {
+					if (finished || checking || status !== 200 || candidates || win.webContents.getURL() !== pageUrl) return;
+					retried = true;
+					noteSiteCheck(`rive: ${pageUrl} · no playlist after HTTP 200, reloading once`);
+					win.webContents.reload();
+				}, delay);
+			});
+
+			const offer = url => {
+				if (finished) return;
+				candidates++;
+				if (onPlaylist) onPlaylist(url);
+				else finish({ url });
+			};
+
 			// Rive's page asks each of its servers in turn (/api/backendfetch?requestID=movieVideoProvider
 			// &service=…) and plays the first copy it gets. Since December 2026 some servers answer with
 			// a plain MP4 file, and when one of those comes first the page never asks for a playlist,
 			// so waiting for one found nothing (Billy Madison: an MP4 on Arcturus, a 1080p playlist on
-			// Ridge). The servers' answers are read too, and the first playlist in any of them is taken.
+			// Ridge). Let the relay check candidates while the player tries other servers.
 			const providerAnswers = new Set();
 			const readAnswer = (requestId) => {
 				win.webContents.debugger
 					.sendCommand('Network.getResponseBody', { requestId })
-					.then(({ body }) => {
-						const sources = JSON.parse(body)?.data?.sources;
+					.then(({ body, base64Encoded }) => {
+						const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body;
+						const sources = JSON.parse(text)?.data?.sources;
+						noteSiteCheck(`rive: provider answer ${sources ? sources.length + ' sources (' + [...new Set(sources.map(s => s.format))].join('/') + ')' : 'no sources'}`);
 						if (!Array.isArray(sources)) return;
-						const hls = sources.find((s) => typeof s?.url === 'string' && /^https:\/\//.test(s.url) && (s.format === 'hls' || /\.m3u8(\?|$|%3F)|\/m3u8\?url=/i.test(s.url)));
-						if (hls) finish({ url: hls.url });
+						for (const source of sources) {
+							if (typeof source?.url !== 'string' || !source.url.startsWith('https://')) continue;
+							if (source.format === 'hls' || /\.m3u8(\?|$|%3F)|\/m3u8\?url=/i.test(source.url) ||
+								source.format === 'mp4' || /\.mp4(\?|$|%3F)/i.test(source.url)) {
+								noteSiteCheck(`rive: offering ${source.format} ${source.quality || ''} ${source.source || ''}`);
+								offer(source.url);
+							}
+						}
 					})
 					.catch(() => {});
 			};
@@ -1876,24 +2312,73 @@ function findOnRiveNow(pageUrl, onStop) {
 					return;
 				}
 				if (method !== 'Network.responseReceived') return;
-				const { url, status, mimeType } = params.response;
-				if (status !== 200 || !url) return;
+				const { url, status, mimeType, headers } = params.response;
+				if (params.type === 'Document' && url === pageUrl) {
+					checking = status === 403 && Object.entries(headers ?? {}).some(([name, value]) =>
+						name.toLowerCase() === 'cf-mitigated' && value === 'challenge');
+				}
+				if (status !== 200 || !url || checking) return;
 				let host = '';
 				try {
 					host = new URL(url).hostname;
 				} catch {}
 				if (RIVE_OWN.test(host)) {
-					if (/\/api\/backendfetch\?.*requestID=(?:movie|tv)VideoProvider/.test(url)) providerAnswers.add(params.requestId);
+					if (/\/api\/backendfetch\?.*requestID=(?:movie|tv)VideoProvider/.test(url)) {
+						providerAnswers.add(params.requestId);
+						noteSiteCheck(`rive: provider response ${status} ${url.slice(0, 120)}`);
+					}
 					return;
 				}
-				if (/mpegurl/i.test(mimeType) || /\.m3u8(\?|$)|\/m3u8\?url=/i.test(url)) finish({ url });
+				if (/mpegurl/i.test(mimeType) || /\.m3u8(\?|$)|\/m3u8\?url=/i.test(url)) offer(url);
 			};
 			win.webContents.debugger.on('message', onMessage);
-			win.loadURL(pageUrl).catch(() => {});
-		} catch (e) {
-			finish({ url: '', error: e.message });
+			win.loadURL(pageUrl).catch(() => finish({ url: '', error: 'load failed' }));
+		} catch {
+			finish({ url: '', error: 'load failed' });
 		}
 	});
+}
+
+/** Runs only on the selected watch page. Rive remembers Embed, whose third-party
+ * frames aren't supported here. Use the player's Direct menu and try another
+ * server when the selected one doesn't deliver HLS. Closing the window stops it. */
+async function selectRivePlayback() {
+	const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+	const tried = new Set();
+	let selected = '';
+	let since = 0;
+	for (let poll = 0; poll < 70; poll++) {
+		await wait(250);
+		const mode = document.querySelector('button[aria-label="Playback Mode"]');
+		if (mode?.title === 'Embed') {
+			mode.click();
+			await wait(150);
+			document.querySelector('[role="option"][title="Direct"]')?.click();
+			continue;
+		}
+		const menu = document.querySelector('button[aria-label="Select Direct Server"]');
+		if (!menu?.title) continue;
+		if (selected !== menu.title) {
+			selected = menu.title;
+			since = Date.now();
+			// One server can offer independent quality and language choices.
+			tried.add(selected);
+		}
+		if (Date.now() - since < 2500 && !document.body.innerText.includes('Video Load Error')) continue;
+		menu.click();
+		await wait(150);
+		// Rive can render both a hidden button and a visible option for one server.
+		const choices = [...document.querySelectorAll('button[title], [role="option"][title]')].filter(button =>
+			button !== menu && button.getClientRects().length && !button.disabled &&
+			button.getAttribute('aria-disabled') !== 'true' && / \(.+\)$/.test(button.title) &&
+			(button.getAttribute('role') === 'option' || button.innerText.trim() === button.title) &&
+			!tried.has(button.title));
+		const next = choices.find(button => /\b1080p\b/.test(button.title)) ??
+			choices.find(button => /\bHLS\b/i.test(button.title)) ?? choices[0];
+		if (next) next.click();
+		else menu.click();
+		since = Date.now();
+	}
 }
 
 /* ------------------------------------------------- AllAnime (mkissa.to): its own page finds the video */
@@ -1905,7 +2390,6 @@ function mkissaSession() {
 	const mkissa = session.fromPartition('persist:mkissa');
 	if (mkissaSessionReady) return mkissa;
 	mkissaSessionReady = true;
-	mkissa.setUserAgent(mkissa.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
 	mkissa.setPermissionRequestHandler((_contents, _permission, done) => done(false));
 	return mkissa;
 }
@@ -1913,42 +2397,183 @@ function mkissaSession() {
 const mkissaLogPath = path.join(os.tmpdir(), 'catalog-mkissa-debug.log');
 function mkLog(msg) { try { fs.appendFileSync(mkissaLogPath, new Date().toISOString() + ' ' + msg + '\n'); } catch {} }
 
+/** Stealth evasions (from puppeteer-extra-plugin-stealth) that make an Electron
+ *  BrowserWindow look like a normal Chrome instance. Injected before page scripts
+ *  run so Cloudflare's invisible Turnstile passes the browser fingerprint checks. */
+function stealthEvasionScript() {
+	return `(function() {
+// --- window.chrome ---
+if (!window.chrome) {
+	Object.defineProperty(window, 'chrome', { writable: true, enumerable: true, configurable: false, value: {} });
+}
+if (!window.chrome.runtime) {
+	window.chrome.runtime = {
+		OnInstalledReason: { CHROME_UPDATE: 'chrome_update', INSTALL: 'install', SHARED_MODULE_UPDATE: 'shared_module_update', UPDATE: 'update' },
+		OnRestartRequiredReason: { APP_UPDATE: 'app_update', OS_UPDATE: 'os_update', PERIODIC: 'periodic' },
+		PlatformArch: { ARM: 'arm', ARM64: 'arm64', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
+		PlatformNaclArch: { ARM: 'arm', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
+		PlatformOs: { ANDROID: 'android', CROS: 'cros', LINUX: 'linux', MAC: 'mac', OPENBSD: 'openbsd', WIN: 'win' },
+		RequestUpdateCheckStatus: { THROTTLED: 'throttled', NO_UPDATE: 'no_update', UPDATE_AVAILABLE: 'update_available' },
+		get id() { return undefined; },
+		connect: function() {
+			return { name: '', sender: undefined, disconnect: function() {}, onDisconnect: { addListener: function() {}, removeListener: function() {}, hasListener: function() { return false; } }, onMessage: { addListener: function() {}, removeListener: function() {}, hasListener: function() { return false; } }, postMessage: function() { throw new Error('Attempting to use a disconnected port object'); } };
+		},
+		sendMessage: function() {
+			if (!arguments.length) throw new TypeError("chrome.runtime.sendMessage: expected at least 1 argument, got 0");
+		}
+	};
+}
+if (!window.chrome.app) {
+	window.chrome.app = { isInstalled: false, InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' }, RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' }, getDetails: function() { return null; }, getIsInstalled: function() { return false; } };
+}
+if (!window.chrome.csi) {
+	window.chrome.csi = function() { return { startE: Date.now(), onloadT: Date.now(), pageT: Math.random() * 1000 + 500, tran: 15 }; };
+}
+if (!window.chrome.loadTimes) {
+	window.chrome.loadTimes = function() {
+		var now = Date.now() / 1000;
+		return { commitLoadTime: now, connectionInfo: 'h2', finishDocumentLoadTime: now + 0.1, finishLoadTime: now + 0.2, firstPaintAfterLoadTime: 0, firstPaintTime: now + 0.05, navigationType: 'Other', npnNegotiatedProtocol: 'h2', requestTime: now - 0.5, startLoadTime: now - 0.4, wasAlternateProtocolAvailable: false, wasFetchedViaSpdy: true, wasNpnNegotiated: true };
+	};
+}
+// --- navigator.plugins ---
+try {
+	if (!navigator.plugins || !navigator.plugins.length) {
+		Object.defineProperty(navigator, 'plugins', { get: function() {
+			var arr = [{ name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format', length: 1 }, { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: '', length: 0 }, { name: 'Native Client', filename: 'internal-nacl-plugin', description: '', length: 0 }];
+			arr.item = function(i) { return arr[i] || null; };
+			arr.namedItem = function(n) { return arr.find(function(p) { return p.name === n; }) || null; };
+			arr.refresh = function() {};
+			return arr;
+		}});
+	}
+} catch (e) {}
+// --- navigator.mimeTypes ---
+try {
+	if (!navigator.mimeTypes || !navigator.mimeTypes.length) {
+		Object.defineProperty(navigator, 'mimeTypes', { get: function() {
+			var arr = [{ type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' }];
+			arr.item = function(i) { return arr[i] || null; };
+			arr.namedItem = function(n) { return arr.find(function(m) { return m.type === n; }) || null; };
+			return arr;
+		}});
+	}
+} catch (e) {}
+// --- navigator.vendor ---
+try { Object.defineProperty(navigator, 'vendor', { get: function() { return 'Google Inc.'; } }); } catch (e) {}
+// --- navigator.languages ---
+try { Object.defineProperty(navigator, 'languages', { get: function() { return ['en-US', 'en']; } }); } catch (e) {}
+// --- navigator.hardwareConcurrency ---
+try { if (navigator.hardwareConcurrency <= 2) Object.defineProperty(navigator, 'hardwareConcurrency', { get: function() { return 4; } }); } catch (e) {}
+// --- navigator.permissions ---
+try {
+	var origQuery = window.Permissions && Permissions.prototype.query;
+	if (origQuery) {
+		Permissions.prototype.query = function(params) {
+			if (params && params.name === 'notifications') return Promise.resolve({ state: Notification.permission, onchange: null });
+			return origQuery.call(this, params);
+		};
+	}
+} catch (e) {}
+// --- window.outerWidth/outerHeight ---
+try {
+	if (window.outerWidth === 0 || window.outerHeight === 0) {
+		Object.defineProperty(window, 'outerWidth', { get: function() { return window.innerWidth || 1920; } });
+		Object.defineProperty(window, 'outerHeight', { get: function() { return window.innerHeight || 1080; } });
+	}
+} catch (e) {}
+// --- document.hasFocus ---
+try { Document.prototype.hasFocus = function() { return true; }; } catch (e) {}
+// --- window.screenX/screenY (hide off-screen position) ---
+try {
+	Object.defineProperty(window, 'screenX', { get: function() { return 100; } });
+	Object.defineProperty(window, 'screenY', { get: function() { return 100; } });
+	Object.defineProperty(window, 'screenLeft', { get: function() { return 100; } });
+	Object.defineProperty(window, 'screenTop', { get: function() { return 100; } });
+} catch (e) {}
+// --- WebGL vendor/renderer ---
+try {
+	var origGetParam = WebGLRenderingContext.prototype.getParameter;
+	WebGLRenderingContext.prototype.getParameter = function(p) {
+		if (p === 37445) return 'Google Inc. (Intel)';
+		if (p === 37446) return 'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)';
+		return origGetParam.call(this, p);
+	};
+	if (typeof WebGL2RenderingContext !== 'undefined') {
+		var origGetParam2 = WebGL2RenderingContext.prototype.getParameter;
+		WebGL2RenderingContext.prototype.getParameter = function(p) {
+			if (p === 37445) return 'Google Inc. (Intel)';
+			if (p === 37446) return 'ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)';
+			return origGetParam2.call(this, p);
+		};
+	}
+} catch (e) {}
+// --- Notification.permission ---
+try { if (Notification.permission === 'denied') Object.defineProperty(Notification, 'permission', { get: function() { return 'default'; } }); } catch (e) {}
+// --- sourceurl (hides CDP injection) ---
+// Intentionally no sourceURL comment so injection scripts don't appear in devtools
+})();`;
+}
+
 /** Opens the episode page, auto-solves Turnstile via CDP, and captures the
  *  episode API response. The window stays hidden unless Turnstile needs manual
  *  intervention (shown after several failed auto-clicks). */
-function findOnMkissaNow(pageUrl, onStop) {
+async function findOnMkissaNow(pageUrl, onStop) {
 	mkLog('findOnMkissaNow called: ' + pageUrl);
+
+	// Pass the Cloudflare interstitial first, like Showbox does. The CDP solver +
+	// stealth evasions click the Turnstile checkbox on the site's challenge page.
+	// Once cf_clearance is set in the persist:mkissa session, the episode page loads
+	// without a challenge and the site's JavaScript can fetch the sources API.
+	const solved = await autoSolveSession('MKissa', pageUrl, 'persist:mkissa');
+	mkLog('auto-solve result: passed=' + solved.passed);
+
 	return new Promise((resolve) => {
 		let win = null;
 		let finished = false;
+		let stopSolver = null;
+		let mediaUrl = '';
+		let episodeAnswered = false;
 		const ses = mkissaSession();
 		ses.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, (details, cb) => {
+			if (!/\.(?:js|css|png|jpe?g|webp|svg|woff2?|ico)(?:\?|$)/i.test(details.url) || /m3u8|mp4|player|stream/i.test(details.url)) {
+				mkLog(`NET ${details.statusCode} ${details.resourceType} ${details.url.slice(0, 300)}`);
+			}
 			const headers = { ...details.responseHeaders };
 			delete headers['content-security-policy'];
 			delete headers['Content-Security-Policy'];
 			delete headers['content-security-policy-report-only'];
 			delete headers['Content-Security-Policy-Report-Only'];
 			cb({ responseHeaders: headers });
+			// Since December 2026 the episode API answers with an encrypted envelope. MKissa's
+			// own page decrypts it and plays the result in a player frame; the video element's
+			// request names the real media file. That file is fetchable with AllAnime's headers.
+			if (episodeAnswered && !mediaUrl && win && details.webContentsId === win.webContents.id &&
+				details.resourceType === 'media' && details.url.startsWith('https://') &&
+				details.statusCode >= 200 && details.statusCode < 400) {
+				mediaUrl = details.url;
+				mkLog('player media URL captured: ' + mediaUrl.slice(0, 240));
+				setTimeout(() => { if (!finished) finish({ url: mediaUrl, sources: [] }); }, 30);
+			}
 		});
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
 			mkLog('finish: url=' + (result.url || '(none)') + ' error=' + (result.error || '(none)') + ' sources=' + (result.sources ? result.sources.length : 0));
 			clearTimeout(timer);
-			if (clickInterval) clearInterval(clickInterval);
+			if (stopSolver) stopSolver();
 			ses.webRequest.onHeadersReceived(null);
 			try { if (win && !win.isDestroyed()) win.destroy(); } catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 90000);
-		let clickInterval = null;
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 60000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			win = new BrowserWindow({
-				show: false, width: 900, height: 650, title: 'AllAnime',
-				webPreferences: { partition: 'persist:mkissa', contextIsolation: false, nodeIntegration: false, backgroundThrottling: false, preload: path.join(__dirname, 'mkissa-preload.cjs') }
+				show: true, x: -32000, y: -32000, width: 1280, height: 800, title: 'AllAnime',
+				webPreferences: { partition: 'persist:mkissa', contextIsolation: false, nodeIntegration: false, backgroundThrottling: false }
 			});
 			win.setMenuBarVisibility(false);
+			win.setSkipTaskbar(true);
 			win.webContents.setAudioMuted(true);
 			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			win.on('closed', () => finish({ url: '', error: 'closed' }));
@@ -1956,12 +2581,11 @@ function findOnMkissaNow(pageUrl, onStop) {
 			const dbg = win.webContents.debugger;
 			try { dbg.attach('1.3'); } catch (e) { mkLog('debugger attach failed: ' + e.message); }
 
-			// Inject Turnstile auto-solver before any page scripts run
+			stopSolver = cfSetupCDPSolver(win.webContents);
+			dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: stealthEvasionScript() }).catch(() => {});
 			dbg.sendCommand('Page.enable').catch(e => mkLog('Page.enable failed: ' + e.message));
-			dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `(${turnstileAutoSolverSource})()` }).catch(e => mkLog('addScript failed: ' + e.message));
 
 			const pendingRequests = new Map();
-			let clickAttempts = 0;
 
 			dbg.on('message', (_e, method, params) => {
 				if (method === 'Network.requestWillBeSent') {
@@ -1971,11 +2595,13 @@ function findOnMkissaNow(pageUrl, onStop) {
 					if (url.includes('api.mkissa.net') && isEpisode) {
 						mkLog('CDP: episode request ' + params.requestId + ' method=' + (params.request?.method || '?') + ' hasCaptcha=' + (body + url).includes('captcha'));
 						pendingRequests.set(params.requestId, url);
+						episodeAnswered = true;
 					}
 				}
 				if (method === 'Network.responseReceived') {
 					if (pendingRequests.has(params.requestId)) {
 						mkLog('CDP: episode response ' + params.requestId + ' status=' + params.response?.status);
+						if (params.response?.status === 200) episodeAnswered = true;
 					}
 				}
 				if (method === 'Network.loadingFinished') {
@@ -2005,48 +2631,7 @@ function findOnMkissaNow(pageUrl, onStop) {
 			mkLog('loading episode page: ' + pageUrl);
 
 			win.loadURL(pageUrl).then(() => {
-				mkLog('episode page loaded, Turnstile auto-solver active');
-				// Periodically try to click the Turnstile widget via CDP
-				clickInterval = setInterval(async () => {
-					if (finished) return;
-					try {
-						const state = await dbg.sendCommand('Runtime.evaluate', {
-							expression: 'JSON.stringify({ token: (document.querySelector("input[name=cf-turnstile-response]") || {}).value || "", visible: !!document.querySelector(".captcha-overlay--visible"), url: location.href })',
-							returnByValue: true
-						});
-						const info = JSON.parse(state.result?.value || '{}');
-						mkLog('turnstile poll: visible=' + info.visible + ' token=' + (info.token ? info.token.length + ' chars' : 'none') + ' url=' + (info.url || ''));
-						if (info.token) {
-							mkLog('turnstile solved! Token length: ' + info.token.length);
-							return; // Page will retry the API call automatically
-						}
-						if (!info.visible) return; // No captcha dialog yet
-						clickAttempts++;
-						// After 15 failed auto-clicks, show the window for manual solving
-						if (clickAttempts === 15) {
-							mkLog('turnstile: showing window for manual solve');
-							if (win && !win.isDestroyed()) win.show();
-						}
-						// Find and click the Turnstile iframe checkbox
-						const box = await dbg.sendCommand('Runtime.evaluate', {
-							expression: `(function() {
-								var iframe = document.querySelector('[id^="cf-chl-widget"] iframe, .captcha-body iframe');
-								if (!iframe) return null;
-								var rect = iframe.getBoundingClientRect();
-								return JSON.stringify({ x: Math.round(rect.x + 25), y: Math.round(rect.y + rect.height / 2) });
-							})()`,
-							returnByValue: true
-						});
-						const coords = box.result?.value ? JSON.parse(box.result.value) : null;
-						if (coords) {
-							mkLog('turnstile click at ' + coords.x + ',' + coords.y + ' (attempt ' + clickAttempts + ')');
-							await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: coords.x, y: coords.y, button: 'left', clickCount: 1 });
-							await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: coords.x, y: coords.y, button: 'left', clickCount: 1 });
-						}
-					} catch (e) {
-						mkLog('turnstile poll error: ' + e.message);
-					}
-				}, 2000);
+				mkLog('episode page loaded (cf_clearance should be set)');
 			}).catch((err) => {
 				mkLog('loadURL error: ' + err);
 				finish({ url: '', error: 'load: ' + err.message });
@@ -2090,13 +2675,13 @@ function turnstileAutoSolverSource() {
 const movyStops = new Map();
 
 /** A Movy or Vidfast lookup (`site`), taking turns: two at once at most. `server`, `onServers`: Movy's (findOnMovyNow). */
-function findOnMovy(pageUrl, id, site, dub, server, onServers) {
+function findOnMovy(pageUrl, id, site, dub, server, onServers, onPlaylist) {
 	return new Promise((resolve) => {
 		let stopped = false;
 		let stopRunning = null;
-		movyStops.set(id, () => {
+		movyStops.set(id, checked => {
 			stopped = true;
-			if (stopRunning) return stopRunning();
+			if (stopRunning) return stopRunning(checked);
 			movyStops.delete(id);
 			resolve({ url: '', error: 'cancelled' });
 		});
@@ -2104,7 +2689,13 @@ function findOnMovy(pageUrl, id, site, dub, server, onServers) {
 			// Called off while waiting: the next one goes instead.
 			if (stopped) return void movyWaiting.shift()?.();
 			movyRunning++;
-			(site === 'allanime' ? findOnMkissaNow : site === 'rive' ? findOnRiveNow : site === 'vixsrc' ? findOnVixsrcNow : site === 'animeembed' ? findOnAnimeEmbedNow : site === 'vidfast' ? findOnVidfastNow : site === 'nfb' ? findOnNfbNow : site === 'hydrahd' ? findOnHydrahdNow : findOnMovyNow)(pageUrl, (stop) => (stopRunning = stop), dub, server, onServers).then((result) => {
+			const onStop = stop => { stopRunning = stop; };
+			const find = site === 'allanime' ? findOnMkissaNow : site === 'vixsrc' ? findOnVixsrcNow : site === 'animeembed' ? findOnAnimeEmbedNow : site === 'vidfast' ? findOnVidfastNow : site === 'nfb' ? findOnNfbNow : findOnMovyNow;
+			const lookup = site === 'rive' ? findOnRiveNow(pageUrl, onStop, onPlaylist)
+				: site === 'hydrahd' ? findOnHydrahdNow(pageUrl, onStop, onPlaylist)
+				: site === 'flixcloud' ? findOnFlixcloudNow(pageUrl, onStop, onPlaylist)
+				: find(pageUrl, onStop, dub, server, onServers);
+			lookup.then((result) => {
 				movyRunning--;
 				movyStops.delete(id);
 				resolve(result);
@@ -2476,15 +3067,16 @@ function startServer(restarted = false) {
 		}
 
 		if (message?.type === 'movy-find') {
-			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : message.site === 'vixsrc' ? 'vixsrc' : message.site === 'animeembed' ? 'animeembed' : message.site === 'nfb' ? 'nfb' : message.site === 'hydrahd' ? 'hydrahd' : 'movy';
+			const site = message.site === 'vidfast' ? 'vidfast' : message.site === 'allanime' ? 'allanime' : message.site === 'rive' ? 'rive' : message.site === 'vixsrc' ? 'vixsrc' : message.site === 'animeembed' ? 'animeembed' : message.site === 'nfb' ? 'nfb' : message.site === 'hydrahd' ? 'hydrahd' : message.site === 'flixcloud' ? 'flixcloud' : 'movy';
 			const { id, dub, server: movyServer, look } = message;
 			findOnMovy(
 				String(message.url), id, site, typeof dub === 'string' ? dub : undefined, typeof movyServer === 'string' ? movyServer : undefined,
-				look ? (servers) => server?.send({ type: 'movy-servers', id, servers }) : undefined
+				look ? (servers) => server?.send({ type: 'movy-servers', id, servers }) : undefined,
+					message.playlists ? (url, key) => server?.send({ type: 'movy-playlist', id, url, ...(key ? { key } : {}) }) : undefined
 			).then((result) => server?.send({ type: 'movy-find-result', id, ...result }));
 		}
 
-		if (message?.type === 'movy-stop') movyStops.get(message.id)?.();
+		if (message?.type === 'movy-stop') movyStops.get(message.id)?.(message.checked === true);
 
 		if (message?.type === 'solve-turnstile') {
 			solveTurnstile(String(message.url), message.timeout || 60000, window, message.autoSolve !== false)
@@ -2933,7 +3525,7 @@ function startServer(restarted = false) {
 		if (message?.type === 'site-page-hurry') hurrySitePage(String(message.url));
 
 		if (message?.type === 'site-page-fetch') {
-			const answer = await fetchFromSitePage(String(message.baseUrl), String(message.url), message.headers ?? {}, message.method, message.body, message.autoSolve).catch((e) => ({ status: 0, body: '', challenged: false, error: e?.message || String(e) }));
+			const answer = await fetchFromSitePage(String(message.baseUrl), String(message.url), message.headers ?? {}, message.method, message.body, message.autoSolve, Boolean(message.binary)).catch((e) => ({ status: 0, body: '', challenged: false, error: e?.message || String(e) }));
 			try {
 				server.send({ type: 'site-page-fetch-result', id: message.id, ...answer });
 			} catch {}
@@ -2952,7 +3544,7 @@ function startServer(restarted = false) {
 				const cookies = await ses.cookies.get({ name: 'cf_clearance' }).catch(() => []);
 				const now = Date.now() / 1000;
 				const valid = cookies.filter(c => !c.expirationDate || c.expirationDate > now).map(c => ({ domain: c.domain, value: c.value }));
-				server.send({ type: 'site-clearance-cookies-result', id: message.id, cookies: valid });
+				server.send({ type: 'site-clearance-cookies-result', id: message.id, cookies: valid, userAgent: ses.getUserAgent() });
 			} catch {
 				server.send({ type: 'site-clearance-cookies-result', id: message.id, cookies: [] });
 			}
@@ -3321,14 +3913,14 @@ function waitForServer(timeoutMs = 20000) {
  */
 /**
  * A request made by another site's own player inside a Catalog page (YouTube's for a title page's
- * trailer; NFB's and ARTE's, officialPlayers.cjs), or for one, or to the Library of Congress, which
+ * trailer), or for one, or to the Library of Congress, which
  * lets any page play its films. The rules below give every outside XHR Febbox's Referer and Origin
  * and a wildcard CORS answer so streams play; these need neither and are left as they are.
  * (Hope's "This video is unavailable" on 2026-12-03 was the channel refusing other sites, the
  * same in a plain browser: TitleTrailer.svelte moves to the next trailer for that.)
  */
 function fromSitePlayer(details) {
-	const itsOwn = (address) => /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com|nfb\.ca|arte\.tv|loc\.gov)\//i.test(address || '');
+	const itsOwn = (address) => /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtube-nocookie\.com|nfb\.ca|arte\.tv|loc\.gov|beta\.cno\.to|flixcloud\.cc|www\.animegg\.org)\//i.test(address || '');
 	let frameUrl = '';
 	try {
 		frameUrl = details.frame?.url || '';
@@ -3383,7 +3975,7 @@ function createWindow() {
 			nodeIntegration: false,
 			contextIsolation: true,
 			webviewTag: true,
-			preload: discordPreload,
+			preload: path.join(__dirname, 'discordPreload.cjs'),
 			backgroundThrottling: true
 		}
 	});
@@ -3403,7 +3995,6 @@ function createWindow() {
 	});
 	addTextMenu(window.webContents);
 	escapeInFullscreen(window);
-	watchOfficialPlayers(window);
 	attachTwitchGuests(window.webContents);
 	window.loadURL(ORIGIN);
 
