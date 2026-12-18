@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import '$lib/arcade-game.css';
 	import GameSwitcher from '$lib/GameSwitcher.svelte';
 	import FriendTopScore from '$lib/FriendTopScore.svelte';
@@ -413,11 +414,11 @@
 						</div>
 						<button type="button" class="arcade-submit" disabled={sending || !suggestions[highlighted]} onclick={() => send(suggestions[highlighted])}>
 							Submit guess
-							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16v9H4zM4 11l-1-4 16-4 1 4zM7 6l3 3m3-5 3 4M4 14h16"/></svg>
+							<Icon name="clapperboard" size="1rem" />
 						</button>
 						<button type="button" class="ghost" disabled={sending} onclick={() => send(null)}>
 							{play.tries.length === data.frames - 1 ? 'Give up' : 'Reveal next frame'}
-							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><circle cx="11" cy="7" r="1.4"/><circle cx="7" cy="13" r="1.4"/><circle cx="15" cy="13" r="1.4"/><path d="M11 19h10"/></svg>
+							<Icon name="film" size="1rem" />
 						</button>
 					</div>
 				{/if}
@@ -686,15 +687,6 @@
 	.leader span:nth-child(2) { animation-delay: .35s !important; }
 	.leader span:nth-child(3) { animation-delay: .7s !important; }
 	@keyframes count { from { opacity: 1; } to { opacity: 0; } }
-	.projection-icon {
-		width: 1rem;
-		height: 1rem;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.5;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
 	/* A frame that didn't load after two more tries. */
 	.frame-failed {
 		position: absolute;

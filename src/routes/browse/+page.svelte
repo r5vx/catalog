@@ -17,6 +17,7 @@
 </script>
 
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { tick, untrack } from 'svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -883,7 +884,7 @@
 										else if (isIncNow) nextExc = [...nextExc, g];
 										setParams({ genre: '', genres: nextInc.join(','), xgenres: nextExc.join(',') });
 									}}>
-									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{g}
+									{#if isInc}<span class="tri-mark"><Icon name="plus" size="1em" /></span>{:else if isExc}<span class="tri-mark"><Icon name="x" size="1em" /></span>{/if}{g}
 								</button>
 							{/each}
 						{:else}
@@ -901,7 +902,7 @@
 										else if (isIncNow) nextExc = [...nextExc, g.value];
 										setParams({ genre: '', genres: nextInc.join(','), xgenres: nextExc.join(',') });
 									}}>
-									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{g.label}
+									{#if isInc}<span class="tri-mark"><Icon name="plus" size="1em" /></span>{:else if isExc}<span class="tri-mark"><Icon name="x" size="1em" /></span>{/if}{g.label}
 								</button>
 							{/each}
 						{/if}
@@ -926,7 +927,7 @@
 								<button type="button" class="tri-chip" class:inc={isInc} class:exc={isExc}
 									title={isInc ? `Including ${t} (click to exclude)` : isExc ? `Excluding ${t} (click to clear)` : `Include ${t}`}
 									onclick={() => cycleChip(t, 'tags', 'xtags', comics.tags, comics.excludeTags)}>
-									{#if isInc}<span class="tri-mark">+</span>{:else if isExc}<span class="tri-mark">✕</span>{/if}{t}
+									{#if isInc}<span class="tri-mark"><Icon name="plus" size="1em" /></span>{:else if isExc}<span class="tri-mark"><Icon name="x" size="1em" /></span>{/if}{t}
 								</button>
 							{/each}
 						</div>

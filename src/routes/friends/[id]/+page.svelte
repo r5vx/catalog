@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -1342,7 +1343,7 @@
 				onkeydown={nudgeSong}
 			>
 				<span class="song-grab-tag">
-					<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></svg>
+					<Icon name="grip" size={13} />
 					{t('Drag to move')}
 				</span>
 			</button>
@@ -1441,52 +1442,52 @@
 		<div class="action-bar" bind:this={actionBarBox} style:margin-top={songLayout.push ? `${songLayout.push}px` : undefined}>
 			{#if person.me}
 				<button type="button" class="pill-btn primary" disabled={editing} onclick={startEditing}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+					<Icon name="pencil-line" size={15} />
 					{editing ? t('Editing profile') : t('Edit profile')}
 				</button>
 				{#if !person.hidden}
 					<a class="pill-btn" href="/friends/{person.id}/library">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+						<Icon name="layout-grid" size={15} />
 						{t('My library as friends see it')}
 					</a>
 				{/if}
 				{#each data.years as year (year)}
 					<a class="pill-btn" href="/wrapped?year={year}">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg>
+						<Icon name="calendar" size={15} />
 						{year} Wrapped
 					</a>
 				{/each}
 			{:else}
 				{#if !person.hidden}
 					<a class="pill-btn primary" href="/friends/{person.id}/library">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+						<Icon name="layout-grid" size={15} />
 						{t('Library')}
 					</a>
 				{/if}
 				{#if person.watching?.room}
 					<button type="button" class="pill-btn primary" onclick={watchAlong}>
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+						<Icon name="play" size={15} />
 						{t('Watch along')}
 					</button>
 				{/if}
 				<a class="pill-btn" href="/messages?with={person.id}">
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+					<Icon name="message-square" size={15} />
 					{t('Messages')}
 				</a>
 				<button type="button" class="pill-btn" onclick={() => openChat({ id: person.id, name: person.name })}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+					<Icon name="message-circle" size={15} />
 					{t('Whisper')}
 				</button>
 				{#if look?.appLook && !look.appLook.closed}
 				<button type="button" class="pill-btn" onclick={tryTheirLook}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/></svg>
+					<Icon name="palette" size={15} />
 					{t('Try their look')}
 				</button>
 				{/if}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div class="more-wrap" onclick={(e) => e.stopPropagation()}>
 					<button type="button" class="pill-btn icon-only" aria-label="More friend actions" aria-expanded={moreMenuOpen} onclick={() => (moreMenuOpen = !moreMenuOpen)}>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+						<Icon name="more" size={16} />
 					</button>
 					{#if moreMenuOpen}
 						<div class="more-menu" role="menu">
@@ -1494,7 +1495,7 @@
 								{t('Set nickname')}
 							</button>
 							<button type="button" role="menuitemcheckbox" aria-checked={profileAutoPlay} class="check-item" onclick={() => { moreMenuOpen = false; setProfileAutoPlay(!profileAutoPlay); }}>
-								<span class="check-box" aria-hidden="true">{#if profileAutoPlay}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>
+								<span class="check-box" aria-hidden="true">{#if profileAutoPlay}<Icon name="check" size={12} />{/if}</span>
 								{t('Play theme songs when a profile opens')}
 							</button>
 							<button type="button" role="menuitem" class="danger" onclick={() => { moreMenuOpen = false; removing = true; }}>
@@ -1718,10 +1719,10 @@
 								{#if songPreviewLoading === pkey}
 									{t('Loading…')}
 								{:else if songPreviewKey === pkey}
-									<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+									<Icon name="stop" size={12} filled />
 									{t('Stop')}
 								{:else}
-									<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.8c0-1 1.1-1.6 1.9-1.1l10.6 7.2c.8.5.8 1.7 0 2.2L8.9 20.3c-.8.5-1.9-.1-1.9-1.1V4.8Z" /></svg>
+									<Icon name="play" size={12} filled />
 									{t('Preview')}
 								{/if}
 							</button>
@@ -1815,7 +1816,7 @@
 						</div>
 					{/if}
 					<div class="song-search-bar">
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+						<Icon name="search" size={16} />
 						<input
 							type="search"
 							bind:value={songQuery}
@@ -1836,7 +1837,7 @@
 									<button type="button" class="song-thumb-btn" title={isPlaying ? 'Stop preview' : 'Preview song'} onclick={() => void toggleSongPreview(s)}>
 										{#if s.art}<img src={s.art} alt="" class="song-thumb" />{/if}
 										<span class="thumb-overlay" class:visible={isPlaying}>
-											{#if songPreviewLoading === skey}…{:else if isPlaying}❚❚{:else}▶{/if}
+											{#if songPreviewLoading === skey}…{:else if isPlaying}<Icon name="pause" size={12} filled />{:else}<Icon name="play" size={12} filled />{/if}
 										</span>
 									</button>
 									<div class="song-info">
@@ -1996,7 +1997,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.total}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+					<Icon name="eye" />
 				</div>
 				<span>{t('watched')}</span>
 				<div class="count-bar"><i style="width: {person.counts.total ? 100 : 0}%"></i></div>
@@ -2004,7 +2005,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.films}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /></svg>
+					<Icon name="film" />
 				</div>
 				<span>{t('films')}{#if person.counts.total}{` · ${shareOf(person.counts.films)}%`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.films)}%"></i></div>
@@ -2012,7 +2013,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.shows}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M8 21h8M9 2l3 4 3-4" /></svg>
+					<Icon name="tv" />
 				</div>
 				<span>{t('shows')}{#if person.counts.total}{` · ${shareOf(person.counts.shows)}%`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.shows)}%"></i></div>
@@ -2020,7 +2021,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.rated}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z" /></svg>
+					<Icon name="star" />
 				</div>
 				<span>{t('rated')}{#if stats?.avg != null}{` · ${t('avg')} ${stats.avg.toFixed(1)}`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.rated)}%"></i></div>
@@ -2127,7 +2128,7 @@
 									title={other.asked ? t('Accept friend request') : t('Add friend')}
 									aria-label={other.asked ? `${t('Accept friend request')}: ${other.name}` : `${t('Add friend')}: ${other.name}`}
 									onclick={() => ask(other)}
-								>{other.asked ? '✓' : '+'}</button>
+								><Icon name={other.asked ? 'check' : 'plus'} size={14} /></button>
 							{/if}
 						{/if}
 					</li>
@@ -2558,7 +2559,7 @@
 		background: var(--paper);
 		border: 1px solid var(--rule);
 	}
-	.song-search-bar svg { color: var(--ink-soft); flex-shrink: 0; }
+	.song-search-bar :global(svg) { color: var(--ink-soft); flex-shrink: 0; }
 	.song-search-bar input {
 		flex: 1;
 		min-width: 0;
@@ -3001,7 +3002,7 @@
 		gap: 8px;
 	}
 
-	.count-top svg {
+	.count-top :global(svg) {
 		flex: none;
 		width: 18px;
 		height: 18px;

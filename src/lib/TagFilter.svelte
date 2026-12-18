@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { nameMatches } from './searchKey';
 
@@ -188,7 +189,7 @@
 			<li>
 				<button type="button" onclick={() => onyearchange?.('', '')} title="Remove year filter">
 					{yearFrom && yearTo ? `${yearFrom}–${yearTo}` : yearFrom ? `From ${yearFrom}` : `To ${yearTo}`}
-					<span aria-hidden="true">×</span>
+					<span aria-hidden="true"><Icon name="x" size="1em" inline /></span>
 				</button>
 			</li>
 		{/if}
@@ -196,7 +197,7 @@
 			<li>
 				<button type="button" onclick={() => toggle(tag.id)} title="Remove this filter">
 					{tag.name}
-					<span aria-hidden="true">×</span>
+					<span aria-hidden="true"><Icon name="x" size="1em" inline /></span>
 				</button>
 			</li>
 		{/each}

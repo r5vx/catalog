@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon, { type IconName } from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import { afterNavigate, goto, pushState } from '$app/navigation';
 	import { startTvNav, tvBack, tvFocus, MENU_SCREENS } from '$lib/tvNav';
@@ -23,6 +24,19 @@
 	/** A poster's menu is open: everything else is out of reach until it closes. */
 	let menuOpen = $state(false);
 
+	/** The picture for each menu entry (src/lib/Icon.svelte). */
+	const TV_ICON: Record<string, IconName> = {
+		search: 'search',
+		home: 'home',
+		calendar: 'calendar',
+		movie: 'film',
+		library: 'library',
+		friends: 'users',
+		live: 'tv',
+		twitch: 'video',
+		games: 'gamepad',
+		youtube: 'square-play'
+	};
 	const MENU = [
 		{ href: '/tv/search', label: 'Search', icon: 'search' },
 		{ href: '/tv', label: 'Library', icon: 'home' },
@@ -120,36 +134,7 @@
 		</a>
 		{#each MENU as item (item.href)}
 			<a href={item.href} class="tv-nav-item" data-tv-item aria-current={here(item.href) ? 'page' : undefined}>
-				<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-					{#if item.icon === 'search'}
-						<circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" />
-					{:else if item.icon === 'home'}
-						<path d="M3 11 12 4l9 7" /><path d="M5.5 9.5V20h13V9.5" />
-					{:else if item.icon === 'calendar'}
-						<rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 11h18" />
-					{:else if item.icon === 'movie'}
-						<rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 9h18M8 5v4M16 5v4" />
-					{:else if item.icon === 'library'}
-						<path d="M5 4v16M10 4v16M15 4.5l4.5 15" />
-					{:else if item.icon === 'friends'}
-						<!-- Two people. -->
-						<circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6" /><circle cx="17" cy="9" r="2.6" /><path d="M16 14.2c2.9.2 5 2.4 5 5.3" />
-					{:else if item.icon === 'live'}
-						<!-- An aerial on a screen. -->
-						<rect x="3" y="8" width="18" height="12" rx="2" /><path d="M8 3l4 5 4-5" />
-					{:else if item.icon === 'twitch'}
-						<path d="M4 3h17v12l-5 4h-5l-4 3v-3H4z M11 7v6 M16 7v6" />
-					{:else if item.icon === 'games'}
-						<path d="M7 7h10c2 0 3 1 3.5 3l1 5c.5 3-2 4-4 2l-2-2h-7l-2 2c-2 2-4.5 1-4-2l1-5C4 8 5 7 7 7Z M7.5 10v4m-2-2h4m6.5-1h.1m2 2h.1" />
-					{:else if item.icon === 'youtube'}
-						<!-- A play button. -->
-						<rect x="2.5" y="5.5" width="19" height="13" rx="4" /><path d="M10 9.2v5.6l4.8-2.8Z" />
-					{:else}
-						<!-- A gear. -->
-						<circle cx="12" cy="12" r="3" />
-						<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-					{/if}
-				</svg>
+				<Icon name={TV_ICON[item.icon] ?? 'settings'} class="icon" />
 				<span class="label">{item.label}{#if item.href === '/tv/new'} <ThisWeekDot />{/if}</span>
 			</a>
 		{/each}
@@ -305,7 +290,7 @@
 		white-space: nowrap;
 	}
 
-	.icon {
+	.tv-nav-item :global(.icon) {
 		width: 2.3vw;
 		height: 2.3vw;
 		flex: none;

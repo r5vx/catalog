@@ -4,6 +4,7 @@
 	One click puts a title in or takes it out; Enter in the search adds the first one found.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { scale } from 'svelte/transition';
@@ -213,7 +214,7 @@
 					<span class="pick-none" data-no-translate>{item.title}</span>
 				{/if}
 				<span class="pick-mark" aria-hidden="true">
-					<svg viewBox="0 0 24 24">{#if on}<path d="M5 12.5l4.5 4.5L19 7.5" />{:else}<path d="M12 5v14M5 12h14" />{/if}</svg>
+					<Icon name={on ? 'check' : 'plus'} size={14} strokeWidth={2.6} style="stroke: #fff" />
 				</span>
 				{#if first && !on}<kbd class="pick-enter">Enter</kbd>{/if}
 			</span>
@@ -253,7 +254,7 @@
 					{/if}
 					{#if ranked}<span class="so-far-number tabular">{i + 1}</span>{/if}
 					<button type="button" class="so-far-out" aria-label="Remove from this list" title="Remove from this list" onclick={() => ontoggle(title)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+						<Icon name="x" size={14} strokeWidth={2.6} style="stroke: #fff" />
 					</button>
 				</li>
 			{/each}
@@ -409,15 +410,6 @@
 			opacity: 1;
 		}
 	}
-	svg {
-		width: 14px;
-		height: 14px;
-		fill: none;
-		stroke: #fff;
-		stroke-width: 2.6;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
 
 	/* Where to pick from: words with a line under the chosen one, as on Browse. */
 	.from {
@@ -538,7 +530,7 @@
 	.pick.on .pick-mark {
 		background: var(--accent);
 	}
-	.pick.on .pick-mark svg {
+	.pick.on .pick-mark :global(svg) {
 		stroke: var(--accent-ink);
 	}
 	.pick-enter {

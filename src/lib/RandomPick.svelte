@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
@@ -227,14 +228,7 @@
 
 <!-- Brighter than the buttons around it, so it's noticed (owner: "just a grey box no one will pay attention to"). -->
 {#snippet dice()}
-	<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
-		<rect x="3.5" y="3.5" width="17" height="17" rx="4" />
-		<circle cx="8.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
-		<circle cx="15.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
-		<circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
-		<circle cx="8.5" cy="15.5" r="1.3" fill="currentColor" stroke="none" />
-		<circle cx="15.5" cy="15.5" r="1.3" fill="currentColor" stroke="none" />
-	</svg>
+	<Icon name="dice" size={17} />
 {/snippet}
 
 <button type="button" class="random-button" onclick={openWindow}>
@@ -247,7 +241,7 @@
 	<div class="shade" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && close()}>
 		<div class="window" role="dialog" aria-modal="true" aria-label="Random" style:--tier={tier}>
 			<button type="button" class="close" onclick={close} aria-label="Close">
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+				<Icon name="x" size={18} />
 			</button>
 
 			<div class="stage" class:revealed={phase === 'opening' || phase === 'shown'}>
@@ -323,7 +317,7 @@
 								<a href={link(pick)} class="title" onclick={close} data-no-translate>{pick.title}</a>
 								<span class="meta">
 									{pick.year ?? ''}{pick.kind ? ` · ${pick.kind}` : ''}
-									{#if pick.externalRating}<span class="score">★ {pick.externalRating.toFixed(1)}</span>{/if}
+									{#if pick.externalRating}<span class="score"><Icon name="star" size="1em" filled inline /> {pick.externalRating.toFixed(1)}</span>{/if}
 								</span>
 								{#if pick.overview}<p class="overview" data-no-translate>{pick.overview}</p>{/if}
 								<div class="row">
@@ -412,7 +406,7 @@
 		transform: translateY(-1px);
 		box-shadow: 0 5px 16px -4px color-mix(in srgb, var(--accent) 80%, transparent);
 	}
-	.random-button:hover svg {
+	.random-button:hover :global(svg) {
 		animation: tumble 0.6s ease;
 	}
 	.random-button:focus-visible {
@@ -506,7 +500,7 @@
 		filter: drop-shadow(0 0 18px color-mix(in srgb, var(--box) 45%, transparent));
 	}
 
-	.crate:hover:not(:disabled) svg {
+	.crate:hover:not(:disabled) :global(svg) {
 		transform: scale(1.05) rotate(-2deg);
 	}
 
@@ -514,7 +508,7 @@
 		cursor: default;
 	}
 
-	.crate svg {
+	.crate :global(svg) {
 		width: 100%;
 		height: 100%;
 		overflow: visible;
@@ -564,7 +558,7 @@
 		animation: none;
 	}
 
-	.crate.shaking svg {
+	.crate.shaking :global(svg) {
 		animation: shake 0.32s linear infinite;
 	}
 
@@ -959,7 +953,7 @@
 		.shade,
 		.window,
 		.crate,
-		.crate svg,
+		.crate :global(svg),
 		.crate .lid,
 		.prize,
 		.rays,

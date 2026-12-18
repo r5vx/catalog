@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { readableLogo } from '$lib/readableLogo';
@@ -36,8 +37,8 @@
 				<div class="logo-title-row">
 					<img class="title-logo" src={logo.replace('/t/p/original/', '/t/p/w500/')} alt={title} data-logo-wait use:readableLogo={{ src: logo }} />
 					<button type="button" class="copy-title-btn" onclick={copyTitle} title="Copy title: {title}" aria-label="Copy title">
-						{#if copiedTitle}Copied{:else}<span data-no-translate>{title}</span>{/if}
-						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+						{#if copiedTitle}Copied{/if}
+						<Icon name="copy" size={14} />
 					</button>
 				</div>
 			{:else}<h1 data-no-translate>{title}</h1>{/if}

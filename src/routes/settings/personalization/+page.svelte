@@ -1443,24 +1443,12 @@
 </section>
 
 <section>
-	<div class="head"><h2>Ratings</h2></div>
-	<p class="muted">Your ratings are out of 10 either way.</p>
-
-	<div class="layout-options">
-		<button type="button" class="layout-card" class:picked={ratingStars === 5} onclick={() => chooseRatingStars(5)}>
-			<span class="star-preview" aria-hidden="true">
-				{#each [1, 2, 3, 4, 5] as n (n)}<svg viewBox="0 0 24 24" class:half={n === 5}><path d={STAR} /></svg>{/each}
-			</span>
-			<span class="layout-label">5 stars</span>
-			<span class="layout-desc faint">4½ stars is 9</span>
-		</button>
-		<button type="button" class="layout-card" class:picked={ratingStars === 10} onclick={() => chooseRatingStars(10)}>
-			<span class="star-preview ten" aria-hidden="true">
-				{#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as n (n)}<svg viewBox="0 0 24 24" class:half={n === 9} class:off={n === 10}><path d={STAR} /></svg>{/each}
-			</span>
-			<span class="layout-label">10 stars</span>
-			<span class="layout-desc faint">8½ stars is 8.5</span>
-		</button>
+	<div class="head"><h2>Browse</h2></div>
+	<div class="setting-list">
+		<SettingRow title="Heading style" hint="Choose a visual style for Browse tab headings, or turn styling off with Plain.">
+			<SelectMenu align="right" ariaLabel="Browse tab heading style" value={browseHeadingStyle} options={headingStyleOptions} onchange={setBrowseHeadingStyle} />
+		</SettingRow>
+		<SettingToggle title="Allow 18+ content (erotica & adult titles) in Browse." checked={allowAdultFilter} onchange={setAllowAdultFilter} />
 	</div>
 </section>
 
@@ -2560,37 +2548,6 @@
 		padding-inline: 12px;
 		text-align: center;
 		transition: border-color 0.14s ease, background 0.14s ease;
-	}
-
-	/* The Ratings choice's little stars (the star colour is --star in src/app.css). */
-	.star-preview {
-		display: flex;
-		gap: 2px;
-		height: 60px;
-		align-items: center;
-	}
-
-	.star-preview svg {
-		width: 18px;
-		height: 18px;
-		fill: var(--star);
-		stroke: var(--star);
-		stroke-width: 1.4;
-		stroke-linejoin: round;
-	}
-
-	.star-preview.ten svg {
-		width: 12px;
-		height: 12px;
-	}
-
-	.star-preview svg.half {
-		fill: color-mix(in srgb, var(--star) 45%, transparent);
-	}
-
-	.star-preview svg.off {
-		fill: none;
-		stroke: var(--ink-faint);
 	}
 
 	.layout-card.picked {

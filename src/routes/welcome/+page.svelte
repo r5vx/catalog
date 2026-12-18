@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PosterWall from '$lib/PosterWall.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
@@ -35,7 +36,7 @@
 
 <main class="welcome">
 	<div class="language" data-no-translate>
-		<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" /></svg>
+		<Icon name="globe" size={16} />
 		<SelectMenu options={languageOptions} value={prefs.app} ariaLabel="Language" onchange={(code) => void pickLanguage(code)} />
 	</div>
 	<div class="column">
@@ -69,7 +70,7 @@
 
 			<form method="POST" action="?/saveKey" class="key-row">
 				<label class="key-box">
-					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2" /></svg>
+					<Icon name="key" size={18} />
 					<input type="password" name="tmdbApiKey" placeholder="Paste your key" autocomplete="off" aria-label="TMDB key" />
 				</label>
 				<button type="submit" class="start">Start</button>

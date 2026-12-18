@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { readableLogo } from '$lib/readableLogo';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
@@ -343,7 +344,7 @@
 					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode, tmdb: data.source === 'tmdb' ? data.id : undefined })}
 					onblur={watchWarm.stop}
 				>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
+					<Icon name="play" filled />
 					{resumeLabel}
 				</a>
 				<!-- Part-way through: this episode (or film) again from its start. Before, the only way was to drag the bar back once it had loaded. -->
@@ -449,7 +450,7 @@
 				{/if}
 				{#if more.length}
 					<button type="button" class="more-tile" data-tv-item onclick={toggleWatched}>
-						<span class="tile-face">{showWatched ? '✓' : '–'}</span><span>{showWatched ? 'Hide watched' : 'Show watched'}</span>
+						<span class="tile-face"><Icon name={showWatched ? 'check' : 'minus'} size="1em" /></span><span>{showWatched ? 'Hide watched' : 'Show watched'}</span>
 					</button>
 				{/if}
 			</TvRow>
@@ -594,7 +595,7 @@
 		transition: transform 0.12s ease;
 	}
 
-	.button svg {
+	.button :global(svg) {
 		width: 1.8vw;
 		height: 1.8vw;
 		fill: currentColor;

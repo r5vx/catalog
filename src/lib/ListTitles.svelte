@@ -4,6 +4,7 @@
 	the same on a phone or with a controller.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { flip } from 'svelte/animate';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -137,7 +138,7 @@
 					{/if}
 					{#if numbers?.has(item.key)}<span class="number tabular">{numbers.get(item.key)}</span>{/if}
 					{#if item.watched}
-						<span class="seen-mark" role="img" aria-label={manga(item) ? 'Read' : 'Watched'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
+						<span class="seen-mark" role="img" aria-label={manga(item) ? 'Read' : 'Watched'}><Icon name="check" /></span>
 					{/if}
 				</span>
 				<span class="name" data-no-translate>{item.title}</span>
@@ -237,7 +238,7 @@
 		border-radius: 50%;
 		background: var(--good);
 	}
-	.seen-mark svg {
+	.seen-mark :global(svg) {
 		width: 15px;
 		height: 15px;
 		fill: none;

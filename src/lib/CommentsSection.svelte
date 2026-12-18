@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import { shownName } from '$lib/profanity';
@@ -208,7 +209,7 @@
 
 	{#if promptRating && effectiveRating}
 		<div class="cs-prompt">
-			<span>You rated this <strong>★ {effectiveRating}</strong> — share a quick thought?</span>
+			<span>You rated this <strong><Icon name="star" size="1em" filled inline /> {effectiveRating}</strong> — share a quick thought?</span>
 		</div>
 	{/if}
 
@@ -225,7 +226,7 @@
 				{#if replyTo}
 					<div class="cs-reply-banner">
 						<span>Replying to <strong>{replyTo.name}</strong></span>
-						<button type="button" onclick={() => (replyTo = null)} aria-label="Cancel reply">×</button>
+						<button type="button" onclick={() => (replyTo = null)} aria-label="Cancel reply"><Icon name="x" size={14} /></button>
 					</div>
 				{/if}
 				<textarea
@@ -243,7 +244,7 @@
 						</button>
 						{#if effectiveRating}
 							<button type="button" class="cs-chip" class:on={includeRating} onclick={() => (includeRating = !includeRating)}>
-								★ {effectiveRating}
+								<Icon name="star" size="1em" filled inline /> {effectiveRating}
 							</button>
 						{/if}
 					</div>
@@ -275,7 +276,7 @@
 						<div class="cs-meta">
 							<strong class="cs-name" data-no-translate>{c.name}</strong>
 							<span class="cs-badge catalog" title="Catalog member">★ Catalog</span>
-							{#if c.rating}<span class="cs-score">★ {c.rating}</span>{/if}
+							{#if c.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {c.rating}</span>{/if}
 							<span class="cs-time">{timeAgo(c.at)}</span>
 						</div>
 						{#if c.spoiler && !revealed[c.id]}
@@ -366,7 +367,7 @@
 							<div class="cs-meta">
 								<strong class="cs-name">{w.author}</strong>
 								<span class="cs-badge web">{w.source}</span>
-								{#if w.rating}<span class="cs-score">★ {w.rating}/10</span>{/if}
+								{#if w.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {w.rating}/10</span>{/if}
 								<span class="cs-time">{timeAgo(w.at)}</span>
 							</div>
 							<p class="cs-text" data-no-translate>{isLong && !isOpen ? w.body.slice(0, 360) + '…' : w.body}</p>

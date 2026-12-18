@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Moving and zooming a picture in its frame, as Discord does: drag it to move it, the slider (or
 	 * the mouse wheel) to zoom, Reset to put it back. `fit` (src/lib/pictureFit.ts) is what's
@@ -71,9 +72,9 @@
 		<div class="picture" style="background-image: url('{src}'); {fitStyle(fit)}"></div>
 	</div>
 	<div class="controls" style:width="{width}px">
-		<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+		<Icon name="zoom-out" size={14} />
 		<input type="range" min="1" max={MAX_ZOOM} step="0.01" bind:value={fit.zoom} onchange={() => onchange?.(fit)} aria-label="Zoom" />
-		<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="3" /></svg>
+		<Icon name="zoom-in" size={20} />
 	</div>
 	<div class="row">
 		<span class="faint small">Drag to move</span>

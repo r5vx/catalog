@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Avatar from '$lib/Avatar.svelte';
 
 	let {
@@ -83,10 +84,8 @@
 </script>
 
 <span class="rec-wrap" bind:this={wrapEl}>
-	<button type="button" class="rec-btn" onclick={() => void toggle()} title="Recommend to a friend" aria-label="Recommend to a friend">
-		<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<path d="M22 2 11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-		</svg>
+	<button type="button" class="title-action" class:active={open} onclick={() => void toggle()} title="Recommend to a friend" aria-label="Recommend to a friend">
+		<Icon name="send" />
 		<span>Recommend</span>
 	</button>
 
@@ -94,7 +93,7 @@
 		<div class="rec-pop" role="dialog" aria-label="Recommend to a friend">
 			<div class="rec-head">
 				<strong>Recommend to a friend</strong>
-				<button type="button" class="rec-x" onclick={() => (open = false)} aria-label="Close">×</button>
+				<button type="button" class="rec-x" onclick={() => (open = false)} aria-label="Close"><Icon name="x" size={14} /></button>
 			</div>
 			<input type="text" class="rec-note" maxlength="200" placeholder="Add a short note (optional)…" bind:value={note} />
 			{#if loading}

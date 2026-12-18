@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { goto } from '$app/navigation';
 	import type { PageData } from './$types';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -87,7 +88,7 @@
 		{#if data.profiles.length < 8 && !adding}
 			<button type="button" class="person" onclick={() => (adding = true)} oncontextmenu={addMenu}>
 				<span class="face add" aria-hidden="true">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+					<Icon name="plus" />
 				</span>
 				<span class="name soft">Add profile</span>
 				<span class="watching"></span>
@@ -220,7 +221,7 @@
 		border: 2px dashed var(--rule-firm);
 	}
 
-	.face.add svg {
+	.face.add :global(svg) {
 		width: 34%;
 		height: 34%;
 	}

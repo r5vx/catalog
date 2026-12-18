@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, untrack, tick } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -419,15 +420,15 @@
 			</div>
 			<div class="tools">
 				<a class="tool secondary" href="/messages">
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v11H9.5L5 20v-3.5H4z" /></svg>
+					<Icon name="message-square" />
 					<span>{t('Messages')}</span>
 					{#if chat.unread}<span class="badge">{chat.unread}</span>{/if}
 				</a>
 				<button type="button" class="tool icon" class:turning={refreshing} onclick={refresh} disabled={refreshing} title={t('Refresh')} aria-label={t('Refresh')}>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.3 6.1M20 5v6.5h-6.5" /></svg>
+					<Icon name="rotate-cw" />
 				</button>
 				<button type="button" class="tool primary" class:open={adding} onclick={openAdding} aria-expanded={adding}>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+					<Icon name="plus" />
 					<span>{t('Add a friend')}</span>
 				</button>
 			</div>
@@ -536,7 +537,7 @@
 											<button type="button" class="friend-btn quiet" onclick={() => openChat(friend)}>{t('Messages')}</button>
 										{/if}
 									{/if}
-									<button type="button" class="icon-action" onclick={(event) => { event.stopPropagation(); friendMenu(event, friend); }} title={t('More')} aria-label={t('More')} aria-haspopup="menu">⋯</button>
+									<button type="button" class="icon-action" onclick={(event) => { event.stopPropagation(); friendMenu(event, friend); }} title={t('More')} aria-label={t('More')} aria-haspopup="menu"><Icon name="more" size={16} /></button>
 								</div>
 							</div>
 							{#if around(friend) && watching}
@@ -786,7 +787,7 @@
 		opacity: 0.55;
 		cursor: default;
 	}
-	.tool svg {
+	.tool :global(svg) {
 		width: 18px;
 		height: 18px;
 		fill: none;
@@ -795,7 +796,7 @@
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
-	.tool.turning svg {
+	.tool.turning :global(svg) {
 		animation: turn 0.8s linear infinite;
 	}
 	@keyframes turn {
@@ -1228,14 +1229,14 @@
 		cursor: pointer;
 		transition: background 0.14s ease, border-color 0.14s ease;
 	}
-	.tool svg { width: 16px; height: 16px; }
+	.tool :global(svg) { width: 16px; height: 16px; }
 	.tool:hover { border-color: var(--rule-firm); background: var(--surface-2); color: var(--ink); }
 	.tool.icon { width: 36px; padding: 0; color: var(--ink-soft); }
 	.tool.icon:hover { color: var(--ink); }
 	.tool.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 650; }
 	.tool.primary:hover { border-color: var(--accent); background: var(--accent); filter: brightness(1.06); }
 	.tool:disabled { opacity: 0.55; cursor: default; }
-	.tool.turning svg { animation: turn 0.8s linear infinite; }
+	.tool.turning :global(svg) { animation: turn 0.8s linear infinite; }
 
 	.friend-btn {
 		min-height: 34px;

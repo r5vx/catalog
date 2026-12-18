@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	/** PIN lock: one card with its state, and the PIN box (to set, change or remove it). */
@@ -9,7 +10,7 @@
 <section class="card">
 	<div class="head">
 		<span class="lock" class:on={data.pinSet} aria-hidden="true">
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" />{#if data.pinSet}<path d="M8 11V8a4 4 0 0 1 8 0v3" />{:else}<path d="M8 11V8a4 4 0 0 1 7.5-2" />{/if}</svg>
+			<Icon name={data.pinSet ? 'lock' : 'lock-open'} />
 		</span>
 		<div class="words">
 			<h2>PIN lock <span class="state" class:good={data.pinSet}>{data.pinSet ? 'On' : 'Off'}</span></h2>
@@ -77,7 +78,7 @@
 		color: var(--accent);
 	}
 
-	.lock svg {
+	.lock :global(svg) {
 		width: 28px;
 		height: 28px;
 	}

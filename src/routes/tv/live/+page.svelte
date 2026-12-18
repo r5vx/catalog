@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import LiveReplays from '$lib/LiveReplays.svelte';
 	/**
 	 * Live TV on the TV (see /live). Along the top: On now, Your teams, Saved, each sport picked,
@@ -338,7 +339,7 @@
 		<span class="when">
 			{#if on}<span class="dot"></span>{/if}
 			{#if game.score && game.score.state !== 'pre'}{scoreText(game.score)} · {game.score.detail}{:else}{whenText(game, now)}{/if}
-			{#if hasFavorite(game, favorites) || savedIds.has(game.id)}<span class="saved-mark">★</span>{/if}
+			{#if hasFavorite(game, favorites) || savedIds.has(game.id)}<span class="saved-mark"><Icon name="star" size="1em" filled /></span>{/if}
 		</span>
 		<span class="title">{game.title}</span>
 		<span class="league">{joinParts([(view === 'now' || view === 'saved' || view === 'search') && sportLabel(game.sport), game.league])}</span>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Back to the video kept loaded while another page is open (src/lib/keptPlayer.svelte.ts):
 	 * in the sidebar, or (`floating`) bottom left where there's no sidebar (`besideNav`: there is
@@ -21,7 +22,7 @@
 				<img src={kept.poster} alt="" />
 			{:else}
 				<span class="play" aria-hidden="true">
-					<svg viewBox="0 0 16 16" width="12" height="12"><path d="M5 3.5v9l7-4.5z" /></svg>
+					<Icon name="play" size={12} filled />
 				</span>
 			{/if}
 			<span class="words">
@@ -30,7 +31,7 @@
 			</span>
 		</button>
 		<button type="button" class="close" onclick={letGo} title="Close the video" aria-label="Close the video">
-			<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+			<Icon name="x" size={12} />
 		</button>
 	</div>
 {/if}

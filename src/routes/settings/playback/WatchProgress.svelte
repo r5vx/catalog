@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { onMount } from 'svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -183,7 +184,7 @@
 								<span class="pct">({pct(e.currentTime, e.duration)})</span>
 							</span>
 						</div>
-						<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove">✕</button>
+						<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove"><Icon name="x" size={14} /></button>
 					</li>
 				{:else}
 					{@const key = group.title + ':' + group.type}
@@ -215,7 +216,7 @@
 												<span class="pct">({pct(e.currentTime, e.duration)})</span>
 											</span>
 										</div>
-										<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove">✕</button>
+										<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove"><Icon name="x" size={14} /></button>
 									</li>
 								{/each}
 								{#if watched.length}
@@ -231,7 +232,7 @@
 													<span class="ep-label">S{e.season}E{e.episode}</span>
 													<span class="details muted">Watched</span>
 												</div>
-												<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove (takes its tick off)">✕</button>
+												<button class="btn-remove" onclick={() => deleteOne(e)} title="Remove (takes its tick off)"><Icon name="x" size={14} /></button>
 											</li>
 										{/each}
 									{/if}

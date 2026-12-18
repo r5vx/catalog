@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * "Rate <title>" with the stars, bottom right (clear of the sidebar), after leaving the player
 	 * having watched a film or a series' last episode (rateLater.svelte.ts). Out of the way: it goes
@@ -42,7 +43,7 @@
 		<span class="title">{rated === null ? `Rate ${offer.title}` : 'Rated'}</span>
 		<StarRating large value={rated} label="Rate {offer.title}" onchange={rate} />
 		<button type="button" class="close" onclick={close} aria-label="Not now">
-			<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
+			<Icon name="x" size={16} />
 		</button>
 	</div>
 {/if}

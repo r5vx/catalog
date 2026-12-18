@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { watchableSource } from './watchCheck';
 	import type { SourceCheck } from './watchCheck';
 	import { ALL_SOURCES } from './sourceList';
@@ -196,14 +197,14 @@
 				{#if source.state === 'checking'}<span class="spin"></span>
 				{:else if failed}<span>?</span>
 				{:else if listing(source) && source.name === 'YouTube'}<span class="dot"></span>
-				{:else if source.state === 'yes'}<span>✓</span>
-				{:else if source.state === 'no'}<span>✕</span>
+				{:else if source.state === 'yes'}<span><Icon name="check" size="1em" inline /></span>
+				{:else if source.state === 'no'}<span><Icon name="x" size="1em" inline /></span>
 				{:else}<span class="dot"></span>{/if}
 			</span>
 			<span class="src-name">{source.name}</span>
 			{#if listing(source) && source.name !== 'YouTube'}<span class="src-tag">Site only</span>{/if}
 			{#if failed}<span class="src-why">{failureLabel(source)}</span>{/if}
-			{#if canOpen}<span class="src-open" aria-hidden="true">↗</span>{/if}
+			{#if canOpen}<span class="src-open" aria-hidden="true"><Icon name="external-link" size="1em" inline /></span>{/if}
 		</a>
 	</li>
 {/snippet}
@@ -253,7 +254,7 @@
 			<span>Sources</span>
 			{#if sourceCount}<span class="src-count">{sourceCount}</span>{/if}
 			{#if checkingNow.length && !sourceCount}<span class="spin" aria-hidden="true"></span>{/if}
-			<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" /></svg>
+			<Icon name="chevron-down" size={11} />
 		</button>
 		{#if pickerOpen}
 			<div class="source-panel" class:up={pickerUp} role="group" aria-label="Sources">
@@ -304,8 +305,8 @@
 	.source-picker { display: inline-block; position: relative; max-width: 100%; margin-top: 10px; }
 	.source-trigger { min-height: 36px; gap: 8px; }
 	.source-trigger[aria-expanded='true'] { border-color: var(--accent); background: var(--surface-2); }
-	.source-trigger > svg { transition: transform .14s ease; }
-	.source-trigger[aria-expanded='true'] > svg { transform: rotate(180deg); }
+	.source-trigger > :global(svg) { transition: transform .14s ease; }
+	.source-trigger[aria-expanded='true'] > :global(svg) { transform: rotate(180deg); }
 	.src-count {
 		display: inline-grid;
 		place-items: center;

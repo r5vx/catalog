@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { page } from '$app/state';
@@ -316,7 +317,7 @@
 		class:is-extra={item.extra}
 		oncontextmenu={(e) => onItemMenu(e, item)}
 	>
-		<span class="dot" aria-hidden="true">{item.status === 'watched' ? '✓' : ''}</span>
+		<span class="dot" aria-hidden="true">{#if item.status === 'watched'}<Icon name="check" size="1em" />{/if}</span>
 		<a href={hrefOf(item)} class="t-card">
 			<span class="num tabular">{numbers.get(item.key) ?? ''}</span>
 			<div class="t-poster">
@@ -350,7 +351,7 @@
 				{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{/if}
 				{#if numbers.get(item.key)}<span class="tile-num tabular">{numbers.get(item.key)}</span>{/if}
 				<MoreButton onopen={(e) => onItemMenu(e, item)} />
-				{#if item.status === 'watched'}<span class="tile-check" aria-label="Watched">✓</span>{/if}
+				{#if item.status === 'watched'}<span class="tile-check" aria-label="Watched"><Icon name="check" size="1em" /></span>{/if}
 				{#if item.key === next?.key}<span class="tile-next">Up next</span>{/if}
 				{#if item.extra}<span class="tile-extra">{KIND_LABEL[item.kind]}</span>{/if}
 				{#if item.skipped}<span class="tile-extra">Skipped</span>{/if}

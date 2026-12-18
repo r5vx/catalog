@@ -4,6 +4,7 @@
 	as the franchises' cards beside it.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Avatar from '$lib/Avatar.svelte';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import type { ListCardInfo } from '$lib/lists';
@@ -39,7 +40,7 @@
 				{#if list.watched !== undefined && list.count > 0}<strong>{watched}</strong> of {list.count} watched{:else}{list.count === 1 ? '1 title' : `${list.count} titles`}{/if}
 				{#if list.shared}
 					<span class="seen-by" title="Friends can see it">
-						<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2 .8 3.2 2.5 3.5 5.1" /></svg>
+						<Icon name="users" />
 						Friends
 					</span>
 				{/if}
@@ -176,7 +177,7 @@
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
-	.seen-by svg {
+	.seen-by :global(svg) {
 		width: 15px;
 		height: 15px;
 		fill: none;

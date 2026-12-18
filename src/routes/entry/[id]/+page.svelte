@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { readableLogo } from '$lib/readableLogo';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
@@ -458,9 +459,9 @@
 			{#if page.data.homeLogos !== false && heroLogo}
 				<div class="logo-title-row">
 					<img class="title-logo" src={heroLogo} alt={entry.title} data-logo-wait use:readableLogo={{ src: heroLogo }} />
-					<button type="button" class="copy-title-btn" onclick={() => navigator.clipboard?.writeText(entry.title).catch(() => {})} title="Copy title: {entry.title}" aria-label="Copy title">
-						<span data-no-translate>{entry.title}</span>
-						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+					<button type="button" class="copy-title-btn" onclick={copyTitle} title="Copy title: {entry.title}" aria-label="Copy title">
+						{#if copiedTitle}Copied{/if}
+						<Icon name="copy" size={14} />
 					</button>
 				</div>
 			{:else}
@@ -492,7 +493,7 @@
 						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb })}
 						onblur={watchWarm.stop}
 					>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+						<Icon name="play" size={16} filled />
 						<span>{pm ? p('Watch') : 'Watch'}</span>
 					</a>
 				{:else if watchAvailable === false}

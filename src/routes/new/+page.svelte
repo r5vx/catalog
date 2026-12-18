@@ -578,6 +578,67 @@
 		font-size: 1.5rem;
 	}
 
+	.head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin: 0 0 12px;
+	}
+
+	.head h2 {
+		margin: 0;
+	}
+
+	.fold {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 8px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		letter-spacing: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.chev {
+		display: inline-flex;
+		align-self: center;
+		color: var(--ink-faint);
+		transition: transform 0.14s ease;
+	}
+
+	.chev :global(svg) {
+		width: 15px;
+		height: 15px;
+	}
+
+	.chev.shut {
+		transform: rotate(-90deg);
+	}
+
+	.fold:hover .chev {
+		color: var(--ink);
+	}
+
+	.see-all {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--ink-soft);
+		font: inherit;
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+
+	.see-all:hover {
+		color: var(--ink);
+		text-decoration: underline;
+	}
+
 	h3 {
 		margin: 22px 0 8px;
 		font-size: var(--text-md);

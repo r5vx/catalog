@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import type { NameStyle } from '$lib/nameStyle';
 	import { coverFor, isAlbumCover } from '$lib/songCover';
 	import { flashVolumeTip, volumeTip } from '$lib/volumeTip';
@@ -269,31 +270,31 @@
 </script>
 
 {#snippet playIcon(sizePx = 18)}
-	<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="currentColor" aria-hidden="true"><path d="M7 4.8c0-1 1.1-1.6 1.9-1.1l10.6 7.2c.8.5.8 1.7 0 2.2L8.9 20.3c-.8.5-1.9-.1-1.9-1.1V4.8Z" /></svg>
+	<Icon name="play" filled size={sizePx} />
 {/snippet}
 {#snippet pauseIcon(sizePx = 18)}
-	<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" /><rect x="14" y="4" width="4" height="16" rx="1.2" /></svg>
+	<Icon name="pause" filled size={sizePx} />
 {/snippet}
 {#snippet spinIcon(sizePx = 18)}
-	<svg class="spin-icon" viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /></svg>
+	<Icon name="spinner" class="spin-icon" size={sizePx} />
 {/snippet}
 {#snippet stateIcon(sizePx = 18)}
 	{#if busy}{@render spinIcon(sizePx)}{:else if playing}{@render pauseIcon(sizePx)}{:else}{@render playIcon(sizePx)}{/if}
 {/snippet}
 {#snippet restartIcon(sizePx = 14)}
-	<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></svg>
+	<Icon name="rotate-ccw" size={sizePx} />
 {/snippet}
 {#snippet backIcon(sizePx = 14)}
-	<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="currentColor" aria-hidden="true"><rect x="4" y="5" width="2.6" height="14" rx="1" /><path d="M20 6.2v11.6c0 .8-.9 1.3-1.6.8L9.8 12.8a1 1 0 0 1 0-1.6l8.6-5.8c.7-.5 1.6 0 1.6.8Z" /></svg>
+	<Icon name="skip-back" filled size={sizePx} />
 {/snippet}
 {#snippet stopIcon(sizePx = 12)}
-	<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+	<Icon name="stop" filled size={sizePx} />
 {/snippet}
 {#snippet speakerIcon(sizePx = 14)}
 	{#if volume === 0}
-		<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></svg>
+		<Icon name="volume-off" size={sizePx} />
 	{:else}
-		<svg viewBox="0 0 24 24" width={sizePx} height={sizePx} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /></svg>
+		<Icon name="volume-high" size={sizePx} />
 	{/if}
 {/snippet}
 {#snippet marquee(text: string)}
@@ -548,9 +549,9 @@
 				{@attach clickWheel}
 			>
 				<button type="button" class="pod-btn pod-menu" onclick={pod(onStop)} aria-label="Stop song">MENU</button>
-				<button type="button" class="pod-btn pod-prev" onclick={pod(onRestart)} aria-label="Restart song"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true"><rect x="3" y="5" width="2.4" height="14" rx="0.8" /><path d="M13 6.4v11.2c0 .7-.8 1.1-1.4.7L5.8 12.7a.8.8 0 0 1 0-1.4l5.8-5.6c.6-.4 1.4 0 1.4.7Z" /><path d="M21 6.4v11.2c0 .7-.8 1.1-1.4.7l-5.8-5.6a.8.8 0 0 1 0-1.4l5.8-5.6c.6-.4 1.4 0 1.4.7Z" /></svg></button>
-				<button type="button" class="pod-btn pod-next" onclick={pod(() => onSeek?.(Math.min(0.99, progress / 100 + 0.1)))} aria-label="Skip ahead"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true"><path d="M3 6.4v11.2c0 .7.8 1.1 1.4.7l5.8-5.6a.8.8 0 0 0 0-1.4L4.4 5.7C3.8 5.3 3 5.7 3 6.4Z" /><path d="M11 6.4v11.2c0 .7.8 1.1 1.4.7l5.8-5.6a.8.8 0 0 0 0-1.4l-5.8-5.6c-.6-.4-1.4 0-1.4.7Z" /><rect x="18.6" y="5" width="2.4" height="14" rx="0.8" /></svg></button>
-				<button type="button" class="pod-btn pod-pp" onclick={pod(onToggle)} aria-label={playLabel}><svg viewBox="0 0 30 16" width="1.6em" height="0.85em" fill="currentColor" aria-hidden="true"><path d="M1 2.2v11.6c0 .8.9 1.2 1.5.8l8.6-5.8a1 1 0 0 0 0-1.6L2.5 1.4C1.9 1 1 1.4 1 2.2Z" /><rect x="16" y="1.5" width="4" height="13" rx="1" /><rect x="23" y="1.5" width="4" height="13" rx="1" /></svg></button>
+				<button type="button" class="pod-btn pod-prev" onclick={pod(onRestart)} aria-label="Restart song"><Icon name="skip-back" size="1em" filled /></button>
+				<button type="button" class="pod-btn pod-next" onclick={pod(() => onSeek?.(Math.min(0.99, progress / 100 + 0.1)))} aria-label="Skip ahead"><Icon name="fast-forward" size="1em" filled /></button>
+				<button type="button" class="pod-btn pod-pp" onclick={pod(onToggle)} aria-label={playLabel}><Icon name="play" size="1.6em" filled /></button>
 				<button type="button" class="pod-center" onclick={pod(onToggle)} aria-label={playLabel}></button>
 			</div>
 		</div>
@@ -637,7 +638,7 @@
 	.song-player.preview { pointer-events: none; }
 	@keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 	@keyframes bounce-bar { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
-	.spin-icon { animation: spin-slow 0.85s linear infinite; }
+	:global(.spin-icon) { animation: spin-slow 0.85s linear infinite; }
 	.song-vol {
 		display: inline-flex;
 		align-items: center;

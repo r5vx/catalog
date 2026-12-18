@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
@@ -76,7 +77,7 @@
 					<span class="avatar" style:background={person.color}>
 						{initial(person.name)}
 						<span class="pencil" aria-hidden="true">
-							<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></svg>
+							<Icon name="pencil" />
 						</span>
 					</span>
 					<span class="name" data-no-translate>{person.name}</span>
@@ -106,7 +107,7 @@
 	<div class="actions" data-tv-row>
 		{#if !managing}
 			<button type="button" class="manage remember" class:on={remember} data-tv-item aria-pressed={remember} onclick={toggleRemember}>
-				<span class="box" aria-hidden="true">{#if remember}<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" /></svg>{/if}</span>
+				<span class="box" aria-hidden="true">{#if remember}<Icon name="check" />{/if}</span>
 				Remember this profile on this TV
 			</button>
 		{/if}
@@ -193,7 +194,7 @@
 		background: rgb(0 0 0 / 45%);
 	}
 
-	.pencil svg {
+	.pencil :global(svg) {
 		width: 4vw;
 		height: 4vw;
 		fill: none;
@@ -257,7 +258,7 @@
 		border-radius: 0.3vw;
 	}
 
-	.box svg {
+	.box :global(svg) {
 		width: 1.3vw;
 		height: 1.3vw;
 		fill: none;

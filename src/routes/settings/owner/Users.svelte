@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 
 	type User = {
@@ -286,7 +287,7 @@
 					<li>
 						<span>{entry.name}</span>
 						<button type="button" aria-label={`Remove ${entry.name}`} onclick={() => removeFromWhitelist(entry.name)}>
-							<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+							<Icon name="x" size={12} />
 						</button>
 					</li>
 				{/each}

@@ -4,6 +4,7 @@
 	has no id to keep it by.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { canList, listPicker, pickLists } from '$lib/listBox.svelte';
 	import type { ListPick } from '$lib/lists';
 
@@ -32,8 +33,8 @@
 </script>
 
 {#if canList(key)}
-	<button type="button" class="to-list" class:has={inLists > 0} bind:this={button} onclick={open} aria-haspopup="dialog">
-		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7" />{#if inLists}<path d="M15 18l2.2 2.2L21.5 16" />{:else}<path d="M18.5 14v7M15 17.5h7" />{/if}</svg>
+	<button type="button" class="title-action" class:has={inLists > 0} bind:this={button} onclick={open} aria-haspopup="dialog">
+		<Icon name={inLists ? 'list-checks' : 'list-plus'} />
 		<span>{inLists ? (inLists === 1 ? 'In 1 list' : `In ${inLists} lists`) : 'Add to a list'}</span>
 	</button>
 {/if}
@@ -41,15 +42,5 @@
 <style>
 	.has {
 		color: var(--accent);
-	}
-
-	svg {
-		width: 17px;
-		height: 17px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 </style>

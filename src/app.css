@@ -1063,7 +1063,32 @@ html.has-titlebar:has(:fullscreen) .titlebar {
 	border-color: var(--accent);
 	background: var(--accent-bg);
 	color: var(--accent);
-	border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.title-action:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.title-action svg {
+	flex: none;
+	width: 17px;
+	height: 17px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.title-action .caret {
+	font-size: 0.78em;
+	opacity: 0.7;
+}
+
+.btn-danger {
+	color: var(--danger);
+	border-color: color-mix(in srgb, var(--danger) 45%, transparent);
 	background: transparent;
 }
 

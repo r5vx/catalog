@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { p } from '$lib/altText';
 	import MoreButton from '$lib/MoreButton.svelte';
@@ -304,11 +305,7 @@
 						onpointerup={(event) => stopDrag(event, note)}
 						onlostpointercapture={(event) => { if (drag?.pointer === event.pointerId) drag = null; }}
 						onkeydown={(event) => moveWithKey(event, note)}>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-							<circle cx="9" cy="5" r="1.65" /><circle cx="15" cy="5" r="1.65" />
-							<circle cx="9" cy="12" r="1.65" /><circle cx="15" cy="12" r="1.65" />
-							<circle cx="9" cy="19" r="1.65" /><circle cx="15" cy="19" r="1.65" />
-						</svg>
+						<Icon name="grip" size={16} />
 					</button>
 					<MoreButton label="Options for {note.title}" top={13} onopen={(e) => openMenu(e, note)} />
 				</li>

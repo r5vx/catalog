@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -124,7 +125,7 @@
 							<span class="person-name" data-no-translate>{item.friend.name}</span>
 						</span>
 						<span class="small">
-							{#if item.rating != null}<span class="rating tabular">★ {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
+							{#if item.rating != null}<span class="rating tabular"><Icon name="star" size="1em" filled inline /> {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
 						</span>
 					</div>
 				</li>

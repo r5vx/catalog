@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { isTv } from '$lib/tv';
 	import Wordmark from '$lib/Wordmark.svelte';
@@ -91,7 +92,7 @@
 			<span></span>
 			<button type="button" class="key" onclick={() => press('0')}>0</button>
 			<button type="button" class="key soft" onclick={rubOut} aria-label="Delete">
-				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H9l-6 7 6 7h12z" /><path d="m16 10-4 4m0-4 4 4" /></svg>
+				<Icon name="backspace" size={22} />
 			</button>
 		</div>
 

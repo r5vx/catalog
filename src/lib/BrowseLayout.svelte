@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	let {
@@ -116,18 +117,18 @@
 			{#each STYLES as opt}
 				<button type="button" class="ctx-item" class:active={currentStyle === opt.id} onclick={() => { saveHeadingPref({ style: opt.id }); closeMenu(); }}>
 					<span>{opt.label}</span>
-					{#if currentStyle === opt.id}<span class="ctx-check">✓</span>{/if}
+					{#if currentStyle === opt.id}<span class="ctx-check"><Icon name="check" size="1em" /></span>{/if}
 				</button>
 			{/each}
 			<hr />
 			<div class="ctx-label">Heading color</div>
 			<button type="button" class="ctx-item" class:active={currentColor === 'accent'} onclick={() => { saveHeadingPref({ color: 'accent' }); closeMenu(); }}>
 				<span>Highlight color</span>
-				{#if currentColor === 'accent'}<span class="ctx-check">✓</span>{/if}
+				{#if currentColor === 'accent'}<span class="ctx-check"><Icon name="check" size="1em" /></span>{/if}
 			</button>
 			<button type="button" class="ctx-item" class:active={currentColor === 'tab'} onclick={() => { saveHeadingPref({ color: 'tab' }); closeMenu(); }}>
 				<span>Per-tab color</span>
-				{#if currentColor === 'tab'}<span class="ctx-check">✓</span>{/if}
+				{#if currentColor === 'tab'}<span class="ctx-check"><Icon name="check" size="1em" /></span>{/if}
 			</button>
 			<div class="ctx-swatches">
 				{#each COLOR_SWATCHES as hex}

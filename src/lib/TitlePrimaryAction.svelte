@@ -1,11 +1,12 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	let { href, label, onpointerenter, onpointerleave, onfocus, onblur }: {
 		href: string; label: string; onpointerenter?: () => void; onpointerleave?: () => void; onfocus?: () => void; onblur?: () => void;
 	} = $props();
 </script>
 
 <a {href} class="btn-hero-watch" {onpointerenter} {onpointerleave} {onfocus} {onblur}>
-	<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+	<Icon name="play" size={16} filled />
 	<span>{label}</span>
 </a>
 

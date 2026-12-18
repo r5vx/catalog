@@ -1,5 +1,6 @@
 <!-- "Add to a list" (src/lib/listBox.svelte.ts): your lists with a tick on those that have the title, and a new one. Placed once, in the root layout. -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { closeListPicker, listPicker, listsChanged } from '$lib/listBox.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { LIST_NAME_MOST } from '$lib/lists';
@@ -100,7 +101,7 @@
 					<li>
 						<button type="button" class="picker-row" class:on={row.has} aria-pressed={row.has} onclick={() => toggle(row)}>
 							<span class="tick" aria-hidden="true">
-								{#if row.has}<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}
+								{#if row.has}<Icon name="check" />{/if}
 							</span>
 							<span class="picker-name" data-no-translate>{row.name}</span>
 							<span class="picker-count tabular">{row.count}</span>
@@ -198,7 +199,7 @@
 		background: var(--accent);
 		border-color: var(--accent);
 	}
-	.tick svg {
+	.tick :global(svg) {
 		width: 14px;
 		height: 14px;
 		fill: none;

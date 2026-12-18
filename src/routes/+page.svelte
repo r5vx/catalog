@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
 	import { watchTypeOf } from '$lib/watchType';
@@ -344,14 +345,14 @@
 								class="watching-action"
 								title="Rewatched +1"
 								onclick={() => markRewatched(item.entryId!, item.title, item.type)}
-							>↻</button>
+							><Icon name="rotate-cw" size={16} /></button>
 						{:else}
 							<button
 								type="button"
 								class="watching-action"
 								title="Mark completed"
 								onclick={() => markCompleted(item.entryId, item.title, item.type, item.posterUrl)}
-							>✓</button>
+							><Icon name="check" size={16} /></button>
 						{/if}
 						<button
 							type="button"
@@ -360,9 +361,7 @@
 							aria-label="More options"
 							onclick={(e) => onWatchingContext(e, item)}
 						>
-							<svg viewBox="0 0 16 4" width="12" height="4" fill="currentColor" aria-hidden="true">
-								<circle cx="2" cy="2" r="1.6" /><circle cx="8" cy="2" r="1.6" /><circle cx="14" cy="2" r="1.6" />
-							</svg>
+							<Icon name="more" size={12} />
 						</button>
 						<button
 							type="button"
@@ -467,7 +466,7 @@
 								<MoreButton onopen={(e) => onEntryContext(e, entry)} top={entry.favorite ? 30 : 6} />
 							{/if}
 							{#if entry.favorite}
-								<span class="fav" title="Favorite" aria-label="Favorite">★</span>
+								<span class="fav" title="Favorite" aria-label="Favorite"><Icon name="star" size="1em" filled /></span>
 							{/if}
 							{#if !data.ownList}
 								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title); else removeEntry(entry.id); }}>&times;</button>

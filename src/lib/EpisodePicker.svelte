@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * A show's episodes on a title's page (the computer's version of the TV's): pick a season,
 	 * click an episode, and it plays. The same lists as the TV: TMDB's seasons, or the player's
@@ -496,10 +497,10 @@
 			{#if episodes.length + (season === 0 ? films.length : 0) > 4}
 				<span class="arrows">
 					<button type="button" class="arrow" aria-label="Earlier episodes" onclick={() => scrollBy(-1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+						<Icon name="chevron-left" />
 					</button>
 					<button type="button" class="arrow" aria-label="Later episodes" onclick={() => scrollBy(1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+						<Icon name="chevron-right" />
 					</button>
 				</span>
 			{/if}
@@ -538,7 +539,7 @@
 						>
 							<span class="still">
 								{#if film.backdrop ?? film.poster}<img class:poster={!film.backdrop} src={film.backdrop ?? film.poster} alt="" loading="lazy" />{/if}
-								<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+								<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 							</span>
 							<span class="name" data-no-translate>{film.title}</span>
 							<span class="meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
@@ -559,7 +560,7 @@
 							>
 								<span class="still">
 									{#if ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
-									<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+									<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 									{#if ep.progress > 0}
 										<span class="bar"><span class="fill" style:width="{Math.max(4, ep.progress * 100)}%"></span></span>
 									{/if}
@@ -593,7 +594,7 @@
 									<span class="still extra-still">
 										{#if extra.film.backdrop ?? extra.film.poster}<img class:poster={!extra.film.backdrop} src={extra.film.backdrop ?? extra.film.poster} alt="" loading="lazy" />{/if}
 										<span class="extra-badge">Movie</span>
-										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+										<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 										{#if extra.film.watched}
 											<span class="bar"><span class="fill" style:width="100%"></span></span>
 										{/if}
@@ -621,7 +622,7 @@
 									<span class="still extra-still">
 										{#if extra.ep.still}<img src={extra.ep.still} alt="" loading="lazy" />{/if}
 										<span class="extra-badge">Special</span>
-										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+										<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 									</span>
 									<span class="name" data-no-translate>{extra.ep.name}</span>
 									<span class="meta extra-meta">OVA / Special · {extra.yearLabel}</span>
@@ -676,7 +677,7 @@
 		border-color: var(--accent);
 		color: var(--ink);
 	}
-	.arrow svg {
+	.arrow :global(svg) {
 		width: 16px;
 		height: 16px;
 		fill: none;
@@ -795,7 +796,7 @@
 		opacity: 0;
 		transition: opacity 0.14s ease;
 	}
-	.play svg {
+	.play :global(svg) {
 		width: 18px;
 		height: 18px;
 		fill: #fff;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * After an update: a small card in the corner with the version's name and a few of its New
 	 * lines, straight from the release notes (src/lib/server/whatsNewCard.ts decides when). Close
@@ -53,9 +54,7 @@
 {#if card && !closed && !hidden}
 	<aside class="whats-new" class:tv aria-label="What's new">
 		<button type="button" class="close" aria-label="Close" bind:this={closeButton} onclick={seen}>
-			<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-				<path d="M6 6l12 12M18 6L6 18" />
-			</svg>
+			<Icon name="x" size={16} />
 		</button>
 		<p class="eyebrow">New in {card.version}</p>
 		{#if card.title}<h2>{card.title}</h2>{/if}

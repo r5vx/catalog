@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * The top of Live TV's schedule (the "Tonight" look the owner picked, 2026-12-09): the best game
 	 * on now big on the left with its score, and down the right what else is on and what's coming up
@@ -127,7 +128,7 @@
 				{/if}
 				<span class="hero-watch">
 					<span class="watch-btn">
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+						<Icon name="play" size={16} filled />
 						Watch
 					</span>
 					<span class="hero-channels">

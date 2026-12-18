@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { statusLabel, sortBadge } from '$lib/constants';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { nameMatches, searchKey } from '$lib/searchKey';
@@ -379,7 +380,7 @@
 						{:else if row.externalRating != null}
 							<span class="faint">{row.externalRating.toFixed(1)}</span>
 						{/if}
-						{#if row.favorite}<span class="star" title="A favorite of theirs">★</span>{/if}
+						{#if row.favorite}<span class="star" title="A favorite of theirs"><Icon name="star" size="1em" filled /></span>{/if}
 					</p>
 
 					{#if row.notes}

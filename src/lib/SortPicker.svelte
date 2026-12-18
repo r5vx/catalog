@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { SORTS, SORT_GROUPS, sortLabel } from '$lib/constants';
 
@@ -90,7 +91,7 @@
 									onclick={() => pick(option.value)}
 								>
 									{option.label}
-									{#if option.value === value}<span class="tick" aria-hidden="true">✓</span>{/if}
+									{#if option.value === value}<span class="tick" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}
 								</button>
 							</li>
 						{/each}

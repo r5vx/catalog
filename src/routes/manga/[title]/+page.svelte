@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
@@ -525,8 +526,8 @@
 					<h2 id="chapters" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters (${chCount.totalEntries} total entries incl. extras)` : undefined}>Chapters <span>{chCount.count}</span></h2>
 					<div class="tools">
 						<div class="picker-wrap" bind:this={pickerWrap}>
-							<button type="button" class="btn action-chip picker-trigger" class:on={pickerOpen} aria-expanded={pickerOpen} onclick={togglePicker}>
-								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+							<button type="button" class="dropdown-trigger" class:on={pickerOpen} aria-expanded={pickerOpen} onclick={togglePicker}>
+								<Icon name="search" size={14} />
 								<span>Pick chapter</span>
 								<span class="caret" aria-hidden="true"><Caret /></span>
 							</button>
@@ -573,7 +574,7 @@
 									const last = [...data.history].filter((h) => h.finished && h.chapter.startsWith('number:')).map((h) => Number(h.chapter.slice(7))).filter(Number.isFinite);
 									upToValue = last.length ? String(Math.max(...last)) : '';
 								}}>
-								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+								<Icon name="check" size={14} />
 								<span>Read up to</span>
 							</button>
 							{#if upToOpen}
@@ -591,13 +592,7 @@
 						{#if upToSaid}<span class="faint upto-said" role="status">{upToSaid}</span>{/if}
 						<button type="button" class="dropdown-trigger" aria-label="Reverse chapter order"
 							onclick={() => { newestFirst = !newestFirst; }}>
-							<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-								{#if newestFirst}
-									<path d="M12 5v14M6 13l6 6 6-6" />
-								{:else}
-									<path d="M12 19V5M6 11l6-6 6 6" />
-								{/if}
-							</svg>
+							<Icon name={newestFirst ? 'arrow-down' : 'arrow-up'} size={14} />
 							<span>{newestFirst ? 'Newest first' : 'Oldest first'}</span>
 						</button>
 					</div>
@@ -625,7 +620,7 @@
 									{/if}
 								</a>
 								<a class="ch-dl" href={downloadUrl(source, chapter.id)} download title={`Download ${chapter.label} (.cbz)`} aria-label={`Download ${chapter.label}`}>
-									<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+									<Icon name="download" size={13} />
 								</a>
 							</li>
 						{/each}
@@ -661,7 +656,7 @@
 				{#if item.authors.length}<div><dt>Story</dt><dd>{item.authors.join(', ')}</dd></div>{/if}
 				{#if item.artists?.length}<div><dt>Art</dt><dd>{item.artists.join(', ')}</dd></div>{/if}
 				{#if item.nativeTitle}<div><dt>Original title</dt><dd>{item.nativeTitle}</dd></div>{/if}
-				{#if item.score}<div><dt>Score</dt><dd>★ {(item.score / 10).toFixed(1)} / 10</dd></div>{/if}
+				{#if item.score}<div><dt>Score</dt><dd><Icon name="star" size="1em" filled inline /> {(item.score / 10).toFixed(1)} / 10</dd></div>{/if}
 			</dl>
 		</div>
 
@@ -699,7 +694,7 @@
 						<li>
 							<a href={ext.url} target="_blank" rel="noopener noreferrer">
 								<span>{ext.site}</span>
-								<span class="ext-arrow" aria-hidden="true">↗</span>
+								<span class="ext-arrow" aria-hidden="true"><Icon name="external-link" size="1em" inline /></span>
 							</a>
 						</li>
 					{/each}
@@ -814,7 +809,7 @@
 			<AddToList title={{ key: mangaListKey(data.metaId ?? item?.id) ?? '', title: item?.title ?? data.title, year: data.year ?? item?.year, type: 'manga', poster: item?.cover ?? cover }} />
 			{#if item?.anime?.id}
 				<a class="btn action-chip anime-link" href={withBack(`/title/anilist/${item.anime.id}`, here)} title={`Open ${item.anime.title} anime page`}>
-					<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>
+					<Icon name="play" size={14} filled />
 					<span>Watch anime</span>
 				</a>
 			{/if}
@@ -841,7 +836,7 @@
 			{#await data.sourceChecks}
 				{#if activeSource}
 					<ul class="source-checks" aria-label="Sources">
-						<li class="yes active"><span aria-hidden="true">✓</span> {mangaSources[activeSource]}</li>
+						<li class="yes active"><span aria-hidden="true"><Icon name="check" size="1em" inline /></span> {mangaSources[activeSource]}</li>
 						<li class="quiet"><span class="spin" aria-hidden="true"></span> Checking more…</li>
 					</ul>
 				{/if}
@@ -857,12 +852,12 @@
 									<button type="button" class="source-btn" aria-current={activeSource === s.source ? 'true' : undefined}
 										title={activeSource === s.source ? `${s.name} (active · ${s.chapters} chapters)` : `Switch to ${s.name} (${s.chapters} chapters)`}
 										onclick={() => { if (activeSource !== s.source) void goto(link(s.source), { noScroll: true, keepFocus: true }); }}>
-										<span aria-hidden="true">✓</span> {s.name}{#if s.chapters} <small class="ch-count">{s.chapters}</small>{/if}
+										<span aria-hidden="true"><Icon name="check" size="1em" inline /></span> {s.name}{#if s.chapters} <small class="ch-count">{s.chapters}</small>{/if}
 									</button>
 								</li>
 							{:else}
 								<li class="no" oncontextmenu={e => openSourceMenu(e, s.source)}>
-									<span aria-hidden="true">✕</span> {s.name}
+									<span aria-hidden="true"><Icon name="x" size="1em" inline /></span> {s.name}
 								</li>
 							{/if}
 						{/each}

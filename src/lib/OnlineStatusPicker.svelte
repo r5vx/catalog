@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * The online status, like Discord's (owner, 2026-11-25): a dot on the corner of the My profile
 	 * picture (src/lib/MyProfileButton.svelte places it), and a click on it picks Online, Away,
@@ -97,7 +98,7 @@
 	<button type="button" class="status-button" bind:this={button} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
 		<span class="dot {status}" aria-hidden="true"></span>
 		<span>{current.name}</span>
-		<svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" /></svg>
+		<Icon name="chevron-down" size={10} class="chev" />
 	</button>
 {:else}
 	<button
@@ -136,7 +137,7 @@
 					{#if option.note}<span class="option-note">{option.note}</span>{/if}
 				</span>
 				<span class="check" aria-hidden="true">
-					{#if option.value === status}<svg viewBox="0 0 16 16"><path d="M3 8.4l3.2 3.2L13 4.8" /></svg>{/if}
+					{#if option.value === status}<Icon name="check" size={15} />{/if}
 				</span>
 			</button>
 		{/each}
@@ -209,7 +210,7 @@
 		width: 8px;
 		height: 8px;
 	}
-	.status-button .chev {
+	.status-button :global(.chev) {
 		width: 10px;
 		height: 10px;
 		margin-left: 1px;
@@ -263,5 +264,4 @@
 	.option-name { font-size: 0.88rem; font-weight: 600; line-height: 1.25; color: var(--ink); }
 	.option-note { font-size: 0.75rem; line-height: 1.4; color: var(--ink-soft); }
 	.check { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--accent); }
-	.check svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>

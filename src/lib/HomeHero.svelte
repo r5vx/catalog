@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Chevron from '$lib/Chevron.svelte';
 	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { onMount, untrack } from 'svelte';
@@ -130,11 +131,11 @@
 					{#if featured.overview}<p class="blurb" data-no-translate>{featured.overview}</p>{/if}
 					<div class="hero-actions">
 						<a class="hero-cta" href={featured.href}>
-							<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+							<Icon name="play" size={16} filled />
 							<span>{action}</span>
 						</a>
 						<a class="hero-info-btn" href={featured.infoHref ?? featured.href} title="Details for {featured.title}">
-							<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+							<Icon name="info" size={16} />
 							<span>Info</span>
 						</a>
 					</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { wording } from '$lib/altText';
@@ -77,7 +78,7 @@
 				{#if item.poster}<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />{:else}<span class="empty" data-no-translate>{item.title}</span>{/if}
 				<span class="name" data-no-translate>{item.title}</span>
 				<span class="faint small">
-					{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{item.year ? ' · ' : ''}{/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · ★ {item.rating}/10</span>{/if}
+					{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{item.year ? ' · ' : ''}{/if}{item.year ?? ''}{#if item.rating != null}<span class="rating tabular"> · <Icon name="star" size="1em" filled inline /> {item.rating}/10</span>{/if}
 				</span>
 				{#if when && item.at}<span class="faint small when">{watchedDay(item.at, (words) => wording(page.data.altMode, words))}</span>{/if}
 			</a>

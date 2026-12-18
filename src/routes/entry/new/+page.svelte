@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Adding to the library: search, with results as posters, and the other ways in below it (a list
 	 * from another site, a pasted list, by hand). Rebuilt 2026-11-20 (owner: "revamp the add page
@@ -261,10 +262,7 @@
 <section class="hero">
 	<h1>{t('alt:Add to your library')}</h1>
 	<label class="search">
-		<svg class="glass" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-			<circle cx="11" cy="11" r="7" />
-			<path d="M20 20l-3.5-3.5" />
-		</svg>
+		<Icon name="search" size={20} class="glass" />
 		<input
 			bind:this={box}
 			type="text"
@@ -279,7 +277,7 @@
 			<span class="spinner" aria-hidden="true"></span>
 		{:else if query}
 			<button type="button" class="clear" aria-label="Clear the search" onclick={clear}>
-				<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+				<Icon name="x" size={16} />
 			</button>
 		{/if}
 	</label>
@@ -329,7 +327,7 @@
 					{#if mine}<span class="tag">In library</span>{/if}
 					{#if isAdded}
 						<span class="added-mark" aria-hidden="true">
-							<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+							<Icon name="check" size={20} />
 						</span>
 					{/if}
 				</div>
@@ -353,7 +351,7 @@
 						<button type="button" class="card-btn accent add" aria-expanded={menuFor === result.key} disabled={busy === result.key}
 							onclick={() => (menuFor = menuFor === result.key ? null : result.key)}>
 							{#if busy === result.key}{t('alt:Adding…')}{:else}
-								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+								<Icon name="plus" size={14} />
 								{t('alt:Add')}
 							{/if}
 						</button>
@@ -394,7 +392,7 @@
 					{#if item.inLibrary && !isAdded}<span class="tag">In library</span>{/if}
 					{#if isAdded}
 						<span class="added-mark" aria-hidden="true">
-							<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+							<Icon name="check" size={20} />
 						</span>
 					{/if}
 				</div>
@@ -408,7 +406,7 @@
 						<button type="button" class="card-btn accent add" aria-expanded={menuFor === item.key} disabled={busy === item.key}
 							onclick={() => (menuFor = menuFor === item.key ? null : item.key)}>
 							{#if busy === item.key}{t('alt:Adding…')}{:else}
-								<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+								<Icon name="plus" size={14} />
 								{item.inLibrary ? 'Change status' : t('alt:Add')}
 							{/if}
 						</button>
@@ -433,21 +431,21 @@
 		<div class="way-grid">
 			<a class="way" href="/import/list">
 				<span class="way-icon" aria-hidden="true">
-					<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="M7 10l5 5 5-5" /><path d="M4 19h16" /></svg>
+					<Icon name="download" size={22} />
 				</span>
 				<strong>Import from another site</strong>
 				<span class="faint">Everything you've watched, from MyAnimeList, AniList, Kitsu, Letterboxd or IMDb</span>
 			</a>
 			<a class="way" href="/import">
 				<span class="way-icon" aria-hidden="true">
-					<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></svg>
+					<Icon name="list" size={22} />
 				</span>
 				<strong>Paste a list</strong>
 				<span class="faint">One title a line, from notes or anywhere else</span>
 			</a>
 			<a class="way" href="/entry/manual">
 				<span class="way-icon" aria-hidden="true">
-					<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z" /></svg>
+					<Icon name="pencil" size={22} />
 				</span>
 				<strong>Add by hand</strong>
 				<span class="faint">For something no database has</span>
@@ -487,7 +485,7 @@
 		color: var(--ink-faint);
 	}
 
-	.search .glass {
+	.search :global(.glass) {
 		position: absolute;
 		left: 18px;
 		pointer-events: none;

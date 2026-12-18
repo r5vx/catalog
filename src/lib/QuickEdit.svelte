@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * The parts of a title you change most, right on its page, saved the moment they change: your
 	 * rating, the status, favorite, how many times you've watched it, and how far into a series
@@ -94,9 +95,7 @@
 				save({ favorite });
 			}}
 		>
-			<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-				<path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" />
-			</svg>
+			<Icon name="heart" size={20} />
 		</button>
 		<!-- One menu instead of seven buttons: the status takes a line, not a block. -->
 		<SelectMenu
@@ -175,12 +174,12 @@
 		cursor: pointer;
 	}
 
-	.fav path {
+	.fav :global(svg) {
 		fill: none;
 		stroke: var(--ink-faint);
 	}
 
-	.fav.on path {
+	.fav.on :global(svg) {
 		fill: var(--accent);
 		stroke: var(--accent);
 	}

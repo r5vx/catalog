@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { statusLabel } from '$lib/constants';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import type { PageData } from './$types';
@@ -60,7 +61,7 @@
 							<td class="num faint">{index + 1}</td>
 							<td>
 								{row.title}
-								{#if row.favorite}<span class="star" title="Favorite">★</span>{/if}
+								{#if row.favorite}<span class="star" title="Favorite"><Icon name="star" size="1em" filled /></span>{/if}
 								{#if episode(row)}<span class="mark">{episode(row)}</span>{/if}
 							</td>
 							<td class="num">{row.year ?? '—'}</td>

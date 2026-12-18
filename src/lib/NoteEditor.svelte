@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askText, confirmAction } from '$lib/confirm.svelte';
@@ -909,7 +910,7 @@
 		<button type="button" title="Table" aria-label="Table" class:on={on.table} aria-haspopup="menu" aria-expanded={menu?.name === 'table'} onclick={(event) => openMenu('table', event)}><NoteIcon name="table" /></button>
 		{@render tool('Divider', 'divider', () => run('insertHorizontalRule'))}
 		<label class="image-btn" title="Add an image">
-			{#if uploading}…{:else}<svg class="icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2.5 11.5 6 8l2.5 2.5L10.5 9l3 3" /></svg>{/if}
+			{#if uploading}…{:else}<Icon name="image" size={15} />{/if}
 			<input
 				type="file"
 				accept="image/*"
@@ -926,10 +927,7 @@
 		<span class="sep" aria-hidden="true"></span>
 
 		<button type="button" title="Find in note (Ctrl+F)" aria-label="Find in note" onclick={() => finder?.show()}>
-			<svg class="icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-				<circle cx="7" cy="7" r="4.5" />
-				<path d="M10.4 10.4 14 14" />
-			</svg>
+			<Icon name="search" size={15} />
 		</button>
 
 		<span class="status faint" aria-live="polite">{status}</span>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { appleMobile, catalogDesktop, videoFromShare, youtubePage } from '$lib/youtubeDevice';
 	import { discordPlayback, type DiscordActivity } from '$lib/discordPresence.svelte';
 	import { youtubeCaptionId, youtubeCaptionOptions } from '$lib/youtubeCaptionOptions';
@@ -10035,7 +10036,7 @@
 			}}
 		>
 			{activeFile && playingCopy(activeFile) ? [showType === 'movie' ? movieCopyLabel(activeFile, hasCuts, inCinemas) : '', fileLabel(activeFile), sourceLabel(activeFile)].filter(Boolean).join(' · ') : 'Sources'}
-			<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+			<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 		</button>
 		{#if showFilePicker}
 			<div class="popup popup-files" use:fitOnScreen={0.55}>
@@ -10109,7 +10110,7 @@
 					>
 						{liveNow.name || `Channel ${liveNow.id}`}
 						{#if liveGame && liveGame.channels.length > 1}
-							<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+							<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 						{/if}
 					</button>
 					{#if showFilePicker && liveGame}
@@ -10141,7 +10142,7 @@
 					>
 						{replayVersions[replayVersion] ?? 'Replay'}
 						{#if replayVersions.filter(Boolean).length > 1}
-							<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+							<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 						{/if}
 					</button>
 					{#if showFilePicker}
@@ -10238,7 +10239,7 @@
 					<div class="sidebar-head">
 						<span class="sidebar-label">Episodes</span>
 						<button type="button" class="sidebar-hide" onclick={toggleEpisodes} title="Hide the episode list">
-							<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+							<Icon name="chevron-left" size={16} />
 							Hide
 						</button>
 					</div>
@@ -10405,7 +10406,7 @@
 									}}
 								>Switch source</button>
 							{/if}
-							<button type="button" class="glitch-hint-close" aria-label="Dismiss" onclick={() => (glitchHint = false)}>×</button>
+							<button type="button" class="glitch-hint-close" aria-label="Dismiss" onclick={() => (glitchHint = false)}><Icon name="x" size={14} /></button>
 						</div>
 					{/if}
 				{#snippet videoClicks()}
@@ -10472,24 +10473,18 @@
 						<div class="ctrl-row" data-tv-up=".progress-wrap">
 							<button class="ctrl-btn" onclick={togglePlay} title={playing ? 'Pause (k)' : 'Play (k)'}>
 								{#if playing}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+									<Icon name="pause" size={28} filled />
 								{:else}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M8 5v14l11-7z"/></svg>
+									<Icon name="play" size={28} filled />
 								{/if}
 							</button>
 
 							<button class="ctrl-btn" onclick={() => skip(-10)} title="Back 10s">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-									<path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>
-									<text x="12" y="16" text-anchor="middle" font-size="7" font-weight="700" font-family="sans-serif">10</text>
-								</svg>
+								<Icon name="rotate-ccw" size={22}><text x="12" y="16" text-anchor="middle" font-size="8" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">10</text></Icon>
 							</button>
 
 							<button class="ctrl-btn" onclick={() => skip(10)} title="Forward 10s">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-									<path d="M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z"/>
-									<text x="12" y="16" text-anchor="middle" font-size="7" font-weight="700" font-family="sans-serif">10</text>
-								</svg>
+								<Icon name="rotate-cw" size={22}><text x="12" y="16" text-anchor="middle" font-size="8" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">10</text></Icon>
 							</button>
 
 							{#if miniMode && showType === 'tv' && previousEpisode()}
@@ -10499,7 +10494,7 @@
 									onclick={() => { const ep = previousEpisode(); if (ep) playEpisode(ep); }}
 									title="Previous episode"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+									<Icon name="skip-back" size={24} filled />
 								</button>
 							{/if}
 
@@ -10511,18 +10506,18 @@
 									onclick={() => playEpisode(next)}
 									title="Next episode: S{next.season}E{next.episode}"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+									<Icon name="skip-forward" size={24} filled />
 								</button>
 							{/if}
 
 							<div class="vol-group">
 								<button class="ctrl-btn" onclick={toggleMute} title={muted ? 'Unmute (m)' : 'Mute (m)'}>
 									{#if muted || volume === 0}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0021 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 003.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+										<Icon name="volume-off" size={22} />
 									{:else if volume < 0.5}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M18.5 12A4.5 4.5 0 0016 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"/></svg>
+										<Icon name="volume-low" size={22} />
 									{:else}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+										<Icon name="volume-high" size={22} />
 									{/if}
 								</button>
 								<div class="vol-slider">
@@ -10555,7 +10550,7 @@
 									}}
 									title="Subtitles and audio"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19 4H5c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z"/></svg>
+									<Icon name="captions" size={22} />
 								</button>
 
 								<button
@@ -10564,18 +10559,18 @@
 									onclick={() => { showSettings = !showSettings; showCaptions = false; showDelay = false; showAudioPicker = false; }}
 									title="Settings"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 110-7.2 3.6 3.6 0 010 7.2z"/></svg>
+									<Icon name="settings" size={22} />
 								</button>
 
 								<button class="ctrl-btn pip-btn" onclick={togglePiP} title="Picture in picture">
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/></svg>
+									<Icon name="pip" size={22} />
 								</button>
 
 							<button class="ctrl-btn fs-btn" onclick={toggleFS} title={isFullscreen ? 'Exit fullscreen (f)' : 'Fullscreen (f)'}>
 								{#if isFullscreen}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+									<Icon name="minimize" size={22} />
 								{:else}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+									<Icon name="maximize" size={22} />
 								{/if}
 							</button>
 						</div>
@@ -10774,7 +10769,7 @@
 							<span>{slowOffer.decoder ? 'The picture keeps failing at this quality.' : 'Keeps stopping to load.'}</span>
 							<!-- First, so the TV's highlight starts on it. -->
 							{#if slowFix}<button type="button" onclick={() => slowFix && slowChoice(slowFix.choice)}>{slowFix.label}</button>{/if}
-							<button type="button" class="slow-offer-close" aria-label="Keep loading" title="Keep loading" onclick={() => slowChoice('keep')}>×</button>
+							<button type="button" class="slow-offer-close" aria-label="Keep loading" title="Keep loading" onclick={() => slowChoice('keep')}><Icon name="x" size={14} /></button>
 						</div>
 					{/if}
 
@@ -10884,10 +10879,10 @@
 								<button type="button" class="bar-btn cast-btn" class:active={castOpen} aria-expanded={castOpen} onclick={toggleCredits}>Credits</button>
 							{/if}
 							<button type="button" class="mini-btn" onclick={() => leaveMini(true)} title="Back to Catalog">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>
+								<Icon name="external-link" size={18} />
 							</button>
 							<button type="button" class="mini-btn" onclick={() => leaveMini(false)} title="Close">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+								<Icon name="x" size={18} />
 							</button>
 						</div>
 					{/if}
@@ -11122,7 +11117,7 @@
 								<hr class="popup-divider" />
 								<button class="popup-item more-languages" onclick={() => (showMoreLanguages = !showMoreLanguages)}>
 									More languages
-									<svg class="file-arrow" class:open={showMoreLanguages} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+									<Icon name="chevron-down" size={14} class={['file-arrow', showMoreLanguages && 'open']} />
 								</button>
 								{#if showMoreLanguages}
 									{#each otherLanguages as language (language)}
@@ -11174,7 +11169,7 @@
 							{#if !tvMode && !sportsMode}
 								<hr class="popup-divider" />
 								<button class="popup-item" onclick={uploadSubtitle}>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" style="flex:none;opacity:0.6"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z"/></svg>
+									<Icon name="file" size={16} style="flex:none;opacity:0.6" />
 									Upload subtitle file
 								</button>
 							{/if}
@@ -11485,10 +11480,10 @@
 	@keyframes toast-fade { 0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
 	.file-pick-wrap { position: relative; flex: none; }
 	.file-pick-btn { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-	.file-arrow { flex: none; opacity: 0.7; transition: transform 0.15s; }
-	.more-languages .file-arrow { margin-left: auto; }
+	:global(.file-arrow) { flex: none; opacity: 0.7; transition: transform 0.15s; }
+	.more-languages :global(.file-arrow) { margin-left: auto; }
 	.language-option { padding-left: 28px; }
-	.file-arrow.open { transform: rotate(180deg); }
+	:global(.file-arrow.open) { transform: rotate(180deg); }
 	.popup-files.popup-files { position: absolute; top: calc(100% + 4px); left: auto; right: 0; bottom: auto; min-width: min(240px, calc(100vw - 16px)); max-width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto; z-index: 25; }
 	.popup-files { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.35) transparent; overscroll-behavior: contain; }
 	.popup-files .popup-group-sep { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }

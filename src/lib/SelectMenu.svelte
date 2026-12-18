@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	export interface SelectOption {
 		value: string;
@@ -87,7 +88,7 @@
 					}}
 				>
 					<span>{opt.label}</span>
-					{#if opt.value === value}<span class="select-check" aria-hidden="true">✓</span>{/if}
+					{#if opt.value === value}<span class="select-check" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}
 				</button>
 			{/each}
 		</div>

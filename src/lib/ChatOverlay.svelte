@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -426,9 +427,7 @@
 
 		{#if !onPlayer && !tv && showButton}
 			<button type="button" class="chat-button" bind:this={buttonEl} onclick={() => (chat.open ? close() : open())} oncontextmenu={buttonMenu} aria-label="Messages" title="Chat (Enter) · Right-click to hide">
-				<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-					<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
-				</svg>
+				<Icon name="message-circle" size={20} />
 				{#if chat.unread}<span class="badge">{chat.unread}</span>{/if}
 			</button>
 		{/if}

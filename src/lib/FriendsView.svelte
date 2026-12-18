@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
@@ -414,7 +415,7 @@
 							{#if row.externalRating != null}
 								<span class="faint">{row.externalRating.toFixed(1)}</span>
 							{/if}
-							{#if row.favorite}<span class="star">★</span>{/if}
+							{#if row.favorite}<span class="star"><Icon name="star" size="1em" filled /></span>{/if}
 						</p>
 
 						{#if justAdded[keyOf(row)]}

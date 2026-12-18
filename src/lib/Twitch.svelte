@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Chevron from '$lib/Chevron.svelte';
 	import { onMount, untrack } from 'svelte';
 	import BackBar from './BackBar.svelte';
@@ -141,15 +142,15 @@
 						<button role="tab" aria-selected={active === tab.id} class="name" title={tab.title} onclick={() => active = tab.id} oncontextmenu={e => options(e, tab.id)}>
 							<i class="dot" class:busy={tab.loading} aria-hidden="true"></i>{tab.title}
 						</button>
-						<button class="x" aria-label={'Close ' + tab.title} onclick={() => close(tab.id)}>×</button>
+						<button class="x" aria-label={'Close ' + tab.title} onclick={() => close(tab.id)}><Icon name="x" size={14} /></button>
 					</span>
 				{/each}
-				<button class="plus" aria-label="New Twitch tab" title="New tab" onclick={() => add()}>+</button>
+				<button class="plus" aria-label="New Twitch tab" title="New tab" onclick={() => add()}><Icon name="plus" size={16} /></button>
 			</div>
 			<div class="tools">
-				<button aria-label="Back" title="Back" onclick={() => { const v = views.get(active); if (v?.canGoBack()) v.goBack(); }}>‹</button>
-				<button aria-label="Forward" title="Forward" onclick={() => { const v = views.get(active); if (v?.canGoForward()) v.goForward(); }}>›</button>
-				<button aria-label="Reload" title="Reload" onclick={() => views.get(active)?.reload()}>⟳</button>
+				<button aria-label="Back" title="Back" onclick={() => { const v = views.get(active); if (v?.canGoBack()) v.goBack(); }}><Chevron dir="left" size={18} /></button>
+				<button aria-label="Forward" title="Forward" onclick={() => { const v = views.get(active); if (v?.canGoForward()) v.goForward(); }}><Chevron dir="right" size={18} /></button>
+				<button aria-label="Reload" title="Reload" onclick={() => views.get(active)?.reload()}><Icon name="refresh" size={16} /></button>
 				<span class="badge"><NoAdsMark />No ads</span>
 			</div>
 		</nav>

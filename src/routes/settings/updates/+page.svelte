@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { settingsCache } from '$lib/settingsCache';
 	import { untrack } from 'svelte';
@@ -370,7 +371,7 @@
 				{@const open = isOpen(rel.version, i)}
 				<article class="release" class:collapsed={!open}>
 					<button class="release-toggle" onclick={() => toggle(rel.version, i)}>
-						<svg class="chevron" class:open viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+						<Icon name="chevron-down" size={16} class={['chevron', open && 'open']} />
 						<span class="release-title">
 							<span class="version">{rel.version === 'Unreleased' ? 'Coming next' : `Version ${rel.version}`}</span>
 							{#if rel.title}<span class="release-subtitle">{rel.title}</span>{/if}
@@ -675,7 +676,7 @@
 		opacity: 0.8;
 	}
 
-	.chevron {
+	.release-toggle :global(.chevron) {
 		flex: none;
 		align-self: flex-start;
 		margin-top: 4px;
@@ -684,7 +685,7 @@
 		opacity: 0.5;
 	}
 
-	.chevron.open {
+	.release-toggle :global(.chevron.open) {
 		transform: rotate(0deg);
 	}
 

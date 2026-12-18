@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Download from a title's page, without opening the player (owner, 2026-11-06): a film, or any
 	 * of a show's seasons, the whole show at once. The computer picks each copy and downloads them
@@ -124,8 +125,8 @@
 
 <svelte:window onkeydown={onKey} />
 
-<button type="button" class="btn action-chip download-btn" onclick={show}>
-	<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
+<button type="button" class="title-action" onclick={show}>
+	<Icon name="download" />
 	Download
 </button>
 
@@ -191,23 +192,6 @@
 {/if}
 
 <style>
-	.download-btn {
-		height: 42px;
-		box-sizing: border-box;
-		padding: 0 18px;
-		border-radius: var(--radius-sm);
-		font-size: 0.92rem;
-	}
-	.download-btn svg {
-		width: 16px;
-		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-
 	.backdrop {
 		position: fixed;
 		inset: 0;
