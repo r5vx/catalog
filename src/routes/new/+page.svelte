@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import { mixWeekly } from '$lib/mixWeekly';
 	import HomeHero from '$lib/HomeHero.svelte';
 	import HomeNotifications from '$lib/HomeNotifications.svelte';
@@ -76,6 +77,22 @@
 	}
 	const t = (text: string) => wording(page.data.altMode, text);
 
+	/* Each section can be folded, and shows its first few titles until "See all" (remembered between visits). */
+	const FOLDED_KEY = 'catalog:homeFolded';
+	const SHOWN = 8;
+	let folded = $state<string[]>([]);
+	let opened = $state<string[]>([]);
+	const isFolded = (key: string) => folded.includes(key);
+	const isOpen = (key: string) => opened.includes(key);
+	const some = <T,>(key: string, items: T[]) => (isOpen(key) ? items : items.slice(0, SHOWN));
+	function toggleFold(key: string) {
+		folded = isFolded(key) ? folded.filter((k) => k !== key) : [...folded, key];
+		try { localStorage.setItem(FOLDED_KEY, JSON.stringify(folded)); } catch {}
+	}
+	function toggleOpen(key: string) {
+		opened = isOpen(key) ? opened.filter((k) => k !== key) : [...opened, key];
+	}
+
 	let dismissedCw = $state<Set<string>>(new Set());
 	let cwCtx = $state<{ x: number; y: number; item: ContinueItem; href: string } | null>(null);
 	function openCwCtx(e: MouseEvent, item: ContinueItem, href: string) {
@@ -139,10 +156,17 @@
 	/** The best known of what's new, with a wide picture, taken in turn from each list. */
 	type Slide = ComponentProps<typeof HomeHero>['hero'][number];
 	let hero = $state<Slide[]>([]);
+	// (Seeded from the page's data, then filled in as each shelf's backdrops and logos come in.)
+	// svelte-ignore state_referenced_locally
 	let heroBackdrops = $state<Record<string, string | undefined>>(data.initialHeroBackdrops ?? {});
+	// svelte-ignore state_referenced_locally
 	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
 	let pending = $state(4);
 	onMount(() => {
+		try {
+			const savedFolded = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]');
+			if (Array.isArray(savedFolded)) folded = savedFolded.filter((k): k is string => typeof k === 'string');
+		} catch {}
 		try {
 			const savedHidden = JSON.parse(localStorage.getItem(HIDDEN_HERO_STORAGE) ?? '[]');
 			if (Array.isArray(savedHidden)) hiddenHeroKeys = savedHidden.filter((k): k is string => typeof k === 'string');
@@ -276,26 +300,26 @@
 {#await data.continueWatching then items}
 	{@const visibleCw = items.filter((item) => !dismissedCw.has(`${item.title}:${item.type}`))}
 	{#if visibleCw.length && !hiddenHome.includes('continue')}
-		<section class="block"><h2 oncontextmenu={(e) => sectionMenu(e, 'continue')}>Continue watching</h2><div class="continue-list">
-			{#each visibleCw as item (`${item.title}:${item.type}`)}
+		<section class="block">{@render head('continue', 'Continue watching', visibleCw.length)}{#if !isFolded('continue')}<div class="continue-list">
+			{#each some('continue', visibleCw) as item (`${item.title}:${item.type}`)}
 				{@const href = withBack(item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.episode), '/new')}
 				<ContinueCard {item} {href} oncontextmenu={(e) => openCwCtx(e, item, href)} />
 			{/each}
-		</div></section>
+		</div>{/if}</section>
 	{/if}
 {/await}
 
 {#await data.continueReading then reading}
 {#if reading.length && !hiddenHome.includes('reading')}
-	<section class="block"><h2 oncontextmenu={(e) => sectionMenu(e, 'reading')}>Continue reading</h2><div class="continue-list">
-		{#each reading as item (item.key)}
+	<section class="block">{@render head('reading', 'Continue reading', reading.length)}{#if !isFolded('reading')}<div class="continue-list">
+		{#each some('reading', reading) as item (item.key)}
 			{@const href = withBack(item.href, '/new')}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div oncontextmenu={(e) => openReadingCtx(e, item.key, item.title, href)}>
 				<MangaCard title={item.title} cover={item.cover} fallbackCover={item.fallbackCover} {href} subtitle={item.subtitle} progress={item.progress} />
 			</div>
 		{/each}
-	</div></section>
+	</div>{/if}</section>
 {/if}
 {/await}
 
@@ -347,11 +371,12 @@
 {:then yours}
 	{#if yours.out.length || yours.soon.length || yours.failed}
 		<section class="block">
-			<h2 oncontextmenu={(e) => sectionMenu(e, 'yours')}>Updates</h2>
+			{@render head('yours', 'Updates', yours.out.length)}
+			{#if !isFolded('yours')}
 			{#if yours.failed}{@render failure()}{/if}
 			{#if yours.out.length}
 				<div class="stills">
-					{#each yours.out as item (item.key)}
+					{#each some('yours', yours.out) as item (item.key)}
 						<a class="still" href={item.href}>
 							<span class="still-pic">
 								{#if item.backdrop}<img src={item.backdrop} alt="" loading="lazy" />{/if}
@@ -377,6 +402,7 @@
 					{/each}
 				</ul>
 			{/if}
+			{/if}
 		</section>
 	{/if}
 {/await}
@@ -394,7 +420,8 @@
 	{@const anime = result.items}
 	{#if anime.length || result.failed}
 		<section class="block">
-			<h2 oncontextmenu={(e) => sectionMenu(e, 'anime')}>Anime this week</h2>
+			{@render head('anime', 'Anime this week')}
+			{#if !isFolded('anime')}
 			{#if result.failed}{@render failure()}{/if}
 			{#if anime.length}
 			<div class="week" {@attach toToday}>
@@ -416,6 +443,7 @@
 				{/each}
 			</div>
 			{/if}
+			{/if}
 		</section>
 	{/if}
 {/await}
@@ -436,10 +464,11 @@
 		{@const items = result.items}
 		{#if items.length || result.failed}
 			<section class="block">
-				<h2 oncontextmenu={(e) => sectionMenu(e, key)}>{title}</h2>
+				{@render head(key, title, items.length)}
+				{#if !isFolded(key)}
 				{#if result.failed}{@render failure()}{/if}
-				<div class="posters">
-					{#each items as item (item.key)}
+				<div class="posters" class:all={isOpen(key)}>
+					{#each some(key, items) as item (item.key)}
 						<a class="poster" href={item.href}>
 							<span class="poster-pic">
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" onerror={(event) => {
@@ -453,12 +482,25 @@
 						</a>
 					{/each}
 				</div>
+				{/if}
 			</section>
 		{/if}
 	{/await}
 {/snippet}
 
-
+<!-- A section's heading: click it to fold the section; "See all" shows every title instead of the first few. Right-click for more. -->
+{#snippet head(key: string, title: string, count = 0)}
+	<div class="head">
+		<h2 oncontextmenu={(e) => sectionMenu(e, key)}>
+			<button type="button" class="fold" aria-expanded={!isFolded(key)} onclick={() => toggleFold(key)}>
+				<span class="chev" class:shut={isFolded(key)} aria-hidden="true"><Caret /></span>{title}
+			</button>
+		</h2>
+		{#if count > SHOWN && !isFolded(key)}
+			<button type="button" class="see-all" onclick={() => toggleOpen(key)}>{isOpen(key) ? 'Show fewer' : 'See all'}</button>
+		{/if}
+	</div>
+{/snippet}
 
 <style>
 	:global(.has-top-nav) .home-back,
@@ -513,7 +555,7 @@
 		display: flex;
 		gap: 5px;
 	}
-	.home-shortcuts .btn { min-height: 36px; padding: 5px 10px; font-size: 0.85rem; }
+	.home-shortcuts .btn { min-height: 36px; padding: 5px 10px; font-size: var(--text-sm); }
 	@media (max-width: 900px) {
 		.home-back { grid-column: 1; }
 		.home-shortcuts { grid-area: 1 / 2; position: relative; inset: auto; align-self: center; margin-block: 4px 0; }
@@ -538,7 +580,7 @@
 
 	h3 {
 		margin: 22px 0 8px;
-		font-size: 1rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 	}
 
@@ -554,7 +596,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 70%);
 		color: #fff;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 	}
 
@@ -691,7 +733,7 @@
 
 	.day-name {
 		margin: 0 0 2px;
-		font-weight: 650;
+		font-weight: 600;
 		display: flex;
 		justify-content: space-between;
 		gap: 6px;
@@ -700,7 +742,7 @@
 	.day-name span {
 		font-weight: 400;
 		color: var(--ink-faint);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.ep {
@@ -723,7 +765,7 @@
 	.ep-words {
 		display: grid;
 		min-width: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		line-height: 1.25;
 	}
 
@@ -742,7 +784,7 @@
 
 	.more {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	button.more {
@@ -770,6 +812,14 @@
 		scroll-snap-type: x proximity;
 	}
 
+	/* "See all": every title, wrapped, instead of the first few in one row. */
+	.posters.all {
+		grid-auto-flow: row;
+		grid-template-columns: repeat(auto-fill, calc(clamp(130px, 15vw, 170px) * var(--poster-scale, 1)));
+		grid-auto-columns: auto;
+		overflow-x: visible;
+	}
+
 	.poster {
 		display: grid;
 		gap: 6px;
@@ -784,7 +834,7 @@
 	}
 
 	.poster strong {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
@@ -801,17 +851,9 @@
 		border-radius: 999px;
 		background: var(--good);
 		color: #fff;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 	}
-
-	@media (max-width: 640px) {
-
-		.update {
-			grid-template-columns: 1fr;
-		}
-	}
-
 
 	.cw-ctx-backdrop {
 		position: fixed;
@@ -840,7 +882,7 @@
 		border-radius: 6px;
 		background: transparent;
 		color: var(--ink);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -855,6 +897,6 @@
 	}
 
 	.cw-ctx-danger {
-		color: var(--bad, #f87171) !important;
+		color: var(--danger) !important;
 	}
 </style>

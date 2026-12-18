@@ -29,7 +29,10 @@
 	let lists = $state<Partial<Record<Name, List>>>({});
 	let selected = $state<string | null>(null);
 	let continueTiles = $state<Tile[]>([]);
+	// (Seeded from the page's data, then filled in as each shelf's backdrops and logos come in.)
+	// svelte-ignore state_referenced_locally
 	let heroBackdrops = $state<Record<string, string | null | undefined>>(data.initialHeroBackdrops ?? {});
+	// svelte-ignore state_referenced_locally
 	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
 	const homeHero = $derived<HomeHeroMode>(isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all');
 	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
