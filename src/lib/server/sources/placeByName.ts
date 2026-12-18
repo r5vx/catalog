@@ -12,7 +12,7 @@ import { tmdbGet } from '../metadata/tmdb';
 export type Theirs = { number: number; name: string };
 export type Ours = { episode: number; name: string };
 
-/** A season's episodes and their names, kept a week. Null when TMDB didn't answer. */
+/** A season's episodes and their names, kept a week. Null when TMDB did not answer. */
 const namesOf = (show: number, season: number) =>
 	kept<Ours[]>(`episode-names1|${show}|${season}`, 7 * 24, async () => {
 		const answer = await tmdbGet<{ episodes?: { episode_number: number; name?: string }[] }>(`/tv/${show}/season/${season}`);
@@ -87,7 +87,7 @@ export function placeByName(theirs: Theirs[], ours: Ours[]): number[] | null {
 	return place;
 }
 
-/** The same for one season of a TMDB show. Null as well when TMDB didn't answer. */
+/** The same for one season of a TMDB show. Null as well when TMDB did not answer. */
 export async function placeInSeason(show: number, season: number, theirs: Theirs[]): Promise<number[] | null> {
 	const ours = theirs.length ? await namesOf(show, season).catch(() => null) : null;
 	return ours && placeByName(theirs, ours);

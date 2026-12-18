@@ -615,7 +615,7 @@ async function lane(name: string) {
 			}
 		} catch (e) {
 			if (status.stopping) return;
-			// (TMDB didn't answer: the next ones meanwhile, this one again once those are done.)
+			// (TMDB did not answer: the next ones meanwhile, this one again once those are done.)
 			if (name === 'details') unanswered.add(`${t.kind}|${t.id}`);
 			stat.problems++;
 			if (e instanceof Error && e.message === 'took over 2 minutes') {
@@ -748,7 +748,7 @@ export function startInventory(scope: Scope = 'top') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('7Movies', 'Movy') AND state = 'no'").run();
 				meta('real_no_v1', '1');
 			}
-			// A title was put down as gone from TMDB whenever TMDB didn't answer in time: those are looked up
+			// A title was put down as gone from TMDB whenever TMDB did not answer in time: those are looked up
 			// again once (2026-12-14).
 			if (meta('missing_again_v1') !== '1') {
 				db().prepare("UPDATE titles SET details = NULL WHERE details = 'missing'").run();

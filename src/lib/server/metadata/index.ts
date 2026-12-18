@@ -392,7 +392,7 @@ export async function browsePage(
 	try {
 		data = await fetchBrowsePage(category, mode, page, region, filters);
 	} catch {
-		// (TMDB didn't answer: asked again next time.)
+		// (TMDB did not answer: asked again next time.)
 		return [];
 	}
 	// An empty page is the end of a list, and kept like any other: the anime shelf's second and third

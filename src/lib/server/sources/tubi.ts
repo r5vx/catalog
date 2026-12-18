@@ -271,7 +271,7 @@ function parseEpisode(title: string): { season: number; episode: number; name: s
 	return m ? { season: parseInt(m[1]), episode: parseInt(m[2]), name: m[3] ?? '' } : null;
 }
 
-/** A show's IMDb id, from TMDB: kept a month ('' when it has none), null when TMDB didn't answer. */
+/** A show's IMDb id, from TMDB: kept a month ('' when it has none), null when TMDB did not answer. */
 const imdbOfShow = (id: number) =>
 	kept(`show-imdb1|${id}`, 30 * 24, async () => {
 		const ids = await tmdbGet<{ imdb_id?: string | null }>(`/tv/${id}/external_ids`);

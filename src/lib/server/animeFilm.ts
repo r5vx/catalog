@@ -3,7 +3,7 @@ import { getOrderCache, saveOrderCache } from './db/queries';
 
 /**
  * Whether a film is anime: Japanese original language and TMDB's Animation genre (a film that
- * merely has a Japanese dub, Avatar, isn't). Null when TMDB didn't answer. Kept a month, shared
+ * merely has a Japanese dub, Avatar, isn't). Null when TMDB did not answer. Kept a month, shared
  * with /api/watch/is-anime.
  *
  * AniList knowing a title isn't enough: it has an anime called "The Odyssey", so the 2026 film got

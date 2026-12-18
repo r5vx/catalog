@@ -42,7 +42,7 @@ async function nameOf(type: 'tv' | 'movie', id: number): Promise<Named | null> {
 				poster: details.poster_path ? `https://image.tmdb.org/t/p/w342${details.poster_path}` : null
 			}
 		: null;
-	// (Not kept when TMDB didn't answer: asked again next time.)
+	// (Not kept when TMDB did not answer: asked again next time.)
 	if (named?.title) names.set(key, named);
 	return named?.title ? named : null;
 }

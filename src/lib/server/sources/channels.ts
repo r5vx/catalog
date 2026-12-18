@@ -223,7 +223,7 @@ async function tmdbNames(show: TmdbShow): Promise<{ season: number; episode: num
 		const data = await tmdbGet<{ episodes?: { episode_number: number; name?: string }[] }>(`/tv/${show.id}/season/${s.number}`);
 		for (const e of data?.episodes ?? []) if (e.name) out.push({ season: s.number, episode: e.episode_number, name: e.name });
 	}
-	// (Not with a season missing because TMDB didn't answer: its episodes had no names to match for a week.)
+	// (Not with a season missing because TMDB did not answer: its episodes had no names to match for a week.)
 	if (out.length && !noAnswerSince('TMDB', since)) saveOrderCache(key, out, Date.now());
 	return out;
 }

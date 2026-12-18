@@ -33,7 +33,7 @@ export async function seasonsOf(source: string, sourceId: string | null, episode
 				})
 				.sort((a, b) => a.season - b.season)
 		: null;
-	// (Not kept when TMDB didn't answer: asked again next time.)
+	// (Not kept when TMDB did not answer: asked again next time.)
 	if (show) kept.set(id, { at: Date.now(), seasons: seasons?.length ? seasons : null });
 	return seasons?.length ? seasons : null;
 }
