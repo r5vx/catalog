@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
 	import { onMount, tick, untrack } from 'svelte';
+	import { askOnce, A_MOMENT } from '$lib/askOnce';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -74,7 +75,8 @@
 		rejoinKeptRoom();
 		// (A click on a whisper's Windows notice: the box, open to them.)
 		chatNoticeClick((message) => void open({ id: message.from, name: message.name, avatar: message.avatar }));
-		fetch('/api/online?light=1')
+		// The friends list opens with the same question at the same moment: one of them asks.
+		askOnce('/api/online?light=1', { keepFor: A_MOMENT })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((status) => (autoJoin = Boolean(status?.switches?.autoJoin)))
 			.catch(() => {});

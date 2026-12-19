@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, untrack, tick } from 'svelte';
+	import { askOnce, A_MOMENT } from '$lib/askOnce';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -157,7 +158,8 @@
 	onMount(() => {
 		load();
 		rejoinKeptRoom();
-		fetch('/api/online?light=1')
+		// The chat overlay opens with the same question at the same moment: one of them asks.
+		askOnce('/api/online?light=1', { keepFor: A_MOMENT })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((status) => (switches = status?.switches ?? null))
 			.catch(() => {});

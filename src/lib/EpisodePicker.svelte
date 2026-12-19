@@ -12,6 +12,7 @@
 	import type { PlayerList } from '$lib/server/tvEpisodes';
 	import { playHref } from '$lib/tv/tiles';
 	import { warmWhenResting } from '$lib/watch';
+	import { askOnce, A_WHILE, A_MOMENT } from '$lib/askOnce';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import SeenAllOfIt from './SeenAllOfIt.svelte';
 
@@ -113,7 +114,7 @@
 			})
 			.catch(() => {});
 		if (show?.seasons.some((s) => s.number === 0)) {
-			fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: '0', title: untrack(() => playTitle) })}`)
+			askOnce(`/api/tv/season?${new URLSearchParams({ show: String(id), season: '0', title: untrack(() => playTitle) })}`, { keepFor: A_WHILE })
 				.then((r) => (r.ok ? r.json() : null))
 				.then((answer: { episodes?: Episode[] } | null) => {
 					if (!stale) specials = answer?.episodes ?? [];
@@ -130,7 +131,7 @@
 		const nextNum = seasons.find((s) => s.number > wanted)?.number;
 		if (!nextNum) return;
 		let stale = false;
-		fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: String(nextNum) })}`)
+		askOnce(`/api/tv/season?${new URLSearchParams({ show: String(id), season: String(nextNum) })}`, { keepFor: A_WHILE })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer: { episodes?: Episode[] } | null) => {
 				if (!stale) nextSeasonStart = answer?.episodes?.[0]?.airDate ?? null;
@@ -294,13 +295,17 @@
 		// (Not the specials, season 0: every name was that many episodes out, Attack on Titan's season 3 opening
 		// on season 4's, 2026-12-15.)
 		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
-		const names: Record<number, string> = await fetch(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => show?.showId) ?? '') })}`
+		const names: Record<number, string> = await askOnce(
+			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => show?.showId) ?? '') })}`,
+			{ keepFor: A_WHILE }
 		)
 			.then((r) => (r.ok ? r.json() : {}))
 			.catch(() => ({}));
-		const watched: { season: number; episode: number; pct: number }[] = await fetch(
-			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`
+		// How far through each episode. Kept only for a moment: loading two seasons one after the
+		// other asked for the very same thing twice, but what you've just watched must still show.
+		const watched: { season: number; episode: number; pct: number }[] = await askOnce(
+			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`,
+			{ keepFor: A_MOMENT }
 		)
 			.then((r) => (r.ok ? r.json() : []))
 			.catch(() => []);
@@ -317,7 +322,7 @@
 		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
 		const tmdb: Episode[] = from
-			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
+			? await askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`, { keepFor: A_WHILE })
 					.then((r) => (r.ok ? r.json() : null))
 					.then((answer: { episodes?: Episode[] } | null) => answer?.episodes ?? [])
 					.catch(() => [])
@@ -378,7 +383,7 @@
 		loading = true;
 		const got = list
 			? playerSeason(list, wanted)
-			: fetch(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(wanted), title: untrack(() => playTitle) })}`)
+			: askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(wanted), title: untrack(() => playTitle) })}`, { keepFor: A_WHILE })
 					.then((r) => r.json())
 					.then((answer) => ((answer.episodes ?? []) as Episode[]).map((ep) => (missing ? { ...ep, missing } : ep)));
 		got

@@ -25,6 +25,7 @@
  * The room's chat and any whispers ride along with each look at the room (src/lib/chat.svelte.ts).
  */
 import { takeChat, chat, chatRoomCheck, chatRoomNews } from '$lib/chat.svelte';
+import { askOnce, A_MOMENT } from '$lib/askOnce';
 
 export type RoomState = {
 	title: string;
@@ -375,7 +376,8 @@ async function alongAllowed(): Promise<boolean> {
 	if (Date.now() - alongAsked < 60_000) return alongAnswer;
 	alongAsked = Date.now();
 	try {
-		const status = await fetch('/api/online?light=1').then((r) => (r.ok ? r.json() : null));
+		// Already happy with a minute-old answer, so it shares the one the page asked for on opening.
+		const status = await askOnce('/api/online?light=1', { keepFor: A_MOMENT }).then((r) => (r.ok ? r.json() : null));
 		alongAnswer = Boolean(status?.connected && status.switches?.along);
 	} catch {
 		alongAnswer = false;

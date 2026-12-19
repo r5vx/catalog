@@ -20,6 +20,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { bestMeasuredMovie, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isImaxCopy, matchesAudio, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
 	import { isTv, tvPlayer } from '$lib/tv';
+	import { askOnce, A_WHILE } from '$lib/askOnce';
 	import { together, attachTogether, rejoinKeptRoom, nowPlaying, holdRoom, playerClosed, roomPaused } from '$lib/watchTogether.svelte';
 	import { matchTvFrameRate } from '$lib/tvFrameRate';
 	import { tvPlaybackFacts } from '$lib/tvPlayback';
@@ -7785,7 +7786,8 @@
 		for (let n = 1; n < season; n++) before += lastOf(n);
 		const params = new URLSearchParams({ title, season: String(season), before: String(before), count: String(lastOf(season)), tmdb: String(resolvedTmdbId || '') });
 		try {
-			const resp = await fetch(`/api/watch/episode-names?${params}`);
+			// The episode picker asks for exactly this too: whoever is first, both get the one answer.
+			const resp = await askOnce(`/api/watch/episode-names?${params}`, { keepFor: A_WHILE });
 			if (resp.ok) episodeNames = await resp.json();
 		} catch {}
 	}

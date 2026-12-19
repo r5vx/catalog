@@ -12,6 +12,7 @@
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
+	import { askOnce, A_WHILE, A_MOMENT } from '$lib/askOnce';
 	import MovieOptions from '$lib/MovieOptions.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
 	import { filmsBeside, sameSeasons } from '$lib/inlineExtras';
@@ -213,13 +214,17 @@
 		let before = 0;
 		// (Not the specials, season 0: every name was that many episodes out.)
 		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
-		const names: Record<number, string> = await fetch(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`
+		const names: Record<number, string> = await askOnce(
+			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`,
+			{ keepFor: A_WHILE }
 		)
 			.then((r) => (r.ok ? r.json() : {}))
 			.catch(() => ({}));
-		const watched: { season: number; episode: number; pct: number }[] = await fetch(
-			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`
+		// How far through each episode. Kept only for a moment: loading two seasons one after the
+		// other asked for the very same thing twice, but what you've just watched must still show.
+		const watched: { season: number; episode: number; pct: number }[] = await askOnce(
+			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`,
+			{ keepFor: A_MOMENT }
 		)
 			.then((r) => (r.ok ? r.json() : []))
 			.catch(() => []);
@@ -234,7 +239,7 @@
 		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
 		const tmdb: SeasonEpisode[] = from
-			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
+			? await askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`, { keepFor: A_WHILE })
 					.then((r) => (r.ok ? r.json() : null))
 					.then((answer: { episodes?: SeasonEpisode[] } | null) => answer?.episodes ?? [])
 					.catch(() => [])
@@ -279,7 +284,7 @@
 			return;
 		}
 		const params = new URLSearchParams({ show: String(show.showId), season: String(wanted), title: data.progressTitle });
-		fetch(`/api/tv/season?${params}`)
+		askOnce(`/api/tv/season?${params}`, { keepFor: A_WHILE })
 			.then((response) => response.json())
 			.then((result) => {
 				if (season === wanted) seasonEps = ((result.episodes ?? []) as SeasonEpisode[]).map((ep) => (missing ? { ...ep, missing } : ep));
