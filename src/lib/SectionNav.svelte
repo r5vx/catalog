@@ -5,6 +5,7 @@
 	import MoreButton from './MoreButton.svelte';
 	import TabIcon from './TabIcon.svelte';
 	import { p } from './altText';
+	import { preloadLive } from './live';
 
 	let { vertical = false, manage = false }: { vertical?: boolean; manage?: boolean } = $props();
 	const links = $derived([
@@ -37,6 +38,19 @@
 	let dropBefore = $state<string | null>(null);
 	let problem = $state('');
 	let saving = $state(false);
+
+	/**
+	 * Live TV's guide fetched when this tab is pointed at or tabbed to, not on every page.
+	 *
+	 * The guide alone is 227 KB and takes the server over a second to put together, and it used to
+	 * be fetched on every page a second after it opened — while you were looking at your library,
+	 * a title, Settings (2026-12-19). Here it still arrives before the click lands, and only for
+	 * someone on their way to it. (preloadLive keeps what it has for five minutes, so passing over
+	 * the tab again costs nothing.)
+	 */
+	function reachingFor(key: string) {
+		if (key === 'live') void preloadLive();
+	}
 
 	async function save(layout: { hidden?: string[]; order?: string[] }) {
 		saving = true;
@@ -146,6 +160,8 @@
 				ondragend={onDragEnd}
 				ondragover={e => onDragOver(e, key)}
 				ondrop={onDrop}
+				onpointerenter={() => reachingFor(key)}
+				onfocus={() => reachingFor(key)}
 				oncontextmenu={e => options(e, key)}>
 				<TabIcon name={key} />{name(key)}
 			</a>

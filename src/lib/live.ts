@@ -377,8 +377,15 @@ export async function freshScores(games: LiveGame[]): Promise<void> {
 export const liveKept: { guide: unknown; pluto: unknown; replays: LiveReplay[] | null } = { guide: null, pluto: null, replays: null };
 
 let livePreloading: Promise<void> | null = null;
+/** When the last preload finished, so pointing at the Live TV tab again doesn't fetch it all over. */
+let livePreloadedAt = 0;
+/** The server refreshes its own copy every 10 minutes (hooks.server.ts warmLive), so this is ample. */
+const STILL_FRESH = 5 * 60 * 1000;
+
 export function preloadLive(): Promise<void> {
 	if (livePreloading) return livePreloading;
+	// The guide is 227 KB and over a second of the server's time: not again while what we have is good.
+	if (liveKept.guide && Date.now() - livePreloadedAt < STILL_FRESH) return Promise.resolve();
 	livePreloading = Promise.all([
 		fetch('/api/live/guide')
 			.then((r) => (r.ok ? r.json() : null))
@@ -391,7 +398,10 @@ export function preloadLive(): Promise<void> {
 		fetchReplays().catch(() => {})
 	])
 		.then(() => undefined)
-		.finally(() => { livePreloading = null; });
+		.finally(() => {
+			livePreloading = null;
+			livePreloadedAt = Date.now();
+		});
 	return livePreloading;
 }
 

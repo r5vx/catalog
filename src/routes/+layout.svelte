@@ -20,7 +20,6 @@
 	import { navigating, page } from '$app/state';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { rememberBeforeSettings } from '$lib/nav';
-	import { preloadLive } from '$lib/live';
 	import { preloadSettings } from '$lib/settingsCache';
 	import { onMount, untrack } from 'svelte';
 	import { tellAllMySongs } from '$lib/mySong';
@@ -342,13 +341,13 @@
 		}).catch(() => {});
 	});
 
+	// Settings is small and opened often, so it's still fetched ahead for everyone. Live TV is not:
+	// its guide alone is 227 KB and over a second of the server's time, and fetching it on every
+	// page meant paying that while looking at the library, a title or Settings (2026-12-19). It's
+	// fetched when the Live TV tab is pointed at or tabbed to instead (src/lib/SectionNav.svelte).
 	onMount(() => {
-		const t1 = setTimeout(() => void preloadLive(), 800);
-		const t2 = setTimeout(() => void preloadSettings(false), 400);
-		return () => {
-			clearTimeout(t1);
-			clearTimeout(t2);
-		};
+		const t = setTimeout(() => void preloadSettings(false), 400);
+		return () => clearTimeout(t);
 	});
 
 	// Opening Settings from anywhere: remember the page and scroll position to go back to.
