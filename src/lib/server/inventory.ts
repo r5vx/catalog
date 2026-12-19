@@ -317,7 +317,7 @@ async function startChild() {
 		ORIGIN: `http://127.0.0.1:${port}`
 	};
 	// Not the desktop app's server: none of its jobs (updates, Discord, moving data).
-	for (const key of ['CATALOG_DESKTOP', 'CATALOG_DISCORD_PRESENCE', 'CATALOG_UPDATE_MODE', 'CATALOG_MOVE_DATA', 'CATALOG_WIDEVINE']) delete env[key];
+	for (const key of ['CATALOG_DESKTOP', 'CATALOG_DISCORD_PRESENCE', 'CATALOG_UPDATE_MODE', 'CATALOG_MOVE_DATA']) delete env[key];
 	const started = spawn(process.execPath, [entry], { cwd: process.cwd(), stdio: ['ignore', log, log], env, windowsHide: true });
 	child = started;
 	started.on('exit', () => {

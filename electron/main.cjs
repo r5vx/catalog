@@ -219,8 +219,26 @@ try {
 } catch {}
 
 // Widevine CDM: CastLabs Electron (ECS) downloads it via Component Updater at startup.
-// components.whenReady() in the app.whenReady() block waits for the CDM before the window opens.
-let widevineReady = false;
+// DRM playback (hls.js's EME in WatchPlayer.svelte) needs it, so the window still waits for it —
+// but it starts alongside the server and the rest of the setup instead of before all of it, which
+// held the server's own boot and Home's first build behind a download (2026-12-19).
+let widevineWork = null;
+
+/** The CDM, started as early as possible and awaited just before the window opens. */
+function widevineCdm() {
+	if (!components?.whenReady) return Promise.resolve(false);
+	widevineWork ??= components
+		.whenReady()
+		.then(() => {
+			console.log('[cdm] Widevine CDM ready:', JSON.stringify(components.status()));
+			return true;
+		})
+		.catch((err) => {
+			console.warn('[cdm] Widevine CDM not available:', err?.message ?? err);
+			return false;
+		});
+	return widevineWork;
+}
 
 // Settings → Playback → Picture (src/lib/server/videoDrawing.ts): video drawn by Catalog itself, not
 // handed to the graphics card as a layer of its own, which a friend's card put in the wrong place
@@ -2970,6 +2988,8 @@ function tellYouTubeState(open) {
 /** `restarted`: the one before it was in use when an error ended it. */
 function startServer(restarted = false) {
 	const entry = path.join(__dirname, '..', 'build', 'index.js');
+	// A restarted server has its own "listening" to say.
+	freshServerListening();
 
 	server = fork(entry, [], {
 		env: {
@@ -2987,7 +3007,6 @@ function startServer(restarted = false) {
 			// tells it where the project (and the updater script) lives.
 			CATALOG_DESKTOP: '1',
 			CATALOG_DISCORD_PRESENCE: DISCORD_CLIENT_ID ? '1' : '',
-			CATALOG_WIDEVINE: widevineReady ? '1' : '',
 			CATALOG_PROJECT: projectRoot(),
 			CATALOG_GRAPHICS_OFF: gpuOff ? '1' : '',
 			CATALOG_UPDATE_MODE: SOURCE_MODE ? 'source' : 'release',
@@ -3643,7 +3662,13 @@ function startServer(restarted = false) {
 	// A message sent just as the server stops ("Channel closed") is reported here, not thrown:
 	// with nothing listening it became Windows' "A JavaScript error occurred" box.
 	server.on('error', (error) => console.warn('[server]', error?.message || error));
-	server.stdout?.on('data', (chunk) => console.log('[server]', String(chunk).trim()));
+	server.stdout?.on('data', (chunk) => {
+		const said = String(chunk).trim();
+		console.log('[server]', said);
+		// The server says "Listening on http://…" the moment it can answer. Hearing it is instant,
+		// where polling for it only noticed up to 250 ms later (waitForServer below).
+		if (said.includes('Listening on')) sayServerListening();
+	});
 	let lastWords = '';
 	server.stderr?.on('data', (chunk) => {
 		console.error('[server]', String(chunk).trim());
@@ -3928,11 +3953,24 @@ function checkForUpdates() {
 		.catch((error) => console.error('[update]', error?.message || error));
 }
 
-/** Poll until the server answers, so we never show a blank window. */
+/**
+ * Resolved the moment the server says it's listening (its own line on stdout, read in startServer).
+ * Polling is only the fallback, for a server that somehow starts without saying so.
+ */
+let sayServerListening = () => {};
+let serverListening = null;
+function freshServerListening() {
+	serverListening = new Promise((resolve) => {
+		sayServerListening = resolve;
+	});
+}
+freshServerListening();
+
+/** Wait for the server to answer, so we never show a blank window. */
 function waitForServer(timeoutMs = 20000) {
 	const deadline = Date.now() + timeoutMs;
 
-	return new Promise((resolve, reject) => {
+	const polled = new Promise((resolve, reject) => {
 		const attempt = () => {
 			const request = http.get(`${ORIGIN}/`, (response) => {
 				response.resume();
@@ -3947,6 +3985,26 @@ function waitForServer(timeoutMs = 20000) {
 
 		attempt();
 	});
+
+	// Whichever comes first; the poll's rejection still reports a server that never started.
+	return Promise.race([serverListening, polled]);
+}
+
+/**
+ * Home's page module graph, loaded by the server before anyone asks for it.
+ *
+ * The first visit to a page makes its server build the module graph behind it, and Home's is the
+ * biggest in the app: cold it took 2.3 s, warm 17 ms. Since Home is also the page Catalog opens on,
+ * that cost landed on the one visit guaranteed to happen. Asking for it here, while Electron is
+ * still putting the window together, means the person's own first visit is the warm one.
+ */
+function warmHomePage() {
+	for (const path of ['/new', '/?cat=']) {
+		try {
+			const request = http.get(`${ORIGIN}${path}`, { headers: { accept: 'text/html' } }, (response) => response.resume());
+			request.on('error', () => {});
+		} catch {}
+	}
 }
 
 /**
@@ -4317,15 +4375,56 @@ if (!ownsInstance) {
 	});
 
 	app.whenReady().then(async () => {
-		if (components?.whenReady) {
-			try {
-				await components.whenReady();
-				widevineReady = true;
-				console.log('[cdm] Widevine CDM ready:', JSON.stringify(components.status()));
-			} catch (err) {
-				console.warn('[cdm] Widevine CDM not available:', err?.message ?? err);
+		/**
+		 * A finished update gets installed before anything else happens.
+		 *
+		 * Waiting for the app to close is fragile — it can be reopened, or never
+		 * closed at all, and a built update then sits unused for days. Catching
+		 * it here means the worst case is one extra restart: the window never
+		 * opens, the helper swaps, and Catalog comes back on the new version.
+		 *
+		 * First of all, because nothing below should start a server for an app that is about to
+		 * step aside for the helper.
+		 */
+		const pending = pendingUpdate();
+
+		if (pending) {
+			/**
+			 * A helper already waiting is not a reason to start another.
+			 *
+			 * This is what broke the 1.6.0 update. The helper sat waiting for
+			 * Catalog to close; every launch spawned a rival that exited on the
+			 * lock within milliseconds, `startHelper` reported success because
+			 * spawning hadn't thrown, and the app quit anyway — burning an
+			 * attempt each time. Three launches in ten seconds spent the whole
+			 * budget without a single real swap, and the update declared itself
+			 * uninstallable while a perfectly good helper was still waiting.
+			 *
+			 * If someone is genuinely on the job, the useful thing to do is get
+			 * out of their way.
+			 */
+			if (helperWorking()) {
+				console.log('[app] an update is being installed — stepping aside');
+				showInstalling(pending.version);
+				return;
+			}
+
+			if (startHelper(pending.staged)) {
+				noteAttempt(pending);
+				console.log(`[app] installing ${pending.version || 'an update'} before starting`);
+				showInstalling(pending.version);
+				return;
 			}
 		}
+
+		// The server is a process of its own and needs none of the setup below, so it's started
+		// first: its half-second of boot then runs while Electron does the rest, instead of after.
+		startServer();
+		startTvDiscovery();
+		// The CDM is still there before the window is (DRM playback needs it), but it downloads
+		// alongside the server and the setup below rather than ahead of them: awaited further down.
+		const cdm = widevineCdm();
+
 		Menu.setApplicationMenu(null);
 		// Smooth video beside a game that keeps the graphics card busy (electron/gpuPriority.cjs).
 		require('./gpuPriority.cjs').keepGpuPriorityHigh();
@@ -4435,53 +4534,18 @@ if (!ownsInstance) {
 			}
 		);
 
-		/**
-		 * A finished update gets installed before anything else happens.
-		 *
-		 * Waiting for the app to close is fragile — it can be reopened, or never
-		 * closed at all, and a built update then sits unused for days. Catching
-		 * it here means the worst case is one extra restart: the window never
-		 * opens, the helper swaps, and Catalog comes back on the new version.
-		 */
-		const pending = pendingUpdate();
-
-		if (pending) {
-			/**
-			 * A helper already waiting is not a reason to start another.
-			 *
-			 * This is what broke the 1.6.0 update. The helper sat waiting for
-			 * Catalog to close; every launch spawned a rival that exited on the
-			 * lock within milliseconds, `startHelper` reported success because
-			 * spawning hadn't thrown, and the app quit anyway — burning an
-			 * attempt each time. Three launches in ten seconds spent the whole
-			 * budget without a single real swap, and the update declared itself
-			 * uninstallable while a perfectly good helper was still waiting.
-			 *
-			 * If someone is genuinely on the job, the useful thing to do is get
-			 * out of their way.
-			 */
-			if (helperWorking()) {
-				console.log('[app] an update is being installed — stepping aside');
-				showInstalling(pending.version);
-				return;
-			}
-
-			if (startHelper(pending.staged)) {
-				noteAttempt(pending);
-				console.log(`[app] installing ${pending.version || 'an update'} before starting`);
-				showInstalling(pending.version);
-				return;
-			}
-		}
-
-		startServer();
-		startTvDiscovery();
-
 		try {
 			await waitForServer();
 		} catch (error) {
 			console.error(error);
 		}
+
+		// Home's page built on the server while the window is still being made, so the first
+		// visit — the one Catalog opens with — is a warm one (warmHomePage above).
+		warmHomePage();
+
+		// The CDM, which has had the server's boot and all the setup above to arrive in.
+		await cdm;
 
 		// Before the window, so its first look at /api/update already knows.
 		if (!SOURCE_MODE && app.isPackaged) reportFailedUpdate();
