@@ -4,10 +4,13 @@
    anywhere else, so this is the safe place to experiment.
    ========================================================================== */
 
-/* The handwriting on the cassette profile player's tape label (src/lib/ProfileSongPlayer.svelte). */
-@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap');
-/* Catalog themes' letters (src/lib/themePacks.ts); a font's files only load once a theme uses it. */
-@import url('https://fonts.googleapis.com/css2?family=Kaisei+Decol:wght@500;700&family=Zen+Maru+Gothic:wght@400;500;700&family=Teko:wght@500;600&family=Barlow:wght@400;500;600;700&family=Orbitron:wght@600;800&family=Exo+2:wght@400;500;600;700&family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,600;1,600&family=Inter:wght@400;500;600;700&family=Saira+Stencil+One&family=IBM+Plex+Sans:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap');
+/*
+ * The theme letters and the cassette label used to be two @import lines here. A stylesheet's
+ * @import is fetched before the browser will draw anything, so every page waited on two requests
+ * to Google — and with no connection, on both of them failing — to show a library that doesn't use
+ * those fonts at all. They're asked for in src/app.html instead, beside the page rather than in
+ * front of it (2026-12-19).
+ */
 
 :root {
 	/* --- light theme --- */
