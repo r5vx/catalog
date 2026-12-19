@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import { shownName } from '$lib/profanity';
+	import { whenNear } from '$lib/whenNear';
 
 	interface CatalogComment {
 		id: number;
@@ -112,9 +113,19 @@
 		webLoading = false;
 	}
 
+	/**
+	 * Set by `whenNear` on the section below, once it's nearly on screen.
+	 *
+	 * Comments sit at the very bottom of a title page, and what other sites say about a title
+	 * was the slowest question the page asked (2.2 s): asking it the moment the page opened put
+	 * it in front of the episodes and the Watch button (2026-12-19).
+	 */
+	let near = $state(false);
+
 	$effect(() => {
 		tkey;
 		sort;
+		if (!near) return;
 		void loadCatalog();
 	});
 
@@ -123,6 +134,7 @@
 		externalKind;
 		externalId;
 		externalMeta;
+		if (!near) return;
 		void loadWeb();
 	});
 
@@ -195,7 +207,7 @@
 	const totalCount = $derived(comments.length + webComments.length);
 </script>
 
-<section class="comments-shell" class:compact aria-label="Comments">
+<section class="comments-shell" class:compact aria-label="Comments" use:whenNear={() => (near = true)}>
 	<header class="cs-header">
 		<div class="cs-title-group">
 			{#if !compact}<h3>Comments</h3>{/if}

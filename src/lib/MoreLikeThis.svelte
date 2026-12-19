@@ -2,12 +2,14 @@
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
 	 * "More like this" under a title (src/lib/server/recommendations.ts says where it comes
-	 * from). Asked for once the page is up, so it never holds the page back; nothing shows if
-	 * there's nothing to suggest. Right-click a card for the same menu as Browse's.
+	 * from). Asked for as the row comes up to the screen, so it never holds the page back or
+	 * competes with what you're actually looking at; nothing shows if there's nothing to
+	 * suggest. Right-click a card for the same menu as Browse's.
 	 */
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { onReachBottom } from '$lib/infiniteScroll';
+	import { whenNear } from '$lib/whenNear';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { canList, pickLists } from '$lib/listBox.svelte';
 
@@ -58,7 +60,11 @@
 	const rowLength = $derived(items.filter((s) => !s.more).length + extra);
 	const shown = $derived(kept.slice(0, rowLength));
 
+	/** Set by `whenNear` on the row below, once it's nearly on screen. */
+	let near = $state(false);
+
 	$effect(() => {
+		if (!near) return;
 		const params = new URLSearchParams({ source, id: sourceId, title });
 		let stale = false;
 		items = [];
@@ -121,7 +127,7 @@
 </script>
 
 {#if loading || items.length}
-	<section class="more-like">
+	<section class="more-like" use:whenNear={() => (near = true)}>
 		<div class="head">
 			<div class="head-left">
 				<h2>{heading}</h2>
