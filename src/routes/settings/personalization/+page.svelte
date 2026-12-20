@@ -20,7 +20,7 @@
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
 	import type { PageData, ActionData } from './$types';
 	import { page } from '$app/state';
-	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, type Look } from '$lib/look';
+	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, customFontValue, type Look, type CustomFont } from '$lib/look';
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, HOME_SECTIONS, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -106,6 +106,9 @@
 	/* ----------------------------------------------------------- fonts, sizes, corners, motion (look.ts) */
 	let look = $state<Look>(untrack(() => ({ ...data.look })));
 	let openFontMenu = $state<'heading' | 'body' | null>(null);
+	let fontInput = $state<HTMLInputElement | null>(null);
+	let fontUploading = $state(false);
+	let fontError = $state('');
 	const allFontsHref = `https://fonts.googleapis.com/css2?${FONTS.filter((f) => f.google).map((f) => `family=${f.google}`).join('&')}&display=swap`;
 	$effect(() => {
 		if (typeof document === 'undefined' || document.head.querySelector('link[data-personalization-fonts]')) return;
@@ -123,9 +126,56 @@
 		await fetch('?/saveLook', { method: 'POST', body });
 		await invalidateAll();
 	}
-	const fontOf = (value: string, heading: boolean) =>
-		FONTS.find((f) => f.value === value)?.stack || (heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif");
-	const fontLabel = (value: string) => FONTS.find((f) => f.value === value)?.label ?? 'Catalog';
+	const customFont = (value: string) => (look.customFonts ?? []).find((f) => customFontValue(f.id) === value);
+	const fontOf = (value: string, heading: boolean) => {
+		const known = FONTS.find((f) => f.value === value)?.stack;
+		if (known) return known;
+		const custom = customFont(value);
+		if (custom) return `'CatalogFont${custom.id}', ${heading ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
+		return heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+	};
+	const fontLabel = (value: string) => FONTS.find((f) => f.value === value)?.label ?? customFont(value)?.label ?? 'Catalog';
+
+	async function addFont(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file || fontUploading) return;
+		fontError = '';
+		if (file.size > 20 * 1024 * 1024) {
+			fontError = "That font didn't work.";
+			input.value = '';
+			return;
+		}
+		fontUploading = true;
+		try {
+			const body = new FormData();
+			body.set('file', file);
+			const response = await fetch('/api/fonts', { method: 'POST', body });
+			const answer = await response.json().catch(() => null);
+			if (!response.ok || !answer?.font) {
+				fontError = "That font didn't work.";
+				return;
+			}
+			await setLook({ customFonts: [...(look.customFonts ?? []), answer.font as CustomFont] });
+		} catch {
+			fontError = "That font didn't work.";
+		} finally {
+			fontUploading = false;
+			input.value = '';
+		}
+	}
+
+	async function removeFont(font: CustomFont) {
+		const change: Partial<Look> = { customFonts: (look.customFonts ?? []).filter((f) => f.id !== font.id) };
+		if (look.heading === customFontValue(font.id)) change.heading = '';
+		if (look.body === customFontValue(font.id)) change.body = '';
+		await setLook(change);
+		await fetch('/api/fonts', {
+			method: 'DELETE',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ file: font.file })
+		}).catch(() => {});
+	}
 
 	/* ----------------------------------------------------------- Home's sections and the library's cards */
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
@@ -1049,8 +1099,8 @@
 					<div class="maker-group">
 						<span class="maker-name">Colors</span>
 						<div class="maker-colors">
-							<label class="maker-color"><input type="color" value={design.color} oninput={(e) => setDesign({ color: e.currentTarget.value, ...(design.topperColor === design.color ? { topperColor: e.currentTarget.value } : {}) })} />Main</label>
-							<label class="maker-color"><input type="color" value={design.color2} oninput={(e) => setDesign({ color2: e.currentTarget.value })} />Second</label>
+							<label class="maker-color"><input type="color" value={design.color} onchange={(e) => setDesign({ color: e.currentTarget.value, ...(design.topperColor === design.color ? { topperColor: e.currentTarget.value } : {}) })} />Main</label>
+							<label class="maker-color"><input type="color" value={design.color2} onchange={(e) => setDesign({ color2: e.currentTarget.value })} />Second</label>
 							<button type="button" class="btn small-btn" onclick={() => setDesign({ color: design.color2, color2: design.color })}>Swap</button>
 						</div>
 					</div>
@@ -1076,7 +1126,7 @@
 							{/each}
 						</div>
 						{#if design.ring !== 'none'}
-							<label class="maker-color"><input type="color" value={design.ringColor} oninput={(e) => setDesign({ ringColor: e.currentTarget.value })} />Ring color</label>
+							<label class="maker-color"><input type="color" value={design.ringColor} onchange={(e) => setDesign({ ringColor: e.currentTarget.value })} />Ring color</label>
 						{/if}
 					</div>
 
@@ -1091,7 +1141,7 @@
 						</div>
 						{#if design.mark !== 'none'}
 							<div class="maker-colors">
-								<label class="maker-color"><input type="color" value={design.markColor} oninput={(e) => setDesign({ markColor: e.currentTarget.value })} />Color</label>
+								<label class="maker-color"><input type="color" value={design.markColor} onchange={(e) => setDesign({ markColor: e.currentTarget.value })} />Color</label>
 								{#if design.mark === 'letter'}
 									<input type="text" class="maker-letter" value={design.letter} maxlength="2" aria-label="The letter" oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) setDesign({ letter: [...v].slice(0, 2).join('') }); }} />
 								{/if}
@@ -1111,7 +1161,7 @@
 							{/each}
 						</div>
 						{#if design.topper !== 'none'}
-							<label class="maker-color"><input type="color" value={design.topperColor} oninput={(e) => setDesign({ topperColor: e.currentTarget.value })} />Color</label>
+							<label class="maker-color"><input type="color" value={design.topperColor} onchange={(e) => setDesign({ topperColor: e.currentTarget.value })} />Color</label>
 						{/if}
 					</div>
 
@@ -1125,7 +1175,7 @@
 							{/each}
 						</div>
 						{#if design.extras.includes('badge')}
-							<label class="maker-color"><input type="color" value={design.badgeColor} oninput={(e) => setDesign({ badgeColor: e.currentTarget.value })} />Badge color</label>
+							<label class="maker-color"><input type="color" value={design.badgeColor} onchange={(e) => setDesign({ badgeColor: e.currentTarget.value })} />Badge color</label>
 						{/if}
 					</div>
 
@@ -1360,6 +1410,26 @@
 							{f.label}
 						</button>
 					{/each}
+					{#if (look.customFonts ?? []).length}
+						<div class="font-menu-sep" aria-hidden="true"></div>
+						<p class="font-menu-label">Your fonts</p>
+						{#each look.customFonts ?? [] as f (f.id)}
+							<div class="font-row">
+								<button
+									type="button"
+									role="option"
+									aria-selected={look.heading === customFontValue(f.id)}
+									class="font-opt"
+									class:picked={look.heading === customFontValue(f.id)}
+									style:font-family={fontOf(customFontValue(f.id), true)}
+									onclick={() => { setLook({ heading: customFontValue(f.id) }); openFontMenu = null; }}
+								>
+									{f.label}
+								</button>
+								<button type="button" class="font-remove" title="Remove" aria-label="Remove {f.label}" onclick={() => removeFont(f)}>×</button>
+							</div>
+						{/each}
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -1384,6 +1454,26 @@
 							{f.label}
 						</button>
 					{/each}
+					{#if (look.customFonts ?? []).length}
+						<div class="font-menu-sep" aria-hidden="true"></div>
+						<p class="font-menu-label">Your fonts</p>
+						{#each look.customFonts ?? [] as f (f.id)}
+							<div class="font-row">
+								<button
+									type="button"
+									role="option"
+									aria-selected={look.body === customFontValue(f.id)}
+									class="font-opt"
+									class:picked={look.body === customFontValue(f.id)}
+									style:font-family={fontOf(customFontValue(f.id), false)}
+									onclick={() => { setLook({ body: customFontValue(f.id) }); openFontMenu = null; }}
+								>
+									{f.label}
+								</button>
+								<button type="button" class="font-remove" title="Remove" aria-label="Remove {f.label}" onclick={() => removeFont(f)}>×</button>
+							</div>
+						{/each}
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -1392,6 +1482,12 @@
 		<strong style:font-family={fontOf(look.heading, true)}>The Apothecary Diaries</strong>
 		<span style:font-family={fontOf(look.body, false)}>Maomao has returned to her old life as a pharmacist.</span>
 	</div>
+	<div class="custom-font-tools">
+		<button type="button" class="btn" disabled={fontUploading} onclick={() => fontInput?.click()}>Add a font</button>
+		<input bind:this={fontInput} type="file" accept=".ttf,.otf,.woff,.woff2" onchange={addFont} class="font-file-input" tabindex="-1" aria-hidden="true" />
+		<span class="muted">TTF, OTF, WOFF or WOFF2, up to 20 MB.</span>
+	</div>
+	{#if fontError}<p class="font-error" role="alert">{fontError}</p>{/if}
 
 	<p class="muted">Text size</p>
 	<div class="segmented" role="radiogroup" aria-label="Text size">
@@ -1666,6 +1762,67 @@
 	.font-opt.picked {
 		background: var(--accent-bg);
 		color: var(--accent);
+	}
+	.font-menu-sep {
+		height: 1px;
+		margin: 4px 2px;
+		background: var(--rule);
+	}
+	.font-menu-label {
+		margin: 2px 10px 2px;
+		color: var(--ink-faint);
+		font-size: 0.68rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+	.font-row {
+		display: flex;
+		align-items: stretch;
+		gap: 4px;
+	}
+	.font-row .font-opt {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.font-remove {
+		flex: none;
+		width: 32px;
+		padding: 0;
+		border: 0;
+		border-radius: calc(var(--radius-sm) - 2px);
+		background: transparent;
+		color: var(--ink-faint);
+		font-size: 1rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+	.font-remove:hover {
+		background: var(--accent-bg);
+		color: var(--accent);
+	}
+	.custom-font-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		font-size: 0.8rem;
+	}
+	.font-file-input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.font-error {
+		margin: 0;
+		color: var(--warn);
+		font-size: 0.8rem;
 	}
 
 	section {
@@ -2460,6 +2617,16 @@
 		gap: 8px;
 		font-size: 0.85rem;
 	}
+	.maker-color input[type='color'] {
+		width: 42px;
+		height: 32px;
+		min-width: 42px;
+		padding: 2px;
+		border: 1px solid var(--rule-firm);
+		border-radius: 8px;
+		background: var(--surface);
+		cursor: pointer;
+	}
 	.maker-slider input { width: 120px; }
 	.maker-letter {
 		width: 4em;
@@ -2592,7 +2759,9 @@
 
 	.slider {
 		display: grid;
-		grid-template-columns: 48px 1fr 44px;
+		/* Dim/Blur are longer words in other languages; a fixed 48 px label column made them
+		   paint across the range track. Let the label take its own width. */
+		grid-template-columns: max-content minmax(0, 1fr) 44px;
 		align-items: center;
 		gap: 12px;
 	}

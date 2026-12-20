@@ -340,11 +340,24 @@ export const GET: RequestHandler = async (event) => {
 		return urgently(() => lookUp(event.url, request, timing));
 	});
 	lookingUp.set(key, mine);
+	let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const response = await mine;
+		const response = await Promise.race([
+			mine,
+			new Promise<'timeout'>((resolve) => {
+				timeoutTimer = setTimeout(() => resolve('timeout'), 75_000);
+				timeoutTimer.unref?.();
+			})
+		]);
+		if (typeof response === 'string') {
+			// Do not leave a stuck lookup in the queue: a Retry must be able to start fresh.
+			void mine.catch(() => {});
+			return json({ error: 'timeout' }, { status: 504 });
+		}
 		if (timing) response.headers.set('Server-Timing', timing.header());
 		return response;
 	} finally {
+		clearTimeout(timeoutTimer);
 		if (lookingUp.get(key) === mine) lookingUp.delete(key);
 	}
 };

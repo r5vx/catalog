@@ -79,6 +79,9 @@
 			if (offer || failed) return 'found';
 			if (state?.status === 'none' || state?.status === 'error') return 'none';
 			if (state?.status === 'downloading' || state?.status === 'checking') return 'wait';
+			// The updater has not reported its first check yet (for example right after page load):
+			// wait for it instead of treating idle as "no update" and stopping the poll.
+			if (state?.status === 'idle') return 'wait';
 			return 'none';
 		} catch {
 			return 'wait';
@@ -107,7 +110,11 @@
 		const action = offer?.kind === 'release' ? '?action=install' : '';
 		if (offer?.kind === 'release') showUpdating(offer.version);
 		const answer = await fetch(`/api/update${action}`, { method: 'POST' }).catch(() => null);
-		if (offer?.kind === 'release' && !answer?.ok) updating.version = null;
+		if (offer?.kind === 'release' && !answer?.ok) {
+			updating.version = null;
+			// Let the button be pressed again after a failed request.
+			starting = false;
+		}
 
 		if (offer?.kind === 'source') window.location.href = '/settings/updates';
 	}

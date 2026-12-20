@@ -50,6 +50,7 @@ sub onRows(event as Object)
         end if
         m.status.text = loc("Catalog didn't answer. Is it open on the computer?")
         m.status.visible = true
+        m.rows.visible = false
         return
     end if
     focused = m.rows.rowItemFocused

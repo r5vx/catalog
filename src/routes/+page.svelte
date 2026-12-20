@@ -269,13 +269,13 @@
 		closeCtx();
 	}
 
-	async function removeManga(title: string) {
-		await fetch('/api/manga', {
+	async function removeManga(title: string, series?: string) {
+		const response = await fetch('/api/manga', {
 			method: 'DELETE',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title })
-		}).catch(() => {});
-		invalidateAll();
+			body: JSON.stringify({ title, series })
+		}).catch(() => null);
+		if (response?.ok) await invalidateAll();
 	}
 
 	async function removeEntry(id: number) {
@@ -468,7 +468,7 @@
 								<span class="fav" title="Favorite" aria-label="Favorite">★</span>
 							{/if}
 							{#if !data.ownList}
-								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title); else removeEntry(entry.id); }}>&times;</button>
+						<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title, (entry as { series?: string }).series); else removeEntry(entry.id); }}>&times;</button>
 							{/if}
 						</div>
 
@@ -522,7 +522,7 @@
 				{entryHidden ? 'Show to friends' : 'Hide from friends'}
 			</button>
 			<hr />
-			<button type="button" class="ctx-danger" onclick={() => { removeManga(ctxMenu!.entry.title); closeCtx(); }}>
+				<button type="button" class="ctx-danger" onclick={() => { removeManga(ctxMenu!.entry.title, (ctxMenu!.entry as { series?: string }).series); closeCtx(); }}>
 				Remove from library
 			</button>
 		{:else}

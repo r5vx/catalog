@@ -27,6 +27,8 @@ import { resumeDownloads } from '$lib/server/downloads';
 import { liveChannels, liveSchedule } from '$lib/server/sources/daddylive';
 import { cdnSchedule, mergeGames } from '$lib/server/sources/cdnlivetv';
 import { tvAppSchedule } from '$lib/server/sources/thetvapp';
+import { streamFreeSchedule } from '$lib/server/sources/streamfree';
+import { onDemandSchedule } from '$lib/server/sources/ondemand';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { warmShowboxSession } from '$lib/server/siteRefusals';
 import { checkNewReplays } from '$lib/server/replayAnswer';
@@ -34,7 +36,7 @@ import { withArt } from '$lib/server/teamArt';
 import { withScores } from '$lib/server/liveScores';
 import { linkUnmatchedSoon } from '$lib/server/linkEntry';
 import { customThemeCss, readCustomTheme } from '$lib/customTheme';
-import { lookCss, lookFontsUrl, readLook } from '$lib/look';
+import { lookCss, lookFontFaces, lookFontsUrl, readLook } from '$lib/look';
 import { startYouTubeForPhones } from '$lib/server/youtubePhone';
 import { noteFireTv } from '$lib/server/fireTvInstall';
 import { tellDesktopIcon } from '$lib/server/appIcon';
@@ -134,10 +136,12 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 		Promise.all([
 			liveSchedule().catch(() => []),
 			cdnSchedule().catch(() => []),
-			tvAppSchedule().catch(() => [])
+			tvAppSchedule().catch(() => []),
+			streamFreeSchedule().catch(() => []),
+			onDemandSchedule().catch(() => [])
 		])
-			.then(async ([daddy, cdn, tvApp]) => {
-				const listed = await withArt(mergeGames(mergeGames(daddy, cdn), tvApp), 30_000);
+			.then(async ([daddy, cdn, tvApp, streamFree, onDemand]) => {
+				const listed = await withArt(mergeGames(mergeGames(mergeGames(mergeGames(daddy, cdn), tvApp), streamFree), onDemand), 30_000);
 				await Promise.all([
 					liveChannels(listed).catch(() => []),
 					withScores(listed, 30_000).catch(() => listed)
@@ -187,7 +191,7 @@ if (typeof process.send === 'function') process.on('disconnect', () => process.e
 // catalog-tv.apk: the TV's Downloader app fetches it before the TV could ever enter a PIN.
 // /api/roku/hello and /api/roku/login: the Roku app asks whether there's a PIN, then sends it.
 // /sw.js and /offline.html: the phone app's offline page, which opens with no connection at all.
-const PUBLIC_PATHS = ['/manifest.webmanifest', '/sw.js', '/offline.html', '/favicon.ico', '/api/diagnostics', '/api/watch/save-token', '/api/watch/debug', '/catalog-tv.apk', '/api/roku/hello', '/api/roku/login'];
+const PUBLIC_PATHS = ['/phone', '/manifest.webmanifest', '/sw.js', '/offline.html', '/favicon.ico', '/api/diagnostics', '/api/watch/save-token', '/api/watch/debug', '/catalog-tv.apk', '/api/roku/hello', '/api/roku/login'];
 const isPublic = (path: string) => PUBLIC_PATHS.includes(path) || path.startsWith('/icon');
 
 const FORM_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
@@ -350,7 +354,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const themeAttrs =
 		(theme ? ` data-theme="${theme}"` : '') + (look.motion === 'reduced' ? ' data-motion="reduced"' : '') + (style ? ` style="${style.replace(/"/g, "'")}"` : '');
 	const fontsUrl = lookFontsUrl(look);
-	const fontsLink = fontsUrl ? `<link id="look-fonts" rel="stylesheet" href="${fontsUrl}" />` : '';
+	const fontFaces = lookFontFaces(look);
+	const fontsLink = (fontFaces ? `<style id="look-custom-fonts">${fontFaces}</style>` : '') + (fontsUrl ? `<link id="look-fonts" rel="stylesheet" href="${fontsUrl}" />` : '');
 	const resolveWith = async (e: typeof event) => {
 		const started = performance.now();
 		const who = profileFor(e);

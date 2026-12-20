@@ -23,7 +23,9 @@ function preferences(): Record<string, Preference> {
 
 export function discordPreference(profile = currentProfile()): Preference {
 	const saved = preferences()[profile];
-	return { enabled: saved?.enabled === true, hideTitle: saved?.hideTitle === true, hideGames: saved?.hideGames === true };
+	// On by default for desktop profiles that haven't chosen; an explicit Off (saved.enabled === false)
+	// stays off. Discord's own Activity Sharing/privacy settings still control what it displays.
+	return { enabled: saved?.enabled !== false, hideTitle: saved?.hideTitle === true, hideGames: saved?.hideGames === true };
 }
 
 export function saveDiscordPreference(profile: number, preference: Preference) {

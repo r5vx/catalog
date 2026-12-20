@@ -50,7 +50,7 @@
 	.browse-filter-panel {
 		position: absolute;
 		top: calc(100% + 6px);
-		left: 0;
+		inset-inline-start: 0;
 		z-index: 20;
 		width: 390px;
 		max-width: calc(100vw - 32px);
@@ -78,7 +78,7 @@
 		padding: 8px 0 0;
 		color: var(--accent);
 		font-size: 0.83rem;
-		text-align: left;
+		text-align: start;
 		cursor: pointer;
 	}
 	@media (max-width: 560px) {

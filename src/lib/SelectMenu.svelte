@@ -138,9 +138,9 @@
 		transform: rotate(180deg);
 	}
 	.select-list {
-		position: absolute;
-		top: calc(100% + 4px);
-		left: 0;
+	position: absolute;
+	top: calc(100% + 4px);
+	inset-inline-start: 0;
 		min-width: 100%;
 		max-width: min(320px, 85vw);
 		max-height: min(320px, 55vh);
@@ -172,7 +172,7 @@
 		color: var(--ink-soft);
 		font: inherit;
 		font-size: 0.88rem;
-		text-align: left;
+	text-align: start;
 		cursor: pointer;
 		white-space: nowrap;
 	}

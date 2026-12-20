@@ -57,6 +57,9 @@ try {
 	reader.exec('BEGIN');
 	reader.prepare('SELECT * FROM entries').get();
 	writer.exec("UPDATE entries SET title = 'Latest commit' WHERE id = 1");
+	mkdirSync(join(dir, 'fonts'), { recursive: true });
+	const fontBytes = Buffer.from([0, 1, 0, 0, 0, 1]);
+	writeFileSync(join(dir, 'fonts', 'custom.ttf'), fontBytes);
 	try { success(run('backup')); } finally { reader.close(); writer.close(); }
 
 	const backup = JSON.parse(readFileSync(json, 'utf8'));
@@ -72,6 +75,9 @@ try {
 		assert.equal(backup.entries[0].title, 'Latest commit');
 		assert.equal(backup.noteVersions?.[0]?.body, 'Earlier body');
 		assert.equal('settings' in backup, false);
+	});
+	check('custom font files are included beside the backup', () => {
+		assert.deepEqual(readFileSync(join(backups, 'fonts', 'custom.ttf')), fontBytes);
 	});
 	check('a downloaded backup can be previewed and restored without renaming it', () => {
 		const download = join(dir, 'catalog-download.json');

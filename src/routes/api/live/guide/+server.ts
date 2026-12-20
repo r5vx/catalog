@@ -6,6 +6,8 @@ import { withLocal } from '$lib/server/liveLocal';
 import { countryForRegion, liveChannels, liveSchedule } from '$lib/server/sources/daddylive';
 import { cdnSchedule, mergeGames } from '$lib/server/sources/cdnlivetv';
 import { tvAppSchedule } from '$lib/server/sources/thetvapp';
+import { streamFreeSchedule } from '$lib/server/sources/streamfree';
+import { onDemandSchedule } from '$lib/server/sources/ondemand';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { liveSavedList, liveSports, recentReplays, unsaveLive } from '$lib/server/db/queries';
 import { gameEnds, type LiveGame, type TeamArt } from '$lib/live';
@@ -20,12 +22,14 @@ const SAVED_AFTER_MS = 6 * 60 * 60 * 1000;
  * the desktop app can). A saved game still on the schedule is shown as the schedule has it now.
  */
 export const GET: RequestHandler = async () => {
-	const [daddyGames, cdnGames, tvAppGames] = await Promise.all([
+	const [daddyGames, cdnGames, tvAppGames, sfGames, odGames] = await Promise.all([
 		liveSchedule().catch(() => [] as LiveGame[]),
 		cdnSchedule().catch(() => [] as LiveGame[]),
-		tvAppSchedule().catch(() => [] as LiveGame[])
+		tvAppSchedule().catch(() => [] as LiveGame[]),
+		streamFreeSchedule().catch(() => [] as LiveGame[]),
+		onDemandSchedule().catch(() => [] as LiveGame[])
 	]);
-	const listed = await withArt(mergeGames(mergeGames(daddyGames, cdnGames), tvAppGames));
+	const listed = await withArt(mergeGames(mergeGames(mergeGames(mergeGames(daddyGames, cdnGames), tvAppGames), sfGames), odGames));
 	const channels = await liveChannels(listed).catch(() => []);
 	const now = Date.now();
 	const home = countryForRegion(watchRegion());

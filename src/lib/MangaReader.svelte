@@ -52,6 +52,7 @@
 	let current = $state(0);
 	let ready = $state(false);
 	let failed = $state<number[]>([]);
+	let retries = $state<Record<number, number>>({});
 	let scroller = $state<HTMLElement>();
 	let content = $state<HTMLElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -464,6 +465,12 @@
 	}
 
 	function clickedPage(event: MouseEvent) {
+		const missing = (event.target as HTMLElement | null)?.closest?.('.missing');
+		if (missing) {
+			const at = Number(missing.getAttribute('data-retry-index'));
+			if (Number.isInteger(at)) retryPage(at);
+			return;
+		}
 		if (panel !== 'none') { panel = 'none'; return; }
 		if (dragMoved || zoom > 100) return;
 		if (Date.now() - swiped < 450) return;
@@ -514,6 +521,11 @@
 	function lost(index: number) {
 		if (!failed.includes(index)) failed.push(index);
 	}
+	function retryPage(index: number) {
+		retries[index] = (retries[index] ?? 0) + 1;
+		failed = failed.filter((i) => i !== index);
+	}
+	const pageUrl = (url: string, index: number) => retries[index] ? `${url}${url.includes('?') ? '&' : '?'}retry=${retries[index]}` : url;
 
 	onMount(() => {
 		current = reader.start;
@@ -666,7 +678,10 @@
 
 	/** The side arrows stand beside the page, never on it (a wide spread had them over its panels). */
 	$effect(() => {
-		if (!ready || !content || clickNav !== 'sides') return;
+		if (!ready || !content || clickNav !== 'sides' || zoom > 100) {
+			arrows = { left: null, right: null };
+			return;
+		}
 		void [mode, fit, zoom];
 		const page = content.querySelector(mode === 'strip' ? `[data-page="${current}"]` : '.sheet');
 		const WIDE = 46;
@@ -694,9 +709,12 @@
 
 {#snippet art(page: MangaPage, index: number, loading: 'eager' | 'lazy')}
 	{#if failed.includes(index)}
-		<span class="missing">Page {index + 1} unavailable</span>
+		<span class="missing" data-retry-index={index}>
+			<span>Page {index + 1} unavailable</span>
+			<span class="missing-try">Try again</span>
+		</span>
 	{:else}
-		<img src={page.url} alt={'Page ' + (index + 1)} width={page.width} height={page.height}
+		<img src={pageUrl(page.url, index)} alt={'Page ' + (index + 1)} width={page.width} height={page.height}
 			draggable="false"
 			class:unmeasured={!page.width} {loading}
 			decoding={index <= current + 3 ? 'sync' : 'async'}
@@ -1058,7 +1076,7 @@
 		</div>
 	{/if}
 
-	{#if clickNav === 'sides' && ready}
+{#if clickNav === 'sides' && ready && zoom === 100}
 		{#if arrows.left !== null}<button type="button" class="side-arrow" style:left="{arrows.left}px" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
 			onclick={() => move(rtl ? 1 : -1)}>‹</button>{/if}
 		{#if arrows.right !== null}<button type="button" class="side-arrow" style:right="{arrows.right}px" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
@@ -1080,6 +1098,7 @@
 						<div data-page={index} class="strip-page" class:clickable={clickNav !== 'off'} onclick={clickedPage} oncontextmenu={rightClickedPage}>{@render art(page, index, index <= current + Math.max(preloadAhead, 6) ? 'eager' : 'lazy')}</div>
 					{/each}
 					<div class="strip-end">
+						<p class="strip-end-note">End of chapter</p>
 						{#if reader.previous}<a href={href(source, reader.previous)} class="end-btn">← Previous chapter</a>{/if}
 						<button type="button" class="end-btn primary" onclick={nextChapter}>{reader.next ? 'Next chapter →' : 'Finish chapter'}</button>
 					</div>
@@ -1104,11 +1123,6 @@
 		{/if}
 	</div>
 
-	{#if zoom > 100}
-		<button type="button" class="zoom-pill" onclick={() => setZoom(100)} title="Reset zoom (0)">
-			{zoom}% · Reset
-		</button>
-	{/if}
 
 	<!-- Bottom corner page indicator, zoom pill & nav arrows -->
 	{#if ready}
@@ -1415,7 +1429,7 @@
 	.zoom-corner button:hover:not(:disabled) { background: rgb(255 255 255 / 14%); }
 	.zoom-corner button:disabled { opacity: 0.35; cursor: default; }
 	.zoom-corner .zoom-pct { min-width: 42px; font-variant-numeric: tabular-nums; }
-	.fullscreen .bottom-left { opacity: 0; pointer-events: none; }
+	.fullscreen .bottom-left { opacity: 0; pointer-events: auto; }
 	.fullscreen .bottom-left:hover { opacity: 1; pointer-events: auto; }
 
 	.zoomed .stage { overflow: auto; align-items: flex-start; justify-content: flex-start; }
@@ -1548,27 +1562,8 @@
 	}
 	.auto-pill button:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink, #14151a); }
 	.auto-pill button:disabled { opacity: 0.35; cursor: default; }
-	/* (Both sit at the bottom middle.) */
-	.auto-pill ~ .zoom-pill { bottom: 70px; }
 	.zoomed .stage { cursor: grab; }
 	.dragging .stage { cursor: grabbing; user-select: none; }
-	.zoom-pill {
-		position: fixed;
-		bottom: 24px;
-		left: 50%;
-		transform: translateX(-50%);
-		z-index: 20;
-		padding: 6px 14px;
-		border-radius: 999px;
-		border: 1px solid rgba(255, 255, 255, 0.2);
-		background: rgba(16, 16, 22, 0.88);
-		backdrop-filter: blur(10px);
-		color: #fff;
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.zoom-pill:hover { border-color: var(--accent); }
 	.immersive.fullscreen .top-bar,
 	.immersive.fullscreen .side-rail,
 	.immersive.fullscreen .page-badge,
@@ -1583,6 +1578,13 @@
 		opacity: 1;
 		pointer-events: auto;
 	}
+	/* The hover rule above can only reveal these if they still receive pointer events while
+	   transparent. Without this the fullscreen toolbar and Settings gear are unreachable. */
+	.immersive.fullscreen .top-bar,
+	.immersive.fullscreen .side-rail {
+		pointer-events: auto;
+	}
+	.immersive.fullscreen .bottom-left:hover .page-badge { opacity: 1; pointer-events: auto; }
 	.dl-chapter-list {
 		max-height: 150px;
 		overflow-y: auto;
@@ -1632,9 +1634,22 @@
 		background: #ffbe4f;
 		mix-blend-mode: multiply;
 	}
-	.missing { display: grid; place-items: center; min-height: 50vh; color: rgba(243, 243, 246, 0.6); }
+	.missing { display: grid; place-items: center; gap: 10px; min-height: 50vh; color: rgba(243, 243, 246, 0.6); }
+	.missing-try {
+		padding: 8px 18px;
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.08);
+		color: #fff;
+		font: inherit;
+		font-size: 0.85rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.missing:hover .missing-try { background: rgba(255, 255, 255, 0.16); }
 
 	.strip-end { display: flex; gap: 10px; justify-content: center; padding: 28px 16px 12px; flex-wrap: wrap; }
+	.strip-end-note { flex: 1 0 100%; margin: 0 0 4px; text-align: center; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; color: rgba(243, 243, 246, 0.55); }
 	.end-btn {
 		padding: 9px 18px;
 		border-radius: 999px;

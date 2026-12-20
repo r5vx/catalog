@@ -13,6 +13,7 @@ import { inDesktopApp, saveAppIcon, tellDesktopIcon } from '$lib/server/appIcon'
 import { fail } from '@sveltejs/kit';
 import { fitFrom, isDefaultFit } from '$lib/pictureFit';
 import { createHash } from 'node:crypto';
+import { languagePrefs } from '$lib/server/audioLanguage';
 import type { PageServerLoad, Actions } from './$types';
 
 /** The icon maker's design, as sent (checked again by appIconFrom). */
@@ -52,7 +53,7 @@ export const load: PageServerLoad = async () => {
 		look: readLook(settings.look),
 		// For Library cards: one card per category.
 		categories: listCategories().map((c) => ({ slug: c.slug, name: c.name })),
-		altMode: settings.altMode === '1',
+		altMode: settings.altMode === '1' && languagePrefs().app === 'en',
 		background: backgroundFrom(settings),
 		logo: logoFrom(settings),
 		appIcon: appIconFrom(settings.appIcon),

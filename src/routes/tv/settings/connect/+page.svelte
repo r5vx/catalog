@@ -26,7 +26,8 @@
 		const status = await fetch('/api/online')
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
-		connected = Boolean(status?.connected);
+		// Only a real answer saying "not connected" is offline; a failed check is unknown, not false.
+		connected = status === null ? null : Boolean(status.connected);
 		name = status?.account?.name ?? '';
 	});
 

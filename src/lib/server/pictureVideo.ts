@@ -1,8 +1,9 @@
 /**
  * Live TV's video pieces come disguised as pictures (sources/daddylive.ts, 2026-10-24): each is a
  * real PNG on TikTok's servers, and its pixels, once decoded, spell "TIKTIKPX", a 4-byte length,
- * then a gzip file holding 6 seconds of MPEG-TS video. The site's own player unwraps them; the
- * relay does it here, so every player (computer, phone, TV) gets plain video.
+ * then a gzip file holding 6 seconds of MPEG-TS video. Some sites (OnDemand, 2026-12-20) put a
+ * cover-image header above the payload, so the marker is not at pixel zero. The site's own player
+ * unwraps them; the relay does it here, so every player (computer, phone, TV) gets plain video.
  *
  * PNG decoding, as the format describes it: the IDAT chunks joined and inflated, then each row
  * un-filtered (None, Sub, Up, Average, Paeth) against the row above.
@@ -67,9 +68,11 @@ export function videoFromPicture(picture: Buffer): Buffer | null {
 				pixels[at + x] = value & 255;
 			}
 		}
-		if (!MARK.equals(pixels.subarray(0, 8))) return null;
-		const size = pixels.readUInt32BE(8);
-		return gunzipSync(pixels.subarray(12, 12 + size));
+		const markAt = pixels.indexOf(MARK);
+		if (markAt < 0 || markAt + 12 > pixels.length) return null;
+		const size = pixels.readUInt32BE(markAt + 8);
+		if (size <= 0 || markAt + 12 + size > pixels.length) return null;
+		return gunzipSync(pixels.subarray(markAt + 12, markAt + 12 + size));
 	} catch {
 		return null;
 	}

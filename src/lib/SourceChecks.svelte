@@ -87,37 +87,6 @@
 	const found = $derived(applicable.some(watchableSource));
 	const allDone = $derived(applicable.every((s) => s.state !== 'checking'));
 	let showUnavailable = $state(false);
-	let pickerOpen = $state(false);
-	let pickerUp = $state(false);
-	let pickerEl = $state<HTMLDivElement | null>(null);
-	let sourceTrigger = $state<HTMLButtonElement | null>(null);
-	$effect(() => {
-		if (!pickerOpen) return;
-		const away = (event: PointerEvent) => {
-			if (!pickerEl?.contains(event.target as Node)) pickerOpen = false;
-		};
-		const key = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') pickerOpen = false;
-		};
-		window.addEventListener('pointerdown', away, true);
-		window.addEventListener('keydown', key);
-		return () => {
-			window.removeEventListener('pointerdown', away, true);
-			window.removeEventListener('keydown', key);
-		};
-	});
-
-	function togglePicker() {
-		if (!pickerOpen) {
-			const box = sourceTrigger?.getBoundingClientRect();
-			if (box) {
-				const needed = Math.min(460, window.innerHeight * 0.7);
-				const below = window.innerHeight - box.bottom - 16;
-				pickerUp = below < needed && box.top - 16 > below;
-			}
-		}
-		pickerOpen = !pickerOpen;
-	}
 
 	function failureLabel(source: SourceCheck) {
 		if (source.name === 'Rive' && riveTimeout) return 'host timed out (522)';
@@ -157,11 +126,6 @@
 	const hiddenCount = $derived(
 		found && allDone ? applicable.filter((s) => s.state === 'no').length : 0
 	);
-	const availableNow = $derived(visible.filter((s) => s.state === 'yes' || s.state === 'listed'));
-	const needsCheck = $derived(visible.filter((s) => s.state === 'refused' || s.state === 'unanswered'));
-	const checkingNow = $derived(visible.filter((s) => s.state === 'checking'));
-	const unavailableNow = $derived(visible.filter((s) => s.state === 'no'));
-	const sourceCount = $derived(applicable.filter((s) => s.state === 'yes' || s.state === 'listed').length);
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
@@ -187,111 +151,61 @@
 	}
 </script>
 
-{#snippet sourceRow(source: SourceCheck)}
+{#snippet sourcePill(source: SourceCheck)}
 	{@const failed = source.state === 'refused' || source.state === 'unanswered'}
 	{@const canOpen = Boolean(title) && (source.state === 'yes' || source.state === 'listed' || (failed && (source.name === 'HydraHD' || (source.name === 'Rive' && Boolean(tmdb || source.tmdb)))))}
-	<li class="source-row {listing(source) ? 'listed' : source.state}" class:clickable={canOpen} title={sourceTip(source)} oncontextmenu={(event) => sourceMenu(event, source)}>
-		<a class="src-link" href={canOpen ? openHref(source) : undefined} target={canOpen ? '_blank' : undefined} rel={canOpen ? 'noopener noreferrer' : undefined} onclick={() => { if (canOpen) pickerOpen = false; }}>
-			<span class="src-mark" aria-hidden="true">
-				{#if source.state === 'checking'}<span class="spin"></span>
-				{:else if failed}<span>?</span>
-				{:else if listing(source) && source.name === 'YouTube'}<span class="dot"></span>
-				{:else if source.state === 'yes'}<span>✓</span>
-				{:else if source.state === 'no'}<span>✕</span>
-				{:else}<span class="dot"></span>{/if}
-			</span>
-			<span class="src-name">{source.name}</span>
-			{#if listing(source) && source.name !== 'YouTube'}<span class="src-tag">Site only</span>{/if}
-			{#if failed}<span class="src-why">{failureLabel(source)}</span>{/if}
-			{#if canOpen}<span class="src-open" aria-hidden="true">↗</span>{/if}
-		</a>
+	<li title={canOpen ? `Open on ${source.name}` : sourceTip(source)} class={listing(source) ? 'listed' : source.state} class:quiet={found && source.state === 'checking'} class:clickable={canOpen} oncontextmenu={(event) => sourceMenu(event, source)}>
+		{#if canOpen}
+			<a class="src-link" href={openHref(source)} target="_blank" rel="noopener noreferrer">
+				{#if failed}
+					<span aria-hidden="true">?</span>
+				{:else if listing(source)}
+					<span class="dot" aria-hidden="true"></span>
+				{:else}
+					<span aria-hidden="true">✓</span>
+				{/if}
+				{source.name}{#if failed} · {failureLabel(source)}{/if}
+			</a>
+		{:else}
+			{#if source.state === 'checking'}
+				<span class="spin" aria-hidden="true"></span>
+			{:else if failed}
+				<span aria-hidden="true">?</span>
+			{:else if listing(source)}
+				<span class="dot" aria-hidden="true"></span>
+			{:else}
+				<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
+			{/if}
+			{source.name}{#if failed} · {failureLabel(source)}{/if}
+		{/if}
 	</li>
 {/snippet}
 
 {#if visible.length || hiddenCount > 0}
-	{#if riveTimeout}
-		<p class="scope-note">Cloudflare couldn’t reach Rive’s server (522). Try again later.</p>
-	{/if}
-	{#if applicable.some((s) => s.state === 'refused')}
-		{@const refused = applicable.filter((s) => s.state === 'refused')}
-		{@const solving = refused.filter((s) => AUTO_SOLVED.includes(s.name))}
-		{@const blocks = refused.filter((s) => !AUTO_SOLVED.includes(s.name) && s.name !== 'Rive')}
-		{#if riveCheck && !riveTimeout}
-			<p class="scope-note pass-row">
-				Rive didn’t grant access to Catalog.
-				{#if solver?.here}
-					<button type="button" class="pass" disabled={Boolean(passing)} onclick={() => pass('Rive')}>{passing === 'Rive' ? 'Waiting for the check…' : 'Open Rive’s check'}</button>
-					{#if passFailed === 'Rive'}<span class="pass-failed">Rive didn’t confirm access.</span>{/if}
-				{/if}
-			</p>
+	<ul class="source-checks" aria-label="Sources">
+		{#each visible as source (source.name)}
+			{@render sourcePill(source)}
+		{/each}
+		{#if hiddenCount > 0}
+			<li class="toggle-wrap">
+				<button type="button" class="toggle-unavail" onclick={() => (showUnavailable = !showUnavailable)}>
+					{showUnavailable ? 'Hide unavailable' : `+${hiddenCount} unavailable`}
+				</button>
+			</li>
 		{/if}
-		{#if solving.length}
-			{@const names = solving.map((s) => s.name).join(' and ')}
-			{#if !solver}
-				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically…</p>
-			{:else if solver.here}
-				<p class="scope-note pass-row">
-					{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check{solver.on ? " — auto-solve couldn't clear it yet." : '.'}
-					{#each solving as source (source.name)}
-						<button type="button" class="pass" disabled={Boolean(passing)} onclick={() => pass(source.name)}>{passing === source.name ? 'Waiting for the check…' : `Pass ${source.name}'s check`}</button>
-					{/each}
-					{#if onretry}<button type="button" class="pass" disabled={Boolean(passing)} onclick={() => onretry?.()}>Try again</button>{/if}
-					{#if passFailed === 'Showbox'}<span class="pass-failed">Not passed.</span>{/if}
-				</p>
-			{:else if solver.on}
-				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Solving automatically — or pass it on Catalog on the computer.</p>
-			{:else}
-				<p class="scope-note">{names} {solving.length > 1 ? 'have' : 'has'} a Cloudflare security check. Pass it on a title page in Catalog on the computer.</p>
-			{/if}
-		{/if}
-		{#if blocks.length}
-			<p class="scope-note">{blocks.map((s) => s.name).join(' and ')} {blocks.length > 1 ? 'are' : 'is'} blocking Catalog's lookups right now.</p>
-		{/if}
-	{/if}
-<div class="source-picker" bind:this={pickerEl}>
-		<button type="button" class="btn source-trigger" bind:this={sourceTrigger} aria-haspopup="true" aria-expanded={pickerOpen} onclick={togglePicker}>
-			<span>Sources</span>
-			{#if sourceCount}<span class="src-count">{sourceCount}</span>{/if}
-			{#if checkingNow.length && !sourceCount}<span class="spin" aria-hidden="true"></span>{/if}
-			<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" /></svg>
-		</button>
-		{#if pickerOpen}
-			<div class="source-panel" class:up={pickerUp} role="group" aria-label="Sources">
-				{#if availableNow.length}
-					<p class="picker-label">Available now</p>
-					<ul class="source-list">{#each availableNow as source (source.name)}{@render sourceRow(source)}{/each}</ul>
-				{/if}
-				{#if needsCheck.length}
-					<p class="picker-label">Check needed</p>
-					<ul class="source-list">{#each needsCheck as source (source.name)}{@render sourceRow(source)}{/each}</ul>
-				{/if}
-				{#if checkingNow.length}
-					<p class="picker-label">Checking</p>
-					<ul class="source-list">{#each checkingNow as source (source.name)}{@render sourceRow(source)}{/each}</ul>
-				{/if}
-				{#if unavailableNow.length}
-					<p class="picker-label">Unavailable</p>
-					<ul class="source-list">{#each unavailableNow as source (source.name)}{@render sourceRow(source)}{/each}</ul>
-				{/if}
-				{#if hiddenCount > 0}
-					<button type="button" class="show-unavailable" onclick={() => (showUnavailable = !showUnavailable)}>
-						{showUnavailable ? 'Hide unavailable' : `+${hiddenCount} unavailable`}
-					</button>
-				{/if}
-			</div>
-		{/if}
-	</div>
+	</ul>
 {/if}
 
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
 
 <style>
+	.source-checks li.unanswered { color: var(--ink-soft); }
 	.scope-note { margin: 10px 0 0; color: var(--ink-muted); font-size: .85rem; }
 	.pass-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.pass {
 		padding: 4px 12px;
 		border: 1px solid var(--warn);
-		border-radius: 8px;
+		border-radius: 999px;
 		background: transparent;
 		color: var(--warn);
 		font-size: .82rem;
@@ -300,95 +214,110 @@
 	.pass:hover:not(:disabled) { background: var(--surface); }
 	.pass:disabled { opacity: .7; cursor: default; }
 	.pass-failed { color: var(--ink-faint); }
-
-	.source-picker { display: inline-block; position: relative; max-width: 100%; margin-top: 10px; }
-	.source-trigger { min-height: 36px; gap: 8px; }
-	.source-trigger[aria-expanded='true'] { border-color: var(--accent); background: var(--surface-2); }
-	.source-trigger > svg { transition: transform .14s ease; }
-	.source-trigger[aria-expanded='true'] > svg { transform: rotate(180deg); }
-	.src-count {
-		display: inline-grid;
-		place-items: center;
-		min-width: 18px;
-		height: 18px;
-		padding: 0 5px;
-		border-radius: 10px;
-		background: var(--accent-bg);
-		color: var(--accent);
-		font-size: 11px;
-		font-weight: 700;
-		line-height: 1;
-	}
-
-	.source-panel {
-		position: absolute;
-		left: 0;
-		top: calc(100% + 8px);
-		z-index: 40;
-		width: min(360px, calc(100vw - 32px));
-		max-height: min(460px, 70vh);
-		overflow-y: auto;
-		padding: 8px;
-		border: 1px solid var(--rule-firm);
-		border-radius: 12px;
-		background: var(--surface);
-		box-shadow: var(--shadow);
-	}
-	.source-panel.up { top: auto; bottom: calc(100% + 8px); }
-	.picker-label {
-		margin: 8px 8px 4px;
-		color: var(--ink-faint);
-		font-size: 10px;
-		line-height: 1.3;
-		font-weight: 700;
-		letter-spacing: .09em;
-		text-transform: uppercase;
-	}
-	.picker-label:first-child { margin-top: 2px; }
-	.source-list { list-style: none; margin: 0 0 4px; padding: 0; }
-	.src-link {
+	.source-checks {
 		display: flex;
-		align-items: center;
+		flex-wrap: wrap;
 		gap: 8px;
-		min-height: 34px;
-		padding: 5px 8px;
-		border-radius: 8px;
-		color: var(--ink);
-		text-decoration: none;
-		font-size: .84rem;
-		line-height: 1.3;
-		cursor: default;
+		max-width: 660px;
+		margin: 10px 0 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.88rem;
+		font-weight: 500;
 	}
-	.src-link[href] { cursor: pointer; }
-	.src-link[href]:hover, .src-link[href]:focus-visible { background: var(--surface-2); }
-	.src-mark { display: grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--good); font-size: 12px; font-weight: 700; }
-	.src-name { font-weight: 550; white-space: nowrap; }
-	.src-tag { padding: 1px 5px; border: 1px solid var(--rule); border-radius: 5px; color: var(--ink-faint); font-size: .68rem; font-weight: 600; letter-spacing: .04em; }
-	.src-why { flex: 1; min-width: 0; overflow: hidden; color: var(--warn); font-size: .72rem; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
-	.src-open { flex: none; margin-left: 3px; color: var(--ink-faint); font-size: .8rem; }
-	.listed .src-mark, .no .src-mark { color: var(--ink-faint); }
-	.no .src-name { color: var(--ink-faint); }
-	.src-count + .spin, .source-trigger .spin { margin-left: 0; }
-	.show-unavailable {
-		display: block;
-		width: 100%;
-		margin-top: 4px;
-		padding: 8px 8px 4px;
-		border: 0;
-		border-top: 1px solid var(--rule);
-		border-radius: 0;
+
+	.source-checks li {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		padding: 5px 12px;
+		border: 1px solid var(--rule-firm);
+		border-radius: 999px;
+		background: var(--surface);
+		color: var(--ink);
+		transition: border-color 0.3s, background 0.3s, color 0.3s, opacity 0.3s;
+	}
+
+	.source-checks .yes {
+		border-color: var(--good);
+		background: var(--good-bg);
+		color: var(--good);
+	}
+
+	.source-checks .no {
+		color: var(--ink-faint);
+		border-color: var(--rule);
 		background: transparent;
-		color: var(--ink-soft);
-		font-size: .78rem;
-		text-align: left;
+		text-decoration: line-through;
+	}
+
+	/* The site answered with Cloudflare's check instead: not known either way. */
+	.source-checks .refused {
+		color: var(--warn);
+		border-color: var(--warn);
+		border-style: dashed;
+		background: transparent;
+	}
+
+	/* Still looking, but another source has it already. */
+	.source-checks .quiet {
+		color: var(--ink-faint);
+		border-style: dashed;
+		border-color: var(--rule);
+		background: transparent;
+	}
+
+	.dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--ink-faint);
+	}
+
+	.spin {
+		width: 12px;
+		height: 12px;
+		border: 2px solid var(--accent);
+		border-right-color: transparent;
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+	}
+
+	.source-checks li.clickable { padding: 0; }
+	.src-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 3px 10px;
+		color: inherit;
+		text-decoration: none;
+		border-radius: inherit;
+	}
+	.src-link:hover { filter: brightness(1.15); }
+	.toggle-wrap {
+		border: none !important;
+		background: transparent !important;
+		padding: 0 !important;
+	}
+
+	.toggle-unavail {
+		padding: 4px 10px;
+		border: 1px dashed var(--rule);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--ink-faint);
+		font-size: 0.78rem;
 		cursor: pointer;
 	}
-	.show-unavailable:hover { color: var(--ink); }
 
-	.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); }
-	.spin { width: 12px; height: 12px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+	.toggle-unavail:hover {
+		color: var(--ink);
+		border-color: var(--rule-firm);
+	}
 
 	@keyframes spin {
-		to { transform: rotate(360deg); }
+		to {
+			transform: rotate(360deg);
+		}
 	}
 </style>

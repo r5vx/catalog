@@ -112,7 +112,9 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
 		sideNav,
 		// Catasong in the sidebar, once pinned from the game itself.
-		altMode: settings.altMode === '1',
+		// The Code's alternate wording is English-only. When a translated app language is on,
+		// normal translated wording wins over the English alternates ("Papa's back", etc.).
+		altMode: settings.altMode === '1' && languagePrefs().app === 'en',
 		background: backgroundFrom(settings),
 		// Your own logo, or Catalog's (Settings → Personalization → Logo).
 		logo: logoFrom(settings),

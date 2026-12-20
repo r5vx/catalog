@@ -265,11 +265,11 @@ export async function mangaDexBrowsePage(
 		params.set('hasAvailableChapters', 'true');
 	}
 
-	// Content ratings: block erotica/pornographic (hentai) when 18+ is OFF, while keeping mainstream
-	// safe + suggestive titles (like Mushoku Tensei, Chainsaw Man, etc.); include all ratings when 18+ is ON.
+	// With 18+ off only MangaDex's `safe` rating is allowed. `suggestive` includes sexualised
+	// covers/themes such as Harmless Yandere, which leaked into the clean Browse list.
 	params.append('contentRating[]', 'safe');
-	params.append('contentRating[]', 'suggestive');
 	if (adult) {
+		params.append('contentRating[]', 'suggestive');
 		params.append('contentRating[]', 'erotica');
 		params.append('contentRating[]', 'pornographic');
 	}
@@ -308,10 +308,11 @@ export async function mangaDexBrowsePage(
 		// Search Best match: popularity-weighted so top hits lead.
 		params.set('order[followedCount]', 'desc');
 	} else {
-		// Default / Trending: actively updated in the last 90 days, ordered by popularity.
+		// Default / Trending: actively updated in the last 90 days, newest activity first. Ordering
+		// by followedCount here was almost identical to All-time popular, so the sort looked dead.
 		const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 19);
 		params.set('updatedAtSince', ninetyDaysAgo);
-		params.set('order[followedCount]', 'desc');
+		params.set('order[updatedAt]', 'desc');
 	}
 
 	const cacheKey = params.toString();
@@ -343,9 +344,7 @@ export async function mangaDexBrowsePage(
 		};
 		const rawRows = json?.data;
 		if (!Array.isArray(rawRows)) return null;
-		const rows = adult
-			? rawRows
-			: rawRows.filter((m) => !m.attributes.contentRating || m.attributes.contentRating === 'safe' || m.attributes.contentRating === 'suggestive');
+		const rows = adult ? rawRows : rawRows.filter((m) => !m.attributes.contentRating || m.attributes.contentRating === 'safe');
 
 		const vol1Covers = await resolveVol1Covers(rows);
 

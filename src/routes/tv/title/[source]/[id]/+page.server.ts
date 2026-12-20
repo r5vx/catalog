@@ -43,12 +43,21 @@ export const load: PageServerLoad = async ({ params }) => {
 
 	// Where it was left: Continue Watching, under its name here or its name in the library.
 	const names = [details.title, entry?.title, details.altTitle].filter(Boolean).map((n) => n!.toLowerCase());
-	const dated = await ambiguousRelease(details.title, type, String(details.year ?? ''));
+	const heroKey = source === 'anilist'
+		? `anilist:${id}`
+		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${type === 'movie' ? 'movie' : 'tv'}:${id}`}`;
+	// These all depend only on the title's details, not on each other. Awaiting them one by one
+	// made a slow TMDB/AniList answer add up four times before the TV could show its page.
+	const [dated, show, heroArt, local] = await Promise.all([
+		ambiguousRelease(details.title, type, String(details.year ?? '')),
+		type === 'tv' ? showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : Promise.resolve(null),
+		homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null),
+		localizedTitle(source, id, details.overview)
+	]);
 	const continuing = continueWatchingList().find((item) => item.type === type && progressMatches(item.title, names, details.year, dated, item.releaseYear)) ?? null;
 
 	// A show's seasons, for picking an episode before playing. Opens on the season being
 	// watched; an anime season's own entry on the season that came out that year.
-	const show = type === 'tv' ? await showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : null;
 	// (-1 when nothing's being watched: 0 is Specials now, and the page opened on them, 2026-11-15.)
 	let season = continuing?.season ?? -1;
 	if (show && !show.seasons.some((s) => s.number === season)) {
@@ -60,13 +69,7 @@ export const load: PageServerLoad = async ({ params }) => {
 	const playTitle = entry?.title ?? details.title;
 	const keptList = show ? (keptPlayerList(playTitle, String(details.year ?? ''))?.list ?? null) : null;
 
-	const heroKey = source === 'anilist'
-		? `anilist:${id}`
-		: `tmdb:${id.startsWith('movie:') || id.startsWith('tv:') ? id : `${type === 'movie' ? 'movie' : 'tv'}:${id}`}`;
-	const heroArt = await homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null);
-
 	// The description in the profile's language (Settings → Language), for showing only.
-	const local = await localizedTitle(source, id);
 	return {
 		source,
 		id,
@@ -75,6 +78,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		show: show && show.seasons.length ? { ...show, season } : null,
 		keptList,
 		titleLogo: heroArt?.logo ?? null,
+		originalOverview: details.overview ?? null,
 		details: {
 			title: details.title,
 			year: details.year,

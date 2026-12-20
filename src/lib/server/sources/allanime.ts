@@ -440,9 +440,12 @@ export function allanimeStream(shareKey: string, fresh = false, background = fal
 			},
 			interactive ? `https://mkissa.to/anime/${parsed.showId}/p-${parsed.episode}-${parsed.kind}` : undefined
 		);
-		if (problem === 'unsupported') {
-			// The API needs crypto Catalog can't provide. Load the MKissa page and
-			// let its JavaScript make the request; CDP intercepts the sourceUrls.
+		const autoCheck = problem === 'check' && readSettings().autoSolve !== '0';
+		if (problem === 'unsupported' || autoCheck) {
+			// The API needs crypto Catalog can't provide, or asked for a Turnstile check.
+			// Load the MKissa page and let its JavaScript clear the check and make the
+			// request; CDP intercepts the sourceUrls. Manual mode already handled the
+			// check in askWithCheck above.
 			const episodeUrl = `https://mkissa.to/anime/${parsed.showId}/p-${parsed.episode}-${parsed.kind}`;
 			log(`${what}: trying browser fallback via MKissa page`);
 			const timeout = background ? 45_000 : 60_000;

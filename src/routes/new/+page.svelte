@@ -208,12 +208,12 @@
 	let readingCtx = $state<{ x: number; y: number; key: string; title: string; href: string } | null>(null);
 	/** Off this row only: it stays in the library with its status and read chapters. */
 	async function removeReading(series: string) {
-		await fetch('/api/manga/reading', {
+		const response = await fetch('/api/manga/reading', {
 			method: 'DELETE',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ series })
-		}).catch(() => {});
-		invalidateAll();
+		}).catch(() => null);
+		if (response?.ok) await invalidateAll();
 	}
 	function openReadingCtx(e: MouseEvent, key: string, title: string, href: string) {
 		e.preventDefault();

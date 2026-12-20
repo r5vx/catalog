@@ -101,7 +101,11 @@
 
 	async function startFilling() {
 		fill = { status: 'working', done: 0, total: missing, label: 'Starting…' };
-		await fetch('/api/backfill', { method: 'POST' });
+		const response = await fetch('/api/backfill', { method: 'POST' }).catch(() => null);
+		if (!response?.ok) {
+			await read();
+			return;
+		}
 		poll();
 	}
 

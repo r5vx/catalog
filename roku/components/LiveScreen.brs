@@ -34,6 +34,8 @@ sub onLive(event as Object)
     answer = event.getData()
     if not answer.ok then
         m.status.text = loc("Live TV can't be reached right now.")
+        m.status.visible = true
+        m.grid.visible = false
         return
     end if
     ' The view picked stays picked when it's loaded again (after a game, or saving one).
@@ -89,7 +91,7 @@ end function
 
 sub showView()
     row = currentRow()
-    m.heading.text = row.label
+    m.heading.text = loc(text(row.label))
     if row.items.Count() = 0 then
         m.grid.visible = false
         m.status.visible = true

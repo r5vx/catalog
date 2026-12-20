@@ -283,7 +283,7 @@
 		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = list)} />
 	{/if}
 
-	<Synopsis trailer={details.trailerKeys?.length ? details.trailerKeys : details.trailerKey} title={details.title ?? "Title"} text={details.overview} tagline={details.tagline} />
+	<Synopsis trailer={details.trailerKeys?.length ? details.trailerKeys : details.trailerKey} title={details.title ?? "Title"} text={details.overview} original={data.originalOverview} tagline={details.tagline} />
 
 	<!-- Everyone is clickable: ours by id, the rest by the provider's. -->
 	<CastRow

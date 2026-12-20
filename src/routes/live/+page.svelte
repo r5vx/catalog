@@ -194,6 +194,7 @@
 	/** A country picked this visit ("Every country" included); otherwise Where to watch's. */
 	let countryPicked = false;
 	let search = $state('');
+	$effect(() => { void search; plutoShown = PLUTO_PAGE_SIZE; });
 	let now = $state(Date.now());
 	/** Games showing all their channels, and lists showing everything. */
 	let opened = $state<string[]>([]);

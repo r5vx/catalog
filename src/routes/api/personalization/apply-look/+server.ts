@@ -66,7 +66,14 @@ export const POST: RequestHandler = async ({ request }) => {
 		try {
 			if (prev) merged = JSON.parse(prev);
 		} catch {}
-		patch.look = JSON.stringify({ ...merged, ...body.look });
+		// A friend's look can't send their computer-local font files, or point this one at a path.
+		// Keep this computer's own font list and fall back to the usual heading/text for custom picks.
+		const incoming = { ...body.look };
+		delete incoming.customFonts;
+		for (const key of ['heading', 'body']) {
+			if (typeof incoming[key] === 'string' && incoming[key].startsWith('custom:')) incoming[key] = '';
+		}
+		patch.look = JSON.stringify({ ...merged, ...incoming });
 	}
 
 	const owner = typeof body.ownerId === 'string' && /^[A-Z0-9]{16}$/.test(body.ownerId) ? body.ownerId : '';

@@ -34,8 +34,8 @@
 
 <style>
 	.card { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
-	.poster { position: relative; aspect-ratio: 2 / 3; max-width: 100%; background: var(--surface-2); border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; transition: border-color 0.14s ease, transform 0.14s ease; }
-	.card:hover .poster { border-color: var(--accent); transform: translateY(-2px); }
+	.poster { position: relative; aspect-ratio: 2 / 3; max-width: 100%; background: var(--surface-2); border: 1px solid var(--rule); border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; transition: border-color 0.14s ease; }
+	.card:hover .poster { border-color: var(--accent); }
 	.poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 	.poster-fallback { font-size: 2rem; opacity: 0.4; }
 	.watching-progress-overlay { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: rgb(0 0 0 / 40%); }

@@ -199,6 +199,8 @@
 
 	function reorder(keys: string[]) {
 		titles = keys.map((key) => titles.find((t) => t.key === key)).filter((t) => t !== undefined);
+		// The old position is no longer meaningful once the order changed.
+		removed = null;
 		void save('', 'PATCH', { order: keys });
 	}
 

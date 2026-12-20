@@ -2058,6 +2058,15 @@
 	/** This video's sound can't go through the page's audio (another site's file without CORS): it would be silent there. */
 	let soundBlocked = $state(false);
 	let playbackRate = $state(1);
+	let brightness = $state(100);
+	onMount(() => {
+		const saved = Number(localStorage.getItem('catalog:video-brightness') ?? 100);
+		if (Number.isFinite(saved)) brightness = Math.min(200, Math.max(50, Math.round(saved)));
+	});
+	function setBrightness(value: number) {
+		brightness = Math.min(200, Math.max(50, Math.round(value)));
+		try { localStorage.setItem('catalog:video-brightness', String(brightness)); } catch {}
+	}
 	let isFullscreen = $state(false);
 
 	let showControls = $state(true);
@@ -7874,7 +7883,7 @@
 	}
 
 	/** Live: the channel's playlist, at one address while the token behind it changes. */
-	function startLive() {
+	async function startLive() {
 		// Another channel picked within the minute: this one counts against.
 		tellChannel(false);
 		liveVerdict = { channel: liveNow.id, from: Infinity, told: false };
@@ -7887,7 +7896,22 @@
 		subtitlesOn = false;
 		activeSubFileName = '';
 		videoTitle = liveGame?.title ?? (liveNow.name || (livePluto ? 'Pluto TV' : `Channel ${liveNow.id}`));
-		streamUrl = `/api/live/playlist?ch=${encodeURIComponent(livePluto || String(liveNow.id))}`;
+		const wanted = liveNow.id;
+		const key = livePluto || String(wanted);
+		const playlist = `/api/live/playlist?ch=${encodeURIComponent(key)}`;
+		if (livePluto) { streamUrl = playlist; return; }
+		// DaddyLive's rebuilt site gives direct MP4 for some channels. Ask first; the same route
+		// redirects to the HLS playlist for channels that still use it.
+		streamUrl = '';
+		loading = true;
+		let direct = false;
+		try {
+			const probe = await fetch(`/api/live/direct?ch=${encodeURIComponent(key)}`, { method: 'HEAD' }).catch(() => null);
+			direct = probe?.status === 200;
+		} catch {}
+		if (liveNow.id !== wanted || livePluto) return;
+		streamUrl = direct ? `/api/live/direct?ch=${encodeURIComponent(key)}` : playlist;
+		loading = false;
 	}
 
 	/** The game it was opened for (its other channels), and whether that or the channel is saved. */
@@ -9227,7 +9251,7 @@
 				if (type === 'tv' && startFid === null && !keptSource()?.source) params.set('resume_fast', '1');
 			}
 
-			const resp = await fetch(`/api/watch/resolve?${params}`);
+			const resp = await fetch(`/api/watch/resolve?${params}`, { signal: AbortSignal.timeout(90_000) });
 			if (!resp.ok) throw new Error();
 			const data = await resp.json();
 
@@ -10603,6 +10627,7 @@
 						bind:this={videos[slot]}
 						playsinline
 						style:object-fit={shownFit}
+						style:filter={brightness === 100 ? undefined : `brightness(${brightness / 100})`}
 						class:standby={slot !== videoSlot}
 						aria-hidden={slot !== videoSlot}
 						class:buffering={loadingEpisode || changingQuality}
@@ -10952,6 +10977,15 @@
 										{s.label.replace(/x$/, '×')}
 									</button>
 								{/each}
+							</div>
+							<hr class="popup-divider" />
+							<div class="brightness-head">
+								<p class="popup-label">Brightness</p>
+								<button type="button" class="brightness-reset" disabled={brightness === 100} onclick={() => setBrightness(100)}>Reset</button>
+							</div>
+							<div class="brightness-row">
+								<input type="range" min="50" max="200" step="5" value={brightness} aria-label="Brightness" oninput={(e) => setBrightness(Number(e.currentTarget.value))} />
+								<span class="brightness-value">{brightness}%</span>
 							</div>
 							<hr class="popup-divider" />
 							<p class="popup-label">Aspect ratio</p>
@@ -11713,6 +11747,14 @@
 	.speed-chip { padding: 4px 8px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; background: none; color: rgba(255, 255, 255, 0.8); font-size: 0.78rem; cursor: pointer; font-variant-numeric: tabular-nums; }
 	.speed-chip:hover, .speed-chip:focus-visible { background: rgba(255, 255, 255, 0.08); }
 	.speed-chip.active { color: var(--accent, #e994c2); border-color: var(--accent, #e994c2); }
+	.brightness-head { display: flex; align-items: center; justify-content: space-between; padding-right: 12px; }
+	.brightness-head .popup-label { margin-bottom: 0; }
+	.brightness-reset { border: 0; background: none; color: rgba(255, 255, 255, 0.58); font: inherit; font-size: 0.72rem; cursor: pointer; }
+	.brightness-reset:hover:not(:disabled) { color: #fff; }
+	.brightness-reset:disabled { opacity: 0.35; cursor: default; }
+	.brightness-row { display: flex; align-items: center; gap: 9px; padding: 4px 12px 7px; }
+	.brightness-row input { flex: 1; min-width: 0; accent-color: var(--accent, #e994c2); }
+	.brightness-value { width: 3.1em; text-align: right; font-size: 0.76rem; color: rgba(255, 255, 255, 0.72); font-variant-numeric: tabular-nums; }
 
 	/* --------------------------------------------------------- file name tooltips */
 	.file-token { position: relative; cursor: help; text-decoration: underline; text-decoration-style: dotted; text-decoration-color: rgba(255, 255, 255, 0.3); text-underline-offset: 2px; }

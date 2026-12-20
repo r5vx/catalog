@@ -145,16 +145,11 @@
 	async function roll() {
 		if (phase === 'shaking' || phase === 'opening') return;
 		if (phase === 'shown') newBoxColor();
-		const keepShown = quick && pick !== null;
-		if (keepShown) {
-			rollAsked++;
-			problem = '';
-			added = '';
-		} else {
-			reset();
-		}
+		// Every roll — including quick "Skip the box" mode — goes back through the busy state.
+		// Keeping the old card on screen made a second click look dead (and let clicks race).
+		reset();
 		const mine = rollAsked;
-		if (!keepShown) phase = 'shaking';
+		phase = 'shaking';
 		// One of the kinds on, each as likely as the others.
 		const kind = kinds[Math.floor(Math.random() * kinds.length)] ?? 'movies';
 		const params = new URLSearchParams({ kind: fixedKind ?? kind });
@@ -176,9 +171,11 @@
 		if (!leaveOutLibrary) params.set('library', '1');
 		const asked = fetch(`/api/browse/random?${params}`)
 			.then((r) => (r.ok ? r.json() : null))
-			.then(async (answer) => {
+			.then((answer) => {
 				const found = (answer?.pick ?? null) as SearchResult | BrowsePick | null;
-				if (found && !quick) await preload(found.posterUrl);
+				// Warm the poster during the shake/opening animation, but don't hold the result
+				// hostage to a slow image (comic covers could take the full 4 s timeout).
+				if (found && !quick) void preload(found.posterUrl);
 				return found;
 			})
 			.catch(() => null);

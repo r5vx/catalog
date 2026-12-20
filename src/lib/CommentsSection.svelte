@@ -75,6 +75,9 @@
 	let webShown = $state(12);
 	let errorMsg = $state('');
 	let composerEl = $state<HTMLTextAreaElement | null>(null);
+	let catalogLook = 0;
+	let webLook = 0;
+	let commentsKey = '';
 
 	$effect(() => {
 		if (promptRating && effectiveRating) {
@@ -83,20 +86,36 @@
 	});
 
 	async function loadCatalog() {
+		const look = ++catalogLook;
+		// This component stays mounted while moving between title pages: never show the old title's
+		// comments under the new one, and ignore a slow answer that arrives after a newer request.
+		if (commentsKey !== tkey) {
+			commentsKey = tkey;
+			comments = [];
+		}
 		loading = true;
 		try {
 			const res = await fetch(`/api/comments?tkey=${encodeURIComponent(tkey)}&sort=${sort}`);
 			if (res.ok) {
 				const data = (await res.json()) as { comments?: CatalogComment[] };
+				if (look !== catalogLook) return;
 				// Seen by every Catalog user: flagged names masked as on the leaderboards (an older meeting point doesn't).
 				comments = (data.comments ?? []).map((c) => ({ ...c, name: shownName(c) }));
 			}
 		} catch {}
-		loading = false;
+		finally {
+			if (look === catalogLook) loading = false;
+		}
 	}
 
 	async function loadWeb() {
-		if (!externalKind) { webComments = []; return; }
+		const look = ++webLook;
+		// Reviews belong to the current title: clear the previous title's while fetching, and let
+		// only the newest request fill the list (a late reply used to land under the new title).
+		webComments = [];
+		webShown = 12;
+		expandedWeb = {};
+		if (!externalKind) { webLoading = false; return; }
 		webLoading = true;
 		try {
 			const qs = new URLSearchParams({ external: '1', kind: externalKind, title });
@@ -105,10 +124,13 @@
 			const res = await fetch(`/api/comments?${qs}`);
 			if (res.ok) {
 				const data = (await res.json()) as { comments?: ExternalComment[] };
+				if (look !== webLook) return;
 				webComments = data.comments ?? [];
 			}
 		} catch {}
-		webLoading = false;
+		finally {
+			if (look === webLook) webLoading = false;
+		}
 	}
 
 	$effect(() => {
@@ -122,6 +144,7 @@
 		externalKind;
 		externalId;
 		externalMeta;
+		title;
 		void loadWeb();
 	});
 

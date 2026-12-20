@@ -24,12 +24,16 @@ db.exec(`
 	);
 	-- Manga added from the Add page before any chapter was read here (2026-12-10: Add only knew
 	-- films, shows and anime). Once a chapter is read, its progress row shows instead.
-	CREATE TABLE IF NOT EXISTS manga_added (
-		profile INTEGER NOT NULL, series TEXT NOT NULL, title TEXT NOT NULL,
-		cover TEXT, metadata INTEGER, status TEXT NOT NULL, added_at INTEGER NOT NULL,
-		PRIMARY KEY (profile, series)
-	);
+CREATE TABLE IF NOT EXISTS manga_added (
+	profile INTEGER NOT NULL, series TEXT NOT NULL, title TEXT NOT NULL,
+	cover TEXT, metadata INTEGER, status TEXT NOT NULL, added_at INTEGER NOT NULL,
+	PRIMARY KEY (profile, series)
+);
 `);
+// Earlier removals left art rows behind without a progress row; nothing reads them, but clean them.
+db.exec(`DELETE FROM manga_progress_art WHERE NOT EXISTS (
+	SELECT 1 FROM manga_progress p WHERE p.profile = manga_progress_art.profile AND p.series = manga_progress_art.series
+)`);
 
 /*
  * Manga kept off Home's Continue reading since `off_at` (by title key, as statuses are): removed from
@@ -304,6 +308,7 @@ export async function mangaLibraryEntries() {
 		const href = mangaHref(baseTitle, year ?? undefined, row.source, undefined, edition || undefined, row.metadata ?? item?.id);
 		return {
 			id: -(idx + 1),
+			series: row.series,
 			title,
 			year: resolvedYear,
 			posterUrl: cover,
@@ -336,9 +341,10 @@ function addedMangaEntries(after: number, readKeys: Set<string>) {
 			const [, year] = JSON.parse(row.series) as [string, number | null, string];
 			const cached = cachedMangaMetadata(row.title, year ?? undefined, row.metadata ?? undefined);
 			const iso = new Date(Number(row.added_at)).toISOString();
-			return {
-				id: -(after + idx + 1),
-				title: row.title,
+		return {
+			id: -(after + idx + 1),
+			series: row.series,
+			title: row.title,
 				year: year ?? cached?.year ?? null,
 				posterUrl: catalogMangaCover(row.cover || cached?.cover || cached?.fallbackCover || null) ?? null,
 				categoryId: -1,
@@ -433,17 +439,31 @@ export function mangaReadLately(profile: number, most: number): MangaRead[] {
 }
 
 /** Out of the library: its status and every read chapter. (Off Home's row only: hideFromContinueReading.) */
-export function removeMangaProgress(title: string) {
+export function removeMangaProgress(title: string, series?: string) {
 	const profile = currentProfile();
 	const key = mangaTitleKey(title);
-	if (!key) return;
-	allowInContinueReading(key);
+	if (!key && !series) return;
+	let wantedSeries = '';
+	if (typeof series === 'string') {
+		try {
+			const parsed = JSON.parse(series) as unknown;
+			if (Array.isArray(parsed) && typeof parsed[0] === 'string') {
+				allowInContinueReading(parsed[0]);
+				wantedSeries = series;
+			}
+		} catch {}
+	}
+	if (key) allowInContinueReading(key);
 	const rows = db.prepare('SELECT DISTINCT series FROM manga_progress WHERE profile=?').all(profile) as { series: string }[];
 	const del = db.prepare('DELETE FROM manga_progress WHERE profile=? AND series=?');
+	const delArt = db.prepare('DELETE FROM manga_progress_art WHERE profile=? AND series=?');
 	for (const row of rows) {
 		try {
 			const [storedKey] = JSON.parse(row.series) as [string];
-			if (storedKey === key) del.run(profile, row.series);
+			if (row.series === wantedSeries || (key && storedKey === key)) {
+				del.run(profile, row.series);
+				delArt.run(profile, row.series);
+			}
 		} catch {}
 	}
 	const added = db.prepare('SELECT series FROM manga_added WHERE profile=?').all(profile) as { series: string }[];
@@ -451,7 +471,7 @@ export function removeMangaProgress(title: string) {
 	for (const row of added) {
 		try {
 			const [storedKey] = JSON.parse(row.series) as [string];
-			if (storedKey === key) delAdded.run(profile, row.series);
+			if (row.series === wantedSeries || (key && storedKey === key)) delAdded.run(profile, row.series);
 		} catch {}
 	}
 }

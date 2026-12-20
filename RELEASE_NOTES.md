@@ -12,6 +12,60 @@ without both.
 
 ## Unreleased
 
+## 4.18.0 — 2026-12-20 — Manga polish, full translations and safer playback
+
+### New
+
+- **Personal fonts:** Add your own TTF, OTF, WOFF or WOFF2 fonts in Settings → Personalization → Text and shape and use them for headings and text.
+- **Brightness:** The player's Settings menu has a Brightness slider (50–200%) with Reset, remembered on this computer.
+- **Live TV:** Two more live-sports sources, StreamFree and OnDemand, in Live TV and on Roku.
+- **Title descriptions:** Anime and manga descriptions are translated into your language, with an Original button to switch back to English.
+- **Android setup:** The phone QR code opens an install page with a one-tap Install Catalog button, Tailscale steps and help for an old portrait-locked icon.
+
+### Improved
+
+- **Translations:** Every language now covers the whole app. About 1,000 missing lines were filled across all 12 languages.
+- **Live TV**
+  - DaddyLive's rebuilt site plays again.
+  - TheTVApp's new player is recognized.
+- **Manga reader**
+  - The page-turn arrows and the extra zoom button no longer sit over the page when zoomed in.
+  - In fullscreen, the toolbar, Settings and page counter show again on hover.
+  - The end of a long-strip chapter says End of chapter.
+- **Manga & Webtoons**
+  - With 18+ off, suggestive titles are hidden too.
+  - Trending now shows recently updated titles, different from All-time popular.
+  - Roll again responds every time and shows the pick sooner.
+- **Sidebar layout:** The top bar stays beside the sidebar, with the section links, Add and your profile.
+- **Title pages:** Every checked source is shown at once again, instead of behind a Sources menu.
+- **TV title pages:** Open faster.
+- **Rive:** Its source opens in a Catalog window instead of a verification page.
+- **Discord:** Sharing what you watch is on by default, unless you turned it off.
+- **Games:** Global leaderboards are gone; your own best scores stay. Reduce Motion now stills the card hover motion.
+- **Custom app icon:** Bigger color swatches, and picking a color no longer lags.
+- **Arabic:** Filter and dropdown menus open on screen.
+- **Roku (1.1.10):** The Live TV heading follows your language, a chosen audio track is kept, and a failed refresh shows its message.
+
+### Fixed
+
+- **Playback:** If no source answers, Watch stops loading and offers Try again instead of spinning forever.
+- **Reviews:** Reviews from the previous title no longer show under a new one.
+- **Manga**
+  - Remove from library works even when the shown title differs from the saved one.
+  - Continue reading opens the first chapter when the saved chapter is gone, instead of doing nothing.
+  - MangaDot pages retry by themselves, and a failed page can be clicked to try again.
+- **Catasong:** Answer tiles no longer stick out of their panel.
+- **Personalization:** Long translated slider labels no longer overlap the slider.
+- **Android:** The phone app turns to landscape for movies.
+- **Continue Watching:** Cards no longer jump when clicked.
+- **Imports:** MyAnimeList titles ending in (TV) or (Movie) now match.
+- **Search:** A failed search says so instead of "Nothing found".
+- **Updates:** Check for updates and the Update button recover after a failed request, and the update prompt waits for the first check.
+- **Backups:** Nightly backups include your custom fonts.
+- **Anime:** AllAnime's verification check is handled on the computer.
+- **Source status:** Weeb Central, Atsumaru and Animegg no longer show as broken.
+- **Smaller fixes:** Older messages, list undo, Browse filter count, Pluto TV paging, profile switch errors, Watch list search, hiding Wrapped, marking notices read, the YouTube wall, Library backfill, opening Twitch, tag order and TV setup's offline message.
+
 ## 4.17.0 — 2026-12-18 — Movie cuts, friend requests and better Notes
 
 ### New

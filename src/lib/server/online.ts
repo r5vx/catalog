@@ -28,7 +28,7 @@ import { releaseParts } from '$lib/release';
 import { watchTypeOf } from '$lib/watchType';
 import { appVersion } from './updater';
 import { reportContext } from './reportContext';
-import { readLook } from '$lib/look';
+import { readLook, shareLook } from '$lib/look';
 import { readCustomTheme } from '$lib/customTheme';
 import { DEFAULT_ACCENT } from '$lib/accent';
 import { backgroundFrom } from '$lib/background';
@@ -774,7 +774,7 @@ function appLookOf(s: Settings, account: string, profile?: number) {
 		...(s.theme ? { theme: s.theme } : {}),
 		accent: /^#[0-9a-f]{6}$/i.test(s.accentColor ?? '') ? s.accentColor : DEFAULT_ACCENT,
 		...(s.theme === 'custom' ? { customTheme: readCustomTheme(s.customTheme) } : {}),
-		look: readLook(s.look),
+		look: shareLook(readLook(s.look)),
 		...(background && backgroundRev ? { background: { rev: backgroundRev, dim: background.dim, blur: background.blur, fit: background.fit } } : {}),
 		logo: { kind: logo.kind, words: logo.kind === 'words' ? logo.words : '', dot: logo.dot, size: logo.size, x: logo.x, y: logo.y, ...(logoRev ? { rev: logoRev } : {}) }
 	};

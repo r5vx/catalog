@@ -21,9 +21,13 @@
 	// the page opens, and only a pause there means it's likely to be watched.
 	const watchWarm = warmWhenResting(1500);
 
-	let { data }: { data: PageData } = $props();
+let { data }: { data: PageData } = $props();
 
-	const d = $derived(data.details);
+const d = $derived(data.details);
+let showOriginalOverview = $state(false);
+const originalOverview = $derived(
+	data.originalOverview && data.originalOverview.trim() !== (d.overview ?? '').trim() ? data.originalOverview.trim() : null
+);
 	// The library's name for it plays (it's what Showbox was matched by); else this page's.
 	const playTitle = $derived(data.entry?.title ?? d.title ?? '');
 	let sources = $state<SourceCheck[]>([]);
@@ -328,7 +332,10 @@
 			<MovieOptions item={{ title: playTitle, type: data.type, year: d.year, tmdb: data.source === 'tmdb' ? data.id : undefined }} {sources} {inCinemas} delay={1500} />
 		{/if}
 		<SourceChecks {sources} series={data.type === 'tv'} />
-		{#if d.overview}<p class="overview" data-no-translate>{d.overview}</p>{/if}
+		{#if d.overview}
+			<p class="overview" data-no-translate>{showOriginalOverview && originalOverview ? originalOverview : d.overview}</p>
+			{#if originalOverview}<button type="button" class="overview-original" aria-pressed={showOriginalOverview} onclick={() => (showOriginalOverview = !showOriginalOverview)}>Original</button>{/if}
+		{/if}
 
 		<div class="buttons" data-tv-row>
 			{#if d.unreleased}
@@ -568,6 +575,21 @@
 		-webkit-line-clamp: 5;
 		line-clamp: 5;
 		overflow: hidden;
+	}
+	.overview-original {
+		margin-top: 0.5rem;
+		padding: 0.3rem 0.8rem;
+		border: 1px solid var(--rule);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--accent);
+		font: inherit;
+		font-size: 0.95vw;
+		cursor: pointer;
+	}
+	.overview-original[aria-pressed="true"] {
+		background: var(--accent-bg);
+		border-color: var(--accent);
 	}
 
 	.buttons {

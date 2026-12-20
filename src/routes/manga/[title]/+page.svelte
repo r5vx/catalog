@@ -201,11 +201,12 @@
 		if (libraryBusy) return;
 		libraryBusy = true;
 		try {
-			await fetch('/api/manga', {
+			const response = await fetch('/api/manga', {
 				method: 'DELETE',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ title: data.title })
-			});
+			}).catch(() => null);
+			if (!response?.ok) return;
 			inLibrary = false;
 			libraryStatus = null;
 			libraryMenu = false;

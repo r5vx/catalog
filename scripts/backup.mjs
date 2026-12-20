@@ -88,13 +88,18 @@ const exportPath = join(dest, 'library.json');
 writeFileSync(`${exportPath}.tmp`, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
 renameSync(`${exportPath}.tmp`, exportPath);
 
-// Note images are files, not rows, so they're copied alongside the snapshot.
+// Note images and custom fonts are files, not rows, so they're copied alongside the snapshot.
+const copied = (from, to) => existsSync(to) && statSync(to).size === statSync(from).size;
 const mediaSrc = join(source, '..', 'media');
 if (existsSync(mediaSrc)) {
 	// (Only the new ones: a picture's name never changes hands, and backgrounds can be videos of 60 MB.)
-	const copied = (from, to) => existsSync(to) && statSync(to).size === statSync(from).size;
 	cpSync(mediaSrc, join(dest, 'media'), { recursive: true, filter: (from, to) => statSync(from).isDirectory() || !copied(from, to) });
 	console.log('Copied note images');
+}
+const fontsSrc = join(source, '..', 'fonts');
+if (existsSync(fontsSrc)) {
+	cpSync(fontsSrc, join(dest, 'fonts'), { recursive: true, filter: (from, to) => statSync(from).isDirectory() || !copied(from, to) });
+	console.log('Copied custom fonts');
 }
 
 // Keep the most recent few, drop the rest.
@@ -128,6 +133,7 @@ Written automatically. You should not need to edit anything in here.
 - **library.json** — everything you've watched, every profile's list and progress, notes and manga, as readable text.
 - **snapshots/** — the last ${KEEP_SNAPSHOTS} copies of the database itself.
   To restore: close Catalog, copy one over \`${source}\`, reopen.
+- **fonts/** — custom fonts you added. Put this folder inside Catalog's data folder when moving to another computer.
 
 To restore from library.json instead, run \`npm run restore\` in the project
 folder.

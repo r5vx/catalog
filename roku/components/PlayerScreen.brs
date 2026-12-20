@@ -566,6 +566,8 @@ sub onMenuPick()
     else if Left(act, 5) = "track" then
         tracks = m.video.availableAudioTracks
         m.video.audioTrack = tracks[Mid(act, 6).ToInt()].Track
+        ' A hand-picked track wins even if the stream starts playing before the first menu closes.
+        m.audioPicked = true
         if not m.capOff and m.plan <> invalid and m.plan.subtitles <> invalid then loadCaptions()
         showMenu("main")
     end if
@@ -647,7 +649,8 @@ sub playLive(params as Object)
     m.live = params
     showWaiting(loc("Loading ") + text(params.channelName) + "…")
     content = CreateObject("roSGNode", "ContentNode")
-    content.url = m.global.server + "/api/live/playlist?ch=" + text(params.channel)
+        ' DaddyLive's newer site is a direct MP4; the old channels redirect this to the HLS playlist.
+        content.url = m.global.server + "/api/live/direct?ch=" + text(params.channel)
     content.streamFormat = "hls"
     content.live = true
     content.httpHeaders = videoHeaders([])

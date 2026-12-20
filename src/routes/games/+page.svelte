@@ -5,7 +5,6 @@
 	 * part of the sidebar with the others.
 	 */
 	import type { PageData } from './$types';
-	import GamesLeaderboard from '$lib/GamesLeaderboard.svelte';
 	import { ANIME_GAME_NAME } from '$lib/gameNames';
 	import { framePreviews, rememberFramePreviews } from '$lib/framePreviews.svelte';
 	import { isTv } from '$lib/tv';
@@ -95,9 +94,6 @@
 	{/each}
 </div>
 
-{#key data.leaderboard.profile}
-	<GamesLeaderboard {...data.leaderboard} />
-{/key}
 
 <style>
 	.tv-home {
@@ -136,9 +132,11 @@
 			transform 0.15s ease,
 			box-shadow 0.2s ease;
 	}
-	.game:hover {
-		transform: translateY(-3px);
-		box-shadow: 0 20px 40px -18px var(--deep);
+	@media (prefers-reduced-motion: no-preference) {
+		.game:hover {
+			transform: translateY(-3px);
+			box-shadow: 0 20px 40px -18px var(--deep);
+		}
 	}
 	/* The first picture, blurred, gives each card its color. */
 	.wash {
@@ -187,12 +185,14 @@
 		transform: translate(calc(-50% + (var(--i) - 1) * 22px), calc(-50% + (var(--i) - 1) * -10px));
 		z-index: calc(3 - var(--i));
 	}
-	.game:hover .square img,
-	.game:hover .tall img {
-		transform: translate(calc(-50% + var(--spread) * 56px), calc(-50% - 4px)) rotate(calc(var(--spread) * 9deg));
-	}
-	.game:hover .wide img {
-		transform: translate(calc(-50% + (var(--i) - 1) * 30px), calc(-50% + (var(--i) - 1) * -14px));
+	@media (prefers-reduced-motion: no-preference) {
+		.game:hover .square img,
+		.game:hover .tall img {
+			transform: translate(calc(-50% + var(--spread) * 56px), calc(-50% - 4px)) rotate(calc(var(--spread) * 9deg));
+		}
+		.game:hover .wide img {
+			transform: translate(calc(-50% + (var(--i) - 1) * 30px), calc(-50% + (var(--i) - 1) * -14px));
+		}
 	}
 	.words {
 		position: relative;

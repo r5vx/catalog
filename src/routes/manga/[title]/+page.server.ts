@@ -103,8 +103,13 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	if (!source) redirect(303, href());
 	const selected = await detail(source);
 	if (!selected) error(502, 'This manga source is unavailable');
+	// Use the newest saved row that still belongs to this exact source + edition. A source can
+	// relist its chapters (or an edition can change), so the global newest row might not match.
+	const resumeAt = resuming
+		? history.find(row => row.source === source && row.edition === selected.title.id)
+		: undefined;
 	const wanted = (chapter: MangaChapter) => resuming
-		? mangaChapterKey(chapter) === latest?.chapter && selected.title.id === latest.edition
+		? mangaChapterKey(chapter) === resumeAt?.chapter && selected.title.id === resumeAt?.edition
 		: chapter.id === chapterId;
 	// A piece of a chapter that's listed whole now (a link, or a place kept, from before): read on
 	// through that chapter's pieces, then what's listed after it.
@@ -115,7 +120,10 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		: selected.chapters;
 	const index = list.findIndex(wanted);
 	if (resuming) {
-		const next = index < 0 ? undefined : list[index + Number(!!latest?.finished)];
+		// Saved progress that no longer matches a listed chapter must not redirect to the series
+		// page with no chapter: that made "Continue reading" look like it did nothing. Open the
+		// first available chapter instead; normal resumes still continue after the saved chapter.
+		const next = index < 0 ? list[0] : list[index + Number(!!resumeAt?.finished)];
 		redirect(303, href(source, next?.id));
 	}
 	if (index < 0) error(404, 'Chapter not found');

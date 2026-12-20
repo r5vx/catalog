@@ -66,14 +66,20 @@ export function lookForNoticesAfter(ms: number, quiet = false): void {
 
 /** Read: one of them, or (without an id) all. */
 export async function noticeRead(id?: number): Promise<void> {
+	const before = { items: notices.items, unread: notices.unread, shown: notices.shown };
 	notices.items = notices.items.map((one) => (!id || one.id === id ? { ...one, seen: true } : one));
 	notices.unread = id ? notices.items.filter((one) => !one.seen).length : 0;
 	notices.shown = id ? notices.shown.filter((one) => one.id !== id) : [];
-	await fetch('/api/notifications', {
+	const saved = await fetch('/api/notifications', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(id ? { id } : {}),
 		// (Often pressed on the way to another page.)
 		keepalive: true
-	}).catch(() => {});
+	}).then((response) => response.ok).catch(() => false);
+	if (!saved) {
+		notices.items = before.items;
+		notices.unread = before.unread;
+		notices.shown = before.shown;
+	}
 }

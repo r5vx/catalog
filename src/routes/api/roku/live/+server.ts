@@ -5,6 +5,10 @@ import { withBestChannels } from '$lib/server/liveChannelPicks';
 import { withLocal } from '$lib/server/liveLocal';
 import { replayCondensedOnly, replayNotReady } from '$lib/server/replayAnswer';
 import { countryForRegion, liveChannels, liveSchedule } from '$lib/server/sources/daddylive';
+import { cdnSchedule, mergeGames } from '$lib/server/sources/cdnlivetv';
+import { tvAppSchedule } from '$lib/server/sources/thetvapp';
+import { streamFreeSchedule } from '$lib/server/sources/streamfree';
+import { onDemandSchedule } from '$lib/server/sources/ondemand';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { replayList } from '$lib/server/sources/replays';
 import { liveSavedList, liveSports, recentReplays } from '$lib/server/db/queries';
@@ -20,7 +24,14 @@ export const GET: RequestHandler = async ({ url }) => {
 	const origin = url.origin;
 	// Only the sports this profile picked on the Fire TV or the computer (all until it has).
 	const picked = liveSports();
-	const listed = await withArt(await liveSchedule().catch(() => [] as LiveGame[]));
+	const [daddyGames, cdnGames, tvAppGames, sfGames, odGames] = await Promise.all([
+		liveSchedule().catch(() => [] as LiveGame[]),
+		cdnSchedule().catch(() => [] as LiveGame[]),
+		tvAppSchedule().catch(() => [] as LiveGame[]),
+		streamFreeSchedule().catch(() => [] as LiveGame[]),
+		onDemandSchedule().catch(() => [] as LiveGame[])
+	]);
+	const listed = await withArt(mergeGames(mergeGames(mergeGames(mergeGames(daddyGames, cdnGames), tvAppGames), sfGames), odGames));
 	const allChannels = await liveChannels(listed).catch(() => []);
 	const allGames = withBestChannels(await withScores(listed), allChannels, countryForRegion(watchRegion()));
 	// (The Roku has no "Other countries": the viewer's own country's games only, as Live TV starts.)

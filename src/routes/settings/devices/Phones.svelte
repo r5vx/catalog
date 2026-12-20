@@ -22,7 +22,7 @@
 	const picture = $derived.by(() => {
 		if (!address) return '';
 		const code = qrcode(0, 'M');
-		code.addData(`${address}/`);
+		code.addData(`${address}/phone`);
 		code.make();
 		return code.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
 	});
@@ -174,11 +174,11 @@
 		<div class="qr" aria-hidden="true">{@html picture}</div>
 		<div class="instructions">
 			<h3>The phone's address</h3>
-			<strong>{address}</strong>
+			<strong>{address}/phone</strong>
 			<ol>
 				<li>Connect your phone to Tailscale.</li>
 				<li>Scan the QR code or open the address in Safari or Chrome.</li>
-				<li>Choose <b>Add to Home Screen</b> from Share on iPhone or the browser menu on Android.</li>
+				<li>On Android, tap Install Catalog in Chrome. On iPhone, choose Share, then Add to Home Screen.</li>
 			</ol>
 		</div>
 	</section>

@@ -50,6 +50,8 @@
 	function onQuery() {
 		if (!adding) return;
 		if (searchTimer) clearTimeout(searchTimer);
+		searching = true;
+		hits = [];
 		searchTimer = setTimeout(() => search(query), 250);
 	}
 

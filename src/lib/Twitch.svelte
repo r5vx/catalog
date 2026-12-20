@@ -71,7 +71,11 @@
 	function open() {
 		if (desktop) {
 			if (inside) add();
-			else window.open('/twitch?window=1', '_blank');
+			else if (!window.open('/twitch?window=1', '_blank')) {
+				// A blocked popup used to make the button do nothing. Keep Twitch usable inside.
+				setInside(true);
+				add();
+			}
 			return;
 		}
 		const tv = (window as Window & { CatalogTV?: { openTwitch?(id: number): boolean } }).CatalogTV;

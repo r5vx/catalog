@@ -46,7 +46,8 @@ export const POST: RequestHandler = async ({ request }) => {
 export const DELETE: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 180) : '';
-	if (!title) error(400, 'Missing title');
-	removeMangaProgress(title);
+	const series = typeof body?.series === 'string' && body.series.length <= 600 ? body.series : undefined;
+	if (!title && !series) error(400, 'Missing title');
+	removeMangaProgress(title, series);
 	return json({ ok: true });
 };

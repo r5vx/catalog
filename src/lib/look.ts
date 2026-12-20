@@ -12,6 +12,8 @@
 export type Look = {
 	heading: string;
 	body: string;
+	/** Font files added in Settings → Personalization, kept on this computer. */
+	customFonts?: CustomFont[];
 	/** Text size, percent of the usual. */
 	text: number;
 	corners: string;
@@ -21,6 +23,12 @@ export type Look = {
 	posters: number;
 	motion: 'full' | 'reduced';
 };
+
+export type CustomFont = { id: string; label: string; file: string };
+
+/** A picked Playbill upload is `custom:<id>` in the heading or body field. */
+export const customFontValue = (id: string) => `custom:${id}`;
+const CUSTOM_FONT_PREFIX = 'custom:';
 
 /** `google`: the family as Google Fonts names it (loaded only when picked). */
 export const FONTS: { value: string; label: string; stack: string; google?: string }[] = [
@@ -63,7 +71,7 @@ export const POSTER_SIZES = [
 	{ value: 150, label: 'Huge' }
 ];
 
-export const DEFAULT_LOOK: Look = { heading: '', body: '', text: 100, corners: '', badges: 'square', posters: 100, motion: 'full' };
+export const DEFAULT_LOOK: Look = { heading: '', body: '', text: 100, corners: '', badges: 'square', posters: 100, motion: 'full', customFonts: [] };
 
 /** The saved setting, every part checked; anything unknown is the usual. */
 export function readLook(saved: string | undefined): Look {
@@ -73,7 +81,27 @@ export function readLook(saved: string | undefined): Look {
 	} catch {
 		parsed = {};
 	}
-	const font = (value: unknown) => (FONTS.some((f) => f.value === value) ? (value as string) : '');
+	// Font files the person added here. Keep only the shape this app writes: a random id,
+	// a short label and its own basename in /fonts. Anything else is ignored.
+	const customFonts: CustomFont[] = [];
+	const seenFont = new Set<string>();
+	for (const item of Array.isArray(parsed.customFonts) ? parsed.customFonts : []) {
+		if (customFonts.length >= 24 || !item || typeof item !== 'object') break;
+		const one = item as Record<string, unknown>;
+		const id = typeof one.id === 'string' ? one.id : '';
+		const file = typeof one.file === 'string' ? one.file : '';
+		if (!/^[a-f0-9]{12}$/.test(id) || seenFont.has(id) || !new RegExp(`^${id}\\.(ttf|otf|woff|woff2)$`).test(file)) continue;
+		const label = (typeof one.label === 'string' ? one.label : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || 'Custom font';
+		seenFont.add(id);
+		customFonts.push({ id, label, file });
+	}
+	const font = (value: unknown) =>
+		FONTS.some((f) => f.value === value) ||
+		(typeof value === 'string' &&
+			value.startsWith(CUSTOM_FONT_PREFIX) &&
+			customFonts.some((f) => customFontValue(f.id) === value))
+			? (value as string)
+			: '';
 	return {
 		heading: font(parsed.heading),
 		body: font(parsed.body),
@@ -81,15 +109,23 @@ export function readLook(saved: string | undefined): Look {
 		corners: CORNERS.some((c) => c.value === parsed.corners) ? (parsed.corners as string) : '',
 		badges: parsed.badges === 'pill' ? 'pill' : 'square',
 		posters: POSTER_SIZES.some((s) => s.value === parsed.posters) ? (parsed.posters as number) : 100,
-		motion: parsed.motion === 'reduced' ? 'reduced' : 'full'
+		motion: parsed.motion === 'reduced' ? 'reduced' : 'full',
+		customFonts
 	};
 }
 
 /** CSS custom properties for <html>'s style ('' when everything is the usual). */
 export function lookCss(look: Look): string {
 	const parts: string[] = [];
-	const heading = FONTS.find((f) => f.value === look.heading)?.stack;
-	const body = FONTS.find((f) => f.value === look.body)?.stack;
+	const stack = (value: string, heading: boolean) => {
+		const known = FONTS.find((f) => f.value === value);
+		if (known) return known.stack;
+		if (!value?.startsWith(CUSTOM_FONT_PREFIX) || !look.customFonts?.some((f) => customFontValue(f.id) === value)) return '';
+		const id = value.slice(CUSTOM_FONT_PREFIX.length);
+		return `'CatalogFont${id}', ${heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"}`;
+	};
+	const heading = stack(look.heading, true);
+	const body = stack(look.body, false);
 	if (heading) parts.push(`--display: ${heading}`);
 	if (body) parts.push(`--body: ${body}`);
 	if (look.text !== 100) parts.push(`--text-scale: ${look.text / 100}`);
@@ -98,6 +134,20 @@ export function lookCss(look: Look): string {
 	if (look.badges === 'pill') parts.push('--pill-radius: 999px');
 	if (look.posters !== 100) parts.push(`--poster-scale: ${look.posters / 100}`);
 	return parts.join('; ');
+}
+
+/** The @font-face rules for the custom heading and body fonts picked, if any. */
+export function lookFontFaces(look: Look): string {
+	const formats: Record<string, string> = { woff2: 'woff2', woff: 'woff', otf: 'opentype', ttf: 'truetype' };
+	const seen = new Set<string>();
+	const faces: string[] = [];
+	for (const font of look.customFonts ?? []) {
+		if (seen.has(font.id)) continue;
+		seen.add(font.id);
+		const ext = font.file.slice(font.file.lastIndexOf('.') + 1).toLowerCase();
+		faces.push(`@font-face{font-family:'CatalogFont${font.id}';src:url('/fonts/${font.file}') format('${formats[ext] ?? 'truetype'}');font-display:swap}`);
+	}
+	return faces.join('\n');
 }
 
 /** The names lookCss can set, to take them off again. */
@@ -109,6 +159,12 @@ export function lookFontsUrl(look: Look): string | null {
 		.map((value) => FONTS.find((f) => f.value === value)?.google)
 		.filter((g, i, all): g is string => Boolean(g) && all.indexOf(g) === i);
 	return families.length ? `https://fonts.googleapis.com/css2?${families.map((f) => `family=${f}`).join('&')}&display=swap` : null;
+}
+
+/** A look as a friend may see it: no computer-local custom font files are sent. */
+export function shareLook(look: Look): Look {
+	const standard = (value: string) => (FONTS.some((f) => f.value === value) ? value : '');
+	return { ...look, heading: standard(look.heading), body: standard(look.body), customFonts: [] };
 }
 
 /** Puts a look on the page now: Personalization's live preview. */
@@ -132,4 +188,15 @@ export function applyLook(look: Look): void {
 		}
 		if (link.href !== url) link.href = url;
 	} else link?.remove();
+
+	const fontFaces = lookFontFaces(look);
+	let faceStyle = document.getElementById('look-custom-fonts') as HTMLStyleElement | null;
+	if (fontFaces) {
+		if (!faceStyle) {
+			faceStyle = document.createElement('style');
+			faceStyle.id = 'look-custom-fonts';
+			document.head.appendChild(faceStyle);
+		}
+		faceStyle.textContent = fontFaces;
+	} else faceStyle?.remove();
 }

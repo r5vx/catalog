@@ -10,10 +10,11 @@ const { BrowserWindow, session } = require('electron');
 
 /** Advert and tracking hosts seen on the page (2026-10-24), refused outright. */
 const ADVERTS = /(^|\.)(ads?|pop|track|histats|profitable|scatter|aclib|doubleclick|googlesyndication|adsterra|monetag|rtmark|connatix|rapidadexchange|usrpubtrck|luugy|llvpn|jwpltx)/i;
-/** A playlist's address ends in .m3u8 (not just mentions one, as the player's analytics pings do). */
+/** A playlist's address ends in .m3u8, or is TheTVApp's newer extensionless HLS endpoint. */
 const isPlaylist = (url) => {
 	try {
-		return new URL(url).pathname.endsWith('.m3u8');
+		const path = new URL(url).pathname;
+		return path.endsWith('.m3u8') || /^\/playlist\/\d+\/load-playlist\/?$/i.test(path);
 	} catch {
 		return false;
 	}
@@ -30,6 +31,87 @@ function captureLive(page, referrer) {
 	return result;
 }
 
+/** DaddyLive's newer site (daddylive.day): the channel list is a SPA and picks a direct-MP4 player. */
+const NEW_SITE = 'https://daddylive.day/channel';
+const newReading = new Map();
+let newHooked = false;
+let newRunning = null;
+function hookNew(ses) {
+	if (newHooked) return;
+	newHooked = true;
+	const isMedia = (url, type) => {
+		try {
+			return type === 'media' && /\.(?:mp4|m3u8)(?:$|[?#])/i.test(new URL(url).pathname + new URL(url).search);
+		} catch {
+			return false;
+		}
+	};
+	ses.webRequest.onBeforeRequest((details, done) => {
+		const look = newReading.get(details.webContentsId);
+		if (look && !look.found && isMedia(details.url, details.resourceType)) look.found = details.url;
+		done({});
+	});
+	ses.webRequest.onBeforeSendHeaders((details, done) => {
+		const look = newReading.get(details.webContentsId);
+		if (look && isMedia(details.url, details.resourceType)) {
+			look.headers.set(details.url, { ...details.requestHeaders });
+		}
+		done({ requestHeaders: details.requestHeaders });
+	});
+}
+
+/**
+ * The new DaddyLive site has no numbered `stream-<n>.php` pages: `/channel` lists its channels,
+ * and clicking one opens a SPA page whose player resolves a direct MP4. One capture at a time,
+ * because the channel list page is heavy and there is only one hidden window for it.
+ */
+function captureDaddyNew(name) {
+	if (newRunning) return newRunning;
+	const run = lookNew(name).finally(() => { newRunning = null; });
+	newRunning = run;
+	return run;
+}
+
+async function lookNew(name) {
+	const ses = session.fromPartition('live-new');
+	hookNew(ses);
+	const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { session: ses, backgroundThrottling: false } });
+	const id = win.webContents.id;
+	const found = { found: null, headers: new Map() };
+	newReading.set(id, found);
+	win.webContents.setAudioMuted(true);
+	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	const keepOnSite = (event, url) => {
+		try {
+			if (new URL(url).hostname !== 'daddylive.day') event.preventDefault();
+		} catch { event.preventDefault(); }
+	};
+	win.webContents.on('will-navigate', keepOnSite);
+	win.webContents.on('will-redirect', keepOnSite);
+	try {
+		win.loadURL(NEW_SITE).catch(() => {});
+		const started = Date.now();
+		let clicked = false;
+		const wanted = String(name).trim().toLowerCase();
+		const click = `(() => { const want = ${JSON.stringify(wanted)}; const a = [...document.querySelectorAll('a[href*="source="]')].find(a => (a.textContent || '').trim().toLowerCase() === want); if (!a) return false; a.click(); return true; })()`;
+		while (!clicked && Date.now() - started < 14_000 && !win.isDestroyed()) {
+			await new Promise((r) => setTimeout(r, 250));
+			try { clicked = await win.webContents.executeJavaScript(click); } catch {}
+		}
+		if (!clicked) return { error: 'new DaddyLive channel not found' };
+		while (!found.found && Date.now() - started < 36_000 && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 150));
+		if (!found.found) return { error: 'no new DaddyLive stream found' };
+		for (let i = 0; i < 12 && !found.headers.has(found.found); i++) await new Promise((r) => setTimeout(r, 100));
+		const h = found.headers.get(found.found) ?? {};
+		return { url: found.found, headers: Object.fromEntries(Object.entries(h).filter(([, v]) => v)) };
+	} catch (error) {
+		return { error: String(error?.message ?? error) };
+	} finally {
+		newReading.delete(id);
+		if (!win.isDestroyed()) win.destroy();
+	}
+}
+
 /**
  * The pages being read, by their window's webContents id. One pair of request hooks serves them
  * all: hooks belong to the whole session, so each look setting its own (and clearing them when
@@ -40,6 +122,9 @@ let hooked = false;
 function hook(ses) {
 	if (hooked) return;
 	hooked = true;
+	// Some live sites (OnDemand, 2026-12-20) refuse Electron's own user-agent with a 403.
+	// Present as the same ordinary Chrome the rest of Catalog's requests use.
+	ses.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36');
 	ses.webRequest.onBeforeRequest((details, done) => {
 		let host = '';
 		try {
@@ -79,6 +164,19 @@ async function look(page, referrer) {
 	});
 	try {
 		win.loadURL(page, referrer ? { httpReferrer: referrer } : undefined).catch(() => {});
+		if (site === 'ondemand.st') {
+			// Its player opens behind an "I Disabled Adblock — Retry" gate. Clicking Retry asks
+			// /papi/ch-token for a short-lived token and starts the HLS playlist.
+			void (async () => {
+				for (let i = 0; i < 24 && !found.found && !win.isDestroyed(); i++) {
+					await new Promise((r) => setTimeout(r, 250));
+					try {
+						const clicked = await win.webContents.executeJavaScript(`(() => { const b = [...document.querySelectorAll('button')].find(b => /retry/i.test(b.textContent || '')); if (!b) return false; b.click(); return true; })()`);
+						if (clicked) break;
+					} catch {}
+				}
+			})();
+		}
 		const started = Date.now();
 		while (!found.found && Date.now() - started < 25_000 && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 200));
 		if (!found.found) return { error: 'no stream found' };
@@ -92,4 +190,4 @@ async function look(page, referrer) {
 	}
 }
 
-module.exports = { captureLive };
+module.exports = { captureLive, captureDaddyNew };

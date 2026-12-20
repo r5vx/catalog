@@ -1,9 +1,3 @@
-/*
- * Every line of Catalog's own wording beyond the first dictionaries (dict/<code>.ts), in English.
- * Each language's translations are in more/<code>-<part>.ts, by the line's number here, so a line
- * is only ever added at the end (a new screen's words) and never moved.
- * Made by scripts/dev/i18n-extract.mjs; Settings → Language uses it through translate.ts.
- */
 export default [
 	"-webkit-background-clip: text",
 	"-webkit-text-fill-color: transparent",
@@ -4623,5 +4617,32 @@ export default [
 	"Set your status",
 	"Available now",
 	"Check needed",
-	"Unavailable"
+	"Unavailable",
+	"Add a font",
+	"Your fonts",
+	"That font didn't work.",
+	"TTF, OTF, WOFF or WOFF2, up to 20 MB.",
+	"Custom font",
+	"Couldn't switch profiles.",
+	"Before you install",
+	"Catalog is a web app that installs from Chrome. There is no Play Store download.",
+	"Catalog is installed. Open it from your Home screen.",
+	"Choose Add to Home screen, then Install app.",
+	"Install Catalog on Android",
+	"Install Catalog on Android · Catalog",
+	"Install from Chrome",
+	"Install Tailscale on your phone and sign in with the same account as the computer. It gives Catalog a secure address that works at home and away.",
+	"Keep Tailscale connected on both devices and keep Catalog open on the computer.",
+	"On the computer, open Catalog, then Settings, then TV and phones. Scan the phone QR code with your phone's camera, or type the phone address shown there into Chrome.",
+	"Open Catalog",
+	"Open Chrome's three-dot menu at the top right.",
+	"Open this page in Chrome on an Android phone to install Catalog.",
+	"Remove the old Catalog icon from your Home screen, then open this page in Chrome and install again. Also turn on Auto-rotate in your phone's Quick Settings.",
+	"Still stuck in portrait?",
+	"Tap the button, then choose Install.",
+	"To install the app, open this page on the secure https:// Tailscale address. The plain Wi-Fi address only opens Catalog in Chrome.",
+	"On Android, tap Install Catalog in Chrome. On iPhone, choose Share, then Add to Home Screen.",
+	"Brightness",
+	"Per-tab",
+	"End of chapter"
 ] as string[]; 

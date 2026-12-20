@@ -21,13 +21,21 @@
 	async function choose(id: number) {
 		if (choosing) return;
 		choosing = true;
+		problem = '';
 		try {
-			await fetch('/api/profiles', {
+			const resp = await fetch('/api/profiles', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ action: 'choose', id })
 			});
+			if (!resp.ok) {
+				const answer = await resp.json().catch(() => null);
+				problem = answer?.message ?? "Couldn't switch profiles.";
+				return;
+			}
 			await goto(data.next, { invalidateAll: true });
+		} catch {
+			problem = "Couldn't switch profiles.";
 		} finally {
 			choosing = false;
 		}
@@ -57,7 +65,7 @@
 		at = menuAt(event, menuItems.length);
 	}
 	function addMenu(event: MouseEvent) {
-		menuItems = [{ label: 'Add profile', run: () => (adding = true) }];
+		menuItems = [{ label: 'Add profile', run: () => { adding = true; problem = ''; } }];
 		at = menuAt(event, menuItems.length);
 	}
 
@@ -85,7 +93,7 @@
 			</button>
 		{/each}
 		{#if data.profiles.length < 8 && !adding}
-			<button type="button" class="person" onclick={() => (adding = true)} oncontextmenu={addMenu}>
+			<button type="button" class="person" onclick={() => { adding = true; problem = ''; }} oncontextmenu={addMenu}>
 				<span class="face add" aria-hidden="true">
 					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
 				</span>
@@ -100,10 +108,10 @@
 			<!-- svelte-ignore a11y_autofocus -->
 			<input type="text" maxlength="20" placeholder="Name" aria-label="Name" bind:value={newName} autofocus />
 			<button type="submit" class="btn btn-primary" disabled={!newName.trim()}>Add</button>
-			<button type="button" class="btn" onclick={() => { adding = false; newName = ''; }}>Cancel</button>
+			<button type="button" class="btn" onclick={() => { adding = false; newName = ''; problem = ''; }}>Cancel</button>
 		</form>
-		{#if problem}<p class="problem">{problem}</p>{/if}
 	{/if}
+	{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
 	<p class="note">Remembered on this device. Tap your picture at the top of the library to change it.</p>
 </main>

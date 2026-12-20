@@ -345,7 +345,7 @@ const decode = (text: string) =>
  * asks `/api/playlist-token?slug=<name>` for a token and the key that opens that playlist's
  * lines; `tokenAt` is that address, asked here directly (no hidden page) when the token runs out.
  */
-type Link = { url: string; headers: Record<string, string>; until: number; key?: string; tokenAt?: string };
+type Link = { url: string; headers: Record<string, string>; until: number; key?: string; tokenAt?: string; direct?: boolean };
 const links = new Map<number, Link>();
 const asking = new Map<number, Promise<Link | null>>();
 /** Asked for again this long before its token runs out. */
@@ -386,6 +386,25 @@ function ask(id: number): Promise<Link | null> {
 	if (already) return already;
 	const kept = links.get(id);
 	const look = (async () => {
+		// The rebuilt DaddyLive site (daddylive.day) lists channels by name and plays the first one
+		// it has as direct MP4 media. Ask it first; the old numbered pages are tried below if the
+		// new site doesn't know this channel or its page fails.
+		let channelName = listed?.channels.find((channel) => channel.id === id)?.name;
+		if (!channelName) {
+			try { channelName = (await listedChannels()).find((channel) => channel.id === id)?.name; } catch {}
+		}
+		if (channelName) {
+			const fresh = await electronLiveCapture('https://daddylive.day/channel', 'https://daddylive.day/', channelName).catch(() => null);
+			if (fresh?.url) {
+				const headers = { 'User-Agent': UA, ...fresh.headers };
+				const path = new URL(fresh.url).pathname;
+				if (/\.mp4$/i.test(path)) return { url: fresh.url, headers, until: Date.now() + 120_000, direct: true };
+				const sealed = await sealedLink(fresh.url, headers);
+				if (sealed) return sealed;
+				const expires = Number(/[?&]t=(\d+)/.exec(fresh.url)?.[1]) * 1000;
+				if (/\.m3u8$/i.test(path)) return { url: fresh.url, headers, until: expires > Date.now() ? expires : Date.now() + 120_000 };
+			}
+		}
 		// A sealed playlist's token comes from its own address: asked directly, quick.
 		if (kept?.tokenAt) {
 			const renewed = await sealedLink(kept.url, kept.headers, kept.tokenAt);

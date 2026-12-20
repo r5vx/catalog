@@ -56,16 +56,11 @@ function refresh(): Promise<void> {
 			failed = true;
 			return;
 		}
-		// The saved wall stays until the new one has as many pictures: a refresh that partly
-		// fails would otherwise leave a dozen pictures repeating across the wall for 12 hours.
-		const thumbs = gathered();
-		if (thumbs.length && thumbs.length >= before) {
-			keep(thumbs);
-			if (thumbs.length >= 28) ready();
-		}
 	})).finally(() => {
 		retryAt = Date.now() + RETRY;
 		const thumbs = gathered();
+		// Only save once every search has answered. Saving rich partial results here used to
+		// overwrite the old wall before a later search failed, defeating the guard below.
 		if (thumbs.length && (!failed || !before) && thumbs.length !== kept?.thumbs.length) keep(thumbs);
 		ready();
 		asking = null;

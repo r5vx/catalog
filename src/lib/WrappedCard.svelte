@@ -17,7 +17,8 @@
 
 	async function hide() {
 		gone = true;
-		await fetch('/api/wrapped', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: offer.year, hide: true }) }).catch(() => {});
+		const saved = await fetch('/api/wrapped', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: offer.year, hide: true }) }).then((r) => r.ok).catch(() => false);
+		if (!saved) { gone = false; return; }
 		await invalidateAll();
 	}
 </script>

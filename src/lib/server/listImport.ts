@@ -45,6 +45,9 @@ async function fromMal(user: string): Promise<ListItem[]> {
 		return yy > 40 ? 1900 + yy : 2000 + yy;
 	};
 	const items: ListItem[] = [];
+	/** MAL adds the format to some titles ("Big Order (TV)"); the search wants just the name. */
+	const nameOf = (value: unknown) =>
+		String(value ?? '').replace(/\s*\((?:TV|Movie|OVA|ONA|Special|Music Video|Unknown)(?:\s+\d{4})?\)\s*$/i, '').trim();
 	for (let offset = 0; offset < 6000; offset += 300) {
 		const resp = await fetch(`https://myanimelist.net/animelist/${encodeURIComponent(user)}/load.json?status=7&offset=${offset}`, {
 			headers: { 'User-Agent': UA, Accept: 'application/json' },
@@ -53,11 +56,14 @@ async function fromMal(user: string): Promise<ListItem[]> {
 		if (!resp) throw new ListProblem("MyAnimeList couldn't be reached.");
 		if (resp.status === 400 || resp.status === 404) throw new ListProblem("No public list for that name on MyAnimeList. Check the name, and that the list isn't private.");
 		if (!resp.ok) throw new ListProblem(`MyAnimeList answered ${resp.status}. Try again in a minute.`);
-		const rows = (await resp.json().catch(() => [])) as Row[];
+		const rows = (await resp.json().catch(() => null)) as Row[] | null;
+		if (!Array.isArray(rows)) throw new ListProblem("MyAnimeList didn't answer. Try again in a minute.");
 		for (const row of rows) {
+			const english = nameOf(row.anime_title_eng);
+			const original = nameOf(row.anime_title);
 			items.push({
-				title: row.anime_title_eng || row.anime_title,
-				alt: row.anime_title_eng && row.anime_title_eng !== row.anime_title ? [row.anime_title] : [],
+				title: english || original,
+				alt: english && original && english !== original ? [original] : [],
 				year: startYear(row),
 				kind: row.anime_media_type_string === 'Movie' ? 'movie' : 'anime',
 				status: row.is_rewatching ? 'rewatching' : (STATUS[row.status] ?? 'completed'),

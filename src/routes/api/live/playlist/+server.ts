@@ -2,6 +2,8 @@ import { error } from '@sveltejs/kit';
 import { liveLink, liveTrouble, noteLiveTry, openSealedPlaylist } from '$lib/server/sources/daddylive';
 import { cdnLiveLink, cdnLiveTrouble, isCdnChannel } from '$lib/server/sources/cdnlivetv';
 import { tvAppLiveLink, tvAppLiveTrouble, isTvAppChannel } from '$lib/server/sources/thetvapp';
+import { streamFreeLiveLink, streamFreeLiveTrouble, isStreamFreeChannel } from '$lib/server/sources/streamfree';
+import { onDemandLiveLink, onDemandLiveTrouble, isOnDemandChannel } from '$lib/server/sources/ondemand';
 import { plutoLiveLink } from '$lib/server/sources/pluto';
 import { liveHeadersFor, trustLiveHost } from '$lib/server/relayHosts';
 import { sharedLivePiece } from '$lib/server/liveShare';
@@ -40,6 +42,31 @@ export const GET: RequestHandler = async ({ url }) => {
 		const answer = await sharedCdnPlaylist(id);
 		if (answer.status !== 200) return error(answer.status, answer.text);
 		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
+	}
+	if (isStreamFreeChannel(id)) {
+		if (url.searchParams.get('check') === '1') {
+			const checked = await streamFreePlaylistOf(id, false);
+			return new Response(null, { status: checked.status === 200 ? 204 : 502 });
+		}
+		const answer = await sharedStreamFreePlaylist(id);
+		if (answer.status !== 200) return error(answer.status, answer.text);
+		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
+	}
+	if (isOnDemandChannel(id)) {
+		if (url.searchParams.get('check') === '1') {
+			const checked = await onDemandPlaylistOf(id, false);
+			return new Response(null, { status: checked.status === 200 ? 204 : 502 });
+		}
+		const answer = await sharedOnDemandPlaylist(id);
+		if (answer.status !== 200) return error(answer.status, answer.text);
+		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
+	}
+	// DaddyLive's rebuilt player gives some channels direct MP4 media, not HLS. Send every
+	// caller to the direct stream (and let its HEAD say 200/204 for the desktop player).
+	const daddy = await liveLink(id).catch(() => null);
+	if (daddy?.direct) {
+		if (url.searchParams.get('check') === '1') return new Response(null, { status: 204 });
+		return new Response(null, { status: 302, headers: { Location: `/api/live/direct?ch=${id}`, 'Cache-Control': 'no-store' } });
 	}
 	// ?check=1: only whether the channel is on (Live TV's "Check which are on"), no pieces fetched ahead.
 	if (url.searchParams.get('check') === '1') {
@@ -274,6 +301,146 @@ async function tvAppFromItsSource(id: number, ahead = true): Promise<Answer | nu
 	const relayed = (address: string) => {
 		const full = new URL(address, base);
 		trustLiveHost(full, link!.headers);
+		return `/api/watch/relay?u=${encodeURIComponent(full.href)}`;
+	};
+	const out = text
+		.split('\n')
+		.map((line) => {
+			const trimmed = line.trim();
+			if (!trimmed) return line;
+			if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${relayed(uri)}"`);
+			return relayed(trimmed);
+		})
+		.join('\n');
+	const pieces = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+	for (const piece of ahead ? pieces.slice(-3) : []) {
+		const full = new URL(piece, base);
+		void sharedLivePiece(full.href, liveHeadersFor(full)).catch(() => {});
+	}
+	return { status: 200, text: out };
+}
+
+const recentStreamFree = new Map<number, { at: number; answer: Promise<Answer> }>();
+
+function sharedStreamFreePlaylist(id: number): Promise<Answer> {
+	const kept = recentStreamFree.get(id);
+	if (kept && Date.now() - kept.at < SHARED_MS) return kept.answer;
+	const entry = { at: Date.now(), answer: streamFreePlaylistOf(id) };
+	recentStreamFree.set(id, entry);
+	entry.answer.then((a) => {
+		if (a.status !== 200 && recentStreamFree.get(id) === entry) recentStreamFree.delete(id);
+	});
+	return entry.answer;
+}
+
+async function streamFreePlaylistOf(id: number, ahead = true): Promise<Answer> {
+	const answer = await streamFreeFromItsSource(id, ahead);
+	if (answer) return answer;
+	streamFreeLiveTrouble(id);
+	return { status: 502, text: "The channel's server didn't answer" };
+}
+
+async function streamFreeFromItsSource(id: number, ahead = true): Promise<Answer | null> {
+	let link = await streamFreeLiveLink(id);
+	if (!link) return null;
+	let resp = await get(link.url, link.headers);
+	if (!resp?.ok) {
+		link = await streamFreeLiveLink(id, true);
+		if (!link) return null;
+		resp = await get(link.url, link.headers);
+	}
+	if (!resp?.ok) return null;
+	let base = link.url;
+	let text = await resp.text();
+	if (text.includes('#EXT-X-STREAM-INF')) {
+		const lines = text.split('\n');
+		let best = { address: '', bandwidth: -1 };
+		for (let i = 0; i < lines.length; i++) {
+			if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+			const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] ?? 0);
+			const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
+			if (address && bandwidth > best.bandwidth) best = { address, bandwidth };
+		}
+		if (!best.address) return null;
+		base = new URL(best.address, link.url).href;
+		const variant = await get(base, link.headers);
+		if (!variant?.ok) return null;
+		text = await variant.text();
+	}
+	const relayed = (address: string) => {
+		const full = new URL(address, base);
+		trustLiveHost(full, link!.headers);
+		return `/api/watch/relay?u=${encodeURIComponent(full.href)}`;
+	};
+	const out = text
+		.split('\n')
+		.map((line) => {
+			const trimmed = line.trim();
+			if (!trimmed) return line;
+			if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${relayed(uri)}"`);
+			return relayed(trimmed);
+		})
+		.join('\n');
+	const pieces = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+	for (const piece of ahead ? pieces.slice(-3) : []) {
+		const full = new URL(piece, base);
+		void sharedLivePiece(full.href, liveHeadersFor(full)).catch(() => {});
+	}
+	return { status: 200, text: out };
+}
+
+const recentOnDemand = new Map<number, { at: number; answer: Promise<Answer> }>();
+
+function sharedOnDemandPlaylist(id: number): Promise<Answer> {
+	const kept = recentOnDemand.get(id);
+	if (kept && Date.now() - kept.at < SHARED_MS) return kept.answer;
+	const entry = { at: Date.now(), answer: onDemandPlaylistOf(id) };
+	recentOnDemand.set(id, entry);
+	entry.answer.then((a) => {
+		if (a.status !== 200 && recentOnDemand.get(id) === entry) recentOnDemand.delete(id);
+	});
+	return entry.answer;
+}
+
+async function onDemandPlaylistOf(id: number, ahead = true): Promise<Answer> {
+	const answer = await onDemandFromItsSource(id, ahead);
+	if (answer) return answer;
+	onDemandLiveTrouble(id);
+	return { status: 502, text: "The channel's server didn't answer" };
+}
+
+async function onDemandFromItsSource(id: number, ahead = true): Promise<Answer | null> {
+	let link = await onDemandLiveLink(id);
+	if (!link) return null;
+	let resp = await get(link.url, link.headers);
+	if (!resp?.ok) {
+		link = await onDemandLiveLink(id, true);
+		if (!link) return null;
+		resp = await get(link.url, link.headers);
+	}
+	if (!resp?.ok) return null;
+	let base = link.url;
+	let text = await resp.text();
+	if (text.includes('#EXT-X-STREAM-INF')) {
+		const lines = text.split('\n');
+		let best = { address: '', bandwidth: -1 };
+		for (let i = 0; i < lines.length; i++) {
+			if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+			const bandwidth = Number(/BANDWIDTH=(\d+)/.exec(lines[i])?.[1] ?? 0);
+			const address = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith('#'))?.trim();
+			if (address && bandwidth > best.bandwidth) best = { address, bandwidth };
+		}
+		if (!best.address) return null;
+		base = new URL(best.address, link.url).href;
+		const variant = await get(base, link.headers);
+		if (!variant?.ok) return null;
+		text = await variant.text();
+	}
+	// Its TikTok picture pieces refuse the player Referer. They answer 200 to the user-agent alone.
+	const pieceHeaders = Object.fromEntries(Object.entries(link!.headers).filter(([name]) => /^user-agent$/i.test(name)));
+	const relayed = (address: string) => {
+		const full = new URL(address, base);
+		trustLiveHost(full, pieceHeaders);
 		return `/api/watch/relay?u=${encodeURIComponent(full.href)}`;
 	};
 	const out = text

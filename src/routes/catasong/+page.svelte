@@ -17,7 +17,6 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
-	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
 	import type { PageData } from './$types';
 
@@ -486,7 +485,6 @@
 					<button type="button" class:active={!pickFromFour} disabled={!endlessMode && !done && sawChoicesFor === roundKey} title={!endlessMode && !done && sawChoicesFor === roundKey ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
 				</div>
 				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
-				<FriendTopScore board={`${endlessMode ? 'catasong' : 'catasong-day'}|${data.genre}|${pickFromFour ? 'choice' : 'typed'}`} best={boardBest} />
 				<div class="volume"><VolumeSlider {player} /></div>
 			</div>
 
@@ -637,7 +635,7 @@
 		--arcade-radius: 22px;
 		--arcade-slot: 999px;
 	}
-	.choice-art { width: 104px; height: 104px; object-fit: cover; border-radius: 10px; flex: none; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
+	.choice-art { width: min(104px, 100%); max-width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 10px; flex: none; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
 	.show-more-genres {
 		align-self: flex-start;
 		margin-top: 4px;
@@ -880,13 +878,17 @@
 	}
 	.choices {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		/* The console can be a narrow right column (691–900 px windows) while the choices themselves stay two-up; let the tile width decide. */
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 		gap: 10px;
 	}
 	.choice-btn {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
+		min-width: 0;
+		width: 100%;
+		box-sizing: border-box;
 		gap: 2px;
 		padding: 14px 16px;
 		border-radius: 14px;
@@ -896,7 +898,8 @@
 		color: var(--ink);
 		font-weight: 600;
 		font-size: 0.95rem;
-		text-align: left;
+		text-align: start;
+		overflow-wrap: anywhere;
 		cursor: pointer;
 		transition: transform 0.12s ease, border-color 0.2s ease, background 0.2s ease;
 	}

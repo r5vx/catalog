@@ -16,12 +16,16 @@
 	} = $props();
 
 	const ORDER = ['franchise', 'director', 'studio', 'genre'];
+	const rank = (kind: string) => {
+		const at = ORDER.indexOf(kind);
+		return at < 0 ? ORDER.length : at;
+	};
 
 	const sorted = $derived.by(() => {
 		const seen = new Set<string>();
 		return [...tags]
 			.sort((a, b) => {
-				const byKind = ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind);
+				const byKind = rank(a.kind) - rank(b.kind);
 				return byKind !== 0 ? byKind : a.name.localeCompare(b.name);
 			})
 			.filter((t) => {

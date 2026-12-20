@@ -68,6 +68,17 @@ async function dotText(path: string) {
 	}
 }
 
+let dotClearing: Promise<unknown> | null = null;
+/** One browser check at a time while a chapter's images all find the old cf_clearance expired. */
+function refreshMangadotClearance(): Promise<unknown> {
+	if (!dotClearing) {
+		dotClearing = electronSitePageFetch(dot, dot + '/', { Accept: 'text/html' }, 'GET', undefined, true)
+			.catch(() => null)
+			.finally(() => { dotClearing = null; });
+	}
+	return dotClearing;
+}
+
 /** MangaDot's chapter images need the cf_clearance cookie from the site-check browser session. */
 export async function fetchMangadotImage(url: string): Promise<Buffer | null> {
 	let target: URL;
@@ -77,29 +88,34 @@ export async function fetchMangadotImage(url: string): Promise<Buffer | null> {
 		return null;
 	}
 	if (target.origin !== dot || !target.pathname.startsWith('/chapters/')) return null;
-	let clearance = await electronClearanceCookies();
-	let cookie = clearance.cookies.find(c => /(?:^|\.)mangadot\.net$/i.test(c.domain));
-	if (!cookie) {
-		await electronSitePageFetch(dot, dot + '/', { Accept: 'text/html' }, 'GET', undefined, true).catch(() => null);
-		clearance = await electronClearanceCookies();
-		cookie = clearance.cookies.find(c => /(?:^|\.)mangadot\.net$/i.test(c.domain));
-	}
-	if (!cookie) return null;
-	try {
-		const response = await fetch(target, {
-			headers: { Cookie: `cf_clearance=${cookie.value}`, 'User-Agent': clearance.userAgent || userAgent, Referer: dot + '/' },
-			redirect: 'error',
-			signal: AbortSignal.timeout(25_000)
-		});
-		if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
-			await response.body?.cancel();
+	const attempt = async (): Promise<Buffer | null> => {
+		const clearance = await electronClearanceCookies();
+		const cookie = clearance.cookies.find(c => /(?:^|\.)mangadot\.net$/i.test(c.domain));
+		if (!cookie) return null;
+		try {
+			const response = await fetch(target, {
+				headers: { Cookie: `cf_clearance=${cookie.value}`, 'User-Agent': clearance.userAgent || userAgent, Referer: dot + '/' },
+				redirect: 'error',
+				signal: AbortSignal.timeout(25_000)
+			});
+			if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+				await response.body?.cancel();
+				return null;
+			}
+			const bytes = Buffer.from(await response.arrayBuffer());
+			return bytes.length >= 12 && bytes.length <= 16 * 1024 * 1024 ? bytes : null;
+		} catch {
 			return null;
 		}
-		const bytes = Buffer.from(await response.arrayBuffer());
-		return bytes.length >= 12 && bytes.length <= 16 * 1024 * 1024 ? bytes : null;
-	} catch {
-		return null;
+	};
+	let bytes = await attempt();
+	if (!bytes) {
+		// A cf_clearance can be present and still refused by Cloudflare. Clear it once as a page,
+		// then retry with the new cookie; one shared check covers all pages asked for together.
+		await refreshMangadotClearance();
+		bytes = await attempt();
 	}
+	return bytes;
 }
 
 const curl = promisify(execFile);

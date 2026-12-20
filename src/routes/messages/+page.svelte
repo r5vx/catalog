@@ -24,6 +24,7 @@
 	let online = $state(true);
 	let messages = $state<Message[]>([]);
 	let more = $state(false);
+	let loadingOlder = $state(false);
 	let typed = $state('');
 	/** Each conversation keeps its own unsent text. */
 	const drafts: Record<string, string> = {};
@@ -118,6 +119,12 @@
 		if (withId === id && listEl) listEl.scrollTop = listEl.scrollHeight;
 	}
 
+	async function older() {
+		if (loadingOlder || !messages[0]?.id) return;
+		loadingOlder = true;
+		try { await loadConversation(withId, messages[0].id); } finally { loadingOlder = false; }
+	}
+
 	function when(at: number): string {
 		const date = new Date(at);
 		const today = new Date().toDateString() === date.toDateString();
@@ -177,7 +184,7 @@
 					<button type="button" class="btn small-btn back" onclick={() => goto('/messages', { replaceState: true })}>{t('All messages')}</button>
 				</header>
 				<ul class="lines" bind:this={listEl}>
-					{#if more}<li class="older"><button type="button" class="link" onclick={() => loadConversation(withId, messages[0]?.id ?? 0)}>{t('Older messages')}</button></li>{/if}
+					{#if more}<li class="older"><button type="button" class="link" disabled={loadingOlder} onclick={older}>{t('Older messages')}</button></li>{/if}
 					{#each messages as message (message.id)}
 						<!-- Their invite to watch together: Join beside it. -->
 						{@const code = message.from === picked.id ? inviteRoom(message.text) : null}

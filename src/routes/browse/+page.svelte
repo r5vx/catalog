@@ -145,9 +145,6 @@
 		setParams({ from: String(yearFromInput ?? ''), to: String(yearToInput ?? ''), year: '' });
 	}
 
-	const browseFilterCount = $derived((data.genre ? 1 : 0) + (data.yearFrom || data.yearTo ? 1 : 0));
-
-
 	let searchText = $state(untrack(() => data.q));
 	let searchEl = $state<HTMLInputElement | null>(null);
 	// Not while the box is being typed in: a slower, older search coming back (or the space the
@@ -377,7 +374,7 @@
 	const COMIC_TYPES = options('All types', [['JP', 'Manga'], ['KR', 'Manhwa'], ['CN', 'Manhua'], ['webtoon', 'Webtoon']]);
 	const COMIC_STATUSES = options('All statuses', Object.entries(mangaStatuses));
 	const comicFilterCount = $derived(comics
-		? (comics.genre ? 1 : 0) + comics.genres.length + comics.excludeGenres.length
+		? new Set([...(comics.genre ? [comics.genre] : []), ...comics.genres, ...comics.excludeGenres]).size
 			+ comics.tags.length + comics.excludeTags.length
 			+ (comics.kind ? 1 : 0) + (comics.status ? 1 : 0) + (comics.yearFrom || comics.yearTo ? 1 : 0)
 		: 0);
@@ -856,7 +853,7 @@
 		/>
 
 		<BrowseFilter
-			count={comics ? comicFilterCount : browseFilterCount + (data.genres?.length ?? 0) + (data.excludeGenres?.length ?? 0)}
+			count={comics ? comicFilterCount : mediaIncludeGenres.length + mediaExcludeGenres.length + (data.yearFrom || data.yearTo ? 1 : 0)}
 			clear={() => setParams(comics
 				? { genre: '', genres: '', xgenres: '', tags: '', xtags: '', kind: '', status: '', from: '', to: '', year: '' }
 				: { genre: '', genres: '', xgenres: '', from: '', to: '' })}>

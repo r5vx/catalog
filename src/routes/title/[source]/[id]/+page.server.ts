@@ -102,7 +102,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 				isSeries: details.categorySlug === 'tv'
 			}).then((s) => s ?? null).catch(() => null)
 		: Promise.resolve(null);
-	const localWork = localizedTitle(source, id).catch(() => null);
+	const localWork = localizedTitle(source, id, details.overview).catch(() => null);
 	const soon = <T>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms).unref?.())]);
 	const [scoresNow, initialHeroArt, localNow] = await Promise.all([soon(scoresWork, 150), soon(heroArtWork, 120), soon(localWork, 150)]);
 	const scores = scoresNow ?? null;
@@ -116,6 +116,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	return {
 		source,
 		sourceId: id,
+		originalOverview: details.overview ?? null,
 		details: {
 			...details,
 			backdropUrl: initialHeroArt?.url ?? details.backdropUrl,

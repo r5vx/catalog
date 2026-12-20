@@ -102,8 +102,9 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		expect: 'html'
 	},
 	'Weeb Central': {
-		url: 'https://weebcentral.com/search/simple?location=main&text=one+piece',
-		expect: 'html'
+		url: 'https://weebcentral.com/search/data?text=one+piece',
+		expect: 'html',
+		contains: 'weebcentral.com/series/'
 	},
 	MangaDot: {
 		url: 'https://mangadot.net/search?q=one+piece',
@@ -114,7 +115,7 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		expect: 'html'
 	},
 	Atsumaru: {
-		url: 'https://atsu.moe/api/search/page?query=one+piece',
+		url: 'https://atsu.moe/collections/manga/documents/search?q=one+piece&query_by=title&filter_by=isAdult%3A%3Dfalse&per_page=24',
 		expect: 'json',
 		headers: { Accept: 'application/json', Referer: 'https://atsu.moe/' }
 	}
@@ -156,7 +157,8 @@ async function probe(spec: ProbeSpec): Promise<HealthResult> {
 		});
 		const code = response.status;
 		const ct = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-		const body = (await response.text()).slice(0, 6000);
+		const full = await response.text();
+		const body = full.slice(0, 6000);
 		const ms = Date.now() - start;
 
 		if (response.headers.get('cf-mitigated') === 'challenge' || CF_RE.test(body)) {
@@ -195,7 +197,7 @@ async function probe(spec: ProbeSpec): Promise<HealthResult> {
 		} else if (expect === 'text' && ct.includes('html') && /<title>.*(redirect|park|sale|error)/i.test(body)) {
 			return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Returned HTML instead of robots.txt', code, ms };
 		}
-		if (spec.contains && !body.includes(spec.contains)) {
+		if (spec.contains && !full.includes(spec.contains)) {
 			return { id: spec.id, name: spec.name, status: 'Broken', level: 'bad', detail: 'Expected player/API data missing', code, ms };
 		}
 		return { id: spec.id, name: spec.name, status: 'Healthy', level: 'ok', detail: ct || `HTTP ${code}`, code, ms };

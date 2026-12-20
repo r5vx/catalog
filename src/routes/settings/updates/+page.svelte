@@ -164,8 +164,16 @@
 
 	async function checkNow() {
 		release = { status: 'checking' };
-		await fetch('/api/update?action=check', { method: 'POST' });
-		poll();
+		try {
+			const response = await fetch('/api/update?action=check', { method: 'POST' });
+			if (!response.ok) {
+				release = { status: 'error' };
+				return;
+			}
+			poll();
+		} catch {
+			release = { status: 'error' };
+		}
 	}
 
 	async function installNow() {

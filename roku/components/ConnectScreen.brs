@@ -116,8 +116,13 @@ sub onProfiles(event as Object)
             only = answer.data.profiles[0]
             m.global.profile = only.id
             m.global.profileName = only.name
+            color = text(only.color)
+            if Left(color, 1) = "#" and Len(color) = 7 then
+                m.global.profileColor = "0x" + UCase(Mid(color, 2)) + "FF"
+            end if
             saved.Write("profile", only.id.ToStr())
             saved.Write("profileName", only.name)
+            saved.Write("profileColor", m.global.profileColor)
             saved.Flush()
         end if
         m.top.action = { go: "home" }

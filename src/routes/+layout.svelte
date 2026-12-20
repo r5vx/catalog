@@ -107,10 +107,10 @@
 	// The sidebar, when turned on: not over the player, the TV's own layout, or the pages before
 	// signing in.
 	const sideNav = $derived(
-		Boolean(data?.sideNav) && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles)(\/|$)/.test(page.url.pathname)
+		Boolean(data?.sideNav) && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles|phone)(\/|$)/.test(page.url.pathname)
 	);
 	// The PIN lock, the first start, "Who's watching?" and Wrapped are whole screens of their own: no menus.
-	const bare = $derived(/^\/(login|welcome|profiles|wrapped)(\/|$)/.test(page.url.pathname));
+	const bare = $derived(/^\/(login|welcome|profiles|wrapped|phone)(\/|$)/.test(page.url.pathname));
 
 	// The picture behind the pages, if one is picked (Settings → Personalization): not behind the
 	// player or the TV's own layout, which have their own pictures.
@@ -397,8 +397,10 @@
 	<link rel="icon" href="/icon.png" />
 
 	<!-- "Add to Home Screen" on your phone uses these. -->
-	<link rel="manifest" href="/manifest.webmanifest" />
+	<!-- The query asks Chrome to read the updated manifest (landscape allowed) on installed phones. -->
+	<link rel="manifest" href="/manifest.webmanifest?v=2" />
 	<link rel="apple-touch-icon" href="/icon-phone.png" />
+	<meta name="mobile-web-app-capable" content="yes" />
 	<meta name="apple-mobile-web-app-capable" content="yes" />
 	<meta name="apple-mobile-web-app-title" content="Catalog" />
 	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -437,21 +439,24 @@
 {/if}
 {#if sideNav}
 	<div style={accentCss}><SideNav /></div>
-{:else if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
-	<div style={accentCss}><TopNav wide={!!data?.wideLayout} /></div>
 {/if}
-<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!sideNav && !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
+{#if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
+	<div style={accentCss}><TopNav wide={!!data?.wideLayout} sidebar={sideNav} /></div>
+{/if}
+<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
 	<!-- Shows a click was heard while the next page loads; hidden for quick ones. -->
 	{#if navigating.to}
 		<div class="nav-progress" aria-hidden="true"></div>
 	{/if}
-	<UpdateBanner />
-	<UpdatingNotice />
-	<WhatsNewCard />
-	<TvUpdated />
-	<SigninBanner signin={data?.showboxSignin} />
-	<TmdbBanner missing={data?.tmdbMissing} />
-	{#if data?.checkTailscale}<TailscaleBanner />{/if}
+	{#if page.url.pathname !== '/phone'}
+		<UpdateBanner />
+		<UpdatingNotice />
+		<WhatsNewCard />
+		<TvUpdated />
+		<SigninBanner signin={data?.showboxSignin} />
+		<TmdbBanner missing={data?.tmdbMissing} />
+		{#if data?.checkTailscale}<TailscaleBanner />{/if}
+	{/if}
 	{@render children()}
 	{#if hostedId !== null}
 		{#key hostedId}

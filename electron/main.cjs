@@ -13,7 +13,7 @@ const { handleProfileMusic } = require('./profileMusic.cjs');
 const { iconPath, useAppIcon, refreshShortcutIcons } = require('./appIcon.cjs');
 const { captureYouTube } = require('./youtubeHelper.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
-const { captureLive } = require('./liveCapture.cjs');
+const { captureLive, captureDaddyNew } = require('./liveCapture.cjs');
 const { solveTurnstile, closeTurnstile } = require('./turnstileSolver.cjs');
 const { fork, spawn } = require('node:child_process');
 const path = require('node:path');
@@ -104,8 +104,12 @@ function quittingSafe() {
 // Not when Windows itself is shutting down or signing out: it ends every program's processes, with these
 // codes, before telling Catalog. Two friends' "crashes" of 2026-12-13 were that.
 const WINDOWS_CLOSING = new Set([0x40010004, 0xc000026b | 0]);
+// An external, ordinary end: SIGTERM (macOS quit/sleep) or Windows' console-closed status. These
+// are not crashes and used to file a "Desktop app error" every time one happened.
+const ORDINARY_KILL = new Set([15, 0xc000013a | 0]);
+const ordinaryKill = (details) => details.reason === 'killed' && ORDINARY_KILL.has(details.exitCode);
 app.on('child-process-gone', (_event, details) => {
-	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || quittingSafe()) return;
+	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || ordinaryKill(details) || quittingSafe()) return;
 	noteMainError(`${details.type} process gone: ${details.reason} (code ${details.exitCode})${details.name ? ` ${details.name}` : ''}`);
 });
 /**
@@ -174,7 +178,7 @@ setInterval(() => {
 /** The main window's page put back after a crash (at most 3 times in 10 minutes), so it isn't left blank. */
 const pageReloads = [];
 app.on('render-process-gone', (_event, contents, details) => {
-	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || quittingSafe()) return;
+	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || ordinaryKill(details) || quittingSafe()) return;
 	const where = pagePlace(contents);
 	// How full the computer was: an "oom" can be the whole computer out of memory, not only this page.
 	const free = `${Math.round(os.freemem() / 1048576)} MB free of ${Math.round(os.totalmem() / 1048576)}`;
@@ -3087,7 +3091,7 @@ function startServer(restarted = false) {
 
 		// Live TV: a channel's stream address, read from its page out of sight (liveCapture.cjs).
 		if (message?.type === 'live-capture') {
-			captureLive(String(message.page), message.referrer ? String(message.referrer) : '')
+			(message.channelName ? captureDaddyNew(String(message.channelName)) : captureLive(String(message.page), message.referrer ? String(message.referrer) : ''))
 				.catch((e) => ({ error: String(e?.message ?? e) }))
 				.then((result) => server?.send({ type: 'live-capture-result', id: message.id, ...result }));
 		}
@@ -4062,12 +4066,44 @@ function createWindow() {
 	window.webContents.on('did-create-window', (childWindow) => watchSignIn(childWindow));
 }
 
+let riveSourceWindow = null;
+
+/** Rive's site only opens with the cf_clearance kept in Catalog's own Rive partition. */
+async function openRiveSourcePage(page) {
+	try { await autoSolveSession('Rive', page, 'persist:rive'); } catch {}
+	if (riveSourceWindow && !riveSourceWindow.isDestroyed()) {
+		await riveSourceWindow.loadURL(page).catch(() => {});
+		riveSourceWindow.show();
+		riveSourceWindow.focus();
+		return;
+	}
+	const win = new BrowserWindow({
+		width: 1280,
+		height: 800,
+		title: 'Rive · Catalog',
+		autoHideMenuBar: true,
+		webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+	});
+	riveSourceWindow = win;
+	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	win.webContents.on('will-navigate', (event, target) => {
+		try {
+			if (!RIVE_OWN.test(new URL(target).hostname)) event.preventDefault();
+		} catch { event.preventDefault(); }
+	});
+	win.on('closed', () => { if (riveSourceWindow === win) riveSourceWindow = null; });
+	win.loadURL(page).catch(() => {});
+}
+
 /** Opens a title's page on a source's website (src/routes/api/sources/open) in the computer's browser. */
 async function openSourcePage(window, url) {
 	try {
 		const answer = await window.webContents.session.fetch(`${url}&where=1`, { credentials: 'include', signal: AbortSignal.timeout(20_000) });
 		const page = (await answer.json()).url;
-		if (/^https:\/\//i.test(page)) await shell.openExternal(page);
+		if (!/^https:\/\//i.test(page)) return;
+		const source = (new URL(url).searchParams.get('source') ?? '').toLowerCase();
+		if (source === 'rive' && /^https:\/\/rivestream\.st(?:\/|$)/i.test(page)) await openRiveSourcePage(page);
+		else await shell.openExternal(page);
 	} catch (problem) {
 		console.error('Could not open the source page:', problem?.message ?? problem);
 	}
