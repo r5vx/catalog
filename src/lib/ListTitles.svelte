@@ -98,8 +98,8 @@
 		const spot = { x: event.clientX, y: event.clientY };
 		const list: MenuItem[] = [
 			manga(item)
-				? { label: '▶ Read', run: () => goto(withBack(`${mangaPage(item)}${mangaPage(item).includes('?') ? '&' : '?'}read=1`, here)) }
-				: { label: '▶ Watch', run: () => goto(watchHref(item)) },
+				? { label: 'Start reading', run: () => goto(withBack(`${mangaPage(item)}${mangaPage(item).includes('?') ? '&' : '?'}read=1`, here)) }
+				: { label: 'Watch', run: () => goto(watchHref(item)) },
 			{ label: 'View details', run: () => goto(pageOf(item)) },
 			...(item.status ? [] : [{ label: manga(item) ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item, ok)) }]),
 			...addToListItem(item, spot)

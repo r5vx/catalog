@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fitOnScreen } from '$lib/fitOnScreen';
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	let {
@@ -110,24 +111,26 @@
 		{/if}
 	</header>
 	{#if menu}
-		<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-		<div class="heading-ctx" style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="ctx-backdrop" onclick={closeMenu} oncontextmenu={(e) => { e.preventDefault(); closeMenu(); }}></div>
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="ctx-menu" use:fitOnScreen style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
 			<div class="ctx-label">Heading style</div>
 			{#each STYLES as opt}
-				<button type="button" class="ctx-item" class:active={currentStyle === opt.id} onclick={() => { saveHeadingPref({ style: opt.id }); closeMenu(); }}>
+				<button type="button" role="menuitemradio" aria-checked={currentStyle === opt.id} onclick={() => { saveHeadingPref({ style: opt.id }); closeMenu(); }}>
 					<span>{opt.label}</span>
-					{#if currentStyle === opt.id}<span class="ctx-check">✓</span>{/if}
+					{#if currentStyle === opt.id}<span class="ctx-tick" aria-hidden="true"></span>{/if}
 				</button>
 			{/each}
 			<hr />
 			<div class="ctx-label">Heading color</div>
-			<button type="button" class="ctx-item" class:active={currentColor === 'accent'} onclick={() => { saveHeadingPref({ color: 'accent' }); closeMenu(); }}>
+			<button type="button" role="menuitemradio" aria-checked={currentColor === 'accent'} onclick={() => { saveHeadingPref({ color: 'accent' }); closeMenu(); }}>
 				<span>Highlight color</span>
-				{#if currentColor === 'accent'}<span class="ctx-check">✓</span>{/if}
+				{#if currentColor === 'accent'}<span class="ctx-tick" aria-hidden="true"></span>{/if}
 			</button>
-			<button type="button" class="ctx-item" class:active={currentColor === 'tab'} onclick={() => { saveHeadingPref({ color: 'tab' }); closeMenu(); }}>
+			<button type="button" role="menuitemradio" aria-checked={currentColor === 'tab'} onclick={() => { saveHeadingPref({ color: 'tab' }); closeMenu(); }}>
 				<span>Per-tab color</span>
-				{#if currentColor === 'tab'}<span class="ctx-check">✓</span>{/if}
+				{#if currentColor === 'tab'}<span class="ctx-tick" aria-hidden="true"></span>{/if}
 			</button>
 			<div class="ctx-swatches">
 				{#each COLOR_SWATCHES as hex}
@@ -436,62 +439,11 @@
 		}
 	}
 
-	.heading-ctx {
-		position: fixed;
-		z-index: 200;
-		min-width: 205px;
-		padding: 6px;
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: calc(var(--radius) + 2px);
-		box-shadow: 0 12px 32px rgb(0 0 0 / 0.38);
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.heading-ctx hr {
-		border: none;
-		border-top: 1px solid var(--rule);
-		margin: 5px 4px;
-	}
-	.ctx-label {
-		font-size: 0.68rem;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.1em;
-		color: var(--ink-faint);
-		padding: 4px 8px 2px;
-	}
-	.ctx-item {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		width: 100%;
-		padding: 6px 9px;
-		border: none;
-		border-radius: calc(var(--radius) - 2px);
-		background: transparent;
-		color: var(--ink);
-		font-size: 0.84rem;
-		text-align: left;
-		cursor: pointer;
-	}
-	.ctx-item:hover {
-		background: var(--surface-2);
-	}
-	.ctx-item.active {
-		color: var(--accent);
-		font-weight: 600;
-	}
-	.ctx-check {
-		font-size: 0.8rem;
-	}
 	.ctx-swatches {
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 5px 8px 4px;
+		padding: 6px 10px 4px;
 	}
 	.ctx-swatch {
 		width: 20px;

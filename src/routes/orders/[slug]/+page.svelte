@@ -405,7 +405,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
-		<button type="button" onclick={() => { watch(item); menu = null; }}>{pm ? p('▶ Watch') : '▶ Watch'}</button>
+		<button type="button" onclick={() => { watch(item); menu = null; }}>{pm ? p('Watch') : 'Watch'}</button>
 		<button type="button" onclick={() => { goto(`/title/tmdb/${item.sourceId}${back}`); menu = null; }}>
 			{pm ? p('View details') : 'View details'}
 		</button>
@@ -416,7 +416,7 @@
 				{pm ? p('View entry') : 'View entry'}
 			</button>
 			{#if item.status !== 'watched'}
-				<button type="button" onclick={() => { markWatched(item); menu = null; }}>✓ Mark as watched</button>
+				<button type="button" onclick={() => { markWatched(item); menu = null; }}>Mark as watched</button>
 			{/if}
 			<hr />
 			<button type="button" class="ctx-danger" onclick={() => { removeFromLibrary(item); menu = null; }}>
@@ -426,11 +426,11 @@
 			{#if item.status === 'watched'}
 				<button type="button" onclick={() => { markExtra(item, false); menu = null; }}>Mark as not watched</button>
 			{:else}
-				<button type="button" onclick={() => { markExtra(item, true); menu = null; }}>✓ Mark as watched</button>
+				<button type="button" onclick={() => { markExtra(item, true); menu = null; }}>Mark as watched</button>
 			{/if}
 		{:else}
 			<button type="button" onclick={() => { add(item, 'completed'); menu = null; }}>
-				✓ {pm ? p('Add as completed') : 'Add as completed'}
+				{pm ? p('Add as completed') : 'Add as completed'}
 			</button>
 			<button type="button" onclick={() => { add(item, 'watching'); menu = null; }}>
 				{pm ? p('Add as watching') : 'Add as watching'}
@@ -1084,55 +1084,6 @@
 	}
 
 	/* ---------------------------------------------- menu */
-
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 190px;
-		padding: 4px 0;
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink);
-		text-align: left;
-		font-size: 0.88rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule);
-		margin: 4px 0;
-	}
-
-	.ctx-danger {
-		color: var(--danger, #c33) !important;
-	}
-
-	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
-	}
 
 	@media (max-width: 620px) {
 		.hero-body {

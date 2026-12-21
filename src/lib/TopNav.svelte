@@ -14,7 +14,7 @@
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
-	let { wide = false, sidebar = false }: { wide?: boolean; sidebar?: boolean } = $props();
+	let { wide = false }: { wide?: boolean } = $props();
 
 	const pm = $derived(!!page.data.altMode);
 	const onHome = $derived(page.url.pathname === '/new');
@@ -48,7 +48,7 @@
 	}
 </script>
 
-<header class="topnav" class:with-sidebar={sidebar} aria-label="Main navigation">
+<header class="topnav" aria-label="Main navigation">
 	<div class="topnav-inner" class:wide>
 		<div class="topnav-left">
 			{#if pm && themePack(page.data.theme)}
@@ -214,11 +214,6 @@
 		place-items: center;
 	}
 
-	@media (min-width: 901px) {
-		/* With the sidebar on, keep TopNav for its section links + top-right actions, aligned to content. */
-		.topnav.with-sidebar { margin-left: 236px; }
-		.topnav.with-sidebar .topnav-left { display: none; }
-	}
 	@media (max-width: 720px) {
 		.topnav-inner,
 		.topnav-inner.wide {

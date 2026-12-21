@@ -63,6 +63,10 @@
 	--radius-sm: 3px;
 	--gap: 16px;
 
+	/* --- right-click menus --- */
+	--menu-hover: color-mix(in srgb, var(--ink) 9%, transparent);
+	--menu-danger: color-mix(in srgb, #ef4444 78%, var(--ink));
+
 	color-scheme: light dark;
 }
 
@@ -1065,6 +1069,152 @@ html.pad .has-more:focus-within .more {
  */
 html.window-away {
 	--decor-play: paused;
+}
+
+/* ------------------------------------------------------- right-click menus
+   Every right-click menu and the ⋯ menus that look like one: src/lib/ContextMenu.svelte, and the pages
+   that write their own rows. One look, here; no page has its own copy. */
+.ctx-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 2900;
+}
+
+.ctx-menu {
+	position: fixed;
+	z-index: 2901;
+	box-sizing: border-box;
+	min-width: 210px;
+	max-width: min(340px, calc(100vw - 16px));
+	padding: 6px;
+	background: var(--surface);
+	border: 1px solid var(--rule-firm);
+	border-radius: 12px;
+	box-shadow: 0 2px 6px rgb(0 0 0 / 14%), 0 16px 40px -8px rgb(0 0 0 / 45%);
+	color: var(--ink);
+	text-align: start;
+	animation: ctx-in 0.11s ease-out;
+}
+
+@keyframes ctx-in {
+	from {
+		opacity: 0;
+	}
+}
+
+.ctx-menu button,
+.ctx-menu a {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 18px;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0;
+	padding: 8px 10px;
+	border: none;
+	border-radius: 7px;
+	background: none;
+	color: inherit;
+	font: 400 0.88rem/1.3 var(--body);
+	text-align: start;
+	text-decoration: none;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.ctx-menu button:hover,
+.ctx-menu a:hover,
+.ctx-menu button:focus-visible,
+.ctx-menu a:focus-visible {
+	background: var(--menu-hover);
+	color: inherit;
+}
+
+.ctx-menu button:focus-visible,
+.ctx-menu a:focus-visible {
+	outline-offset: -2px;
+}
+
+.ctx-menu hr {
+	margin: 6px 10px;
+	border: none;
+	border-top: 1px solid var(--rule);
+}
+
+/* (Two rules in a row, or one with nothing after it, when a page left the lines between them out.) */
+.ctx-menu hr:first-child,
+.ctx-menu hr:last-child,
+.ctx-menu hr + hr {
+	display: none;
+}
+
+.ctx-menu .ctx-danger,
+.ctx-menu .ctx-danger:hover,
+.ctx-menu .ctx-danger:focus-visible {
+	color: var(--menu-danger);
+}
+
+.ctx-menu .ctx-danger:hover,
+.ctx-menu .ctx-danger:focus-visible {
+	background: color-mix(in srgb, var(--menu-danger) 14%, transparent);
+}
+
+/* A heading over some of the rows. */
+.ctx-menu .ctx-label {
+	display: block;
+	padding: 6px 10px 4px;
+	font-size: 0.75rem;
+	font-weight: 600;
+	color: var(--ink-faint);
+}
+
+/* A switch (aria-checked on its button): a box, ticked when on. */
+.ctx-box {
+	display: grid;
+	place-items: center;
+	flex: none;
+	box-sizing: border-box;
+	width: 17px;
+	height: 17px;
+	border: 1.5px solid var(--ink-faint);
+	border-radius: 5px;
+}
+
+[aria-checked='true'] > .ctx-box {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+/* The one that's picked, of several: a tick. */
+.ctx-tick {
+	flex: none;
+	width: 17px;
+	display: grid;
+	place-items: center;
+	color: var(--accent);
+}
+
+[aria-checked='true'] > .ctx-box::after,
+.ctx-tick::after {
+	content: '';
+	width: 4px;
+	height: 8px;
+	margin-top: -2px;
+	border: solid currentColor;
+	border-width: 0 2px 2px 0;
+	transform: rotate(45deg);
+}
+
+/* Over the video, which is dark whatever the theme. */
+.ctx-dark {
+	--surface: #1c1c1e;
+	--rule: rgb(255 255 255 / 12%);
+	--rule-firm: rgb(255 255 255 / 16%);
+	--ink: #eee;
+	--menu-hover: rgb(255 255 255 / 10%);
+	--menu-danger: #f87171;
 }
 
 /* A title's logo the page would swallow (src/lib/readableLogo.ts): one plain dark color is shown in

@@ -220,6 +220,13 @@
 		max-width: 980px;
 	}
 
+	/* With the sidebar on, the cards start below the shortcuts at the top right (src/routes/+layout.svelte). */
+	@media (min-width: 901px) {
+		:global(.beside-nav) .stat-tiles {
+			margin-top: 40px;
+		}
+	}
+
 	.tile {
 		color: inherit;
 		text-decoration: none;

@@ -327,11 +327,11 @@
 		<hr />
 		<span class="ctx-label">Tags</span>
 		{#each data.tags as tag (tag.id)}
-			<button type="button" class="ctx-tag" onclick={() => toggleTag(note, tag.id)}>
-				<span class="check" aria-hidden="true">{#if note.tagIds.includes(tag.id)}<NoteIcon name="check" size={13} />{/if}</span>{tag.name}
+			<button type="button" role="menuitemcheckbox" aria-checked={note.tagIds.includes(tag.id)} onclick={() => toggleTag(note, tag.id)}>
+				{tag.name}<span class="ctx-box" aria-hidden="true"></span>
 			</button>
 		{/each}
-		<button type="button" class="ctx-tag" onclick={() => newTag(note)}><span class="check" aria-hidden="true">+</span>New tag…</button>
+		<button type="button" onclick={() => newTag(note)}>New tag…</button>
 		<hr />
 		<button type="button" class="ctx-danger" onclick={() => remove(note)}>Delete</button>
 	</div>
@@ -429,74 +429,6 @@
 		font-weight: 600;
 	}
 	.tags { display: flex; flex-wrap: wrap; gap: 5px; }
-
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 200px;
-		max-height: 70vh;
-		overflow-y: auto;
-		padding: 4px 0;
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow);
-	}
-
-	.ctx-menu button,
-	.ctx-menu a {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink);
-		text-align: left;
-		font-size: 0.88rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover,
-	.ctx-menu a:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule);
-		margin: 4px 0;
-	}
-
-	.ctx-label {
-		display: block;
-		padding: 4px 14px 2px;
-		font-size: 0.7rem;
-		font-weight: 700;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--ink-faint);
-	}
-
-	.check {
-		display: inline-block;
-		width: 1.3em;
-	}
-
-	.ctx-danger {
-		color: var(--danger, #c33) !important;
-	}
-
-	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
-	}
 
 	@media (max-width: 560px) {
 		.toolbar {

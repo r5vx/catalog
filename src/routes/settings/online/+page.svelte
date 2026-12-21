@@ -12,7 +12,7 @@
 	/** A line in the alternate wording when it's on (Settings → Personalization → Code), else as it is. */
 	const t = (text: string) => wording(page.data.altMode, text);
 
-	let profileMusicOn = $state(typeof window === 'undefined' ? true : localStorage.getItem('catalog:profile-music') !== '0');
+	let profileMusicOn = $state(typeof window !== 'undefined' && localStorage.getItem('catalog:profile-music') === '1');
 	function toggleProfileMusic(on: boolean) {
 		profileMusicOn = on;
 		try { localStorage.setItem('catalog:profile-music', on ? '1' : '0'); } catch {}

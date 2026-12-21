@@ -594,23 +594,23 @@
 		{#if menu.game}
 			{@const game = menu.game}
 			{#each channelsBestFirst(game).slice(0, 6) as channel (channel.id)}
-				<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, game)))}>▶ Watch on {channel.name}</button>
+				<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, game)))}>Watch on {channel.name}</button>
 			{/each}
 			<hr />
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => saveGame(game))}>{savedGameIds.has(game.id) ? 'Unsave' : 'Save for later'}</button>
 			{#each game.art?.teams ?? [] as team (team.name)}
-				<button type="button" role="menuitem" onclick={() => fromMenu(() => toggleTeam(team))}>{favorites.has(team.name) ? `★ ${team.name}: not a favorite` : `☆ Favorite ${team.name}`}</button>
+				<button type="button" role="menuitemcheckbox" aria-checked={favorites.has(team.name)} onclick={() => fromMenu(() => toggleTeam(team))}>Favorite {team.name}<span class="ctx-box" aria-hidden="true"></span></button>
 			{/each}
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => { tab = 'games'; pickSport(game.sport); })}>More {sportLabel(game.sport).toLowerCase()}</button>
 		{:else if menu.replay}
 			{@const replay = menu.replay}
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(replayHref(replay)))}>▶ Play</button>
+			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(replayHref(replay)))}>Play</button>
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => forgetReplay(replay.id))}>Remove from Recently watched</button>
 			<button type="button" role="menuitem" onclick={() => fromMenu(forgetAll)}>Clear all</button>
 		{:else if menu.channel}
 			{@const channel = menu.channel}
 			{@const showing = showingNow.get(channel.id)}
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, showing)))}>▶ Watch</button>
+			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, showing)))}>Watch</button>
 			<hr />
 			<button type="button" role="menuitem" onclick={() => fromMenu(() => saveChannel(channel))}>{savedChannelIds.has(channel.id) ? 'Unsave' : 'Save'}</button>
 			{#if recentIds.has(channel.id)}
@@ -1539,51 +1539,6 @@
 			grid-row: 2;
 			grid-column: 3;
 		}
-	}
-
-	/* The right-click menu, as on Browse. */
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 200px;
-		max-width: 320px;
-		padding: 4px 0;
-		border: 1px solid var(--rule);
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink);
-		font-size: 0.84rem;
-		text-align: left;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover {
-		background: var(--accent);
-		color: var(--accent-ink);
-	}
-
-	.ctx-menu hr {
-		margin: 4px 0;
-		border: none;
-		border-top: 1px solid var(--rule);
 	}
 
 	/* Replays: a picture of each game and its name, in a grid. */

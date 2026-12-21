@@ -1,6 +1,10 @@
 <script lang="ts" module>
-	/** One line of a right-click menu: a button, or '-' for a rule between groups. */
-	export type MenuItem = { label: string; run: () => void; danger?: boolean } | '-';
+	/**
+	 * One line of a right-click menu: a button, or '-' for a rule between groups. `checked`: a switch,
+	 * with a box that's ticked when it's on. `picked`: one of several to choose from, ticked when it's the one.
+	 * `heading`: a small heading over the lines after it.
+	 */
+	export type MenuItem = { label: string; run: () => void; danger?: boolean; checked?: boolean; picked?: boolean } | { heading: string } | '-';
 
 	/** Where a right-click (or a ⋯ button) opens the menu, kept inside the window. */
 	export function menuAt(event: MouseEvent, items: number): { x: number; y: number } {
@@ -12,12 +16,12 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
-	 * A right-click menu: friends' cards, a friend's titles, the room's "started" box. The same look as
-	 * the library's own (FriendsView's .ctx-menu). Closes on a pick, a click outside or Escape.
+	 * A right-click menu: friends' cards, a friend's titles, the room's "started" box. Its look is
+	 * .ctx-menu in src/app.css, shared with the pages that write their own. Closes on a pick, a click outside or Escape.
 	 */
 	let { at, items, close }: { at: { x: number; y: number }; items: MenuItem[]; close: () => void } = $props();
 
-	function pick(item: Exclude<MenuItem, '-'>) {
+	function pick(item: Extract<MenuItem, { run: () => void }>) {
 		close();
 		item.run();
 	}
@@ -31,61 +35,18 @@
 	{#each items as item, index (index)}
 		{#if item === '-'}
 			<hr />
+		{:else if 'heading' in item}
+			<div class="ctx-label">{item.heading}</div>
 		{:else}
-			<button type="button" role="menuitem" class:ctx-danger={item.danger} onclick={() => pick(item)}>{item.label}</button>
+			<button
+				type="button"
+				role={item.checked !== undefined ? 'menuitemcheckbox' : item.picked !== undefined ? 'menuitemradio' : 'menuitem'}
+				aria-checked={item.checked ?? item.picked}
+				class:ctx-danger={item.danger}
+				onclick={() => pick(item)}
+			>
+				{item.label}{#if item.checked !== undefined}<span class="ctx-box" aria-hidden="true"></span>{:else if item.picked}<span class="ctx-tick" aria-hidden="true"></span>{/if}
+			</button>
 		{/if}
 	{/each}
 </div>
-
-<style>
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 2900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 2901;
-		min-width: 190px;
-		background: var(--surface, #1e1e1e);
-		border: 1px solid var(--rule, #333);
-		border-radius: var(--radius-sm, 6px);
-		padding: 4px 0;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	}
-
-	button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink, #ddd);
-		text-align: left;
-		font: inherit;
-		font-size: 0.84rem;
-		cursor: pointer;
-	}
-
-	button:hover,
-	button:focus-visible {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	hr {
-		border: none;
-		border-top: 1px solid var(--rule, #333);
-		margin: 4px 0;
-	}
-
-	.ctx-danger {
-		color: var(--danger, #c33);
-	}
-
-	.ctx-danger:hover {
-		background: var(--danger, #c33);
-		color: #fff;
-	}
-</style>

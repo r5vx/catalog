@@ -935,4 +935,8 @@ export default {
 	4055: "ÓVULO",
 	4122: "RETROCEDER",
 	4194: "TMDB/AniList",
+	4646: "{x} como favorito",
+	4647: "Marcar temporada {x} como vista",
+	4648: "Logos de título propios",
+	4649: "Fondo",
 } as Record<number, string>;

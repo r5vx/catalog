@@ -171,14 +171,14 @@
 {#if menu}
 	<div class="ctx-backdrop" role="presentation" onclick={closeMenu} oncontextmenu={(e) => { e.preventDefault(); closeMenu(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
-		<button type="button" onclick={() => { goto(watchLink(menu!.item)); closeMenu(); }}>▶ Watch</button>
+		<button type="button" onclick={() => { goto(watchLink(menu!.item)); closeMenu(); }}>Watch</button>
 		<button type="button" onclick={() => { goto(`/title/${menu!.item.source}/${menu!.item.sourceId}`); closeMenu(); }}>View details</button>
 		{#if canList(`${menu.item.source}:${menu.item.sourceId}`)}<button type="button" onclick={toLists}>Add to a list…</button>{/if}
 		<hr />
 		{#if menu.item.entryId}
 			<button type="button" onclick={() => { goto(`/entry/${menu!.item.entryId}`); closeMenu(); }}>View entry</button>
 		{:else}
-			<button type="button" onclick={() => add(menu!.item, 'completed')}>✓ Add as completed</button>
+			<button type="button" onclick={() => add(menu!.item, 'completed')}>Add as completed</button>
 			<button type="button" onclick={() => add(menu!.item, 'watching')}>Add as watching</button>
 			<button type="button" onclick={() => add(menu!.item, 'planned')}>Add to watchlist</button>
 		{/if}
@@ -399,47 +399,6 @@
 		100% {
 			background-position: -200% 0;
 		}
-	}
-
-	/* The right-click menu, as on Browse. */
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 180px;
-		background: var(--surface, #1e1e1e);
-		border: 1px solid var(--rule, #333);
-		border-radius: var(--radius-sm, 6px);
-		padding: 4px 0;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink, #ddd);
-		text-align: left;
-		font-size: 0.84rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule, #333);
-		margin: 4px 0;
 	}
 
 	@media (max-width: 600px) {

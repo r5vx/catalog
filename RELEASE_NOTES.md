@@ -12,6 +12,19 @@ without both.
 
 ## Unreleased
 
+## 4.18.1 — 2026-12-21 — Cleaner menus and sidebar fixes
+
+### Improved
+
+- **Right-click menus:** A cleaner look, the same all over Catalog, with checkboxes for things you turn on and off.
+
+### Fixed
+
+- **Sidebar:** With the sidebar on, the top of the page only has Browse, Add, Settings and your profile again, not the whole section bar.
+- **Library:** The shortcuts at the top right no longer cover the cards at the top.
+- **Profile songs:** Friends' theme songs no longer play by themselves. To turn that on, right-click the song, or use the profile's ⋯ menu or Settings → Online.
+- **Roku:** Live channels that wouldn't start should play now, with Roku app 1.1.11 (Settings → TV and phones).
+
 ## 4.18.0 — 2026-12-20 — Manga polish, full translations and safer playback
 
 ### New

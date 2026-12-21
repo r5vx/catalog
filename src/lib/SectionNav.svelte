@@ -97,7 +97,8 @@
 			for (const [id, label] of links) {
 				const isHidden = hidden.includes(id);
 				items.push({
-					label: `${isHidden ? '   ' : '✓ '}${label}`,
+					label,
+					checked: !isHidden,
 					run: () => save({ hidden: isHidden ? hidden.filter((k) => k !== id) : [...hidden, id] })
 				});
 			}

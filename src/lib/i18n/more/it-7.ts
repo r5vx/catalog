@@ -878,4 +878,8 @@ export default {
 	4078: "giocatore {x}",
 	4080: "il giocatore ha sbagliato: {x}",
 	4230: "volume {x}",
+	4646: "{x} tra i preferiti",
+	4647: "Segna la stagione {x} come vista",
+	4648: "Loghi dei titoli personalizzati",
+	4649: "Sfondo",
 } as Record<number, string>;

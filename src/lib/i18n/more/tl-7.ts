@@ -885,4 +885,8 @@ export default {
 	4122: "REW",
 	4158: "STEREO",
 	4230: "vol {x}",
+	4646: "Paborito ang {x}",
+	4647: "Markahang napanood ang season {x}",
+	4648: "Mga custom na logo ng pamagat",
+	4649: "Backdrop",
 } as Record<number, string>;

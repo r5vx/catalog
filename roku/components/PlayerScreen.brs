@@ -642,20 +642,35 @@ sub onReplay(event as Object)
     m.saver.control = "start"
 end sub
 
-' A live channel: its playlist is always at the same address (/api/live/playlist).
+' A live channel: ask whether its direct URL is MP4 or redirects to HLS, then choose the Roku
+' streamFormat before starting the video (a 302 cannot change the format after the player starts).
 sub playLive(params as Object)
     m.plan = invalid
     m.steps = invalid
     m.live = params
     showWaiting(loc("Loading ") + text(params.channelName) + "…")
+    m.liveFormatAsk = api("/api/roku/live-format", { ch: params.channel }, "onLiveFormat")
+end sub
+
+sub onLiveFormat(event as Object)
+    if not isCurrentRequest(event, m.liveFormatAsk) then return
+    m.liveFormatAsk = invalid
+    answer = event.getData()
+    if not answer.ok or answer.data = invalid or answer.data.format = invalid then
+        showWaiting(loc("That can't be played right now."))
+        return
+    end if
     content = CreateObject("roSGNode", "ContentNode")
-        ' DaddyLive's newer site is a direct MP4; the old channels redirect this to the HLS playlist.
-        content.url = m.global.server + "/api/live/direct?ch=" + text(params.channel)
-    content.streamFormat = "hls"
+    content.url = m.global.server + "/api/live/direct?ch=" + text(m.live.channel)
+    if text(answer.data.format) = "mp4" then
+        content.streamFormat = "mp4"
+    else
+        content.streamFormat = "hls"
+    end if
     content.live = true
     content.httpHeaders = videoHeaders([])
     content.httpCookies = videoCookies()
-    content.title = text(params.label)
+    content.title = text(m.live.label)
     m.video.content = content
     m.video.control = "play"
     m.video.setFocus(true)

@@ -10352,18 +10352,18 @@
 					{@const ep = epMenu.ep}
 					{@const seen = (watchedEpisodeMap.get(`${ep.season}-${ep.episode}`) ?? 0) >= 0.9}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="ep-ctx-backdrop" onclick={() => (epMenu = null)} oncontextmenu={(e) => { e.preventDefault(); epMenu = null; }}></div>
-					<div class="ep-ctx-menu" style="left: {epMenu.x}px; top: {epMenu.y}px;">
-						<button type="button" onclick={() => { epMenu = null; playEpisode(ep); }}>▶ Play S{ep.season}E{ep.episode}</button>
+					<div class="ctx-backdrop" onclick={() => (epMenu = null)} oncontextmenu={(e) => { e.preventDefault(); epMenu = null; }}></div>
+					<div class="ctx-menu ctx-dark" use:fitOnScreen style="left: {epMenu.x}px; top: {epMenu.y}px;">
+						<button type="button" onclick={() => { epMenu = null; playEpisode(ep); }}>Play S{ep.season}E{ep.episode}</button>
 						<hr />
 						{#if seen}
 							<button type="button" onclick={() => markEps([ep], false)}>Mark as not watched</button>
 						{:else}
-							<button type="button" onclick={() => markEps([ep], true)}>✓ Mark as watched</button>
+							<button type="button" onclick={() => markEps([ep], true)}>Mark as watched</button>
 						{/if}
-						<button type="button" onclick={() => markEps(upTo(ep), true)}>✓ Mark watched up to here</button>
+						<button type="button" onclick={() => markEps(upTo(ep), true)}>Mark watched up to here</button>
 						<button type="button" onclick={() => markEps(episodes.filter((x) => x.season === ep.season), true)}>
-							✓ Mark season {ep.season} watched
+							Mark season {ep.season} watched
 						</button>
 						<hr />
 						<button type="button" onclick={() => markEps(episodes.filter((x) => x.season === ep.season), false)}>
@@ -10374,16 +10374,16 @@
 				{#if filmMenu}
 					{@const film = filmMenu.film}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="ep-ctx-backdrop" onclick={() => (filmMenu = null)} oncontextmenu={(e) => { e.preventDefault(); filmMenu = null; }}></div>
-					<div class="ep-ctx-menu" style="left: {filmMenu.x}px; top: {filmMenu.y}px;">
+					<div class="ctx-backdrop" onclick={() => (filmMenu = null)} oncontextmenu={(e) => { e.preventDefault(); filmMenu = null; }}></div>
+					<div class="ctx-menu ctx-dark" use:fitOnScreen style="left: {filmMenu.x}px; top: {filmMenu.y}px;">
 						<button type="button" onclick={() => { const f = film; filmMenu = null; window.location.assign(filmHref(f)); }}>
-							▶ Play {shortFilmTitle(film.title)}
+							Play {shortFilmTitle(film.title)}
 						</button>
 						<hr />
 						{#if film.watched}
 							<button type="button" onclick={() => markFilm(film, false)}>Mark as not watched</button>
 						{:else}
-							<button type="button" onclick={() => markFilm(film, true)}>✓ Mark as watched</button>
+							<button type="button" onclick={() => markFilm(film, true)}>Mark as watched</button>
 						{/if}
 						<hr />
 						<button type="button" onclick={() => { const id = film.id; filmMenu = null; window.location.assign(`/title/tmdb/${encodeURIComponent(`movie:${id}`)}`); }}>
@@ -10817,8 +10817,8 @@
 					{/if}
 					{#if captionMenu}
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-						<div class="ep-ctx-backdrop" onclick={() => (captionMenu = null)} oncontextmenu={(e) => { e.preventDefault(); captionMenu = null; }}></div>
-						<div class="ep-ctx-menu" style="left: {captionMenu.x}px; top: {captionMenu.y}px;">
+						<div class="ctx-backdrop" onclick={() => (captionMenu = null)} oncontextmenu={(e) => { e.preventDefault(); captionMenu = null; }}></div>
+						<div class="ctx-menu ctx-dark" use:fitOnScreen style="left: {captionMenu.x}px; top: {captionMenu.y}px;">
 							<button type="button" onclick={copyCaption}>Copy caption</button>
 						</div>
 					{/if}
@@ -11546,30 +11546,6 @@
 	/* A switch in the settings menu (Autoplay, Auto-skip, Autosync): a dot that lights up when on. */
 	.popup-switch .switch-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.4); flex: none; }
 	.popup-switch.active .switch-dot { background: var(--accent, #e994c2); border-color: var(--accent, #e994c2); }
-	.ep-ctx-backdrop { position: fixed; inset: 0; z-index: 900; }
-	.ep-ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 210px;
-		padding: 4px 0;
-		background: #1c1c1e;
-		border: 1px solid rgba(255, 255, 255, 0.14);
-		border-radius: 8px;
-		box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
-	}
-	.ep-ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: #eee;
-		text-align: left;
-		font-size: 0.86rem;
-		cursor: pointer;
-	}
-	.ep-ctx-menu button:hover { background: var(--accent); color: var(--accent-ink, #fff); }
-	.ep-ctx-menu hr { border: none; border-top: 1px solid rgba(255, 255, 255, 0.1); margin: 4px 0; }
 	.mark-watched-btn { color: var(--accent); border-color: var(--accent); cursor: pointer; }
 	.mark-watched-btn:hover { background: rgba(255, 255, 255, 0.06); }
 

@@ -871,4 +871,8 @@ export default {
 	4080: "Erreur du joueur : {x}",
 	4122: "REW",
 	4230: "vol {x}",
+	4646: "{x} en favori",
+	4647: "Marquer la saison {x} comme vue",
+	4648: "Logos de titre personnalisés",
+	4649: "Arrière-plan",
 } as Record<number, string>;

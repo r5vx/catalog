@@ -923,4 +923,8 @@ export default {
 	4000: "EM",
 	4055: "ÓVULOS",
 	4194: "TMDB/AniList",
+	4646: "{x} como favorito",
+	4647: "Marcar a temporada {x} como assistida",
+	4648: "Logos de título personalizados",
+	4649: "Fundo",
 } as Record<number, string>;

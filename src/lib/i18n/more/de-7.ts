@@ -881,4 +881,8 @@ export default {
 	4122: "REW",
 	4158: "STEREO",
 	4230: "Band {x}",
+	4646: "{x} als Favorit",
+	4647: "Staffel {x} als gesehen markieren",
+	4648: "Eigene Titellogos",
+	4649: "Hintergrund",
 } as Record<number, string>;

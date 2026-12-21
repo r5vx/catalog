@@ -218,7 +218,7 @@ function openMenu() {
 	}
 	// Highlight the menu's first option once it's open.
 	setTimeout(() => {
-		const option = document.querySelector<HTMLElement>('.ctx-menu button, .ctx-menu a, .ep-ctx-menu button');
+		const option = document.querySelector<HTMLElement>('.ctx-menu button, .ctx-menu a');
 		option?.focus();
 	}, 50);
 }

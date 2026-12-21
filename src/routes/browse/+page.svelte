@@ -329,7 +329,7 @@
 		const spot = { x: event.clientX, y: event.clientY };
 		if (result.source === 'manga') {
 			showCardMenu(event, [
-				{ label: '▶ Read', run: () => void goto(withBack(result.href + (result.href.includes('?') ? '&' : '?') + 'read=1', here)) },
+				{ label: 'Start reading', run: () => void goto(withBack(result.href + (result.href.includes('?') ? '&' : '?') + 'read=1', here)) },
 				{ label: 'View details', run: () => void goto(link(result)) },
 				...addToListItem({ key: mangaListKeyFrom(result.href) ?? '', title: result.title, year: result.year, type: 'manga', poster: result.posterUrl }, spot),
 				...(mangaAdded[result.key]
@@ -337,7 +337,7 @@
 					: haveManga(result)
 						? []
 						: ['-' as const,
-							{ label: '✓ Add as completed', run: () => void addManga(result, 'completed') },
+							{ label: 'Add as completed', run: () => void addManga(result, 'completed') },
 							{ label: 'Add as reading', run: () => void addManga(result, 'watching') },
 							{ label: 'Add to Want to read', run: () => void addManga(result, 'planned') }])
 			]);
@@ -346,7 +346,7 @@
 		const id = entryIdOf(result);
 		const label = (text: string) => pm ? p(text) : text;
 		const items: MenuItem[] = [];
-		if (!result.unreleased) items.push({ label: label('▶ Watch'), run: () => {
+		if (!result.unreleased) items.push({ label: label('Watch'), run: () => {
 			void goto(`/watch?title=${encodeURIComponent(result.title)}&type=${watchTypeOf(result)}${result.year ? `&year=${result.year}` : ''}&auto=1`);
 		} });
 		items.push(
@@ -359,7 +359,7 @@
 			{ label: label('Remove from library'), danger: true, run: () => void remove(result) }
 		);
 		else items.push(
-			{ label: '✓ ' + label('Add as completed'), run: () => void add(result, 'completed') },
+			{ label: label('Add as completed'), run: () => void add(result, 'completed') },
 			{ label: label('Add as watching'), run: () => void add(result, 'watching') },
 			{ label: label('Add to watchlist'), run: () => void add(result, 'planned') }
 		);

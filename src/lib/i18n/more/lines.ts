@@ -4644,5 +4644,9 @@ export default [
 	"On Android, tap Install Catalog in Chrome. On iPhone, choose Share, then Add to Home Screen.",
 	"Brightness",
 	"Per-tab",
-	"End of chapter"
+	"End of chapter",
+	"Favorite {x}",
+	"Mark season {x} watched",
+	"Custom title logos",
+	"Backdrop"
 ] as string[]; 

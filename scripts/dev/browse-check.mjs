@@ -116,7 +116,7 @@ try {
 			await until(results('Fixture Next Manga'));
 			await run(`document.querySelector('.grid .card-link').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
 			await until("document.querySelector('[role=menu]')?.textContent.includes('View details')");
-			assert.equal(await run("document.querySelector('[role=menu]').textContent.includes('▶ Read')"), true);
+			assert.equal(await run("document.querySelector('[role=menu]').textContent.includes('Start reading')"), true);
 			await run("document.querySelector('.ctx-backdrop').click()");
 			const random = async (title, path) => {
 				await click('.random-button');

@@ -49,17 +49,21 @@
 	function heroMenu(event: MouseEvent, featured?: { key: string; title: string }) {
 		event.preventDefault();
 		sectionItems = [
+			{ heading: 'Home slideshow' },
 			...HOME_HERO_MODES.map((m) => ({
-				label: `${homeHero === m.key ? '✓ ' : ''}Slideshow: ${m.label}`,
+				label: m.label,
+				picked: homeHero === m.key,
 				run: () => void saveHeroMode(m.key)
 			})),
 			'-' as const,
+			{ heading: 'Size' },
 			...HOME_HERO_SIZES.map((s) => ({
-				label: `${homeHeroSize === s.key ? '✓ ' : ''}Size: ${s.label}`,
+				label: s.label,
+				picked: homeHeroSize === s.key,
 				run: () => void saveHeroSize(s.key)
 			})),
 			'-' as const,
-			{ label: `${homeLogos ? '✓ ' : ''}Custom title logos`, run: () => void saveHomeLogos(!homeLogos) },
+			{ label: 'Custom title logos', checked: homeLogos, run: () => void saveHomeLogos(!homeLogos) },
 			...(featured ? ['-' as const, { label: `Hide "${featured.title}" from Home`, run: () => hideHeroTitle(featured.key) }] : []),
 			...(hiddenHeroKeys.length ? [{ label: `Restore hidden Home titles (${hiddenHeroKeys.length})`, run: restoreHiddenHero }] : []),
 			'-' as const,
@@ -302,9 +306,9 @@
 {#if cwCtx}
 	{@const cwHidden = isTitleHidden(cwCtx.item.title)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="cw-ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
-	<div class="cw-ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
-		<button type="button" onclick={() => { goto(cwCtx!.href); closeCwCtx(); }}>▶ Resume</button>
+	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
+	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
+		<button type="button" onclick={() => { goto(cwCtx!.href); closeCwCtx(); }}>Resume</button>
 		{#if cwCtx.item.entryId}
 			<button type="button" onclick={() => { goto(`/entry/${cwCtx!.item.entryId}`); closeCwCtx(); }}>View details</button>
 		{:else}
@@ -315,21 +319,21 @@
 			{cwHidden ? 'Show to friends' : 'Hide from friends'}
 		</button>
 		<hr />
-		<button type="button" class="cw-ctx-danger" onclick={() => { removeContinue(cwCtx!.item); closeCwCtx(); }}>Remove from Continue watching</button>
+		<button type="button" class="ctx-danger" onclick={() => { removeContinue(cwCtx!.item); closeCwCtx(); }}>Remove from Continue watching</button>
 	</div>
 {/if}
 
 {#if readingCtx}
 	{@const rHidden = isTitleHidden(readingCtx.title)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="cw-ctx-backdrop" onclick={closeReadingCtx} oncontextmenu={(e) => { e.preventDefault(); closeReadingCtx(); }}></div>
-	<div class="cw-ctx-menu" use:fitOnScreen style="left: {readingCtx.x}px; top: {readingCtx.y}px;">
-		<button type="button" onclick={() => { goto(readingCtx!.href); closeReadingCtx(); }}>▶ Continue reading</button>
+	<div class="ctx-backdrop" onclick={closeReadingCtx} oncontextmenu={(e) => { e.preventDefault(); closeReadingCtx(); }}></div>
+	<div class="ctx-menu" use:fitOnScreen style="left: {readingCtx.x}px; top: {readingCtx.y}px;">
+		<button type="button" onclick={() => { goto(readingCtx!.href); closeReadingCtx(); }}>Continue reading</button>
 		<button type="button" onclick={() => { toggleHideFromFriends(readingCtx!.title); closeReadingCtx(); }}>
 			{rHidden ? 'Show to friends' : 'Hide from friends'}
 		</button>
 		<hr />
-		<button type="button" class="cw-ctx-danger" onclick={() => { void removeReading(readingCtx!.key); closeReadingCtx(); }}>
+		<button type="button" class="ctx-danger" onclick={() => { void removeReading(readingCtx!.key); closeReadingCtx(); }}>
 			Remove from Continue reading
 		</button>
 	</div>
@@ -813,48 +817,4 @@
 	}
 
 
-	.cw-ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 998;
-	}
-
-	.cw-ctx-menu {
-		position: fixed;
-		z-index: 999;
-		min-width: 200px;
-		padding: 6px;
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: 10px;
-		box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-
-	.cw-ctx-menu button {
-		text-align: left;
-		padding: 7px 10px;
-		border: 0;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--ink);
-		font-size: 0.85rem;
-		cursor: pointer;
-	}
-
-	.cw-ctx-menu button:hover {
-		background: var(--surface-2);
-	}
-
-	.cw-ctx-menu hr {
-		border: 0;
-		border-top: 1px solid var(--rule);
-		margin: 4px 0;
-	}
-
-	.cw-ctx-danger {
-		color: var(--bad, #f87171) !important;
-	}
 </style>

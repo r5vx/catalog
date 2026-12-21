@@ -452,7 +452,7 @@
 				const t = watchTypeOf({ categoryName: r.category, sourceId: r.sourceId });
 				goto(`/watch?title=${encodeURIComponent(r.title)}&type=${t}${r.year ? `&year=${r.year}` : ''}&auto=1`);
 				closeCtx();
-			}}>▶ Watch</button>
+			}}>Watch</button>
 			<button type="button" onclick={() => { goto(link(ctxMenu!.row)!); closeCtx(); }}>View details</button>
 			<hr />
 		{/if}
@@ -463,7 +463,7 @@
 			<hr />
 			<button type="button" class="ctx-danger" onclick={() => { removeFromLibrary(ctxMenu!.row); closeCtx(); }}>Remove from library</button>
 		{:else if ctxMenu.row.source && ctxMenu.row.sourceId}
-			<button type="button" onclick={() => { add(ctxMenu!.row, 'completed'); closeCtx(); }}>✓ Add as completed</button>
+			<button type="button" onclick={() => { add(ctxMenu!.row, 'completed'); closeCtx(); }}>Add as completed</button>
 			<button type="button" onclick={() => { add(ctxMenu!.row, 'watching'); closeCtx(); }}>Add as watching</button>
 			<button type="button" onclick={() => { add(ctxMenu!.row, 'planned'); closeCtx(); }}>Add to watchlist</button>
 		{/if}
@@ -647,37 +647,6 @@
 
 	.msg { border: 1px solid var(--rule-firm); border-radius: var(--radius-sm); padding: 9px 13px; margin: 0 0 16px; font-size: 0.89rem; background: var(--surface); }
 	.bad { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
-
-	.ctx-backdrop { position: fixed; inset: 0; z-index: 900; }
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 180px;
-		background: var(--surface, #1e1e1e);
-		border: 1px solid var(--rule, #333);
-		border-radius: var(--radius-sm, 6px);
-		padding: 4px 0;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink, #ddd);
-		text-align: left;
-		font-size: 0.84rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover { background: var(--accent); color: var(--accent-ink, #fff); }
-	.ctx-menu hr { border: none; border-top: 1px solid var(--rule, #333); margin: 4px 0; }
-
-	.ctx-danger { color: var(--danger, #c33) !important; }
-	.ctx-danger:hover { background: var(--danger, #c33) !important; color: #fff !important; }
 
 	.hover-remove {
 		position: absolute;

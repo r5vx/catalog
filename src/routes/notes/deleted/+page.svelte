@@ -135,57 +135,6 @@
 {/if}
 
 <style>
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 180px;
-		padding: 4px 0;
-		background: var(--surface);
-		border: 1px solid var(--rule-firm);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow);
-	}
-
-	.ctx-menu button,
-	.ctx-menu a {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink);
-		text-align: left;
-		font-size: 0.88rem;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover,
-	.ctx-menu a:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule);
-		margin: 4px 0;
-	}
-
-	.ctx-danger {
-		color: var(--danger, #c33) !important;
-	}
-
-	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
-	}
-
 	.small {
 		font-size: 0.85rem;
 		margin: 0;

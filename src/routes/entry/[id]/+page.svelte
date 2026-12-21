@@ -390,12 +390,14 @@
 		// Something on the header (a source, an open menu) already took this right-click.
 		if (event.defaultPrevented) return;
 		backdropItems = [
+			{ heading: 'Backdrop' },
 			...TITLE_BACKDROP_SIZES.map((s) => ({
-				label: `${backdropSize === s.key ? '✓ ' : ''}Backdrop: ${s.label}`,
+				label: s.label,
+				picked: backdropSize === s.key,
 				run: () => void saveBackdropSize(s.key)
 			})),
 			'-' as const,
-			{ label: `${homeLogos ? '✓ ' : ''}Custom title logos`, run: () => void saveHomeLogos(!homeLogos) }
+			{ label: 'Custom title logos', checked: homeLogos, run: () => void saveHomeLogos(!homeLogos) }
 		];
 		backdropAt = menuAt(event, backdropItems.length);
 	}

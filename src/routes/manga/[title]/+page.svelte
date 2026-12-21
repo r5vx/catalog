@@ -157,13 +157,15 @@
 			['compact', 'Compact'],
 			['medium', 'Medium'],
 			['large', 'Large'],
-			['full', 'Full']
+			['full', 'Full screen']
 		];
 		const items: MenuItem[] = [
 			{ label: 'Copy title', run: () => void navigator.clipboard?.writeText(titleText).catch(() => {}) },
 			'-',
+			{ heading: 'Backdrop' },
 			...sizes.map(([val, lbl]) => ({
-				label: `${curSize === val ? '✓ ' : ''}Backdrop: ${lbl}`,
+				label: lbl,
+				picked: curSize === val,
 				run: () => void setBackdropSize(val)
 			})),
 			'-',

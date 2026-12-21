@@ -1037,10 +1037,11 @@
 	const activeBannerFit = $derived(editing ? bannerFitDraft : (look?.bannerFit ?? null));
 	const activeBannerDim = $derived(look?.bannerDim ?? 45);
 
-	// Auto-play a friend's MySpace theme song when visiting their profile (on by default; turned off in
-	// this page's ⋯ menu or Settings → Online, then it plays only when Play is pressed).
+	// Auto-play a friend's MySpace theme song when visiting their profile only after the person turns
+	// it on: in this page's ⋯ menu, by right-clicking the song, or in Settings → Online. (No button of its
+	// own on the page: the owner found it too prominent, 2026-12-20.)
 	// Local disk cache makes playback ~0ms instant with real Web Audio bars; if uncached, caches silently in background.
-	let profileAutoPlay = $state(typeof window !== 'undefined' && localStorage.getItem('catalog:profile-music') !== '0');
+	let profileAutoPlay = $state(typeof window !== 'undefined' && localStorage.getItem('catalog:profile-music') === '1');
 	function setProfileAutoPlay(on: boolean) {
 		profileAutoPlay = on;
 		try { localStorage.setItem('catalog:profile-music', on ? '1' : '0'); } catch {}
@@ -1055,7 +1056,7 @@
 			going ? { label: t('Stop the song'), run: stopProfileAudio } : { label: t('Play the song'), run: () => void toggleProfileSong() },
 			...(person.me
 				? []
-				: [{ label: profileAutoPlay ? t("Don't play songs when a profile opens") : t('Play songs when a profile opens'), run: () => setProfileAutoPlay(!profileAutoPlay) }]),
+				: [{ label: t('Play songs when a profile opens'), checked: profileAutoPlay, run: () => setProfileAutoPlay(!profileAutoPlay) }]),
 			...(song.youtubeId
 				? [
 						'-' as const,
@@ -1489,15 +1490,15 @@
 						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
 					</button>
 					{#if moreMenuOpen}
-						<div class="more-menu" role="menu">
+						<div class="more-menu ctx-menu" role="menu">
 							<button type="button" role="menuitem" onclick={() => { moreMenuOpen = false; startNickname(); }}>
 								{t('Set nickname')}
 							</button>
-							<button type="button" role="menuitemcheckbox" aria-checked={profileAutoPlay} class="check-item" onclick={() => { moreMenuOpen = false; setProfileAutoPlay(!profileAutoPlay); }}>
-								<span class="check-box" aria-hidden="true">{#if profileAutoPlay}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>
-								{t('Play theme songs when a profile opens')}
+							<button type="button" role="menuitemcheckbox" aria-checked={profileAutoPlay} onclick={() => { moreMenuOpen = false; setProfileAutoPlay(!profileAutoPlay); }}>
+								{t('Play theme songs when a profile opens')}<span class="ctx-box" aria-hidden="true"></span>
 							</button>
-							<button type="button" role="menuitem" class="danger" onclick={() => { moreMenuOpen = false; removing = true; }}>
+							<hr />
+							<button type="button" role="menuitem" class="ctx-danger" onclick={() => { moreMenuOpen = false; removing = true; }}>
 								{t('Remove friend')}
 							</button>
 						</div>
@@ -2301,47 +2302,14 @@
 		justify-content: center;
 	}
 	.more-wrap { position: relative; margin-left: auto; }
+	/* Under the ⋯ button. It looks like every right-click menu (.ctx-menu, src/app.css). */
 	.more-menu {
 		position: absolute;
 		right: 0;
 		top: calc(100% + 6px);
-		min-width: 165px;
-		padding: 5px;
-		border-radius: 12px;
-		background: var(--surface);
-		border: 1px solid var(--rule);
-		box-shadow: 0 12px 28px rgb(0 0 0 / 45%);
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
 		z-index: 40;
+		width: max-content;
 	}
-	.more-menu button {
-		text-align: left;
-		padding: 8px 12px;
-		border: 0;
-		border-radius: 8px;
-		background: transparent;
-		color: var(--ink);
-		font: 500 0.84rem/1.2 var(--font-ui);
-		cursor: pointer;
-	}
-	.more-menu button:hover { background: var(--bg); }
-	.more-menu button.danger { color: #f87171; }
-	.more-menu button.danger:hover { background: rgb(248 113 113 / 12%); }
-	.more-menu { min-width: 240px; }
-	.more-menu button.check-item { display: flex; align-items: center; gap: 9px; }
-	.check-box {
-		flex: none;
-		width: 16px;
-		height: 16px;
-		border-radius: 4px;
-		border: 1.5px solid var(--rule);
-		display: grid;
-		place-items: center;
-		color: var(--accent-ink, #fff);
-	}
-	.check-item[aria-checked='true'] .check-box { background: var(--accent); border-color: var(--accent); }
 
 	.yt-hidden {
 		position: fixed;

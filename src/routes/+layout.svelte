@@ -12,6 +12,7 @@
 	import RatePrompt from '$lib/RatePrompt.svelte';
 	import SideNav from '$lib/SideNav.svelte';
 	import TopNav from '$lib/TopNav.svelte';
+	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import WatchPlayer from '$lib/WatchPlayer.svelte';
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import ChatOverlay from '$lib/ChatOverlay.svelte';
@@ -439,9 +440,15 @@
 {/if}
 {#if sideNav}
 	<div style={accentCss}><SideNav /></div>
-{/if}
-{#if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
-	<div style={accentCss}><TopNav wide={!!data?.wideLayout} sidebar={sideNav} /></div>
+	<!-- Sidebar mode keeps only the compact top-right shortcuts, never the full section bar. -->
+	<nav class="side-quick-actions" aria-label="Quick actions" style={accentCss}>
+		<a class="btn action-chip" href="/browse">Browse</a>
+		<a class="btn action-chip" href="/entry/new">+ Add</a>
+		<a class="btn action-chip" href="/settings">Settings</a>
+		<MyProfileButton />
+	</nav>
+{:else if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
+	<div style={accentCss}><TopNav wide={!!data?.wideLayout} /></div>
 {/if}
 <div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
 	<!-- Shows a click was heard while the next page loads; hidden for quick ones. -->
@@ -726,5 +733,23 @@
 		.app.wide {
 			padding-inline: 14px;
 		}
+	}
+
+	.side-quick-actions {
+		position: fixed;
+		top: 12px;
+		inset-inline-end: 16px;
+		z-index: 65;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 5px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--paper) 84%, transparent);
+		backdrop-filter: blur(12px);
+		box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
+	}
+	@media (max-width: 900px) {
+		.side-quick-actions { display: none; }
 	}
 </style>

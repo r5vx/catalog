@@ -511,7 +511,7 @@
 		{#if isMangaEntry}
 			{@const mangaLink = 'link' in ctxMenu!.entry ? withBack(String(ctxMenu!.entry.link), `${page.url.pathname}${page.url.search}`) : `/manga/${encodeURIComponent(ctxMenu!.entry.title)}`}
 			<button type="button" onclick={() => { goto(mangaLink + (mangaLink.includes('?') ? '&' : '?') + 'resume=1'); closeCtx(); }}>
-				▶ Continue reading
+				Continue reading
 			</button>
 			<button type="button" onclick={() => { goto(mangaLink); closeCtx(); }}>
 				View details
@@ -527,7 +527,7 @@
 			</button>
 		{:else}
 			<button type="button" onclick={() => { const e = ctxMenu!.entry; const t = watchTypeOf(e); goto(`/watch?title=${encodeURIComponent(e.title)}&type=${t}${e.year ? `&year=${e.year}` : ''}&auto=1`); closeCtx(); }}>
-				{pm ? p('▶ Watch') : '▶ Watch'}
+				{pm ? p('Watch') : 'Watch'}
 			</button>
 			<button type="button" onclick={() => { goto(`/entry/${ctxMenu!.entry.id}?edit=1`); closeCtx(); }}>
 				{pm ? p('Edit') : 'Edit'}
@@ -535,11 +535,11 @@
 			<hr />
 			{#if ctxMenu.entry.status !== 'completed'}
 				<button type="button" onclick={ctxMarkCompleted}>
-					✓ {pm ? p('Mark completed') : 'Mark completed'}
+					{pm ? p('Mark completed') : 'Mark completed'}
 				</button>
 			{/if}
 			<button type="button" onclick={ctxRewatch}>
-				↻ {pm ? p('Rewatched +1') : 'Rewatched +1'}
+				{pm ? p('Rewatched +1') : 'Rewatched +1'}
 			</button>
 			{#if canList(listKey)}<button type="button" onclick={() => addCtxToList(listKey)}>Add to a list…</button>{/if}
 			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
@@ -559,7 +559,7 @@
 	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
 		<button type="button" onclick={() => { goto(resumeHref(cwCtx!.item)); closeCwCtx(); }}>
-			▶ {cwCtx.item.needsRelease ? 'Choose release' : pm ? p('Resume') : 'Resume'}
+			{cwCtx.item.needsRelease ? 'Choose release' : pm ? p('Resume') : 'Resume'}
 		</button>
 		<button type="button" onclick={() => { toggleHideFromFriends(cwCtx!.item.title); closeCwCtx(); }}>
 			{cwHidden ? 'Show to friends' : 'Hide from friends'}
@@ -569,11 +569,11 @@
 			<!-- A sports replay: nothing to mark in the library. -->
 		{:else if cwCtx.item.entryId && cwCtx.item.entryStatus === 'completed'}
 			<button type="button" onclick={() => { markRewatched(cwCtx!.item.entryId!, cwCtx!.item.title, cwCtx!.item.type); closeCwCtx(); }}>
-				↻ {pm ? p('Rewatched +1') : 'Rewatched +1'}
+				{pm ? p('Rewatched +1') : 'Rewatched +1'}
 			</button>
 		{:else}
 			<button type="button" onclick={() => { markCompleted(cwCtx!.item.entryId, cwCtx!.item.title, cwCtx!.item.type, cwCtx!.item.posterUrl); closeCwCtx(); }}>
-				✓ {pm ? p('Mark completed') : 'Mark completed'}
+				{pm ? p('Mark completed') : 'Mark completed'}
 			</button>
 		{/if}
 		{#if cwCtx.item.entryId}
@@ -929,52 +929,4 @@
 		background: var(--accent);
 	}
 
-	.ctx-backdrop {
-		position: fixed;
-		inset: 0;
-		z-index: 900;
-	}
-
-	.ctx-menu {
-		position: fixed;
-		z-index: 901;
-		min-width: 180px;
-		background: var(--surface-2, #1e1e1e);
-		border: 1px solid var(--rule, #333);
-		border-radius: 8px;
-		padding: 4px 0;
-		box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
-	}
-
-	.ctx-menu button {
-		display: block;
-		width: 100%;
-		padding: 8px 14px;
-		border: none;
-		background: none;
-		color: var(--ink, #eee);
-		font-size: 0.85rem;
-		text-align: left;
-		cursor: pointer;
-	}
-
-	.ctx-menu button:hover {
-		background: var(--accent);
-		color: var(--accent-ink, #fff);
-	}
-
-	.ctx-menu hr {
-		border: none;
-		border-top: 1px solid var(--rule, #333);
-		margin: 4px 0;
-	}
-
-	.ctx-danger {
-		color: var(--danger, #c33) !important;
-	}
-
-	.ctx-danger:hover {
-		background: var(--danger, #c33) !important;
-		color: #fff !important;
-	}
 </style>
