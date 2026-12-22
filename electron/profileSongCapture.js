@@ -169,3 +169,34 @@
 		}
 	};
 })();
+
+/*
+ * The hidden prefetcher must never change the quality remembered by the user's YouTube window.
+ * It shares persist:youtube and profileMusic's hurry() asks the player for the smallest picture
+ * (tiny/144p), which YouTube writes back into this localStorage entry. Keep the value from before
+ * this page told it anything, put it back at once, and drop a tiny left behind by the old bug.
+ */
+(function () {
+	if (window.__catalogSongQuality || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+	const KEY = 'yt-player-quality';
+	let remembered;
+	try {
+		remembered = localStorage.getItem(KEY);
+		if (remembered !== null && /tiny/i.test(remembered)) {
+			remembered = null;
+			localStorage.removeItem(KEY);
+		}
+	} catch {
+		return;
+	}
+	function restore() {
+		try {
+			if (localStorage.getItem(KEY) === remembered) return;
+			if (remembered === null) localStorage.removeItem(KEY);
+			else localStorage.setItem(KEY, remembered);
+		} catch {}
+	}
+	window.__catalogSongQuality = { restore };
+	restore();
+	setInterval(restore, 100);
+})();

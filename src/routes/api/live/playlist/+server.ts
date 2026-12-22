@@ -61,19 +61,13 @@ export const GET: RequestHandler = async ({ url }) => {
 		if (answer.status !== 200) return error(answer.status, answer.text);
 		return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
 	}
-	// DaddyLive's rebuilt player gives some channels direct MP4 media, not HLS. Send every
-	// caller to the direct stream (and let its HEAD say 200/204 for the desktop player).
-	const daddy = await liveLink(id).catch(() => null);
-	if (daddy?.direct) {
-		if (url.searchParams.get('check') === '1') return new Response(null, { status: 204 });
-		return new Response(null, { status: 302, headers: { Location: `/api/live/direct?ch=${id}`, 'Cache-Control': 'no-store' } });
-	}
 	// ?check=1: only whether the channel is on (Live TV's "Check which are on"), no pieces fetched ahead.
 	if (url.searchParams.get('check') === '1') {
 		const checked = await playlistOf(id, false);
 		return new Response(null, { status: checked.status === 200 ? 204 : 502 });
 	}
 	const answer = await sharedPlaylist(id);
+	if (answer.redirect) return new Response(null, { status: 302, headers: { Location: answer.redirect, 'Cache-Control': 'no-store' } });
 	if (answer.status !== 200) return error(answer.status, answer.text);
 	return new Response(answer.text, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
 };
@@ -83,7 +77,7 @@ export const GET: RequestHandler = async ({ url }) => {
  * download of each piece for all of them). It also means one channel's trouble moves it to the
  * next player server once, not once per screen.
  */
-type Answer = { status: number; text: string };
+type Answer = { status: number; text: string; redirect?: string };
 const SHARED_MS = 2000;
 const recent = new Map<number, { at: number; answer: Promise<Answer> }>();
 
@@ -113,11 +107,16 @@ const get = (address: string, headers: Record<string, string>) => fetch(address,
 async function fromItsSource(id: number, ahead = true): Promise<Answer | null> {
 	let link = await liveLink(id);
 	if (!link) return failed(id, 'no link');
+	// DaddyLive's rebuilt player gives some channels direct MP4 media, not HLS: hand the caller
+	// to /api/live/direct so it can stream it (and its HEAD says 200/204 for the player).
+	if (link.direct) return { status: 200, text: '', redirect: `/api/live/direct?ch=${id}` };
 	let resp = await get(link.url, link.headers);
-	// Its token ran out early, or it was refused: a new one, once.
+	// Its token ran out early, or the player server was refused: try the next player server once.
 	if (!resp?.ok) {
+		liveTrouble(id);
 		link = await liveLink(id, true);
 		if (!link) return failed(id, `playlist ${resp?.status ?? 'no answer'}, then no fresh link`);
+		if (link.direct) return { status: 200, text: '', redirect: `/api/live/direct?ch=${id}` };
 		resp = await get(link.url, link.headers);
 	}
 	if (!resp?.ok) return failed(id, `playlist ${resp?.status ?? 'no answer'} twice`);

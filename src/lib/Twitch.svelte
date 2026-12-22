@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+	import Chevron from '$lib/Chevron.svelte';
 	import { onMount, untrack } from 'svelte';
 	import BackBar from './BackBar.svelte';
 	import NoAdsMark from './NoAdsMark.svelte';
@@ -24,7 +26,7 @@
 	let tabs = $state<{id:number; title:string; loading:boolean}[]>([]);
 	let active = $state(0), sequence = 0;
 	let at = $state<{x:number;y:number} | null>(null), items = $state<MenuItem[]>([]);
-	type Guest = HTMLElement & { canGoBack(): boolean; goBack(): void; canGoForward(): boolean; goForward(): void; reload(): void; getURL(): string };
+	type Guest = HTMLElement & { canGoBack(): boolean; goBack(): void; canGoForward(): boolean; goForward(): void; reload(): void; getURL(): string; executeJavaScript(code: string, userGesture?: boolean): Promise<unknown> };
 	const views = new Map<number, Guest>();
 	const pending = new Map<number, string>();
 
@@ -67,6 +69,19 @@
 		views.set(id, view);
 		host.append(view);
 		return { destroy() { views.delete(id); view.remove(); } };
+	}
+	/** Turn Twitch's own playing video into Chromium's native PiP window. */
+	function toggleGuestPiP() {
+		const view = views.get(active);
+		if (!view) return;
+		const script = `(() => {
+			const video = [...document.querySelectorAll('video')].find(v => !v.paused && v.readyState > 0) || document.querySelector('video');
+			if (!video) return false;
+			if (document.pictureInPictureElement) return document.exitPictureInPicture().then(() => false).catch(() => false);
+			if (typeof video.requestPictureInPicture !== 'function') return false;
+			return video.requestPictureInPicture().then(() => true).catch(() => false);
+		})()`;
+		void view.executeJavaScript(script, true).catch(() => {});
 	}
 	function open() {
 		if (desktop) {
@@ -144,15 +159,17 @@
 						<button role="tab" aria-selected={active === tab.id} class="name" title={tab.title} onclick={() => active = tab.id} oncontextmenu={e => options(e, tab.id)}>
 							<i class="dot" class:busy={tab.loading} aria-hidden="true"></i>{tab.title}
 						</button>
-						<button class="x" aria-label={'Close ' + tab.title} onclick={() => close(tab.id)}>×</button>
+						<button class="x" aria-label={'Close ' + tab.title} onclick={() => close(tab.id)}><Icon name="x" size={14} /></button>
 					</span>
 				{/each}
-				<button class="plus" aria-label="New Twitch tab" title="New tab" onclick={() => add()}>+</button>
+				<button class="plus" aria-label="New Twitch tab" title="New tab" onclick={() => add()}><Icon name="plus" size={16} /></button>
 			</div>
 			<div class="tools">
-				<button aria-label="Back" title="Back" onclick={() => { const v = views.get(active); if (v?.canGoBack()) v.goBack(); }}>‹</button>
-				<button aria-label="Forward" title="Forward" onclick={() => { const v = views.get(active); if (v?.canGoForward()) v.goForward(); }}>›</button>
-				<button aria-label="Reload" title="Reload" onclick={() => views.get(active)?.reload()}>⟳</button>
+				<button aria-label="Back" title="Back" onclick={() => { const v = views.get(active); if (v?.canGoBack()) v.goBack(); }}><Chevron dir="left" size={18} /></button>
+				<button aria-label="Forward" title="Forward" onclick={() => { const v = views.get(active); if (v?.canGoForward()) v.goForward(); }}><Chevron dir="right" size={18} /></button>
+				<button aria-label="Reload" title="Reload" onclick={() => views.get(active)?.reload()}><Icon name="refresh" size={16} /></button>
+				<button aria-label="Picture in picture" title="Picture in picture" onclick={toggleGuestPiP}><Icon name="pip" size={16} /></button>
+
 				<span class="badge"><NoAdsMark />No ads</span>
 			</div>
 		</nav>
@@ -182,8 +199,8 @@
 	.open:disabled { opacity:.6; cursor:default; }
 	.mark { width:112px; height:auto; filter:drop-shadow(0 10px 22px rgb(145 70 255 / 45%)); }
 	.open-words { font-size:1.9rem; font-weight:800; letter-spacing:-.01em; }
-	.no-ads, .badge { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:color-mix(in srgb,#9146ff 16%,transparent); color:color-mix(in srgb,#9146ff 75%,var(--ink)); font-size:.85rem; font-weight:700; }
-	.no-ads { gap:8px; margin-top:-4px; padding:6px 14px 6px 10px; background:#7040c8; color:#fff; font-size:.95rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; box-shadow:0 6px 18px -6px #9146ff; }
+	.no-ads, .badge { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:color-mix(in srgb,#9146ff 16%,transparent); color:color-mix(in srgb,#9146ff 75%,var(--ink)); font-size:var(--text-sm); font-weight:700; }
+	.no-ads { gap:8px; margin-top:-4px; padding:6px 14px 6px 10px; background:#7040c8; color:#fff; font-size:var(--text-md); font-weight:800; letter-spacing:.08em; text-transform:uppercase; box-shadow:0 6px 18px -6px #9146ff; }
 	.no-ads :global(svg) { width:26px; height:auto; }
 	.window { position:relative; display:flex; align-items:center; gap:14px; padding:14px 18px; border-radius:16px; border:1px solid var(--rule-firm); background:color-mix(in srgb,var(--surface) 70%,transparent); color:var(--ink); text-align:left; cursor:pointer; backdrop-filter:blur(12px); }
 	.window input { position:absolute; opacity:0; width:1px; height:1px; }
@@ -194,7 +211,7 @@
 	.window input:focus-visible + .track { outline:2px solid var(--accent); outline-offset:2px; }
 	.perks { display:grid; grid-template-columns:repeat(3,minmax(0,13rem)); gap:10px; margin:8px 0 0; padding:0; list-style:none; }
 	.perks li { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border-radius:14px; border:1px solid color-mix(in srgb,var(--ink) 10%,transparent); background:color-mix(in srgb,var(--surface) 72%,transparent); backdrop-filter:blur(12px); text-align:left; }
-	.perks strong { font-size:.9rem; } .perks span { color:var(--ink-soft); font-size:.8rem; line-height:1.35; }
+	.perks strong { font-size:var(--text-md); } .perks span { color:var(--ink-soft); font-size:var(--text-xs); line-height:1.35; }
 	.problem { max-width:28rem; color:var(--ink-soft); }
 	.workspace { display:flex; flex-direction:column; height:94vh; border-radius:14px; overflow:hidden; border:1px solid var(--rule); background:#0e0e10; }
 	.detached { position:fixed; inset:0; z-index:1000; height:100vh; border-radius:0; border:0; }
@@ -205,17 +222,17 @@
 	.tab:hover { background:#26262c; }
 	.tab.chosen { background:#0e0e10; box-shadow:inset 0 2px 0 #9146ff; }
 	.tab button { border:0; background:none; color:inherit; cursor:pointer; }
-	.name { display:flex; align-items:center; gap:8px; flex:1; min-width:0; padding:9px 4px 9px 12px; font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+	.name { display:flex; align-items:center; gap:8px; flex:1; min-width:0; padding:9px 4px 9px 12px; font-size:var(--text-sm); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
 	.dot { flex:none; width:8px; height:8px; border-radius:50%; background:#9146ff; }
 	.dot.busy { background:transparent; border:2px solid #9146ff; border-right-color:transparent; animation:spin .8s linear infinite; }
 	@keyframes spin { to { transform:rotate(360deg); } }
-	.tab .x { padding:4px 9px; margin-right:4px; border-radius:6px; font-size:1rem; line-height:1; color:#adadb8; }
+	.tab .x { padding:4px 9px; margin-right:4px; border-radius:6px; font-size:var(--text-md); line-height:1; color:#adadb8; }
 	.tab .x:hover { background:#3a3a3d; color:#fff; }
-	.plus { flex:none; width:30px; height:30px; margin:0 0 4px 4px; border-radius:8px; border:0; background:#26262c; color:#efeff1; font-size:1.1rem; cursor:pointer; }
+	.plus { flex:none; width:30px; height:30px; margin:0 0 4px 4px; border-radius:8px; border:0; background:#26262c; color:#efeff1; font-size:var(--text-lg); cursor:pointer; }
 	.plus:hover, .tools button:hover { background:#3a3a3d; }
 	.tools { display:flex; align-items:center; gap:4px; padding-bottom:4px; }
-	.tools button { width:30px; height:30px; border-radius:8px; border:0; background:transparent; color:#efeff1; font-size:1.05rem; cursor:pointer; }
-	.badge { margin-left:6px; background:rgb(145 70 255 / 22%); color:#bf94ff; font-size:.75rem; }
+	.tools button { width:30px; height:30px; border-radius:8px; border:0; background:transparent; color:#efeff1; font-size:var(--text-lg); cursor:pointer; }
+	.badge { margin-left:6px; background:rgb(145 70 255 / 22%); color:#bf94ff; font-size:var(--text-xs); }
 	.guest { display:flex; flex:1; min-height:0; } .guest[hidden] { display:none; }
 	@media (max-width:760px) { .perks { grid-template-columns:1fr; width:min(100%,22rem); } .open { padding:28px 34px 22px; } .mark { width:88px; } .open-words { font-size:1.5rem; } }
 	@media (prefers-reduced-motion: reduce) { .column, .dot.busy { animation:none; } }

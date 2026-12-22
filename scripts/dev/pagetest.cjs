@@ -17,7 +17,7 @@ const start = src.indexOf('function fromSourcesList(html)');
 const end = src.indexOf('\n}\n', start) + 2;
 const fromSourcesList = new Function(src.slice(start, end) + '\nreturn fromSourcesList;')();
 (async () => {
-	const r = await fetch('https://www.febbox.com/file/player', {
+	const r = await fetch('https://www.febcloud.com/file/player', {
 		method: 'POST',
 		headers: {
 			Cookie: token,
@@ -31,7 +31,7 @@ const fromSourcesList = new Function(src.slice(start, end) + '\nreturn fromSourc
 	const s = performance.now();
 	const url = fromSourcesList(html);
 	console.log('reader found:', url.slice(0, 100), `(${(performance.now() - s).toFixed(1)} ms)`);
-	const m = await fetch(url, { headers: { Referer: 'https://www.febbox.com/' } });
+	const m = await fetch(url, { headers: { Referer: 'https://www.febcloud.com/' } });
 	const body = await m.text();
 	console.log('link works:', m.status, body.includes('#EXT-X-STREAM-INF'), (body.match(/RESOLUTION=\d+x\d+/g) || []).join(' '));
 	// And the refusal check, on a refusal.

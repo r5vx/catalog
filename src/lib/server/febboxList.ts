@@ -73,7 +73,7 @@ function askPage(url: string, headers: Record<string, string>): Promise<Record<s
 }
 
 function refused(answer: Record<string, unknown> | null): void {
-	noteRefusal('www.febbox.com', '/file/file_share_list', answer ? `answered: ${answer.msg ?? answer.code ?? 'no file list'}` : 'refused (Cloudflare check or too many)');
+	noteRefusal('www.febcloud.com', '/file/file_share_list', answer ? `answered: ${answer.msg ?? answer.code ?? 'no file list'}` : 'refused (Cloudflare check or too many)');
 	restingUntil = Math.max(restingUntil, Date.now() + rest);
 	rest = Math.min(LONGEST_REST, rest * 2);
 }
@@ -91,7 +91,7 @@ export function febboxListing(shareKey: string, parentId: number, headers: Recor
 		// A folder comes 50 files at a time (Black Clover's season 1 has 170): every page, in turn.
 		for (let page = 1; page <= 20; page++) {
 			const answer = await askPage(
-				`https://www.febbox.com/file/file_share_list?share_key=${shareKey}&pwd=&parent_id=${parentId}&page=${page}`,
+				`https://www.febcloud.com/file/file_share_list?share_key=${shareKey}&pwd=&parent_id=${parentId}&page=${page}`,
 				headers
 			);
 			const files = answer && answer !== 'resting' ? (answer.data as { file_list?: unknown } | undefined)?.file_list : undefined;

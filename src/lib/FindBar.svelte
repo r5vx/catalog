@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Find in a note (Ctrl+F, or the toolbar's magnifier): every match is highlighted, the
 	 * current one stronger, with "3 of 12" and up/down. Enter goes to the next match, Shift+Enter
@@ -210,13 +211,13 @@
 			{#if query}{matches.length ? `${current + 1} of ${matches.length}` : 'None'}{/if}
 		</span>
 		<button type="button" title="Previous (Shift+Enter)" aria-label="Previous match" disabled={!matches.length} onclick={() => step(-1)}>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 10 8 5.5 12.5 10" /></svg>
+			<Icon name="chevron-up" size={14} />
 		</button>
 		<button type="button" title="Next (Enter)" aria-label="Next match" disabled={!matches.length} onclick={() => step(1)}>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6" /></svg>
+			<Icon name="chevron-down" size={14} />
 		</button>
 		<button type="button" title="Close (Esc)" aria-label="Close" onclick={close}>
-			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+			<Icon name="x" size={14} />
 		</button>
 		{#if onreplace}
 			<div class="replace">
@@ -241,7 +242,7 @@
 	/* Top right of the window, like a browser's find bar. */
 	.find {
 		position: fixed;
-		top: 14px;
+		top: calc(var(--titlebar-h, 0px) + 14px);
 		right: 18px;
 		z-index: 60;
 		display: flex;
@@ -262,7 +263,7 @@
 		background: none;
 		padding: 4px 2px;
 		color: var(--ink);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	input:focus {
@@ -294,7 +295,7 @@
 
 	.count {
 		min-width: 58px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		text-align: right;
 		padding-right: 6px;
@@ -321,14 +322,6 @@
 	button:disabled {
 		opacity: 0.4;
 		cursor: default;
-	}
-
-	svg path {
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.7;
-		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 
 	@media (max-width: 600px) {

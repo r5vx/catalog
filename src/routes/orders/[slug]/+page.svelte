@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { page } from '$app/state';
@@ -316,7 +317,7 @@
 		class:is-extra={item.extra}
 		oncontextmenu={(e) => onItemMenu(e, item)}
 	>
-		<span class="dot" aria-hidden="true">{item.status === 'watched' ? '✓' : ''}</span>
+		<span class="dot" aria-hidden="true">{#if item.status === 'watched'}<Icon name="check" size="1em" />{/if}</span>
 		<a href={hrefOf(item)} class="t-card">
 			<span class="num tabular">{numbers.get(item.key) ?? ''}</span>
 			<div class="t-poster">
@@ -350,7 +351,7 @@
 				{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{/if}
 				{#if numbers.get(item.key)}<span class="tile-num tabular">{numbers.get(item.key)}</span>{/if}
 				<MoreButton onopen={(e) => onItemMenu(e, item)} />
-				{#if item.status === 'watched'}<span class="tile-check" aria-label="Watched">✓</span>{/if}
+				{#if item.status === 'watched'}<span class="tile-check" aria-label="Watched"><Icon name="check" size="1em" /></span>{/if}
 				{#if item.key === next?.key}<span class="tile-next">Up next</span>{/if}
 				{#if item.extra}<span class="tile-extra">{KIND_LABEL[item.kind]}</span>{/if}
 				{#if item.skipped}<span class="tile-extra">Skipped</span>{/if}
@@ -450,18 +451,18 @@
 
 <style>
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		display: inline-block;
 		margin-bottom: 10px;
 	}
 
 	.small {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.eyebrow {
 		margin: 0;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.09em;
 		text-transform: uppercase;
@@ -571,7 +572,7 @@
 		display: grid;
 		place-items: center;
 		font-weight: 700;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 
 	/* ---------------------------------------------- up next */
@@ -611,7 +612,7 @@
 	}
 
 	.un-body h2 {
-		font-size: 1.35rem;
+		font-size: var(--text-xl);
 		margin: 0;
 	}
 
@@ -631,7 +632,7 @@
 
 	.overview {
 		margin-top: 6px !important;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		max-width: 70ch;
 		display: -webkit-box;
@@ -691,7 +692,7 @@
 		border: none;
 		background: var(--surface);
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -710,7 +711,7 @@
 		max-width: 100%;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -723,7 +724,7 @@
 
 	.status {
 		flex: none;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 3px 8px;
 		border-radius: 999px;
@@ -744,7 +745,7 @@
 	}
 
 	.chip {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
@@ -819,7 +820,7 @@
 		padding: 3px 10px;
 		display: inline-block;
 		font-family: var(--body);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		letter-spacing: 0.05em;
 		color: var(--ink-soft);
@@ -909,7 +910,7 @@
 		width: 1.8em;
 		flex: none;
 		text-align: right;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 700;
 		color: var(--ink-faint);
 	}
@@ -939,12 +940,12 @@
 
 	.title {
 		font-weight: 600;
-		font-size: 0.97rem;
+		font-size: var(--text-md);
 		overflow-wrap: anywhere;
 	}
 
 	.meta {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.t-badges {
@@ -1026,7 +1027,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 70%);
 		color: #fff;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		text-align: center;
 	}
@@ -1050,7 +1051,7 @@
 		bottom: 0;
 		padding: 4px;
 		text-align: center;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
@@ -1069,17 +1070,17 @@
 	.tile-title {
 		margin-top: 4px;
 		font-weight: 600;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		line-height: 1.25;
 		overflow-wrap: anywhere;
 	}
 
 	.tile-meta {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 	}
 
 	.coming {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 30px 0 12px;
 	}
 

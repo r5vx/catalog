@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	/** PIN lock: one card with its state, and the PIN box (to set, change or remove it). */
@@ -9,7 +10,7 @@
 <section class="card">
 	<div class="head">
 		<span class="lock" class:on={data.pinSet} aria-hidden="true">
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" />{#if data.pinSet}<path d="M8 11V8a4 4 0 0 1 8 0v3" />{:else}<path d="M8 11V8a4 4 0 0 1 7.5-2" />{/if}</svg>
+			<Icon name={data.pinSet ? 'lock' : 'lock-open'} />
 		</span>
 		<div class="words">
 			<h2>PIN lock <span class="state" class:good={data.pinSet}>{data.pinSet ? 'On' : 'Off'}</span></h2>
@@ -77,7 +78,7 @@
 		color: var(--accent);
 	}
 
-	.lock svg {
+	.lock :global(svg) {
 		width: 28px;
 		height: 28px;
 	}
@@ -93,7 +94,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.state {
@@ -104,7 +105,7 @@
 		border-radius: 999px;
 		background: var(--surface-2);
 		color: var(--ink-soft);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 
@@ -116,7 +117,7 @@
 	.muted {
 		margin: 0;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.row {
@@ -149,7 +150,7 @@
 		height: 44px;
 		padding: 0 20px;
 		border-radius: 999px;
-		font: 600 0.9rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -167,16 +168,16 @@
 	}
 
 	.danger {
-		border: 1px solid color-mix(in srgb, #e5484d 60%, transparent);
+		border: 1px solid color-mix(in srgb, var(--danger) 60%, transparent);
 		background: none;
-		color: #e5484d;
+		color: var(--danger);
 	}
 
 	.msg {
 		margin: 0;
 		border-radius: 12px;
 		padding: 9px 13px;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {

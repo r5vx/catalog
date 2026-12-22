@@ -106,7 +106,7 @@
 		border-radius: 100px;
 		border: 1px solid var(--rule);
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.subtab:hover {
@@ -132,7 +132,7 @@
 	}
 
 	.n {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		opacity: 0.65;
 	}
 

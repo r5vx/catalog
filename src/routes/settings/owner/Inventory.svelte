@@ -117,8 +117,7 @@
 	function eligibleLabel(source: string, asked: number | null): string {
 		const t = report?.titles;
 		if (!t) return '';
-		if (source === 'Animegg') return 'selected OVA episodes only';
-		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'Fanyme' || source === 'AnimeSuge') {
+		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'Fanyme' || source === 'Animegg' || source === 'AnimeSuge') {
 			const denom = Math.max(t.eligibleAnime ?? 0, asked ?? 0);
 			return denom ? `of ${nf(denom)} anime` : '';
 		}
@@ -479,7 +478,7 @@
 	}
 
 	.tile-name {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -490,7 +489,7 @@
 	}
 
 	.tile-state {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 	}
 
 	.tile-state.on {
@@ -575,7 +574,7 @@
 	table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	th,
@@ -588,7 +587,7 @@
 
 	th {
 		font-weight: 600;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -620,7 +619,7 @@
 
 	h3 {
 		margin: 0.4rem 0 0;
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	details summary {

@@ -14,7 +14,7 @@ export type SourceCheck = {
 	tmdb?: string;
 	name: string;
 	state: 'checking' | 'yes' | 'no' | 'listed' | 'skipped' | 'refused' | 'unanswered';
-	reason?: 'rate limited' | 'timeout' | 'load failed' | 'host timed out (522)' | 'playlist unavailable' | 'video refused' | 'verification required' | 'unsupported API' | 'Cloudflare check failed' | 'video unavailable';
+	reason?: 'rate limited' | 'timeout' | 'no answer' | 'load failed' | 'host timed out (522)' | 'playlist unavailable' | 'video refused' | 'verification required' | 'unsupported API' | 'Cloudflare check failed' | 'video unavailable';
 };
 
 export function watchableSource(source: SourceCheck) {

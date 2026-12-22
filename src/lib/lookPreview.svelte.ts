@@ -13,6 +13,8 @@ export type PreviewedLook = {
 	accent?: string;
 	customTheme?: CustomTheme | null;
 	look?: Partial<Look> | null;
+	titleBar?: boolean;
+	titleBarColor?: string;
 	/** Their background and logo (src/lib/lookPictures.ts): null = none; left out = their Catalog doesn't send them, yours shows. */
 	background?: Background | null;
 	logo?: Logo | null;

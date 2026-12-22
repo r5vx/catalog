@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
+	import Icon from '$lib/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	let {
@@ -158,7 +159,7 @@
 	}
 
 	.masthead-eyebrow {
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.2em;
 		text-transform: uppercase;
@@ -310,7 +311,7 @@
 	}
 	.masthead-badge {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
@@ -404,7 +405,7 @@
 		margin-bottom: 18px;
 	}
 	.browse-layout :global(.browse-filter-label) {
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
@@ -416,7 +417,7 @@
 	}
 
 	.browse-layout :global(.shelf h2) {
-		font-size: 1.02rem;
+		font-size: var(--text-lg);
 		margin: 0 0 14px;
 	}
 
@@ -468,7 +469,7 @@
 		border: 1px dashed var(--rule-firm);
 		display: grid;
 		place-items: center;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		color: var(--ink-soft);
 		cursor: pointer;

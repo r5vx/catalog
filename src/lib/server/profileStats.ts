@@ -70,12 +70,40 @@ export const tasteOf = (genre: string) => (NOT_A_TASTE.has(genre) ? '' : (SERIES
 
 type Row = Dated & { id: number; title: string; key: string; year: number | null; rating: number | null };
 
-export function libraryStats(hidden: (title: string, key: string) => boolean = () => false, now = new Date()): ProfileStats {
+/**
+ * Which titles are counted. `finished`: only what's been seen all the way through, which is what
+ * the meeting point counts for friends (cloud/src/worker.js WATCHED). `started`: everything but
+ * Want to watch, for your own profile, so a show you're partway through and have rated shows on its tiles.
+ */
+export type Scope = 'finished' | 'started';
+const inScope = (scope: Scope) => (scope === 'started' ? "status != 'planned'" : `status IN ${WATCHED_SQL}`);
+
+/** The four tiles at the top of a profile (watched, films, shows, rated), from the library itself. */
+export function libraryCounts(hidden: (title: string, key: string) => boolean = () => false, scope: Scope = 'finished') {
+	const rows = (
+		db
+			.prepare(
+				`SELECT e.title, e.source || ':' || COALESCE(e.source_id, e.id) AS key, e.source_id AS sourceId, e.rating, c.slug AS category
+				 FROM entries e LEFT JOIN categories c ON c.id = e.category_id WHERE ${inScope(scope).replace('status', 'e.status')}`
+			)
+			.all() as { title: string; key: string; sourceId: string | null; rating: number | null; category: string | null }[]
+	).filter((r) => !hidden(r.title, r.key));
+	const film = (r: (typeof rows)[number]) => r.category === 'movies' || (r.category === 'anime' && Boolean(r.sourceId?.startsWith('movie:')));
+	const films = rows.filter(film).length;
+	return {
+		total: rows.length,
+		films,
+		shows: rows.filter((r) => !film(r) && r.category).length,
+		rated: rows.filter((r) => r.rating !== null && Number.isFinite(r.rating)).length
+	};
+}
+
+export function libraryStats(hidden: (title: string, key: string) => boolean = () => false, now = new Date(), scope: Scope = 'finished'): ProfileStats {
 	const rows = (
 		db
 			.prepare(
 				`SELECT id, title, source || ':' || COALESCE(source_id, id) AS key, year, rating, finished_on AS finished, watched_at AS watched, created_at AS added
-				 FROM entries WHERE status IN ${WATCHED_SQL}`
+				 FROM entries WHERE ${inScope(scope)}`
 			)
 			.all() as Row[]
 	).filter((r) => !hidden(r.title, r.key));

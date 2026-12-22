@@ -2,8 +2,7 @@ type Copy = { source?: string; shareKey?: string; burnedIn?: boolean };
 export const youtubeCopy = (f: Copy) => f.shareKey?.startsWith('channel:') === true || /^YouTube(?: ·|$)/.test(f.source ?? '');
 /** Legacy listings and resume records can still contain site-only keys. */
 export function nativeCopy(file: Copy) {
-	return file.source !== 'Animegg'
-		&& !/^(?:animegg|anipm-beta|hydrahd-alfa|hydrahd-hydra1):/.test(file.shareKey ?? '');
+	return !/^(?:anipm-beta|hydrahd-alfa|hydrahd-hydra1):/.test(file.shareKey ?? '');
 }
 
 export function ordinaryCopies<T extends Copy>(files: T[]) {
@@ -31,7 +30,8 @@ export function mergeLateEpisodes<T extends EpisodeRow>(rows: T[], fresh: T[], p
 		const existing = row.specialKey ? byRelease.get(row.specialKey) : bySlot.get(key);
 		const files = row.files.filter(file => {
 			const source = file.shareKey?.startsWith('channel:') ? 'YouTube' : file.source;
-			return nativeCopy(file) && source && pending.includes(source)
+			// "Other sources": a provisional list (Showbox's own folder) waiting for every other source.
+			return nativeCopy(file) && source && (pending.includes('Other sources') || pending.includes(source))
 				&& !existing?.files.some(f => f.fid === file.fid && f.shareKey === file.shareKey);
 		});
 		if (!files.length) continue;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 
 	type User = {
@@ -286,7 +287,7 @@
 					<li>
 						<span>{entry.name}</span>
 						<button type="button" aria-label={`Remove ${entry.name}`} onclick={() => removeFromWhitelist(entry.name)}>
-							<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+							<Icon name="x" size={12} />
 						</button>
 					</li>
 				{/each}
@@ -308,7 +309,7 @@
 
 	h3 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	.top {
@@ -339,7 +340,7 @@
 		background: var(--sunk);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.chips {
@@ -358,13 +359,13 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
 	.chips button span {
 		color: var(--ink-faint);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.chips button.on {
@@ -479,7 +480,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		color: var(--ink-soft);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 	}
 
 	.tag.warn {
@@ -512,7 +513,7 @@
 		padding: 0;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -534,7 +535,7 @@
 		background: var(--sunk);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color-scheme: light dark;
 	}
 
@@ -548,7 +549,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -592,7 +593,7 @@
 		border: 1px solid var(--rule);
 		border-radius: 999px;
 		background: var(--sunk);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	.wl-list button {

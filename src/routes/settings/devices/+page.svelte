@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Settings → TV and phones: Catalog on other screens, and the PIN they're asked for.
 	 * Three pages until 2026-11-14 (Watch on TV, Phones, Privacy); now three device cards at the
@@ -63,11 +64,11 @@
 		>
 			<span class="icon" aria-hidden="true">
 				{#if t.id === 'tv'}
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
+					<Icon name="monitor" />
 				{:else if t.id === 'phones'}
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
+					<Icon name="smartphone" />
 				{:else}
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+					<Icon name="lock" />
 				{/if}
 			</span>
 			<span class="words">
@@ -134,7 +135,7 @@
 		color: var(--accent);
 	}
 
-	.icon svg {
+	.icon :global(svg) {
 		width: 24px;
 		height: 24px;
 	}
@@ -147,14 +148,14 @@
 	}
 
 	.words strong {
-		font-size: 1rem;
+		font-size: var(--text-md);
 	}
 
 	.state {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		line-height: 1.3;
 		color: var(--ink-faint);
 	}

@@ -54,7 +54,7 @@
 		border-radius: var(--radius);
 		padding: 11px 15px;
 		margin-bottom: 18px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.what {
@@ -69,6 +69,6 @@
 
 	.actions .btn {
 		padding: 5px 11px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 </style>

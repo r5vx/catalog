@@ -158,7 +158,7 @@
 
 <style>
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		display: inline-block;
 		margin-bottom: 10px;
 	}
@@ -176,7 +176,7 @@
 		border-radius: var(--radius);
 		color: var(--warn);
 		font-weight: 600;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.deleted-actions {
@@ -185,7 +185,7 @@
 	}
 
 	.dates {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 0 0 8px;
 	}
 
@@ -227,7 +227,7 @@
 
 	.gate .muted {
 		margin: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.pin-form {
@@ -247,7 +247,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 		width: 100%;
 	}
 
@@ -285,7 +285,7 @@
 	}
 
 	.locked-row .muted {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.btn-quiet {
@@ -301,7 +301,7 @@
 	}
 
 	.hint {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 

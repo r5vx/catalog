@@ -20,7 +20,7 @@ export type Sharpness = { mbps: number; height: number; from: 'played' | 'measur
 // ("2": the ones before were measured from a film's first 24 s, far too low for most, 2026-12-14.)
 const keyFor = (copy: string) => `copy-sharpness2|${copy}`;
 const minutesKey = (copy: string) => `copy-minutes|${copy}`;
-const FEBBOX_HEADERS = { Referer: 'https://www.febbox.com/', Origin: 'https://www.febbox.com' };
+const FEBBOX_HEADERS = { Referer: 'https://www.febcloud.com/', Origin: 'https://www.febcloud.com' };
 
 /** How long a measured copy runs, in minutes: used to tell one cut of a film from another by length. */
 export function keptMinutes(key: string): number {
@@ -63,7 +63,7 @@ async function get(url: string, timeout = 20_000): Promise<Response> {
 	const signal = AbortSignal.timeout(timeout);
 	if (url.startsWith('/')) return ownFetch(/[?&]whole=1/.test(url) ? url : `${url}${url.includes('?') ? '&' : '?'}whole=1`, { signal });
 	const host = new URL(url).host;
-	const own = /(^|\.)(shegu\.net|febbox\.com)$/.test(host) ? FEBBOX_HEADERS : {};
+	const own = /(^|\.)(shegu\.net|feb(?:box|cloud)\.com)$/.test(host) ? FEBBOX_HEADERS : {};
 	return fetch(url, { headers: own, signal });
 }
 
@@ -98,7 +98,7 @@ async function rangeOf(url: string, start: number, end: number): Promise<{ bytes
 	if (url.startsWith('/')) response = await ownFetch(url, { headers: { Range: range }, signal });
 	else {
 		const host = new URL(url).host;
-		const own = /(^|\.)(shegu\.net|febbox\.com)$/.test(host) ? FEBBOX_HEADERS : {};
+		const own = /(^|\.)(shegu\.net|feb(?:box|cloud)\.com)$/.test(host) ? FEBBOX_HEADERS : {};
 		response = await fetch(url, { headers: { ...own, Range: range }, signal });
 	}
 	const bytes = Buffer.from(await response.arrayBuffer());

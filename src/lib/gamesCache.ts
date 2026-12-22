@@ -25,7 +25,8 @@ export function gamesCache<T>(name: string, valid: (value: T) => boolean) {
 	};
 }
 
-export const scoresCache = gamesCache<LeaderboardAnswer>('scores', (value) =>
+// New storage key: older builds cached everyone's global board under the previous name.
+export const scoresCache = gamesCache<LeaderboardAnswer>('friends-scores-v2', (value) =>
 	typeof value.online === 'boolean' && Array.isArray(value.friends) && !value.error
 );
 

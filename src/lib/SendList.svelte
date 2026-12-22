@@ -4,6 +4,7 @@
 	which is the switch at the bottom. They always see the list as it is now.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 	import Avatar from '$lib/Avatar.svelte';
 	import Switch from '$lib/Switch.svelte';
@@ -124,7 +125,7 @@
 			<p class="send-what" data-no-translate>{list.name}</p>
 		</div>
 		<button type="button" class="send-close" aria-label="Close" onclick={onclose}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+			<Icon name="x" size={16} strokeWidth={2.6} />
 		</button>
 	</header>
 
@@ -149,7 +150,7 @@
 						<button type="button" class="send-friend" class:on aria-pressed={on} onclick={() => pick(friend)}>
 							<Avatar id={friend.id} name={friend.name} rev={friend.avatar} size={34} />
 							<span class="send-name" data-no-translate>{friend.name}</span>
-							<span class="send-tick" aria-hidden="true">{#if on}<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>
+							<span class="send-tick" aria-hidden="true">{#if on}<Icon name="check" size={12} strokeWidth={3.4} />{/if}</span>
 						</button>
 						{#if friend.sentAt}
 							<span class="send-has">Has it</span>
@@ -215,27 +216,18 @@
 		min-width: 0;
 	}
 	h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 	p {
 		margin: 0;
 	}
 	.send-what {
 		margin-top: 3px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 		overflow-wrap: anywhere;
 	}
 
-	svg {
-		width: 16px;
-		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2.6;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
 	.send-close {
 		flex: none;
 		display: grid;
@@ -319,14 +311,14 @@
 		background: var(--accent);
 		color: var(--accent-ink);
 	}
-	.send-tick svg {
+	.send-tick :global(svg) {
 		width: 12px;
 		height: 12px;
 		stroke-width: 3.4;
 	}
 
 	.send-has {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--good);
 		font-weight: 600;
 	}
@@ -335,7 +327,7 @@
 		border: 0;
 		background: none;
 		font: inherit;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		cursor: pointer;
 	}
@@ -360,7 +352,7 @@
 	}
 
 	.send-note {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 	}
 	form + .send-note {

@@ -19,12 +19,15 @@ export const GET: RequestHandler = async ({ url }) => {
 	const alt = url.searchParams.get('alt') ?? '';
 	if ((source !== 'tmdb' && source !== 'anilist') || !id || !title) error(400, 'Which show?');
 
-	const show = await showSeasons(source, id, title).catch(() => null);
+	// Seasons and the same-name check are independent TMDB questions: ask both at once.
+	const [show, dated] = await Promise.all([
+		showSeasons(source, id, title).catch(() => null),
+		ambiguousRelease(title, 'tv', String(year ?? '')).catch(() => false)
+	]);
 	if (!show?.seasons.length) return json({ show: null });
 
 	// Where it was left: Continue Watching, under either of its names.
 	const names = [title, alt].filter(Boolean).map((n) => n.toLowerCase());
-	const dated = await ambiguousRelease(title, 'tv', String(year ?? ''));
 	const continuing = continueWatchingList().find((item) => item.type === 'tv' && progressMatches(item.title, names, year, dated, item.releaseYear)) ?? null;
 
 	// (-1 when nothing's being watched: 0 is Specials now, and the page opened on them, 2026-11-15.)

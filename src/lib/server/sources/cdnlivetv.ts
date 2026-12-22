@@ -109,8 +109,9 @@ export async function cdnSchedule(): Promise<LiveGame[]> {
 	if (scheduled && Date.now() - scheduled.at < SCHEDULE_KEEP) return current(scheduled.games);
 	if (scheduled) {
 		scheduling ??= fetchSchedule().finally(() => (scheduling = null));
-		const games = current(scheduled.games);
-		if (games.length) return games;
+		// Answer with what's kept at once; even an empty current list (all old games ended) must
+		// not hold the guide or /api/live/game for the whole fetch timeout.
+		return current(scheduled.games);
 	}
 	await (scheduling ??= fetchSchedule().finally(() => (scheduling = null)));
 	return current((scheduled as { games: LiveGame[] } | null)?.games ?? []);

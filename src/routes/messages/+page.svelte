@@ -274,7 +274,7 @@
 	}
 
 	.last {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -286,7 +286,7 @@
 		border-radius: 10px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		line-height: 20px;
 		text-align: center;
@@ -373,7 +373,7 @@
 	}
 
 	.small {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.link {
@@ -382,7 +382,7 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		text-decoration: underline;
 	}

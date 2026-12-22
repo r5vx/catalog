@@ -58,11 +58,11 @@
 	}
 
 	.page :global(h2) {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		margin: 1.2em 0 0.4em;
 	}
 	.page :global(h3) {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 1.1em 0 0.35em;
 	}
 	.page :global(p) {

@@ -20,6 +20,7 @@
 	import { rankAnimeNames, searchWords } from '$lib/gameSearch';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
 	import type { PageData } from './$types';
 
@@ -517,6 +518,7 @@
 					<span class="stat"><strong>{displayStreak}</strong> {daily ? 'day streak' : 'streak'}</span>
 					{#if !daily && !multipleChoice}<span class="stat" title="3 for the first guess, 2 for the second, 1 for the third"><strong>{score}</strong> score</span>{/if}
 					{#if displayBest}<span class="stat faint">best {displayBest}</span>{/if}
+					<FriendTopScore board={`${daily ? 'anisong-day|easy' : `anisong|${level}`}|${mode}`} best={displayBest} />
 				</div>
 				<VolumeSlider {player} />
 			</div>

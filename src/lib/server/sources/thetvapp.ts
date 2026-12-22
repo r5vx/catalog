@@ -121,8 +121,8 @@ export async function tvAppSchedule(): Promise<LiveGame[]> {
 	if (scheduled && Date.now() - scheduled.at < SCHEDULE_KEEP) return current(scheduled.games);
 	if (scheduled) {
 		scheduling ??= fetchSchedule().finally(() => (scheduling = null));
-		const games = current(scheduled.games);
-		if (games.length) return games;
+		// Answer at once with what's kept; never wait the full fetch for a stale empty list.
+		return current(scheduled.games);
 	}
 	await (scheduling ??= fetchSchedule().finally(() => (scheduling = null)));
 	return current((scheduled as { games: LiveGame[] } | null)?.games ?? []);

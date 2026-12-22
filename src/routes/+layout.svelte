@@ -12,7 +12,6 @@
 	import RatePrompt from '$lib/RatePrompt.svelte';
 	import SideNav from '$lib/SideNav.svelte';
 	import TopNav from '$lib/TopNav.svelte';
-	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import WatchPlayer from '$lib/WatchPlayer.svelte';
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import ChatOverlay from '$lib/ChatOverlay.svelte';
@@ -21,7 +20,6 @@
 	import { navigating, page } from '$app/state';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { rememberBeforeSettings } from '$lib/nav';
-	import { preloadLive } from '$lib/live';
 	import { preloadSettings } from '$lib/settingsCache';
 	import { onMount, untrack } from 'svelte';
 	import { tellAllMySongs } from '$lib/mySong';
@@ -40,6 +38,7 @@
 	import { backgroundsStill, gameSceneFor, hasScene } from '$lib/themeScenes';
 	import ContextMenu, { menuAt } from '$lib/ContextMenu.svelte';
 	import { applyCustomTheme } from '$lib/customTheme';
+	import { colorOf, isBarColor, titleBarBridge, titleBarInk, titleBarState } from '$lib/titleBar.svelte';
 	import { backgroundPreview } from '$lib/backgroundPreview.svelte';
 	import { profileBackdrop } from '$lib/profileBackdrop.svelte';
 	import { lookPreview } from '$lib/lookPreview.svelte';
@@ -70,6 +69,8 @@
 					accent: preview.accent,
 					customTheme: preview.customTheme,
 					look: preview.look,
+					titleBar: preview.titleBar,
+					titleBarColor: preview.titleBarColor,
 					// Their background and logo, copied onto this computer (left out when their Catalog doesn't send them).
 					...(preview.ownerId && preview.background !== undefined ? { ownerId: preview.ownerId, background: preview.background } : {}),
 					...(preview.ownerId && preview.logo !== undefined ? { ownerId: preview.ownerId, logo: preview.logo } : {})
@@ -342,13 +343,13 @@
 		}).catch(() => {});
 	});
 
+	// Settings is small and opened often, so it's still fetched ahead for everyone. Live TV is not:
+	// its guide alone is 227 KB and over a second of the server's time, and fetching it on every
+	// page meant paying that while looking at the library, a title or Settings (2026-12-19). It's
+	// fetched when the Live TV tab is pointed at or tabbed to instead (src/lib/SectionNav.svelte).
 	onMount(() => {
-		const t1 = setTimeout(() => void preloadLive(), 800);
-		const t2 = setTimeout(() => void preloadSettings(false), 400);
-		return () => {
-			clearTimeout(t1);
-			clearTimeout(t2);
-		};
+		const t = setTimeout(() => void preloadSettings(false), 400);
+		return () => clearTimeout(t);
 	});
 
 	// Opening Settings from anywhere: remember the page and scroll position to go back to.
@@ -374,6 +375,52 @@
 		// The Custom theme's own colours (Settings → Personalization → Theme), or none.
 		const custom = preview ? (preview.customTheme ?? null) : (data?.customTheme ?? null);
 		applyCustomTheme(t === 'custom' ? custom : null);
+	});
+	// The desktop window's title bar in the theme's colors, when asked to (Settings → Personalization → Layout):
+	// the window says whether it was opened with one, and gets the colors again whenever the theme changes.
+	let bar = $state<{ height: number } | null>(null);
+	let barTitle = $state('Catalog');
+	/** A custom #rrggbb bar colour (a previewed friend's, or yours), or empty to follow the theme's --paper / --ink. */
+	const barColor = $derived(
+		preview
+			? (isBarColor(preview.titleBarColor) ? preview.titleBarColor : '')
+			: (isBarColor(data?.titleBarColor) ? data.titleBarColor : '')
+	);
+	$effect(() => {
+		const bridge = titleBarBridge();
+		if (!bridge) return;
+		// (The window puts has-titlebar on the page as it loads, so nothing jumps; this makes it certain.)
+		bridge
+			.titleBarInfo()
+			.then((info) => {
+				bar = info.drawn ? { height: info.height } : null;
+				document.documentElement.classList.toggle('has-titlebar', info.drawn);
+			})
+			.catch(() => {});
+	});
+	$effect(() => {
+		if (!bar) return;
+		const follow = () => (barTitle = document.title || 'Catalog');
+		follow();
+		const watcher = new MutationObserver(follow);
+		watcher.observe(document.head, { childList: true, subtree: true, characterData: true });
+		return () => watcher.disconnect();
+	});
+	$effect(() => {
+		const bridge = titleBarBridge();
+		if (!bridge) return;
+		void (preview ? preview.theme : data?.theme);
+		void (preview ? preview.customTheme : data?.customTheme);
+		void (preview ? preview.titleBar : data?.titleBar);
+		const on = Boolean(preview ? preview.titleBar ?? data?.titleBar : data?.titleBar);
+		const custom = barColor;
+		// (After the effect above has put the theme on the page.)
+		queueMicrotask(() => {
+			bridge
+				.titleBar(on ? { on, color: custom || colorOf('--paper'), symbol: custom ? titleBarInk(custom) : colorOf('--ink') } : { on: false })
+				.then((answer) => (titleBarState.restart = answer.restart))
+				.catch(() => {});
+		});
 	});
 	// Fonts, text size, corners, poster size and motion (Settings → Personalization, look.ts).
 	$effect(() => {
@@ -438,19 +485,19 @@
 {#if sceneTheme}
 	<ThemeScene theme={sceneTheme} />
 {/if}
+{#if bar}
+	<!-- The window's title bar, drawn here (the buttons at its right are Windows'): drag it to move the window. -->
+	<div class="titlebar" aria-hidden="true" style:background={barColor || undefined} style:color={barColor ? titleBarInk(barColor) : undefined}>
+		<img src="/icon.png" alt="" width="16" height="16" />
+		<span>{barTitle}</span>
+	</div>
+{/if}
 {#if sideNav}
 	<div style={accentCss}><SideNav /></div>
-	<!-- Sidebar mode keeps only the compact top-right shortcuts, never the full section bar. -->
-	<nav class="side-quick-actions" aria-label="Quick actions" style={accentCss}>
-		<a class="btn action-chip" href="/browse">Browse</a>
-		<a class="btn action-chip" href="/entry/new">+ Add</a>
-		<a class="btn action-chip" href="/settings">Settings</a>
-		<MyProfileButton />
-	</nav>
 {:else if !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)}
 	<div style={accentCss}><TopNav wide={!!data?.wideLayout} /></div>
 {/if}
-<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
+<div class="app" class:wide={data?.wideLayout} class:beside-nav={sideNav} class:bare class:has-top-nav={!sideNav && !onWatch && !bare && !/^\/tv(\/|$)/.test(page.url.pathname)} style={accentCss}>
 	<!-- Shows a click was heard while the next page loads; hidden for quick ones. -->
 	{#if navigating.to}
 		<div class="nav-progress" aria-hidden="true"></div>
@@ -635,7 +682,7 @@
 
 .player-crashed {
 		position: fixed;
-		inset: 0;
+		inset: var(--titlebar-h, 0px) 0 0 0;
 		z-index: 100;
 		display: grid;
 		place-content: center;
@@ -663,7 +710,7 @@
 
 	.nav-progress {
 		position: fixed;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		left: 0;
 		height: 3px;
 		width: 100%;
@@ -700,7 +747,7 @@
 		border: 1px solid var(--accent);
 		box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
 		backdrop-filter: blur(12px);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		color: var(--ink);
 		white-space: nowrap;
 	}
@@ -710,7 +757,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font: 600 0.8rem/1 var(--font-ui);
+		font: 600 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.look-preview-bar .lp-exit {
@@ -719,7 +766,7 @@
 		border-radius: 999px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 500 0.8rem/1 var(--font-ui);
+		font: 500 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.look-preview-bar .lp-exit:hover { color: var(--ink); border-color: var(--ink-soft); }
@@ -735,21 +782,4 @@
 		}
 	}
 
-	.side-quick-actions {
-		position: fixed;
-		top: 12px;
-		inset-inline-end: 16px;
-		z-index: 65;
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		padding: 5px;
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--paper) 84%, transparent);
-		backdrop-filter: blur(12px);
-		box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
-	}
-	@media (max-width: 900px) {
-		.side-quick-actions { display: none; }
-	}
 </style>

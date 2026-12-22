@@ -32,9 +32,10 @@ import {
 	type ShowboxResult
 } from './showbox';
 import { getOrderCache, saveOrderCache } from './db/queries';
+import { animeggSeriesFiles } from './sources/animegg';
 import { animeggFiles } from '../animegg';
 import { noAnswerSince } from './noAnswer';
-import { aniwaveFiles, animeSeriesStarts, episodesBefore, hianimeFiles, allanimeFiles, kaaFiles, anipmFiles, animesugeFiles, fanymeFiles, type AnimeCopies } from './sources';
+import { aniwaveFiles, animeSeriesStarts, episodesBefore, hianimeFiles, kaaFiles, anipmFiles, animesugeFiles, fanymeFiles, anidreamFiles, type AnimeCopies } from './sources';
 import { arrangeSpecials, specialsAtTheEnd } from './sources/specials';
 import { vidriftCopies } from './sources/vidrift';
 import { archiveSeriesFiles } from './sources/archive';
@@ -553,7 +554,7 @@ export async function combineEpisodes(
 
 		const companions = mainShowboxId ? await timed(timing, 'showbox-companions', () => findCompanions(mainTitle, mainShowboxId, show, main)) : [];
 		const listings = companions.map((companion) =>
-			timed(timing, 'febbox-companion-list', () => listEpisodes(`https://www.febbox.com/share/${companion.shareKey}`))
+			timed(timing, 'febbox-companion-list', () => listEpisodes(`https://www.febcloud.com/share/${companion.shareKey}`))
 				.then((value) => ({ value }), (error: unknown) => ({ error }))
 		);
 		let companionRefused = false;
@@ -779,18 +780,19 @@ export async function combineEpisodes(
 				pending(source)();
 				return new Map<string, never>();
 			};
-			const [hianime, all, kickass, anipmRaw, animesugeRaw, fanyme] = await Promise.all([
+			const [hianime, kickass, anipmRaw, animesugeRaw, fanyme, anidream, animeggSeries] = await Promise.all([
 				timed(timing, 'hianime-list', () => hianimeFiles(show, mainTitle, listed, wait, pending('HiAnime'))).catch(failed('HiAnime')),
-				timed(timing, 'allanime-list', () => allanimeFiles(show, mainTitle, wait, pending('AllAnime'))).catch(failed('AllAnime')),
 				found.kickass,
 				timed(timing, 'anipm-list', () => anipmFiles(show, mainTitle, wait, pending('AniPM'))).catch(failed('AniPM')),
 				timed(timing, 'animesuge-list', () => animesugeFiles(show, mainTitle, wait, pending('AnimeSuge'))).catch(failed('AnimeSuge')),
-				timed(timing, 'fanyme-list', () => fanymeFiles(show, mainTitle, wait, pending('Fanyme'))).catch(failed('Fanyme'))
+				timed(timing, 'fanyme-list', () => fanymeFiles(show, mainTitle, wait, pending('Fanyme'))).catch(failed('Fanyme')),
+				timed(timing, 'anidream-list', () => anidreamFiles(show, mainTitle, wait, pending('AniDream'))).catch(failed('AniDream')),
+				timed(timing, 'animegg-list', () => animeggSeriesFiles(show, mainTitle, wait, pending('Animegg'))).catch(failed('Animegg'))
 			]);
 			if (found.kickassPending()) pending('KickAssAnime')();
 			// The specials first (sources/specials.ts): each site may leave one out, or be the only one
 			// with it, and has its own name for it.
-			const listings = [kickass, anipmRaw, animesugeRaw, fanyme, all, animeggFiles(show.id)];
+			const listings = [kickass, anipmRaw, animesugeRaw, fanyme, anidream, animeggSeries.size ? animeggSeries : animeggFiles(show.id)];
 			const listedSpecials = episodes.filter(e => e.season === 0);
 			const arranged = await timed(timing, 'anime-specials', () => arrangeSpecials(
 				show, listings,

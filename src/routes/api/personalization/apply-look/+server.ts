@@ -44,6 +44,8 @@ export const POST: RequestHandler = async ({ request }) => {
 		accent?: string;
 		customTheme?: Record<string, string> | null;
 		look?: Record<string, unknown> | null;
+		titleBar?: boolean;
+		titleBarColor?: string | null;
 		ownerId?: string;
 		background?: { dim?: number; blur?: number; fit?: unknown } | null;
 		logo?: { kind?: string; words?: string; dot?: string; size?: number; x?: number; y?: number } | null;
@@ -60,6 +62,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (body.customTheme && typeof body.customTheme === 'object') {
 		patch.customTheme = JSON.stringify(body.customTheme);
 	}
+	if (typeof body.titleBar === 'boolean') patch.titleBar = body.titleBar ? '1' : '0';
+	if (body.titleBarColor === null || body.titleBarColor === '') patch.titleBarColor = undefined;
+	else if (typeof body.titleBarColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.titleBarColor)) patch.titleBarColor = body.titleBarColor.toLowerCase();
 	if (body.look && typeof body.look === 'object') {
 		const prev = readSettings().look;
 		let merged: Record<string, unknown> = {};

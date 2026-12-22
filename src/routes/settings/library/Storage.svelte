@@ -1,5 +1,9 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { enhance } from '$app/forms';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import SettingRow from '$lib/SettingRow.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -16,6 +20,15 @@
 	const measuring = $derived(resolved === null);
 	/** What counts towards the limit: everything that can be had again. */
 	const kept = $derived(r.previews + r.subtitles + r.lookups + r.appCache);
+
+	let limitForm: HTMLFormElement | undefined = $state();
+	let downloadsForm: HTMLFormElement | undefined = $state();
+	let songsForm: HTMLFormElement | undefined = $state();
+	/** Sent once the pick is in the form. */
+	async function send(form: HTMLFormElement | undefined) {
+		await tick();
+		form?.requestSubmit();
+	}
 
 	/** Each kind's own share of the limit. */
 	const shareOf = (kind: keyof typeof data.shares) => r.limitMb * 1024 * 1024 * data.shares[kind];
@@ -45,16 +58,10 @@
 			<li class="total"><span>Altogether</span><span></span><b class="tabular">{size(kept)} <span class="of faint">of {r.limitMb >= 1000 ? `${r.limitMb / 1000} GB` : `${r.limitMb} MB`}</span></b></li>
 		</ul>
 
-		<form method="POST" action="?/limit" use:enhance class="limit">
-			<label class="field">
-				<span>Keep at most</span>
-				<select name="mb" value={String(r.limitMb)} onchange={(e) => e.currentTarget.form?.requestSubmit()}>
-					{#each data.limits as limit (limit.mb)}
-						<option value={String(limit.mb)}>{limit.label}</option>
-					{/each}
-				</select>
-			</label>
-			<p class="faint hint">When it's full, the oldest goes first.</p>
+		<form method="POST" action="?/limit" use:enhance bind:this={limitForm} class="setting-list">
+			<SettingRow title="Keep at most" hint="When it's full, the oldest goes first.">
+				<SelectMenu align="right" name="mb" ariaLabel="Keep at most" value={String(r.limitMb)} options={data.limits.map((limit) => ({ value: String(limit.mb), label: limit.label }))} onchange={() => send(limitForm)} />
+			</SettingRow>
 		</form>
 
 		<form method="POST" action="?/clear" use:enhance>
@@ -68,16 +75,10 @@
 		<ul class="sizes">
 			<li><span>7Movies and Movy</span><span class="faint">the episodes playing on every screen and the next ones, deleted 6 hours after</span><b class="tabular">{size(r.downloadsAhead)} <span class="of faint">of {data.downloadLimitGb} GB</span></b></li>
 		</ul>
-		<form method="POST" action="?/downloads" use:enhance class="limit">
-			<label class="field">
-				<span>Keep at most</span>
-				<select name="gb" value={String(data.downloadLimitGb)} onchange={(e) => e.currentTarget.form?.requestSubmit()}>
-					{#each data.downloadLimits as gb (gb)}
-						<option value={String(gb)}>{gb} GB</option>
-					{/each}
-				</select>
-			</label>
-			<p class="faint hint">About 0.5 to 2 GB an episode. Always leaves 5 GB free on the disk.</p>
+		<form method="POST" action="?/downloads" use:enhance bind:this={downloadsForm} class="setting-list">
+			<SettingRow title="Keep at most" hint="About 0.5 to 2 GB an episode. Always leaves 5 GB free on the disk.">
+				<SelectMenu align="right" name="gb" ariaLabel="Keep at most" value={String(data.downloadLimitGb)} options={data.downloadLimits.map((gb) => ({ value: String(gb), label: `${gb} GB` }))} onchange={() => send(downloadsForm)} />
+			</SettingRow>
 		</form>
 	</section>
 
@@ -86,13 +87,9 @@
 		<ul class="sizes">
 			<li><span>Songs kept</span><span class="faint">yours{data.songs.friends ? ' and your friends\'' : ''}, so they start at once</span><b class="tabular">{size(data.songs.bytes)} <span class="of faint">{data.songs.count} {data.songs.count === 1 ? 'song' : 'songs'}</span></b></li>
 		</ul>
-		<form method="POST" action="?/friendSongs" use:enhance class="limit">
+		<form method="POST" action="?/friendSongs" use:enhance bind:this={songsForm} class="setting-list">
 			<input type="hidden" name="on" value={data.songs.friends ? '0' : '1'} />
-			<label class="check">
-				<input type="checkbox" checked={data.songs.friends} onchange={(e) => e.currentTarget.form?.requestSubmit()} />
-				<span>Keep friends' songs on this computer</span>
-			</label>
-			<p class="faint hint">About 4 MB a song, up to 10 minutes each. Off: a friend's song plays from YouTube when you open their profile, a little slower to start. Your own is always kept.</p>
+			<SettingToggle title="Keep friends' songs on this computer" hint="Songs take about 4 MB each, up to 10 minutes long. When off, a friend's song plays from YouTube when you open their profile, a little slower to start. Your own is always kept." checked={data.songs.friends} onchange={() => songsForm?.requestSubmit()} />
 		</form>
 	</section>
 
@@ -106,12 +103,6 @@
 </div>
 
 <style>
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		cursor: pointer;
-	}
 	.sections {
 		display: flex;
 		flex-direction: column;
@@ -134,11 +125,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -158,7 +149,7 @@
 		align-items: baseline;
 		padding: 10px 0;
 		border-bottom: 1px solid var(--rule);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.sizes li > span:first-child {
@@ -170,7 +161,7 @@
 	.sizes li > .faint {
 		grid-column: 1;
 		grid-row: 2;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.sizes li > b {
@@ -183,7 +174,7 @@
 
 	.of {
 		font-weight: 400;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.sizes .total {
@@ -195,28 +186,9 @@
 		grid-row: 1;
 	}
 
-	.limit {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-		max-width: 260px;
-	}
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		font-size: 0.85rem;
-	}
-
-	.hint {
-		font-size: 0.82rem;
-		margin: 0;
-	}
-
 	.done {
 		margin-left: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	@media (max-width: 520px) {

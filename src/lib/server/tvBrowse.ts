@@ -60,7 +60,7 @@ export function browseFor(cat: string) {
 	const library = tvLibrary().filter((item) => item.category === cat);
 	const byKind = Promise.all(
 		GENRES[cat].map(([genre, label]) =>
-			browseShelves(cat, 'popular', undefined, { genre, sort: 'popularity' })
+			browseShelves(cat, 'popular', undefined, { genre })
 				.then((shelves) => shelves.map((shelf) => ({ ...shelf, label })))
 				.catch(() => [])
 		)

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+	import Caret from '$lib/Caret.svelte';
+	import { dropdownKeys } from '$lib/menuKeys';
 	export interface SelectOption {
 		value: string;
 		label: string;
@@ -11,7 +14,10 @@
 		id = undefined,
 		fullWidth = false,
 		direction = 'down',
-		onchange
+		align = 'left',
+		disabled = false,
+		name = undefined,
+		onchange = () => {}
 	}: {
 		options: readonly SelectOption[];
 		value?: string;
@@ -19,11 +25,24 @@
 		id?: string;
 		fullWidth?: boolean;
 		direction?: 'down' | 'up';
-		onchange: (next: string) => void;
+		/** Which edge of the button the list lines up with: `right` for a button at the right of a row. */
+		align?: 'left' | 'right';
+		disabled?: boolean;
+		/** Sends the picked value with the form it's in, under this name. */
+		name?: string;
+		onchange?: (next: string) => void;
 	} = $props();
 
+	const listId = $props.id();
 	let open = $state(false);
 	let wrap: HTMLDivElement | undefined = $state();
+
+	/** What the form sends: the pick just made, before the page's own value has caught up. */
+	let sent = $state<string | null>(null);
+	$effect(() => {
+		void value;
+		sent = null;
+	});
 
 	const currentLabel = $derived(
 		options.find((o) => o.value === value)?.label ?? options[0]?.label ?? ''
@@ -31,7 +50,9 @@
 
 	function pick(next: string) {
 		open = false;
-		if (next !== value) onchange(next);
+		if (next === value) return;
+		sent = next;
+		onchange(next);
 	}
 
 	$effect(() => {
@@ -39,41 +60,50 @@
 		const onDown = (e: PointerEvent) => {
 			if (wrap && !wrap.contains(e.target as Node)) open = false;
 		};
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') open = false;
-		};
 		window.addEventListener('pointerdown', onDown, true);
-		window.addEventListener('keydown', onKey);
-		return () => {
-			window.removeEventListener('pointerdown', onDown, true);
-			window.removeEventListener('keydown', onKey);
-		};
+		return () => window.removeEventListener('pointerdown', onDown, true);
 	});
+
+	/** Opens upwards by itself when there's no room under it, and starts at the picked one in a long list. */
+	let up = $state(false);
+	function settle(list: HTMLElement) {
+		const box = list.getBoundingClientRect();
+		const button = wrap?.getBoundingClientRect();
+		if (button && box.bottom > window.innerHeight - 8 && button.top > box.height + 12) up = true;
+		const picked = list.querySelector<HTMLElement>('[aria-selected="true"]');
+		if (picked) list.scrollTop = picked.offsetTop - list.clientHeight / 2 + picked.offsetHeight / 2;
+	}
 </script>
 
-<div class="select-menu" class:full={fullWidth} bind:this={wrap}>
+<div class="select-menu" class:full={fullWidth} bind:this={wrap} use:dropdownKeys={{ open, set: (on) => (open = on) }}>
+	{#if name}<input type="hidden" {name} value={sent ?? value} />{/if}
 	<button
 		{id}
 		type="button"
-		class="select-trigger"
-		aria-label={ariaLabel}
+		class="dropdown-trigger select-trigger"
+		{disabled}
+		role="combobox"
+		aria-label={ariaLabel || undefined}
+		aria-controls={listId}
 		aria-haspopup="listbox"
 		aria-expanded={open}
 		onclick={(e) => {
 			e.stopPropagation();
+			up = false;
 			open = !open;
 		}}
 	>
 		<span class="select-label">{currentLabel}</span>
-		<span class="select-caret" class:open aria-hidden="true">▾</span>
+		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
-		<div class="select-list" class:up={direction === 'up'} role="listbox" aria-label={ariaLabel}>
+		<div class="select-list" class:up={direction === 'up' || up} class:right={align === 'right'} role="listbox" id={listId} aria-label={ariaLabel || undefined} use:settle>
 			{#each options as opt (opt.value)}
 				<button
 					type="button"
 					role="option"
+					tabindex="-1"
 					class="select-opt"
 					class:active={opt.value === value}
 					aria-selected={opt.value === value}
@@ -83,7 +113,7 @@
 					}}
 				>
 					<span>{opt.label}</span>
-					{#if opt.value === value}<span class="select-check" aria-hidden="true">✓</span>{/if}
+					{#if opt.value === value}<span class="select-check" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}
 				</button>
 			{/each}
 		</div>
@@ -99,61 +129,34 @@
 		display: block;
 		width: 100%;
 	}
-	.select-trigger {
-		display: inline-flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-		height: 38px;
-		box-sizing: border-box;
-		padding: 0 12px;
-		border-radius: var(--radius-sm, 8px);
-		border: 1px solid var(--rule);
-		background: var(--surface);
-		color: var(--ink);
-		font: inherit;
-		font-size: 0.9rem;
-		cursor: pointer;
-		white-space: nowrap;
-		transition: border-color 140ms, background 140ms;
-	}
 	.select-menu.full .select-trigger {
 		width: 100%;
-	}
-	.select-trigger:hover {
-		border-color: var(--line-strong);
-		background: var(--surface-2, var(--surface));
 	}
 	.select-label {
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.select-caret {
-		font-size: 0.78em;
-		color: var(--ink-faint);
-		transition: transform 140ms;
-		flex: 0 0 auto;
-	}
-	.select-caret.open {
-		transform: rotate(180deg);
-	}
 	.select-list {
-	position: absolute;
-	top: calc(100% + 4px);
-	inset-inline-start: 0;
+		position: absolute;
+		top: calc(100% + 4px);
+		inset-inline-start: 0;
 		min-width: 100%;
 		max-width: min(320px, 85vw);
 		max-height: min(320px, 55vh);
 		overflow-y: auto;
 		padding: 4px;
 		border-radius: var(--radius-sm, 10px);
-		border: 1px solid var(--line-strong);
+		border: 1px solid var(--rule-firm);
 		background: var(--surface);
 		box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 		z-index: 60;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.select-list.right {
+		inset-inline-start: auto;
+		inset-inline-end: 0;
 	}
 	.select-list.up {
 		top: auto;
@@ -171,13 +174,13 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
-	text-align: start;
+		font-size: var(--text-sm);
+		text-align: start;
 		cursor: pointer;
 		white-space: nowrap;
 	}
 	.select-opt:hover {
-		background: color-mix(in srgb, var(--ink) 8%, transparent);
+		background: var(--hover);
 		color: var(--ink);
 	}
 	.select-opt.active {
@@ -187,7 +190,6 @@
 	}
 	.select-check {
 		color: var(--accent);
-		font-size: 0.85em;
 		flex: 0 0 auto;
 	}
 </style>

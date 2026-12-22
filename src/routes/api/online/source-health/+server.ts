@@ -62,9 +62,9 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: 'https://animesuge.cz/' }
 	},
 	KickAssAnime: {
-		url: 'https://kaa.lt/api/show/naruto-f3cf',
+		url: 'https://kaa.al/api/show/naruto-f3cf',
 		expect: 'json',
-		headers: { Accept: 'application/json', Origin: 'https://kaa.lt', Referer: 'https://kaa.lt/' }
+		headers: { Accept: 'application/json', Origin: 'https://kaa.al', Referer: 'https://kaa.al/' }
 	},
 	Plex: {
 		url: 'https://plex.tv/api/v2/ping',

@@ -127,7 +127,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--ink-soft);
 		text-decoration: none;
@@ -157,7 +157,7 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 4px 14px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 	}
 

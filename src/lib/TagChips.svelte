@@ -59,7 +59,7 @@
 <style>
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -78,7 +78,7 @@
 
 	.chip {
 		display: inline-block;
-		font-size: 0.79rem;
+		font-size: var(--text-xs);
 		line-height: 1.4;
 		padding: 3px 10px;
 		border-radius: 100px;

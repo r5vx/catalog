@@ -1,11 +1,13 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, untrack, tick } from 'svelte';
+	import { askOnce } from '$lib/askOnce';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import StyledName from '$lib/StyledName.svelte';
 	import Switch from '$lib/Switch.svelte';
-	import type { NameStyle } from '$lib/nameStyle';
+	import { nameIsDark, readNameStyle, type NameStyle } from '$lib/nameStyle';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { wording } from '$lib/altText';
 	import { together, startRoom, joinRoom, leaveRoom, rejoinKeptRoom, alongChanged } from '$lib/watchTogether.svelte';
@@ -156,7 +158,8 @@
 	onMount(() => {
 		load();
 		rejoinKeptRoom();
-		fetch('/api/online?light=1')
+		// The chat overlay opens with the same question at the same moment: one of them asks.
+		askOnce('/api/online?light=1')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((status) => (switches = status?.switches ?? null))
 			.catch(() => {});
@@ -419,15 +422,15 @@
 			</div>
 			<div class="tools">
 				<a class="tool secondary" href="/messages">
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v11H9.5L5 20v-3.5H4z" /></svg>
+					<Icon name="message-square" />
 					<span>{t('Messages')}</span>
 					{#if chat.unread}<span class="badge">{chat.unread}</span>{/if}
 				</a>
 				<button type="button" class="tool icon" class:turning={refreshing} onclick={refresh} disabled={refreshing} title={t('Refresh')} aria-label={t('Refresh')}>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.3 6.1M20 5v6.5h-6.5" /></svg>
+					<Icon name="rotate-cw" />
 				</button>
 				<button type="button" class="tool primary" class:open={adding} onclick={openAdding} aria-expanded={adding}>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+					<Icon name="plus" />
 					<span>{t('Add a friend')}</span>
 				</button>
 			</div>
@@ -499,6 +502,8 @@
 			<ul class="cards">
 				{#each group.list as friend (friend.id)}
 					{@const watching = friend.watching}
+					{@const nameLook = readNameStyle(friend.nameStyle)}
+					{@const nameLifts = nameIsDark(nameLook) && !nameLook.outline}
 					<!-- Watching counts as online; no word from them (an older Catalog) counts as offline. -->
 					{@const dot = watching ? (friend.state && friend.state !== 'offline' ? friend.state : 'online') : (friend.state ?? 'offline')}
 					<!-- A click anywhere on the card (but its buttons) opens their profile; the picture and name are links too. -->
@@ -506,20 +511,20 @@
 					<!-- Their banner (set on their profile) fills the card, darkened so the words stay readable. -->
 					<li
 						class="card"
-						class:compact={!around(friend)}
 						class:live={Boolean(watching)}
+						class:has-banner={Boolean(friend.banner)}
+						style:background-image={friend.banner ? `url('/api/online/banner/${friend.id}?v=${friend.banner}')` : null}
 						oncontextmenu={(e) => friendMenu(e, friend)}
 						onclick={(e) => openProfile(e, friend)}
 					>
-						{#if around(friend)}<div class="cover" style:background-image={friend.banner ? `url('/api/online/banner/${friend.id}?v=${friend.banner}')` : null} aria-hidden="true"></div>{/if}
 						<div class="cardbody">
 							<div class="cardtop">
 								<a class="face" href="/friends/{friend.id}" aria-label="{friend.name}'s profile">
-									<Avatar id={friend.id} name={friend.name} rev={friend.avatar} size={around(friend) ? 48 : 38} />
+									<Avatar id={friend.id} name={friend.name} rev={friend.avatar} size={48} />
 									<span class="state-dot {dot}" title={t(STATE_WORDS[dot])}></span>
 								</a>
 								<div class="identity">
-									<a class="name" href="/friends/{friend.id}"><StyledName name={friend.name} look={friend.nameStyle ?? null} /></a>
+									<a class="name" class:name-lifted={nameLifts} href="/friends/{friend.id}"><StyledName name={friend.name} look={nameLook} /></a>
 									<span class="state">{t(STATE_WORDS[dot])}</span>
 								</div>
 								<div class="card-actions">
@@ -536,7 +541,7 @@
 											<button type="button" class="friend-btn quiet" onclick={() => openChat(friend)}>{t('Messages')}</button>
 										{/if}
 									{/if}
-									<button type="button" class="icon-action" onclick={(event) => { event.stopPropagation(); friendMenu(event, friend); }} title={t('More')} aria-label={t('More')} aria-haspopup="menu">⋯</button>
+									<button type="button" class="icon-action" onclick={(event) => { event.stopPropagation(); friendMenu(event, friend); }} title={t('More')} aria-label={t('More')} aria-haspopup="menu"><Icon name="more" size={16} /></button>
 								</div>
 							</div>
 							{#if around(friend) && watching}
@@ -651,7 +656,7 @@
 <style>
 	.off {
 		margin: 0 0 16px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.friends,
@@ -680,11 +685,11 @@
 		align-items: center;
 		gap: 6px 12px;
 		margin: 0;
-		font-size: 1.35rem;
+		font-size: var(--text-xl);
 	}
 
 	.together h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	h3 {
@@ -735,7 +740,7 @@
 		border-radius: 9px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		line-height: 18px;
 		text-align: center;
@@ -786,7 +791,7 @@
 		opacity: 0.55;
 		cursor: default;
 	}
-	.tool svg {
+	.tool :global(svg) {
 		width: 18px;
 		height: 18px;
 		fill: none;
@@ -795,7 +800,7 @@
 		stroke-linecap: round;
 		stroke-linejoin: round;
 	}
-	.tool.turning svg {
+	.tool.turning :global(svg) {
 		animation: turn 0.8s linear infinite;
 	}
 	@keyframes turn {
@@ -991,7 +996,7 @@
 	}
 
 	.name {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		color: var(--ink);
 		text-decoration: none;
@@ -1025,7 +1030,7 @@
 		align-items: baseline;
 		gap: 5px;
 		min-width: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		white-space: nowrap;
 	}
 	.now > * {
@@ -1093,7 +1098,7 @@
 		padding: 10px;
 		border-radius: var(--radius-sm);
 		background: var(--sunk);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.lines li {
@@ -1122,7 +1127,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px 14px;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.person {
@@ -1139,7 +1144,7 @@
 	}
 
 	.code {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		letter-spacing: 0.08em;
 	}
 
@@ -1149,7 +1154,7 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.link {
@@ -1158,7 +1163,7 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		text-decoration: underline;
 	}
@@ -1228,14 +1233,14 @@
 		cursor: pointer;
 		transition: background 0.14s ease, border-color 0.14s ease;
 	}
-	.tool svg { width: 16px; height: 16px; }
+	.tool :global(svg) { width: 16px; height: 16px; }
 	.tool:hover { border-color: var(--rule-firm); background: var(--surface-2); color: var(--ink); }
 	.tool.icon { width: 36px; padding: 0; color: var(--ink-soft); }
 	.tool.icon:hover { color: var(--ink); }
 	.tool.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 650; }
 	.tool.primary:hover { border-color: var(--accent); background: var(--accent); filter: brightness(1.06); }
 	.tool:disabled { opacity: 0.55; cursor: default; }
-	.tool.turning svg { animation: turn 0.8s linear infinite; }
+	.tool.turning :global(svg) { animation: turn 0.8s linear infinite; }
 
 	.friend-btn {
 		min-height: 34px;
@@ -1280,13 +1285,6 @@
 	}
 	.card:hover { border-color: var(--rule-firm); box-shadow: var(--shadow); }
 	.card.live { border-color: var(--rule); }
-	.cover {
-		height: 46px;
-		background-color: var(--surface-2);
-		background-size: cover;
-		background-position: center;
-		background-repeat: no-repeat;
-	}
 	.cardbody { padding: 0 14px 14px; }
 	.cardtop {
 		position: relative;
@@ -1339,16 +1337,70 @@
 	.now .now-title { color: var(--ink); font-weight: 600; }
 	.now .now-place { color: var(--ink-soft); }
 
-	/* Offline friends become compact rows: name and status stay, the noise goes. */
-	.card.compact { display: flex; align-items: center; min-height: 60px; }
-	.card.compact .cardbody { flex: 1; min-width: 0; padding: 0; }
-	.card.compact .cardtop { align-items: center; gap: 10px; margin-top: 0; padding: 9px 11px; min-height: 60px; box-sizing: border-box; }
-	.card.compact .identity { padding-bottom: 0; }
-	.card.compact .name { font-size: 0.84rem; font-weight: 600; }
-	.card.compact .state { color: var(--ink-faint); font-size: 0.68rem; }
-	.card.compact .state-dot { width: 11px; height: 11px; right: -1px; bottom: -1px; border-width: 2px; }
-	.card.compact .card-actions { padding-bottom: 0; }
-	.card.compact .icon-action { width: 28px; height: 28px; opacity: 0.85; }
-	.card.compact .icon-action:hover { opacity: 1; }
+	/* Every friend's banner fills the whole card again (offline too), with a dark reading
+	   gradient behind the picture, name and actions. */
+	.card {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		min-height: 124px;
+		padding: 12px 16px;
+		border-radius: var(--radius);
+		background: var(--sunk);
+	}
+	.card.has-banner {
+		background-size: cover;
+		background-position: center;
+		background-repeat: no-repeat;
+	}
+	.card.has-banner::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(90deg, rgb(0 0 0 / 86%) 0%, rgb(0 0 0 / 68%) 55%, rgb(0 0 0 / 48%) 100%);
+		pointer-events: none;
+	}
+	.cardbody {
+		position: relative;
+		z-index: 1;
+		flex: 1;
+		min-width: 0;
+		padding: 0;
+	}
+	.cardtop { align-items: center; margin-top: 0; }
+	.card .name { font-size: 1.05rem; }
+	.card.has-banner .name,
+	.card.has-banner .now,
+	.card.has-banner .now .now-title { color: #fff; }
+	.card.has-banner .state { color: rgb(255 255 255 / 82%); }
+	.card.has-banner .now .doing,
+	.card.has-banner .now .now-place { color: rgb(255 255 255 / 84%); }
+	.card.has-banner .name {
+		filter: drop-shadow(0 1px 1px rgb(0 0 0 / 95%)) drop-shadow(0 0 5px rgb(0 0 0 / 80%));
+	}
+	/* A dark custom name colour is turned into its light version on a banner (same hue, so its
+	   letters stay whole and readable over any picture) instead of a tight white halo, which
+	   hollowed out dark names. Names with an Outline picked keep exactly that edge. */
+	.card.has-banner .name.name-lifted {
+		filter: invert(1) hue-rotate(180deg) brightness(0.94) saturate(0.9)
+			drop-shadow(0 1px 1px rgb(0 0 0 / 95%)) drop-shadow(0 0 5px rgb(0 0 0 / 80%));
+	}
+	.card.has-banner .now {
+		text-shadow: 0 1px 2px rgb(0 0 0 / 95%), 0 0 6px rgb(0 0 0 / 70%);
+	}
+	.card.has-banner .state-dot { border-color: #222; }
+	.card.has-banner .friend-btn.quiet,
+	.card.has-banner .icon-action {
+		border-color: rgb(255 255 255 / 24%);
+		background: rgb(0 0 0 / 38%);
+		color: #fff;
+		backdrop-filter: blur(6px);
+	}
+	.card.has-banner .friend-btn.quiet:hover,
+	.card.has-banner .icon-action:hover {
+		border-color: rgb(255 255 255 / 45%);
+		background: rgb(0 0 0 / 55%);
+		color: #fff;
+	}
 
 </style>

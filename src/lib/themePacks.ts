@@ -6,8 +6,8 @@
  * the theme tokens follows. Here: the list for Settings, and each theme's accent, which wins over
  * the highlight color picked in Personalization while the theme is on.
  *
- * The fonts are free Google fonts in the same spirit, loaded by the @import at the top of
- * app.css. No game's logo, characters or art are used: the shapes are drawn here.
+ * The fonts are free Google fonts in the same spirit, asked for by the stylesheet links in
+ * src/app.html. No game's logo, characters or art are used: the shapes are drawn here.
  */
 export type ThemePack = {
 	value: string;

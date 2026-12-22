@@ -5,6 +5,7 @@
 	 * part of the sidebar with the others.
 	 */
 	import type { PageData } from './$types';
+	import GamesLeaderboard from '$lib/GamesLeaderboard.svelte';
 	import { ANIME_GAME_NAME } from '$lib/gameNames';
 	import { framePreviews, rememberFramePreviews } from '$lib/framePreviews.svelte';
 	import { isTv } from '$lib/tv';
@@ -93,6 +94,10 @@
 		</a>
 	{/each}
 </div>
+
+{#key data.leaderboard.profile}
+	<GamesLeaderboard {...data.leaderboard} />
+{/key}
 
 
 <style>

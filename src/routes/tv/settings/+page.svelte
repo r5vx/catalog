@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { LANGUAGES as ALL_LANGUAGES } from '$lib/i18n/languages';
 	import { onMount } from 'svelte';
 	import { tvBridge } from '$lib/tvFrameRate';
 
@@ -23,24 +22,6 @@
 			body: JSON.stringify({ layout: 'full' })
 		});
 		window.location.href = '/';
-	}
-
-	/* This profile's dub language (audioLanguage.ts, Settings → Language): OK steps to the next one. */
-	const LANGUAGES = [{ code: '', name: 'Original' }, ...ALL_LANGUAGES.filter((l) => l.code !== 'en').map((l) => ({ code: l.code as string, name: l.name }))];
-	let audioLanguage = $state('');
-	onMount(() => {
-		fetch('/api/profile-audio')
-			.then((r) => (r.ok ? r.json() : null))
-			.then((d) => {
-				if (d) audioLanguage = d.language ?? '';
-			})
-			.catch(() => {});
-	});
-	const languageName = $derived(LANGUAGES.find((l) => l.code === audioLanguage)?.name ?? 'Original');
-	async function nextLanguage() {
-		const at = LANGUAGES.findIndex((l) => l.code === audioLanguage);
-		audioLanguage = LANGUAGES[(at + 1) % LANGUAGES.length].code;
-		await fetch('/api/profile-audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: audioLanguage }) }).catch(() => {});
 	}
 
 	/* The TV's refresh rate matched to each video's frame rate (TV app 1.7 and later, tvFrameRate.ts). */
@@ -77,16 +58,13 @@
 		</a>
 		<a href="/tv/settings/connect" class="option" data-tv-item>
 			<strong>Connect your computer</strong>
-			<span>Type the code from Catalog on your own computer: this profile gets your friends, messages and library. Only this profile.</span>
+			<span>Type the code from Catalog on your computer. This profile gets your friends, messages and library. No other profile does.</span>
 		</a>
-		<button type="button" class="option" data-tv-item onclick={nextLanguage}>
-			<strong>Audio language: {languageName}</strong>
-			<span>For this profile: dubbed in this language where there's a copy in it. OK changes it.</span>
-		</button>
+
 		{#if frameRateKnown}
 			<button type="button" class="option" data-tv-item onclick={toggleFrameRate}>
 				<strong>Match frame rate: {frameRateOn ? 'On' : 'Off'}</strong>
-				<span>The TV switches to each video's own frame rate, so films don't judder. The screen goes dark for a moment when it does.</span>
+				<span>The TV matches each video's frame rate, so films don't judder. The screen goes dark for a moment when it switches.</span>
 			</button>
 		{/if}
 		<button type="button" class="option" data-tv-item onclick={normalLayout}>

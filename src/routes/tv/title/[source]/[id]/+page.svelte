@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { readableLogo } from '$lib/readableLogo';
 	import SourceChecks from '$lib/SourceChecks.svelte';
 	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
@@ -11,6 +12,8 @@
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
+	import { askOnce, A_WHILE } from '$lib/askOnce';
+	import { fillerIn } from '$lib/episodeMarks';
 	import MovieOptions from '$lib/MovieOptions.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
 	import { filmsBeside, sameSeasons } from '$lib/inlineExtras';
@@ -175,6 +178,7 @@ const originalOverview = $derived(
 	/** The show's films, at the front of Specials (as on the computer's title page, EpisodePicker). */
 	type Film = { id: number; title: string; year: number | null; backdrop: string | null; poster: string | null };
 	let allFilms = $state<Film[]>([]);
+	let anime = $state(false);
 	/** The specials there are copies of, whichever list is shown. */
 	let playable = $state<PlayerList['episodes']>([]);
 	const films = $derived(filmsBeside(allFilms, playable));
@@ -185,8 +189,10 @@ const originalOverview = $derived(
 		let stale = false;
 		fetch(`/api/tv/films?show=${id}`)
 			.then((r) => (r.ok ? r.json() : null))
-			.then((found: { films: Film[] } | null) => {
-				if (!stale && found) allFilms = found.films;
+			.then((found: { anime: boolean; films: Film[] } | null) => {
+				if (stale || !found) return;
+				allFilms = found.films;
+				anime = found.anime;
 			})
 			.catch(() => {});
 		return () => (stale = true);
@@ -216,14 +222,16 @@ const originalOverview = $derived(
 		let before = 0;
 		// (Not the specials, season 0: every name was that many episodes out.)
 		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
-		const names: Record<number, string> = await fetch(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`
+		const names: Record<number, string> = await askOnce(
+			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`,
+			{ keepFor: A_WHILE }
 		)
 			.then((r) => (r.ok ? r.json() : {}))
 			.catch(() => ({}));
-		const watched: { season: number; episode: number; pct: number }[] = await fetch(
-			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`
-		)
+		// How far through each episode. Kept only for a moment: loading two seasons one after the
+		// other asked for the very same thing twice, but what you've just watched must still show.
+		const watched: { season: number; episode: number; pct: number }[] = await askOnce(
+			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`)
 			.then((r) => (r.ok ? r.json() : []))
 			.catch(() => []);
 		// TMDB's pictures (as on the computer's EpisodePicker): from its season of the same number and
@@ -237,7 +245,7 @@ const originalOverview = $derived(
 		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
 		const tmdb: SeasonEpisode[] = from
-			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
+			? await askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`, { keepFor: A_WHILE })
 					.then((r) => (r.ok ? r.json() : null))
 					.then((answer: { episodes?: SeasonEpisode[] } | null) => answer?.episodes ?? [])
 					.catch(() => [])
@@ -257,6 +265,23 @@ const originalOverview = $derived(
 			};
 		});
 	}
+
+	/* An anime's filler and recaps (as on the computer's title page, EpisodePicker). */
+	let marks = $state<Map<number, 'filler' | 'recap'>>(new Map());
+	$effect(() => {
+		const eps = seasonEps;
+		const wanted = season;
+		marks = new Map();
+		if (!anime || wanted < 1 || !eps.length || loadingEps) return;
+		let stale = false;
+		const before = untrack(() => listedSeasons.filter((s) => s.number > 0 && s.number < wanted).reduce((sum, s) => sum + s.count, 0));
+		fillerIn(untrack(() => playTitle), untrack(() => String(d.year ?? '')), before, eps.map(({ episode, airDate }) => ({ episode, airDate })))
+			.then((found) => {
+				if (!stale) marks = found;
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
 
 	$effect(() => {
 		const show = data.show;
@@ -282,7 +307,7 @@ const originalOverview = $derived(
 			return;
 		}
 		const params = new URLSearchParams({ show: String(show.showId), season: String(wanted), title: data.progressTitle });
-		fetch(`/api/tv/season?${params}`)
+		askOnce(`/api/tv/season?${params}`, { keepFor: A_WHILE })
 			.then((response) => response.json())
 			.then((result) => {
 				if (season === wanted) seasonEps = ((result.episodes ?? []) as SeasonEpisode[]).map((ep) => (missing ? { ...ep, missing } : ep));
@@ -350,7 +375,7 @@ const originalOverview = $derived(
 					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode, tmdb: data.source === 'tmdb' ? data.id : undefined })}
 					onblur={watchWarm.stop}
 				>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
+					<Icon name="play" filled />
 					{resumeLabel}
 				</a>
 				<!-- Part-way through: this episode (or film) again from its start. Before, the only way was to drag the bar back once it had loaded. -->
@@ -414,6 +439,7 @@ const originalOverview = $derived(
 							>
 								<span class="still">
 									{#if ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
+									{#if marks.has(ep.episode)}<span class="mark">{marks.get(ep.episode) === 'filler' ? 'Filler' : 'Recap'}</span>{/if}
 									{#if ep.progress > 0}
 										<span class="ep-bar"><span class="ep-fill" style:width="{Math.max(4, ep.progress * 100)}%"></span></span>
 									{/if}
@@ -456,7 +482,7 @@ const originalOverview = $derived(
 				{/if}
 				{#if more.length}
 					<button type="button" class="more-tile" data-tv-item onclick={toggleWatched}>
-						<span class="tile-face">{showWatched ? '✓' : '–'}</span><span>{showWatched ? 'Hide watched' : 'Show watched'}</span>
+						<span class="tile-face"><Icon name={showWatched ? 'check' : 'minus'} size="1em" /></span><span>{showWatched ? 'Hide watched' : 'Show watched'}</span>
 					</button>
 				{/if}
 			</TvRow>
@@ -616,7 +642,7 @@ const originalOverview = $derived(
 		transition: transform 0.12s ease;
 	}
 
-	.button svg {
+	.button :global(svg) {
 		width: 1.8vw;
 		height: 1.8vw;
 		fill: currentColor;
@@ -773,6 +799,19 @@ const originalOverview = $derived(
 	.ep:focus .ep-name,
 	.ep:global(.tv-focused) .ep-name {
 		color: var(--accent);
+	}
+
+	/* An anime's filler and recaps (as on the computer's title page). */
+	.mark {
+		position: absolute;
+		top: 0.5vw;
+		left: 0.5vw;
+		padding: 0.15vw 0.6vw;
+		border-radius: 0.4vw;
+		background: rgb(0 0 0 / 74%);
+		color: #fff;
+		font-size: 1vw;
+		font-weight: 700;
 	}
 
 	.ep-bar {

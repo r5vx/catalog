@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { browsePage, BROWSE_CATEGORIES, popularPeoplePage, peopleByRoleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
+import { browsePage, BROWSE_CATEGORIES, peopleByRoleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
 import { existingSourceKeysWithIds } from '$lib/server/db/queries';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { addonListPage, isAddonShelf } from '$lib/server/sources/addons';
@@ -24,9 +24,8 @@ export const GET: RequestHandler = async ({ url }) => {
 		const actorLang = url.searchParams.get('lang') ?? '';
 		const validRoles: PersonRoleFilter[] = ['live', 'voice', 'directing', 'writing'];
 		const hasFilter = validRoles.includes(roleRaw as PersonRoleFilter) || actorSort === 'popular' || Boolean(actorLang);
-		const people = hasFilter
-			? await peopleByRoleTmdb((validRoles.includes(roleRaw as PersonRoleFilter) ? roleRaw : 'all') as PersonRoleFilter, page, actorSort, actorLang)
-			: await popularPeoplePage(page);
+		// Unfiltered pages continue the same recent-trending actor ranking the first page showed.
+		const people = await peopleByRoleTmdb((validRoles.includes(roleRaw as PersonRoleFilter) ? roleRaw : 'all') as PersonRoleFilter, page, actorSort, actorLang);
 		return json({ people, page, next: people.length > 0 && page < (hasFilter ? 10 : 50) });
 	}
 

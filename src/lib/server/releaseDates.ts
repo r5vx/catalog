@@ -33,6 +33,9 @@ function ask<T>(path: string): Promise<T | null> {
 }
 
 const asking = new Map<number, Promise<Listed>>();
+/** Shows whose TVmaze lookup failed recently: not asked again for ten minutes (a blocked TVmaze must not slow every open). */
+const failedAt = new Map<number, number>();
+const FAIL_REST = 10 * 60_000;
 
 function lookUp(showId: number, known: Listed | undefined): Promise<Listed> {
 	const key = `tvmaze|${showId}`;
@@ -52,6 +55,7 @@ function lookUp(showId: number, known: Listed | undefined): Promise<Listed> {
 				for (const e of all) if (e.number && e.airdate >= from) listed.episodes[`${e.season}-${e.number}`] = [e.airdate, e.name ?? ''];
 			}
 			saveOrderCache(key, listed, Date.now());
+			failedAt.delete(showId);
 			return listed;
 		})().finally(() => asking.delete(showId));
 		asking.set(showId, work);
@@ -59,14 +63,21 @@ function lookUp(showId: number, known: Listed | undefined): Promise<Listed> {
 	return work;
 }
 
-/** What TVmaze has of a show: what's kept at once (looked at again behind when that's old), else asked, for `wait` ms at most. */
-async function listedFor(showId: number, wait: number): Promise<Listed['episodes']> {
+/**
+ * What TVmaze has of a show, from what's kept — never waits on TVmaze. A missing or old answer is
+ * looked up in the background for the next request, so a season list opens as soon as TMDB answers
+ * (Dexter: Resurrection used to wait up to 3 s for TVmaze on every cold open).
+ */
+function listedFor(showId: number): Listed['episodes'] {
 	const kept = getOrderCache(`tvmaze|${showId}`);
 	const known = kept?.value as Listed | undefined;
-	if (known && Date.now() - kept!.at < LOOK_AGAIN) return known.episodes;
-	const fresh = lookUp(showId, known).then((listed) => listed.episodes).catch(() => known?.episodes ?? {});
-	if (known || !wait) return known?.episodes ?? {};
-	return Promise.race([fresh, new Promise<Listed['episodes']>((late) => setTimeout(() => late({}), wait).unref?.())]);
+	if (!known || Date.now() - kept!.at >= LOOK_AGAIN) {
+		const failed = failedAt.get(showId);
+		if (!failed || Date.now() - failed >= FAIL_REST) {
+			void lookUp(showId, known).catch(() => failedAt.set(showId, Date.now()));
+		}
+	}
+	return known?.episodes ?? {};
 }
 
 const near = (date: string | null | undefined) => Boolean(date && Math.abs(Date.now() - Date.parse(date)) < GOING_ON);
@@ -86,7 +97,7 @@ function earlier(theirs: Listed['episodes'], season: number, episode: number, da
 /** A season's episodes, each with the day it's really out. (`season`: TMDB's number.) */
 export async function realDates<T extends { episode: number; name?: string; airDate: string | null }>(showId: number, season: number, episodes: T[]): Promise<T[]> {
 	if (season < 1 || !episodes.some((e) => near(e.airDate))) return episodes;
-	const theirs = await listedFor(showId, 3000);
+	const theirs = listedFor(showId);
 	return episodes.map((e) => (near(e.airDate) ? { ...e, airDate: earlier(theirs, season, e.episode, e.airDate!, e.name) } : e));
 }
 
@@ -99,7 +110,7 @@ type Airing = { air_date: string | null; season_number: number; episode_number: 
 export async function lastAndNext<T extends Airing>(showId: number, last: T | null | undefined, next: T | null | undefined): Promise<{ last: T | null; next: T | null }> {
 	const as = (e: T | null | undefined, theirs: Listed['episodes']) => (e?.air_date ? { ...e, air_date: earlier(theirs, e.season_number, e.episode_number, e.air_date, e.name) } : (e ?? null));
 	if (!near(last?.air_date) && !near(next?.air_date)) return { last: last ?? null, next: next ?? null };
-	const theirs = await listedFor(showId, 0);
+	const theirs = listedFor(showId);
 	const today = new Date().toISOString().slice(0, 10);
 	const was = as(last, theirs);
 	const coming = as(next, theirs);

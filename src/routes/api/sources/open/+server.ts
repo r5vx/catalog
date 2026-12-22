@@ -51,8 +51,8 @@ export const GET: RequestHandler = async ({ url }) => {
 		const want = title.toLowerCase();
 		const best = hits.find((h) => h.en?.toLowerCase() === want || h.name?.toLowerCase() === want) ?? hits[0];
 		target = best?.slug
-			? `https://kaa.lt/${best.slug}/ep-${episode}`
-			: `https://kaa.lt/search?q=${q}`;
+			? `https://kaa.al/${best.slug}/ep-${episode}`
+			: `https://kaa.al/search?q=${q}`;
 	} else if (key === 'hianime') {
 		target = `https://hianime.to/search?keyword=${q}`;
 	} else if (key === 'allanime') {

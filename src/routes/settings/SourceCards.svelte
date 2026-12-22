@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import { SOURCE_GROUPS, ALL_SOURCES, type SourceInfo } from '$lib/sourceList';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 
@@ -49,37 +50,45 @@
 	</div>
 
 	{#each SOURCE_GROUPS as group (group.title)}
-		<h3 class="group-title">{group.title}</h3>
-		<div class="source-grid">
-			{#each group.sources as source (source.name)}
-				{@const state = sites[source.name] ?? 'checking'}
-				<a class="source-card" class:down={state === 'down' || state === 'away'} style:--brand={source.color} href={`https://${source.domain}`} target="_blank" rel="noopener noreferrer" oncontextmenu={(event) => sourceMenu(event, source)}>
-					<div class="icon-tile">
-						{#if noIcon[source.name]}
-							<span class="letter">{source.name[0]}</span>
-						{:else}
-							<img
-								src="/api/sources/icon/{encodeURIComponent(source.name)}"
-								alt=""
-								width="22"
-								height="22"
+		<details class="group">
+			<summary>
+				<span class="caret" aria-hidden="true"><Caret /></span>
+				<span class="group-title">{group.title}</span>
+				{#if checked}
+					<span class="group-count">{group.sources.filter((source) => sites[source.name] === 'up').length} of {group.sources.length} online</span>
+				{/if}
+			</summary>
+			<div class="source-grid">
+				{#each group.sources as source (source.name)}
+					{@const state = sites[source.name] ?? 'checking'}
+					<a class="source-card" class:down={state === 'down' || state === 'away'} style:--brand={source.color} href={`https://${source.domain}`} target="_blank" rel="noopener noreferrer" oncontextmenu={(event) => sourceMenu(event, source)}>
+						<div class="icon-tile">
+							{#if noIcon[source.name]}
+								<span class="letter">{source.name[0]}</span>
+							{:else}
+								<img
+									src="/api/sources/icon/{encodeURIComponent(source.name)}"
+									alt=""
+									width="22"
+									height="22"
 
-								onerror={() => (noIcon[source.name] = true)}
-							/>
-						{/if}
-					</div>
-					<div class="source-words">
-						<span class="source-name">{source.name}</span>
-						<span class="source-about">{source.about}</span>
-						<!-- (No title counts for now: most sources don't publish a total, owner 2026-12-06.) -->
-					</div>
-					<span class="status {state}" title={state === 'down' || state === 'away' ? WHY[state] : undefined}>
-						<span class="status-dot" aria-hidden="true"></span>
-						{WORDS[state]}
-					</span>
-				</a>
-			{/each}
-		</div>
+									onerror={() => (noIcon[source.name] = true)}
+								/>
+							{/if}
+						</div>
+						<div class="source-words">
+							<span class="source-name">{source.name}</span>
+							<span class="source-about">{source.about}</span>
+							<!-- (No title counts for now: most sources don't publish a total, owner 2026-12-06.) -->
+						</div>
+						<span class="status {state}" title={state === 'down' || state === 'away' ? WHY[state] : undefined}>
+							<span class="status-dot" aria-hidden="true"></span>
+							{WORDS[state]}
+						</span>
+					</a>
+				{/each}
+			</div>
+		</details>
 	{/each}
 </section>
 
@@ -89,7 +98,7 @@
 	.sources {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
+		gap: 6px;
 		margin-top: 26px;
 	}
 
@@ -101,21 +110,59 @@
 	}
 
 	.sources-title {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		margin: 0;
 	}
 
 	.sources-count {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
+	/* A group of sources, folded so the page doesn't open onto all of them. */
+	.group {
+		border-top: 1px solid var(--rule);
+	}
+
+	.group summary {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 11px 2px;
+		list-style: none;
+		cursor: pointer;
+		user-select: none;
+	}
+
+	.group summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.group summary:hover .group-title {
+		color: var(--ink);
+	}
+
+	.caret {
+		display: inline-flex;
+		color: var(--ink-faint);
+		transition: transform 0.14s ease;
+	}
+
+	.group[open] .caret {
+		transform: rotate(180deg);
+	}
+
 	.group-title {
-		margin: 10px 0 0;
-		font-size: 0.72rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
+		color: var(--ink-soft);
+	}
+
+	.group-count {
+		margin-left: auto;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 	}
 
@@ -123,6 +170,7 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
 		gap: 10px;
+		padding: 2px 0 14px;
 	}
 
 	/* --brand is the color taken from the site's icon; the accent until it has loaded. */
@@ -134,14 +182,19 @@
 		grid-template-rows: auto auto;
 		column-gap: 12px;
 		row-gap: 8px;
-		padding: 13px 14px;
+		padding: 12px 14px;
 		border: 1px solid var(--rule);
-		border-radius: 12px;
+		border-radius: var(--radius);
 		background: var(--surface);
-		overflow: hidden;
 		color: inherit;
 		text-decoration: none;
-		transition: border-color 0.3s, opacity 0.3s;
+		transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+	}
+
+	.source-card:hover {
+		border-color: color-mix(in srgb, var(--brand) 45%, var(--rule));
+		background: var(--surface-2);
+		transform: translateY(-1px);
 	}
 
 	.source-card.down {
@@ -178,13 +231,13 @@
 	}
 
 	.source-name {
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		color: var(--ink);
 	}
 
 	.source-about {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		line-height: 1.35;
 		color: var(--ink-faint);
 	}
@@ -196,7 +249,7 @@
 		justify-self: start;
 		padding: 2px 9px;
 		border-radius: 999px;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		background: var(--surface-2);
 		color: var(--ink-soft);

@@ -95,7 +95,7 @@
 <style>
 	.topnav {
 		position: sticky;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		z-index: 60;
 		background: color-mix(in srgb, var(--paper) 88%, transparent);
 		backdrop-filter: blur(14px);
@@ -137,7 +137,7 @@
 
 	.brand-words {
 		font-weight: 800;
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		letter-spacing: -0.02em;
 		color: var(--ink);
 		text-decoration: none;
@@ -157,7 +157,7 @@
 		gap: 6px;
 		padding: 6px 11px;
 		border-radius: var(--radius-sm);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 500;
 		color: var(--ink-soft);
 		text-decoration: none;
@@ -194,7 +194,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		padding: 6px 11px;
 	}
 
@@ -209,7 +209,7 @@
 		border-radius: 50%;
 		color: #fff;
 		font-weight: 700;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		display: grid;
 		place-items: center;
 	}

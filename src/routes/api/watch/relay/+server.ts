@@ -8,12 +8,13 @@ import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
 import { forgetRivePlaylist, RIVE_HEADERS } from '$lib/server/sources/rive';
 import { VIXSRC_HEADERS } from '$lib/server/sources/vixsrc';
-import { forgetHydrahdPlaylist, HYDRAHD_HEADERS, hydrahdHeadersFor } from '$lib/server/sources/hydrahd';
+import { forgetHydrahdPlaylist, HYDRAHD_HEADERS, hydrahdHeadersFor, shareHydrahdHeaders } from '$lib/server/sources/hydrahd';
 import { NFB_HEADERS } from '$lib/server/sources/nfb';
 import { ARTE_HEADERS } from '$lib/server/sources/arte';
 import { ANIPM_HEADERS, activeAnipmSite } from '$lib/server/sources/anipm';
 import { ANIMESUGE_HEADERS } from '$lib/server/sources/animesuge';
 import { ALLANIME_HEADERS } from '$lib/server/sources/allanime';
+import { ANIMEGG_HEADERS } from '$lib/server/sources/animegg';
 import { KAA_HEADERS } from '$lib/server/sources/kickassanime';
 import { XUMO_HEADERS } from '$lib/server/sources/xumo';
 import { plexHeaders } from '$lib/server/sources/plex';
@@ -32,7 +33,7 @@ import { rewriteDashManifest } from '$lib/server/dashManifest';
 
 /** Febbox's video servers (Showbox), when its copy plays through here to be downloaded ahead (streamLink.ts). */
 const FEBBOX_HEADERS = {
-	Referer: 'https://www.febbox.com/',
+	Referer: 'https://www.febcloud.com/',
 	'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 };
 
@@ -79,7 +80,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// JPEG prefix length (to cut the picture off its pieces). Both are carried on nested relay links.
 	const flixKey = kind === 'flixcloud' ? (url.searchParams.get('fk') ?? '') : '';
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? hydrahdHeadersFor(target) : kind === 'flixcloud' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' } : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders() : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
+		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? hydrahdHeadersFor(target) : kind === 'animegg' ? ANIMEGG_HEADERS : kind === 'flixcloud' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' } : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders(target) : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
 	const pieceNumber = url.searchParams.has('n') ? Number(url.searchParams.get('n')) : null;
@@ -225,6 +226,12 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		// whole below, so fetch those whole rather than a byte range.
 		const sendRange: Record<string, string> = range && !hydraPhoto && !flixKey ? { Range: range } : {};
 		upstream = await fetchSteadily(target, { ...askWith, ...sendRange });
+		// HydraHD's rotating CDN hosts can refuse a foreign Referer (the embed's): ask as a plain
+		// browser first, then without one, as its own player does for pieces on another host.
+		if (kind === 'hydrahd' && upstream.response.status === 403) {
+			upstream.cancel();
+			upstream = await fetchSteadily(target, { 'User-Agent': askWith['User-Agent'], ...sendRange });
+		}
 		if ((kind === 'allanime' || kind === 'anipm' || kind === 'animesuge') && upstream.response.status === 403 && upstream.response.headers.get('cf-mitigated') !== 'challenge') {
 			upstream.cancel();
 			// First try with the active AniPM site origin if embed.settlar.io was rejected.
@@ -282,7 +289,11 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// the same pieces the player already has, and get them without a second download. (Playlists
 	// are answered further down, never kept: their links change.)
 	const headers = new Headers({ 'Content-Type': type || 'video/mp2t', 'Cache-Control': 'private, max-age=21600' });
+	// Node's fetch decompresses gzip/br bodies by itself, so the compressed byte length would
+	// otherwise cut the response short (Pluto's key CDN sends a gzip 16-byte key as 37 bytes).
+	const encoded = Boolean(response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity');
 	for (const name of ['content-length', 'content-range', 'accept-ranges']) {
+		if (encoded && (name === 'content-length' || name === 'content-range')) continue;
 		const value = response.headers.get(name);
 		if (value) headers.set(name, value);
 	}
@@ -426,7 +437,10 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			const full = new URL(address, base);
 			// HydraHD drops its token from every address in the playlist; its own player puts
 			// the master's token back on each request. Do the same before sending it to the relay.
-			if (kind === 'hydrahd') inheritPlaylistToken(full, base);
+			if (kind === 'hydrahd') {
+				inheritPlaylistToken(full, base);
+				if (!shareHydrahdHeaders(base, full)) shareHydrahdHeaders(target, full);
+			}
 			if (direct(full)) return full.href;
 			// A server this playlist names is one the source sent us to as well.
 			if (kind === 'addon') trustAddonHost(full, addonHeadersFor(target));

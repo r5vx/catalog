@@ -465,7 +465,7 @@ export async function trendingTmdb(
 	const key = tmdbKey();
 	if (!key) return [];
 
-	const hasFilters = filters && (filters.yearFrom || filters.yearTo || (filters.sort && !(mode === 'trending' && filters.sort === 'popularity')) || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
+	const hasFilters = filters && (filters.yearFrom || filters.yearTo || filters.sort || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
 	const useDiscover = mode === 'popular' || hasFilters;
 
 	const url = useDiscover
@@ -488,11 +488,13 @@ export async function trendingTmdb(
 			url.searchParams.set('vote_count.gte', filters?.genre ? '100' : '500');
 		} else if (filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc') {
 			url.searchParams.set('vote_count.gte', '5');
+		} else if (filters?.sort === 'popularity') {
+			url.searchParams.set('vote_count.gte', filters?.genre ? '50' : '150');
 		} else if (!filters?.sort || filters.sort === 'vote_count') {
 			url.searchParams.set('vote_count.gte', filters?.genre ? '50' : '300');
 		}
 
-		if (!hasFilters || !filters?.sort || filters.sort === 'release_date_desc' || filters.sort === 'release_date_asc') {
+		if (!hasFilters || !filters?.sort || filters.sort === 'release_date_desc' || filters.sort === 'release_date_asc' || filters.sort === 'popularity') {
 			url.searchParams.set('with_original_language', 'en|ja|ko|fr|es|de|it|pt|hi|zh');
 		}
 
@@ -537,9 +539,7 @@ export async function trendingTmdb(
 			!filters?.genre &&
 			!filters?.yearFrom &&
 			!filters?.yearTo &&
-			filters?.sort !== 'release_date_asc' &&
-			filters?.sort !== 'release_date_desc' &&
-			filters?.sort !== 'vote_average';
+			!filters?.sort;
 		if (keepRecent) {
 			const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 			if (kind === 'movie') {
@@ -797,7 +797,7 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 			sort_by: sortBy(kind),
 			// The all-time list goes by most votes, so a lower floor only adds to its end: 5 votes makes
 			// it ~5,400 titles instead of ~2,900 (a friend scrolled to its end, 2026-11-14).
-			'vote_count.gte': filters?.sort === 'vote_average' ? '200' : filters?.sort?.startsWith('release') ? '5' : mode === 'popular' && !filters?.sort ? '5' : '20'
+			'vote_count.gte': filters?.sort === 'vote_average' ? '200' : filters?.sort?.startsWith('release') ? '5' : filters?.sort === 'popularity' ? '50' : mode === 'popular' && !filters?.sort ? '5' : '20'
 		};
 		if (!browseShowsAdult()) params.without_keywords = NOT_FOR_BROWSING;
 		if (filters?.yearFrom) params[`${date}.gte`] = `${filters.yearFrom}-01-01`;
@@ -825,12 +825,13 @@ export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending',
 		const tvEx = filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter((g) => g && g !== '16');
 		if (tvEx.length) series.without_genres = [...new Set([...series.without_genres.split(',').filter(Boolean), ...tvEx])].join(',');
 	}
-	// "Trending now" stays recent when browsing Trending or Trending + Most popular (without explicit year bounds).
+	// "Trending now" (no explicit sort) stays recent; any chosen sort, including All-time popular,
+	// searches the whole catalogue.
 	const browsingNow =
 		mode === 'trending' &&
 		!filters?.yearFrom &&
 		!filters?.yearTo &&
-		(!filters?.sort || filters?.sort === 'popularity');
+		!filters?.sort;
 	if (browsingNow) {
 		series['air_date.gte'] = daysAgo(60);
 		// Known well enough to be what people are watching (Chibi Maruko-chan airs every week too).

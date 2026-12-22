@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Caret from '$lib/Caret.svelte';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
@@ -244,14 +245,14 @@
 				{/if}
 
 				{#if data.ownedEntryId}
-					<a class="btn-glass-pill" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
+					<a class="title-action" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
 				{:else if addedId}
 					<span class="add-done">
 						✓ Added · <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
 					</span>
 				{:else}
 					<details class="library-menu" bind:open={libraryMenu}>
-						<summary class="btn-glass-pill">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'} <span class="caret" aria-hidden="true">▾</span></summary>
+						<summary class="title-action">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'} <span class="caret" aria-hidden="true"><Caret /></span></summary>
 						<div class="choices" aria-label="Library status">
 							{#each STATUSES as option (option.value)}
 								<button type="button" disabled={addBusy} onclick={async () => { await addToLibrary(option.value); if (!addError) libraryMenu = false; }}>{option.label}</button>
@@ -264,7 +265,7 @@
 					{#await data.mangaSource then linkedManga}
 						{#if linkedManga}
 							<a
-								class="btn-glass-pill"
+								class="title-action"
 								href={withBack(mangaHref(linkedManga.title, linkedManga.year, undefined, undefined, undefined, linkedManga.id), `${page.url.pathname}${page.url.search}`)}
 								title={`Read ${linkedManga.title} manga`}
 							>
@@ -353,10 +354,9 @@
 		gap: 30px;
 	}
 
-	.alt,
-	.facts {
+	.alt {
 		margin: -6px 0 0;
-		font-size: 0.87rem;
+		font-size: var(--text-sm);
 	}
 
 	.facts-row {
@@ -367,7 +367,7 @@
 	}
 
 	.facts-line {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 	}
 
@@ -377,40 +377,10 @@
 		background: color-mix(in srgb, var(--good) 15%, transparent);
 		border: 1px solid color-mix(in srgb, var(--good) 40%, transparent);
 		color: var(--good);
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 	}
 
-
-	.btn-glass-pill {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 42px;
-		box-sizing: border-box;
-		padding: 0 18px;
-		border-radius: var(--radius-sm);
-		white-space: nowrap;
-		background: color-mix(in srgb, var(--surface) 82%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
-		border: 1px solid var(--rule-firm);
-		color: var(--ink);
-		font: inherit;
-		font-size: 0.92rem;
-		font-weight: 600;
-		text-decoration: none;
-		cursor: pointer;
-		list-style: none;
-		transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
-	}
-	.btn-glass-pill .caret { font-size: 0.78em; opacity: 0.7; margin-left: 2px; }
-	.btn-glass-pill::-webkit-details-marker { display: none; }
-	.btn-glass-pill:hover {
-		border-color: var(--accent);
-		background: var(--surface-2);
-		transform: translateY(-1px);
-	}
 
 	.about-card {
 		display: flex;
@@ -434,7 +404,7 @@
 	.about-head .label { margin: 0; }
 
 	.about-link {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--accent);
 		text-decoration: none;
@@ -450,7 +420,7 @@
 		background: var(--good);
 		color: var(--paper);
 		border: none;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
@@ -461,7 +431,7 @@
 	}
 
 	.btn-watch.unavailable {
-		background: var(--danger, #c33);
+		background: var(--danger);
 		cursor: default;
 		opacity: 0.85;
 	}
@@ -483,11 +453,11 @@
 
 	.library-menu { position:relative; }
 	.choices { position:absolute; z-index:4; top:calc(100% + 6px); left:0; min-width:11rem; display:grid; gap:2px; padding:6px; border:1px solid var(--rule-firm); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
-	.choices button { text-align:left; padding:8px 12px; border-radius:8px; color:inherit; font:inherit; font-size:0.86rem; background:none; border:0; cursor:pointer; }
+	.choices button { text-align:left; padding:8px 12px; border-radius:8px; color:inherit; font:inherit; font-size:var(--text-sm); background:none; border:0; cursor:pointer; }
 	.choices button:hover, .choices button:focus-visible { background:var(--accent-bg); color:var(--accent); }
 
 	.add-done {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--good);
 		font-weight: 600;
 	}
@@ -498,14 +468,14 @@
 	}
 
 	.add-error {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		color: var(--accent);
 		margin: 0;
 	}
 
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -515,22 +485,8 @@
 
 	.awards p {
 		margin: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		max-width: 68ch;
-	}
-
-	.away {
-		margin: 0;
-		font-size: 0.87rem;
-	}
-
-	.away a {
-		color: var(--accent);
-	}
-
-	.away a:hover {
-		text-decoration: underline;
-		text-underline-offset: 2px;
 	}
 
 

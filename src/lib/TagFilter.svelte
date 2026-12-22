@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+	import Caret from '$lib/Caret.svelte';
+	import { dropdownKeys } from '$lib/menuKeys';
 	import { nameMatches } from './searchKey';
 
 	type Tag = { id: number; name: string; kind: string; count: number };
@@ -79,12 +82,12 @@
 	}
 </script>
 
-<svelte:window onmousedown={onWindowMousedown} onkeydown={(e) => e.key === 'Escape' && (open = false)} />
+<svelte:window onmousedown={onWindowMousedown} />
 
-<div class="wrap" bind:this={panel}>
+<div class="wrap" bind:this={panel} use:dropdownKeys={{ open, set: (on) => (open = on) }}>
 	<button
 		type="button"
-		class="btn trigger"
+		class="dropdown-trigger"
 		class:on={activeCount > 0}
 		aria-expanded={open}
 		onpointerenter={askForTags}
@@ -97,7 +100,7 @@
 		}}
 	>
 		{activeCount > 0 ? `${activeCount} filter${activeCount === 1 ? '' : 's'}` : 'Filter'}
-		<span class="caret" aria-hidden="true">▾</span>
+		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
@@ -145,7 +148,7 @@
 						aria-expanded={isOpen}
 						onclick={() => (expanded[group.kind] = !expanded[group.kind])}
 					>
-						<span class="arrow" class:down={isOpen} aria-hidden="true">▸</span>
+						<span class="arrow" class:down={isOpen} aria-hidden="true"><Caret /></span>
 						{group.label}
 						<span class="count faint tabular">{group.items.length}</span>
 					</button>
@@ -187,7 +190,7 @@
 			<li>
 				<button type="button" onclick={() => onyearchange?.('', '')} title="Remove year filter">
 					{yearFrom && yearTo ? `${yearFrom}–${yearTo}` : yearFrom ? `From ${yearFrom}` : `To ${yearTo}`}
-					<span aria-hidden="true">×</span>
+					<span aria-hidden="true"><Icon name="x" size="1em" inline /></span>
 				</button>
 			</li>
 		{/if}
@@ -195,7 +198,7 @@
 			<li>
 				<button type="button" onclick={() => toggle(tag.id)} title="Remove this filter">
 					{tag.name}
-					<span aria-hidden="true">×</span>
+					<span aria-hidden="true"><Icon name="x" size="1em" inline /></span>
 				</button>
 			</li>
 		{/each}
@@ -205,23 +208,6 @@
 <style>
 	.wrap {
 		position: relative;
-	}
-
-	.trigger {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		white-space: nowrap;
-	}
-
-	.trigger.on {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
-	.caret {
-		font-size: 0.7rem;
-		opacity: 0.7;
 	}
 
 	.panel {
@@ -249,7 +235,7 @@
 
 	.year-field {
 		flex: 1;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		padding: 6px 8px;
 		min-width: 0;
 		border: 1px solid var(--rule);
@@ -260,11 +246,11 @@
 
 	.year-dash {
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.find {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		padding: 7px 10px;
 	}
 
@@ -282,7 +268,7 @@
 		width: 100%;
 		background: none;
 		border: none;
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.07em;
 		text-transform: uppercase;
@@ -304,13 +290,13 @@
 	}
 
 	.arrow {
-		display: inline-block;
-		font-size: 0.65rem;
+		display: inline-flex;
+		transform: rotate(-90deg);
 		transition: transform 0.12s ease;
 	}
 
 	.arrow.down {
-		transform: rotate(90deg);
+		transform: none;
 	}
 
 	.row {
@@ -320,7 +306,7 @@
 		padding: 5px 4px 5px 20px;
 		border-radius: 3px;
 		cursor: pointer;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.row:hover {
@@ -344,11 +330,11 @@
 	}
 
 	.count {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 	}
 
 	.empty {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		padding: 10px 4px;
 		margin: 0;
 	}
@@ -359,7 +345,7 @@
 		border-top: 1px solid var(--rule);
 		padding: 8px 4px 2px;
 		color: var(--accent);
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -383,7 +369,7 @@
 		border: 1px solid var(--accent);
 		border-radius: 100px;
 		padding: 3px 10px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 

@@ -66,14 +66,16 @@
 			{ label: 'Custom title logos', checked: homeLogos, run: () => void saveHomeLogos(!homeLogos) },
 			...(featured ? ['-' as const, { label: `Hide "${featured.title}" from Home`, run: () => hideHeroTitle(featured.key) }] : []),
 			...(hiddenHeroKeys.length ? [{ label: `Restore hidden Home titles (${hiddenHeroKeys.length})`, run: restoreHiddenHero }] : []),
+			...(hiddenHome.length ? ['-' as const, { heading: 'Hidden Home sections' }, ...hiddenHome.map((one) => ({ label: `Show ${homeSectionName(one)} again`, run: () => void saveHidden(hiddenHome.filter((k) => k !== one)) }))] : []),
 			'-' as const,
 			{ label: 'Personalization settings', run: () => void goto('/settings/personalization') }
 		];
 		sectionAt = menuAt(event, sectionItems.length);
 	}
 	function sectionMenu(event: MouseEvent, key: string) {
+		event.preventDefault();
 		sectionItems = [
-			{ label: `Hide ${homeSectionName(key)}`, run: () => void saveHidden([...hiddenHome, key]) },
+			{ label: `Hide ${homeSectionName(key)}`, run: () => void saveHidden([...new Set([...hiddenHome, key])]) },
 			...(hiddenHome.length ? ['-' as const, ...hiddenHome.map((one) => ({ label: `Show ${homeSectionName(one)} again`, run: () => void saveHidden(hiddenHome.filter((k) => k !== one)) }))] : [])
 		];
 		sectionAt = menuAt(event, sectionItems.length);
@@ -256,7 +258,8 @@
 
 <svelte:head><title>Home · Catalog</title></svelte:head>
 
-<div class="home-top">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="home-top" oncontextmenu={(e) => { if (e.defaultPrevented) return; heroMenu(e); }}>
 <div class="home-back"><BackBar /></div>
 
 <nav class="home-shortcuts" aria-label="Home shortcuts">
@@ -280,7 +283,8 @@
 {#await data.continueWatching then items}
 	{@const visibleCw = items.filter((item) => !dismissedCw.has(`${item.title}:${item.type}`))}
 	{#if visibleCw.length && !hiddenHome.includes('continue')}
-		<section class="block"><h2 oncontextmenu={(e) => sectionMenu(e, 'continue')}>Continue watching</h2><div class="continue-list">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<section class="block" oncontextmenu={(e) => sectionMenu(e, 'continue')}><h2>Continue watching</h2><div class="continue-list">
 			{#each visibleCw as item (`${item.title}:${item.type}`)}
 				{@const href = withBack(item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.episode), '/new')}
 				<ContinueCard {item} {href} oncontextmenu={(e) => openCwCtx(e, item, href)} />
@@ -291,7 +295,8 @@
 
 {#await data.continueReading then reading}
 {#if reading.length && !hiddenHome.includes('reading')}
-	<section class="block"><h2 oncontextmenu={(e) => sectionMenu(e, 'reading')}>Continue reading</h2><div class="continue-list">
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<section class="block" oncontextmenu={(e) => sectionMenu(e, 'reading')}><h2>Continue reading</h2><div class="continue-list">
 		{#each reading as item (item.key)}
 			{@const href = withBack(item.href, '/new')}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -350,8 +355,9 @@
 	<section class="block"><h2>Updates</h2><div class="posters loading"></div></section>
 {:then yours}
 	{#if yours.out.length || yours.soon.length || yours.failed}
-		<section class="block">
-			<h2 oncontextmenu={(e) => sectionMenu(e, 'yours')}>Updates</h2>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<section class="block" oncontextmenu={(e) => sectionMenu(e, 'yours')}>
+			<h2>Updates</h2>
 			{#if yours.failed}{@render failure()}{/if}
 			{#if yours.out.length}
 				<div class="stills">
@@ -397,8 +403,9 @@
 {:then result}
 	{@const anime = result.items}
 	{#if anime.length || result.failed}
-		<section class="block">
-			<h2 oncontextmenu={(e) => sectionMenu(e, 'anime')}>Anime this week</h2>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<section class="block" oncontextmenu={(e) => sectionMenu(e, 'anime')}>
+			<h2>Anime this week</h2>
 			{#if result.failed}{@render failure()}{/if}
 			{#if anime.length}
 			<div class="week" {@attach toToday}>
@@ -439,8 +446,9 @@
 	{:then result}
 		{@const items = result.items}
 		{#if items.length || result.failed}
-			<section class="block">
-				<h2 oncontextmenu={(e) => sectionMenu(e, key)}>{title}</h2>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<section class="block" oncontextmenu={(e) => sectionMenu(e, key)}>
+				<h2>{title}</h2>
 				{#if result.failed}{@render failure()}{/if}
 				<div class="posters">
 					{#each items as item (item.key)}

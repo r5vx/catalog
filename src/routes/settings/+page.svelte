@@ -117,7 +117,7 @@
 
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -157,13 +157,13 @@
 	}
 
 	.card-title {
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		color: var(--ink);
 	}
 
 	.pill {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 2px 8px;
 		border-radius: 999px;
@@ -185,7 +185,7 @@
 
 	.card-detail {
 		margin: 0;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 		line-height: 1.4;
 	}
@@ -211,14 +211,14 @@
 
 	.db-meta code {
 		font-family: var(--mono);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		overflow-wrap: anywhere;
 	}
 
 	.copy-btn {
 		padding: 5px 11px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		flex-shrink: 0;
 	}
 </style>

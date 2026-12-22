@@ -1,4 +1,4 @@
-import { searchAll, withManga, browseShelves, hasTmdbKey, browseShowsAdult, browseGroupsFilms, trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
+import { searchAll, withManga, browseShelves, hasTmdbKey, browseShowsAdult, browseGroupsFilms, peopleByRoleTmdb, searchPeopleTmdb, type BrowseMode, type BrowseFilters, type PersonRoleFilter } from '$lib/server/metadata';
 import { searchPeople } from '$lib/server/db/people';
 import { parseTitle } from '$lib/parseTitle';
 import { watchRegion } from '$lib/server/metadata/providers';
@@ -96,14 +96,10 @@ async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending
 				inLibrary: false
 			}))
 	];
+	// The first page and "Show more" use the same source (peopleByRoleTmdb): TMDB's own popular
+	// people list was a different, noisy ranking and made page 2 jump to unrelated actors.
 	const trending = !q && hasTmdbKey()
-		? await withinTime(
-			role || lang || sort === 'popular'
-				? peopleByRoleTmdb((role || 'all') as PersonRoleFilter, 1, sort, lang)
-				: trendingPeopleTmdb(),
-			15_000,
-			[]
-		)
+		? await withinTime(peopleByRoleTmdb((role || 'all') as PersonRoleFilter, 1, sort, lang), 15_000, [])
 		: [];
 	return { kind: 'people' as const, people, trending };
 }

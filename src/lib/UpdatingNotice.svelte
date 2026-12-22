@@ -31,12 +31,12 @@
 	}
 	h2 {
 		margin: 0 0 16px;
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 	}
 	p {
 		margin: 12px 0 0;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 	.track {
 		height: 6px;

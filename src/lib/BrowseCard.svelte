@@ -69,7 +69,7 @@
 		opacity: 0.45;
 	}
 	.name {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.3;
 		overflow-wrap: anywhere;
@@ -85,12 +85,12 @@
 	}
 
 	.sub {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 2px 0 0;
 	}
 
 	.blurb {
-		font-size: 0.77rem;
+		font-size: var(--text-xs);
 		line-height: 1.5;
 		color: var(--ink-soft);
 		margin: 5px 0 0;
@@ -102,10 +102,10 @@
 	}
 	@media (max-width: 560px) {
 		.name {
-			font-size: 0.86rem;
+			font-size: var(--text-sm);
 		}
 		.sub {
-			font-size: 0.72rem;
+			font-size: var(--text-2xs);
 		}
 		.blurb {
 			display: none;

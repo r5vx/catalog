@@ -221,8 +221,8 @@ public class MainActivity extends Activity {
 				conn.setRequestProperty(name, h.getValue());
 			}
 		}
-		conn.setRequestProperty("Referer", "https://www.febbox.com/");
-		conn.setRequestProperty("Origin", "https://www.febbox.com");
+		conn.setRequestProperty("Referer", "https://www.febcloud.com/");
+		conn.setRequestProperty("Origin", "https://www.febcloud.com");
 
 		int status = conn.getResponseCode();
 		Map<String, String> headers = new HashMap<>();

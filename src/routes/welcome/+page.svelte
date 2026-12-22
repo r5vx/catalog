@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import PosterWall from '$lib/PosterWall.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
@@ -35,7 +36,7 @@
 
 <main class="welcome">
 	<div class="language" data-no-translate>
-		<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" /></svg>
+		<Icon name="globe" size={16} />
 		<SelectMenu options={languageOptions} value={prefs.app} ariaLabel="Language" onchange={(code) => void pickLanguage(code)} />
 	</div>
 	<div class="column">
@@ -69,7 +70,7 @@
 
 			<form method="POST" action="?/saveKey" class="key-row">
 				<label class="key-box">
-					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9m-3 3 3 3m-6 0 2 2" /></svg>
+					<Icon name="key" size={18} />
 					<input type="password" name="tmdbApiKey" placeholder="Paste your key" autocomplete="off" aria-label="TMDB key" />
 				</label>
 				<button type="submit" class="start">Start</button>
@@ -150,12 +151,12 @@
 
 	h2 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.aside {
 		color: var(--ink-faint);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.steps {
@@ -174,7 +175,7 @@
 		padding: 12px;
 		border-radius: 12px;
 		background: var(--sunk);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 		color: var(--ink-soft);
 	}
@@ -198,7 +199,7 @@
 		background: var(--accent-bg);
 		color: var(--accent);
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.key-row {
@@ -233,7 +234,7 @@
 		padding: 0;
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		box-shadow: none;
 	}
 
@@ -244,7 +245,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink, #141414);
-		font: 700 1rem var(--body);
+		font: 700 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -252,7 +253,7 @@
 		margin: 0;
 		border-radius: 12px;
 		padding: 9px 13px;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 		background: var(--accent-bg);
 		border: 1px solid var(--accent);
 		color: var(--accent);
@@ -264,7 +265,7 @@
 		padding: 0;
 		color: var(--ink-faint);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 

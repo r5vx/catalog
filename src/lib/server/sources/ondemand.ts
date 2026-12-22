@@ -67,7 +67,15 @@ function keptCopy<T>(key: string): { at: number; value: T } | null {
 	}
 }
 
-/** OnDemand's live/upcoming streams, kept for 20 minutes. */
+/** Last attempt at fetching (successful or not): a down site is retried once a minute, not every request. */
+let lastTry = 0;
+const RETRY_FAIL = 60_000;
+
+/**
+ * OnDemand's live/upcoming streams, kept for 20 minutes. An old list answers at once while a new
+ * one is fetched behind it, and a failed fetch does not block the next request for 25 s (it
+ * stalled /api/live/game and the Live guide whenever OnDemand was slow or down).
+ */
 export async function onDemandSchedule(): Promise<LiveGame[]> {
 	if (!scheduled) {
 		const kept = keptCopy<CachedSchedule>(KEPT_SCHEDULE);
@@ -76,8 +84,15 @@ export async function onDemandSchedule(): Promise<LiveGame[]> {
 			for (const [id, embed] of kept.value.sources ?? []) idToEmbed.set(id, embed);
 		}
 	}
-	if (!scheduled || Date.now() - scheduled.at >= SCHEDULE_KEEP) {
-		await (scheduling ??= fetchSchedule().finally(() => (scheduling = null)));
+	const stale = !scheduled || Date.now() - scheduled.at >= SCHEDULE_KEEP;
+	if (stale && !scheduling && Date.now() - lastTry >= RETRY_FAIL) {
+		lastTry = Date.now();
+		scheduling = fetchSchedule().finally(() => (scheduling = null));
+	}
+	if (!scheduled) {
+		if (scheduling) await scheduling;
+	} else if (!current(scheduled.games).length && scheduling) {
+		await Promise.race([scheduling, new Promise<void>((done) => setTimeout(done, 1500).unref?.())]);
 	}
 	return current(scheduled?.games ?? []);
 }
@@ -128,6 +143,7 @@ async function fetchSchedule(): Promise<void> {
 			scheduled = { at: Date.now(), games };
 			saveOrderCache(KEPT_SCHEDULE, { games, sources: [...idToEmbed] } satisfies CachedSchedule, scheduled.at);
 			trouble = '';
+			lastTry = 0;
 		} else trouble = `/papi/api/streams: no streams in the answer (${new Date().toISOString()})`;
 	} catch (error) {
 		trouble = `/papi/api/streams: ${String((error as Error)?.message ?? error)} (${new Date().toISOString()})`;

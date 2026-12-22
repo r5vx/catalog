@@ -20,11 +20,11 @@ import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, hurryShowboxSea
 import { fetchAlternativeTitles } from './metadata/tmdb';
 import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
-import { aniwaveFiles, aniwaveFilm, hianimeFilm, hianimeFiles, episodesBefore, allanimeCheckFiles, kaaFiles, kaaFilm, anipmFiles, anipmFilm, animesugeFiles, animesugeFilm, fanymeFiles, fanymeFilm } from './sources';
+import { aniwaveFiles, aniwaveFilm, hianimeFilm, hianimeFiles, episodesBefore, allanimeCheckFiles, kaaFiles, kaaFilm, anipmFiles, anipmFilm, animesugeFiles, animesugeFilm, fanymeFiles, fanymeFilm, anidreamFiles, anidreamFilm } from './sources';
 import { checkVidrift, vidriftCopies } from './sources/vidrift';
 import { measureFilmAhead } from './copySharpness';
 import { expandedSeriesName } from '../release';
-import { animeggFiles } from '../animegg';
+import { animeggFilm, animeggSeriesFiles } from './sources/animegg';
 import { movyCopy, movyServers, movyShareKey, onMovy, type Wanted } from './sources/movy';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
 import { confirmedRive, checkRive } from './sources/rive';
@@ -238,11 +238,45 @@ async function onFanyme(list: SourceCheck[], title: string, type: string, year: 
 	return false;
 }
 
+async function onAnimegg(list: SourceCheck[], title: string, type: string, year: string, selectedId: number): Promise<boolean> {
+	const entry: SourceCheck = { name: 'Animegg', state: 'checking' };
+	list.push(entry);
+	const since = Date.now();
+	try {
+		if (type === 'movie') {
+			const copies = await waitForListing('Animegg', animeggFilm(title, year), 8000);
+			if (copies?.length) {
+				entry.state = 'yes';
+				if (selectedId) entry.tmdb = `movie:${selectedId}`;
+				return true;
+			}
+		} else {
+			const show = await seriesFor(title, year, selectedId);
+			if (show?.anime) {
+				const copies = await animeggSeriesFiles(show, title, 9000, () => noteNoAnswer('Animegg'));
+				if (copies.size) {
+					Object.assign(entry, { state: 'yes', tmdb: `tv:${show.id}`, pilotListed: copies.has('1-1') });
+					return true;
+				}
+			}
+		}
+	} catch { noteNoAnswer('Animegg'); }
+	entry.state = refusedLately('Animegg') ? 'refused' : noAnswerSince('Animegg', since) || noAnswerSince('TMDB', since) ? 'unanswered' : 'no';
+	return false;
+}
+
 async function onAnimesuge(title: string, type: string, year: string, selectedId: number): Promise<boolean> {
 	if (type === 'movie') return Boolean(await animesugeFilm(title, year));
 	const show = await seriesFor(title, year, selectedId);
 	if (!show?.anime) return false;
 	return (await animesugeFiles(show, title, 8000, () => noteNoAnswer('AnimeSuge'))).size > 0;
+}
+
+async function onAnidream(title: string, type: string, year: string, selectedId: number): Promise<boolean> {
+	if (type === 'movie') return Boolean(await anidreamFilm(title, year));
+	const show = await seriesFor(title, year, selectedId);
+	if (!show?.anime) return false;
+	return (await anidreamFiles(show, title, 8000, () => noteNoAnswer('AniDream'))).size > 0;
 }
 
 function seriesFor(title: string, year: string, selectedId = 0) {
@@ -540,15 +574,7 @@ function startCheck(key: string, title: string, type: string, year: string, sele
 	}
 	const checks = [
 		onFanyme(list, title, type, year, selectedId),
-		(async () => {
-			if (type !== 'tv') return false;
-			const show = await seriesFor(title, year, selectedId);
-			if (!show) return false;
-			const copies = animeggFiles(show.id);
-			if (!copies.size) return false;
-			list.push({ name: 'Animegg', state: 'listed', tmdb: `tv:${show.id}`, pilotListed: copies.has('1-1') });
-			return false;
-		})().catch(() => false),
+		onAnimegg(list, title, type, year, selectedId),
 		(async () => {
 			const exact = await publisherMatches(title, year, type, selectedId ? `${type}:${selectedId}` : undefined);
 			const linked = exact.find(w => cachedListing(w.videoId) !== 'unavailable');
@@ -583,6 +609,7 @@ function startCheck(key: string, title: string, type: string, year: string, sele
 		noted(list, 'KickAssAnime', onKaa(title, type, year, selectedId)),
 		noted(list, 'AniPM', onAnipm(title, type, year, selectedId)),
 		noted(list, 'AnimeSuge', onAnimesuge(title, type, year, selectedId)),
+		noted(list, 'AniDream', onAnidream(title, type, year, selectedId)),
 		// Xumo Play, Tubi, Plex, and Pluto TV: free VOD sources (no account needed).
 		vod('Xumo Play', onXumo),
 		vod('Tubi', onTubi),
@@ -619,19 +646,19 @@ function startCheck(key: string, title: string, type: string, year: string, sele
 		}), () => vixsrcHeldBack),
 		onHydrahdToo(list, release)
 	];
-	if (type === 'tv') checks.push(onAllanime(list, title, year, selectedId));
+	// AllAnime disabled while allmanga.to is down (origin 522) and its API refuses requests.
+	// Keep onAllanime and sources/allanime.ts for later if the provider returns.
 	return trackChecks(key, list, checks, since);
 }
 
 /** Only a new visit retries a failed lookup. Ordinary progress polls share its result. */
 function retryUnanswered(key: string, title: string, type: string, year: string, selectedId: number, sources: SourceCheck[], cachedAt: number) {
 	if (sources.some(s => s.state === 'checking')) return sources;
-	const retry = sources.filter(s => s.state === 'unanswered' && ['AllAnime', 'AniPM', 'Rive', 'HydraHD'].includes(s.name));
+	const retry = sources.filter(s => s.state === 'unanswered' && ['AniPM', 'Rive', 'HydraHD'].includes(s.name));
 	if (!retry.length) return sources;
 	const since = Date.now();
 	const list = sources.filter(s => !retry.includes(s));
 	const checks = [Promise.resolve(list.some(watchableSource))];
-	if (retry.some(s => s.name === 'AllAnime')) checks.push(onAllanime(list, title, year, selectedId));
 	if (retry.some(s => s.name === 'AniPM')) checks.push(noted(list, 'AniPM', onAnipm(title, type, year, selectedId)));
 	if (retry.some(s => s.name === 'Rive' || s.name === 'HydraHD')) {
 		const release = { key, lookup: byTmdbId(title, type, year, selectedId) };
@@ -733,7 +760,7 @@ function inCinemasFor(key: string, title: string, type: string, year: string, se
  * Movy, Vidfast, Rive and HydraHD answer by playing in a desktop window (electronMovyFind): slow but counted.
  */
 // Aniwave temporarily omitted while aniwaves.ru is down/parked (keep aniwave.ts for later).
-export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'Library of Congress', 'NFB', 'ARTE', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'Fanyme', 'Animegg', 'AnimeSuge'] as const;
+export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'Library of Congress', 'NFB', 'ARTE', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'AniDream', 'Fanyme', 'Animegg', 'AnimeSuge'] as const;
 export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready' | 'no answer';
 
 export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = '', original = ''): Promise<InventoryAnswer> {
@@ -743,8 +770,7 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 		const slot = kind === 'tv' ? 1 : 0;
 		return (await checkRive({ type: kind, id, season: slot, episode: slot })).state;
 	}
-	if (source === 'Animegg') return kind === 'tv' && animeggFiles(id).size ? 'listed' : 'skip';
-	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge' || source === 'Fanyme';
+	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge' || source === 'Fanyme' || source === 'AniDream' || source === 'Animegg';
 	if (animeOnly && !anime) return 'skip';
 	// Tubi and Xumo answer from their whole list, which takes minutes to make the first time: a
 	// "no" said before it's ready would be wrong, so the scan asks again later.
@@ -809,12 +835,18 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'Aniwave': return onAniwave(title, kind, year, id);
 			case 'HiAnime': return onHianime(title, kind, year, id);
 			case 'KickAssAnime': return onKaa(title, kind, year, id);
-			case 'AniPM': return onAnipm(title, kind, year, id);
+	case 'AniPM': return onAnipm(title, kind, year, id);
+	case 'AniDream': return onAnidream(title, kind, year, id);
 			case 'AnimeSuge': return onAnimesuge(title, kind, year, id);
 			case 'Fanyme': {
 				if (kind === 'movie') return Boolean(await waitForListing('Fanyme', fanymeFilm(title, year, true, id), 8000));
 				const series = await tmdbShow(title, year, id);
 				return Boolean(series && (await fanymeFiles(series, title, 8000, () => noteNoAnswer('Fanyme'))).size);
+			}
+			case 'Animegg': {
+				if (kind === 'movie') return Boolean((await waitForListing('Animegg', animeggFilm(title, year), 8000))?.length);
+				const series = await tmdbShow(title, year, id);
+				return Boolean(series && (await animeggSeriesFiles(series, title, 8000, () => noteNoAnswer('Animegg'))).size);
 			}
 		}
 		throw new Error(`unknown source ${source}`);

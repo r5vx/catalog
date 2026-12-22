@@ -4,6 +4,8 @@
  * Preloaded in the background shortly after Catalog starts and refreshed quietly
  * whenever a settings page mounts.
  */
+import { askOnce } from '$lib/askOnce';
+
 export const settingsCache: {
 	onlineStatus: unknown;
 	onlinePrivacy: { hideProfile: boolean; hideFriends: boolean } | null;
@@ -86,7 +88,8 @@ export function preloadSettings(isOwner = false): Promise<void> {
 				if (Array.isArray(data)) settingsCache.watchProgress = data;
 			})
 			.catch(() => {}),
-		fetch('/api/update')
+		// The update banner asks for this too, as the app opens (src/lib/UpdateBanner.svelte).
+		askOnce('/api/update')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((data) => {
 				if (data) settingsCache.updateInfo = data;

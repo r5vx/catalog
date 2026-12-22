@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { statusLabel, sortBadge } from '$lib/constants';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { nameMatches, searchKey } from '$lib/searchKey';
@@ -301,8 +302,7 @@
 
 	{#if !clickable}
 		<p class="msg" role="status">
-			This file was shared by an older Catalog, so its titles can't be opened or added. A new
-			one from them will work.
+			This file came from an older Catalog, so its titles can't be opened or added. Ask them to share it again from a current version.
 		</p>
 	{/if}
 
@@ -380,7 +380,7 @@
 						{:else if row.externalRating != null}
 							<span class="faint">{row.externalRating.toFixed(1)}</span>
 						{/if}
-						{#if row.favorite}<span class="star" title="A favorite of theirs">★</span>{/if}
+						{#if row.favorite}<span class="star" title="A favorite of theirs"><Icon name="star" size="1em" filled /></span>{/if}
 					</p>
 
 					{#if row.notes}
@@ -419,7 +419,7 @@
 
 <style>
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		display: inline-block;
 		margin-bottom: 14px;
 	}
@@ -445,7 +445,7 @@
 
 	.muted {
 		margin: 0;
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 	}
 
 	.drop {
@@ -480,7 +480,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0 0 16px;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 		background: var(--surface);
 	}
 
@@ -491,7 +491,7 @@
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
@@ -515,7 +515,7 @@
 
 	header .muted {
 		margin-top: 3px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.toolbar {
@@ -529,10 +529,6 @@
 	.toolbar input[type='search'] {
 		flex: 1;
 		min-width: 180px;
-	}
-
-	.toolbar select {
-		width: auto;
 	}
 
 	.grid {
@@ -588,13 +584,13 @@
 		border-radius: 50%;
 		display: grid;
 		place-items: center;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 	}
 
 	.name {
 		font-family: var(--body);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.3;
 		margin: 0;
@@ -608,7 +604,7 @@
 
 	.sub,
 	.scores {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 2px 0 0;
 	}
 
@@ -635,7 +631,7 @@
 	}
 
 	.note {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		line-height: 1.5;
 		color: var(--ink-soft);
 		margin: 5px 0 0;
@@ -651,14 +647,14 @@
 	}
 
 	.tiny {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		padding: 4px 9px;
 	}
 
 	.added {
 		display: inline-block;
 		margin-top: 8px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--good);
 	}

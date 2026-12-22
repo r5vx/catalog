@@ -59,6 +59,13 @@
 	// Only when YouTube is told this is a TV (the Fire TV, the Roku's hidden player). The
 	// computer's YouTube window is YouTube's normal website, which asks like any browser.
 	var asTv = /SMART-TV|Tizen|Web0S/i.test(navigator.userAgent);
+	// A hidden profile-song prefetch used to leave tiny (144p) in this shared browser storage.
+	if (!asTv && /(^|\.)youtube\.com$/.test(location.hostname)) {
+		try {
+			var rememberedQuality = localStorage.getItem('yt-player-quality');
+			if (rememberedQuality !== null && /tiny/i.test(rememberedQuality)) localStorage.removeItem('yt-player-quality');
+		} catch (e) {}
+	}
 	if (asTv && window.MediaSource && MediaSource.isTypeSupported) {
 		var ask = MediaSource.isTypeSupported.bind(MediaSource);
 		var RULES = {

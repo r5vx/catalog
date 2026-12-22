@@ -108,6 +108,9 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		customTheme: settings.theme === 'custom' ? readCustomTheme(settings.customTheme) : null,
 		// Wide with the sidebar unless turned off (Settings → Personalization → Layout).
 		wideLayout: settings.wideLayout !== '0',
+		// Themed Windows title bar: on by default (only '0' turns it off). A valid #rrggbb colour replaces the theme's.
+		titleBar: settings.titleBar !== '0',
+		titleBarColor: /^#[0-9a-f]{6}$/i.test(settings.titleBarColor ?? '') ? (settings.titleBarColor as string).toLowerCase() : '',
 		// Rating stars: 5, or 10 for halves like 8.5 (Settings → Personalization → Ratings).
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
 		sideNav,

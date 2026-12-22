@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Download from a title's page, without opening the player (owner, 2026-11-06): a film, or any
 	 * of a show's seasons, the whole show at once. The computer picks each copy and downloads them
@@ -42,6 +43,23 @@
 
 	function close() {
 		open = false;
+	}
+
+	// The box takes the keyboard while it's open (so Escape reaches it), and gives it back after.
+	function holdFocus(node: HTMLElement) {
+		const before = document.activeElement;
+		node.focus();
+		return {
+			destroy() {
+				if (before instanceof HTMLElement && before.isConnected) before.focus();
+			}
+		};
+	}
+
+	function onKey(event: KeyboardEvent) {
+		if (!open || event.key !== 'Escape') return;
+		event.preventDefault();
+		close();
 	}
 
 	function seasonsOf(episodes: Episode[]) {
@@ -105,15 +123,17 @@
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 </script>
 
-<button type="button" class="btn action-chip download-btn" onclick={show}>
-	<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" /></svg>
+<svelte:window onkeydown={onKey} />
+
+<button type="button" class="title-action" onclick={show}>
+	<Icon name="download" />
 	Download
 </button>
 
 {#if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="backdrop" onclick={close}></div>
-	<div class="box" role="dialog" aria-modal="true" aria-labelledby="download-title">
+	<div class="box" role="dialog" aria-modal="true" aria-labelledby="download-title" tabindex="-1" use:holdFocus>
 		<h2 id="download-title">Download {title}</h2>
 
 		{#if !answer && !failed}
@@ -172,23 +192,6 @@
 {/if}
 
 <style>
-	.download-btn {
-		height: 42px;
-		box-sizing: border-box;
-		padding: 0 18px;
-		border-radius: var(--radius-sm);
-		font-size: 0.92rem;
-	}
-	.download-btn svg {
-		width: 16px;
-		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-
 	.backdrop {
 		position: fixed;
 		inset: 0;
@@ -214,17 +217,18 @@
 		border-radius: var(--radius);
 		box-shadow: var(--shadow), 0 20px 50px -20px rgb(0 0 0 / 60%);
 		animation: rise 0.14s ease;
+		outline: none;
 	}
 
 	h2 {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
 
 	p {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.seasons {
@@ -273,7 +277,7 @@
 	}
 
 	.season .faint {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.choices {
@@ -296,7 +300,7 @@
 		border: 0;
 		border-radius: 999px;
 		background: none;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		color: var(--ink-soft);
 	}
@@ -311,7 +315,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 

@@ -33,6 +33,26 @@ let cachedAt = 0;
 
 const streamCache = new Map<number, { url: string; debug: string; ts: number }>();
 const streamInFlight = new Map<number, Promise<{ url: string | null; debug?: string }>>();
+/** Files Febbox said are gone from their share ("No fid"): not asked for again for ten minutes. */
+const deadFiles = new Map<string, number>();
+const DEAD_FILE_TTL = 10 * 60_000;
+const deadKey = (shareKey: string, fid: number) => `${shareKey}|${fid}`;
+function rememberDeadFile(shareKey: string, fid: number) {
+	if (deadFiles.size > 300) deadFiles.clear();
+	deadFiles.set(deadKey(shareKey, fid), Date.now() + DEAD_FILE_TTL);
+}
+function deadFile(shareKey: string, fid: number): boolean {
+	const key = deadKey(shareKey, fid);
+	const until = deadFiles.get(key);
+	if (!until) return false;
+	if (Date.now() < until) return true;
+	deadFiles.delete(key);
+	return false;
+}
+/** Whether Febbox said lately that this Showbox file is gone ("No fid"), for the resolver's list. */
+export function deadShowboxFile(shareKey: string, fid: number): boolean {
+	return deadFile(shareKey, fid);
+}
 const STREAM_CACHE_TTL = 15 * 60 * 1000;
 /**
  * A link lasts four hours (its `t=`), and is used again for the first of them, so whatever starts on
@@ -48,9 +68,14 @@ const linkStillGood = (kept: { url: string; ts: number }) => {
 
 export function invalidateStreamCache(fid: number) {
 	streamCache.delete(fid);
+	// A file Febbox said is gone ("No fid") stays noted for its ten minutes: refreshing its link
+	// asks the same dead file again and stalls the copy switch.
 }
 // Another account's links (360p when its allowance was used up) aren't this one's.
-onFebboxAccountChange(() => streamCache.clear());
+onFebboxAccountChange(() => {
+	streamCache.clear();
+	deadFiles.clear();
+});
 
 export async function isShowboxUp(): Promise<boolean> {
 	if (cachedUp !== null && Date.now() - cachedAt < 60_000) return cachedUp;
@@ -339,7 +364,7 @@ function shareLinkIn(text: string): string | null {
 	} catch {
 		// Not bare JSON: looked for below.
 	}
-	const found = text.match(/https?:\\?\/\\?\/(?:www\.)?febbox\.com\\?\/share\\?\/[A-Za-z0-9_-]+/);
+	const found = text.match(/https?:\\?\/\\?\/(?:www\.)?feb(?:box|cloud)\.com\\?\/share\\?\/[A-Za-z0-9_-]+/);
 	return found ? found[0].replace(/\\\//g, '/') : null;
 }
 
@@ -370,7 +395,7 @@ export async function listFebboxFiles(
 	const list = await febboxListing(key, parentId, {
 		'User-Agent':
 			'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-		Referer: 'https://www.febbox.com/'
+		Referer: 'https://www.febcloud.com/'
 	});
 	return list.map((f: Record<string, unknown>) => ({
 		fid: Number(f.fid),
@@ -614,8 +639,8 @@ async function probeAndUpgrade(url: string, debug: string[]): Promise<string> {
 		const resp = await fetch(url, {
 			headers: {
 				'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-				Referer: 'https://www.febbox.com/',
-				Origin: 'https://www.febbox.com'
+				Referer: 'https://www.febcloud.com/',
+				Origin: 'https://www.febcloud.com'
 			},
 			signal: AbortSignal.timeout(8000)
 		});
@@ -648,7 +673,7 @@ async function probeAndUpgrade(url: string, debug: string[]): Promise<string> {
 		];
 		const results = candidates.map(async (c) => {
 			const r = await fetch(c, {
-				headers: { Referer: 'https://www.febbox.com/', Origin: 'https://www.febbox.com' },
+				headers: { Referer: 'https://www.febcloud.com/', Origin: 'https://www.febcloud.com' },
 				signal: AbortSignal.timeout(5000)
 			});
 			if (!r.ok) throw new Error();
@@ -705,6 +730,7 @@ async function doGetStreamUrl(
 	fid: number,
 	token: string
 ): Promise<{ url: string | null; debug?: string }> {
+	if (deadFile(shareKey, fid)) return { url: null, debug: 'Showbox file unavailable: "No fid"' };
 	const accounts = await accountsToUse().catch(() => [] as FebboxAccount[]);
 	if (accounts.length < 2) return linkWith(shareKey, fid, accounts[0] ?? { key: '', token, partition: null, main: true });
 	let last: { url: string | null; debug?: string } = { url: null };
@@ -743,11 +769,43 @@ async function linkWith(
 		url ? cacheAndReturn(await probeAndUpgrade(url, debug), debug.join(' | ')) : null
 	);
 	let appFound = false;
+	// Febbox answered that this file is gone ("No fid") or not ours to play: don't wait out the
+	// hidden window's 20 s for the same answer.
+	let dead = false;
 	const headStart = new Promise<void>((r) => setTimeout(r, APP_HEAD_START_MS));
 	const direct = Promise.race([viaApp.then((found) => void (appFound = Boolean(found))), headStart]).then(() =>
 		appFound ? null : viaServer()
 	);
-	const found = await firstFound([viaApp, direct]);
+	const found = await new Promise<{ url: string; debug?: string } | null>((resolve) => {
+		let settled = false;
+		let appDone = false;
+		let directDone = false;
+		// A null from the app's browser (e.g. its session isn't signed in to Febbox) must not end the
+		// race: the server-side lookup with the saved sign-in can still answer.
+		const done = (value: { url: string; debug?: string } | null) => {
+			if (settled || !value) return;
+			settled = true;
+			resolve(value);
+		};
+		const finish = () => {
+			if (!settled && appDone && directDone) {
+				settled = true;
+				resolve(null);
+			}
+		};
+		viaApp.then((answer) => { if (answer) done(answer); appDone = true; finish(); }, () => { appDone = true; finish(); });
+		direct.then((answer) => {
+			if (answer) done(answer);
+			else if (dead) { settled = true; resolve(null); }
+			directDone = true;
+			finish();
+		}, () => {
+			if (dead) { settled = true; resolve(null); }
+			directDone = true;
+			finish();
+		});
+	});
+	if (!found && dead) rememberDeadFile(shareKey, fid);
 	return found ?? { url: null, debug: debug.join(' | ') };
 
 	/** Febbox asked straight from here, with the saved sign-in (also the way for phone access). */
@@ -756,12 +814,12 @@ async function linkWith(
 			Cookie: token,
 			'User-Agent':
 				'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-			Referer: 'https://www.febbox.com/',
-			Origin: 'https://www.febbox.com'
+			Referer: 'https://www.febcloud.com/',
+			Origin: 'https://www.febcloud.com'
 		};
 
 		try {
-			const resp = await fetch('https://www.febbox.com/file/player', {
+			const resp = await fetch('https://www.febcloud.com/file/player', {
 				method: 'POST',
 				headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
 				body: `fid=${fid}&share_key=${shareKey}`,
@@ -777,6 +835,12 @@ async function linkWith(
 				}
 				const preview = html.length < 300 ? html : `${html.length}ch`;
 				debug.push(`player: ${preview}`);
+				// The file was removed from the share (or the share is gone): no other endpoint can
+				// play it, so stop here instead of asking the download endpoint too.
+				if (/"msg"\s*:\s*"(?:No fid|File not found|Share not found|file does not exist)/i.test(html)) {
+					dead = true;
+					return null;
+				}
 			}
 		} catch (e: unknown) {
 			debug.push(`player err: ${(e as Error)?.message ?? e}`);
@@ -784,7 +848,7 @@ async function linkWith(
 
 		try {
 			const resp = await fetch(
-				`https://www.febbox.com/file/share_download?share_key=${shareKey}&fid=${fid}`,
+				`https://www.febcloud.com/file/share_download?share_key=${shareKey}&fid=${fid}`,
 				{ headers, signal: AbortSignal.timeout(15000) }
 			);
 			debug.push(`dl ${resp.status}`);
@@ -793,6 +857,7 @@ async function linkWith(
 				const url = tryParseDownloadUrl(text);
 				if (url) return cacheAndReturn(url, debug.join(' | '));
 				debug.push(`dl: ${text.slice(0, 200)}`);
+				if (/"msg"\s*:\s*"(?:No fid|File not found|Share not found)/i.test(text)) dead = true;
 			}
 		} catch (e: unknown) {
 			debug.push(`dl err: ${(e as Error)?.message ?? e}`);
@@ -803,17 +868,6 @@ async function linkWith(
 
 /** How long the app's hidden window has to itself before Febbox is also asked directly. */
 const APP_HEAD_START_MS = 3000;
-
-/** The first answer that isn't null (null when none has one). */
-function firstFound<T>(answers: Promise<T | null>[]): Promise<T | null> {
-	return new Promise((resolve) => {
-		let left = answers.length;
-		const none = () => {
-			if (--left === 0) resolve(null);
-		};
-		for (const answer of answers) answer.then((found) => (found ? resolve(found) : none()), none);
-	});
-}
 
 async function tryElectronStream(
 	shareKey: string,
@@ -843,7 +897,7 @@ async function tryElectronStream(
 
 	// Fallback: net.fetch player page with credentials (the main account's: not for another).
 	if (!account.main) return null;
-	const r1 = await electronFetch('https://www.febbox.com/file/player', {
+	const r1 = await electronFetch('https://www.febcloud.com/file/player', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: `fid=${fid}&share_key=${shareKey}`

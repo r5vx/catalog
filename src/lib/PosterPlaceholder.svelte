@@ -50,7 +50,7 @@
 	}
 
 	.name {
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 700;
 		line-height: 1.3;
 		letter-spacing: -0.01em;

@@ -32,7 +32,7 @@ const AT_ONCE = 4;
 /** Never fill the disk past this much free. */
 const MIN_FREE = 5 * 1024 ** 3;
 /** Febbox's video servers only answer its own player. */
-const FEBBOX_HEADERS = { Referer: 'https://www.febbox.com/', Origin: 'https://www.febbox.com' };
+const FEBBOX_HEADERS = { Referer: 'https://www.febcloud.com/', Origin: 'https://www.febcloud.com' };
 
 export type DownloadAsk = {
 	kind: DownloadRow['kind'];
@@ -148,7 +148,7 @@ async function get(url: string, signal: AbortSignal, range?: [number, number]): 
 	const timeout = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
 	if (url.startsWith('/')) return ownFetch(url, { headers, signal: timeout });
 	const host = new URL(url).host;
-	const own = /(^|\.)(shegu\.net|febbox\.com)$/.test(host) ? FEBBOX_HEADERS : {};
+	const own = /(^|\.)(shegu\.net|feb(?:box|cloud)\.com)$/.test(host) ? FEBBOX_HEADERS : {};
 	return fetch(url, { headers: { ...own, ...headers }, signal: timeout });
 }
 

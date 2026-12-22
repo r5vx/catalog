@@ -5,7 +5,7 @@
  * file starts the server quietly in the background, waits for it to answer,
  * and shows the window — so from your side it opens like any other program.
  */
-const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain, webContents } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain, webContents, nativeTheme } = require('electron');
 const { openMini, closeMini, isMiniContents } = require('./miniPlayer.cjs');
 const { DISCORD_CLIENT_ID, createPresence } = require('./discordPresence.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
@@ -223,8 +223,26 @@ try {
 } catch {}
 
 // Widevine CDM: CastLabs Electron (ECS) downloads it via Component Updater at startup.
-// components.whenReady() in the app.whenReady() block waits for the CDM before the window opens.
-let widevineReady = false;
+// DRM playback (hls.js's EME in WatchPlayer.svelte) needs it, so the window still waits for it —
+// but it starts alongside the server and the rest of the setup instead of before all of it, which
+// held the server's own boot and Home's first build behind a download (2026-12-19).
+let widevineWork = null;
+
+/** The CDM, started as early as possible and awaited just before the window opens. */
+function widevineCdm() {
+	if (!components?.whenReady) return Promise.resolve(false);
+	widevineWork ??= components
+		.whenReady()
+		.then(() => {
+			console.log('[cdm] Widevine CDM ready:', JSON.stringify(components.status()));
+			return true;
+		})
+		.catch((err) => {
+			console.warn('[cdm] Widevine CDM not available:', err?.message ?? err);
+			return false;
+		});
+	return widevineWork;
+}
 
 // Settings → Playback → Picture (src/lib/server/videoDrawing.ts): video drawn by Catalog itself, not
 // handed to the graphics card as a layer of its own, which a friend's card put in the wrong place
@@ -237,7 +255,56 @@ try {
 const PORT = Number(process.env.CATALOG_PORT || 4173);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const discordPresence = createPresence();
-const discordPreload = DISCORD_CLIENT_ID ? path.join(__dirname, 'discordPreload.cjs') : undefined;
+const mainPreload = path.join(__dirname, 'preload.cjs');
+
+/**
+ * The window's title bar in the theme's colors (Settings → Personalization → Layout; Windows only).
+ * Windows draws only the minimize, maximize and close buttons, in the colors given here, and the page
+ * draws the rest and the strip you drag by. Whether the window has no frame is fixed when it opens, so
+ * the choice is kept in a file the next start reads before the page loads; changing it asks for a restart,
+ * but a new theme's colors (or a custom bar colour) are applied at once.
+ *
+ * It is on by default. Until the page writes its theme's colours, the first start guesses the
+ * paper/ink colours from Windows' light or dark setting; the page sends the real ones as it loads.
+ */
+const BAR_FILE = path.join(app.getPath('userData'), 'titlebar.json');
+const BAR_HEIGHT = 32;
+const HEX = /^#[0-9a-f]{6}$/i;
+/** The colors the window was opened with, or null when it has Windows' own bar. */
+let drawnBar = null;
+function savedBar() {
+	if (process.platform !== 'win32') return null;
+	try {
+		const bar = JSON.parse(fs.readFileSync(BAR_FILE, 'utf8'));
+		// Only an explicit "off" (Settings → Personalization → Themed title bar) gives Windows' own bar.
+		if (bar?.on === false) return null;
+		if (bar?.on === true && HEX.test(bar.color) && HEX.test(bar.symbol)) return { color: bar.color, symbol: bar.symbol };
+	} catch {}
+	const dark = nativeTheme.shouldUseDarkColors;
+	return { color: dark ? '#111614' : '#f1f3f1', symbol: dark ? '#e7ede9' : '#14201d' };
+}
+const fromMainWindow = ({ sender, senderFrame }) => window && !window.isDestroyed() && sender === window.webContents && senderFrame === sender.mainFrame;
+ipcMain.handle('catalog-title-bar-info', (event) => ({ drawn: fromMainWindow(event) && Boolean(drawnBar), height: BAR_HEIGHT }));
+ipcMain.handle('catalog-title-bar', (event, request) => {
+	const none = { drawn: false, restart: false };
+	if (!fromMainWindow(event) || process.platform !== 'win32' || typeof request !== 'object' || !request) return none;
+	// (A request for the bar with colors that aren't #rrggbb is ignored, not taken as "off".)
+	if (request.on === true && !(HEX.test(request.color) && HEX.test(request.symbol))) return none;
+	const on = request.on === true;
+	try {
+		fs.writeFileSync(BAR_FILE, JSON.stringify(on ? { on: true, color: request.color, symbol: request.symbol } : { on: false }));
+	} catch {}
+	if (on && drawnBar) {
+		drawnBar = { color: request.color, symbol: request.symbol };
+		window.setTitleBarOverlay({ color: drawnBar.color, symbolColor: drawnBar.symbol, height: BAR_HEIGHT });
+	}
+	return { drawn: Boolean(drawnBar), restart: on !== Boolean(drawnBar) };
+});
+ipcMain.on('catalog-relaunch', (event) => {
+	if (!fromMainWindow(event)) return;
+	app.relaunch();
+	app.quit();
+});
 
 if (DISCORD_CLIENT_ID) {
 	const reports = new Map();
@@ -274,14 +341,22 @@ if (DISCORD_CLIENT_ID) {
 	});
 }
 
-/** A Febbox page (by its real host: "febbox.com" anywhere in an address used to count). */
+/** A Febbox page (old febbox.com or the new febcloud.com). */
 function isFebbox(url) {
 	try {
 		const { protocol, hostname } = new URL(url);
-		return protocol === 'https:' && /(^|\.)febbox\.com$/.test(hostname);
+		return protocol === 'https:' && /(^|\.)feb(?:box|cloud)\.com$/.test(hostname);
 	} catch {
 		return false;
 	}
+}
+/** Whether an address (or referer) is on Febbox's old or new domain. */
+function isFebboxHost(text) {
+	return /(?:^|[./])(?:www\.)?feb(?:box|cloud)\.com(?:[:/?#]|$)/i.test(String(text || ''));
+}
+/** A cookie that belongs to Febbox (either domain). */
+function isFebboxCookie(cookie) {
+	return Boolean(cookie && cookie.domain && /feb(?:box|cloud)/i.test(cookie.domain));
 }
 
 /*
@@ -500,9 +575,12 @@ async function holdFebboxSignin(ses, partition, token) {
 		if (at <= 0) continue;
 		const name = pair.slice(0, at).trim();
 		const value = pair.slice(at + 1).trim();
-		await ses.cookies
-			.set({ url: 'https://www.febbox.com', domain: '.febbox.com', path: '/', name, value, secure: true, expirationDate: until })
+		// Both domains: the site moved to febcloud.com; old sessions may still carry febbox cookies.
+		for (const domain of ['febcloud.com', 'febbox.com']) {
+			await ses.cookies
+			.set({ url: 'https://www.' + domain, domain: '.' + domain, path: '/', name, value, secure: true, expirationDate: until })
 			.catch(() => {});
+		}
 	}
 	heldSignins.set(partition, token);
 }
@@ -511,7 +589,7 @@ async function holdFebboxSignin(ses, partition, token) {
 async function febboxList(url) {
 	const { net } = require('electron');
 	const resp = await net.fetch(url, {
-		headers: { 'User-Agent': FEBBOX_UA, Referer: 'https://www.febbox.com/', 'X-Requested-With': 'XMLHttpRequest' },
+		headers: { 'User-Agent': FEBBOX_UA, Referer: 'https://www.febcloud.com/', 'X-Requested-With': 'XMLHttpRequest' },
 		credentials: 'include',
 		signal: AbortSignal.timeout(10000)
 	});
@@ -1323,7 +1401,7 @@ function passSiteCheck(name, url) {
  * it can't leave its own site, and it asks for no permissions.
  * Two at once at most (two TVs starting different things); the rest wait their turn.
  */
-const MOVY_OWN = /(^|\.)(movy\.sx|wecollege\.net)$/;
+const MOVY_OWN = /(^|\.)(movy\.(?:sx|sc)|wecollege\.net)$/;
 const MOVY_AT_ONCE = 10;
 /** Its servers that only have dubbed copies (the last five in its menu). */
 const MOVY_DUBS = new Set(['munich', 'berlin', 'paris', 'delhi', 'cancun']);
@@ -1451,6 +1529,10 @@ function findOnMovyNow(pageUrl, onStop, dub, server, onServers) {
 				} catch {
 					event.preventDefault();
 				}
+			});
+			// A dead or renamed domain fails at once instead of holding the lookup for the full 24 s.
+			win.webContents.on('did-fail-load', (_event, code, _desc, _url, isMain) => {
+				if (isMain && code !== -3) finish({ url: '', error: 'load failed' });
 			});
 			const dbg = win.webContents.debugger;
 			dbg.attach('1.3');
@@ -2207,13 +2289,7 @@ function findOnNfbNow(pageUrl, onStop) {
 	});
 }
 
-async function findOnRiveNow(pageUrl, onStop, onPlaylist) {
-	// Pass Cloudflare's interstitial on rivestream.st first, like Showbox does.
-	// The CDP solver clicks the Turnstile checkbox; once cf_clearance is set in the
-	// persist:rive session the watch page loads without a 403.
-	const solved = await autoSolveSession('Rive', pageUrl, 'persist:rive');
-	noteSiteCheck(`rive: auto-solve passed=${solved.passed} for ${pageUrl}`);
-
+function findOnRiveNow(pageUrl, onStop, onPlaylist) {
 	return new Promise((resolve) => {
 		let win = null;
 		let finished = false;
@@ -2224,6 +2300,7 @@ async function findOnRiveNow(pageUrl, onStop, onPlaylist) {
 		let retryTimer;
 		let retried = false;
 		let candidates = 0;
+		let stopSolver = null;
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
@@ -2240,10 +2317,17 @@ async function findOnRiveNow(pageUrl, onStop, onPlaylist) {
 			} catch {}
 			resolve(result);
 		};
-		let stopSolver = null;
-		const timer = setTimeout(() => finish({ url: '', error: status === 403 ? 'refused' : 'timeout' }), 30000);
+		// One deadline for the whole lookup, Cloudflare clearance included; callable off at any point.
+		const timer = setTimeout(() => finish({ url: '', error: status === 403 ? 'refused' : 'timeout' }), 42000);
 		onStop(checked => finish({ url: '', error: checked ? 'playlist verified' : 'cancelled' }));
+		void (async () => {
 		try {
+			// Pass Cloudflare's interstitial on rivestream.st first, like Showbox does.
+			// The CDP solver clicks the Turnstile checkbox; once cf_clearance is set in the
+			// persist:rive session the watch page loads without a 403.
+			const solved = await autoSolveSession('Rive', pageUrl, 'persist:rive');
+			noteSiteCheck(`rive: auto-solve passed=${solved.passed} for ${pageUrl}`);
+			if (finished) return;
 			win = createRiveWindow();
 			stopSolver = cfSetupCDPSolver(win.webContents);
 			win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: stealthEvasionScript() }).catch(() => {});
@@ -2340,6 +2424,7 @@ async function findOnRiveNow(pageUrl, onStop, onPlaylist) {
 		} catch {
 			finish({ url: '', error: 'load failed' });
 		}
+		})();
 	});
 }
 
@@ -2930,6 +3015,8 @@ function tellYouTubeState(open) {
 /** `restarted`: the one before it was in use when an error ended it. */
 function startServer(restarted = false) {
 	const entry = path.join(__dirname, '..', 'build', 'index.js');
+	// A restarted server has its own "listening" to say.
+	freshServerListening();
 
 	server = fork(entry, [], {
 		env: {
@@ -2947,7 +3034,6 @@ function startServer(restarted = false) {
 			// tells it where the project (and the updater script) lives.
 			CATALOG_DESKTOP: '1',
 			CATALOG_DISCORD_PRESENCE: DISCORD_CLIENT_ID ? '1' : '',
-			CATALOG_WIDEVINE: widevineReady ? '1' : '',
 			CATALOG_PROJECT: projectRoot(),
 			CATALOG_GRAPHICS_OFF: gpuOff ? '1' : '',
 			CATALOG_UPDATE_MODE: SOURCE_MODE ? 'source' : 'release',
@@ -3029,7 +3115,7 @@ function startServer(restarted = false) {
 
 		// The mini player (miniPlayer.cjs): opened from the player, and back again.
 		if (message?.type === 'mini-open') {
-			openMini(window, ORIGIN, String(message.path ?? ''), iconPath(), discordPreload);
+			openMini(window, ORIGIN, String(message.path ?? ''), iconPath(), mainPreload);
 		}
 		if (message?.type === 'mini-back') closeMini(message);
 
@@ -3091,7 +3177,7 @@ function startServer(restarted = false) {
 
 		// Live TV: a channel's stream address, read from its page out of sight (liveCapture.cjs).
 		if (message?.type === 'live-capture') {
-			(message.channelName ? captureDaddyNew(String(message.channelName)) : captureLive(String(message.page), message.referrer ? String(message.referrer) : ''))
+			(message.channelName ? captureDaddyNew(String(message.channelName)) : captureLive(String(message.page), message.referrer ? String(message.referrer) : '', Number(message.waitMs) || 0))
 				.catch((e) => ({ error: String(e?.message ?? e) }))
 				.then((result) => server?.send({ type: 'live-capture-result', id: message.id, ...result }));
 		}
@@ -3173,16 +3259,16 @@ function startServer(restarted = false) {
 				// Log session cookies for debugging (names show in stream info too)
 				let cookieNames = '';
 				try {
-					const cks = await ses.cookies.get({ url: 'https://www.febbox.com' });
+					const cks = await ses.cookies.get({ url: 'https://www.febcloud.com' });
 					cookieNames = cks.map(c => c.name).join(',');
 					console.log('[video-url] cookies:', cookieNames);
 				} catch {}
 
 				try {
-					await ses.fetch(`https://www.febbox.com/file/file_info?fid=${fid}`, {
+					await ses.fetch(`https://www.febcloud.com/file/file_info?fid=${fid}`, {
 						headers: {
 							'User-Agent': chromeUA,
-							'Referer': 'https://www.febbox.com/',
+							'Referer': 'https://www.febcloud.com/',
 							'X-Requested-With': 'XMLHttpRequest'
 						},
 						signal: AbortSignal.timeout(6000)
@@ -3190,13 +3276,13 @@ function startServer(restarted = false) {
 				} catch {}
 
 				try {
-					const resp = await ses.fetch('https://www.febbox.com/file/player', {
+					const resp = await ses.fetch('https://www.febcloud.com/file/player', {
 						method: 'POST',
 						headers: {
 							'Content-Type': 'application/x-www-form-urlencoded',
 							'User-Agent': chromeUA,
-							'Referer': 'https://www.febbox.com/',
-							'Origin': 'https://www.febbox.com',
+							'Referer': 'https://www.febcloud.com/',
+							'Origin': 'https://www.febcloud.com',
 							'X-Requested-With': 'XMLHttpRequest',
 							'Accept': '*/*',
 							'Accept-Language': 'en-US,en;q=0.9'
@@ -3221,7 +3307,7 @@ function startServer(restarted = false) {
 					const allM3u8 = [...readable.matchAll(/(https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*)/gi)]
 						.map(m => m[1].replace(/&amp;/g, '&'));
 					// Prefer m3u8 from a non-febbox CDN
-					const cdnM3u8 = allM3u8.find(u => !u.includes('febbox.com'));
+					const cdnM3u8 = allM3u8.find(u => !isFebboxHost(u));
 
 					if (cdnM3u8) {
 						// The HTML URL has quality=3 (360p). Try without it.
@@ -3231,7 +3317,7 @@ function startServer(restarted = false) {
 								parsed.searchParams.delete('quality');
 								const noQualUrl = parsed.toString();
 								const probe = await ses.fetch(noQualUrl, {
-									headers: { 'Referer': 'https://www.febbox.com/', 'Origin': 'https://www.febbox.com' },
+									headers: { 'Referer': 'https://www.febcloud.com/', 'Origin': 'https://www.febcloud.com' },
 									signal: AbortSignal.timeout(5000)
 								});
 								if (probe.ok) {
@@ -3266,13 +3352,13 @@ function startServer(restarted = false) {
 						const fileM = playerHtml.match(/["']?file["']?\s*:\s*["'](https?:\/\/[^"']+)["']/i);
 						if (fileM) {
 							const fileUrl = fileM[1].replace(/&amp;/g, '&');
-							if (/\.m3u8/i.test(fileUrl) && !fileUrl.includes('febbox.com')) {
+							if (/\.m3u8/i.test(fileUrl) && !isFebboxHost(fileUrl)) {
 								capturedUrl = fileUrl;
 								videoInfo = 'jw-file:' + fileUrl.substring(0, 120);
 							} else if (!/\.(m3u8|mp4)/i.test(fileUrl)) {
 								try {
 									const r = await ses.fetch(fileUrl, {
-										headers: { 'Referer': 'https://www.febbox.com/' },
+										headers: { 'Referer': 'https://www.febcloud.com/' },
 										redirect: 'manual',
 										signal: AbortSignal.timeout(8000)
 									});
@@ -3314,7 +3400,7 @@ function startServer(restarted = false) {
 
 						await new Promise(resolve => {
 							ctxWin.webContents.on('dom-ready', resolve);
-							ctxWin.loadURL(`https://www.febbox.com/share/${shareKey}`);
+							ctxWin.loadURL(`https://www.febcloud.com/share/${shareKey}`);
 							setTimeout(resolve, 8000);
 						});
 
@@ -3333,7 +3419,7 @@ function startServer(restarted = false) {
 						if (ctxHtml && ctxHtml.length > 100) {
 							const ctxUrls = [...ctxHtml.matchAll(/(https?:\/\/[^\s"'<>]+\.m3u8[^\s"'<>]*)/gi)]
 								.map(m => m[1].replace(/&amp;/g, '&'));
-							const ctxCdn = ctxUrls.find(u => !u.includes('febbox.com'));
+							const ctxCdn = ctxUrls.find(u => !isFebboxHost(u));
 							if (ctxCdn && !ctxCdn.includes('quality=')) {
 								capturedUrl = ctxCdn;
 								videoInfo = 'ctx-hd:' + ctxCdn.substring(0, 120);
@@ -3355,14 +3441,20 @@ function startServer(restarted = false) {
 				// 4. Hidden window: load player page with network interception — not when Febbox
 				//    answered with a refusal ({"code":-1,"msg":"please login"}): the window gets the
 				//    same answer, after 10 s of waiting, before the server's own sign-in is tried.
-				const refused = /^\s*\{[\s\S]*"code"\s*:\s*-?\d+/.test(playerHtml) && playerHtml.length < 400;
-				if (refused) videoInfo = 'refused:' + playerHtml.substring(0, 80);
+				const refused =
+					(playerHtml.length < 800 && /^\s*\{[\s\S]*"code"\s*:\s*-?\d+/.test(playerHtml)) ||
+					/"msg"\s*:\s*"(?:No fid|Please log in first|please login)/i.test(playerHtml);
+				if (refused) videoInfo = 'refused:' + playerHtml.substring(0, 120);
 				if (!capturedUrl && !refused) {
 					hidden = new BrowserWindow({
 						show: true,
 						x: -9999, y: -9999,
 						width: 1280,
 						height: 720,
+						// It has to be shown to play the Febbox page, but it's an off-screen helper:
+						// without this every Showbox link lookup adds another Catalog button to the
+						// Windows taskbar (the "bunch of Catalog tabs popping up" reports, 2026-12-21).
+						skipTaskbar: true,
 						webPreferences: {
 							session: ses,
 							nodeIntegration: false,
@@ -3370,6 +3462,7 @@ function startServer(restarted = false) {
 							autoplayPolicy: 'no-user-gesture-required'
 						}
 					});
+					hidden.setSkipTaskbar(true);
 					hidden.webContents.setAudioMuted(true);
 					const hiddenId = hidden.webContents.id;
 					let onCaptured = null;
@@ -3379,7 +3472,7 @@ function startServer(restarted = false) {
 						{ urls: ['*://*.shegu.net/*', '*://*/*.m3u8*'] },
 						(details, callback) => {
 							if (!capturedUrl && details.webContentsId === hiddenId &&
-								details.url.includes('.m3u8') && !details.url.includes('febbox.com')) {
+								details.url.includes('.m3u8') && !isFebboxHost(details.url)) {
 								capturedUrl = details.url;
 								console.log('[video-url] net-capture:', details.url.substring(0, 200));
 								onCaptured?.();
@@ -3390,9 +3483,9 @@ function startServer(restarted = false) {
 
 					try {
 						// Navigate directly — session cookies are already present
-						hidden.loadURL('https://www.febbox.com/file/player', {
+						hidden.loadURL('https://www.febcloud.com/file/player', {
 							postData: [{ type: 'rawData', bytes: Buffer.from(postBody) }],
-							extraHeaders: 'Content-Type: application/x-www-form-urlencoded\nReferer: https://www.febbox.com/'
+							extraHeaders: 'Content-Type: application/x-www-form-urlencoded\nReferer: https://www.febcloud.com/'
 						});
 
 						// Wait for page load + script execution time, or less once the link is captured
@@ -3468,7 +3561,7 @@ function startServer(restarted = false) {
 			try {
 				const allCookies = await session.defaultSession.cookies.get({});
 				const febCookies = allCookies
-					.filter((c) => c.domain && c.domain.includes('febbox'))
+					.filter((c) => isFebboxCookie(c))
 					.map((c) => ({
 						name: c.name,
 						domain: c.domain,
@@ -3492,7 +3585,7 @@ function startServer(restarted = false) {
 			try {
 				const allCookies = await session.defaultSession.cookies.get({});
 				const febCookies = allCookies.filter(
-					(c) => c.domain && c.domain.includes('febbox')
+					(c) => isFebboxCookie(c)
 				);
 				const token = febCookies.length
 					? febCookies.map((c) => `${c.name}=${c.value}`).join('; ')
@@ -3603,7 +3696,13 @@ function startServer(restarted = false) {
 	// A message sent just as the server stops ("Channel closed") is reported here, not thrown:
 	// with nothing listening it became Windows' "A JavaScript error occurred" box.
 	server.on('error', (error) => console.warn('[server]', error?.message || error));
-	server.stdout?.on('data', (chunk) => console.log('[server]', String(chunk).trim()));
+	server.stdout?.on('data', (chunk) => {
+		const said = String(chunk).trim();
+		console.log('[server]', said);
+		// The server says "Listening on http://…" the moment it can answer. Hearing it is instant,
+		// where polling for it only noticed up to 250 ms later (waitForServer below).
+		if (said.includes('Listening on')) sayServerListening();
+	});
 	let lastWords = '';
 	server.stderr?.on('data', (chunk) => {
 		console.error('[server]', String(chunk).trim());
@@ -3888,11 +3987,24 @@ function checkForUpdates() {
 		.catch((error) => console.error('[update]', error?.message || error));
 }
 
-/** Poll until the server answers, so we never show a blank window. */
+/**
+ * Resolved the moment the server says it's listening (its own line on stdout, read in startServer).
+ * Polling is only the fallback, for a server that somehow starts without saying so.
+ */
+let sayServerListening = () => {};
+let serverListening = null;
+function freshServerListening() {
+	serverListening = new Promise((resolve) => {
+		sayServerListening = resolve;
+	});
+}
+freshServerListening();
+
+/** Wait for the server to answer, so we never show a blank window. */
 function waitForServer(timeoutMs = 20000) {
 	const deadline = Date.now() + timeoutMs;
 
-	return new Promise((resolve, reject) => {
+	const polled = new Promise((resolve, reject) => {
 		const attempt = () => {
 			const request = http.get(`${ORIGIN}/`, (response) => {
 				response.resume();
@@ -3907,6 +4019,26 @@ function waitForServer(timeoutMs = 20000) {
 
 		attempt();
 	});
+
+	// Whichever comes first; the poll's rejection still reports a server that never started.
+	return Promise.race([serverListening, polled]);
+}
+
+/**
+ * Home's page module graph, loaded by the server before anyone asks for it.
+ *
+ * The first visit to a page makes its server build the module graph behind it, and Home's is the
+ * biggest in the app: cold it took 2.3 s, warm 17 ms. Since Home is also the page Catalog opens on,
+ * that cost landed on the one visit guaranteed to happen. Asking for it here, while Electron is
+ * still putting the window together, means the person's own first visit is the warm one.
+ */
+function warmHomePage() {
+	for (const path of ['/new', '/?cat=']) {
+		try {
+			const request = http.get(`${ORIGIN}${path}`, { headers: { accept: 'text/html' } }, (response) => response.resume());
+			request.on('error', () => {});
+		} catch {}
+	}
 }
 
 /**
@@ -3964,13 +4096,15 @@ function addTextMenu(contents) {
 }
 
 function createWindow() {
+	drawnBar = savedBar();
 	window = new BrowserWindow({
 		width: 1180,
 		height: 820,
 		minWidth: 420,
 		minHeight: 500,
 		show: false,
-		backgroundColor: '#111614',
+		backgroundColor: drawnBar?.color ?? '#111614',
+		...(drawnBar ? { titleBarStyle: 'hidden', titleBarOverlay: { color: drawnBar.color, symbolColor: drawnBar.symbol, height: BAR_HEIGHT } } : {}),
 		autoHideMenuBar: true,
 		// A multi-size .ico so Windows picks the right one instead of
 		// squashing a 512px image down to taskbar size.
@@ -3979,10 +4113,13 @@ function createWindow() {
 			nodeIntegration: false,
 			contextIsolation: true,
 			webviewTag: true,
-			preload: path.join(__dirname, 'discordPreload.cjs'),
+			preload: mainPreload,
 			backgroundThrottling: true
 		}
 	});
+
+	// The page makes room for the bar from its first frame (src/app.css html.has-titlebar).
+	if (drawnBar) window.webContents.on('dom-ready', () => window.webContents.executeJavaScript("document.documentElement.classList.add('has-titlebar')").catch(() => {}));
 
 	// Keep playback timers at full speed, including muted video. Idle renderers can sleep.
 	const renderer = window.webContents;
@@ -4162,7 +4299,7 @@ async function watchSignIn(childWindow, startAt = '') {
 		try {
 			const stale = await loginSession.cookies.get({});
 			for (const c of stale) {
-				if (c.domain && c.domain.includes('febbox')) {
+				if (isFebboxCookie(c)) {
 					const scheme = c.secure ? 'https' : 'http';
 					const dom = c.domain.startsWith('.') ? c.domain.slice(1) : c.domain;
 					await loginSession.cookies.remove(`${scheme}://${dom}${c.path}`, c.name).catch(() => {});
@@ -4188,7 +4325,7 @@ async function watchSignIn(childWindow, startAt = '') {
 		});
 
 		const cookieListener = (_e, cookie, cause, removed) => {
-			if (cookie.domain && cookie.domain.includes('febbox')) {
+			if (isFebboxCookie(cookie)) {
 				cookieChanges.push({ name: cookie.name, domain: cookie.domain, cause, removed });
 				console.log(`[login] cookie ${removed ? 'DEL' : 'SET'}: ${cookie.name} @ ${cookie.domain} (${cause})`);
 			}
@@ -4217,7 +4354,7 @@ async function watchSignIn(childWindow, startAt = '') {
 			try {
 				const allCookies = await loginSession.cookies.get({});
 				const cookies = allCookies.filter(
-					(c) => c.domain && c.domain.includes('febbox')
+					(c) => isFebboxCookie(c)
 				);
 				if (!cookies.length) return false;
 
@@ -4243,7 +4380,7 @@ async function watchSignIn(childWindow, startAt = '') {
 			}
 			try {
 				const url = await childWindow.webContents.executeJavaScript('window.location.href');
-				if (!url.includes('febbox.com')) return;
+				if (!isFebboxHost(url)) return;
 
 				pollCount++;
 				const result = await childWindow.webContents.executeJavaScript(`
@@ -4304,15 +4441,56 @@ if (!ownsInstance) {
 	});
 
 	app.whenReady().then(async () => {
-		if (components?.whenReady) {
-			try {
-				await components.whenReady();
-				widevineReady = true;
-				console.log('[cdm] Widevine CDM ready:', JSON.stringify(components.status()));
-			} catch (err) {
-				console.warn('[cdm] Widevine CDM not available:', err?.message ?? err);
+		/**
+		 * A finished update gets installed before anything else happens.
+		 *
+		 * Waiting for the app to close is fragile — it can be reopened, or never
+		 * closed at all, and a built update then sits unused for days. Catching
+		 * it here means the worst case is one extra restart: the window never
+		 * opens, the helper swaps, and Catalog comes back on the new version.
+		 *
+		 * First of all, because nothing below should start a server for an app that is about to
+		 * step aside for the helper.
+		 */
+		const pending = pendingUpdate();
+
+		if (pending) {
+			/**
+			 * A helper already waiting is not a reason to start another.
+			 *
+			 * This is what broke the 1.6.0 update. The helper sat waiting for
+			 * Catalog to close; every launch spawned a rival that exited on the
+			 * lock within milliseconds, `startHelper` reported success because
+			 * spawning hadn't thrown, and the app quit anyway — burning an
+			 * attempt each time. Three launches in ten seconds spent the whole
+			 * budget without a single real swap, and the update declared itself
+			 * uninstallable while a perfectly good helper was still waiting.
+			 *
+			 * If someone is genuinely on the job, the useful thing to do is get
+			 * out of their way.
+			 */
+			if (helperWorking()) {
+				console.log('[app] an update is being installed — stepping aside');
+				showInstalling(pending.version);
+				return;
+			}
+
+			if (startHelper(pending.staged)) {
+				noteAttempt(pending);
+				console.log(`[app] installing ${pending.version || 'an update'} before starting`);
+				showInstalling(pending.version);
+				return;
 			}
 		}
+
+		// The server is a process of its own and needs none of the setup below, so it's started
+		// first: its half-second of boot then runs while Electron does the rest, instead of after.
+		startServer();
+		startTvDiscovery();
+		// The CDM is still there before the window is (DRM playback needs it), but it downloads
+		// alongside the server and the setup below rather than ahead of them: awaited further down.
+		const cdm = widevineCdm();
+
 		Menu.setApplicationMenu(null);
 		// Smooth video beside a game that keeps the graphics card busy (electron/gpuPriority.cjs).
 		require('./gpuPriority.cjs').keepGpuPriorityHigh();
@@ -4399,11 +4577,11 @@ if (!ownsInstance) {
 
 				const headers = { ...details.requestHeaders };
 
-				if (url.includes('febbox.com')) {
+				if (isFebboxHost(url)) {
 					const ref = headers['Referer'] || headers['referer'] || '';
-					if (ref && !ref.includes('febbox.com') && !ref.includes('google.com')) {
-						headers['Referer'] = 'https://www.febbox.com/';
-						headers['Origin'] = 'https://www.febbox.com';
+					if (ref && !isFebboxHost(ref) && !ref.includes('google.com')) {
+						headers['Referer'] = 'https://www.febcloud.com/';
+						headers['Origin'] = 'https://www.febcloud.com';
 					}
 				} else if (url.includes('adrise.tv') || url.includes('tubitv.com')) {
 					headers['Referer'] = 'https://tubitv.com/';
@@ -4414,61 +4592,26 @@ if (!ownsInstance) {
 					details.resourceType === 'other'
 				) {
 					// Any external CDN: spoof for media/XHR/other so streams work
-					headers['Referer'] = 'https://www.febbox.com/';
-					headers['Origin'] = 'https://www.febbox.com';
+					headers['Referer'] = 'https://www.febcloud.com/';
+					headers['Origin'] = 'https://www.febcloud.com';
 				}
 
 				callback({ requestHeaders: headers });
 			}
 		);
 
-		/**
-		 * A finished update gets installed before anything else happens.
-		 *
-		 * Waiting for the app to close is fragile — it can be reopened, or never
-		 * closed at all, and a built update then sits unused for days. Catching
-		 * it here means the worst case is one extra restart: the window never
-		 * opens, the helper swaps, and Catalog comes back on the new version.
-		 */
-		const pending = pendingUpdate();
-
-		if (pending) {
-			/**
-			 * A helper already waiting is not a reason to start another.
-			 *
-			 * This is what broke the 1.6.0 update. The helper sat waiting for
-			 * Catalog to close; every launch spawned a rival that exited on the
-			 * lock within milliseconds, `startHelper` reported success because
-			 * spawning hadn't thrown, and the app quit anyway — burning an
-			 * attempt each time. Three launches in ten seconds spent the whole
-			 * budget without a single real swap, and the update declared itself
-			 * uninstallable while a perfectly good helper was still waiting.
-			 *
-			 * If someone is genuinely on the job, the useful thing to do is get
-			 * out of their way.
-			 */
-			if (helperWorking()) {
-				console.log('[app] an update is being installed — stepping aside');
-				showInstalling(pending.version);
-				return;
-			}
-
-			if (startHelper(pending.staged)) {
-				noteAttempt(pending);
-				console.log(`[app] installing ${pending.version || 'an update'} before starting`);
-				showInstalling(pending.version);
-				return;
-			}
-		}
-
-		startServer();
-		startTvDiscovery();
-
 		try {
 			await waitForServer();
 		} catch (error) {
 			console.error(error);
 		}
+
+		// Home's page built on the server while the window is still being made, so the first
+		// visit — the one Catalog opens with — is a warm one (warmHomePage above).
+		warmHomePage();
+
+		// The CDM, which has had the server's boot and all the setup above to arrive in.
+		await cdm;
 
 		// Before the window, so its first look at /api/update already knows.
 		if (!SOURCE_MODE && app.isPackaged) reportFailedUpdate();

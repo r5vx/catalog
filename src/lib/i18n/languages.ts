@@ -65,7 +65,7 @@ export function nameMentions(language: Language, fileName: string | null | undef
 export type LanguagePrefs = {
 	/** The words on screen. */
 	app: LanguageCode;
-	/** Dubbed copies and audio tracks in `dub` come first and play by default. '' = original audio. */
+	/** Legacy manual dub choice, kept so old saved prefs still parse. Audio now follows `app` (English next). */
 	dub: LanguageCode | '';
 	/** Subtitles in this language come first; '' = follow the app language. */
 	subtitles: LanguageCode | '';

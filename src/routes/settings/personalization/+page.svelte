@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import Caret from '$lib/Caret.svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import { ACCENT_PRESETS } from '$lib/accent';
@@ -15,6 +16,12 @@
 	import { backgroundsStill, paintPreview } from '$lib/themeScenes';
 	import { openScenePreview } from '$lib/scenePreview.svelte';
 	import Wordmark from '$lib/Wordmark.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import MultiSelectMenu from '$lib/MultiSelectMenu.svelte';
+	import StepSlider from '$lib/StepSlider.svelte';
+	import SettingRow from '$lib/SettingRow.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
+	import { colorOf, isBarColor, titleBarBridge, titleBarState } from '$lib/titleBar.svelte';
 	import { p } from '$lib/altText';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
 	import { DEFAULT_FIT, drawFitted } from '$lib/pictureFit';
@@ -33,6 +40,22 @@
 	let theme = $state(untrack(() => data.theme));
 	let wideLayout = $state(untrack(() => data.wideLayout));
 	let sideNav = $state(untrack(() => data.sideNav));
+	let titleBar = $state(untrack(() => data.titleBar));
+	/** A custom #rrggbb bar colour, or empty when it follows the theme's --paper / --ink. */
+	let titleBarColor = $state(untrack(() => data.titleBarColor ?? ''));
+	/** The current theme's --paper, shown in the colour picker until a custom colour is chosen. */
+	let themeBar = $state('#111614');
+	/** Only Windows lets the app colour its own title bar. */
+	let onWindows = $state(false);
+	onMount(() => {
+		onWindows = navigator.userAgent.includes('Windows');
+		themeBar = colorOf('--paper');
+	});
+	$effect(() => {
+		void theme;
+		const id = requestAnimationFrame(() => (themeBar = colorOf('--paper')));
+		return () => cancelAnimationFrame(id);
+	});
 	let openOn = $state<'new' | 'library'>(untrack(() => (data.openOn === 'library' ? 'library' : 'new')));
 	let ratingStars = $state(untrack(() => data.ratingStars));
 	let homeHero = $state<HomeHeroMode>(untrack(() => (isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all')));
@@ -126,15 +149,18 @@
 		await fetch('?/saveLook', { method: 'POST', body });
 		await invalidateAll();
 	}
+	const SYSTEM_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 	const customFont = (value: string) => (look.customFonts ?? []).find((f) => customFontValue(f.id) === value);
 	const fontOf = (value: string, heading: boolean) => {
 		const known = FONTS.find((f) => f.value === value)?.stack;
 		if (known) return known;
 		const custom = customFont(value);
 		if (custom) return `'CatalogFont${custom.id}', ${heading ? 'Georgia, serif' : 'system-ui, sans-serif'}`;
-		return heading ? "'Fraunces', Georgia, serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+		return heading ? "'Fraunces', Georgia, serif" : SYSTEM_FONT;
 	};
 	const fontLabel = (value: string) => FONTS.find((f) => f.value === value)?.label ?? customFont(value)?.label ?? 'Catalog';
+	const headingFont = (value: string) => fontOf(value, true);
+	const bodyFont = (value: string) => fontOf(value, false);
 
 	async function addFont(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
@@ -181,6 +207,35 @@
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
 	const hiddenTiles = $derived<string[]>(page.data.hiddenTiles ?? []);
 	const tileChoices = $derived([{ key: 'watched', label: 'Watched' }, ...((data.categories ?? []) as { slug: string; name: string }[]).map((c) => ({ key: c.slug, label: c.name }))]);
+	const heroModeOptions = HOME_HERO_MODES.map((m) => ({ value: m.key, label: m.label }));
+	const heroSizeOptions = HOME_HERO_SIZES.map((m) => ({ value: m.key, label: m.label }));
+	const headingStyleOptions = HEADING_STYLES.map((o) => ({ value: o.id, label: o.label }));
+	const badgeOptions = [
+		{ value: 'square', label: 'Rectangular' },
+		{ value: 'pill', label: 'Rounded' }
+	];
+	const starOptions = [
+		{ value: '5', label: '5 stars' },
+		{ value: '10', label: '10 stars' }
+	];
+	const tileOptions = $derived(tileChoices.map((one) => ({ value: one.key, label: one.label })));
+	const homeSectionOptions = $derived([
+		...HOME_SECTIONS.map((one) => ({ value: one.key, label: one.label })),
+		...(data.wrapped ? [{ value: 'wrapped', label: `${data.wrapped.year} Wrapped` }] : [])
+	]);
+	const homeSectionOn = (key: string) => (key === 'wrapped' ? Boolean(data.wrapped?.shown) : !hiddenHome.includes(key));
+	function setHomeSection(key: string, on: boolean) {
+		if (key === 'wrapped') {
+			if (data.wrapped) void showWrapped(data.wrapped.year, on);
+		} else void saveHiddenList(toggleIn(hiddenHome, key, on), 'home');
+	}
+	const sortOptions = SORTS.map((one) => ({ value: one.value, label: one.label, group: one.group }));
+	async function setSortShown(value: string, on: boolean) {
+		data.hiddenSorts = on ? data.hiddenSorts.filter((v: string) => v !== value) : [...data.hiddenSorts, value];
+		const body = new FormData();
+		for (const s of SORTS) if (!data.hiddenSorts.includes(s.value)) body.append('sort', s.value);
+		await fetch('?/saveSorts', { method: 'POST', body });
+	}
 	async function saveHiddenList(list: string[], kind: 'home' | 'tiles') {
 		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: list, [kind]: true }) });
 		await invalidateAll();
@@ -192,8 +247,6 @@
 	function toggleIn(list: string[], key: string, shown: boolean) {
 		return shown ? list.filter((k) => k !== key) : [...list, key];
 	}
-	const STAR = 'M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z';
-
 	async function chooseRatingStars(count: 5 | 10) {
 		ratingStars = count;
 		const body = new FormData();
@@ -207,6 +260,22 @@
 		const body = new FormData();
 		body.set('sideNav', on ? '1' : '0');
 		await fetch('?/saveSideNav', { method: 'POST', body });
+		await invalidateAll();
+	}
+	async function chooseTitleBar(on: boolean) {
+		titleBar = on;
+		const body = new FormData();
+		body.set('titleBar', on ? '1' : '0');
+		await fetch('?/saveTitleBar', { method: 'POST', body });
+		await invalidateAll();
+	}
+	/** A chosen #rrggbb colour; empty goes back to the theme's colours. */
+	async function chooseTitleBarColor(value: string) {
+		const next = isBarColor(value) ? value.toLowerCase() : '';
+		titleBarColor = next;
+		const body = new FormData();
+		body.set('titleBarColor', next);
+		await fetch('?/saveTitleBarColor', { method: 'POST', body });
 		await invalidateAll();
 	}
 	const altMode = $derived((data as any).altMode as boolean);
@@ -473,7 +542,21 @@
 		if (refresh) await invalidateAll();
 	}
 
+	// The words are saved as they're typed (after a short pause), so the logo everywhere follows the box.
+	let wordsTimer: ReturnType<typeof setTimeout> | undefined;
+	function saveWordsNow() {
+		clearTimeout(wordsTimer);
+		if (logoWords.trim()) void saveLogo({ kind: 'words' });
+	}
+	function saveWordsSoon() {
+		clearTimeout(wordsTimer);
+		wordsTimer = setTimeout(saveWordsNow, 500);
+	}
+	onDestroy(() => clearTimeout(wordsTimer));
+
 	function chooseLogoKind(kind: 'catalog' | 'cat' | 'words' | 'picture' | 'theme') {
+		// A pending words autosave must not land after another logo style was picked.
+		clearTimeout(wordsTimer);
 		logoKind = kind;
 		// Words and a picture are saved once there are words or a picture to show.
 		if (kind === 'catalog' || kind === 'cat' || kind === 'theme' || (kind === 'words' && logoWords.trim()) || (kind === 'picture' && data.logo.image)) void saveLogo({ kind });
@@ -679,7 +762,7 @@
 <svelte:window onclick={(e) => { if (openFontMenu && !(e.target as HTMLElement | null)?.closest('.font-picker')) openFontMenu = null; }} />
 
 <div class="sections">
-<div class="group-label">Appearance</div>
+<div class="group"><div class="group-label">Appearance</div>
 <!--
 	The whole width, first in Appearance (owner, 2026-12-11: the themes squeezed beside Color, with
 	the two boxes touching while everything else was spaced). Every card in a row is the same size
@@ -765,13 +848,13 @@
 		{/each}
 	</div>
 	{#if themePack(theme)}
-		<p class="faint pack-note">The theme brings its own highlight color, fonts, corners, logo and app icon; fonts or corners picked below, or another logo or icon, still win.</p>
+		<p class="faint pack-note">The theme sets its own highlight color, fonts, corners, logo and app icon. Anything you pick below still overrides it.</p>
 		{#if data.background}
 			<p class="faint pack-note">Your own background is showing instead of the theme's moving one. Remove it under Background to see the theme's.</p>
 		{:else if look.motion === 'reduced'}
 			<p class="faint pack-note">The theme's background is standing still because Less movement is on, under Text and shape.</p>
 		{:else if computerStill}
-			<p class="faint pack-note">This computer has its animations turned off. The theme's background moves anyway; Less movement, under Text and shape, stops it.</p>
+			<p class="faint pack-note">This computer has animations turned off, but the theme's background still moves. To stop it, turn on Less movement under Text and shape.</p>
 		{/if}
 	{/if}
 </section>
@@ -966,9 +1049,8 @@
 			{/if}
 		</div>
 	{:else if logoKind === 'words'}
-		<form class="logo-row" onsubmit={(e) => { e.preventDefault(); if (logoWords.trim()) void saveLogo({ kind: 'words' }); }}>
-			<input type="text" bind:value={logoWords} maxlength={LOGO_WORDS_MOST} placeholder="Your words" aria-label="The logo's words" />
-			<button type="submit" class="btn" disabled={!logoWords.trim()}>Use these words</button>
+		<form class="logo-row" onsubmit={(e) => { e.preventDefault(); saveWordsNow(); }}>
+			<input type="text" bind:value={logoWords} oninput={saveWordsSoon} maxlength={LOGO_WORDS_MOST} placeholder="Your words" aria-label="The logo's words" />
 		</form>
 	{:else}
 		<div class="logo-row">
@@ -1223,8 +1305,9 @@
 		</div>
 	</section>
 {/if}
+</div>
 
-<div class="group-label">Layout &amp; Navigation</div>
+<div class="group"><div class="group-label">Layout &amp; Navigation</div>
 
 <section>
 	<div class="head"><h2>Start page</h2></div>
@@ -1277,7 +1360,10 @@
 			<span class="layout-desc faint">Uses the full window width</span>
 		</button>
 	</div>
+</section>
 
+<section>
+	<div class="head"><h2>Navigation menu</h2></div>
 	<p class="muted side-intro">Where the navigation menu sits (drag items directly on it to reorder, or right-click to hide).</p>
 	<div class="layout-options">
 		<button type="button" class="layout-card" class:picked={!sideNav} onclick={() => chooseSideNav(false)}>
@@ -1304,87 +1390,56 @@
 			<span class="layout-desc faint">Always one click on the left</span>
 		</button>
 	</div>
+
+	{#if data.desktopApp && onWindows}
+		<div class="setting-list title-bar-option">
+			<SettingToggle title="Themed title bar" hint="Off: the one Windows draws." checked={titleBar} onchange={chooseTitleBar} />
+			{#if titleBar}
+				<SettingRow title="Title bar color" hint={titleBarColor || 'Theme'}>
+					<input
+						type="color"
+						class="titlebar-color"
+						aria-label="Pick a color"
+						value={titleBarColor || themeBar}
+						onchange={(e) => chooseTitleBarColor(e.currentTarget.value)}
+					/>
+					{#if titleBarColor}
+						<button type="button" class="btn" onclick={() => chooseTitleBarColor('')}>Use theme colors</button>
+					{/if}
+				</SettingRow>
+			{/if}
+			{#if titleBarState.restart}
+				<p class="restart">
+					Restart Catalog to finish this.
+					<button type="button" class="btn" onclick={() => titleBarBridge()?.relaunch()}>Restart</button>
+				</p>
+			{/if}
+		</div>
+	{/if}
 </section>
+</div>
 
-<div class="group-label">Pages &amp; Sections</div>
+<div class="group cols"><div class="group-label">Pages &amp; Sections</div>
 
+<div class="col">
 <section>
 	<div class="head"><h2>Home</h2></div>
-	<p class="muted">Featured slideshow at the top of Home (you can also right-click the slideshow banner).</p>
-	<div class="hero-modes" role="radiogroup" aria-label="Home slideshow">
-		{#each HOME_HERO_MODES as m (m.key)}
-			<button type="button" class="pill-choice" class:on={homeHero === m.key} role="radio" aria-checked={homeHero === m.key} onclick={() => chooseHomeHero(m.key)}>
-				{m.label}
-			</button>
-		{/each}
-	</div>
-	<p class="muted" style="margin-top: 14px">Slideshow size on Home.</p>
-	<div class="hero-modes" role="radiogroup" aria-label="Home slideshow size">
-		{#each HOME_HERO_SIZES as s (s.key)}
-			<button type="button" class="pill-choice" class:on={homeHeroSize === s.key} role="radio" aria-checked={homeHeroSize === s.key} onclick={() => chooseHomeHeroSize(s.key)}>
-				{s.label}
-			</button>
-		{/each}
-	</div>
-	<p class="muted" style="margin-top: 14px">Title style on Home.</p>
-	<div class="hero-modes" role="radiogroup" aria-label="Home title style">
-		<button type="button" class="pill-choice" class:on={homeLogos} role="radio" aria-checked={homeLogos} onclick={() => chooseHomeLogos(true)}>
-			Custom image titles
-		</button>
-		<button type="button" class="pill-choice" class:on={!homeLogos} role="radio" aria-checked={!homeLogos} onclick={() => chooseHomeLogos(false)}>
-			Plain text titles
-		</button>
-	</div>
-	<p class="muted" style="margin-top: 14px">The sections Home shows. You can also right-click a section's heading on Home.</p>
-	<div class="checks">
-		{#each HOME_SECTIONS as one (one.key)}
-			{@const shown = !hiddenHome.includes(one.key)}
-			<label class="chip-check" class:on={shown}>
-				<input type="checkbox" checked={shown} onchange={(e) => saveHiddenList(toggleIn(hiddenHome, one.key, e.currentTarget.checked), 'home')} />
-				<span class="chip-dot" aria-hidden="true"></span>
-				<span>{one.label}</span>
-			</label>
-		{/each}
-		{#if data.wrapped}
-			<label class="chip-check" class:on={data.wrapped.shown}>
-				<input type="checkbox" checked={data.wrapped.shown} onchange={(e) => showWrapped(data.wrapped!.year, e.currentTarget.checked)} />
-				<span class="chip-dot" aria-hidden="true"></span>
-				<span>{data.wrapped.year} Wrapped</span>
-			</label>
-		{/if}
+	<div class="setting-list">
+		<SettingRow title="Slideshow" hint="Featured slideshow at the top of Home (you can also right-click the slideshow banner).">
+			<SelectMenu align="right" ariaLabel="Home slideshow" value={homeHero} options={heroModeOptions} onchange={(next) => chooseHomeHero(next as HomeHeroMode)} />
+		</SettingRow>
+		<SettingRow title="Slideshow size">
+			<SelectMenu align="right" ariaLabel="Home slideshow size" value={homeHeroSize} options={heroSizeOptions} onchange={(next) => chooseHomeHeroSize(next as HomeHeroSize)} />
+		</SettingRow>
+		<SettingToggle title="Custom image titles" hint="Off: plain text titles on Home." checked={homeLogos} onchange={chooseHomeLogos} />
+		<SettingRow title="Sections" hint="The sections Home shows. You can also right-click a section's heading on Home.">
+			<MultiSelectMenu ariaLabel="Sections Home shows" options={homeSectionOptions} isOn={homeSectionOn} onchange={setHomeSection} />
+		</SettingRow>
 	</div>
 </section>
+</div>
 
-<section>
-	<div class="head"><h2>Library cards</h2></div>
-	<p class="muted">The cards at the top of the library. You can also right-click a card. Hiding a tab in the sidebar leaves its card.</p>
-	<div class="checks">
-		{#each tileChoices as one (one.key)}
-			{@const shown = !hiddenTiles.includes(one.key)}
-			<label class="chip-check" class:on={shown}>
-				<input type="checkbox" checked={shown} onchange={(e) => saveHiddenList(toggleIn(hiddenTiles, one.key, e.currentTarget.checked), 'tiles')} />
-				<span class="chip-dot" aria-hidden="true"></span>
-				<span>{one.label}</span>
-			</label>
-		{/each}
-	</div>
-</section>
-
-<section>
-	<div class="head"><h2>Browse</h2></div>
-	<p class="muted">Choose a visual style for Browse tab headings, or turn styling off with Plain.</p>
-	<div class="segmented heading-style-picker" role="radiogroup" aria-label="Browse tab heading style">
-		{#each HEADING_STYLES as opt (opt.id)}
-			<button type="button" role="radio" aria-checked={browseHeadingStyle === opt.id} class:on={browseHeadingStyle === opt.id} onclick={() => setBrowseHeadingStyle(opt.id)}>{opt.label}</button>
-		{/each}
-	</div>
-	<p class="muted" style="margin-top: 14px;">Allow 18+ content (erotica &amp; adult titles) in Browse.</p>
-	<div class="segmented" role="radiogroup" aria-label="Allow 18+ in Browse">
-		<button type="button" role="radio" aria-checked={!allowAdultFilter} class:on={!allowAdultFilter} onclick={() => setAllowAdultFilter(false)}>Off</button>
-		<button type="button" role="radio" aria-checked={allowAdultFilter} class:on={allowAdultFilter} onclick={() => setAllowAdultFilter(true)}>Allow 18+</button>
-	</div>
-</section>
-
+<div class="col">
 <section>
 	<div class="head"><h2>Text and shape</h2></div>
 
@@ -1392,8 +1447,8 @@
 		<div class="look-field font-picker">
 			<span>Headings</span>
 			<button type="button" class="font-trigger" aria-expanded={openFontMenu === 'heading'} onclick={() => (openFontMenu = openFontMenu === 'heading' ? null : 'heading')}>
-				<span style:font-family={fontOf(look.heading, true)}>{fontLabel(look.heading)}</span>
-				<span class="chev" aria-hidden="true">▾</span>
+				<span style:font-family={headingFont(look.heading)}>{fontLabel(look.heading)}</span>
+				<span class="chev" aria-hidden="true"><Caret /></span>
 			</button>
 			{#if openFontMenu === 'heading'}
 				<div class="font-menu" role="listbox" aria-label="Heading font">
@@ -1404,7 +1459,7 @@
 							aria-selected={look.heading === f.value}
 							class="font-opt"
 							class:picked={look.heading === f.value}
-							style:font-family={fontOf(f.value, true)}
+							style:font-family={headingFont(f.value)}
 							onclick={() => { setLook({ heading: f.value }); openFontMenu = null; }}
 						>
 							{f.label}
@@ -1436,8 +1491,8 @@
 		<div class="look-field font-picker">
 			<span>Text</span>
 			<button type="button" class="font-trigger" aria-expanded={openFontMenu === 'body'} onclick={() => (openFontMenu = openFontMenu === 'body' ? null : 'body')}>
-				<span style:font-family={fontOf(look.body, false)}>{fontLabel(look.body)}</span>
-				<span class="chev" aria-hidden="true">▾</span>
+				<span style:font-family={bodyFont(look.body)}>{fontLabel(look.body)}</span>
+				<span class="chev" aria-hidden="true"><Caret /></span>
 			</button>
 			{#if openFontMenu === 'body'}
 				<div class="font-menu" role="listbox" aria-label="Text font">
@@ -1448,7 +1503,7 @@
 							aria-selected={look.body === f.value}
 							class="font-opt"
 							class:picked={look.body === f.value}
-							style:font-family={fontOf(f.value, false)}
+							style:font-family={bodyFont(f.value)}
 							onclick={() => { setLook({ body: f.value }); openFontMenu = null; }}
 						>
 							{f.label}
@@ -1479,8 +1534,8 @@
 		</div>
 	</div>
 	<div class="font-sample">
-		<strong style:font-family={fontOf(look.heading, true)}>The Apothecary Diaries</strong>
-		<span style:font-family={fontOf(look.body, false)}>Maomao has returned to her old life as a pharmacist.</span>
+		<strong style:font-family={headingFont(look.heading)}>The Apothecary Diaries</strong>
+		<span style:font-family={bodyFont(look.body)}>Maomao has returned to her old life as a pharmacist.</span>
 	</div>
 	<div class="custom-font-tools">
 		<button type="button" class="btn" disabled={fontUploading} onclick={() => fontInput?.click()}>Add a font</button>
@@ -1489,99 +1544,63 @@
 	</div>
 	{#if fontError}<p class="font-error" role="alert">{fontError}</p>{/if}
 
-	<p class="muted">Text size</p>
-	<div class="segmented" role="radiogroup" aria-label="Text size">
-		{#each TEXT_SIZES as size (size.value)}
-			<button type="button" role="radio" aria-checked={look.text === size.value} class:on={look.text === size.value} onclick={() => setLook({ text: size.value })}>{size.label}</button>
-		{/each}
+	<div class="setting-list">
+		<SettingRow title="Text size">
+			<StepSlider ariaLabel="Text size" options={TEXT_SIZES} value={look.text} onchange={(next) => setLook({ text: Number(next) })} />
+		</SettingRow>
+		<SettingRow title="Corners">
+			<StepSlider ariaLabel="Corners" options={CORNERS} value={look.corners} onchange={(next) => setLook({ corners: String(next) })} />
+		</SettingRow>
+		<SettingRow title="Poster size">
+			<StepSlider ariaLabel="Poster size" options={POSTER_SIZES} value={look.posters} onchange={(next) => setLook({ posters: Number(next) })} />
+		</SettingRow>
+		<SettingRow title="Status badges">
+			<SelectMenu align="right" ariaLabel="Status badges" value={look.badges === 'pill' ? 'pill' : 'square'} options={badgeOptions} onchange={(next) => setLook({ badges: next === 'pill' ? 'pill' : 'square' })} />
+		</SettingRow>
+		<SettingToggle title="Less movement (no animations or sliding)" checked={look.motion === 'reduced'} onchange={(on) => setLook({ motion: on ? 'reduced' : 'full' })} />
 	</div>
 
-	<p class="muted">Corners</p>
-	<div class="segmented" role="radiogroup" aria-label="Corners">
-		{#each CORNERS as corner (corner.value)}
-			<button type="button" role="radio" aria-checked={look.corners === corner.value} class:on={look.corners === corner.value} style:border-radius="{corner.radius}px" onclick={() => setLook({ corners: corner.value })}>{corner.label}</button>
-		{/each}
-	</div>
-
-	<p class="muted">Status badges</p>
-	<div class="segmented" role="radiogroup" aria-label="Status badges">
-		<button type="button" role="radio" aria-checked={look.badges !== 'pill'} class:on={look.badges !== 'pill'} style:border-radius="var(--radius-sm)" onclick={() => setLook({ badges: 'square' })}>Rectangular</button>
-		<button type="button" role="radio" aria-checked={look.badges === 'pill'} class:on={look.badges === 'pill'} style:border-radius="999px" onclick={() => setLook({ badges: 'pill' })}>Rounded</button>
-	</div>
-
-	<p class="muted">Poster size</p>
-	<div class="segmented" role="radiogroup" aria-label="Poster size">
-		{#each POSTER_SIZES as size (size.value)}
-			<button type="button" role="radio" aria-checked={look.posters === size.value} class:on={look.posters === size.value} onclick={() => setLook({ posters: size.value })}>{size.label}</button>
-		{/each}
-	</div>
-
-	<label class="check">
-		<input type="checkbox" checked={look.motion === 'reduced'} onchange={(e) => setLook({ motion: e.currentTarget.checked ? 'reduced' : 'full' })} />
-		Less movement (no animations or sliding)
-	</label>
-
-	<button type="button" class="btn" onclick={() => setLook({ heading: '', body: '', text: 100, corners: '', posters: 100, motion: 'full' })}>Back to Catalog's own</button>
+	<button type="button" class="btn" onclick={() => setLook({ heading: '', body: '', text: 100, corners: '', badges: 'square', posters: 100, motion: 'full' })}>Back to Catalog's own</button>
 </section>
 
 <section>
 	<div class="head"><h2>Ratings</h2></div>
-	<p class="muted">Your ratings are out of 10 either way.</p>
+	<div class="setting-list">
+		<SettingRow title="Rating stars" hint="Your ratings are out of 10 either way.">
+			<SelectMenu align="right" ariaLabel="Rating stars" value={String(ratingStars)} options={starOptions} onchange={(next) => chooseRatingStars(next === '10' ? 10 : 5)} />
+		</SettingRow>
+	</div>
+</section>
+</div>
 
-	<div class="layout-options">
-		<button type="button" class="layout-card" class:picked={ratingStars === 5} onclick={() => chooseRatingStars(5)}>
-			<span class="star-preview" aria-hidden="true">
-				{#each [1, 2, 3, 4, 5] as n (n)}<svg viewBox="0 0 24 24" class:half={n === 5}><path d={STAR} /></svg>{/each}
-			</span>
-			<span class="layout-label">5 stars</span>
-			<span class="layout-desc faint">4½ stars is 9</span>
-		</button>
-		<button type="button" class="layout-card" class:picked={ratingStars === 10} onclick={() => chooseRatingStars(10)}>
-			<span class="star-preview ten" aria-hidden="true">
-				{#each [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as n (n)}<svg viewBox="0 0 24 24" class:half={n === 9} class:off={n === 10}><path d={STAR} /></svg>{/each}
-			</span>
-			<span class="layout-label">10 stars</span>
-			<span class="layout-desc faint">8½ stars is 8.5</span>
-		</button>
+<div class="col">
+<section>
+	<div class="head"><h2>Library cards</h2></div>
+	<div class="setting-list">
+		<SettingRow title="Cards" hint="The cards at the top of the library. You can also right-click a card. Hiding a tab in the sidebar leaves its card.">
+			<MultiSelectMenu ariaLabel="Library cards" options={tileOptions} isOn={(key) => !hiddenTiles.includes(key)} onchange={(key, on) => saveHiddenList(toggleIn(hiddenTiles, key, on), 'tiles')} />
+		</SettingRow>
+	</div>
+</section>
+
+<section>
+	<div class="head"><h2>Browse</h2></div>
+	<div class="setting-list">
+		<SettingRow title="Heading style" hint="Choose a visual style for Browse tab headings, or turn styling off with Plain.">
+			<SelectMenu align="right" ariaLabel="Browse tab heading style" value={browseHeadingStyle} options={headingStyleOptions} onchange={setBrowseHeadingStyle} />
+		</SettingRow>
+		<SettingToggle title="Allow 18+ content (erotica & adult titles) in Browse." checked={allowAdultFilter} onchange={setAllowAdultFilter} />
 	</div>
 </section>
 
 <section>
 	<div class="head"><h2>Sorting</h2></div>
 	<p class="muted">Hide the sort options you don't use.</p>
-
-	<div class="sorts">
+	<div class="setting-list">
 		{#each SORT_GROUPS as group (group.key)}
-			<fieldset>
-				<legend>{group.label}</legend>
-				<div class="sort-chips">
-					{#each SORTS.filter((one) => one.group === group.key) as option (option.value)}
-						{@const shown = !data.hiddenSorts.includes(option.value)}
-						<label class="chip-check" class:on={shown}>
-							<input
-								type="checkbox"
-								value={option.value}
-								checked={shown}
-								onchange={async (e) => {
-									const checked = e.currentTarget.checked;
-									if (checked) {
-										data.hiddenSorts = data.hiddenSorts.filter((v: string) => v !== option.value);
-									} else {
-										data.hiddenSorts = [...data.hiddenSorts, option.value];
-									}
-									const body = new FormData();
-									for (const s of SORTS) {
-										if (!data.hiddenSorts.includes(s.value)) body.append('sort', s.value);
-									}
-									await fetch('?/saveSorts', { method: 'POST', body });
-								}}
-							/>
-							<span class="chip-dot" aria-hidden="true"></span>
-							<span>{option.label}</span>
-						</label>
-					{/each}
-				</div>
-			</fieldset>
+			<SettingRow title={group.label}>
+				<MultiSelectMenu ariaLabel={group.label} options={sortOptions.filter((one) => one.group === group.key)} isOn={(value) => !data.hiddenSorts.includes(value)} onchange={setSortShown} />
+			</SettingRow>
 		{/each}
 	</div>
 </section>
@@ -1619,10 +1638,12 @@
 	{/if}
 </section>
 {/if}
+</div>
+</div>
 
 <div class="group-label">Reset</div>
 
-<section class="reset-all-card">
+<section class="wide-full reset-all-card">
 	<div class="head"><h2>Reset everything to default</h2></div>
 	<p class="muted">Restore theme, accent color, background, logo, layout, home sections, library cards, Browse 18+ filter, typography, ratings, and sorting back to Catalog's original defaults.</p>
 	{#if !confirmResetAll}
@@ -1642,8 +1663,28 @@
 </div>
 
 <style>
+	.title-bar-option {
+		margin-top: 18px;
+	}
+	.titlebar-color {
+		width: 52px;
+		height: 36px;
+		padding: 2px;
+		border: 1px solid var(--rule-firm);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		cursor: pointer;
+	}
+	.restart {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin: 10px 0 0;
+		font-size: var(--text-sm);
+		color: var(--ink-soft);
+	}
 	.reset-all-card {
-		border-color: color-mix(in srgb, var(--danger, #e5534b) 35%, var(--rule));
+		border-color: color-mix(in srgb, var(--danger) 35%, var(--rule));
 	}
 	.confirm-box {
 		display: flex;
@@ -1651,14 +1692,14 @@
 		gap: 10px;
 		padding: 12px 14px;
 		border-radius: var(--radius-sm);
-		border: 1px solid color-mix(in srgb, var(--danger, #e5534b) 45%, var(--rule));
-		background: color-mix(in srgb, var(--danger, #e5534b) 8%, var(--surface-2));
+		border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--rule));
+		background: color-mix(in srgb, var(--danger) 8%, var(--surface-2));
 		width: 100%;
 		box-sizing: border-box;
 	}
 	.confirm-box p {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 	.confirm-actions {
 		display: flex;
@@ -1679,13 +1720,92 @@
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 28px;
+		gap: 20px;
+	}
+
+	/* One card per group (Appearance, Layout & Navigation, Pages & Sections): the topics inside
+	   are blocks one hairline apart instead of each being its own box. */
+	.group {
+		/* The wide layout flows .sections in two columns (settings/+layout.svelte): a group is one card across both. */
+		column-span: all;
+		break-inside: avoid;
+		margin-bottom: 18px;
+		width: 100%;
+		box-sizing: border-box;
+		background: var(--surface);
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		padding: 18px 22px 4px;
+		/* The topics sit side by side: one column on a narrow page, two, then three as it widens (the
+		   same in every group, so the cards line up), and a few big ones (the themes, the app icon) take the whole row. */
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		column-gap: 32px;
+		align-items: start;
+	}
+
+	@container (min-width: 760px) {
+		.group {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.group .col:last-child {
+			grid-column: 1 / -1;
+		}
+	}
+
+	@container (min-width: 1080px) {
+		.group {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.group .col:last-child {
+			grid-column: auto;
+		}
+	}
+
+	/* A column of topics, one under the other (Pages & Sections). */
+	.group .col {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.group .group-label {
+		grid-column: 1 / -1;
+		border-top: none;
+		padding-top: 0;
+		margin-top: 0;
+		margin-bottom: 14px;
+	}
+
+	.group section {
+		width: 100%;
+		min-width: 0;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		padding: 16px 0 22px;
+		border-top: 1px solid var(--rule);
+	}
+
+	.group section.wide-full {
+		grid-column: 1 / -1;
+	}
+
+	.setting-list {
+		display: flex;
+		flex-direction: column;
+		width: 100%;
+	}
+
+	.group .head {
+		border-bottom: 0;
+		padding-bottom: 0;
 	}
 
 	.group-label {
 		column-span: all;
 		break-after: avoid;
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -1716,7 +1836,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--surface);
 		color: var(--ink);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 		text-align: left;
 	}
@@ -1724,7 +1844,7 @@
 		border-color: var(--ink-faint);
 	}
 	.font-trigger .chev {
-		font-size: 0.75rem;
+		display: inline-flex;
 		color: var(--ink-faint);
 	}
 	.font-menu {
@@ -1752,7 +1872,7 @@
 		border-radius: calc(var(--radius-sm) - 2px);
 		background: transparent;
 		color: var(--ink);
-		font-size: 0.96rem;
+		font-size: var(--text-md);
 		text-align: left;
 		cursor: pointer;
 	}
@@ -1833,77 +1953,9 @@
 		width: 100%;
 		background: var(--surface);
 		border: 1px solid var(--rule);
-		border-radius: var(--radius-md);
+		border-radius: var(--radius);
 		padding: 20px 22px;
 		box-sizing: border-box;
-	}
-
-	.checks,
-	.sort-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		width: 100%;
-	}
-	.chip-check {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		padding: 7px 14px;
-		border-radius: 999px;
-		border: 1px solid var(--line);
-		background: var(--surface);
-		color: var(--ink-faint);
-		font-size: 0.87rem;
-		font-weight: 500;
-		cursor: pointer;
-		user-select: none;
-		transition: background 140ms, border-color 140ms, color 140ms, transform 120ms;
-	}
-	.chip-check input {
-		position: absolute;
-		opacity: 0;
-		width: 1px;
-		height: 1px;
-		margin: 0;
-		pointer-events: none;
-	}
-	.chip-check:hover {
-		border-color: var(--line-strong);
-		color: var(--ink);
-	}
-	.chip-check:has(input:focus-visible) {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-	.chip-check.on {
-		background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-		border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-		color: var(--ink);
-	}
-	.chip-dot {
-		width: 14px;
-		height: 14px;
-		border-radius: 999px;
-		border: 1.5px solid var(--line-strong);
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex: 0 0 auto;
-		transition: background 140ms, border-color 140ms;
-	}
-	.chip-check.on .chip-dot {
-		background: var(--accent);
-		border-color: var(--accent);
-	}
-	.chip-check.on .chip-dot::after {
-		content: '';
-		width: 6px;
-		height: 3.5px;
-		border-left: 1.8px solid var(--accent-ink, #fff);
-		border-bottom: 1.8px solid var(--accent-ink, #fff);
-		transform: rotate(-45deg) translate(0.5px, -0.5px);
 	}
 	.look-grid {
 		display: flex;
@@ -1917,7 +1969,7 @@
 		min-width: 220px;
 	}
 	.look-field span {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 	.font-sample {
@@ -1931,29 +1983,8 @@
 		width: min(100%, 520px);
 	}
 	.font-sample strong {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
-	}
-	.segmented {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		margin-top: -8px;
-	}
-	.segmented button {
-		font: inherit;
-		font-size: 0.9rem;
-		padding: 6px 14px;
-		border: 1px solid var(--rule-firm);
-		border-radius: 999px;
-		background: var(--surface);
-		color: var(--ink);
-		cursor: pointer;
-	}
-	.segmented button.on {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--accent-ink);
 	}
 
 	.head {
@@ -1963,53 +1994,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
-	}
-
-	.sorts {
-		display: flex;
-		flex-direction: column;
-		gap: 18px;
-		align-items: flex-start;
-		width: 100%;
-	}
-
-	fieldset {
-		border: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 7px;
-	}
-
-	legend {
-		font-size: 0.72rem;
-		font-weight: 600;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
-		color: var(--ink-faint);
-		padding: 0 0 6px;
-	}
-
-	.toggle {
-		display: inline-flex;
-		/* Only the box and its words take a click (a stretched row turned "Keep my friends list private" off from the far right, 2026-11-18). */
-		align-self: flex-start;
-		max-width: 100%;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.9rem;
-		color: var(--ink-soft);
-		cursor: pointer;
-	}
-
-	.toggle input {
-		width: auto;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -2017,7 +2006,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {
@@ -2078,14 +2067,14 @@
 
 	.hex {
 		font-family: var(--mono);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		width: 8.5em;
 		flex: 0 0 auto;
 		text-transform: lowercase;
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
@@ -2163,7 +2152,7 @@
 	.pack-title {
 		margin: 26px 0 12px;
 		font-family: var(--body);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		letter-spacing: 0;
 		text-transform: none;
@@ -2217,7 +2206,7 @@
 		background: rgb(0 0 0 / 62%);
 		color: #fff;
 		font: inherit;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		cursor: pointer;
 		opacity: 0;
@@ -2287,7 +2276,7 @@
 
 	.pack-note {
 		margin: 14px 0 0;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.custom {
@@ -2371,12 +2360,12 @@
 	}
 
 	.custom-label {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
 	.custom-hint {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 	}
 
 	.custom-row .hex {
@@ -2392,7 +2381,7 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 8px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.custom-actions .copy {
@@ -2400,17 +2389,16 @@
 	}
 
 	.theme-label {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
 	.theme-desc {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 
 	/* Logo and app icon */
-	.logo-preview,
-	.icon-preview {
+	.logo-preview {
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -2428,7 +2416,7 @@
 	.logo-words {
 		font-weight: 800;
 		letter-spacing: -0.03em;
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
@@ -2439,17 +2427,6 @@
 		border-radius: 50%;
 	}
 	.pack-drawn-word :global(.pack-drawn) { fill: currentColor; }
-
-	.icon-preview img {
-		width: 36px;
-		height: 36px;
-		object-fit: cover;
-		border-radius: 6px;
-	}
-
-	.icon-preview img.round {
-		border-radius: 50%;
-	}
 
 	/* App icon: the three kinds, the theme icons, then the maker. Same sizes and gaps as the themes. */
 	.icon-kinds {
@@ -2576,7 +2553,7 @@
 		gap: 10px;
 	}
 	.maker-name {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--ink-soft);
 	}
@@ -2596,7 +2573,7 @@
 		background: var(--surface);
 		color: inherit;
 		font: inherit;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		cursor: pointer;
 		min-width: 0;
 	}
@@ -2615,7 +2592,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 	.maker-color input[type='color'] {
 		width: 42px;
@@ -2633,7 +2610,7 @@
 		text-align: center;
 		font-weight: 700;
 	}
-	.small-btn { padding: 4px 12px; font-size: 0.82rem; }
+	.small-btn { padding: 4px 12px; font-size: var(--text-sm); }
 
 	.logo-row {
 		display: flex;
@@ -2796,37 +2773,6 @@
 		transition: border-color 0.14s ease, background 0.14s ease;
 	}
 
-	/* The Ratings choice's little stars (the star colour is --star in src/app.css). */
-	.star-preview {
-		display: flex;
-		gap: 2px;
-		height: 60px;
-		align-items: center;
-	}
-
-	.star-preview svg {
-		width: 18px;
-		height: 18px;
-		fill: var(--star);
-		stroke: var(--star);
-		stroke-width: 1.4;
-		stroke-linejoin: round;
-	}
-
-	.star-preview.ten svg {
-		width: 12px;
-		height: 12px;
-	}
-
-	.star-preview svg.half {
-		fill: color-mix(in srgb, var(--star) 45%, transparent);
-	}
-
-	.star-preview svg.off {
-		fill: none;
-		stroke: var(--ink-faint);
-	}
-
 	.layout-card.picked {
 		border-color: var(--accent);
 		background: color-mix(in srgb, var(--accent-bg) 55%, var(--surface));
@@ -2869,7 +2815,7 @@
 	}
 
 	.side-intro {
-		margin-top: 18px;
+		margin-top: 0;
 	}
 
 	.side-preview {
@@ -2925,42 +2871,16 @@
 	}
 
 	.layout-label {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
 	.layout-desc {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 
-	.hero-modes {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-		margin-top: 8px;
-	}
-
-	.pill-choice {
-		padding: 6px 12px;
-		border: 1px solid var(--rule);
-		border-radius: 999px;
-		background: var(--surface);
+	/* (The picked tile's tint is too close to the faint gray.) */
+	.layout-card.picked .layout-desc {
 		color: var(--ink-soft);
-		font-size: 0.84rem;
-		font-weight: 500;
-		cursor: pointer;
-		transition: border-color 140ms, background 140ms, color 140ms;
-	}
-
-	.pill-choice:hover {
-		border-color: var(--ink-faint);
-		color: var(--ink);
-	}
-
-	.pill-choice.on {
-		background: var(--accent-bg);
-		border-color: var(--accent);
-		color: var(--accent);
-		font-weight: 600;
 	}
 </style>

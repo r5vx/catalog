@@ -1,6 +1,18 @@
 import { error } from '@sveltejs/kit';
 import { liveLink, liveTrouble, noteLiveTry } from '$lib/server/sources/daddylive';
+import { isCdnChannel } from '$lib/server/sources/cdnlivetv';
+import { isTvAppChannel } from '$lib/server/sources/thetvapp';
+import { isStreamFreeChannel } from '$lib/server/sources/streamfree';
+import { isOnDemandChannel } from '$lib/server/sources/ondemand';
 import type { RequestHandler } from './$types';
+
+/** Only DaddyLive ids use its hidden-window lookup; every other source's ids are HLS playlists. */
+const playlistOnly = (id: number) => isCdnChannel(id) || isTvAppChannel(id) || isStreamFreeChannel(id) || isOnDemandChannel(id);
+/** A slow hidden-window lookup must not hold the player's probe: answer "use the HLS playlist" and let it finish behind. */
+const quickLink = (id: number, ms: number) => Promise.race([
+	liveLink(id).catch(() => null),
+	new Promise<null>((done) => setTimeout(() => done(null), ms).unref?.())
+]);
 
 /**
  * DaddyLive's rebuilt player gives a direct MP4 for a channel. The desktop player asks with HEAD
@@ -11,6 +23,7 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ url, request }) => {
 	const id = Number(url.searchParams.get('ch') ?? '');
 	if (!Number.isInteger(id) || id <= 0) error(400, 'Which channel?');
+	if (playlistOnly(id)) return new Response(null, { status: 302, headers: { Location: `/api/live/playlist?ch=${id}`, 'Cache-Control': 'no-store' } });
 	let link = await liveLink(id);
 	if (!link?.direct) return new Response(null, { status: 302, headers: { Location: `/api/live/playlist?ch=${id}`, 'Cache-Control': 'no-store' } });
 	const fetchIt = (at: NonNullable<typeof link>) => fetch(at.url, {
@@ -39,7 +52,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 export const HEAD: RequestHandler = async ({ url }) => {
 	const id = Number(url.searchParams.get('ch') ?? '');
 	if (!Number.isInteger(id) || id <= 0) error(400, 'Which channel?');
-	const link = await liveLink(id);
+	if (playlistOnly(id)) return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+	const link = await quickLink(id, 3500);
 	// 200 means "use this direct URL"; 204 means "keep using the HLS playlist" (GET redirects there).
 	if (!link?.direct) return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 	return new Response(null, { status: 200, headers: { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' } });

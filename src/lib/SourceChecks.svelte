@@ -3,6 +3,7 @@
 	import type { SourceCheck } from './watchCheck';
 	import { ALL_SOURCES } from './sourceList';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
+	import Icon from '$lib/Icon.svelte';
 
 	/** Each source being looked through for the Watch button, and how it went. */
 	let {
@@ -32,7 +33,7 @@
 	/** Sources with a Cloudflare check Catalog can get past automatically (siteRefusals.ts FETCH_VIA_PAGE + CHECK_PAGES). */
 	const AUTO_SOLVED = ['Showbox', 'AnimeSuge', 'HiAnime', 'Fanyme', 'KickAssAnime'];
 
-	const ANIME_ONLY = new Set(['HiAnime', 'AllAnime', 'KickAssAnime', 'AniPM', 'Fanyme', 'Animegg', 'AnimeSuge']);
+	const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'AniDream', 'Fanyme', 'Animegg', 'AnimeSuge']);
 
 	/** Hide anime-only sources on non-anime titles (unless they actually matched). */
 	const applicable = $derived(
@@ -82,7 +83,7 @@
 		} else passFailed = source;
 	}
 
-	const pilotCheck = (s: SourceCheck) => ['AllAnime', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', '7Movies'].includes(s.name);
+	const pilotCheck = (s: SourceCheck) => ['Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', '7Movies'].includes(s.name);
 	const listing = (s: SourceCheck) => s.state === 'listed';
 	const found = $derived(applicable.some(watchableSource));
 	const allDone = $derived(applicable.every((s) => s.state !== 'checking'));
@@ -102,7 +103,6 @@
 
 	function sourceTip(source: SourceCheck): string | undefined {
 		if (listing(source) && source.name !== 'YouTube') return 'Listed on the site. Catalog has no direct video for this listing.';
-		if (source.reason === 'Cloudflare check failed') return 'AllAnime requires a Cloudflare check that Catalog cannot pass automatically';
 		if (source.name === 'YouTube') {
 			return series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie';
 		}
@@ -162,7 +162,7 @@
 				{:else if listing(source)}
 					<span class="dot" aria-hidden="true"></span>
 				{:else}
-					<span aria-hidden="true">✓</span>
+					<span aria-hidden="true"><Icon name="check" size="1em" inline /></span>
 				{/if}
 				{source.name}{#if failed} · {failureLabel(source)}{/if}
 			</a>
@@ -174,7 +174,7 @@
 			{:else if listing(source)}
 				<span class="dot" aria-hidden="true"></span>
 			{:else}
-				<span aria-hidden="true">{source.state === 'yes' ? '✓' : '✕'}</span>
+				<span aria-hidden="true"><Icon name={source.state === 'yes' ? 'check' : 'x'} size="1em" inline /></span>
 			{/if}
 			{source.name}{#if failed} · {failureLabel(source)}{/if}
 		{/if}
@@ -200,7 +200,7 @@
 
 <style>
 	.source-checks li.unanswered { color: var(--ink-soft); }
-	.scope-note { margin: 10px 0 0; color: var(--ink-muted); font-size: .85rem; }
+	.scope-note { margin: 10px 0 0; color: var(--ink-soft); font-size: var(--text-sm); }
 	.pass-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 	.pass {
 		padding: 4px 12px;
@@ -208,7 +208,7 @@
 		border-radius: 999px;
 		background: transparent;
 		color: var(--warn);
-		font-size: .82rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 	.pass:hover:not(:disabled) { background: var(--surface); }

@@ -1,5 +1,5 @@
 /**
- * KickAssAnime (kaa.lt) — account-free anime streaming source with open JSON search,
+ * KickAssAnime (kaa.al; formerly kaa.lt, which now redirects there) — account-free anime streaming source with open JSON search,
  * episode listing, and direct HLS manifests (no Cloudflare challenge, relayed for TV & phone).
  */
 import type { FileOption } from '../showbox';
@@ -7,7 +7,7 @@ import { trustVideoHost } from '../relayHosts';
 import { noteNoAnswer } from '../noAnswer';
 import { looksLikeCheck, noteRefusal, REFUSING_STATUS, sourceFetch } from '../siteRefusals';
 
-const SITE = 'https://kaa.lt';
+const SITE = 'https://kaa.al';
 const PLAYER_ORIGIN = 'https://krussdomi.com';
 const UA =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -261,17 +261,20 @@ export function kaaCopies(
 }
 
 function findM3u8(html: string): string | null {
-	const plain = html.match(/https?:\/\/[^"'<>\s&]+\.m3u8(?:\?[^"'<>\s&]*)?/i);
-	if (plain) return plain[0];
-	const b64 = html.match(/atob\(["']([A-Za-z0-9+/=]+)["']\)/);
+	// The player page now puts its manifest in an Astro island with HTML entities and a
+	// protocol-relative address ("//bl.krussdomi.com/playlist/.../master.m3u8&quot;").
+	const decoded = html.replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&amp;/g, '&');
+	const plain = decoded.match(/(?:https?:)?\/\/[^\s"'<>&]+\.m3u8(?:\?[^\s"'<>&]*)?/i)?.[0];
+	if (plain) return plain.startsWith('//') ? `https:${plain}` : plain;
+	const b64 = decoded.match(/atob\(["']([A-Za-z0-9+/=]+)["']\)/);
 	if (b64) {
 		try {
-			const decoded = Buffer.from(b64[1], 'base64').toString();
-			const inner = decoded.match(/https?:\/\/[^\s"'<>&]+\.m3u8(?:\?[^\s"'<>&]*)?/i);
+			const innerText = Buffer.from(b64[1], 'base64').toString();
+			const inner = innerText.match(/https?:\/\/[^\s"'<>&]+\.m3u8(?:\?[^\s"'<>&]*)?/i);
 			if (inner) return inner[0];
 		} catch {}
 	}
-	const jsonSrc = html.match(/"(?:src|file|source|url|video_url)":\s*"(https?:[^"]+\.m3u8[^"]*)"/i);
+	const jsonSrc = decoded.match(/"(?:src|file|source|url|video_url|manifest)":\s*(?:\[[^\]]*?")?(https?:[^"]+\.m3u8[^"]*)"/i);
 	if (jsonSrc) return jsonSrc[1].replace(/\\\//g, '/');
 	return null;
 }

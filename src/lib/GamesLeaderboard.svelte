@@ -1,11 +1,10 @@
 <script lang="ts">
 	/*
-	 * The Games page's global leaderboard: the person's own best streak and everyone else's on
-	 * Catalog, one board at a time. Boards are split by game, level or genre, and how it was answered (multiple choice or
+	 * The Games page's friends leaderboard: the person's own best streak and their Catalog friends',
+	 * one board at a time. Boards are split by game, level or genre, and how it was answered (multiple choice or
 	 * typed), so an easy streak never sits beside a hard one (owner, 2026-12-04). Board names are
 	 * gameScores.ts's: "anisong|easy|choice", "catasong|rap|typed", "catasong-day|rap|choice",
-	 * "freeze|hard", "freeze-day". The others' bests come from the meeting point (worker /v1/games),
-	 * which calls them `friends` though it's everyone.
+	 * "freeze|hard", "freeze-day". Others' bests come from the meeting point's friends list only.
 	 */
 	import { onMount, tick } from 'svelte';
 	import Avatar from './Avatar.svelte';
@@ -69,7 +68,7 @@
 	const own = $derived(mine);
 	const me = $derived<Player>({ id: answer?.me?.id ?? '', name: answer?.me?.name ?? myName, avatar: answer?.me?.avatar ?? 0, bests: own, me: true });
 
-	/** Everyone with a streak on this board, best first; the person themself always. Ties share a place. */
+	/** You and your friends with a streak on this board, best first; the person themself always. Ties share a place. */
 	const rows = $derived.by(() => {
 		const people = [me, ...(answer?.friends ?? []).filter((friend) => (friend.bests[board] ?? 0) > 0)];
 		const sorted = people
@@ -127,7 +126,7 @@
 </script>
 
 <section class="leaderboard" aria-labelledby="leaderboard-title">
-	<h2 id="leaderboard-title">Global leaderboard</h2>
+	<h2 id="leaderboard-title">Leaderboard</h2>
 
 		<h3 id="friend-scores-title">Recent high scores</h3>
 		<ul class="high-scores" aria-labelledby="friend-scores-title" aria-busy={loading} style:--columns={feedColumns} bind:clientWidth={feedWidth}>
@@ -232,9 +231,9 @@
 	</ol>
 
 	{#if !loading && answer && !answer.online}
-		<p class="note">Everyone's streaks show here once Catalog is online (Settings → Online).</p>
+		<p class="note">Friends' streaks show here once Catalog is online (Settings → Online).</p>
 	{:else if !loading && answer?.error}
-		<p class="note">{answer.error === 'old-server' ? "The leaderboard isn't available yet." : "The leaderboard couldn't be loaded."}</p>
+		<p class="note">{answer.error === 'old-server' ? "Friends' streaks aren't available yet." : "Friends' streaks couldn't be loaded."}</p>
 	{:else if !loading && answer?.online && rows.length === 1}
 		<p class="note">Nobody else has a streak here yet.</p>
 	{/if}
@@ -252,11 +251,11 @@
 	h2 {
 		margin: 0 0 14px;
 		font-family: var(--display);
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 	}
 	h3 {
 		margin: 0 0 6px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 	.high-scores {
 		display: grid;
@@ -276,7 +275,7 @@
 		background: linear-gradient(var(--rule), var(--rule)) 13px 15px / 44% 12px no-repeat,
 			linear-gradient(var(--rule), var(--rule)) 13px 40px / 66% 9px no-repeat, var(--surface-2);
 	}
-	.feed-footer { min-height: 44px; font-size: .86rem; color: var(--ink-faint); }
+	.feed-footer { min-height: 44px; font-size: var(--text-sm); color: var(--ink-faint); }
 	.high-scores button {
 		position: relative;
 		isolation: isolate;
@@ -308,7 +307,7 @@
 	.high-scores time {
 		display: block;
 		color: #c7c3d0;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 	.high-scores time { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 	.score-value {
@@ -339,7 +338,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font-weight: 600;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		transition:
 			background 0.2s ease,
@@ -349,15 +348,6 @@
 		color: var(--ink);
 		background: var(--accent-bg);
 		box-shadow: inset 0 0 0 1px var(--accent);
-	}
-	.genre {
-		padding: 6px 12px;
-		border-radius: 999px;
-		border: 1px solid var(--rule);
-		background: var(--surface-2);
-		color: var(--ink);
-		font-weight: 600;
-		font-size: 0.86rem;
 	}
 	.rows {
 		list-style: none;
@@ -406,20 +396,20 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 	.best strong {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 	.unit {
 		color: var(--ink-faint);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.note {
 		margin: 12px 0 0;
 		color: var(--ink-faint);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 	@media (max-width: 520px) {
 		.leaderboard {

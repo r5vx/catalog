@@ -2,7 +2,7 @@
 // pictures: node scripts/dev/credit-roll-test.mjs   (no Catalog, nothing from the internet)
 import assert from 'node:assert/strict';
 import { rollStart, rollTail } from '../../src/lib/creditRoll.ts';
-import { withCreditRoll } from '../../src/lib/skipMerge.ts';
+import { withCreditRoll, withFound } from '../../src/lib/skipMerge.ts';
 
 /** Pictures of a film `length` long: story in color, names from `from`, every `step` (`rough` before `close`). */
 function film(length, from, { step = 10, close = 0, rough = 60, at = {} } = {}) {
@@ -41,6 +41,20 @@ test("Hawkeye S1E1: the night scene before the roll isn't part of it", () => {
 	near(rollStart(film(length, 2700, { at }), length), 2700, 10);
 });
 test('an ordinary roll of 8 minutes', () => near(rollStart(film(7200, 6720), 7200), 6720, 10));
+test('Wonder Man S1E6: visual credits correct a late database and remove the false early credits', () => {
+	// E6 is 2045.833s. TheIntroDB credits start at 1851.633; the roll's first names frame is
+	// 1833.333. The sound finder also guessed 1739-1785.9 from a repeated part of the audio.
+	const database = [{ type: 'credits', start: 1851.633, end: 2045.833 }];
+	const found = [{ type: 'credits', start: 1739, end: 1785.9 }];
+	const merged = withFound(database, found);
+	assert.equal(merged.length, 1);
+	const corrected = withCreditRoll(merged, 1833.333, 2045.833);
+	assert.deepEqual(corrected, [{ type: 'credits', start: 1833.333, end: 2045.833 }]);
+});
+test('visual roll leaves earlier confirmed credits alone', () => {
+	const base = [{ type: 'credits', start: 1800, end: 2045.833 }];
+	assert.deepEqual(withCreditRoll(base, 1833.333, 2045.833), base);
+});
 test('how much of the end is looked at closely', () => {
 	assert.equal(rollTail(2700), 540);
 	assert.equal(rollTail(FELLOWSHIP), 35 * 60);

@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		return error(400, 'Bad address');
 	}
 	if (target.protocol !== 'https:' || !SHOWBOX_VIDEO.test(target.hostname)) return error(403, 'Not a Showbox playlist');
-	const resp = await fetch(target, { headers: { Referer: 'https://www.febbox.com/' }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+	const resp = await fetch(target, { headers: { Referer: 'https://www.febcloud.com/' }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
 	if (!resp?.ok) return error(502, "Showbox's video server didn't answer");
 	const text = absolutePlaylist(await resp.text(), new URL(resp.url || target.href));
 	// &all=1: every quality with AAC sound (the Roku chooses): the fallback when it can't play the top one.

@@ -14,6 +14,7 @@
  * line says when a friend sent a list or a recommendation (src/lib/notices.svelte.ts).
  */
 import { lookForNotices, lookForNoticesAfter } from '$lib/notices.svelte';
+import { askOnce } from '$lib/askOnce';
 
 export type Message = {
 	id: number;
@@ -310,10 +311,16 @@ function lookNowIfStale(): void {
 let running = false;
 let onlineTimer: ReturnType<typeof setInterval> | undefined;
 
-/** Asks this computer (not the meeting point) whether it's online now. */
-async function checkOnline(): Promise<void> {
+/**
+ * Asks this computer (not the meeting point) whether it's online now.
+ *
+ * `shared`: the first check, as the app opens, where the friends list and the chat box are asking
+ * the very same thing at the same moment — one question between them. Later checks (every 20 s, or
+ * a Whisper press) always ask afresh, since the whole point of them is to notice a change.
+ */
+async function checkOnline(shared = false): Promise<void> {
 	try {
-		const status = await fetch('/api/online?light=1').then((r) => (r.ok ? r.json() : null));
+		const status = await (shared ? askOnce('/api/online?light=1') : fetch('/api/online?light=1')).then((r) => (r.ok ? r.json() : null));
 		chat.online = Boolean(status?.connected);
 		if (status?.switches) chat.button = status.switches.chatButton === true;
 	} catch {}
@@ -347,7 +354,7 @@ async function wake(): Promise<void> {
 export async function startChat(): Promise<void> {
 	if (started) return;
 	started = true;
-	await checkOnline();
+	await checkOnline(true);
 	if (chat.online) return begin();
 	onlineTimer = setInterval(() => {
 		if (!document.hidden) void wake();

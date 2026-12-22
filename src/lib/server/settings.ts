@@ -112,6 +112,10 @@ export type Settings = {
 	ratingStars?: string;
 	/** '0' turns off the sidebar with the library's sections, Browse and Settings (on by default). */
 	sideNav?: string;
+	/** '0' turns the themed Windows title bar off; unset or '1' leaves it on (src/lib/titleBar.svelte.ts). */
+	titleBar?: string;
+	/** A #rrggbb colour for the Windows title bar instead of the theme's paper/ink (Settings → Personalization). */
+	titleBarColor?: string;
 	/** Settings → Library: how many MB Catalog may keep to load things faster (src/lib/server/storage.ts). */
 	storageLimitMb?: string;
 	/** Settings → Library: how many GB the episodes downloaded ahead may take (episodeDownloads.ts). */

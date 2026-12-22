@@ -21,7 +21,7 @@
 import { readSettings, updateSettings } from './settings';
 import { currentProfile } from './profile';
 import { cloud, onlineConnected } from './online';
-import { isShared, type Player } from '../gameHighScores';
+import { friendsOnLeaderboard, isShared, type Player } from '../gameHighScores';
 
 export type Mode = 'choice' | 'typed';
 export const isMode = (value: unknown): value is Mode => value === 'choice' || value === 'typed';
@@ -170,8 +170,8 @@ export async function sendBests(profile: number): Promise<void> {
 }
 
 /**
- * The leaderboard: this profile's own bests (always, from this computer) and everyone else's on
- * Catalog from the meeting point, which leaves the asker out of `friends` and gives them as `me`.
+ * The friends leaderboard: this profile's own bests (always, from this computer) and the bests of
+ * accepted Catalog friends from the meeting point. It deliberately never returns global rankings.
  * `online` false when this Catalog isn't online (only the person's own then).
  */
 export async function leaderboard(): Promise<{ online: boolean; me: Player | null; friends: Player[]; error: string }> {
@@ -180,8 +180,16 @@ export async function leaderboard(): Promise<{ online: boolean; me: Player | nul
 	if (!onlineConnected()) return { online: false, me: null, friends: [], error: '' };
 	clearTimeout(waiting.get(profile));
 	await sendBests(profile);
-	const answer = await cloud<{ me?: Player; friends?: Player[] }>('/v1/games', { profile });
+	const [answer, friendships] = await Promise.all([
+		cloud<{ me?: Player; friends?: Player[] }>('/v1/games', { profile }),
+		cloud<{ friends?: { id: string }[] }>('/v1/friends', { profile })
+	]);
 	if (!answer.ok || !answer.data) return { online: true, me: null, friends: [], error: answer.status === 404 ? 'old-server' : answer.error };
+	// Fail closed: an older meeting point's /v1/games answer lists every account, so only IDs the
+	// accepted friends list confirms may be shown here. The updated Worker enforces this too.
+	if (!friendships.ok || !friendships.data || !Array.isArray(friendships.data.friends)) {
+		return { online: true, me: null, friends: [], error: friendships.error || 'friends unavailable' };
+	}
 	const me = answer.data.me ? { ...answer.data.me, bests: own, me: true } : null;
-	return { online: true, me, friends: answer.data.friends ?? [], error: '' };
+	return { online: true, me, friends: friendsOnLeaderboard(answer.data.friends ?? [], friendships.data.friends), error: '' };
 }

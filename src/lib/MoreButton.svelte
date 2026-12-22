@@ -7,6 +7,7 @@
 	`position: relative`). On touch screens, which can't hover, they're always shown.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	let {
 		onopen,
 		label = 'More options',
@@ -40,15 +41,11 @@
 	onclick={open}
 >
 	<!-- Drawn dots: the "⋯" character looks like dashes in some fonts. -->
-	<svg viewBox="0 0 16 4" width="14" height="4" aria-hidden="true">
-		<circle cx="2" cy="2" r="1.6" />
-		<circle cx="8" cy="2" r="1.6" />
-		<circle cx="14" cy="2" r="1.6" />
-	</svg>
+	<Icon name="more" size={14} />
 </button>
 
 <style>
-	svg {
+	.more :global(svg) {
 		fill: currentColor;
 	}
 
@@ -60,7 +57,7 @@
 		padding: 0;
 		border: none;
 		border-radius: 50%;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		line-height: 1;
 		cursor: pointer;

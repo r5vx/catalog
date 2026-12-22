@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+	import Chevron from '$lib/Chevron.svelte';
+	import Caret from '$lib/Caret.svelte';
 	import { browser } from '$app/environment';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -729,25 +732,25 @@
 	<!-- Floating minimal top bar (OniSaga-inspired) -->
 	<header class="top-bar">
 		<a class="back-link" href={exitHref} title={directReturn ? 'Back' : 'Back to series'}>
-			<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+			<Icon name="arrow-left" size={16} />
 			<span class="series-name" data-no-translate>{title}</span>
 			{#if chapterSub}<span class="ch-sub">· {chapterSub}</span>{/if}
 		</a>
 
 		<div class="chapter-pill">
 			{#if reader.previous}
-				<a href={href(source, reader.previous)} class="pill-step" aria-label="Previous chapter" title="Previous chapter">‹</a>
+				<a href={href(source, reader.previous)} class="pill-step" aria-label="Previous chapter" title="Previous chapter"><Chevron dir="left" size={16} /></a>
 			{:else}
-				<span class="pill-step disabled" aria-hidden="true">‹</span>
+				<span class="pill-step disabled" aria-hidden="true"><Chevron dir="left" size={16} /></span>
 			{/if}
 			<button type="button" class="pill-center" aria-expanded={panel === 'chapters'} onclick={() => (panel = panel === 'chapters' ? 'none' : 'chapters')}>
 				<span>{reader.chapter.label}</span>
-				<span class="caret" aria-hidden="true">▾</span>
+				<span class="caret" aria-hidden="true"><Caret /></span>
 			</button>
 			{#if reader.next}
-				<a href={href(source, reader.next)} class="pill-step" aria-label="Next chapter" title="Next chapter">›</a>
+				<a href={href(source, reader.next)} class="pill-step" aria-label="Next chapter" title="Next chapter"><Chevron dir="right" size={16} /></a>
 			{:else}
-				<span class="pill-step disabled" aria-hidden="true">›</span>
+				<span class="pill-step disabled" aria-hidden="true"><Chevron dir="right" size={16} /></span>
 			{/if}
 		</div>
 
@@ -760,68 +763,55 @@
 	<aside class="side-rail" class:open={railOpen} aria-label="Reader tools">
 		<!-- Phones: the tools fold into this one button, so they don't cover the page. -->
 		<button type="button" class="rail-btn rail-toggle" aria-expanded={railOpen} aria-label={railOpen ? 'Hide reader tools' : 'Reader tools'} title="Reader tools" onclick={() => (railOpen = !railOpen)}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-				{#if railOpen}<path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/>{:else}<circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>{/if}
-			</svg>
+			<Icon name={railOpen ? 'x' : 'more-vertical'} size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'chapters'} title="Chapters" aria-label="Chapters"
 			onclick={() => (panel = panel === 'chapters' ? 'none' : 'chapters')}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
-			</svg>
+			<Icon name="list" size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'settings'} title="Reader settings" aria-label="Reader settings"
 			onclick={() => (panel = panel === 'settings' ? 'none' : 'settings')}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
-				<line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
-				<line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
-				<line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-			</svg>
+			<Icon name="sliders-vertical" size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'controls'} title="Controls" aria-label="Reader controls"
 			onclick={() => (panel = panel === 'controls' ? 'none' : 'controls')}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<rect x="6" y="2" width="12" height="20" rx="6"/><line x1="12" y1="6" x2="12" y2="10"/>
-			</svg>
+			<Icon name="mouse" size={18} />
 		</button>
 		<button type="button" class="rail-btn" title={mode === 'strip' ? 'Switch to single page' : 'Switch to long strip'} aria-label="Toggle layout"
 			onclick={() => void switchMode(mode === 'strip' ? 'paged' : 'strip')}>
 			{#if mode === 'strip'}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/></svg>
+				<Icon name="single-page" size={18} />
 			{:else}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="8" rx="1.5"/><rect x="6" y="14" width="12" height="8" rx="1.5"/></svg>
+				<Icon name="two-pages" size={18} />
 			{/if}
 		</button>
 		<button type="button" class="rail-btn" class:active={autoScroll} title={autoScroll ? 'Pause auto-scroll (S)' : 'Auto-scroll (S)'} aria-label="Toggle auto-scroll"
 			onclick={() => (autoScroll = !autoScroll)}>
 			{#if autoScroll}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+				<Icon name="pause" size={18} />
 			{:else}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+				<Icon name="play" size={18} />
 			{/if}
 		</button>
 		<button type="button" class="rail-btn" class:active={isFullscreen} title={isFullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'} aria-label="Toggle fullscreen"
 			onclick={toggleFullscreen}>
 			{#if isFullscreen}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+				<Icon name="shrink" size={18} />
 			{:else}
-				<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+				<Icon name="expand" size={18} />
 			{/if}
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'download'} title="Download chapters" aria-label="Download chapters"
 			onclick={openDownloadPanel}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+			<Icon name="download" size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'comments'} title="Chapter comments" aria-label="Chapter comments"
 			onclick={() => (panel = panel === 'comments' ? 'none' : 'comments')}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+			<Icon name="message-square" size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'report'} title="Report a problem" aria-label="Report a problem"
 			onclick={() => { reportStatus = ''; panel = panel === 'report' ? 'none' : 'report'; }}>
-			<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-			</svg>
+			<Icon name="alert" size={18} />
 		</button>
 	</aside>
 
@@ -830,7 +820,7 @@
 		<div class="drawer" role="dialog" aria-label="Contents">
 			<div class="drawer-head">
 				<strong>Contents</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<div class="setting-row">
 				<span>Source</span>
@@ -863,7 +853,7 @@
 		<div class="drawer settings-drawer" role="dialog" aria-label="Reader settings">
 			<div class="drawer-head">
 				<strong>Reader settings</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<div class="setting-row">
 				<span>Layout</span>
@@ -932,7 +922,7 @@
 		<div class="drawer controls-drawer" role="dialog" aria-label="Reader controls">
 			<div class="drawer-head">
 				<strong>Controls</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<div class="setting-row">
 				<span>Page click mode</span>
@@ -969,7 +959,7 @@
 		<div class="drawer download-drawer" role="dialog" aria-label="Download chapters">
 			<div class="drawer-head">
 				<strong>Download chapters</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<div class="setting-row">
 				<span>Format</span>
@@ -1039,7 +1029,7 @@
 		<div class="drawer comments-drawer" role="dialog" aria-label="Chapter comments">
 			<div class="drawer-head">
 				<strong>{reader.chapter.label} comments</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<CommentsSection
 				tkey={`manga:${metaId ? `al:${metaId}` : title.toLowerCase()}:ch:${reader.key}`}
@@ -1055,7 +1045,7 @@
 		<div class="drawer report-drawer" role="dialog" aria-label="Report a problem">
 			<div class="drawer-head">
 				<strong>Report a problem</strong>
-				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}>×</button>
+				<button type="button" class="drawer-close" aria-label="Close" onclick={() => (panel = 'none')}><Icon name="x" size={18} /></button>
 			</div>
 			<button type="button" class="report-btn" onclick={() => void sendReport('page')}>
 				Report page {current + 1}
@@ -1078,9 +1068,9 @@
 
 {#if clickNav === 'sides' && ready && zoom === 100}
 		{#if arrows.left !== null}<button type="button" class="side-arrow" style:left="{arrows.left}px" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
-			onclick={() => move(rtl ? 1 : -1)}>‹</button>{/if}
+			onclick={() => move(rtl ? 1 : -1)}><Chevron dir="left" size={28} /></button>{/if}
 		{#if arrows.right !== null}<button type="button" class="side-arrow" style:right="{arrows.right}px" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
-			onclick={() => move(rtl ? -1 : 1)}>›</button>{/if}
+			onclick={() => move(rtl ? -1 : 1)}><Chevron dir="right" size={28} /></button>{/if}
 	{/if}
 
 	{#if warmTint > 0}
@@ -1135,8 +1125,8 @@
 			</div>
 		</div>
 		<div class="nav-corners">
-			<button type="button" class="corner-btn" aria-label="Previous page" onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}>‹</button>
-			<button type="button" class="corner-btn" aria-label="Next page" onclick={() => move(rtl ? -1 : 1)}>›</button>
+			<button type="button" class="corner-btn" aria-label="Previous page" onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}><Chevron dir="left" size={18} /></button>
+			<button type="button" class="corner-btn" aria-label="Next page" onclick={() => move(rtl ? -1 : 1)}><Chevron dir="right" size={18} /></button>
 		</div>
 
 		<!-- Full-width segmented bottom scrubber bar (OniSaga-style) -->
@@ -1159,7 +1149,7 @@
 <style>
 	.immersive {
 		position: fixed;
-		inset: 0;
+		inset: var(--titlebar-h, 0px) 0 0 0;
 		z-index: 60;
 		background: #0b0b0e;
 		color: #f3f3f6;
@@ -1171,7 +1161,7 @@
 	/* Floating minimal top bar */
 	.top-bar {
 		position: fixed;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		left: 0;
 		right: 0;
 		z-index: 15;
@@ -1258,7 +1248,7 @@
 	/* Floating right vertical icon rail */
 	.side-rail {
 		position: fixed;
-		top: 66px;
+		top: calc(var(--titlebar-h, 0px) + 66px);
 		right: 16px;
 		z-index: 16;
 		display: flex;
@@ -1290,7 +1280,7 @@
 	/* Floating drawers */
 	.drawer {
 		position: fixed;
-		top: 66px;
+		top: calc(var(--titlebar-h, 0px) + 66px);
 		right: 68px;
 		z-index: 20;
 		width: 280px;
@@ -1423,7 +1413,7 @@
 		border-radius: 999px;
 		background: transparent;
 		color: #f4f4f6;
-		font: 600 0.76rem/1 var(--font-ui);
+		font: 600 0.76rem/1 var(--body);
 		cursor: pointer;
 	}
 	.zoom-corner button:hover:not(:disabled) { background: rgb(255 255 255 / 14%); }
@@ -1628,7 +1618,7 @@
 	}
 	.warm-filter-overlay {
 		position: fixed;
-		inset: 0;
+		inset: var(--titlebar-h, 0px) 0 0 0;
 		z-index: 40;
 		pointer-events: none;
 		background: #ffbe4f;

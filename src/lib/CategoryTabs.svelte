@@ -388,7 +388,7 @@
 		padding: 8px 10px;
 		border-radius: var(--radius-sm);
 		white-space: nowrap;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	/* The count kept clear of the name, at the far end. */
@@ -405,7 +405,7 @@
 		border-radius: 100px;
 		border: 1px solid transparent;
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		transition:
 			background 0.12s ease,
 			color 0.12s ease;
@@ -424,8 +424,8 @@
 	}
 
 	.n {
-		font-size: 0.75rem;
-		opacity: 0.65;
+		font-size: var(--text-xs);
+		opacity: 0.88;
 	}
 
 	.tab.dragging {
@@ -453,8 +453,9 @@
 
 	.ctx-note {
 		display: block;
-		padding: 8px 10px;
-		font-size: 0.88rem;
+		max-width: 230px;
+		padding: 8px 14px;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 </style>

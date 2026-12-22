@@ -364,8 +364,17 @@ export async function liveLink(id: number, fresh = false): Promise<Link | null> 
 		if (left < MARGIN_MS) void ask(id);
 		return kept;
 	}
+	// A miss costs a 15-25 s hidden-window look: don't repeat it for every HEAD, playlist and retry
+	// right after it. liveTrouble and a fresh retry clear this.
+	if (!fresh) {
+		const failed = recentFail.get(id);
+		if (failed && Date.now() - failed < FAIL_HOLD) return kept && kept.until > Date.now() ? kept : null;
+	}
 	return (await ask(id)) ?? (kept && kept.until > Date.now() ? kept : null);
 }
+
+const recentFail = new Map<number, number>();
+const FAIL_HOLD = 10_000;
 
 /**
  * The channel's page comes from one of several player servers (the site's "Player 1, 2…"
@@ -378,6 +387,7 @@ const playerFor = new Map<number, number>();
 export function liveTrouble(id: number) {
 	playerFor.set(id, ((playerFor.get(id) ?? 0) + 1) % PLAYERS.length);
 	links.delete(id);
+	recentFail.delete(id);
 }
 
 /** The desktop app reads the channel's page for its playlist (one look at a time per channel). */
@@ -385,43 +395,97 @@ function ask(id: number): Promise<Link | null> {
 	const already = asking.get(id);
 	if (already) return already;
 	const kept = links.get(id);
+	/** A captured playlist or MP4 address, with its headers and token lifetime. */
+	const fromCapture = async (found: { url?: string; headers?: Record<string, string> } | null): Promise<Link | null> => {
+		if (!found?.url) return null;
+		const headers = { 'User-Agent': UA, ...found.headers };
+		const sealed = await sealedLink(found.url, headers);
+		if (sealed) return sealed;
+		let path = '';
+		try { path = new URL(found.url).pathname; } catch {}
+		if (/\.mp4$/i.test(path)) return { url: found.url, headers, until: Date.now() + 120_000, direct: true };
+		// A captured playlist the relay itself can't open (some of the old player servers answer
+		// "forbidden" to anything but their own page) is no link: say so, so the next player server
+		// is tried instead of keeping a link whose every piece would fail.
+		if (!/\.m3u8$/i.test(path) && !/^\/api\/proxy\/playlist\/?$/i.test(path)) return null;
+		try {
+			const probe = await fetch(found.url, { headers, signal: AbortSignal.timeout(6000) });
+			if (!probe.ok) return null;
+			if (!(await probe.text()).includes('#EXTM3U')) return null;
+		} catch {
+			return null;
+		}
+		// "?t=<seconds>.<signature>": when the token runs out (two minutes if it doesn't say).
+		const expires = Number(/[?&]t=(\d+)/.exec(found.url)?.[1]) * 1000;
+		return { url: found.url, headers, until: expires > Date.now() ? expires : Date.now() + 120_000 };
+	};
 	const look = (async () => {
-		// The rebuilt DaddyLive site (daddylive.day) lists channels by name and plays the first one
-		// it has as direct MP4 media. Ask it first; the old numbered pages are tried below if the
-		// new site doesn't know this channel or its page fails.
-		let channelName = listed?.channels.find((channel) => channel.id === id)?.name;
-		if (!channelName) {
-			try { channelName = (await listedChannels()).find((channel) => channel.id === id)?.name; } catch {}
-		}
-		if (channelName) {
-			const fresh = await electronLiveCapture('https://daddylive.day/channel', 'https://daddylive.day/', channelName).catch(() => null);
-			if (fresh?.url) {
-				const headers = { 'User-Agent': UA, ...fresh.headers };
-				const path = new URL(fresh.url).pathname;
-				if (/\.mp4$/i.test(path)) return { url: fresh.url, headers, until: Date.now() + 120_000, direct: true };
-				const sealed = await sealedLink(fresh.url, headers);
-				if (sealed) return sealed;
-				const expires = Number(/[?&]t=(\d+)/.exec(fresh.url)?.[1]) * 1000;
-				if (/\.m3u8$/i.test(path)) return { url: fresh.url, headers, until: expires > Date.now() ? expires : Date.now() + 120_000 };
-			}
-		}
 		// A sealed playlist's token comes from its own address: asked directly, quick.
 		if (kept?.tokenAt) {
 			const renewed = await sealedLink(kept.url, kept.headers, kept.tokenAt);
 			if (renewed) return renewed;
 		}
-		const page = `${site}/${PLAYERS[playerFor.get(id) ?? 0]}/stream-${id}.php`;
-		const found = await electronLiveCapture(page, `${site}/watch.php?id=${id}`);
-		if (!found?.url) return null;
-		const headers = { 'User-Agent': UA, ...found.headers };
-		const sealed = await sealedLink(found.url, headers);
-		if (sealed) return sealed;
-		// "?t=<seconds>.<signature>": when the token runs out (two minutes if it doesn't say).
-		const expires = Number(/[?&]t=(\d+)/.exec(found.url)?.[1]) * 1000;
-		return { url: found.url, headers, until: expires > Date.now() ? expires : Date.now() + 120_000 };
+		// Try the cheap paths side by side: the old numbered page and (for a listed 24/7 channel)
+		// DaddyLive's rebuilt site, which plays some channels as direct MP4. Racing them makes a
+		// miss cost one look's wait instead of two in a row.
+		const basePlayer = playerFor.get(id) ?? 0;
+		const fromPlayer = (index: number) =>
+			electronLiveCapture(`${site}/${PLAYERS[index % PLAYERS.length]}/stream-${id}.php`, `${site}/watch.php?id=${id}`, undefined, 7_000)
+				.then(fromCapture).catch(() => null);
+		// The current player server, with the next one joining after 2.5 s (or as soon as the first
+		// fails): a channel that moved to another player server starts quickly instead of costing
+		// another full miss, while a working first server still answers alone.
+		const oldWork = new Promise<Link | null>((resolve) => {
+			let settled = false;
+			let firstResult: Link | null | undefined;
+			let secondResult: Link | null | undefined;
+			let secondStarted = false;
+			const settle = () => {
+				if (settled) return;
+				if (firstResult) { settled = true; resolve(firstResult); return; }
+				if (secondResult) { settled = true; resolve(secondResult); return; }
+				if (firstResult === null && secondResult === null) { settled = true; resolve(null); }
+			};
+			const startSecond = () => {
+				if (secondStarted || settled) return;
+				secondStarted = true;
+				fromPlayer(basePlayer + 1).then((link) => { secondResult = link; settle(); });
+			};
+			fromPlayer(basePlayer).then((link) => {
+				firstResult = link;
+				if (link) settle();
+				else startSecond();
+			});
+			setTimeout(startSecond, 2500);
+		});
+		const channelName = listed?.channels.find((channel) => channel.id === id)?.name;
+		if (!channelName && !listed) void listedChannels().catch(() => {});
+		// The rebuilt site's page gets a playlist from its embed in ~5-7 s when it works; don't let
+		// its wait hold up the answer once the old pages have said no (the api rate-limits and
+		// sometimes plays adverts, so it's only a second chance, capped).
+		const newLook = channelName
+			? electronLiveCapture('https://daddylive.day/channel', 'https://daddylive.day/', channelName).then(fromCapture).catch(() => null)
+			: null;
+		const newWork = newLook
+			? Promise.race([newLook, new Promise<null>((done) => setTimeout(() => done(null), 7_500).unref?.())])
+			: Promise.resolve(null);
+		const works = channelName ? [oldWork, newWork] : [oldWork];
+		return new Promise<Link | null>((resolve) => {
+			let left = works.length;
+			let settled = false;
+			const done = (link: Link | null) => {
+				if (settled) return;
+				if (link) { settled = true; resolve(link); }
+				else if (--left === 0) { settled = true; resolve(null); }
+			};
+			for (const work of works) work.then(done, () => done(null));
+		});
 	})()
 		.then((link) => {
-			if (link) links.set(id, link);
+			if (link) {
+				links.set(id, link);
+				recentFail.delete(id);
+			} else recentFail.set(id, Date.now());
 			return link;
 		})
 		.finally(() => asking.delete(id));

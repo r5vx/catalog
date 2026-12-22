@@ -1,10 +1,9 @@
 /**
- * A profile's language choices (Settings → Language; owner, 2026-12-11: "if they pick hindi, it
- * will prioritize hindi copies and be on those by default, and same with subtitles").
+ * A profile's language choices (Settings → Language). Audio automatically prefers Catalog's own
+ * language, then English, then the original: there is no manual dub override any more.
  *
- * Kept per profile in the library as one JSON value (`language-prefs|<profile>`). The older
- * audio language (owner, 2026-11-04: Movy's dubbed copies in German, French, Hindi or Spanish,
- * `audio-language|<profile>`) is read as the dub choice until the profile saves new prefs.
+ * Kept per profile in the library as one JSON value (`language-prefs|<profile>`). Older saved
+ * `dub` and `audio-language|<profile>` values are still readable, but no longer change playback.
  */
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { currentProfile } from './profile';
@@ -29,8 +28,14 @@ export function saveLanguagePrefs(prefs: Partial<LanguagePrefs>, profile = curre
 	return next;
 }
 
-/** The dub language picked (any language), or '' for the original audio. */
-export const dubLanguage = (profile = currentProfile()): LanguageCode | '' => languagePrefs(profile).dub;
+/** Catalog's own language is the audio preference; the English fallback comes next. */
+export const dubLanguage = (profile = currentProfile()): LanguageCode => languagePrefs(profile).app;
+
+/** Audio names in order to prefer: Catalog's language, then English (once if it is English). */
+export function preferredAudioLanguages(profile = currentProfile()): string[] {
+	const primary = audioLanguageName(dubLanguage(profile)) || 'English';
+	return primary === 'English' ? ['English'] : [primary, 'English'];
+}
 
 /** The dub language when Movy has copies in it (its dub servers), else ''. */
 export function audioLanguage(profile = currentProfile()): MovyDub | '' {

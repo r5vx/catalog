@@ -12,6 +12,61 @@ without both.
 
 ## Unreleased
 
+## 4.19.0 — 2026-12-22 — A new look, YouTube picture in picture and sources that play again
+
+### New
+
+- **Title bar (Windows):** Catalog has its own title bar that follows your theme. Pick any color for it, or turn it off, in Settings → Personalization → Layout.
+- **Picture in picture**
+  - YouTube plays in a small window on top with all of YouTube's own controls. Use the button in the tab strip or Ctrl+Shift+P.
+  - Twitch has a picture in picture button too.
+- **Restore a backup:** Settings → Library brings a full backup back. It shows what's inside first and keeps a copy of your library as it is now.
+- **Sleep timer:** In the player's settings: 15 to 90 minutes, or the end of the episode.
+- **Time left in a show:** Title pages say how many episodes are left and about how long they take.
+- **Filler and recap episodes:** Marked on anime title pages, on computers, phones and Fire TVs.
+- **Anime sources:** AniDream and Animegg, with series, movies, OVAs and specials, subbed and dubbed.
+- **Game leaderboards:** Back for Guess the Anime, Catasong and Freeze Frame, with only you and your friends.
+- **Name outline:** A dark or light outline keeps your name readable on any background (Edit profile → Name style).
+
+### Improved
+
+- **Look:** One set of icons everywhere, matching buttons and menus, and red for anything that deletes.
+- **Settings:** Every section uses the same compact rows, with dropdowns instead of long rows of buttons.
+- **Speed**
+  - Catalog opens sooner, and pages load less at once.
+  - Episode lists show up faster, and anime starts from the first source that's ready.
+  - Live games open their channels right away, and a dead channel moves on to the next one in seconds.
+- **Audio language:** Audio follows Catalog's language, then English, then the original. The separate audio choices are gone.
+- **Home:** Right-click anywhere in a section to hide it. Right-click the slideshow to bring it back.
+- **Friends**
+  - Friend cards use their whole banner again, offline friends too, and dark names are readable on them.
+  - A friend's profile uses their own highlight color, and Try their look includes their title bar.
+- **Browse:** Trending manga ranks what's popular now, and All-time popular really covers all time.
+- **Movie copies:** Cut names only show when there's more than one cut, and camera recordings say CAMRip.
+- **Keyboard and reading:** Every dropdown works with the keyboard, faint text is clearer, and small buttons are easier to press.
+- **Phones:** The library's filter buttons fit on one row.
+
+### Fixed
+
+- **Sources**
+  - Showbox plays again after its video site moved to a new address.
+  - Movy, 7Movies, HydraHD, KickAssAnime and Pluto TV find and play their copies again.
+  - A Showbox copy that was removed is skipped in a second or two, and the next source plays.
+  - Internet Archive no longer picks a different movie with a similar name.
+  - AllAnime is gone, since the site stopped working.
+- **Live TV:** Changing channels starts playing instead of staying paused, and adverts or off-air slides no longer play in place of a channel.
+- **Skip Credits:** Comes up when the credits really start, not minutes early or late.
+- **Continue Watching:** Episodes resume faster, and a show leaves the row when you finish or rate its last episode.
+- **Picture in picture:** Keeps playing while you browse, shows both subtitle lines, and stops the sound when you close it.
+- **Mini player:** Closing it no longer changes the page you're on.
+- **YouTube:** Videos no longer get stuck at 144p.
+- **Sidebar and Library:** The extra buttons from 4.18.1 are gone, and Add is back at the top of the Library.
+- **Light theme:** Scrollbars, menus and red buttons no longer stay dark when Windows is set to dark.
+- **Languages:** App and brand names are no longer translated.
+- **Roku:** When Showbox won't start, other sources are tried sooner.
+- **Windows:** Looking up a link no longer leaves extra Catalog buttons in the taskbar.
+- **Smaller fixes:** Escape closes the download dialog, custom logo words save as you type, subtitle style is kept after reopening, and your profile counts everything you've started.
+
 ## 4.18.1 — 2026-12-21 — Cleaner menus and sidebar fixes
 
 ### Improved

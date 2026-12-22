@@ -2,12 +2,14 @@
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
 	 * "More like this" under a title (src/lib/server/recommendations.ts says where it comes
-	 * from). Asked for once the page is up, so it never holds the page back; nothing shows if
-	 * there's nothing to suggest. Right-click a card for the same menu as Browse's.
+	 * from). Asked for as the row comes up to the screen, so it never holds the page back or
+	 * competes with what you're actually looking at; nothing shows if there's nothing to
+	 * suggest. Right-click a card for the same menu as Browse's.
 	 */
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { onReachBottom } from '$lib/infiniteScroll';
+	import { whenNear } from '$lib/whenNear';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { canList, pickLists } from '$lib/listBox.svelte';
 
@@ -58,7 +60,11 @@
 	const rowLength = $derived(items.filter((s) => !s.more).length + extra);
 	const shown = $derived(kept.slice(0, rowLength));
 
+	/** Set by `whenNear` on the row below, once it's nearly on screen. */
+	let near = $state(false);
+
 	$effect(() => {
+		if (!near) return;
 		const params = new URLSearchParams({ source, id: sourceId, title });
 		let stale = false;
 		items = [];
@@ -121,7 +127,7 @@
 </script>
 
 {#if loading || items.length}
-	<section class="more-like">
+	<section class="more-like" use:whenNear={() => (near = true)}>
 		<div class="head">
 			<div class="head-left">
 				<h2>{heading}</h2>
@@ -202,7 +208,7 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		margin: 0;
 	}
 
@@ -211,11 +217,12 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
+		min-height: 24px;
 		padding: 0;
 		border: 0;
 		background: none;
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft, var(--ink));
 		cursor: pointer;
 	}
@@ -257,8 +264,8 @@
 
 	.problem {
 		margin: 0;
-		font-size: 0.84rem;
-		color: var(--danger, #c33);
+		font-size: var(--text-sm);
+		color: var(--danger);
 	}
 
 	.row {
@@ -301,13 +308,8 @@
 		transform: scale(1.04);
 	}
 
-	.empty {
-		color: var(--ink-faint);
-		font-size: 1.4rem;
-	}
-
 	.name {
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.25;
 		display: -webkit-box;
@@ -318,11 +320,11 @@
 	}
 
 	.meta {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 	}
 
 	.mark {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		color: var(--good);
 	}
@@ -336,7 +338,7 @@
 
 	.none {
 		margin: 0;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 
 	.head-left {
@@ -349,7 +351,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 

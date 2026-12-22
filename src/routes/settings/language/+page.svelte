@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import SettingRow from '$lib/SettingRow.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import { LANGUAGES, languageByCode, readPrefs, type LanguageCode, type LanguagePrefs } from '$lib/i18n/languages';
 	import { dictionaryFor, switchLanguage } from '$lib/i18n/translate';
 	import { invalidateAll } from '$app/navigation';
@@ -10,7 +12,6 @@
 	let saving = $state(false);
 
 	const appLanguage = $derived(languageByCode(prefs.app) ?? LANGUAGES[0]);
-	const dubLanguage = $derived(prefs.dub ? languageByCode(prefs.dub) : undefined);
 	const subLanguage = $derived(languageByCode(prefs.subtitles || prefs.app) ?? LANGUAGES[0]);
 
 	async function save(change: Partial<LanguagePrefs>, reload = false) {
@@ -34,15 +35,11 @@
 
 	async function pickApp(code: LanguageCode) {
 		if (code === prefs.app) return;
-		// Picking a language for the first time also lines up dubs' and subtitles' language with it,
-		// unless they were already set to something else.
-		const change: Partial<LanguagePrefs> = { app: code };
-		if (prefs.dub && prefs.dub === prefs.app) change.dub = code === 'en' ? '' : code;
 		// Right to left on or off needs the page laid out again; any other change happens in place.
 		const rtlBefore = Boolean(languageByCode(prefs.app)?.rtl) && prefs.rtlLayout;
 		const rtlAfter = Boolean(languageByCode(code)?.rtl) && prefs.rtlLayout;
-		if (rtlBefore !== rtlAfter) return save(change, true);
-		await Promise.all([save(change), switchLanguage(code, { dates: prefs.dates })]);
+		if (rtlBefore !== rtlAfter) return save({ app: code }, true);
+		await Promise.all([save({ app: code }), switchLanguage(code, { dates: prefs.dates })]);
 		// The server's own parts (dates, titles in the language) come with fresh data.
 		void invalidateAll();
 	}
@@ -51,10 +48,6 @@
 		if (code !== 'en') void dictionaryFor(code).catch(() => {});
 	};
 
-	const dubOptions = $derived([
-		{ value: '', label: 'Original audio' },
-		...LANGUAGES.filter((l) => l.code !== 'en').map((l) => ({ value: l.code, label: `${l.name} dubs first` }))
-	]);
 	const subOptions = $derived([
 		{ value: '', label: `Same as Catalog (${appLanguage.name})` },
 		...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))
@@ -96,73 +89,31 @@
 
 <section class="card">
 	<h2>Watching</h2>
-	<div class="rows">
-		<div class="row">
-			<div class="words">
-				<span class="row-title">Dubbed copies</span>
-				<span class="row-sub faint">
-					{#if dubLanguage}
-						Copies and audio tracks in {dubLanguage.name} come first and play by default. Without one, the original plays.
-					{:else}
-						The original audio plays.
-					{/if}
-				</span>
-			</div>
-			<SelectMenu options={dubOptions} value={prefs.dub} ariaLabel="Dubbed copies" onchange={(v) => save({ dub: v as LanguageCode | '' })} />
-		</div>
-		<div class="row">
-			<div class="words">
-				<span class="row-title">Subtitles</span>
-				<span class="row-sub faint">{subLanguage.name} subtitles come first in the player.</span>
-			</div>
-			<SelectMenu options={subOptions} value={prefs.subtitles} ariaLabel="Subtitle language" onchange={(v) => save({ subtitles: v as LanguageCode | '' })} />
-		</div>
-		<label class="row">
-			<span class="words">
-				<span class="row-title">Turn subtitles on when the audio isn't {subLanguage.name}</span>
-				<span class="row-sub faint">A film in another language starts with {subLanguage.name} subtitles.</span>
-			</span>
-			<input type="checkbox" class="switch" checked={prefs.subtitlesWhenForeign} onchange={(e) => save({ subtitlesWhenForeign: e.currentTarget.checked })} />
-		</label>
+	<div class="setting-list">
+		<SettingRow title="Subtitles" hint="{subLanguage.name} subtitles come first in the player.">
+			<SelectMenu align="right" options={subOptions} value={prefs.subtitles} ariaLabel="Subtitle language" onchange={(v) => save({ subtitles: v as LanguageCode | '' })} />
+		</SettingRow>
+		<SettingToggle title="Turn subtitles on when the audio isn't {subLanguage.name}" hint="A film in another language starts with {subLanguage.name} subtitles." checked={prefs.subtitlesWhenForeign} onchange={(on) => save({ subtitlesWhenForeign: on })} />
 		{#if subLanguage.code !== 'en'}
-			<label class="row">
-				<span class="words">
-					<span class="row-title">English subtitles when there are none in {subLanguage.name}</span>
-				</span>
-				<input type="checkbox" class="switch" checked={prefs.subtitlesEnglishToo} onchange={(e) => save({ subtitlesEnglishToo: e.currentTarget.checked })} />
-			</label>
+			<SettingToggle title="English subtitles when there are none in {subLanguage.name}" checked={prefs.subtitlesEnglishToo} onchange={(on) => save({ subtitlesEnglishToo: on })} />
 		{/if}
 	</div>
 </section>
 
+{#if appLanguage.code !== 'en'}
 <section class="card">
 	<h2>Titles and dates</h2>
-	<div class="rows">
-		<label class="row">
-			<span class="words">
-				<span class="row-title">Titles and descriptions in {appLanguage.name}</span>
-				<span class="row-sub faint">On title pages, where the movie database has them. Your library keeps its own titles.</span>
-			</span>
-			<input type="checkbox" class="switch" checked={prefs.titles} disabled={prefs.app === 'en'} onchange={(e) => save({ titles: e.currentTarget.checked })} />
-		</label>
-		<label class="row">
-			<span class="words">
-				<span class="row-title">Dates and times the {appLanguage.name} way</span>
-				<span class="row-sub faint" data-no-translate>{sampleDate}</span>
-			</span>
-			<input type="checkbox" class="switch" checked={prefs.dates} disabled={prefs.app === 'en'} onchange={(e) => save({ dates: e.currentTarget.checked }, true)} />
-		</label>
+	<div class="setting-list">
+		<SettingToggle title="Titles and descriptions in {appLanguage.name}" hint="On title pages, where the movie database has them. Your library keeps its own titles." checked={prefs.titles} onchange={(on) => save({ titles: on })} />
+		<SettingToggle title="Dates and times the {appLanguage.name} way" checked={prefs.dates} onchange={(on) => save({ dates: on }, true)}>
+			{#snippet sub()}<span data-no-translate>{sampleDate}</span>{/snippet}
+		</SettingToggle>
 		{#if appLanguage.rtl}
-			<label class="row">
-				<span class="words">
-					<span class="row-title">Right to left</span>
-					<span class="row-sub faint">Off keeps the usual layout with {appLanguage.name} words.</span>
-				</span>
-				<input type="checkbox" class="switch" checked={prefs.rtlLayout} onchange={(e) => save({ rtlLayout: e.currentTarget.checked }, true)} />
-			</label>
+			<SettingToggle title="Right to left" hint="Off keeps the usual layout with {appLanguage.name} words." checked={prefs.rtlLayout} onchange={(on) => save({ rtlLayout: on }, true)} />
 		{/if}
 	</div>
 </section>
+{/if}
 
 <style>
 	.card {
@@ -171,17 +122,16 @@
 		border-radius: var(--radius);
 		background: var(--surface);
 		margin-bottom: 18px;
-		container-type: inline-size;
 	}
 
 	h2 {
 		margin: 0 0 4px;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.lead {
 		margin: 0 0 14px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.langs {
@@ -223,7 +173,7 @@
 		border-radius: 999px;
 		background: var(--surface);
 		color: var(--ink-faint);
-		font-size: 0.7rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.04em;
 	}
@@ -234,59 +184,11 @@
 	}
 
 	.native {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 
 	.english {
-		font-size: 0.8rem;
-	}
-
-	.rows {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 12px 0;
-		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-	}
-
-	.row:first-child {
-		border-top: 0;
-	}
-
-	.words {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-
-	.row-title {
-		font-size: 0.95rem;
-	}
-
-	.row-sub {
-		font-size: 0.82rem;
-	}
-
-	.row :global(.select-menu) {
-		flex: 0 0 15rem;
-	}
-
-	.switch {
-		flex: none;
-	}
-
-	@container (max-width: 560px) {
-		.row:has(:global(.select-menu)) {
-			flex-direction: column;
-			align-items: stretch;
-		}
+		font-size: var(--text-xs);
 	}
 </style>

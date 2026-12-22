@@ -54,7 +54,7 @@
 		border-radius: 999px;
 		border: 1px solid var(--rule-firm);
 		color: var(--ink-soft);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		text-decoration: none;
 	}
@@ -66,7 +66,7 @@
 
 	.sub {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-faint);
 	}
 
@@ -77,6 +77,6 @@
 		border-radius: var(--radius-sm);
 		padding: 10px 14px;
 		margin: 0 0 20px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 </style>

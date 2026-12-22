@@ -24,6 +24,8 @@ export type NameStyle = {
 	shimmer?: boolean;
 	/** Shimmer speed multiplier (0.5 = slow, 1 = default 3.5s, 3 = fast). Omitted when 1. */
 	shimmerSpeed?: number;
+	/** A contrasting edge so the name stays readable on bright or busy backgrounds. */
+	outline?: 'dark' | 'light';
 	/** Profile banner height: 'compact' | 'medium' (default) | 'large' | 'tall'. Omitted when 'medium'. */
 	bannerSize?: 'compact' | 'medium' | 'large' | 'tall';
 	/** Profile banner gradient fade/dimming (0–85%, default 45). */
@@ -69,7 +71,7 @@ export type NameStyle = {
 		color?: string;
 	};
 	/** Snapshot of the user's Catalog personalization so friends can temporarily try their look. */
-	appLook?: { theme?: string; accent?: string; customTheme?: Record<string, string>; look?: Record<string, unknown>; background?: SharedBackground; logo?: SharedLogo; /** They turned off "Let friends try my look". */ closed?: boolean };
+	appLook?: { theme?: string; accent?: string; customTheme?: Record<string, string>; look?: Record<string, unknown>; titleBar?: boolean; titleBarColor?: string; background?: SharedBackground; logo?: SharedLogo; /** They turned off "Let friends try my look". */ closed?: boolean };
 };
 
 export const PANEL_STYLES = [
@@ -259,6 +261,7 @@ export function readNameStyle(value: unknown): NameStyle {
 		const speed = clampShimmerSpeed(o.shimmerSpeed);
 		if (speed !== undefined) style.shimmerSpeed = speed;
 	}
+	if (o.outline === 'dark' || o.outline === 'light') style.outline = o.outline;
 	const bannerSize = readBannerSize(o.bannerSize);
 	if (bannerSize) style.bannerSize = bannerSize;
 	if (typeof o.bannerDim === 'number' && Number.isFinite(o.bannerDim)) {
@@ -312,6 +315,8 @@ export function readNameStyle(value: unknown): NameStyle {
 		if (typeof al.accent === 'string' && HEX.test(al.accent)) clean.accent = al.accent.toLowerCase();
 		if (al.customTheme && typeof al.customTheme === 'object') clean.customTheme = al.customTheme;
 		if (al.look && typeof al.look === 'object') clean.look = al.look;
+		if (typeof al.titleBar === 'boolean') clean.titleBar = al.titleBar;
+		if (typeof al.titleBarColor === 'string' && HEX.test(al.titleBarColor)) clean.titleBarColor = al.titleBarColor.toLowerCase();
 		// Their background and logo (src/lib/lookPictures.ts).
 		const background = sharedBackgroundFrom(al.background);
 		if (background) clean.background = background;
@@ -349,6 +354,7 @@ export function nameStyleToSave(s: NameStyle): NameStyle {
 		...(s.glow ? { glow: true } : {}),
 		...(s.shimmer ? { shimmer: true } : {}),
 		...(speed !== undefined ? { shimmerSpeed: speed } : {}),
+		...(s.outline === 'dark' || s.outline === 'light' ? { outline: s.outline } : {}),
 		...(bannerSize ? { bannerSize } : {}),
 		...(bannerDim !== undefined ? { bannerDim } : {}),
 		...(bannerFit ? { bannerFit } : {}),
@@ -368,33 +374,51 @@ export function nameCss(s: NameStyle): string {
 	const font = FONTS.find((f) => f.id === s.font);
 	if (font?.family) parts.push(`font-family: ${font.family}`);
 	const [a, b] = s.colors;
-	if (!a) return parts.join('; ');
-	const gradient = s.effect === 'gradient';
-	if (gradient || s.shimmer) {
-		// Drawn across the letters themselves. A shine is a light band in the colors, moved along.
-		const colors = gradient ? `${a}, ${b ?? a}` : `${a}, ${a}`;
-		const image = s.shimmer
-			? `linear-gradient(100deg, ${colors.split(', ')[0]} 0%, ${colors.split(', ')[1]} 40%, color-mix(in srgb, ${b ?? a} 35%, white) 50%, ${colors.split(', ')[1]} 60%, ${colors.split(', ')[0]} 100%)`
-			: `linear-gradient(90deg, ${colors})`;
-		parts.push(
-			`background-image: ${image}`,
-			'-webkit-background-clip: text',
-			'background-clip: text',
-			'color: transparent',
-			'-webkit-text-fill-color: transparent'
-		);
-		if (s.shimmer) {
-			const speed = clampShimmerSpeed(s.shimmerSpeed) ?? 1;
-			const secs = (3.5 / speed).toFixed(2);
-			parts.push('background-size: 250% 100%', `animation: name-shimmer ${secs}s ease-in-out infinite`);
+	const filters: string[] = [];
+	if (a) {
+		const gradient = s.effect === 'gradient';
+		if (gradient || s.shimmer) {
+			// Drawn across the letters themselves. A shine is a light band in the colors, moved along.
+			const colors = gradient ? `${a}, ${b ?? a}` : `${a}, ${a}`;
+			const image = s.shimmer
+				? `linear-gradient(100deg, ${colors.split(', ')[0]} 0%, ${colors.split(', ')[1]} 40%, color-mix(in srgb, ${b ?? a} 35%, white) 50%, ${colors.split(', ')[1]} 60%, ${colors.split(', ')[0]} 100%)`
+				: `linear-gradient(90deg, ${colors})`;
+			parts.push(
+				`background-image: ${image}`,
+				'-webkit-background-clip: text',
+				'background-clip: text',
+				'color: transparent',
+				'-webkit-text-fill-color: transparent'
+			);
+			if (s.shimmer) {
+				const speed = clampShimmerSpeed(s.shimmerSpeed) ?? 1;
+				const secs = (3.5 / speed).toFixed(2);
+				parts.push('background-size: 250% 100%', `animation: name-shimmer ${secs}s ease-in-out infinite`);
+			}
+		} else {
+			parts.push(`color: ${a}`);
 		}
-	} else {
-		parts.push(`color: ${a}`);
+		// A glow as a shadow of the drawn letters (a text-shadow would show through a gradient's
+		// see-through letters and muddy it): the first color, and the second for a gradient.
+		if (s.glow) filters.push(`drop-shadow(0 0 4px ${a}) drop-shadow(0 0 10px color-mix(in srgb, ${b ?? a} 70%, transparent))`);
 	}
-	// A glow as a shadow of the drawn letters (a text-shadow would show through a gradient's
-	// see-through letters and muddy it): the first color, and the second for a gradient.
-	if (s.glow) parts.push(`filter: drop-shadow(0 0 4px ${a}) drop-shadow(0 0 10px color-mix(in srgb, ${b ?? a} 70%, transparent))`);
+	// A contrasting edge for busy banners and backgrounds.
+	if (s.outline === 'dark') filters.push('drop-shadow(0 0 1px rgb(0 0 0 / 95%)) drop-shadow(0 0 3px rgb(0 0 0 / 80%))');
+	else if (s.outline === 'light') filters.push('drop-shadow(0 0 1px rgb(255 255 255 / 95%)) drop-shadow(0 0 3px rgb(255 255 255 / 80%))');
+	if (filters.length) parts.push(`filter: ${filters.join(' ')}`);
 	return parts.join('; ');
+}
+
+/** Whether a name's chosen colours are dark (so friend cards can give them a light edge). */
+export function nameIsDark(s: NameStyle): boolean {
+	if (!s.colors.length) return false;
+	let total = 0;
+	for (const hex of s.colors.slice(0, 2)) {
+		const n = parseInt(hex.slice(1), 16);
+		const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+		total += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+	}
+	return total / Math.min(s.colors.length, 2) < 0.42;
 }
 
 /** The Google Fonts stylesheet for one font id, or '' for the normal one. */

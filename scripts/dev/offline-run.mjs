@@ -7,6 +7,8 @@
  *   import { offlineRun, wait } from './offline-run.mjs';
  *   await offlineRun({ library: 'C:/…/copy/library.db', work: 'C:/…/scratch', test: async (page, base) => { … } });
  *
+ * Two at once need their own `port` (leave a gap: the server takes the next one too) and `edgePort`.
+ * `answers`: [part of an address, what it says][], for a site that's cut off (the first that fits).
  * `page`: eval (JavaScript, its value back), nav, key, click, drag, size, shot, cookie, headers.
  * wrapped-test.mjs uses it. Run `npm run build` first (with CATALOG_DB on a throwaway library).
  */
@@ -21,8 +23,12 @@ export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 // Loaded in front of the server (node --import): everything but this computer and TMDB is out of reach.
 if (process.env.CATALOG_CUT_OFF === '1') {
 	const real = globalThis.fetch;
+	const answers = process.env.CATALOG_ANSWERS ? JSON.parse(readFileSync(process.env.CATALOG_ANSWERS, 'utf8')) : [];
 	globalThis.fetch = async (input, init) => {
-		const { hostname } = new URL(typeof input === 'string' ? input : (input.url ?? String(input)));
+		const address = typeof input === 'string' ? input : (input.url ?? String(input));
+		const { hostname } = new URL(address);
+		const answer = answers.find(([part]) => address.includes(part));
+		if (answer) return Response.json(answer[1]);
 		if (['127.0.0.1', 'localhost', 'api.themoviedb.org'].includes(hostname)) return real(input, init);
 		throw new TypeError(`fetch failed: ${hostname} is cut off in this test`);
 	};
@@ -79,6 +85,8 @@ async function drive(port, folder) {
 	return {
 		/** Errors thrown on any page so far. */
 		problems,
+		/** Anything else the browser's own protocol can do. */
+		send,
 		nav: (url) => send('Page.navigate', { url }),
 		async eval(code) {
 			const { result } = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true, userGesture: true });
@@ -123,23 +131,26 @@ async function drive(port, folder) {
 }
 
 /** Starts the server and the hidden browser, runs `test`, and closes both whatever happens. */
-export async function offlineRun({ library, work, test, port = 5297 }) {
+export async function offlineRun({ library, work, test, port = 5297, edgePort = 9444, desktop = false, answers = null }) {
 	const base = `http://127.0.0.1:${port}`;
 	const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 	mkdirSync(join(work, 'pictures'), { recursive: true });
+	if (answers) writeFileSync(join(work, 'answers.json'), JSON.stringify(answers));
 	const server = spawn(process.execPath, ['--import', import.meta.url, 'build/index.js'], {
 		cwd: repo,
-		stdio: 'ignore',
-		env: { ...process.env, CATALOG_CUT_OFF: '1', CATALOG_DB: library, PORT: String(port), HOST: '127.0.0.1', ORIGIN: base, BODY_SIZE_LIMIT: '64M' }
+		// (`desktop`: it believes it's inside the desktop app, which never answers, on a computer without
+		// Tailscale: with the setting on, it would turn the real one on.)
+		stdio: desktop ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+		env: { ...process.env, ...(desktop ? { CATALOG_DESKTOP: '1', CATALOG_TAILSCALE: join(work, 'no-tailscale.mjs') } : {}), CATALOG_CUT_OFF: '1', ...(answers ? { CATALOG_ANSWERS: join(work, 'answers.json') } : {}), CATALOG_DB: library, PORT: String(port), HOST: '127.0.0.1', ORIGIN: base, BODY_SIZE_LIMIT: '64M' }
 	});
 	const profile = mkdtempSync(join(work, 'edge-'));
-	const edge = spawn(EDGE.find(existsSync), ['--headless=new', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=9444', `--user-data-dir=${profile}`, '--no-first-run', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-extensions', 'about:blank'], { stdio: 'ignore' });
+	const edge = spawn(EDGE.find(existsSync), ['--headless=new', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${edgePort}`, `--user-data-dir=${profile}`, '--no-first-run', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-extensions', 'about:blank'], { stdio: 'ignore' });
 	try {
 		for (let i = 0; i < 120; i++) {
 			if (await fetch(`${base}/api/diagnostics`).then((r) => r.ok).catch(() => false)) break;
 			await wait(250);
 		}
-		await test(await drive(9444, join(work, 'pictures')), base);
+		await test(await drive(edgePort, join(work, 'pictures')), base);
 	} finally {
 		server.kill();
 		edge.kill();

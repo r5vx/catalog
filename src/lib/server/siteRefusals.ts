@@ -123,7 +123,7 @@ const FETCH_VIA_PAGE: Record<string, { base: string; autoSolve: boolean }> = {
 	AnimeSuge: { base: 'https://animesuge.cz/', autoSolve: true },
 	HiAnime: { base: 'https://zokoanime.video/', autoSolve: true },
 	Fanyme: { base: 'https://fanyme.net/', autoSolve: true },
-	KickAssAnime: { base: 'https://kaa.lt/', autoSolve: true }
+	KickAssAnime: { base: 'https://kaa.al/', autoSolve: true }
 };
 
 /** Whether a source's lookups can be routed through the desktop app's browser. */

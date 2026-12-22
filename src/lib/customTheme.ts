@@ -26,17 +26,17 @@ export const CUSTOM_COLOURS = [
 export const THEME_COLOURS: Record<'light' | 'dark' | 'black', CustomTheme> = {
 	light: {
 		paper: '#f1f3f1', surface: '#fbfcfb', 'surface-2': '#e8ece9', sunk: '#e2e7e3',
-		ink: '#14201d', 'ink-soft': '#48574f', 'ink-faint': '#77857c',
+		ink: '#14201d', 'ink-soft': '#48574f', 'ink-faint': '#5f6d65',
 		rule: '#d3dad5', 'rule-firm': '#b6c0b9', good: '#3f6350', warn: '#8a5d14'
 	},
 	dark: {
 		paper: '#111614', surface: '#181f1c', 'surface-2': '#1f2724', sunk: '#0c100e',
-		ink: '#e7ede9', 'ink-soft': '#a3b0a8', 'ink-faint': '#75837b',
+		ink: '#e7ede9', 'ink-soft': '#a3b0a8', 'ink-faint': '#829088',
 		rule: '#2a342f', 'rule-firm': '#3c4a43', good: '#7fb395', warn: '#d7a64e'
 	},
 	black: {
 		paper: '#000000', surface: '#0a0a0a', 'surface-2': '#151515', sunk: '#000000',
-		ink: '#e7ede9', 'ink-soft': '#a3b0a8', 'ink-faint': '#6b7970',
+		ink: '#e7ede9', 'ink-soft': '#a3b0a8', 'ink-faint': '#75837a',
 		rule: '#1e2622', 'rule-firm': '#2e3a34', good: '#7fb395', warn: '#d7a64e'
 	}
 };

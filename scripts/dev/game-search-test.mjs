@@ -9,12 +9,14 @@ import { rankAnimeNames, rankSongMatches, searchWords } from '../../src/lib/game
 import { encode } from 'jpeg-js';
 import { frameSignature, rankFrames, readableOpening, sampleFrames, usableFrame } from '../../src/lib/server/catasong/frameOrder.ts';
 import { capsGallery, capsMatches, loadCapsIndex } from '../../src/lib/server/catasong/screencaps.ts';
-import { recentHighScores, streakUnit } from '../../src/lib/gameHighScores.ts';
+import { friendsOnLeaderboard, recentHighScores, streakUnit } from '../../src/lib/gameHighScores.ts';
 import { gamesCache, scoresCache } from '../../src/lib/gamesCache.ts';
 
 assert.equal(`1 ${streakUnit(true)}`, '1 day streak');
 assert.equal(`5 ${streakUnit(true)}`, '5 day streak');
 assert.equal(`1 ${streakUnit(false)}`, '1 in a row');
+assert.deepEqual(friendsOnLeaderboard([{ id: 'ann' }, { id: 'global-stranger' }], [{ id: 'ann' }]), [{ id: 'ann' }]);
+assert.deepEqual(friendsOnLeaderboard([{ id: 'ann' }], null), []);
 
 const feedLevels = [{ value: 'hard', label: 'Hard' }];
 const feedGenres = [{ key: 'rap', label: 'Rap' }, { key: 'pop', label: 'Pop' }];
@@ -65,9 +67,11 @@ try {
 	scoresCache.write('profile-one', previous);
 	scoresCache.write('profile-one', { ...previous, friends: [], error: 'unavailable' });
 	assert.deepEqual(scoresCache.read('profile-one'), previous);
-	assert.equal(scoresCache.read('profile-two'), null);
 	assert.deepEqual(gamesCache('scores', Array.isArray).read('profile-one'), null);
-	assert.deepEqual(gamesCache('scores', (value) => Boolean(value.online)).read('profile-one'), previous);
+	assert.deepEqual(gamesCache('friends-scores-v2', (value) => Boolean(value.online)).read('profile-one'), previous);
+	// The old `scores` key (from when the board included everyone) is never read again.
+	persisted.set('catalog-games-scores-v1:profile-two', JSON.stringify({ ...previous, friends: [{ id: 'global-stranger', name: 'Stranger', avatar: 0, bests: { 'freeze-day': 999 } }] }));
+	assert.equal(scoresCache.read('profile-two'), null);
 } finally {
 	if (localStorageDescriptor) Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor);
 	else delete globalThis.localStorage;

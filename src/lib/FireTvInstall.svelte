@@ -113,7 +113,7 @@
 				<li>Turn on <em>ADB debugging</em>.</li>
 				<li>Press Look again, then Install. The TV asks "Allow USB debugging?": tick <em>Always allow from this computer</em> and press Allow.</li>
 			</ol>
-			<p class="muted">After that, installing and updating from here needs nothing on the TV. Fire TV sometimes turns ADB debugging off after its own updates; turn it on again then.</p>
+			<p class="muted">After that, you can install and update from here without touching the TV. Fire TV sometimes turns ADB debugging off after its own updates. If it does, turn it back on.</p>
 		</div>
 	{/if}
 
@@ -166,8 +166,8 @@
 
 	.mode {
 		margin-left: auto;
-		font-size: 0.82rem;
-		color: var(--ok, var(--accent));
+		font-size: var(--text-sm);
+		color: var(--good);
 	}
 
 	.mode.off {
@@ -213,7 +213,7 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	button {

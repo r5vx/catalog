@@ -120,4 +120,4 @@ export async function mangaForEverything(mode: BrowseMode, page: number, filters
 export const firstMangaForEverything = (mode: BrowseMode, filters?: BrowseFilters) =>
 	filters
 		? mangaForEverything(mode, 1, filters)
-		: kept(`browse-manga|${mode}|${browseShowsAdult() ? 'adult' : ''}`, 1, () => mangaForEverything(mode, 1), (page) => page.results.length > 0, { behind: 14 * 24 });
+		: kept(`browse-manga2|${mode}|${browseShowsAdult() ? 'adult' : ''}`, 1, () => mangaForEverything(mode, 1), (page) => page.results.length > 0, { behind: 14 * 24 });

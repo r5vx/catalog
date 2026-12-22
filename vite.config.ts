@@ -3,6 +3,8 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+	// The icon set is Svelte components: bundled into the server build, as Node can't load .svelte files.
+	ssr: { noExternal: ['@lucide/svelte'] },
 	plugins: [
 		sveltekit({
 			compilerOptions: {

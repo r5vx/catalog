@@ -178,8 +178,8 @@
 
 	.mode {
 		margin-left: auto;
-		font-size: 0.82rem;
-		color: var(--ok, var(--accent));
+		font-size: var(--text-sm);
+		color: var(--good);
 	}
 
 	.mode.off {
@@ -215,7 +215,7 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	button {

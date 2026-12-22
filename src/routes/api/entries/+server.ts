@@ -67,7 +67,7 @@ export const PATCH: RequestHandler = async ({ request }) => {
 		if (body.action === 'complete' || body.action === 'finished_show') {
 			completeProfileTitle(body.id);
 			// Marked completed by hand: out of Continue Watching too.
-			if (body.action === 'complete') hideCompletedFromContinueWatching(body.id);
+			hideCompletedFromContinueWatching(body.id);
 		} else if (body.action === 'status' || body.action === 'started') return json({ ok: true });
 		else if (body.action === 'update_progress' && body.season != null && body.episode != null) profileTitleReached(body.id, body.season, body.episode);
 		else return error(403, 'Not on this profile');
@@ -86,11 +86,15 @@ export const PATCH: RequestHandler = async ({ request }) => {
 		if (entry.status === 'rewatching') {
 			markEntryCompleted(body.id);
 			incrementRewatches(body.id);
+			hideCompletedFromContinueWatching(body.id);
 			return json({ ok: true, status: 'completed' });
 		}
 		const status = (await showStillAiring(entry.title, entry.year ? String(entry.year) : '')) ? 'caught_up' : 'completed';
 		if (status === 'completed') markEntryCompleted(body.id);
 		else markEntryCaughtUp(body.id);
+		// Autosync finishing the last episode is the same as "Mark as completed": its place must
+		// leave Continue Watching even when a partial episode list meant noteCaughtUp was skipped.
+		hideCompletedFromContinueWatching(body.id);
 		return json({ ok: true, status });
 	} else if (body.action === 'status' && (body.status === 'rewatching' || body.status === 'watching')) {
 		// The player: a watched show started again from earlier on, or a new episode of one.
@@ -104,6 +108,9 @@ export const PATCH: RequestHandler = async ({ request }) => {
 		const fields = quickFields(body.fields ?? {});
 		if (!fields) return error(400, 'Nothing to change');
 		const saved = setEntryFields(body.id, fields);
+		// QuickEdit's status menu changes the entry through `set`, not `complete`; finishing a
+		// series there must leave Continue Watching just like the manual Mark as completed button.
+		if (fields.status === 'completed' || fields.status === 'caught_up') hideCompletedFromContinueWatching(body.id);
 		// "Up to S2E3": the episodes before it count as watched too (src/lib/server/episodesReached.ts).
 		const marked =
 			currentProfile() === MAIN_PROFILE && fields.lastSeason && fields.lastEpisode

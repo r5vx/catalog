@@ -174,7 +174,7 @@
 	.num {
 		min-width: 2.6rem;
 		color: var(--ink-faint);
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.what {
@@ -200,7 +200,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -216,7 +216,7 @@
 		padding: 10px;
 		border-radius: 8px;
 		background: var(--sunk);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: pre-wrap;
 		word-break: break-word;
 	}

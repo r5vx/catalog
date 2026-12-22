@@ -58,7 +58,8 @@ export const GET: RequestHandler = async ({ url }) => {
 		if (!candidatePages.includes(1)) candidatePages.push(1);
 		let pool: NonNullable<Awaited<ReturnType<typeof comicBrowsePage>>>['results'] = [];
 		for (const p of candidatePages) {
-			const page = await comicBrowsePage({ ...filters, page: p });
+			// Unnarrowed picks draw from All-time popular, not only the last 90 days of updates.
+			const page = await comicBrowsePage({ ...filters, sort: filters.sort || (hasNarrow ? '' : 'popular'), page: p });
 			if (page?.results.length) {
 				const fresh = page.results.filter((r) => !skipTitles.has(mangaTitleKey(r.title)));
 				pool = fresh.length ? fresh : page.results;

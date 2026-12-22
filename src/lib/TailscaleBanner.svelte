@@ -44,7 +44,8 @@
 </script>
 
 {#if message && !hidden && !dismissed}
-	<div role="status">
+	<!-- class="banner" is what Home's .home-top looks for so its -28px pull-up doesn't cover this message. -->
+	<div class="banner" role="status">
 		<span>{message}</span>
 		<a class="btn" href="/settings/devices?tab=phones">Open Tailscale settings</a>
 		<button type="button" class="btn" onclick={() => dismissed = true}>Not now</button>
@@ -52,7 +53,7 @@
 {/if}
 
 <style>
-	div {
+	.banner {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;

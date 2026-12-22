@@ -3,26 +3,21 @@ import { noteNoAnswer } from '../noAnswer';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FileOption } from '../showbox';
 import { videoListing } from './videoListing';
+import { archiveSearchTitleMatches, excerpt, filmDurationMatches, matchesArchiveTitle, titleKey } from '$lib/archiveMatch';
+export { filmDurationMatches };
 
 type Film = { id: number; title?: string; original_title?: string; release_date?: string; runtime?: number; imdb_id?: string };
 type Archive = { id: string; file: string };
 type Copy = { archive?: Archive; youtube?: string };
 type Binding = Record<string, { value: string } | undefined>;
-const key = (id: number) => `verified-free-film-v2|${id}`;
-const previousKey = (id: number) => `verified-free-film-v1|${id}`;
+// v3: only uploads whose own year and title agree are kept (v2 could hold another film).
+const key = (id: number) => `verified-free-film-v3|${id}`;
 const day = 86400_000;
 const archiveFid = -91;
 const youtubeFid = -92;
 const jobs = new Map<number, Promise<Copy>>();
 const name = (value: string) => value.normalize('NFKC').toLowerCase().trim();
 const archiveUrl = (work: Archive) => `https://archive.org/download/${encodeURIComponent(work.id)}/${work.file.split('/').map(encodeURIComponent).join('/')}`;
-
-export function filmDurationMatches(runtime: number, seconds: number): boolean {
-	if (!(runtime > 0) || !Number.isFinite(seconds) || seconds <= 0) return false;
-	// TMDB rounds shorts to whole minutes, even when the original is only a few frames long.
-	if (runtime <= 1) return seconds < 90;
-	return Math.abs(seconds - runtime * 60) <= Math.max(runtime * 6, runtime < 15 ? 30 : 0);
-}
 
 async function json<T>(url: URL | string, signal: AbortSignal): Promise<T | null> {
 	const res = await fetch(url, { signal, headers: { Accept: 'application/json', 'User-Agent': 'Catalog/4 (https://github.com/r5vx/catalog)' } });
@@ -34,39 +29,6 @@ type ArchiveMetadata = {
 	metadata?: { licenseurl?: string; rights?: string; mediatype?: string; title?: string; date?: string; year?: string };
 	files?: { name: string; format?: string; length?: string; height?: string }[];
 };
-const titleKey = (title: string) => name(title).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const excerpt = /\b(?:trailers?|teasers?|clips?|excerpts?|previews?|featurettes?|samples?|reviews?|commentar(?:y|ies)|behind the scenes|making of|interviews?|podcasts?)\b/i;
-
-function matchesArchiveTitle(meta: NonNullable<ArchiveMetadata['metadata']>, film: Film): boolean {
-	const year = film.release_date?.slice(0, 4);
-	const title = typeof meta.title === 'string' ? titleKey(meta.title) : '';
-	if (!year || !title) return false;
-	const dates = [meta.year, meta.date].filter(Boolean);
-	if (dates.some(date => typeof date !== 'string' || date.match(/^\d{4}/)?.[0] !== year)) return false;
-	return [film.title, film.original_title].some(candidate => {
-		const key = titleKey(candidate ?? '');
-		if (!key) return false;
-		if ((title === key && dates.length > 0) || title === `${key} ${year}`) return true;
-		const credit = typeof meta.title === 'string' && /^(.*?)\s*\((\d{4})\)\s+(?:starring|directed by)\s+(.+)$/i.exec(meta.title);
-		return Boolean(credit && credit[2] === year && titleKey(credit[1]) === key && !excerpt.test(titleKey(credit[3])));
-	});
-}
-
-function looseTitleMatch(archiveTitle: string, film: Film): boolean {
-	if (!archiveTitle || excerpt.test(archiveTitle)) return false;
-	const cleanArchive = titleKey(
-		archiveTitle
-			.replace(/\((?:18|19|20)\d{2}\)/g, ' ')
-			.replace(/\[[^\]]*\]/g, ' ')
-			.replace(/\b(?:full movie|complete|hd|uhd|4k|1080p|720p|480p|dvd|bluray|blu ray|remastered|restored|colorized|uncut|unrated|raw|ws|widescreen)\b/gi, ' ')
-	);
-	if (!cleanArchive) return false;
-	return [film.title, film.original_title].some((candidate) => {
-		const k = titleKey(candidate ?? '');
-		return Boolean(k && (cleanArchive === k || cleanArchive.startsWith(`${k} `) && cleanArchive.length <= k.length + 14));
-	});
-}
-
 async function archiveCopy(id: string, film: Film, publicDomain: boolean, signal: AbortSignal, fromArchiveSearch = false): Promise<Archive | null> {
 	if (!/^[\w.-]{1,120}$/.test(id) || id === '.' || id === '..') return null;
 	const item = await json<ArchiveMetadata>(`https://archive.org/metadata/${id}`, signal);
@@ -78,12 +40,9 @@ async function archiveCopy(id: string, film: Film, publicDomain: boolean, signal
 		(typeof license === 'string' && /^https?:\/\/creativecommons\.org\/(?:publicdomain\/(?:zero|mark)\/|licenses\/publicdomain(?:\/|$))/i.test(license)) ||
 		(typeof rights === 'string' && /^public domain\.?$/i.test(rights));
 	if (fromArchiveSearch) {
-		const metaTitle = typeof meta.title === 'string' ? meta.title : '';
-		if (!matchesArchiveTitle(meta, film) && !looseTitleMatch(metaTitle, film)) return null;
-		const filmYear = Number(film.release_date?.slice(0, 4));
-		const metaYearStr = [meta.year, meta.date].find((d): d is string => typeof d === 'string' && /^\d{4}/.test(d));
-		const metaYear = metaYearStr ? Number(metaYearStr.slice(0, 4)) : 0;
-		if (metaYear && filmYear && Math.abs(metaYear - filmYear) > 2) return null;
+		// Year AND the whole title have to agree: "Resident Evil: Retribution" is not "Resident Evil",
+		// and an upload with no year at all is not matched by name alone.
+		if (!archiveSearchTitleMatches(meta, film)) return null;
 	} else if (!archivePublicDomain && (!publicDomain || license || rights || !matchesArchiveTitle(meta, film))) {
 		return null;
 	}
@@ -227,7 +186,7 @@ export function discoveredArchiveStream(shareKey: string, fid: number): string {
 	const match = /^archive:tmdb:(\d+)$/.exec(shareKey);
 	if (!match || fid !== archiveFid) return '';
 	const id = Number(match[1]);
-	const row = getOrderCache(key(id)) ?? getOrderCache(previousKey(id));
+	const row = getOrderCache(key(id));
 	const archive = (row?.value as Copy | undefined)?.archive;
 	return archive && row && Date.now() - row.at < day ? archiveUrl(archive) : '';
 }

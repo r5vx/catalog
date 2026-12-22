@@ -179,12 +179,36 @@ export function cutOf(file: Pickable): string {
 	return movieCut(file.name) || file.cut || '';
 }
 
-export function movieCopyLabel(file: Pickable, showUnspecified: boolean, cinemaLikely = false): string {
-	const cut = cutOf(file) || (showUnspecified ? 'Theatrical' : '');
+/**
+ * Whether copies should say which cut they are. A film with one copy (or several copies of the
+ * same cut) shows no cut name; only when the list really offers more than one edit. The menu's
+ * copy rows then add the cut before the quality and source, so "Extended" or "Theatrical" tells
+ * the choices apart.
+ */
+export function showsCuts(files: Pickable[]): boolean {
+	const cuts = new Set<string>();
+	for (const file of files) {
+		// An untagged copy shows as Theatrical when cut names are shown (movieCopyLabel), so it
+		// belongs to that same cut here: six unlabelled copies (or one with an inferred Theatrical
+		// cut beside an untagged one) are still one cut, not two.
+		cuts.add(cutOf(file) || 'Theatrical');
+		if (cuts.size > 1) return true;
+	}
+	return false;
+}
+
+/**
+ * A copy's label: its cut when cut names are shown (`showCut`; "Theatrical" when it has none), and
+ * CAMRip when that applies. `showCut` is false for a film whose copies are all one cut, so
+ * a single-cut title never prints "Theatrical" on every row (even when the resolver filled in the
+ * cut from its measured length).
+ */
+export function movieCopyLabel(file: Pickable, showCut: boolean, cinemaLikely = false): string {
+	const cut = showCut ? cutOf(file) || 'Theatrical' : '';
 	// While a film is only in cinemas, even a provider-named copy (just "7Movies", "Movy") is a
 	// recording or a screener in practice. The title's warning says so; the copy rows should
 	// say so too, not leave only a filename tag for Showbox.
-	return [cut, isCinemaRecording(file.name) || cinemaLikely ? 'CAM / screener' : ''].filter(Boolean).join(' · ');
+	return [cut, isCinemaRecording(file.name) || cinemaLikely ? 'CAMRip' : ''].filter(Boolean).join(' · ');
 }
 
 /** Resume only the actual file that was saved, in the current release's list. */

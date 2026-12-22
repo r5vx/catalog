@@ -1,8 +1,9 @@
 <!--
-	Compact Top-3 global leaderboard strip for the currently selected game & mode
+	Compact Top-3 leaderboard strip for the currently selected game & mode
 	(e.g. "anisong|easy|choice", "catasong|rap|typed", "freeze|hard").
-	Everyone on Catalog, you included. Display-only (no adding users from leaderboards), with
-	profanity-masked names.
+	Only you and your accepted Catalog friends: the meeting point's /v1/games list is
+	friends-only, and gameScores.ts filters it against /v1/friends as well.
+	Display-only (no adding users from leaderboards), with profanity-masked names.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -48,8 +49,8 @@
 </script>
 
 {#if topThree.length}
-	<div class="global-top tabular" role="group" aria-label="Global leaderboard">
-		<span class="top-label" title="The best streaks of everyone on Catalog">Global top 3</span>
+	<div class="global-top tabular" role="group" aria-label="Friends · Leaderboard">
+		<span class="top-label" title="Friends · Top 3">Friends · Top 3</span>
 		{#each topThree as entry, idx (entry.person.id)}
 			<span class="rank-pill rank-{entry.place}" class:me={entry.me}>
 				<span class="rank-num">#{entry.place}</span>
@@ -75,14 +76,14 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 6px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		line-height: 1.2;
 		color: var(--ink);
 	}
 	.top-label {
 		color: var(--ink-faint);
 		font-weight: 600;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
 		margin-right: 2px;
@@ -116,12 +117,12 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 	}
 	.rank-num {
 		font-weight: 800;
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		color: var(--ink-faint);
 	}
 	.rank-1 .rank-num { color: #f5c542; }
@@ -135,7 +136,7 @@
 	}
 	.unit {
 		color: var(--ink-faint);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 	.score {
 		color: var(--accent);

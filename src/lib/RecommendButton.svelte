@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import Avatar from '$lib/Avatar.svelte';
 
 	let {
@@ -83,10 +84,8 @@
 </script>
 
 <span class="rec-wrap" bind:this={wrapEl}>
-	<button type="button" class="rec-btn" onclick={() => void toggle()} title="Recommend to a friend" aria-label="Recommend to a friend">
-		<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<path d="M22 2 11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-		</svg>
+	<button type="button" class="title-action" class:active={open} onclick={() => void toggle()} title="Recommend to a friend" aria-label="Recommend to a friend">
+		<Icon name="send" />
 		<span>Recommend</span>
 	</button>
 
@@ -94,7 +93,7 @@
 		<div class="rec-pop" role="dialog" aria-label="Recommend to a friend">
 			<div class="rec-head">
 				<strong>Recommend to a friend</strong>
-				<button type="button" class="rec-x" onclick={() => (open = false)} aria-label="Close">×</button>
+				<button type="button" class="rec-x" onclick={() => (open = false)} aria-label="Close"><Icon name="x" size={14} /></button>
 			</div>
 			<input type="text" class="rec-note" maxlength="200" placeholder="Add a short note (optional)…" bind:value={note} />
 			{#if loading}
@@ -123,27 +122,6 @@
 
 <style>
 	.rec-wrap { position: relative; display: inline-flex; align-items: center; }
-	.rec-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 5px 10px;
-		border-radius: 999px;
-		border: 1px solid var(--rule);
-		background: transparent;
-		color: var(--ink-soft);
-		font: inherit;
-		font-size: 0.78rem;
-		font-weight: 600;
-		cursor: pointer;
-		opacity: 0.84;
-		transition: opacity 0.14s, color 0.14s, border-color 0.14s;
-	}
-	.rec-btn:hover {
-		opacity: 1;
-		color: var(--ink);
-		border-color: var(--line-strong, var(--accent));
-	}
 	.rec-pop {
 		position: absolute;
 		top: calc(100% + 8px);
@@ -160,8 +138,8 @@
 		flex-direction: column;
 		gap: 8px;
 	}
-	.rec-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem; }
-	.rec-x { border: 0; background: none; color: var(--ink-soft); font-size: 1.2rem; cursor: pointer; }
+	.rec-head { display: flex; justify-content: space-between; align-items: center; font-size: var(--text-sm); }
+	.rec-x { border: 0; background: none; color: var(--ink-soft); font-size: var(--text-lg); cursor: pointer; }
 	.rec-note {
 		width: 100%;
 		padding: 7px 10px;
@@ -170,10 +148,10 @@
 		background: var(--paper);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.rec-list { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-	.rec-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.85rem; }
+	.rec-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-sm); }
 	.rec-who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 	.rec-send {
 		border: 1px solid var(--rule);
@@ -181,11 +159,11 @@
 		color: var(--accent);
 		padding: 4px 10px;
 		border-radius: 999px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		cursor: pointer;
 	}
 	.rec-send:disabled { opacity: 0.6; cursor: default; }
-	.rec-msg, .rec-status { margin: 0; font-size: 0.8rem; color: var(--ink-soft); }
+	.rec-msg, .rec-status { margin: 0; font-size: var(--text-xs); color: var(--ink-soft); }
 	.rec-status { color: var(--accent); }
 </style>

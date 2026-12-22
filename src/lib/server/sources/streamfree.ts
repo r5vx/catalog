@@ -69,7 +69,15 @@ function keptCopy<T>(key: string): { at: number; value: T } | null {
 	}
 }
 
-/** Upcoming and on-now StreamFree events, kept for 20 minutes. */
+/** Last attempt at fetching (successful or not): a down site is retried once a minute, not every request. */
+let lastTry = 0;
+const RETRY_FAIL = 60_000;
+
+/**
+ * Upcoming and on-now StreamFree events, kept for 20 minutes. An old list answers at once while
+ * a new one is fetched behind it, and a failed fetch leaves the old list in place without
+ * blocking the next request for the full timeout (it held /api/live/game and the Live guide).
+ */
 export async function streamFreeSchedule(): Promise<LiveGame[]> {
 	if (!scheduled) {
 		const kept = keptCopy<CachedSchedule>(KEPT_SCHEDULE);
@@ -78,8 +86,16 @@ export async function streamFreeSchedule(): Promise<LiveGame[]> {
 			for (const [id, key] of kept.value.keys ?? []) idToKey.set(id, key);
 		}
 	}
-	if (!scheduled || Date.now() - scheduled.at >= SCHEDULE_KEEP) {
-		await (scheduling ??= fetchSchedule().finally(() => (scheduling = null)));
+	const stale = !scheduled || Date.now() - scheduled.at >= SCHEDULE_KEEP;
+	if (stale && !scheduling && Date.now() - lastTry >= RETRY_FAIL) {
+		lastTry = Date.now();
+		scheduling = fetchSchedule().finally(() => (scheduling = null));
+	}
+	if (!scheduled) {
+		if (scheduling) await scheduling;
+	} else if (!current(scheduled.games).length && scheduling) {
+		// Kept events have all ended: give a fresh list a moment, never the whole fetch timeout.
+		await Promise.race([scheduling, new Promise<void>((done) => setTimeout(done, 1500).unref?.())]);
 	}
 	return current(scheduled?.games ?? []);
 }
@@ -123,6 +139,7 @@ async function fetchSchedule(): Promise<void> {
 			scheduled = { at: Date.now(), games };
 			saveOrderCache(KEPT_SCHEDULE, { games, keys: [...idToKey] } satisfies CachedSchedule, scheduled.at);
 			trouble = '';
+			lastTry = 0;
 		} else trouble = `/streams: no events in the answer (${new Date().toISOString()})`;
 	} catch (error) {
 		trouble = `/streams: ${String((error as Error)?.message ?? error)} (${new Date().toISOString()})`;

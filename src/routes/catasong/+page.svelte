@@ -17,6 +17,7 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import Visualizer from '$lib/catasong/Visualizer.svelte';
 	import VolumeSlider from '$lib/catasong/VolumeSlider.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	import { SongPlayer } from '$lib/catasong/player.svelte';
 	import type { PageData } from './$types';
 
@@ -485,6 +486,7 @@
 					<button type="button" class:active={!pickFromFour} disabled={!endlessMode && !done && sawChoicesFor === roundKey} title={!endlessMode && !done && sawChoicesFor === roundKey ? 'You already switched to multiple choice for today’s song' : undefined} onclick={() => chooseAnswerMode(false)}>Type it</button>
 				</div>
 				{#if endlessMode && endless}<span class="streak tabular">Streak {endlessStreak} · Best {endlessBest}</span>{/if}
+				<FriendTopScore board={`${endlessMode ? 'catasong' : 'catasong-day'}|${data.genre}|${pickFromFour ? 'choice' : 'typed'}`} best={boardBest} />
 				<div class="volume"><VolumeSlider {player} /></div>
 			</div>
 

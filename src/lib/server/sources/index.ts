@@ -37,6 +37,7 @@ import { searchNexus, nexusEpisodes, nexusSubtitles, type NexusShow, type NexusS
 import { hianimeCopies, hianimeEpisodeCount, hianimeHas } from './hianime';
 import { searchAllanime, keepAllanimeDetails, allanimeShowDetails, allanimeCopies, type AllanimeShow } from './allanime';
 import { searchKaa, kaaShowDetails, kaaEpisodes, kaaCopies } from './kickassanime';
+import { searchAnidream, anidreamEpisodes, anidreamCopies, type AnidreamEntry } from './anidream';
 import { tmdbSeasonEpisodes } from '../tvEpisodes';
 import { noAnswerSince, noteNoAnswer, waitForListing } from '../noAnswer';
 import { refusedLately } from '../siteRefusals';
@@ -999,6 +1000,101 @@ export async function kaaFiles(show: TmdbShow, title: string, wait: number, onPe
 			}
 		});
 	});
+}
+
+/* ------------------------------------------------ AniDream */
+
+type AnidreamPlaced = Placed & { id: number; label?: string; film?: boolean; release?: Release };
+const anidreamLabels = (entry: AnidreamEntry) =>
+	[entry.title?.english, entry.title?.romaji, entry.title?.native, ...(entry.synonyms ?? [])]
+		.filter((name): name is string => typeof name === 'string' && name.length > 0);
+function anidreamDate(entry: AnidreamEntry): string | null {
+	const date = entry.start_date;
+	if (!date?.year) return null;
+	const pad = (n: number | null | undefined) => String(n ?? 1).padStart(2, '0');
+	return `${date.year}-${pad(date.month)}-${pad(date.day)}`;
+}
+
+async function placeAnidream(show: TmdbShow, title: string): Promise<AnidreamPlaced[]> {
+	const since = Date.now();
+	const key = `anidream-placed-v1|${show.id}`;
+	const known = saved<AnidreamPlaced[]>(key, 6 * HOUR);
+	if (known?.length) return known;
+	const names = await namesFor(show, title);
+	const { results: matches, season } = await videoSearch(show, videoTerms(show, title, names, 3), searchAnidream, anidreamLabels);
+	const found = new Map<number, AnidreamEntry>();
+	for (const group of matches) for (const entry of group) if (Number.isSafeInteger(entry.id) && entry.id > 0) found.set(entry.id, entry);
+	const series = [...found.values()].filter((entry) => /^(tv|ona)$/i.test((entry.format ?? '').trim()));
+	const candidates: Candidate[] = series.map((entry) => ({
+		key: String(entry.id),
+		names: anidreamLabels(entry),
+		type: entry.format ?? '',
+		start: anidreamDate(entry),
+		count: async () => {
+			try {
+				return (await anidreamEpisodes(entry.id)).filter((ep) => ep.has_sub || ep.has_dub).length || Number(entry.episodes_total) || 0;
+			} catch {
+				// One announced/empty entry must not hide the whole show's episodes.
+				return Number(entry.episodes_total) || 0;
+			}
+		}
+	}));
+	const placed: AnidreamPlaced[] = (await place(show, names, candidates)).map((one) => ({ ...one, id: Number(one.key) }));
+	const inSeasons = new Set(placed.map((one) => one.id));
+	const extras = [...found.values()]
+		.filter((entry) => !inSeasons.has(entry.id) && (extraType.test((entry.format ?? '').trim()) || isOwnRun(show, season, ...anidreamLabels(entry))))
+		.sort((a, b) => Date.parse(anidreamDate(a) ?? '9999-01-01') - Date.parse(anidreamDate(b) ?? '9999-01-01'));
+	for (const entry of extras) {
+		const labels = anidreamLabels(entry);
+		const year = Number(anidreamDate(entry)?.slice(0, 4)) || null;
+		const match = placeExtra(show, names, season, entry.format ?? '', year, ...labels);
+		if (match) placed.push({
+			key: String(entry.id), id: entry.id, season: 0, offset: 0, ...match,
+			release: { names: labels, year, film: match.film, count: 0 }
+		});
+	}
+	savePlacement('AniDream', since, key, placed);
+	return placed;
+}
+
+export async function anidreamFiles(show: TmdbShow, title: string, wait: number, onPending?: () => void): Promise<Map<string, AnimeCopies>> {
+	const out = new Map<string, AnimeCopies>();
+	if (!show.anime) return out;
+	return listWithin('AniDream', out, wait, onPending, async () => {
+		const placed = await placeAnidream(show, title);
+		await inTurns(placed, 5, async (p) => {
+			let episodes;
+			try { episodes = await anidreamEpisodes(p.id); } catch { return; }
+			const nums = new Set(episodes.filter((ep) => Number.isInteger(ep.number) && ep.number >= 0 && (ep.has_sub || ep.has_dub)).map((ep) => ep.number));
+			for (const ep of episodes) {
+				if (!Number.isInteger(ep.number) || ep.number < 0 || !(ep.has_sub || ep.has_dub)) continue;
+				const files = anidreamCopies(p.id, ep.number, { sub: Boolean(ep.has_sub), dub: Boolean(ep.has_dub) });
+				addAnimeCopies(out, p, ep.number, animeCopies(files, p, ep.number, nums.size, show));
+			}
+		});
+	});
+}
+
+/** A film (or one-off OVA) on AniDream, matched by its own title and year. */
+export async function anidreamFilm(title: string, year: string, knownAnime = false, id = 0): Promise<FileOption[] | null> {
+	if (!knownAnime) {
+		const anime = await isAnimeFilm(title, year, id);
+		if (anime === null) noteNoAnswer('TMDB');
+		if (!anime) return null;
+	}
+	const romaji = await fetchRomajiTitle(title).catch(() => null);
+	const entries = [...await searchAnidream(title), ...(romaji && normalizeTitle(romaji) !== normalizeTitle(title) ? await searchAnidream(romaji) : [])];
+	const wanted = new Set([title, romaji ?? ''].map(normalizeTitle).filter(Boolean));
+	const matches = [...new Map(entries.map((entry) => [entry.id, entry])).values()].filter((entry) =>
+		extraType.test((entry.format ?? '').trim()) &&
+		(!year || !anidreamDate(entry) || anidreamDate(entry)!.slice(0, 4) === year.slice(0, 4)) &&
+		anidreamLabels(entry).some((name) => wanted.has(normalizeTitle(name)))
+	);
+	if (matches.length !== 1) return null;
+	const eps = await anidreamEpisodes(matches[0].id);
+	if (eps.length !== 1) return null;
+	const ep = eps[0];
+	return anidreamCopies(matches[0].id, ep.number, { sub: Boolean(ep.has_sub), dub: Boolean(ep.has_dub) });
 }
 
 /* ------------------------------------------------ Fanyme */

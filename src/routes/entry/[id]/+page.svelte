@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { readableLogo } from '$lib/readableLogo';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
@@ -54,9 +55,8 @@
 
 	onMount(() => {
 		if (page.url.searchParams.get('edit') === '1') {
-			const el = document.querySelector<HTMLDetailsElement>('.editor');
+			const el = document.querySelector<HTMLElement>('.editor-card');
 			if (el) {
-				el.open = true;
 				requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth' }));
 			}
 		}
@@ -109,6 +109,12 @@
 	const watchHref = $derived(
 		`/watch?title=${encodeURIComponent(entry.title)}&type=${watchType}${entry.year ? `&year=${entry.year}` : ''}${watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1`
 	);
+	// What the checks below need, as plain values: `entry` is made again by every click in
+	// QuickEdit, and an effect reading it would run again each time (the Watch and Download
+	// buttons flashed back to "Checking availability…"). A value that's the same wakes nothing.
+	const tmdbId = $derived(entry.source === 'tmdb' && entry.sourceId ? entry.sourceId : '');
+	const entryTitle = $derived(entry.title);
+	const entryYear = $derived(entry.year);
 
 	// Asked once the page shows, as on a title's page from Browse, so Watch only shows when
 	// there's something to play.
@@ -123,7 +129,7 @@
 		void recheck;
 		const [title, type, year] = checkKey.split('|');
 		const params = new URLSearchParams({ title, type });
-		if (entry.source === 'tmdb' && entry.sourceId) params.set('tmdb', entry.sourceId);
+		if (tmdbId) params.set('tmdb', tmdbId);
 		if (year) params.set('year', year);
 		watchAvailable = null;
 		watchSources = [];
@@ -136,7 +142,7 @@
 	});
 	$effect(() => {
 		if (watchAvailable !== true) return;
-		const item = { title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb };
+		const item = { title: entryTitle, type: watchType, year: entryYear, tmdb: watchTmdb };
 		if (item.type === 'movie') return;
 		const timer = setTimeout(() => warmUpTitle(item), 100);
 		return () => clearTimeout(timer);
@@ -242,7 +248,6 @@
 			playerSeasons?.id === entry.id ? seasonsWord(null, playerSeasons.list) : null,
 			entry.episodesTotal ? `${entry.episodesTotal} episodes` : null,
 			entry.runtimeMinutes ? `${entry.runtimeMinutes} min` : null,
-			entry.rewatches ? `Watched ${entry.rewatches + 1}×` : null,
 			money(scores?.boxOffice)
 		].filter(Boolean)
 	);
@@ -370,6 +375,13 @@
 			hidingBusy = false;
 		}
 	}
+	let copiedTitle = $state(false);
+	function copyTitle() {
+		navigator.clipboard?.writeText(entry.title).then(() => {
+			copiedTitle = true;
+			setTimeout(() => (copiedTitle = false), 1500);
+		}).catch(() => {});
+	}
 	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
 	/** Goes up each time "up to S2E3" marks episodes watched (redraws the episode list). */
 	let episodesMarked = $state(0);
@@ -435,6 +447,7 @@
 			<img src={heroBackdrop} alt="" />
 		</div>
 	{/if}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header oncontextmenu={openBackdropMenu}>
 		<div class="poster">
 			{#if entry.posterUrl}
@@ -450,7 +463,7 @@
 					<img class="title-logo" src={heroLogo} alt={entry.title} data-logo-wait use:readableLogo={{ src: heroLogo }} />
 					<button type="button" class="copy-title-btn" onclick={() => navigator.clipboard?.writeText(entry.title).catch(() => {})} title="Copy title: {entry.title}" aria-label="Copy title">
 						<span data-no-translate>{entry.title}</span>
-						<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+						<Icon name="copy" size={12} />
 					</button>
 				</div>
 			{:else}
@@ -482,7 +495,7 @@
 						onfocus={() => watchWarm.start({ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb })}
 						onblur={watchWarm.stop}
 					>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+						<Icon name="play" size={16} filled />
 						<span>{pm ? p('Watch') : 'Watch'}</span>
 					</a>
 				{:else if watchAvailable === false}
@@ -498,7 +511,7 @@
 					{#await data.mangaSource then linkedManga}
 						{#if linkedManga}
 							<a
-								class="btn-glass-pill"
+								class="title-action"
 								href={withBack(
 									mangaHref(linkedManga.title, linkedManga.year, undefined, undefined, undefined, linkedManga.id),
 									`${page.url.pathname}${page.url.search}`
@@ -510,13 +523,13 @@
 						{/if}
 					{/await}
 				{/if}
-				<button type="button" class="btn-glass-pill" class:active={editingEntry} onclick={() => (editingEntry = !editingEntry)}>
+				<button type="button" class="title-action" class:active={editingEntry} onclick={() => (editingEntry = !editingEntry)}>
 					{editingEntry ? 'Done editing' : pm ? p('Edit entry') : 'Edit entry'}
 				</button>
 				{#if data.showHideButton}
 					<button
 						type="button"
-						class="btn-glass-pill"
+						class="title-action"
 						class:active={hiddenFromFriends}
 						onclick={toggleHiddenFromFriends}
 						disabled={hidingBusy}
@@ -611,7 +624,7 @@
 					<h2 class="editor-title">{pm ? p('Edit entry') : 'Edit entry'}</h2>
 					<p class="faint small">Update title details, dates, notes, poster, or match.</p>
 				</div>
-				<button type="button" class="btn-glass-pill" onclick={() => (editingEntry = false)}>Close</button>
+				<button type="button" class="title-action" onclick={() => (editingEntry = false)}>Close</button>
 			</div>
 
 			<div class="editor-body">
@@ -705,7 +718,7 @@
 		border-radius: var(--radius-sm);
 		padding: 10px 14px;
 		margin: 0 0 18px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.error {
@@ -751,11 +764,6 @@
 		display: block;
 	}
 
-	.empty {
-		font-size: 2.4rem;
-		opacity: 0.4;
-	}
-
 	.meta {
 		flex: 1;
 		min-width: 0;
@@ -777,7 +785,6 @@
 		margin-top: 4px;
 	}
 
-	.library-edit summary { cursor:pointer; padding:.45rem 0; font-weight:600; }
 	.btn-watch {
 		display: inline-flex;
 		align-items: center;
@@ -787,7 +794,7 @@
 		background: var(--good);
 		color: var(--paper);
 		border: none;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
@@ -798,7 +805,7 @@
 	}
 
 	.btn-watch.unavailable {
-		background: var(--danger, #c33);
+		background: var(--danger);
 		cursor: default;
 		opacity: 0.85;
 	}
@@ -819,17 +826,12 @@
 		margin: -4px 0 0;
 	}
 
-	.facts {
-		margin: -6px 0 0;
-		font-size: 0.87rem;
-	}
-
 	.earlier-watches summary {
 		cursor: pointer;
 		color: var(--ink-soft);
 	}
 	.airing {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		margin: 2px 0 0;
 		padding-left: 11px;
 		border-left: 2px solid var(--good);
@@ -840,7 +842,7 @@
 		margin: 2px 0 0;
 		padding-left: 13px;
 		border-left: 2px solid var(--accent);
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		line-height: 1.6;
 		color: var(--ink-soft);
 		white-space: pre-wrap;
@@ -849,7 +851,7 @@
 
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -859,7 +861,7 @@
 
 	.awards {
 		margin: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		max-width: 68ch;
 	}
 
@@ -867,7 +869,7 @@
 
 	.facts-line {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		color: var(--ink-soft);
 		letter-spacing: 0.01em;
 	}
@@ -883,7 +885,7 @@
 		white-space: nowrap;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		font-weight: 700;
 		text-decoration: none;
 		box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 32%, transparent);
@@ -891,35 +893,6 @@
 	}
 	.btn-hero-watch:hover {
 		filter: brightness(1.08);
-		transform: translateY(-1px);
-	}
-
-	.btn-glass-pill {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 42px;
-		box-sizing: border-box;
-		padding: 0 18px;
-		border-radius: var(--radius-sm);
-		white-space: nowrap;
-		background: color-mix(in srgb, var(--surface) 70%, transparent);
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
-		border: 1px solid var(--rule);
-		color: var(--ink-soft);
-		font: inherit;
-		font-size: 0.88rem;
-		font-weight: 600;
-		text-decoration: none;
-		cursor: pointer;
-		transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, transform 0.14s ease;
-	}
-	.btn-glass-pill:hover,
-	.btn-glass-pill.active {
-		border-color: var(--accent);
-		background: var(--accent-bg);
-		color: var(--accent);
 		transform: translateY(-1px);
 	}
 
@@ -959,13 +932,13 @@
 	.editor-title {
 		margin: 0 0 2px;
 		font-family: var(--display);
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 
 	.editor-head .small {
 		margin: 0;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	.editor-body {
@@ -974,39 +947,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 24px;
-	}
-
-	.editor summary::-webkit-details-marker {
-		display: none;
-	}
-
-	/* A caret that turns, drawn rather than imported. */
-	.editor summary::before {
-		content: '';
-		width: 7px;
-		height: 7px;
-		border-right: 2px solid var(--ink-faint);
-		border-bottom: 2px solid var(--ink-faint);
-		transform: rotate(-45deg);
-		transition: transform 0.15s ease;
-		flex: none;
-		align-self: center;
-	}
-
-	.editor[open] summary::before {
-		transform: rotate(45deg);
-	}
-
-	.editor summary:hover .summary-title {
-		color: var(--accent);
-	}
-
-	.summary-title {
-		font-weight: 600;
-	}
-
-	.summary-sub {
-		font-size: 0.83rem;
 	}
 
 	.editor-body {
@@ -1032,7 +972,7 @@
 	.tool-title {
 		font-weight: 600;
 		margin: 0;
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 	}
 
 	.why-none {
@@ -1040,7 +980,7 @@
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 2px 0 0;
 	}
 
@@ -1150,17 +1090,13 @@
 		background: transparent;
 		color: var(--ink-faint);
 		font: inherit;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 	.copy-title-btn:hover {
 		color: var(--ink);
 		border-color: var(--rule);
 		background: color-mix(in srgb, var(--surface) 75%, transparent);
-	}
-
-	article.has-backdrop .facts {
-		color: var(--ink-soft);
 	}
 
 	article.has-backdrop > header {

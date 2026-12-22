@@ -83,9 +83,9 @@ const path = (what: What) =>
 type Failure = 'refused' | 'no answer';
 type Result<T> = T | Failure;
 
-async function ask<T>(url: string): Promise<Result<T>> {
+async function ask<T>(url: string, timeout = 15000): Promise<Result<T>> {
 	try {
-		const response = await sourceFetch('7Movies', url, { headers: VIDRIFT_HEADERS, timeout: 15000 });
+		const response = await sourceFetch('7Movies', url, { headers: VIDRIFT_HEADERS, timeout });
 		if (response.status === 403 || response.status === 429) return 'refused';
 		if (!response.ok) return 'no answer';
 		const body = await response.json();
@@ -134,10 +134,13 @@ type Boot = {
 	meta?: {
 		playbackToken?: string;
 		unreleased?: unknown;
-		orionStreams?: { url: string }[];
+		orionStreams?: { url: string }[] | null;
 		bigbangCodec?: string;
 		bigbangUrl?: string;
 		bigbangFallback?: string;
+		provider?: string;
+		hint?: string;
+		off?: string[];
 	};
 };
 
@@ -197,7 +200,88 @@ function lookUp(shareKey: string, fresh = false) {
 	return shareStream(shareKey, fresh, () => requestStream(shareKey, fresh));
 }
 
+type SourceAnswer = {
+	success?: boolean;
+	provider?: string;
+	fellBack?: boolean;
+	streams?: { url?: string; proxyUrl?: string; name?: string; type?: string }[];
+};
+
+/** Provider lanes 7Movies' own player walks. BigBang and Orion come from the boot answer; Polaris and the rest from /api/source. */
+const SOURCE_PROVIDERS = ['polaris', 'vela', 'titan', 'atlas', 'lyra'];
+
+/** English (or an unlabelled stream) before other named language tracks. */
+function streamRank(stream: { name?: string }): number {
+	const name = (stream.name ?? '').trim().toLowerCase();
+	if (!name || /^(original|default|multi|dual)$/.test(name)) return 1;
+	if (name === 'english' || name === 'eng') return 0;
+	return 2;
+}
+
+async function playableStream(what: What, token: string, meta: NonNullable<Boot['meta']>, remaining: () => number): Promise<{ url: string | null; provider?: StreamProvider } | Failure> {
+	const off = new Set(Array.isArray(meta.off) ? meta.off.map(String) : []);
+	// The boot's hint/provider is where 7Movies' probe found it; Polaris is its reliable H.264 lane
+	// (Lyra's streams have been returning 404 for whole catalogues). Ask each lane without its own
+	// server-side fallback so a miss is a real miss, and check every stream it lists, not just one.
+	const lanes = [...new Set([meta.provider, meta.hint, ...SOURCE_PROVIDERS]
+		.filter((name): name is string => typeof name === 'string' && Boolean(name) && name !== 'orion' && name !== 'bigbang' && !off.has(name)))];
+	let failure: Failure | null = null;
+	let responded = false;
+	for (const lane of lanes) {
+		const left = remaining();
+		if (left <= 500) break;
+		const params = new URLSearchParams({ token, provider: lane, parent: BASE, nofallback: '1', hevc: '0' });
+		const answer = await ask<SourceAnswer>(`${BASE}/api/source/${path(what)}?${params}`, Math.min(5000, left));
+		if (typeof answer === 'string') {
+			if (answer === 'refused') failure = answer;
+			else failure ??= answer;
+			continue;
+		}
+		if (typeof answer.success !== 'boolean' || (answer.success && !Array.isArray(answer.streams))) continue;
+		responded = true;
+		if (!answer.success || !answer.streams?.length) continue;
+		const streams = answer.streams
+			.filter((s): s is { url?: string; proxyUrl?: string; name?: string; type?: string } => Boolean(s && (s.proxyUrl || s.url)))
+			.sort((a, b) => streamRank(a) - streamRank(b));
+		for (const stream of streams) {
+			let candidate: string;
+			try {
+				candidate = new URL((stream.proxyUrl || stream.url)!, BASE).href;
+			} catch {
+				continue;
+			}
+			trustVideoHost(candidate, 'vidrift');
+			if (await isPlaylist(candidate)) {
+				return { url: candidate, provider: (answer.provider as StreamProvider) || (lane as StreamProvider) };
+			}
+		}
+	}
+	// Last resort: let 7Movies' server pick whichever provider it likes (it may know a new lane).
+	const left = remaining();
+	if (left > 800 && !responded) {
+		const params = new URLSearchParams({ token, provider: '', hevc: '0' });
+		const answer = await ask<SourceAnswer>(`${BASE}/api/source/${path(what)}?${params}`, Math.min(5000, left));
+		if (typeof answer === 'string') return failure ?? answer;
+		if (answer.success && Array.isArray(answer.streams)) {
+			responded = true;
+			for (const stream of [...answer.streams].sort((a, b) => streamRank(a) - streamRank(b))) {
+				if (!stream?.proxyUrl && !stream?.url) continue;
+				let candidate: string;
+				try {
+					candidate = new URL((stream.proxyUrl || stream.url)!, BASE).href;
+				} catch {
+					continue;
+				}
+				trustVideoHost(candidate, 'vidrift');
+				if (await isPlaylist(candidate)) return { url: candidate, provider: (answer.provider as StreamProvider) || undefined };
+			}
+		}
+	}
+	return responded ? { url: null } : (failure ?? 'no answer');
+}
+
 async function requestStream(shareKey: string, fresh: boolean): Promise<Result<{ url: string | null; provider?: StreamProvider }>> {
+	const started = Date.now();
 	const what = parseVidriftShareKey(shareKey);
 	if (!what) return { url: null };
 	const opening = await boot(what, fresh);
@@ -221,8 +305,8 @@ async function requestStream(shareKey: string, fresh: boolean): Promise<Result<{
 			}
 		}
 	} else {
-		// BigBang is the ordinary H.264 stream. Atlas (below) wraps its TS in a PNG `tsDa` chunk
-		// and leaves many pieces as 72-byte WebP placeholders; HLS.js can't parse either.
+		// BigBang is the ordinary H.264 stream. Atlas wraps its TS in a PNG `tsDa` chunk and leaves
+		// many pieces as 72-byte WebP placeholders; HLS.js can't parse either.
 		for (const candidate of [meta.bigbangUrl, meta.bigbangFallback]) {
 			if (!candidate) continue;
 			const full = new URL(candidate, BASE).href;
@@ -235,14 +319,13 @@ async function requestStream(shareKey: string, fresh: boolean): Promise<Result<{
 			}
 		}
 		if (!url && meta.playbackToken) {
-			type Source = { success?: boolean; streams?: { url?: string; proxyUrl?: string }[] };
-			const params = new URLSearchParams({ token: meta.playbackToken, provider: '', hevc: '0' });
-			const answer = await ask<Source>(`${BASE}/api/source/${path(what)}?${params}`);
-			if (typeof answer === 'string') return answer;
-			if (typeof answer.success !== 'boolean' || (answer.success && !Array.isArray(answer.streams))) return 'no answer';
-			const first = answer.success ? answer.streams?.find((s) => s.proxyUrl || s.url) : undefined;
-			if (first) url = new URL(first.proxyUrl || first.url!, BASE).href;
-			if (url) provider = 'atlas';
+			const found = await playableStream(what, meta.playbackToken, meta, () => STREAM_BUDGET - 1200 - (Date.now() - started));
+			if (typeof found === 'string') return found;
+			if (found?.url) {
+				url = found.url;
+				provider = found.provider;
+				checked = true;
+			}
 		}
 	}
 	if (!url) {
@@ -253,7 +336,7 @@ async function requestStream(shareKey: string, fresh: boolean): Promise<Result<{
 		}
 		return { url: null };
 	}
-	// Its server (edge.reelvault.click for the H.264 copies) may now be fetched through the relay.
+	// Its server (edge.reelvault.click for the H.264 copies, api.nexora728.top for Polaris) may now be fetched through the relay.
 	trustVideoHost(url, 'vidrift');
 	if (!checked && !(await isPlaylist(url))) return 'no answer';
 	noteSourceAnswer('7Movies', what, true);

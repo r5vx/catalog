@@ -25,8 +25,9 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!title) return error(400, 'Missing title');
 
 	if (url.searchParams.get('episodes') === '1') {
-		// (The player is choosing where the show was left: places from the other computers first.)
-		await freshenProgress(currentProfile());
+		// (The player is choosing where the show was left: places from the other computers first.
+		// Title-page episode cards pass fresh=0: local progress is enough and they must not wait on sync.)
+		if (url.searchParams.get('fresh') !== '0') await freshenProgress(currentProfile());
 		return json(watchedEpisodesForTitle(title));
 	}
 

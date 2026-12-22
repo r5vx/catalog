@@ -4,11 +4,13 @@
    anywhere else, so this is the safe place to experiment.
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap');
-/* The handwriting on the cassette profile player's tape label (src/lib/ProfileSongPlayer.svelte). */
-@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap');
-/* Catalog themes' letters (src/lib/themePacks.ts); a font's files only load once a theme uses it. */
-@import url('https://fonts.googleapis.com/css2?family=Kaisei+Decol:wght@500;700&family=Zen+Maru+Gothic:wght@400;500;700&family=Teko:wght@500;600&family=Barlow:wght@400;500;600;700&family=Orbitron:wght@600;800&family=Exo+2:wght@400;500;600;700&family=Press+Start+2P&family=VT323&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,600;1,600&family=Inter:wght@400;500;600;700&family=Saira+Stencil+One&family=IBM+Plex+Sans:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap');
+/*
+ * The theme letters and the cassette label used to be two @import lines here. A stylesheet's
+ * @import is fetched before the browser will draw anything, so every page waited on two requests
+ * to Google — and with no connection, on both of them failing — to show a library that doesn't use
+ * those fonts at all. They're asked for in src/app.html instead, beside the page rather than in
+ * front of it (2026-12-19).
+ */
 
 :root {
 	/* --- light theme --- */
@@ -18,7 +20,8 @@
 	--sunk: #e2e7e3;
 	--ink: #14201d;
 	--ink-soft: #48574f;
-	--ink-faint: #77857c;
+	/* The faintest words still read clearly (4.5 to 1 on --paper and --surface; scripts/dev/a11y-check.mjs looks). */
+	--ink-faint: #5f6d65;
 	--rule: #d3dad5;
 	--rule-firm: #b6c0b9;
 	--accent: #e994c2;
@@ -28,6 +31,12 @@
 	--good-bg: #e4ede7;
 	--warn: #8a5d14;
 	--warn-bg: #f7eedc;
+	/* Destructive actions (Delete, Remove, Reset): a real red, kept apart from the pink accent. The
+	   text color is lighter on dark themes; --danger-ink is for text on a --danger fill. */
+	--danger: #d64541;
+	--danger-ink: #ffffff;
+	/* A faint wash for hovering a row or button on any theme. */
+	--hover: color-mix(in srgb, var(--ink) 8%, transparent);
 	/* The pink o in the logo (src/lib/Wordmark.svelte): deeper on light backgrounds, so it holds up. */
 	--logo-dot: #d16aa6;
 	/* Your star ratings (the same in every theme). */
@@ -54,9 +63,18 @@
 	--shadow: 0 1px 2px rgb(20 32 29 / 6%), 0 6px 20px -12px rgb(20 32 29 / 25%);
 
 	/* --- type --- */
+	/* Headings are Fraunces and everything else is the computer's own font, unless Personalization (or a theme) picks another. */
 	--display: 'Fraunces', Georgia, 'Times New Roman', serif;
 	--body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 	--mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+	/* The sizes to pick from, instead of one-off ones: labels, small print, secondary text, body
+	   (the page's own 15px), card headings, section headings. Bigger display sizes stay with their screen. */
+	--text-2xs: 0.72rem;
+	--text-xs: 0.78rem;
+	--text-sm: 0.86rem;
+	--text-md: 0.94rem;
+	--text-lg: 1.1rem;
+	--text-xl: 1.4rem;
 
 	/* --- spacing / shape --- */
 	--radius: 6px;
@@ -69,6 +87,18 @@
 
 	color-scheme: light dark;
 }
+/* Light picked on a computer that's set to dark: the browser's own parts and light-dark() go light, too. */
+:root[data-theme='light'] {
+	color-scheme: light;
+}
+
+/* Where the browser can pick by light or dark theme (older TV browsers can't, and keep the middle red above). */
+@supports (color: light-dark(#000, #fff)) {
+	:root {
+		--danger: light-dark(#c0392b, #f0645a);
+		--danger-ink: light-dark(#ffffff, #1a0d0c);
+	}
+}
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']):not([data-theme='tactical']):not([data-theme='synthwave']):not([data-theme='pixel']):not([data-theme='noir']):not([data-theme='blueprint']):not([data-theme='ember']):not([data-theme='sakura']) {
@@ -78,7 +108,7 @@
 		--sunk: #0c100e;
 		--ink: #e7ede9;
 		--ink-soft: #a3b0a8;
-		--ink-faint: #75837b;
+		--ink-faint: #829088;
 		--rule: #2a342f;
 		--rule-firm: #3c4a43;
 		--accent: #e994c2;
@@ -100,7 +130,7 @@
 	--sunk: #0c100e;
 	--ink: #e7ede9;
 	--ink-soft: #a3b0a8;
-	--ink-faint: #75837b;
+	--ink-faint: #829088;
 	--rule: #2a342f;
 	--rule-firm: #3c4a43;
 	--accent: #e994c2;
@@ -122,7 +152,7 @@
 	--sunk: #000000;
 	--ink: #e7ede9;
 	--ink-soft: #a3b0a8;
-	--ink-faint: #6b7970;
+	--ink-faint: #75837a;
 	--rule: #1e2622;
 	--rule-firm: #2e3a34;
 	--accent: #e994c2;
@@ -145,7 +175,7 @@
 	--sunk: #090d18;
 	--ink: #e6ebf5;
 	--ink-soft: #a2adc4;
-	--ink-faint: #6f7a93;
+	--ink-faint: #818ca4;
 	--rule: #263049;
 	--rule-firm: #36425f;
 	--accent-bg: #2a1c2e;
@@ -166,7 +196,7 @@
 	--sunk: #0a120d;
 	--ink: #e4efe6;
 	--ink-soft: #a1b5a6;
-	--ink-faint: #6d8372;
+	--ink-faint: #809685;
 	--rule: #24382b;
 	--rule-firm: #33503d;
 	--accent-bg: #2b1d22;
@@ -187,7 +217,7 @@
 	--sunk: #0f0c17;
 	--ink: #ece7f5;
 	--ink-soft: #b0a6c4;
-	--ink-faint: #7c7290;
+	--ink-faint: #8f85a3;
 	--rule: #2e2640;
 	--rule-firm: #403556;
 	--accent-bg: #2e1a2c;
@@ -208,7 +238,7 @@
 	--sunk: #e5d8bf;
 	--ink: #2e2418;
 	--ink-soft: #5e4f3b;
-	--ink-faint: #8a7a62;
+	--ink-faint: #71624c;
 	--rule: #dccdb2;
 	--rule-firm: #c4b293;
 	--accent-ink: #141414;
@@ -236,7 +266,7 @@
 	--sunk: #0a121a;
 	--ink: #ece8e1;
 	--ink-soft: #a9b3bb;
-	--ink-faint: #6f7d88;
+	--ink-faint: #8b97a0;
 	--rule: #253645;
 	--rule-firm: #36495b;
 	--good: #4fd1a5;
@@ -327,7 +357,7 @@
 	--sunk: #0f0721;
 	--ink: #f6ecff;
 	--ink-soft: #c4b2e6;
-	--ink-faint: #8b78b3;
+	--ink-faint: #9683bd;
 	--rule: #33215e;
 	--rule-firm: #4a3280;
 	--good: #2de2e6;
@@ -371,7 +401,7 @@
 	--sunk: #020503;
 	--ink: #c8ffd0;
 	--ink-soft: #84d494;
-	--ink-faint: #4f8a5c;
+	--ink-faint: #559262;
 	--rule: #173320;
 	--rule-firm: #24502f;
 	--good: #3dff6e;
@@ -409,7 +439,7 @@
 	--sunk: #050505;
 	--ink: #f2f0ea;
 	--ink-soft: #b5b2aa;
-	--ink-faint: #7a776f;
+	--ink-faint: #88857d;
 	--rule: #262626;
 	--rule-firm: #3a3a3a;
 	--good: #cfc6a8;
@@ -450,7 +480,7 @@
 	--sunk: #0b2a4f;
 	--ink: #e8f1ff;
 	--ink-soft: #b4c8e6;
-	--ink-faint: #7f9cc4;
+	--ink-faint: #98b1d4;
 	--rule: #2a5a92;
 	--rule-firm: #3f72ad;
 	--good: #7ee0b5;
@@ -501,7 +531,7 @@
 	--sunk: #0d0806;
 	--ink: #fff1e6;
 	--ink-soft: #d6b8a3;
-	--ink-faint: #9a7a66;
+	--ink-faint: #a1816d;
 	--rule: #33231a;
 	--rule-firm: #4d3324;
 	--good: #ffc15e;
@@ -916,15 +946,192 @@ textarea {
 	padding: 0;
 }
 
-.btn-danger {
+/* Settings, one row each (src/lib/SettingRow.svelte, SettingToggle.svelte), with a line between them. */
+.setting-list {
+	display: flex;
+	flex-direction: column;
+}
+
+/* The button that opens a dropdown (Filter, status, sort): sized like an input or a .btn, so they line up in a row. */
+.dropdown-trigger {
+	display: inline-flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 8px 12px;
+	border: 1px solid var(--rule-firm);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--ink);
+	font: inherit;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background 0.12s ease,
+		border-color 0.12s ease;
+}
+
+.dropdown-trigger:hover {
+	border-color: var(--ink-faint);
+	background: var(--surface-2);
+}
+
+.dropdown-trigger.on {
+	border-color: var(--accent);
 	color: var(--accent);
-	border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.dropdown-trigger .caret {
+	display: inline-flex;
+	flex: none;
+	color: var(--ink-faint);
+	transition: transform 0.14s ease;
+}
+
+.dropdown-trigger[aria-expanded='true'] .caret {
+	transform: rotate(180deg);
+}
+
+/* On a phone the shared trigger size made the third library filter wrap onto its own row. */
+@media (max-width: 480px) {
+	.dropdown-trigger {
+		gap: 8px;
+		padding: 9px 10px;
+		font-size: var(--text-sm);
+	}
+}
+
+/* The desktop window with its title bar drawn in the theme (src/routes/+layout.svelte, electron/main.cjs):
+   the page starts below it, and so does anything fixed to the top of the window. */
+html.has-titlebar {
+	--titlebar-h: 32px;
+}
+
+html.has-titlebar:fullscreen,
+html.has-titlebar:has(:fullscreen) {
+	--titlebar-h: 0px;
+}
+
+html.has-titlebar body {
+	padding-top: var(--titlebar-h);
+}
+
+.titlebar {
+	position: fixed;
+	inset: 0 0 auto 0;
+	z-index: 5000;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: var(--titlebar-h);
+	padding: 0 12px;
+	background: var(--paper);
+	color: var(--ink-soft);
+	font-size: var(--text-xs);
+	user-select: none;
+	-webkit-app-region: drag;
+}
+
+/* YouTube's tab strip is a view across the top 36 px of Catalog's window. On Electron 30+ a drag
+   region in the page underneath swallows clicks over a child view (electron#43320), leaving its
+   back and tab-close buttons dead; remove the drag region while YouTube is attached. */
+html.youtube-inside .titlebar {
+	-webkit-app-region: no-drag;
+	pointer-events: none;
+}
+
+.titlebar img {
+	width: 16px;
+	height: 16px;
+}
+
+.titlebar span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+html.has-titlebar:fullscreen .titlebar,
+html.has-titlebar:has(:fullscreen) .titlebar {
+	display: none;
+}
+
+/* The buttons under a title's name (Download, Add to a list, Edit entry, Recommend…): one height, shape and look. */
+.title-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	height: 42px;
+	box-sizing: border-box;
+	padding: 0 18px;
+	border-radius: var(--radius-sm);
+	white-space: nowrap;
+	background: color-mix(in srgb, var(--surface) 82%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	border: 1px solid var(--rule-firm);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--text-md);
+	font-weight: 600;
+	text-decoration: none;
+	list-style: none;
+	cursor: pointer;
+	transition:
+		border-color 0.14s ease,
+		background 0.14s ease,
+		color 0.14s ease,
+		transform 0.14s ease;
+}
+
+.title-action::-webkit-details-marker {
+	display: none;
+}
+
+.title-action:hover:not(:disabled) {
+	border-color: var(--accent);
+	background: var(--surface-2);
+	transform: translateY(-1px);
+}
+
+.title-action.active {
+	border-color: var(--accent);
+	background: var(--accent-bg);
+	color: var(--accent);
+}
+
+.title-action:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.title-action svg {
+	flex: none;
+	width: 17px;
+	height: 17px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.title-action .caret {
+	font-size: 0.78em;
+	opacity: 0.7;
+}
+
+.btn-danger {
+	color: var(--danger);
+	border-color: color-mix(in srgb, var(--danger) 45%, transparent);
 	background: transparent;
 }
 
 .btn-danger:hover {
-	background: var(--accent-bg);
-	border-color: var(--accent);
+	background: color-mix(in srgb, var(--danger) 12%, transparent);
+	border-color: var(--danger);
 }
 
 :focus-visible {

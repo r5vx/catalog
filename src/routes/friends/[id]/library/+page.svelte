@@ -156,7 +156,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -164,10 +164,6 @@
 		border-color: var(--accent);
 		background: var(--accent-bg);
 		color: var(--ink);
-	}
-
-	.tools select {
-		width: auto;
 	}
 
 	.tools input {

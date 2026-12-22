@@ -1,7 +1,9 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import { shownName } from '$lib/profanity';
+	import { whenNear } from '$lib/whenNear';
 
 	interface CatalogComment {
 		id: number;
@@ -133,9 +135,19 @@
 		}
 	}
 
+	/**
+	 * Set by `whenNear` on the section below, once it's nearly on screen.
+	 *
+	 * Comments sit at the very bottom of a title page, and what other sites say about a title
+	 * was the slowest question the page asked (2.2 s): asking it the moment the page opened put
+	 * it in front of the episodes and the Watch button (2026-12-19).
+	 */
+	let near = $state(false);
+
 	$effect(() => {
 		tkey;
 		sort;
+		if (!near) return;
 		void loadCatalog();
 	});
 
@@ -145,6 +157,7 @@
 		externalId;
 		externalMeta;
 		title;
+		if (!near) return;
 		void loadWeb();
 	});
 
@@ -217,7 +230,7 @@
 	const totalCount = $derived(comments.length + webComments.length);
 </script>
 
-<section class="comments-shell" class:compact aria-label="Comments">
+<section class="comments-shell" class:compact aria-label="Comments" use:whenNear={() => (near = true)}>
 	<header class="cs-header">
 		<div class="cs-title-group">
 			{#if !compact}<h3>Comments</h3>{/if}
@@ -231,7 +244,7 @@
 
 	{#if promptRating && effectiveRating}
 		<div class="cs-prompt">
-			<span>You rated this <strong>★ {effectiveRating}</strong> — share a quick thought?</span>
+			<span>You rated this <strong><Icon name="star" size="1em" filled inline /> {effectiveRating}</strong> — share a quick thought?</span>
 		</div>
 	{/if}
 
@@ -248,7 +261,7 @@
 				{#if replyTo}
 					<div class="cs-reply-banner">
 						<span>Replying to <strong>{replyTo.name}</strong></span>
-						<button type="button" onclick={() => (replyTo = null)} aria-label="Cancel reply">×</button>
+						<button type="button" onclick={() => (replyTo = null)} aria-label="Cancel reply"><Icon name="x" size={14} /></button>
 					</div>
 				{/if}
 				<textarea
@@ -266,7 +279,7 @@
 						</button>
 						{#if effectiveRating}
 							<button type="button" class="cs-chip" class:on={includeRating} onclick={() => (includeRating = !includeRating)}>
-								★ {effectiveRating}
+								<Icon name="star" size="1em" filled inline /> {effectiveRating}
 							</button>
 						{/if}
 					</div>
@@ -298,7 +311,7 @@
 						<div class="cs-meta">
 							<strong class="cs-name" data-no-translate>{c.name}</strong>
 							<span class="cs-badge catalog" title="Catalog member">★ Catalog</span>
-							{#if c.rating}<span class="cs-score">★ {c.rating}</span>{/if}
+							{#if c.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {c.rating}</span>{/if}
 							<span class="cs-time">{timeAgo(c.at)}</span>
 						</div>
 						{#if c.spoiler && !revealed[c.id]}
@@ -389,7 +402,7 @@
 							<div class="cs-meta">
 								<strong class="cs-name">{w.author}</strong>
 								<span class="cs-badge web">{w.source}</span>
-								{#if w.rating}<span class="cs-score">★ {w.rating}/10</span>{/if}
+								{#if w.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {w.rating}/10</span>{/if}
 								<span class="cs-time">{timeAgo(w.at)}</span>
 							</div>
 							<p class="cs-text" data-no-translate>{isLong && !isOpen ? w.body.slice(0, 360) + '…' : w.body}</p>
@@ -446,12 +459,12 @@
 	}
 	.cs-title-group h3 {
 		margin: 0;
-		font-size: 1.08rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		letter-spacing: -0.01em;
 	}
 	.cs-total {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		padding: 2px 8px;
 		border-radius: 999px;
@@ -469,7 +482,7 @@
 		border: 0;
 		background: transparent;
 		color: var(--ink-soft);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		padding: 4px 12px;
 		border-radius: 999px;
@@ -485,7 +498,7 @@
 		border-radius: 10px;
 		background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 		border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 	}
 	.cs-composer {
 		display: flex;
@@ -508,14 +521,14 @@
 		display: grid;
 		place-items: center;
 		font-weight: 700;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		background: color-mix(in srgb, var(--accent) 22%, var(--surface));
 		color: var(--ink);
 	}
 	.cs-fallback-av.sm, .compact .cs-fallback-av {
 		width: 28px;
 		height: 28px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 	}
 	.cs-compose-box {
 		flex: 1;
@@ -536,7 +549,7 @@
 		align-items: center;
 		justify-content: space-between;
 		padding: 6px 12px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		background: color-mix(in srgb, var(--accent) 10%, transparent);
 		border-bottom: 1px solid var(--rule);
 		color: var(--ink-soft);
@@ -545,7 +558,7 @@
 		border: 0;
 		background: none;
 		color: inherit;
-		font-size: 1rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 	.cs-compose-box textarea {
@@ -558,7 +571,7 @@
 		min-height: 36px;
 		max-height: 160px;
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.4;
 		resize: vertical;
 		outline: none;
@@ -571,7 +584,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -595,7 +608,7 @@
 		border: 1px solid var(--rule);
 		background: transparent;
 		color: var(--ink-soft);
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		padding: 4px 10px;
 		border-radius: 999px;
@@ -610,7 +623,7 @@
 		border: 0;
 		border-radius: 999px;
 		padding: 6px 16px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 700;
 		background: var(--accent);
 		color: #0b0b0e;
@@ -622,12 +635,12 @@
 	}
 	.cs-err {
 		margin: 0;
-		font-size: 0.8rem;
-		color: var(--danger, #e55);
+		font-size: var(--text-xs);
+		color: var(--danger);
 	}
 	.cs-muted {
 		margin: 4px 0;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 	.cs-feed {
@@ -666,14 +679,14 @@
 		align-items: center;
 		gap: 7px;
 		flex-wrap: wrap;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 	.cs-name {
 		font-weight: 700;
 		color: var(--ink);
 	}
 	.cs-badge {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		padding: 2px 7px;
 		border-radius: 999px;
@@ -688,24 +701,24 @@
 		color: var(--ink-soft);
 	}
 	.cs-score {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		color: #f5c542;
 	}
 	.cs-time {
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 	.cs-text {
 		margin: 2px 0 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		line-height: 1.52;
 		color: var(--ink);
 		white-space: pre-wrap;
 		word-break: break-word;
 	}
 	.compact .cs-text {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 	.cs-spoiler {
 		align-self: flex-start;
@@ -715,7 +728,7 @@
 		border: 1px dashed var(--rule);
 		background: color-mix(in srgb, var(--ink) 6%, transparent);
 		color: var(--ink-soft);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		cursor: pointer;
 	}
 	.cs-actions {
@@ -729,7 +742,7 @@
 		border: 0;
 		background: transparent;
 		color: var(--ink-soft);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		padding: 2px 4px;
 		border-radius: 6px;
@@ -745,13 +758,13 @@
 		color: var(--accent);
 	}
 	.cs-act.danger:hover {
-		color: var(--danger, #e55);
+		color: var(--danger);
 	}
 	.cs-site-btn {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		padding: 3px 10px;
 		border-radius: 999px;
@@ -778,7 +791,7 @@
 		align-items: center;
 		gap: 10px;
 		margin-top: 6px;
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;

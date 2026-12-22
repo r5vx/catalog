@@ -4,6 +4,7 @@
 	the same on a phone or with a controller.
 -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { flip } from 'svelte/animate';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -137,7 +138,7 @@
 					{/if}
 					{#if numbers?.has(item.key)}<span class="number tabular">{numbers.get(item.key)}</span>{/if}
 					{#if item.watched}
-						<span class="seen-mark" role="img" aria-label={manga(item) ? 'Read' : 'Watched'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
+						<span class="seen-mark" role="img" aria-label={manga(item) ? 'Read' : 'Watched'}><Icon name="check" /></span>
 					{/if}
 				</span>
 				<span class="name" data-no-translate>{item.title}</span>
@@ -207,7 +208,7 @@
 		height: 100%;
 		padding: 10px;
 		text-align: center;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 	}
 
@@ -221,7 +222,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 75%);
 		color: #fff;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 		text-align: center;
 	}
@@ -237,7 +238,7 @@
 		border-radius: 50%;
 		background: var(--good);
 	}
-	.seen-mark svg {
+	.seen-mark :global(svg) {
 		width: 15px;
 		height: 15px;
 		fill: none;
@@ -249,7 +250,7 @@
 
 	.name {
 		font-weight: 600;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.28;
 		overflow: hidden;
 		display: -webkit-box;
@@ -259,7 +260,7 @@
 	}
 
 	.meta {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	@media (max-width: 560px) {

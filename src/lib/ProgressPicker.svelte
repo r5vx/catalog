@@ -88,7 +88,7 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
@@ -104,6 +104,6 @@
 	}
 
 	.of {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 </style>

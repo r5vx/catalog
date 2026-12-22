@@ -127,9 +127,9 @@
 
 	/* Ten stars take about the room of seven. */
 	.ten .star {
-		width: 20px;
-		height: 20px;
-		padding: 0;
+		width: 22px;
+		height: 24px;
+		padding: 1px 0;
 	}
 
 	.ten.large .star {

@@ -21,8 +21,8 @@
 	.card:hover .poster { border-color: var(--accent); transform: translateY(-2px); }
 	img { width: 100%; height: 100%; object-fit: cover; }
 	.meta { display: grid; gap: 3px; padding: 0 2px; }
-	strong { font-size: .92rem; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-	.meta span { font-size: .76rem; }
+	strong { font-size: var(--text-md); line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+	.meta span { font-size: var(--text-xs); }
 	.progress { position: absolute; inset: auto 0 0; height: 4px; background: rgb(0 0 0 / 40%); }
 	.progress span { display: block; height: 100%; background: var(--accent); }
 </style>

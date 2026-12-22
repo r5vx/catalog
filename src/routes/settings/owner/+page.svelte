@@ -103,7 +103,7 @@
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -122,7 +122,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		text-align: center;
 	}

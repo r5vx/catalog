@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * A title's details, as a form.
 	 *
@@ -141,7 +142,7 @@
 				<img src={posterUrl} alt="" />
 				<span class="change">Change poster</span>
 			{:else}
-				<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="m4 16 5-5 4 4 3-3 4 4" /><circle cx="15" cy="8" r="1.5" /></svg>
+				<Icon name="image" size={34} />
 				<span class="drop-title">{uploading ? 'Keeping it…' : 'Drop a poster'}</span>
 				<span class="drop-sub">or paste a picture</span>
 			{/if}
@@ -166,7 +167,7 @@
 					<StarRating bind:value={rating} name="rating" large />
 					<input type="hidden" name="favorite" value={favorite ? 'on' : ''} />
 					<button type="button" class="fav" class:on={favorite} aria-pressed={favorite} onclick={() => (favorite = !favorite)}>
-						<svg width="15" height="15" viewBox="0 0 24 24" fill={favorite ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6C19 16.5 12 21 12 21z" /></svg>
+						<Icon name="heart" size={15} filled={favorite} />
 						Favorite
 					</button>
 				</div>
@@ -225,7 +226,7 @@
 				<strong>{shownDate(value)}</strong>
 			</button>
 			<button type="button" class="clear" aria-label="Clear {label.toLowerCase()} date" onclick={() => set('')}>
-				<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+				<Icon name="x" size={10} />
 			</button>
 		{:else}
 			<button type="button" class="date-open" onclick={openDate}>+ {label}</button>
@@ -309,7 +310,7 @@
 		border-radius: 999px;
 		background: rgb(0 0 0 / 0.6);
 		color: #fff;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		opacity: 0;
 		transition: opacity 0.12s ease;
@@ -323,11 +324,11 @@
 	.drop-title {
 		font-weight: 600;
 		color: var(--ink);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 	}
 
 	.drop-sub {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.pill-input {
@@ -339,19 +340,19 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.poster-side .pill-input {
 		height: 40px;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		border-color: var(--rule);
 	}
 
 	.problem {
 		margin: 0;
 		color: var(--accent);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 	}
 
 	.fields {
@@ -418,7 +419,7 @@
 		border: 1px solid var(--rule-firm);
 		background: none;
 		color: var(--ink-soft);
-		font: 600 0.82rem var(--body);
+		font: 600 var(--text-sm) var(--body);
 		cursor: pointer;
 	}
 
@@ -437,7 +438,7 @@
 
 	.soft {
 		color: var(--ink-soft);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	.when {
@@ -468,7 +469,7 @@
 		border: 0;
 		background: none;
 		color: var(--ink-soft);
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		cursor: pointer;
 	}
 
@@ -480,7 +481,7 @@
 	.stepper strong {
 		min-width: 30px;
 		text-align: center;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.divider {
@@ -500,7 +501,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		border: 1px solid var(--rule);
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	.date-chip.empty {
@@ -563,7 +564,7 @@
 		background: var(--surface);
 		color: var(--ink);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 		resize: vertical;
 	}
@@ -581,7 +582,7 @@
 		height: 46px;
 		padding: 0 24px;
 		border-radius: 999px;
-		font: 600 0.95rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 		text-decoration: none;
 	}

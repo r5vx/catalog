@@ -3,11 +3,12 @@
  * player. Nothing goes out to Febbox, so nothing of its daily allowance is used, and nothing over the line.
  *
  *   npm run build                                              (with CATALOG_DB on a throwaway library)
- *   node scripts/dev/showbox-busy-test.mjs <library copy> <scratch folder> [--build=<another build's folder>] [--direct]
+ *   node scripts/dev/showbox-busy-test.mjs <library copy> <scratch folder> [--build=<another build's folder>] [--direct] [--port=5297]
  *
  * `--direct`: as another device in the house, whose Showbox video comes straight from Febbox.
  * `--box`: instead, a server too slow for the video until "Keeps stopping to load" comes up, then a fast one: what
  * the box offers, and how long it stays.
+ * `--sleep`: instead, a fast server and the player's sleep timer: minutes, the end of the episode, and after.
  * `--dead`: instead, a server that never sends the picture's playlist: what the player says, and when.
  *
  * The pretend server does what Febbox's did on 2026-11-14 and 2026-12-14: 2.2 Mbps for each download, 13 Mbps for
@@ -181,7 +182,8 @@ async function main() {
 	db.prepare('DELETE FROM watch_progress WHERE title = ?').run(SHOW.title);
 	db.prepare('INSERT OR REPLACE INTO watch_order_cache (key, value, saved_at) VALUES (?, ?, ?)').run(`skip-found|${SHOW.second.fid}`, JSON.stringify([{ type: 'recap', start: 0, end: SHOW.skipTo }]), Date.now());
 	db.close();
-	const port = 5297;
+	const port = Number(args.find((a) => a.startsWith('--port='))?.slice(7)) || 5297;
+	const edgePort = port + 4147;
 	if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) throw new Error(`Something else is on port ${port}: stop that first`);
 	// (Any name but this computer's own: the player then plays Showbox as a phone or another computer does.)
 	const base = `http://${args.includes('--direct') ? 'catalog.test' : '127.0.0.1'}:${port}`;
@@ -192,7 +194,7 @@ async function main() {
 	});
 	const profile = mkdtempSync(join(work, 'edge-'));
 	const edge = spawn(['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(existsSync), [
-		'--headless=new', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=9444', `--user-data-dir=${profile}`, '--no-first-run', '--disable-sync',
+		'--headless=new', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${edgePort}`, `--user-data-dir=${profile}`, '--no-first-run', '--disable-sync',
 		'--disable-background-networking', '--disable-component-update', '--disable-extensions', '--ignore-certificate-errors', `--host-resolver-rules=MAP *.shegu.net 127.0.0.1:${PRETEND_PORT}, MAP catalog.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, 'about:blank'
 	], { stdio: 'ignore' });
 
@@ -203,7 +205,7 @@ async function main() {
 		}
 		let target;
 		for (let i = 0; i < 80 && !target; i++) {
-			target = (await fetch('http://127.0.0.1:9444/json').then((r) => r.json()).catch(() => [])).find((one) => one.type === 'page');
+			target = (await fetch(`http://127.0.0.1:${edgePort}/json`).then((r) => r.json()).catch(() => [])).find((one) => one.type === 'page');
 			if (!target) await wait(250);
 		}
 		const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -287,6 +289,76 @@ async function main() {
 
 		console.log(`\n${build}${args.includes('--direct') ? ', as another device' : ''}`);
 		const { title, year, season, first, second } = SHOW;
+		if (args.includes('--sleep')) {
+			[eachMbps, allMbps] = [60, 300];
+			let bad = 0;
+			const check = (what, ok, more = '') => {
+				if (!ok) bad++;
+				console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${more === '' ? '' : ` · ${more}`}`);
+			};
+			const openFirst = async () => {
+				await send('Page.navigate', { url: `${base}/watch?${new URLSearchParams({ title, type: 'tv', year, resume_s: String(season), resume_e: String(first.episode), auto: '1' })}` });
+				return untilPlays(Date.now(), 60, (s) => s.title.includes(`E${first.episode}`));
+			};
+			/** Opens the player's settings and presses one of the sleep timer's buttons. */
+			const pick = async (label, picture = '') => {
+				await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 500 + Math.round(Math.random() * 40) });
+				await run(`if (!document.querySelector('.popup-settings')) document.querySelector('.controls button[title*="ettings"], .controls button[aria-label*="ettings"]').click();`);
+				await wait(300);
+				const found = await run(`const b = [...document.querySelectorAll('.popup-settings .speed-chip')].find((one) => one.textContent.trim() === ${JSON.stringify(label)}); b?.scrollIntoView({ block: 'center' }); b?.click(); return !!b;`);
+				await wait(200);
+				if (picture) await shot(picture);
+				const on = found && (await run(`return [...document.querySelectorAll('.popup-settings .speed-chip.active')].some((one) => one.textContent.trim() === ${JSON.stringify(label)});`));
+				// (Closed again: the bar under it has to be clickable.)
+				await run(`document.querySelector('.popup-settings') && document.querySelector('.controls button[title*="ettings"], .controls button[aria-label*="ettings"]').click();`);
+				return on;
+			};
+			const note = () => run(`return document.querySelector('.sleep-note')?.textContent ?? '';`);
+			const warning = () => run(`return [...document.querySelectorAll('.next-ep-btn')].find((b) => /Keep watching/.test(b.textContent))?.textContent.replace(/\\s+/g, ' ').trim() ?? '';`);
+			/** The clock moved on, as if the time had gone by. */
+			const later = (ms) => run(`window.realNow ??= Date.now.bind(Date); window.shift = (window.shift ?? 0) + ${ms}; Date.now = () => window.realNow() + window.shift;`);
+
+			await openFirst();
+			await run(`localStorage.setItem('catalog-autoplay', '1');`);
+			check('plays', (await openFirst()) !== null);
+			check('15 minutes can be picked', await pick('15 min', 'sleep-menu.png'));
+			await later(14 * 60_000 + 36_000);
+			await wait(1500);
+			check('says so half a minute before', /Pausing in \d+ s Keep watching/.test(await warning()), await warning());
+			check('and still plays', !(await state()).paused);
+			await shot('sleep-warning.png');
+			await run(`[...document.querySelectorAll('.next-ep-btn')].find((b) => /Keep watching/.test(b.textContent)).click();`);
+			await later(60_000);
+			await wait(2000);
+			check('Keep watching turns it off', !(await warning()) && !(await state()).paused);
+			await pick('30 min');
+			await later(30 * 60_000);
+			await wait(1500);
+			const at = (await state()).at;
+			check('pauses when the time is up', (await state()).paused && /Paused by the sleep timer/.test(await note()), await note());
+			await wait(6000);
+			check('and stays paused', (await state()).paused && Math.abs((await state()).at - at) < 0.3);
+			await shot('sleep-paused.png');
+			await run(`[...document.querySelectorAll('video')].find((one) => !one.classList.contains('standby')).play();`);
+			check('plays on when asked', (await untilPlays(Date.now(), 20)) !== null && !(await note()));
+
+			check('End of episode can be picked', await pick('End of episode'));
+			await jump(LENGTH - 9);
+			for (let i = 0; i < 200 && !(await note()); i++) await wait(150);
+			await wait(6000);
+			let now = await state();
+			check('stops at the end of the episode', now.paused && now.title.includes(`E${first.episode}`) && now.at > LENGTH - 2, JSON.stringify(now));
+			check('and says why', /Paused by the sleep timer/.test(await note()));
+			await run(`[...document.querySelectorAll('.next-ep-btn')].find((b) => /Next Episode/.test(b.textContent)).click();`);
+			check('Next Episode then plays', (await untilPlays(Date.now(), 60, (s) => s.title.includes(`E${second.episode}`))) !== null);
+
+			await openFirst();
+			await jump(LENGTH - 9);
+			check('without it, the next one starts by itself', (await untilPlays(Date.now(), 90, (s) => s.title.includes(`E${second.episode}`))) !== null);
+			check('no errors on the page', !problems.length, problems.slice(0, 3).join(' | '));
+			console.log(bad ? `${bad} failed` : 'all passed');
+			return;
+		}
 		if (args.includes('--dead')) {
 			await send('Page.navigate', { url: `${base}/watch?${new URLSearchParams({ title, type: 'tv', year, resume_s: String(season), resume_e: String(first.episode), auto: '1' })}` });
 			const opened = Date.now();

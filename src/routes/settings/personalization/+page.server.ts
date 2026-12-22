@@ -49,6 +49,8 @@ export const load: PageServerLoad = async () => {
 		customSaved: Boolean(settings.customTheme),
 		wideLayout: settings.wideLayout !== '0',
 		sideNav: settings.sideNav !== '0',
+		titleBar: settings.titleBar !== '0',
+		titleBarColor: /^#[0-9a-f]{6}$/i.test(settings.titleBarColor ?? '') ? (settings.titleBarColor as string).toLowerCase() : '',
 		ratingStars: settings.ratingStars === '10' ? 10 : 5,
 		look: readLook(settings.look),
 		// For Library cards: one card per category.
@@ -146,6 +148,21 @@ export const actions: Actions = {
 	saveSideNav: async ({ request }) => {
 		const on = (await request.formData()).get('sideNav') === '1';
 		updateSettings({ sideNav: on ? '1' : '0' });
+	},
+
+	saveTitleBar: async ({ request }) => {
+		const on = (await request.formData()).get('titleBar') === '1';
+		updateSettings({ titleBar: on ? '1' : '0' });
+	},
+
+	/** The title bar's own colour; empty goes back to the theme's --paper / --ink. */
+	saveTitleBarColor: async ({ request }) => {
+		const raw = String((await request.formData()).get('titleBarColor') ?? '').trim().toLowerCase();
+		if (raw === '') {
+			updateSettings({ titleBarColor: undefined });
+			return;
+		}
+		if (/^#[0-9a-f]{6}$/.test(raw)) updateSettings({ titleBarColor: raw });
 	},
 
 	/** The background picture (an address /api/media handed back), and its Dim and Blur. */
@@ -277,6 +294,8 @@ export const actions: Actions = {
 			customTheme: undefined,
 			wideLayout: undefined,
 			sideNav: undefined,
+			titleBar: undefined,
+			titleBarColor: undefined,
 			ratingStars: undefined,
 			look: undefined,
 			hiddenSorts: undefined,

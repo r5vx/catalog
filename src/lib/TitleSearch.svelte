@@ -141,7 +141,7 @@
 
 	.note,
 	.problem {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 
@@ -182,7 +182,7 @@
 		overflow: hidden;
 		display: grid;
 		place-items: center;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 
@@ -200,13 +200,13 @@
 	}
 
 	.name {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
 
 	.facts {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	@media (max-width: 520px) {

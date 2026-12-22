@@ -289,6 +289,7 @@ export async function mangaDexBrowsePage(
 	for (const id of excludedTagIds) params.append('excludedTags[]', id);
 
 	// Sort order (each sort option produces a genuinely distinct ordering)
+	const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00';
 	if (sort === 'rating') {
 		params.set('order[rating]', 'desc');
 		params.set('order[followedCount]', 'desc');
@@ -304,15 +305,18 @@ export async function mangaDexBrowsePage(
 		params.set('order[title]', 'asc');
 	} else if (sort === 'popular') {
 		params.set('order[followedCount]', 'desc');
+	} else if (sort === 'trending' || (!sort && !query)) {
+		// Trending: active in the last 90 days, most followed first. Ordering by updatedAt (before
+		// 2026-12-21) put a 1988 one-shot first after a single metadata edit bumped its date.
+		// The cut-off is day-precise so the page cache key is stable and prefetches hit.
+		params.set('updatedAtSince', ninetyDaysAgo);
+		params.set('order[followedCount]', 'desc');
 	} else if (query) {
 		// Search Best match: popularity-weighted so top hits lead.
 		params.set('order[followedCount]', 'desc');
 	} else {
-		// Default / Trending: actively updated in the last 90 days, newest activity first. Ordering
-		// by followedCount here was almost identical to All-time popular, so the sort looked dead.
-		const ninetyDaysAgo = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 19);
 		params.set('updatedAtSince', ninetyDaysAgo);
-		params.set('order[updatedAt]', 'desc');
+		params.set('order[followedCount]', 'desc');
 	}
 
 	const cacheKey = params.toString();

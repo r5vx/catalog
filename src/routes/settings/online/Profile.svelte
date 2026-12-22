@@ -89,77 +89,62 @@
 </script>
 
 
+
 {#if !loaded}
 	<p class="muted">Loading…</p>
 {:else if !connected}
-	<section>
-		<h2>Your profile online</h2>
-		<p class="muted">The name and picture friends see. This Catalog isn't online yet: <a href="/settings/online">Settings → Online</a>.</p>
-	</section>
+	<p class="muted">The name and picture friends see. This Catalog isn't online yet: <a href="/settings/online">Settings → Online</a>.</p>
 {:else if !account}
 	<p class="msg bad">{problem || "The server couldn't be reached"}</p>
 {:else}
-	<section>
-		<h2>Your profile online</h2>
-		<div class="row">
-			<a class="btn btn-primary" href="/friends/{account.id}">Open my profile</a>
-			<a class="btn" href="/friends/{account.id}?edit=1">Edit profile</a>
-		</div>
-
-		<div class="card">
-			<Avatar id={account.id} name={name || account.name} rev={account.avatar} size={96} />
-			<div class="side">
-				<div class="row">
-					<button type="button" class="btn" onclick={() => fileBox?.click()} disabled={busy}>{account.avatar ? 'Change picture' : 'Choose a picture'}</button>
-					{#if account.avatar}<button type="button" class="btn" onclick={() => send({ avatar: '' }, 'Picture removed.')} disabled={busy}>Remove</button>{/if}
+	<div class="who">
+		<Avatar id={account.id} name={name || account.name} rev={account.avatar} size={84} />
+		<div class="details">
+			<form onsubmit={saveName}>
+				<label for="name">Name</label>
+				<div class="row name-row">
+					<input id="name" type="text" bind:value={name} maxlength="30" autocomplete="off" />
+					<button type="submit" class="btn btn-primary" disabled={busy || !name.trim() || name.trim() === account.name}>Save</button>
 				</div>
-				<input bind:this={fileBox} type="file" accept="image/*" hidden onchange={pickPicture} />
-				{#if adjusting}
-					<PictureCropDialog src={adjusting.url} title="Adjust your picture" round onapply={applyPicture} oncancel={stopAdjusting} />
-				{/if}
+			</form>
+			<div class="row">
+				<button type="button" class="btn" onclick={() => fileBox?.click()} disabled={busy}>{account.avatar ? 'Change picture' : 'Choose a picture'}</button>
+				{#if account.avatar}<button type="button" class="btn" onclick={() => send({ avatar: '' }, 'Picture removed.')} disabled={busy}>Remove</button>{/if}
 			</div>
 		</div>
+	</div>
+	<input bind:this={fileBox} type="file" accept="image/*" hidden onchange={pickPicture} />
+	{#if adjusting}
+		<PictureCropDialog src={adjusting.url} title="Adjust your picture" round onapply={applyPicture} oncancel={stopAdjusting} />
+	{/if}
 
-		<form onsubmit={saveName}>
-			<label for="name">Name</label>
-			<div class="row">
-				<input id="name" type="text" bind:value={name} maxlength="30" autocomplete="off" />
-				<button type="submit" class="btn btn-primary" disabled={busy || !name.trim() || name.trim() === account.name}>Save</button>
-			</div>
-		</form>
+	<div class="row">
+		<a class="btn" href="/friends/{account.id}">Open my profile</a>
+		<a class="btn" href="/friends/{account.id}?edit=1">Edit profile</a>
+	</div>
 
-		{#if problem}<p class="msg bad">{problem}</p>{/if}
-		{#if saved}<p class="faint small">{saved}</p>{/if}
-	</section>
+	{#if problem}<p class="msg bad">{problem}</p>{/if}
+	{#if saved}<p class="faint small">{saved}</p>{/if}
 {/if}
 
 <style>
-	section {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-
-	h2 {
-		font-size: 1.1rem;
-		margin: 0;
-	}
-
 	p {
 		margin: 0;
 		max-width: 62ch;
 	}
 
-	.card {
+	.who {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		gap: 18px;
 	}
 
-	.side {
+	.details {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: 10px;
+		min-width: 0;
+		flex: 1;
 	}
 
 	form {
@@ -169,7 +154,8 @@
 	}
 
 	label {
-		font-size: 0.9rem;
+		font-size: var(--text-sm);
+		color: var(--ink-soft);
 	}
 
 	.row {
@@ -180,10 +166,27 @@
 	}
 
 	.row input {
-		width: min(100%, 20rem);
+		width: min(100%, 18rem);
+	}
+
+	/* The name and its Save button stay on one line, however narrow the card is. */
+	.name-row {
+		flex-wrap: nowrap;
+	}
+
+	.name-row input {
+		flex: 1;
+		width: auto;
+		min-width: 0;
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
+	}
+
+	@media (max-width: 480px) {
+		.who {
+			flex-direction: column;
+		}
 	}
 </style>

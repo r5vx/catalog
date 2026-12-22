@@ -50,7 +50,7 @@
 <style>
 	.side {
 		position: fixed;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		left: 0;
 		bottom: 0;
 		width: 236px;
@@ -79,12 +79,12 @@
 
 	.brand-words {
 		font-family: var(--display);
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
 	}
 
 	.label {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -105,7 +105,7 @@
 		padding: 8px 10px;
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		text-decoration: none;
 	}
 

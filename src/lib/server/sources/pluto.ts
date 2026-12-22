@@ -21,8 +21,11 @@ const SEARCH_URL = 'https://service-media-search.clusters.pluto.tv/v1/search';
 const VOD_URL = 'https://service-vod.clusters.pluto.tv/v4/vod';
 const HOUR = 60 * 60 * 1000;
 
-export function plutoHeaders(): Record<string, string> {
-	return session?.token ? { 'User-Agent': UA, Authorization: `Bearer ${session.token}` } : { 'User-Agent': UA };
+export function plutoHeaders(url?: URL | string): Record<string, string> {
+	// Only the stitcher asks for the session token: its piece / key CDNs stall on an Authorization header.
+	const host = url ? (typeof url === 'string' ? new URL(url).host : url.host) : '';
+	if (!session?.token || (host && !/(?:^|\.)prd\.pluto\.tv$/i.test(host) && !/service-channel-stitcher/i.test(host))) return { 'User-Agent': UA };
+	return { 'User-Agent': UA, Authorization: `Bearer ${session.token}` };
 }
 
 interface PlutoSession {

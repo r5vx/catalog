@@ -17,7 +17,13 @@ export function withFound(fromAniSkip: SkipSegment[], found: SkipSegment[]): Ski
 	const SAME_PART = 60;
 	const near = (a: SkipSegment, b: SkipSegment) => a.start - SAME_PART < b.end && b.start - SAME_PART < a.end;
 	const own = found
-		.filter((f) => !fromAniSkip.some((s) => s.type === f.type && near(f, s)))
+		.filter((f) => {
+			// The sound comparison is useful when the databases have no credits at all, but it can
+			// match a repeated sting or a neighbouring episode's end song to the wrong place. A
+			// database credits part always wins; the visual roll below can still correct its start.
+			if (f.type === 'credits' && fromAniSkip.some((s) => s.type === 'credits')) return false;
+			return !fromAniSkip.some((s) => s.type === f.type && near(f, s));
+		})
 		.map((f) => (mixed(f) ? { ...f, mixed: true } : f));
 	// A recap and an intro back to back stay two skips (the owner, 2026-10-31: someone may want to
 	// skip the recap but watch the intro). They were joined into one from 2026-10-28.
@@ -51,10 +57,17 @@ function closeOpeningGaps(segments: SkipSegment[]): SkipSegment[] {
  */
 export function withCreditRoll(segments: SkipSegment[], rollFrom: number | null, duration: number): SkipSegment[] {
 	if (rollFrom === null || !(duration > rollFrom)) return segments;
-	// Credits already running to the end (a skip site's, mostly) win, wherever they start: Hawkeye
-	// S1E1's dark last scene looked like a roll from 43:35, and IntroDB's credits (44:51, right)
-	// got an earlier second part, so Next Episode came 75 s early (2026-10-31).
-	if (segments.some((s) => s.type === 'credits' && s.end >= duration - 20)) return segments;
+	const ending = segments.filter((s) => s.type === 'credits' && s.end >= duration - 20);
+	if (ending.length) {
+		// The pictures show the real white names; a database can report them late (Wonder Man S1E6:
+		// TheIntroDB said 30:51.6 while the first names were at 30:33.3). Move a late credits start
+		// forward to the roll. A roll later than known credits is ignored, so earlier animated
+		// credits that lead into a black roll are not lost.
+		if (!ending.some((s) => rollFrom + 5 < s.start)) return segments;
+		return segments
+			.map((s) => (s.type === 'credits' && s.end >= duration - 20 && rollFrom + 5 < s.start ? { ...s, start: rollFrom } : s))
+			.sort((a, b) => a.start - b.start);
+	}
 	const before = segments.find((s) => s.type === 'credits' && s.start < rollFrom && s.end >= rollFrom - 15 && s.end < duration - 20);
 	if (before) return segments.map((s) => (s === before ? { ...s, end: duration } : s));
 	return [...segments, { type: 'credits' as const, start: rollFrom, end: duration }].sort((a, b) => a.start - b.start);

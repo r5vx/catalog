@@ -6,7 +6,7 @@ import { tmdbGet } from '$lib/server/metadata/tmdb';
 import { entryIdsByKey, getOrderCache, saveOrderCache, topRatedEntries } from '$lib/server/db/queries';
 import type { NameStyle } from '$lib/nameStyle';
 import { readProfileStats, type ProfileStats } from '$lib/profileStats';
-import { libraryStats } from '$lib/server/profileStats';
+import { libraryCounts, libraryStats } from '$lib/server/profileStats';
 import { wrappedYears } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
@@ -92,7 +92,10 @@ async function freshProfile(id: string): Promise<Profile> {
 		profile.top = top(null);
 		profile.topKinds = { movie: top('movie'), tv: top('tv'), anime: top('anime') };
 		// Your own numbers from the library itself, at once (friends get them with Watched lately).
-		profile.stats = libraryStats((title, key) => isHiddenFromFriends(MAIN_PROFILE, { title, key }));
+		// Counting everything you've started, as Watched lately does: friends' tiles count finished titles only.
+		const hide = (title: string, key: string) => isHiddenFromFriends(MAIN_PROFILE, { title, key });
+		profile.stats = libraryStats(hide, new Date(), 'started');
+		profile.counts = { ...profile.counts, ...libraryCounts(hide, 'started') };
 		const ids = entryIdsByKey();
 		const inLibrary = (list: Titled[] | undefined) =>
 			list?.map((item) => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
@@ -414,7 +415,7 @@
 							{#if row.externalRating != null}
 								<span class="faint">{row.externalRating.toFixed(1)}</span>
 							{/if}
-							{#if row.favorite}<span class="star">★</span>{/if}
+							{#if row.favorite}<span class="star"><Icon name="star" size="1em" filled /></span>{/if}
 						</p>
 
 						{#if justAdded[keyOf(row)]}
@@ -442,8 +443,8 @@
 	{/if}
 {/if}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 {#if ctxMenu}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
 		{#if link(ctxMenu.row)}
@@ -477,7 +478,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.file-button {
@@ -502,7 +503,7 @@
 
 	.friend-actions { display: flex; gap: 6px; align-items: center; }
 	.rename { display: flex; gap: 6px; align-items: center; }
-	.rename-input { width: 160px; padding: 4px 8px; font-size: 0.85rem; }
+	.rename-input { width: 160px; padding: 4px 8px; font-size: var(--text-sm); }
 
 	.friends-header {
 		display: flex;
@@ -528,20 +529,20 @@
 		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink-soft);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
 	.friend-chip:hover { border-color: var(--accent); color: var(--ink); }
 	.friend-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
-	.friend-count { font-size: 0.72rem; opacity: 0.65; }
+	.friend-count { font-size: var(--text-2xs); opacity: 0.65; }
 
 	.add-chip { border-style: dashed; }
 	.add-chip input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 	.add-chip:hover { border-color: var(--accent); color: var(--accent); }
 
-	.friend-stats { margin: 0 0 12px; font-size: 0.88rem; }
+	.friend-stats { margin: 0 0 12px; font-size: var(--text-sm); }
 
 	.toolbar {
 		display: flex;
@@ -552,7 +553,6 @@
 	}
 
 	.toolbar input[type='search'] { flex: 1; min-width: 180px; }
-	.toolbar select { width: auto; }
 
 	.grid {
 		list-style: none;
@@ -600,22 +600,22 @@
 		border-radius: 50%;
 		display: grid;
 		place-items: center;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		font-weight: 700;
 	}
 
 	.name {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		line-height: 1.3;
 		overflow-wrap: anywhere;
 	}
 
 	.card:hover .name { color: var(--accent); }
-	.sub { font-size: 0.78rem; margin: 2px 0 0; }
+	.sub { font-size: var(--text-xs); margin: 2px 0 0; }
 
 	.scores {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 2px 0 0;
 		display: flex;
 		gap: 8px;
@@ -633,19 +633,19 @@
 		margin-top: 6px;
 	}
 
-	.tiny { font-size: 0.74rem; padding: 4px 9px; }
+	.tiny { font-size: var(--text-2xs); padding: 4px 9px; }
 
 	.added {
 		display: inline-block;
 		margin-top: 6px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		color: var(--good);
 		position: relative;
 		z-index: 2;
 	}
 
-	.msg { border: 1px solid var(--rule-firm); border-radius: var(--radius-sm); padding: 9px 13px; margin: 0 0 16px; font-size: 0.89rem; background: var(--surface); }
+	.msg { border: 1px solid var(--rule-firm); border-radius: var(--radius-sm); padding: 9px 13px; margin: 0 0 16px; font-size: var(--text-sm); background: var(--surface); }
 	.bad { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 
 	.hover-remove {
@@ -658,7 +658,7 @@
 		border: none;
 		background: rgba(0,0,0,0.65);
 		color: #fff;
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		line-height: 1;
 		display: grid;
 		place-items: center;
@@ -669,5 +669,5 @@
 	}
 
 	.card:hover .hover-remove { opacity: 1; }
-	.hover-remove:hover { background: var(--danger, #c33); }
+	.hover-remove:hover { background: var(--danger); }
 </style>

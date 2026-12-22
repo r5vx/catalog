@@ -59,7 +59,7 @@
 <style>
 	.note {
 		margin: 0 0 14px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 	.note.bad {
 		color: var(--warn);
@@ -70,7 +70,7 @@
 		align-items: center;
 		gap: 6px;
 		margin-bottom: 18px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}

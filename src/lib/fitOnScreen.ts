@@ -1,3 +1,5 @@
+import { menuKeys } from '$lib/menuKeys';
+
 /**
  * Keeps a menu inside the window: `<div class="ctx-menu" use:fitOnScreen ...>`. A menu opens where
  * it was clicked, and on a phone a ⋯ near the right edge put most of it off the screen, out of
@@ -7,6 +9,8 @@
  */
 export function fitOnScreen(node: HTMLElement, share = 1) {
 	const EDGE = 8;
+	// Every right-click menu comes through here, so their arrow keys do too.
+	const keysOff = node.classList.contains('ctx-menu') ? menuKeys(node) : null;
 	const place = () => {
 		node.style.translate = '';
 		node.style.maxHeight = `${Math.min(window.innerHeight - EDGE * 2, Math.max(260, Math.round(window.innerHeight * share)))}px`;
@@ -36,6 +40,7 @@ export function fitOnScreen(node: HTMLElement, share = 1) {
 	window.addEventListener('resize', place);
 	return {
 		destroy() {
+			keysOff?.();
 			moved.disconnect();
 			resized.disconnect();
 			window.removeEventListener('resize', place);

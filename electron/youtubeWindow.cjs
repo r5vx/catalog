@@ -33,7 +33,7 @@
  * link offers it too. Each tab is a page of its own (with the no-ads script), sharing the sign-in.
  * Closing YouTube closes every tab but the first, which goes back to the home page.
  */
-const { app, BrowserWindow, WebContentsView, Menu, clipboard, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, clipboard, session, shell, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { signInWithBrowser } = require('./youtubeSignIn.cjs');
@@ -60,6 +60,71 @@ const WEB_PREFERENCES = {
 	preload: SCRIPT,
 	backgroundThrottling: false
 };
+
+/**
+ * In the picture-in-picture window the real YouTube tab is moved into a small always-on-top
+ * window, with everything but YouTube's own player hidden. Its own controls therefore all stay:
+ * progress bar, captions, settings, volume, fullscreen, and the arrow keys.
+ */
+const PIP_CSS = `
+html, body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #000 !important; }
+html body * { visibility: hidden !important; }
+#movie_player, #movie_player *, #shorts-player, #shorts-player * { visibility: visible !important; }
+#movie_player, #shorts-player {
+	position: fixed !important;
+	left: 0 !important; top: 0 !important;
+	width: 100vw !important; height: 100vh !important;
+	max-width: none !important; max-height: none !important;
+	min-width: 0 !important; min-height: 0 !important;
+	margin: 0 !important; padding: 0 !important;
+	border-radius: 0 !important;
+	transform: none !important;
+	background: #000 !important;
+	z-index: 2147483647 !important;
+}
+#movie_player .html5-video-container, #shorts-player .html5-video-container {
+	position: absolute !important; left: 0 !important; top: 0 !important;
+	width: 100% !important; height: 100% !important;
+}
+#movie_player video, #shorts-player video {
+	position: absolute !important; left: 0 !important; top: 0 !important;
+	width: 100% !important; height: 100% !important;
+	object-fit: contain !important;
+}
+`;
+
+const ADD_PIP_CSS = `(() => {
+	let style = document.getElementById('catalog-yt-pip-style');
+	if (!style) {
+		style = document.createElement('style');
+		style.id = 'catalog-yt-pip-style';
+		(document.head || document.documentElement).appendChild(style);
+	}
+	style.textContent = ${JSON.stringify(PIP_CSS)};
+})()`;
+
+const REMOVE_PIP_CSS = `(() => {
+	const style = document.getElementById('catalog-yt-pip-style');
+	if (style) style.remove();
+})()`;
+
+const HOST_PIP_COVER = `(() => {
+	document.documentElement.style.background = '#0f0f0f';
+	let el = document.getElementById('catalog-yt-host-pip');
+	if (!el) {
+		el = document.createElement('div');
+		el.id = 'catalog-yt-host-pip';
+		el.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0f0f0f;color:#9a9a9a;font:500 15px system-ui,"Segoe UI",sans-serif;';
+		el.textContent = 'Playing in picture-in-picture';
+		document.documentElement.appendChild(el);
+	}
+})()`;
+
+const UNCOVER_HOST = `(() => {
+	const el = document.getElementById('catalog-yt-host-pip');
+	if (el) el.remove();
+	document.documentElement.style.background = '';
+})()`;
 
 let win = null; // its own window
 let inside = null; // inside Catalog's window: { view, host }
@@ -277,7 +342,9 @@ const STRIP_PAGE =
 	encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Tabs</title>
 <style>
 	html, body { margin: 0; height: 100%; background: #0f0f0f; color: #f1f1f1; font: 12.5px system-ui, 'Segoe UI', sans-serif; overflow: hidden; user-select: none; }
-	#bar { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px; box-sizing: border-box; }
+	#bar { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px; box-sizing: border-box; -webkit-app-region: drag; }
+	#back, #pip, #add, .tab, .tab .x { -webkit-app-region: no-drag; }
+	#tabs, #rest { -webkit-app-region: drag; }
 	#tabs { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
 	.tab { display: flex; align-items: center; gap: 8px; flex: 0 1 220px; min-width: 44px; height: 28px; padding: 0 6px 0 10px; box-sizing: border-box; border-radius: 8px; color: #aaa; cursor: default; }
 	.tab:hover { background: #1f1f1f; color: #f1f1f1; }
@@ -292,15 +359,18 @@ const STRIP_PAGE =
 	.tab .x:hover { background: #3f3f3f; }
 	.tab.narrow .name, .tab.narrow .sound { display: none; }
 	.tab.narrow:not(.on) .x { display: none; }
-	#add, #back { flex: none; width: 28px; height: 28px; border: 0; padding: 0; border-radius: 50%; background: none; color: #f1f1f1; display: grid; place-items: center; cursor: pointer; }
-	#add:hover { background: #272727; }
-	#back { background: #e994c2; color: #141414; margin-right: 6px; width: 26px; height: 26px; }
-	#back[hidden] { display: none; }
+	#add, #back, #pip { flex: none; width: 28px; height: 28px; border: 0; padding: 0; border-radius: 50%; background: none; color: #f1f1f1; display: grid; place-items: center; cursor: pointer; }
+	#add:hover, #pip:hover { background: #272727; }
+	#back { background: #e994c2; color: #141414; margin-right: 0; width: 26px; height: 26px; }
+	#back[hidden], #pip[hidden] { display: none; }
+	#pip { margin-right: 6px; }
+	#pip svg rect { fill: currentColor; stroke: none; }
 	#rest { flex: 1; align-self: stretch; }
 	svg path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
 <div id="bar">
 	<button id="back" title="Back to Catalog" hidden><svg viewBox="0 0 24 24" width="14" height="14"><path d="M15 5l-7 7 7 7" stroke-width="3"/></svg></button>
+	<button id="pip" title="Picture in picture (Ctrl+Shift+P)" aria-label="Picture in picture"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><rect x="12" y="12" width="7" height="4.5" rx="1"/></svg></button>
 	<div id="tabs"></div>
 	<button id="add" title="New tab (Ctrl+T)"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14"/></svg></button>
 	<div id="rest"></div>
@@ -320,9 +390,11 @@ const STRIP_PAGE =
 	};
 	document.getElementById('add').onclick = () => ask('new');
 	document.getElementById('back').onclick = () => ask('catalog');
+	document.getElementById('pip').onclick = () => ask('pip');
 	document.getElementById('rest').ondblclick = () => ask('new');
 	function render(state) {
 		document.getElementById('back').hidden = !state.back;
+		document.getElementById('pip').hidden = state.pip === false;
 		const list = document.getElementById('tabs');
 		list.replaceChildren();
 		const narrow = state.tabs.length > 8;
@@ -352,8 +424,12 @@ const STRIP_PAGE =
 			close.className = 'x';
 			close.title = 'Close tab (Ctrl+W)';
 			close.appendChild(icon('M7 7l10 10M17 7L7 17', 12));
-			close.onmousedown = (event) => event.stopPropagation();
-			close.onclick = () => ask('close', tab.id);
+			// Act on press, not click: a redraw while the video starts/stops can replace this node
+			// between mousedown and mouseup, which swallowed the click.
+			close.onmousedown = (event) => {
+				event.stopPropagation();
+				if (event.button === 0) ask('close', tab.id);
+			};
 			item.appendChild(close);
 			list.appendChild(item);
 		}
@@ -365,18 +441,28 @@ const STRIP_PAGE =
  * page per tab under it. `insideCatalog` adds the way back to Catalog (`goBackToCatalog`);
  * `onEmpty` is closing the last tab.
  */
-function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty, deferInitialLoad = false }) {
+function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty, deferInitialLoad = false, icon = null }) {
 	const strip = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
 	strip.setBackgroundColor('#0f0f0f');
 	const group = { host, strip, tabs: [], active: null, attached: false, fullScreen: false, destroyed: false };
+	/** The tab showing in a small always-on-top window (its real YouTube page moved there), or null. */
+	let pip = null;
 	let nextId = 1;
 	let stripReady = false;
 	let drawTimer = null;
+
+	const setYoutubeInside = (on) => {
+		if (!insideCatalog || host.isDestroyed()) return;
+		host.webContents
+			.executeJavaScript(on ? "document.documentElement.classList.add('youtube-inside')" : "document.documentElement.classList.remove('youtube-inside')")
+			.catch(() => {});
+	};
 
 	const draw = () => {
 		if (!stripReady || strip.webContents.isDestroyed()) return;
 		const state = {
 			back: insideCatalog,
+			pip: true,
 			active: group.active?.id ?? 0,
 			tabs: group.tabs.map(({ id, title, icon, audible, loading }) => ({ id, title, icon, audible, loading }))
 		};
@@ -391,10 +477,12 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 
 	const shown = () => group.attached && !host.isDestroyed() && host.isVisible() && !host.isMinimized();
 
-	/** Only the tab showing (and any playing sound) runs at full speed. */
+	/** Only the tab showing (and any playing sound, and one in picture-in-picture) runs at full speed. */
 	const pace = () => {
 		for (const tab of group.tabs) {
-			if (!tab.page.isDestroyed()) tab.page.setBackgroundThrottling(!(shown() && (tab === group.active || tab.audible)));
+			if (tab.page.isDestroyed()) continue;
+			const inPip = Boolean(pip && pip.tab === tab);
+			tab.page.setBackgroundThrottling(!(inPip || (shown() && (tab === group.active || tab.audible))));
 		}
 	};
 
@@ -402,9 +490,12 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		if (!group.attached || host.isDestroyed()) return;
 		const [width, height] = host.getContentSize();
 		const top = group.fullScreen ? 0 : STRIP;
-		strip.setVisible(!group.fullScreen);
+		// Picture-in-picture inside Catalog moves YouTube out of the window, so Catalog (and its own
+		// title bar) is usable underneath while the PiP window stays on top.
+		strip.setVisible(!group.fullScreen && !(pip && insideCatalog));
 		strip.setBounds({ x: 0, y: 0, width, height: STRIP });
 		for (const tab of group.tabs) {
+			if (pip && pip.tab === tab) continue;
 			tab.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
 			tab.view.setVisible(tab === group.active);
 		}
@@ -444,8 +535,19 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		}
 		const page = view.webContents;
 		const tab = { id: nextId++, view, page, title: 'YouTube', icon: '', audible: false, loading: true, controls: null };
-		tab.controls = setUpPage(page, () => (host.isDestroyed() ? null : host), goBackToCatalog, api);
-		tab.controls.whenShowing(() => group.active === tab && shown());
+		tab.controls = setUpPage(
+			page,
+			() => {
+				if (pip && pip.tab === tab && pip.win && !pip.win.isDestroyed()) return pip.win;
+				return host.isDestroyed() ? null : host;
+			},
+			goBackToCatalog,
+			api
+		);
+		tab.controls.whenShowing(() => {
+			if (pip && pip.tab === tab && pip.win && !pip.win.isDestroyed()) return pip.win.isVisible() && !pip.win.isMinimized();
+			return group.active === tab && shown();
+		});
 
 		page.on('page-title-updated', (_event, title) => {
 			tab.title = title.replace(/ - YouTube$/, '') || 'YouTube';
@@ -471,15 +573,16 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		// YouTube's own full screen: the tab covers everything, strip too (Electron fills the screen
 		// with the window by itself).
 		page.on('enter-html-full-screen', () => {
+			if (pip && pip.tab === tab) return;
 			if (group.active !== tab) return;
 			group.fullScreen = true;
 			layout();
 		});
 		page.on('leave-html-full-screen', () => {
+			if (pip && pip.tab === tab) return;
 			group.fullScreen = false;
 			layout();
 		});
-		if (insideCatalog) page.on('dom-ready', () => page.executeJavaScript(BACK_BUTTON).catch(() => {}));
 
 		// Opened from a link: right after the tab showing (and any opened from it before), as in Chrome.
 		const at = group.active && !last ? group.tabs.indexOf(group.active) + 1 : group.tabs.length;
@@ -507,6 +610,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		}
 		const index = group.tabs.indexOf(tab);
 		if (index === -1) return;
+		if (pip && pip.tab === tab) endPip(false);
 		group.tabs.splice(index, 1);
 		if (group.attached && !host.isDestroyed()) host.contentView.removeChildView(tab.view);
 		if (!tab.page.isDestroyed()) tab.page.close();
@@ -520,6 +624,156 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		select(group.tabs[(index + by + group.tabs.length) % group.tabs.length]);
 	};
 
+	/**
+	 * Moves the real YouTube tab into a small always-on-top window of its own, with only its player
+	 * showing. Its own controls stay: progress bar, captions, settings, volume, fullscreen and the
+	 * arrow keys. The page is not reloaded, so playback carries on without a gap or a second video.
+	 */
+	async function openPip(tab) {
+		if (!tab || tab.page.isDestroyed() || pip) return false;
+		const hasPlayer = await tab.page
+			.executeJavaScript(
+				`(() => {
+					const player = document.getElementById('movie_player') || document.getElementById('shorts-player');
+					const video = player && player.querySelector('video');
+					return Boolean(player && video && video.readyState >= 1);
+				})()`,
+				true
+			)
+			.catch(() => false);
+		if (!hasPlayer || pip) return false;
+
+		const display = !host.isDestroyed() ? screen.getDisplayMatching(host.getBounds()) : screen.getPrimaryDisplay();
+		const area = display.workArea;
+		// Wide enough for YouTube's full control row (captions, settings, fullscreen); narrower hides some.
+		const width = 560;
+		const height = 315;
+		const win = new BrowserWindow({
+			width,
+			height,
+			useContentSize: true,
+			x: area.x + Math.max(0, area.width - width - 24),
+			y: area.y + Math.max(0, area.height - height - 60),
+			minWidth: 520,
+			minHeight: 240,
+			show: false,
+			title: 'YouTube',
+			icon,
+			alwaysOnTop: true,
+			backgroundColor: '#000000',
+			autoHideMenuBar: true,
+			fullscreenable: true,
+			webPreferences: { backgroundThrottling: false }
+		});
+		win.setMenuBarVisibility(false);
+
+		const [cw, ch] = win.getContentSize();
+		const state = { tab, win, closing: false, onDomReady: null };
+		if (group.attached && !host.isDestroyed()) host.contentView.removeChildView(tab.view);
+		win.contentView.addChildView(tab.view);
+		tab.view.setBounds({ x: 0, y: 0, width: cw, height: ch });
+		tab.view.setVisible(true);
+		pip = state;
+		layout();
+		pace();
+		if (insideCatalog) {
+			setYoutubeInside(false);
+		} else if (!host.isDestroyed()) {
+			host.webContents.executeJavaScript(HOST_PIP_COVER, true).catch(() => {});
+		}
+
+		const applyCss = () => {
+			if (tab.page.isDestroyed() || pip !== state) return Promise.resolve();
+			return tab.page.executeJavaScript(ADD_PIP_CSS, true).catch(() => {});
+		};
+		state.onDomReady = () => void applyCss();
+		tab.page.on('dom-ready', state.onDomReady);
+		await applyCss();
+		if (pip !== state || win.isDestroyed()) {
+			if (pip === state) endPip(false);
+			return false;
+		}
+
+		win.on('resize', () => {
+			if (pip !== state || win.isDestroyed()) return;
+			const [w, h] = win.getContentSize();
+			tab.view.setBounds({ x: 0, y: 0, width: w, height: h });
+		});
+		win.on('close', (event) => {
+			if (state.closing) return;
+			event.preventDefault();
+			endPip(true);
+		});
+		win.on('blur', () => {
+			setTimeout(() => {
+				if (pip === state && !win.isDestroyed() && win.isVisible() && win.isAlwaysOnTop() && !win.isMinimized()) win.moveTop();
+			}, 150);
+		});
+		win.on('enter-full-screen', () => {
+			if (pip === state && !win.isDestroyed()) win.setAlwaysOnTop(false);
+		});
+		win.on('leave-full-screen', () => {
+			if (pip === state && !win.isDestroyed()) win.setAlwaysOnTop(true, 'screen-saver');
+		});
+		win.setAlwaysOnTop(true, 'screen-saver');
+		win.show();
+		win.focus();
+		if (!tab.page.isDestroyed()) {
+			tab.page.focus();
+			tab.page.executeJavaScript("window.dispatchEvent(new Event('resize'))").catch(() => {});
+		}
+		draw();
+		return true;
+	}
+
+	/** Puts the tab back in its own window and closes the PiP window. */
+	function endPip(focus = true) {
+		const state = pip;
+		if (!state) return;
+		pip = null;
+		state.closing = true;
+		const { tab, win } = state;
+		try {
+			tab.page.removeListener('dom-ready', state.onDomReady);
+		} catch {}
+		if (!win.isDestroyed()) {
+			try {
+				win.removeAllListeners('close');
+				win.removeAllListeners('resize');
+				win.contentView.removeChildView(tab.view);
+			} catch {}
+			try {
+				win.destroy();
+			} catch {}
+		}
+		if (!tab.page.isDestroyed()) {
+			tab.page.executeJavaScript(REMOVE_PIP_CSS, true).catch(() => {});
+			if (group.attached && !host.isDestroyed() && group.tabs.includes(tab)) host.contentView.addChildView(tab.view);
+		}
+		if (insideCatalog && group.attached) setYoutubeInside(true);
+		else if (!insideCatalog && !host.isDestroyed()) host.webContents.executeJavaScript(UNCOVER_HOST, true).catch(() => {});
+		if (!group.destroyed) {
+			layout();
+			pace();
+			draw();
+			if (focus && group.attached && !host.isDestroyed() && group.tabs.includes(tab)) {
+				if (host.isMinimized()) host.restore();
+				host.show();
+				host.focus();
+				if (!tab.page.isDestroyed()) tab.page.focus();
+			}
+		}
+	}
+
+	/** Picture-in-picture: the active tab's real YouTube player in its own always-on-top window. */
+	async function togglePiP(tab) {
+		if (!tab || tab.page.isDestroyed()) return;
+		if (pip) {
+			endPip(true);
+			return;
+		}
+		await openPip(tab);
+	}
 	/** The tab keys, as in Chrome. True when the key was one of them. */
 	function key(input) {
 		if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return false;
@@ -529,6 +783,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		else if (k === 'tab') step(input.shift ? -1 : 1);
 		else if (k === 'pagedown') step(1);
 		else if (k === 'pageup') step(-1);
+		else if (k === 'p' && input.shift) void togglePiP(group.active);
 		else if (/^[1-8]$/.test(k)) select(group.tabs[Number(k) - 1]);
 		else if (k === '9') select(group.tabs[group.tabs.length - 1]);
 		else return false;
@@ -541,8 +796,12 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			const tab = group.tabs.find((t) => t.id === Number(asked[2]));
 			if (asked[1] === 'new') open(WEBSITE, true, true);
 			else if (asked[1] === 'select') select(tab);
-			else if (asked[1] === 'close') close(tab);
+			else if (asked[1] === 'close') {
+				if (tab) close(tab);
+				else draw();
+			}
 			else if (asked[1] === 'catalog') goBackToCatalog?.();
+			else if (asked[1] === 'pip') void togglePiP(group.active);
 		}
 		return { action: 'deny' };
 	});
@@ -552,6 +811,22 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 	strip.webContents.on('did-finish-load', () => {
 		stripReady = true;
 		draw();
+	});
+	// If the strip's own page dies or hangs while a video is playing, bring it back instead of
+	// leaving dead buttons until Catalog restarts.
+	let stripReload = null;
+	const recoverStrip = () => {
+		if (group.destroyed || strip.webContents.isDestroyed() || stripReload) return;
+		stripReady = false;
+		stripReload = setTimeout(() => {
+			stripReload = null;
+			if (!group.destroyed && !strip.webContents.isDestroyed()) strip.webContents.loadURL(STRIP_PAGE).catch(() => {});
+		}, 800);
+	};
+	strip.webContents.on('render-process-gone', recoverStrip);
+	strip.webContents.on('unresponsive', recoverStrip);
+	strip.webContents.on('did-fail-load', (_event, code) => {
+		if (code !== -3) recoverStrip();
 	});
 	strip.webContents.loadURL(STRIP_PAGE).catch(() => {});
 
@@ -599,24 +874,31 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		attach() {
 			if (group.attached || host.isDestroyed()) return;
 			host.contentView.addChildView(strip);
-			for (const tab of group.tabs) host.contentView.addChildView(tab.view);
+			for (const tab of group.tabs) if (!pip || pip.tab !== tab) host.contentView.addChildView(tab.view);
 			group.attached = true;
+			// Catalog's drawn title bar is a drag region across the top 32 px; on Electron 30+ a drag
+			// region under a child WebContentsView swallows clicks meant for the strip's back/X buttons.
+			// Removing it while YouTube covers the window lets the strip receive them (app.css).
+			setYoutubeInside(!pip);
 			layout();
 			pace();
 			if (shown()) ensureHomeLoaded();
 		},
 		/** Taken off the window (inside Catalog: back to Catalog's own page). */
 		detach() {
+			if (pip) endPip(false);
 			if (!group.attached) return;
 			group.attached = false;
 			if (!host.isDestroyed()) {
 				host.contentView.removeChildView(strip);
 				for (const tab of group.tabs) host.contentView.removeChildView(tab.view);
+				setYoutubeInside(false);
 			}
 			pace();
 		},
 		/** Ready for next time: every tab but the first closed, parked on about:blank so YouTube loads fresh & visible next open. */
 		reset() {
+			if (pip) endPip(false);
 			for (const tab of group.tabs.slice(1)) {
 				if (group.attached && !host.isDestroyed()) host.contentView.removeChildView(tab.view);
 				if (!tab.page.isDestroyed()) tab.page.close();
@@ -631,9 +913,14 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			}
 			select(first);
 		},
+		/** Close picture-in-picture if it belongs to this window. */
+		closePip: () => {
+			if (pip) endPip(false);
+		},
 		/** Gone for good (Catalog quitting, or switching between the two ways of showing YouTube). */
 		destroy() {
 			if (group.destroyed) return;
+			if (pip) endPip(false);
 			group.detach();
 			group.destroyed = true;
 			clearTimeout(drawTimer);
@@ -668,7 +955,7 @@ function makeWindow(icon) {
 	});
 	const shown = win;
 	shown.setMenuBarVisibility(false);
-	const tabs = makeTabs(shown, { onEmpty: () => shown.close(), deferInitialLoad: true });
+	const tabs = makeTabs(shown, { onEmpty: () => shown.close(), deferInitialLoad: true, icon });
 	shown.tabs = tabs;
 	tabs.attach();
 
@@ -708,10 +995,10 @@ function dropWindow() {
 /* ------------------------------------------------------------ inside Catalog's window */
 
 /** YouTube's tabs for Catalog's window, made hidden (not on the window yet) and loading. */
-function makeInside(host) {
+function makeInside(host, icon) {
 	const here = { host, tabs: null, attached: false };
 	inside = here;
-	here.tabs = makeTabs(host, { insideCatalog: true, goBackToCatalog: () => hideInside(), onEmpty: () => hideInside(), deferInitialLoad: true });
+	here.tabs = makeTabs(host, { insideCatalog: true, goBackToCatalog: () => hideInside(), onEmpty: () => hideInside(), deferInitialLoad: true, icon });
 	host.once('closed', () => {
 		here.tabs.destroy();
 		if (inside === here) inside = null;
@@ -719,10 +1006,10 @@ function makeInside(host) {
 	return here;
 }
 
-function showInside(host) {
+function showInside(host, icon) {
 	if (!inside || inside.host !== host || inside.tabs.destroyed) {
 		dropInside();
-		makeInside(host);
+		makeInside(host, icon);
 	}
 	const here = inside;
 	if (host.isMinimized()) host.restore();
@@ -737,10 +1024,11 @@ function showInside(host) {
 /** Back to Catalog: one tab on YouTube's home page again (the video stops), ready for next time. */
 function hideInside() {
 	const here = inside;
-	if (!here || !here.attached) return;
+	if (!here) return;
 	if (!here.host.isDestroyed()) {
 		// YouTube's own full screen fills Catalog's window: leaving YouTube leaves it too.
 		if (here.tabs.fullScreen && here.host.isFullScreen()) here.host.setFullScreen(false);
+		here.tabs.closePip();
 		here.tabs.detach();
 		here.host.webContents.focus();
 	}
@@ -770,7 +1058,7 @@ function prepareYouTube(icon, onChange, host) {
 	const last = lastWay();
 	if (quitting || !last) return;
 	if (last.inside) {
-		if (host && !host.isDestroyed() && !inside) makeInside(host);
+		if (host && !host.isDestroyed() && !inside) makeInside(host, icon);
 	} else if (!win || win.isDestroyed()) {
 		makeWindow(icon);
 	}
@@ -786,7 +1074,7 @@ function openYouTube(icon, onChange, { inside: overCatalog = false, host = null,
 	fs.writeFile(usedFile(), JSON.stringify({ used: new Date().toISOString(), inside: !!useInside }), () => {});
 	if (useInside) {
 		dropWindow();
-		showInside(host);
+		showInside(host, icon);
 		if (publisher) inside.tabs.open(publisher);
 		return;
 	}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * "Rate <title>" with the stars, bottom right (clear of the sidebar), after leaving the player
 	 * having watched a film or a series' last episode (rateLater.svelte.ts). Out of the way: it goes
@@ -6,6 +7,7 @@
 	 */
 	import StarRating from '$lib/StarRating.svelte';
 	import { ratePrompt } from '$lib/rateLater.svelte';
+	import { invalidateAll } from '$app/navigation';
 
 	let rated = $state<number | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -28,11 +30,13 @@
 		if (!entry || value === null) return;
 		rated = value;
 		clearTimeout(timer);
-		await fetch('/api/entries', {
+		const response = await fetch('/api/entries', {
 			method: 'PATCH',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ id: entry.entryId, action: 'set', fields: { rating: value } })
 		}).catch(() => null);
+		// The page behind may have been holding pre-finish Continue Watching data or the old rating.
+		if (response?.ok) await invalidateAll();
 		timer = setTimeout(close, 1200);
 	}
 </script>
@@ -42,7 +46,7 @@
 		<span class="title">{rated === null ? `Rate ${offer.title}` : 'Rated'}</span>
 		<StarRating large value={rated} label="Rate {offer.title}" onchange={rate} />
 		<button type="button" class="close" onclick={close} aria-label="Not now">
-			<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
+			<Icon name="x" size={16} />
 		</button>
 	</div>
 {/if}
@@ -67,7 +71,7 @@
 	}
 
 	.title {
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 		max-width: 260px;
 		white-space: nowrap;

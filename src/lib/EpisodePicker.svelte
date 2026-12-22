@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * A show's episodes on a title's page (the computer's version of the TV's): pick a season,
 	 * click an episode, and it plays. The same lists as the TV: TMDB's seasons, or the player's
@@ -11,6 +12,8 @@
 	import type { PlayerList } from '$lib/server/tvEpisodes';
 	import { playHref } from '$lib/tv/tiles';
 	import { warmWhenResting } from '$lib/watch';
+	import { askOnce, A_WHILE } from '$lib/askOnce';
+	import { fillerIn, leftOf, roughly } from '$lib/episodeMarks';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import SeenAllOfIt from './SeenAllOfIt.svelte';
 
@@ -112,7 +115,7 @@
 			})
 			.catch(() => {});
 		if (show?.seasons.some((s) => s.number === 0)) {
-			fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: '0', title: untrack(() => playTitle) })}`)
+			askOnce(`/api/tv/season?${new URLSearchParams({ show: String(id), season: '0', title: untrack(() => playTitle) })}`, { keepFor: A_WHILE })
 				.then((r) => (r.ok ? r.json() : null))
 				.then((answer: { episodes?: Episode[] } | null) => {
 					if (!stale) specials = answer?.episodes ?? [];
@@ -129,7 +132,7 @@
 		const nextNum = seasons.find((s) => s.number > wanted)?.number;
 		if (!nextNum) return;
 		let stale = false;
-		fetch(`/api/tv/season?${new URLSearchParams({ show: String(id), season: String(nextNum) })}`)
+		askOnce(`/api/tv/season?${new URLSearchParams({ show: String(id), season: String(nextNum) })}`, { keepFor: A_WHILE })
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer: { episodes?: Episode[] } | null) => {
 				if (!stale) nextSeasonStart = answer?.episodes?.[0]?.airDate ?? null;
@@ -207,7 +210,6 @@
 		const params = new URLSearchParams({ source, id: sourceId, title, year: String(year ?? ''), alt: alt ?? '' });
 		let stale = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let holdTimer: ReturnType<typeof setTimeout> | undefined;
 		show = null;
 		playerList = null;
 		playable = [];
@@ -235,7 +237,9 @@
 			else if (now !== 0 && !list.seasons.some((s) => s.number === now)) season = list.seasons[0].number;
 		};
 
-		fetch(`/api/episodes?${params}`)
+		// Share an in-flight /api/episodes ask (a remount while it is still on its way), but never
+		// keep its answer: `continuing` changes as episodes are watched.
+		askOnce(`/api/episodes?${params}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => {
 				if (stale || !answer?.show) return;
@@ -243,9 +247,8 @@
 				playTitle = answer.playTitle;
 				playYear = answer.playYear;
 				continuing = answer.continuing;
-				const regular = base.seasons.filter((s) => s.number > 0);
-				holding = regular.length === 1 && regular[0].count > 30 && !answer.keptList?.seasons?.length;
-				if (holding) holdTimer = setTimeout(() => (holding = false), 8000);
+				// Show TMDB's episodes at once: the player's own numbering (when it differs) arrives a
+				// moment later and swaps the seasons in place. Waiting up to 8 s on a blank list was slow.
 				show = base;
 				season = base.season;
 				useList(answer.keptList, base);
@@ -258,13 +261,12 @@
 					if (list?.retryIn && ++tries <= 4) timer = setTimeout(ask, Math.min(60, Math.max(5, list.retryIn)) * 1000);
 					useList(list, base);
 				};
-				timer = setTimeout(ask, holding ? 0 : 1000);
+				timer = setTimeout(ask, 1000);
 			})
 			.catch(() => {});
 		return () => {
 			stale = true;
 			clearTimeout(timer);
-			clearTimeout(holdTimer);
 		};
 	});
 
@@ -293,16 +295,6 @@
 		// (Not the specials, season 0: every name was that many episodes out, Attack on Titan's season 3 opening
 		// on season 4's, 2026-12-15.)
 		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
-		const names: Record<number, string> = await fetch(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => show?.showId) ?? '') })}`
-		)
-			.then((r) => (r.ok ? r.json() : {}))
-			.catch(() => ({}));
-		const watched: { season: number; episode: number; pct: number }[] = await fetch(
-			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`
-		)
-			.then((r) => (r.ok ? r.json() : []))
-			.catch(() => []);
 		// TMDB's pictures: from its season of the same number and near the same length, or, where
 		// TMDB has the whole show as one long season (Re:Zero's 85), counted on from the seasons before.
 		// (Specials have TMDB's numbers, with the sites' own after its last: each has its own name.)
@@ -315,12 +307,25 @@
 		// first episodes, TMDB having the show as one season of 1,553, 2026-12-06.)
 		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
 		const from = same ?? whole;
-		const tmdb: Episode[] = from
-			? await fetch(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`)
-					.then((r) => (r.ok ? r.json() : null))
-					.then((answer: { episodes?: Episode[] } | null) => answer?.episodes ?? [])
-					.catch(() => [])
-			: [];
+		// Three independent requests: episode names, progress and TMDB stills are asked together,
+		// not one after another (the progress ask used to wait up to 4 s on multi-computer sync too).
+		const [names, watched, tmdb] = await Promise.all([
+			askOnce(
+				`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => show?.showId) ?? '') })}`,
+				{ keepFor: A_WHILE }
+			)
+				.then((r) => (r.ok ? r.json() : {}) as Promise<Record<number, string>>)
+				.catch(() => ({} as Record<number, string>)),
+			askOnce(`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1', fresh: '0' })}`)
+				.then((r) => (r.ok ? r.json() : []) as Promise<{ season: number; episode: number; pct: number }[]>)
+				.catch(() => [] as { season: number; episode: number; pct: number }[]),
+			from
+				? askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`, { keepFor: A_WHILE })
+						.then((r) => (r.ok ? r.json() : null))
+						.then((answer: { episodes?: Episode[] } | null) => answer?.episodes ?? [])
+						.catch(() => [] as Episode[])
+				: Promise.resolve([] as Episode[])
+		]);
 		const offset = whole ? before : 0;
 		const out: Episode[] = eps.map((e) => {
 			const theirs = tmdb.find((t) => t.episode === e.episode + offset && (!e.name || t.name === e.name));
@@ -377,7 +382,7 @@
 		loading = true;
 		const got = list
 			? playerSeason(list, wanted)
-			: fetch(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(wanted), title: untrack(() => playTitle) })}`)
+			: askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(wanted), title: untrack(() => playTitle) })}`, { keepFor: A_WHILE })
 					.then((r) => r.json())
 					.then((answer) => ((answer.episodes ?? []) as Episode[]).map((ep) => (missing ? { ...ep, missing } : ep)));
 		got
@@ -392,6 +397,60 @@
 			});
 		return () => (stale = true);
 	});
+
+	/* An anime's filler and recaps, marked on their pictures (episodeMarks.ts). */
+	let marks = $state<Map<number, 'filler' | 'recap'>>(new Map());
+	$effect(() => {
+		const eps = episodes;
+		const wanted = season;
+		marks = new Map();
+		if (!anime || wanted < 1 || !eps.length || loading) return;
+		let stale = false;
+		const before = untrack(() => listed.filter((s) => s.number > 0 && s.number < wanted).reduce((sum, s) => sum + s.count, 0));
+		fillerIn(untrack(() => playTitle), untrack(() => playYear), before, eps.map(({ episode, airDate }) => ({ episode, airDate })))
+			.then((found) => {
+				if (!stale) marks = found;
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
+
+	/**
+	 * What's left of a show being watched: "12 episodes left · about 9 h". The season being watched
+	 * is the one shown at first and the last one is asked for; both stay known when another is opened.
+	 */
+	let known = $state.raw<Map<number, Episode[]>>(new Map());
+	$effect(() => {
+		void show;
+		void playerList;
+		known = new Map();
+	});
+	$effect(() => {
+		const eps = episodes;
+		if (loading || !eps.length || season < 1) return;
+		untrack(() => (known = new Map(known).set(season, eps)));
+	});
+	const lastSeason = $derived(listed.filter((s) => s.number > 0).at(-1)?.number ?? 0);
+	$effect(() => {
+		const base = show;
+		const list = playerList;
+		const last = lastSeason;
+		// (Only once there's a place in it, and its own season is here.)
+		if (!base || !continuing || holding || continuing.season < 1 || last < 1 || !known.has(continuing.season) || known.has(last)) return;
+		let stale = false;
+		const got = list
+			? playerSeason(list, last)
+			: askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base.showId), season: String(last), title: untrack(() => playTitle) })}`, { keepFor: A_WHILE })
+					.then((r) => r.json())
+					.then((answer) => (answer.episodes ?? []) as Episode[]);
+		got
+			.then((eps) => {
+				if (!stale) known = new Map(known).set(last, eps);
+			})
+			.catch(() => {});
+		return () => (stale = true);
+	});
+	const left = $derived(continuing && continuing.season > 0 && !finishedEntry ? leftOf(continuing, listed, known) : null);
 
 	// The episode being watched, scrolled into view along the row.
 	$effect(() => {
@@ -493,13 +552,19 @@
 	<section class="episodes">
 		<div class="head">
 			<h2 class="label">Episodes</h2>
+			{#if left}
+				<p class="left">
+					<span>{left.episodes === 1 ? '1 episode left' : `${left.episodes.toLocaleString()} episodes left`}</span>
+					{#if left.minutes}<span>about {roughly(left.minutes)}</span>{/if}
+				</p>
+			{/if}
 			{#if episodes.length + (season === 0 ? films.length : 0) > 4}
 				<span class="arrows">
 					<button type="button" class="arrow" aria-label="Earlier episodes" onclick={() => scrollBy(-1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+						<Icon name="chevron-left" />
 					</button>
 					<button type="button" class="arrow" aria-label="Later episodes" onclick={() => scrollBy(1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+						<Icon name="chevron-right" />
 					</button>
 				</span>
 			{/if}
@@ -538,7 +603,7 @@
 						>
 							<span class="still">
 								{#if film.backdrop ?? film.poster}<img class:poster={!film.backdrop} src={film.backdrop ?? film.poster} alt="" loading="lazy" />{/if}
-								<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+								<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 							</span>
 							<span class="name" data-no-translate>{film.title}</span>
 							<span class="meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
@@ -559,7 +624,8 @@
 							>
 								<span class="still">
 									{#if ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
-									<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+									{#if marks.has(ep.episode)}<span class="mark">{marks.get(ep.episode) === 'filler' ? 'Filler' : 'Recap'}</span>{/if}
+									<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 									{#if ep.progress > 0}
 										<span class="bar"><span class="fill" style:width="{Math.max(4, ep.progress * 100)}%"></span></span>
 									{/if}
@@ -593,7 +659,7 @@
 									<span class="still extra-still">
 										{#if extra.film.backdrop ?? extra.film.poster}<img class:poster={!extra.film.backdrop} src={extra.film.backdrop ?? extra.film.poster} alt="" loading="lazy" />{/if}
 										<span class="extra-badge">Movie</span>
-										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+										<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 										{#if extra.film.watched}
 											<span class="bar"><span class="fill" style:width="100%"></span></span>
 										{/if}
@@ -621,7 +687,7 @@
 									<span class="still extra-still">
 										{#if extra.ep.still}<img src={extra.ep.still} alt="" loading="lazy" />{/if}
 										<span class="extra-badge">Special</span>
-										<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" /></svg></span>
+										<span class="play" aria-hidden="true"><Icon name="play" filled /></span>
 									</span>
 									<span class="name" data-no-translate>{extra.ep.name}</span>
 									<span class="meta extra-meta">OVA / Special · {extra.yearLabel}</span>
@@ -649,12 +715,20 @@
 	}
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		color: var(--ink-faint);
 		margin: 0;
+	}
+	.left {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 12px;
+		margin: 0 auto 0 14px;
+		font-size: var(--text-sm);
+		color: var(--ink-soft);
 	}
 	.arrows {
 		display: flex;
@@ -676,7 +750,7 @@
 		border-color: var(--accent);
 		color: var(--ink);
 	}
-	.arrow svg {
+	.arrow :global(svg) {
 		width: 16px;
 		height: 16px;
 		fill: none;
@@ -706,11 +780,24 @@
 		border-radius: 5px;
 		background: color-mix(in srgb, var(--accent) 88%, #000);
 		color: #fff;
-		font-size: 0.66rem;
+		font-size: var(--text-2xs);
 		font-weight: 700;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+	}
+	/* Filler or a recap: plainer than a film's badge, it's there to be passed over. */
+	.mark {
+		position: absolute;
+		top: 7px;
+		left: 7px;
+		z-index: 2;
+		padding: 2px 7px;
+		border-radius: 5px;
+		background: rgb(0 0 0 / 74%);
+		color: #fff;
+		font-size: var(--text-2xs);
+		font-weight: 600;
 	}
 	.extra-meta {
 		color: var(--accent);
@@ -723,7 +810,7 @@
 		border-radius: 999px;
 		padding: 4px 12px;
 		font: inherit;
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 	.chip:hover {
@@ -795,7 +882,7 @@
 		opacity: 0;
 		transition: opacity 0.14s ease;
 	}
-	.play svg {
+	.play :global(svg) {
 		width: 18px;
 		height: 18px;
 		fill: #fff;
@@ -818,7 +905,7 @@
 		background: var(--accent);
 	}
 	.name {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		line-height: 1.3;
 		display: -webkit-box;
@@ -828,7 +915,7 @@
 		overflow: hidden;
 	}
 	.meta {
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
 	.next-label {
@@ -839,7 +926,7 @@
 		opacity: 0.55;
 	}
 	.airs {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		padding: 0 10px;
 		text-align: center;
@@ -853,7 +940,7 @@
 		color: #fff;
 	}
 	.note {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 </style>

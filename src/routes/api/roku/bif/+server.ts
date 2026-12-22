@@ -52,7 +52,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		if (stream?.url) {
 			const address = new URL(stream.url, url.origin);
 			// Showbox's own video server wants Febbox's Referer.
-			const headers = address.pathname.startsWith('/api/') ? forward : { ...forward, Referer: 'https://www.febbox.com/' };
+			const headers = address.pathname.startsWith('/api/') ? forward : { ...forward, Referer: 'https://www.febcloud.com/' };
 			length = await playlistLength(address.href, headers);
 		}
 		if (length > 0) lengths.set(copy, length);

@@ -73,7 +73,7 @@
 	@media (min-width: 760px) { .withTrailer:has(.synopsis) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } }
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -83,7 +83,7 @@
 
 	.tagline {
 		font-family: var(--display);
-		font-size: 1.02rem;
+		font-size: var(--text-lg);
 		color: var(--ink-soft);
 		font-style: italic;
 		margin: 0 0 8px;
@@ -107,7 +107,7 @@
 		background: none;
 		border: none;
 		padding: 4px 0 0;
-		font-size: 0.83rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--accent);
 		cursor: pointer;

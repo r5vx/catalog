@@ -775,6 +775,8 @@ function appLookOf(s: Settings, account: string, profile?: number) {
 		accent: /^#[0-9a-f]{6}$/i.test(s.accentColor ?? '') ? s.accentColor : DEFAULT_ACCENT,
 		...(s.theme === 'custom' ? { customTheme: readCustomTheme(s.customTheme) } : {}),
 		look: shareLook(readLook(s.look)),
+		titleBar: s.titleBar !== '0',
+		...(s.titleBarColor && /^#[0-9a-f]{6}$/i.test(s.titleBarColor) ? { titleBarColor: s.titleBarColor.toLowerCase() } : {}),
 		...(background && backgroundRev ? { background: { rev: backgroundRev, dim: background.dim, blur: background.blur, fit: background.fit } } : {}),
 		logo: { kind: logo.kind, words: logo.kind === 'words' ? logo.words : '', dot: logo.dot, size: logo.size, x: logo.x, y: logo.y, ...(logoRev ? { rev: logoRev } : {}) }
 	};

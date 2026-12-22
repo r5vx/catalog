@@ -33,7 +33,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const testFid = fid || 2605967;
 	const testKey = shareKey || 'ST1Be39T';
 
-	const testFetch = await electronFetch('https://www.febbox.com/file/player', {
+	const testFetch = await electronFetch('https://www.febcloud.com/file/player', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: `fid=${testFid}&share_key=${testKey}`
@@ -61,8 +61,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			try {
 				const probe = await fetch(stream.url, {
 					headers: {
-						Referer: 'https://www.febbox.com/',
-						Origin: 'https://www.febbox.com'
+						Referer: 'https://www.febcloud.com/',
+						Origin: 'https://www.febcloud.com'
 					},
 					signal: AbortSignal.timeout(8000)
 				});
@@ -81,7 +81,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		}
 	}
 
-	const whoami = await electronFetch('https://www.febbox.com/console/user_info');
+	const whoami = await electronFetch('https://www.febcloud.com/console/user_info');
 	info.userInfo = {
 		status: whoami.status,
 		error: whoami.error || null,

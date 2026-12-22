@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { appleMobile, catalogDesktop, videoFromShare, youtubePage } from '$lib/youtubeDevice';
 	import { discordPlayback, type DiscordActivity } from '$lib/discordPresence.svelte';
 	import { youtubeCaptionId, youtubeCaptionOptions } from '$lib/youtubeCaptionOptions';
@@ -17,8 +18,11 @@
 	import { p, pRandom } from '$lib/altText';
 	import { nativeCopy, automaticEpisodeBudget, episodeChecks, matchesEpisodeCheck, episodeFailure, mergeLateEpisodes, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { bestMeasuredMovie, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isImaxCopy, matchesAudio, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
+	import { bestMeasuredMovie, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, showsCuts, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isImaxCopy, matchesAudio, pickFile, playableHere, PREFERRED_QUALITY } from '$lib/watch';
+	import { cappedStartLevel } from '$lib/hlsStart';
 	import { isTv, tvPlayer } from '$lib/tv';
+	import { askOnce, A_WHILE } from '$lib/askOnce';
+	import { SLEEP_MINUTES, setSleep, sleepingPlayer, sleepSoon, sleepTimer } from '$lib/sleepTimer.svelte';
 	import { together, attachTogether, rejoinKeptRoom, nowPlaying, holdRoom, playerClosed, roomPaused } from '$lib/watchTogether.svelte';
 	import { matchTvFrameRate } from '$lib/tvFrameRate';
 	import { tvPlaybackFacts } from '$lib/tvPlayback';
@@ -325,7 +329,7 @@
 
 	/** Another source's English dub (Aniwave's "Dub"). */
 	const isDub = (f: { audio?: string }) => f.audio === 'English';
-	/** This profile's dub language (Settings → Language), as copies name it ("Spanish"): its dubbed copies go first. '' = original. */
+	/** Catalog's language (Settings → Language), as copies name it ("Spanish"): it comes first, English next, then original. */
 	let profileAudio = $state('');
 	/** This profile's subtitle language ("Hindi"; Settings → Language), and whether they turn on by themselves when the audio isn't it. */
 	let profileSubtitle = $state('English');
@@ -416,9 +420,12 @@
 		return isAnime ? { key: 'default', label: 'Other sources', order: 4 } : { key: 'lang:English', label: 'English audio', order: 2 };
 	}
 
+	/** Qualities from different sources say "1080P" or "1080p"; show them all as "1080p". */
+	const qualityText = (q?: string) => (q || 'HD').replace(/^(\d+)\s*P$/i, '$1p');
+
 	function fileRowLabel(f: FileOption, grouped: boolean): string {
 		if (grouped && f.audio) {
-			const parts = [f.quality || 'HD'];
+			const parts = [qualityText(f.quality)];
 			if (f.burnedIn) parts.push('burned-in subs');
 			if (f.size) parts.push(f.size);
 			return parts.join(' · ');
@@ -460,7 +467,8 @@
 		if (f.audio === 'English') return 'English dub';
 		if (f.audio) return f.burnedIn ? `${f.audio} audio · burned-in subs` : `${f.audio} audio`;
 		const sound = soundLabel(f);
-		const plain = f.hevc ? `${f.quality} · HEVC` : f.size ? `${f.quality} · ${f.size}` : f.quality;
+		const quality = qualityText(f.quality);
+		const plain = f.hevc ? `${quality} · HEVC` : f.size ? `${quality} · ${f.size}` : quality;
 		return sound ? `${plain} · ${sound}` : plain;
 	}
 
@@ -1170,10 +1178,14 @@
 		const confirmed = files.filter(f => !f.unverifiedAudio || recentLink(f) === true);
 		if (confirmed.length) files = confirmed;
 		const inLanguage = files.filter(isLanguageDub);
-		if (inLanguage.length) {
-			const preferred = pickFile(inLanguage, preferredQuality, profileAudio, eligible1080, movie);
+		const englishFallback = !inLanguage.length && profileAudio !== 'English'
+			? files.filter((f) => matchesAudio(f, 'English'))
+			: [];
+		const audioFirst = inLanguage.length ? inLanguage : englishFallback;
+		if (audioFirst.length) {
+			const preferred = pickFile(audioFirst, preferredQuality, inLanguage.length ? profileAudio : 'English', eligible1080, movie);
 			return preferred && movie && !kept && preferredQuality === '1080p'
-				? bestMeasuredMovie(preferred, inLanguage.filter(eligible1080), copySharp) : preferred;
+				? bestMeasuredMovie(preferred, audioFirst.filter(eligible1080), copySharp) : preferred;
 		}
 		files = ordinaryCopies(files);
 		// Prefer an instant copy on resume when AllAnime may require verification.
@@ -1686,8 +1698,10 @@
 	type SubLook = { box: boolean; size: string; bold: boolean; styled: boolean };
 	let subLook = $state<SubLook>({ box: true, size: 'normal', bold: false, styled: true });
 	try {
-		const kept = JSON.parse(localStorage.getItem(SUB_LOOK) ?? 'null');
-		if (kept && typeof kept.box === 'boolean' && SUB_SIZES.some((s) => s.key === kept.size)) subLook = { ...subLook, ...kept };
+		const kept = JSON.parse(localStorage.getItem(SUB_LOOK) ?? 'null') as Partial<SubLook> | null;
+		if (kept && typeof kept.box === 'boolean' && kept.size !== undefined && SUB_SIZES.some((s) => s.key === kept.size)) {
+			subLook = { box: kept.box, size: kept.size, bold: kept.bold === true, styled: kept.styled !== false };
+		}
 	} catch {}
 	function setSubLook(change: Partial<SubLook>) {
 		subLook = { ...subLook, ...change };
@@ -1796,7 +1810,11 @@
 	let addingToLibrary = $state(false);
 	let watchedEpisodeMap = $state<Map<string, number>>(new Map());
 	let autoplayNext = $state(false);
+	/** Paused by the sleep timer: says so until it's played again. */
+	let slept = $state(false);
 	let autoplayFired = false;
+	/** Autoplay, unless the sleep timer stops at the end of this episode. */
+	const goesOn = $derived(autoplayNext && !sleepTimer.atEnd && !slept);
 	let skipResume = false;
 	/** Opened with Start over (`over=1`, the TV's title page): the first video plays from its start, with its subtitles kept. */
 	let startOver = startParams.get('over') === '1';
@@ -2027,6 +2045,8 @@
 	});
 
 	const hasCuts = $derived(showType === 'movie' && currentFiles.some(f => cutOf(f)));
+	/** Cut names (Theatrical, Extended...) only when the copies really include more than one cut. */
+	const cutLabels = $derived(showType === 'movie' && showsCuts(currentFiles));
 	let inCinemas = $state(false);
 	const cameraWarning = $derived(showType === 'movie' && !sportsMode && movieWarning(currentFiles, inCinemas));
 	function canReplaceCut(before: FileOption, next: FileOption) {
@@ -2410,7 +2430,7 @@
 	}
 	const storyOver = $derived(duration > 0 && pastStory(currentTime, duration));
 	const countdown = $derived(
-		isTv() && autoplayNext && nextEp && advanceAt - currentTime <= 30 ? Math.max(0, Math.ceil(advanceAt - currentTime)) : null
+		isTv() && goesOn && nextEp && advanceAt - currentTime <= 30 ? Math.max(0, Math.ceil(advanceAt - currentTime)) : null
 	);
 	const upcomingEp = $derived(showType === 'tv' ? nextEpisode() : null);
 
@@ -3959,9 +3979,14 @@
 	let pipVideo: HTMLVideoElement | null = null;
 	let pipCtx: CanvasRenderingContext2D | null = null;
 	let pipAnimFrame: number | null = null;
+	let pipStream: MediaStream | null = null;
+	let pipNative: HTMLVideoElement | null = null;
+	let pipRun = 0;
+	let pipOpening = $state(false);
 
 	function drawPiPFrame() {
 		if (!pipCanvas || !pipCtx || !videoEl) return;
+		try {
 		const vw = videoEl.videoWidth || 1280;
 		const vh = videoEl.videoHeight || 720;
 		if (pipCanvas.width !== vw) pipCanvas.width = vw;
@@ -3977,7 +4002,7 @@
 
 		if (subtitlesOn && !oldPicture) {
 			const subs = subsAt(subTimeAt(videoEl.currentTime || 0));
-			const text = plainSubText(subs.bottom || subs.top);
+			const text = [plainSubText(subs.top), plainSubText(subs.bottom)].filter(Boolean).join('\n');
 			if (text) {
 				const lines = text.split('\n');
 				const fontSize = Math.round(vh * 0.04);
@@ -3996,7 +4021,8 @@
 				const r = Math.round(fontSize * 0.28);
 				pipCtx.fillStyle = 'rgba(0,0,0,0.5)';
 				pipCtx.beginPath();
-				pipCtx.roundRect(boxX, boxY, boxW, boxH, r);
+				if (typeof pipCtx.roundRect === 'function') pipCtx.roundRect(boxX, boxY, boxW, boxH, r);
+				else pipCtx.rect(boxX, boxY, boxW, boxH);
 				pipCtx.fill();
 				pipCtx.fillStyle = '#fff';
 				pipCtx.shadowColor = 'rgba(0,0,0,0.9)';
@@ -4008,7 +4034,12 @@
 				pipCtx.shadowBlur = 0;
 			}
 		}
-		pipAnimFrame = requestAnimationFrame(drawPiPFrame);
+			pipAnimFrame = requestAnimationFrame(drawPiPFrame);
+		} catch (err) {
+			console.error('PiP drawing failed:', err);
+			if (pipVideo && document.pictureInPictureElement === pipVideo) void document.exitPictureInPicture().catch(() => {});
+			cleanupPiP();
+		}
 	}
 
 	/*
@@ -4021,12 +4052,14 @@
 	function onPiPPause() {
 		if (!videoEl || videoEl.paused) return;
 		userPaused = true;
+		loadPaused = true;
 		videoEl.pause();
 	}
 
 	function onPiPPlay() {
 		if (!videoEl || !videoEl.paused || oldPicture) return;
 		userPaused = false;
+		loadPaused = false;
 		videoEl.play().catch(() => {});
 	}
 
@@ -4034,8 +4067,9 @@
 	function watchAddress(extra: Record<string, string>, episode = activeEpisode, fid = activeFileFid): string {
 		// A replay or live channel keeps its own address (its id): rebuilt as a title, the mini player
 		// played it as a film and saved a second "Movie" row beside the replay's (owner, 2026-11-26).
-		if (replayMode || publisherReplay || liveMode) {
+		if (sportsMode) {
 			const params = new URLSearchParams(startParams);
+			for (const key of ['mini', 'handoff', 'place', 'height']) params.delete(key);
 			for (const [key, value] of Object.entries(extra)) params.set(key, value);
 			return `/watch?${params}`;
 		}
@@ -4222,6 +4256,7 @@
 		// It went on to another episode, or another copy: this page opens that one.
 		const episode = back?.season ? episodes.find((e) => e.season === back.season && e.episode === back.episode) : activeEpisode;
 		if ((episode && episode !== activeEpisode) || differentMiniCopy(back)) {
+			if (away && !back?.reopen) return true;
 			const place: Record<string, string> = episode && episode !== activeEpisode ? {} : back?.at ? { place: String(Math.floor(back.at * 10) / 10) } : {};
 			location.href = showType === 'movie' && back?.path?.startsWith('/watch?')
 				? back.path : watchAddress(place, episode ?? activeEpisode, back?.fid || activeFileFid);
@@ -4365,6 +4400,8 @@
 		return () => clearTimeout(timer);
 	});
 	onDestroy(() => {
+		pipRun++;
+		cleanupPiP();
 		if (typeof window !== 'undefined') for (const name of Object.keys(miniCalls)) delete (window as unknown as Record<string, unknown>)[name];
 	});
 
@@ -4389,7 +4426,10 @@
 
 	function cleanupPiP() {
 		setPiPActions(false);
-		if (pipAnimFrame) { cancelAnimationFrame(pipAnimFrame); pipAnimFrame = null; }
+		if (pipAnimFrame !== null) { cancelAnimationFrame(pipAnimFrame); pipAnimFrame = null; }
+		const native = pipNative;
+		pipNative = null;
+		if (native && document.pictureInPictureElement === native) void document.exitPictureInPicture().catch(() => {});
 		if (pipVideo) {
 			pipVideo.removeEventListener('leavepictureinpicture', cleanupPiP);
 			pipVideo.removeEventListener('pause', onPiPPause);
@@ -4399,59 +4439,91 @@
 			pipVideo.remove();
 			pipVideo = null;
 		}
-		pipCanvas = null;
-		pipCtx = null;
-		inPiP = false;
-	}
-
-	async function togglePiP() {
-		if (!videoEl) return;
-		if (!inPiP && inDesktopApp && !miniMode && (await openMiniPlayer())) return;
-		try {
-			if (inPiP) {
-				if (document.pictureInPictureElement) await document.exitPictureInPicture();
-				cleanupPiP();
-				return;
+		pipStream?.getTracks().forEach((track) => track.stop());
+		pipStream = null;
+			pipCanvas = null;
+			pipCtx = null;
+			inPiP = false;
+			if (away) {
+				playOnReturn = false;
+				if (videoEl && !videoEl.paused) {
+					userPaused = true;
+					loadPaused = true;
+					videoEl.pause();
+				}
 			}
+		}
+
+async function togglePiP() {
+		if (!videoEl || pipOpening) return;
+		const source = videoEl;
+		if (inPiP) {
+			++pipRun;
+			pipOpening = true;
+			try {
+				if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});
+			} finally {
+				cleanupPiP();
+				pipOpening = false;
+			}
+			return;
+		}
+
+		pipOpening = true;
+		const run = ++pipRun;
+		try {
+			if (inDesktopApp && !miniMode && (await openMiniPlayer())) return;
+			if (run !== pipRun) return;
 
 			const canvas = document.createElement('canvas');
-			const vw = videoEl.videoWidth || 1280;
-			const vh = videoEl.videoHeight || 720;
+			const vw = source.videoWidth || 1280;
+			const vh = source.videoHeight || 720;
 			canvas.width = vw;
 			canvas.height = vh;
 			const ctx = canvas.getContext('2d');
 			if (!ctx) return;
 
-			ctx.drawImage(videoEl, 0, 0, vw, vh);
-			const stream = canvas.captureStream(30);
-
 			pipCanvas = canvas;
 			pipCtx = ctx;
 			drawPiPFrame();
 
+			const stream = canvas.captureStream(30);
+			pipStream = stream;
 			const pv = document.createElement('video');
-			pv.srcObject = stream;
+			pv.playsInline = true;
 			pv.muted = true;
 			pv.style.cssText = 'position:fixed;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
 			document.body.appendChild(pv);
 			pipVideo = pv;
+			pv.srcObject = stream;
 			await pv.play();
-
+			if (run !== pipRun) return;
 			pv.addEventListener('leavepictureinpicture', cleanupPiP);
 			await pv.requestPictureInPicture();
+			if (run !== pipRun || document.pictureInPictureElement !== pv) return;
 			inPiP = true;
 			pv.addEventListener('pause', onPiPPause);
 			pv.addEventListener('play', onPiPPlay);
-			if (videoEl.paused) pv.pause();
+			if (source.paused) pv.pause();
 			setPiPActions(true);
 		} catch (err) {
+			if (run !== pipRun) return;
 			console.error('PiP failed:', err);
 			cleanupPiP();
 			try {
-				await videoEl.requestPictureInPicture();
+				await source.requestPictureInPicture();
+				if (run !== pipRun) {
+					if (document.pictureInPictureElement === source) await document.exitPictureInPicture().catch(() => {});
+					return;
+				}
+				if (document.pictureInPictureElement !== source) return;
+				pipNative = source;
 				inPiP = true;
-				videoEl.addEventListener('leavepictureinpicture', () => (inPiP = false), { once: true });
+				setPiPActions(true);
+				source.addEventListener('leavepictureinpicture', () => { if (pipNative === source) cleanupPiP(); }, { once: true });
 			} catch {}
+		} finally {
+			if (run === pipRun) pipOpening = false;
 		}
 	}
 
@@ -4850,7 +4922,7 @@
 
 	// Ten seconds into the closing credits, on to the next episode (unless it's paused).
 	$effect(() => {
-		if (!tvMode || !autoplayNext || !nextEp || creditsStart === null || autoplayFired || loadingEpisode || !playing) return;
+		if (!tvMode || !goesOn || !nextEp || creditsStart === null || autoplayFired || loadingEpisode || !playing) return;
 		if (currentTime >= advanceAt - 0.25) {
 			autoplayFired = true;
 			playEpisode(nextEp);
@@ -4999,6 +5071,12 @@
 	function handleKeyDown(e: KeyboardEvent) {
 		if (away) return;
 		if (!streamUrl) return;
+		// (Before the input check below: the dialog's quality choices are inputs, and hold the focus.)
+		if (e.key === 'Escape' && showDownloadMenu) {
+			e.preventDefault();
+			showDownloadMenu = false;
+			return;
+		}
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		if ((tvMode || padActive()) && tvKey(e)) return;
 		if (e.key === 'Escape') {
@@ -5649,7 +5727,7 @@
 		// stood at 0:00 through fresh link after fresh link. A TV's pieces come over Wi-Fi: longer.)
 		if (away || !hasStreamForStartup || !file || problem || sportsMode || downloadMode) return;
 		const name = file.source ?? 'Showbox';
-		const patience = name === 'Vidfast' ? 25_000 : isTv() ? 45_000 : 30_000;
+		const patience = name === 'Vidfast' ? 25_000 : name === 'Animegg' ? 45_000 : isTv() ? 45_000 : 30_000;
 		let since = performance.now();
 		const timer = setInterval(() => {
 			if (streamHasPlayed && streamHasFrame) { clearInterval(timer); return; }
@@ -5665,6 +5743,40 @@
 				stalledOut = true;
 			});
 		}, 1000);
+		return () => clearInterval(timer);
+	});
+
+	/*
+	 * Live: a channel whose playlist opened but whose pieces never make a picture (OnDemand's Server
+	 * 1 for NFL Network refused every piece, 2026-12-21) is moved on to the next of the game's
+	 * channels after eight seconds, and one whose playlist itself doesn't arrive in 30 s after that.
+	 * hls.js didn't always call the error fatal (a channel switched to from the menu sat on the
+	 * loading spinner for 20 s), and the next channel plays instead of waiting for the spinner.
+	 */
+	$effect(() => {
+		if (!liveMode || !streamUrl) return;
+		const url = streamUrl;
+		const channel = liveNow.id;
+		let manifestSeenAt = 0;
+		const started = Date.now();
+		const timer = setInterval(() => {
+			if (streamUrl !== url || liveNow.id !== channel) return;
+			if (userPaused || document.hidden) return;
+			if ((videoEl?.currentTime ?? 0) > 0.25 || streamHasPlayed) { clearInterval(timer); return; }
+			const ready = Boolean(hlsInstance && hlsInstance.levels?.length);
+			if (ready && !manifestSeenAt) manifestSeenAt = Date.now();
+			if (manifestSeenAt && Date.now() - manifestSeenAt > 8000) {
+				clearInterval(timer);
+				notePlayerEvent(`live channel ${liveNow.name || liveNow.id} showed no picture after its playlist loaded: trying the next channel`);
+				refreshStream();
+				return;
+			}
+			if (!manifestSeenAt && Date.now() - started > 30_000) {
+				clearInterval(timer);
+				notePlayerEvent(`live channel ${liveNow.name || liveNow.id} gave no playlist in 30 s: trying the next channel`);
+				refreshStream();
+			}
+		}, 500);
 		return () => clearInterval(timer);
 	});
 
@@ -5703,7 +5815,11 @@
 				tellChannel(false);
 				// A game on other channels too: the next of them, by itself, before saying it won't play.
 				liveTried.add(liveNow.id);
-				const next = liveGame ? channelsBestFirst(liveGame).find((c) => !liveTried.has(c.id)) : null;
+				let next = liveGame ? channelsBestFirst(liveGame).find((c) => !liveTried.has(c.id)) : null;
+				if (liveMode && !next && !liveGame && startParams.get('game')) {
+					await loadLiveGame();
+					next = liveGame ? channelsBestFirst(liveGame).find((c) => !liveTried.has(c.id)) : null;
+				}
 				if (liveMode && next) {
 					notePlayerEvent(`channel ${liveNow.name || liveNow.id} wouldn't play: trying ${next.name}`);
 					showQualityToast(`Trying ${next.name}…`);
@@ -5777,6 +5893,8 @@
 			liveRestarts = 0;
 			stalledOut = false;
 			problem = '';
+			liveTried.clear();
+			if (liveMode && !liveGame) void loadLiveGame();
 			streamNonce++;
 			return;
 		}
@@ -5968,7 +6086,16 @@
 		showControls = true;
 		saveProgress();
 		askForRating();
+		const stopHere = sleepTimer.atEnd;
+		if (stopHere) {
+			setSleep(0);
+			goToSleep();
+		}
 		const next = nextEpisode();
+		if (showType === 'tv' && !next) {
+			void autosyncFinished();
+			noteCaughtUp();
+		}
 		if (showType === 'tv' && next) {
 			const baseTitle = videoTitle.replace(/ S\d+E\d+$/, '');
 			const payload = JSON.stringify({
@@ -5980,7 +6107,7 @@
 			});
 			navigator.sendBeacon(progressEndpoint, new Blob([payload], { type: 'application/json' }));
 			// Only once the last frame has played — firing early cut off endings.
-			if (autoplayNext && !autoplayFired && !loadingEpisode) {
+			if (autoplayNext && !stopHere && !autoplayFired && !loadingEpisode) {
 				autoplayFired = true;
 				playEpisode(next);
 			}
@@ -6513,8 +6640,8 @@
 			return;
 		}
 		if (currentTime >= 60) autosyncEpisode();
-		if (duration > 0 && currentTime >= duration - Math.min(120, duration * 0.1)) {
-			autosyncFinished();
+		if (storyOver || (duration > 0 && currentTime >= duration - Math.min(120, duration * 0.1))) {
+			void autosyncFinished();
 			noteCaughtUp();
 		}
 		if (storyOver) filmFinished();
@@ -6702,6 +6829,10 @@
 		// Only when the player itself is left (kept hidden, every other page's navigation passes by).
 		if (away) return;
 		fetch('/api/watch/stream', { method: 'DELETE', keepalive: true }).catch(() => {});
+		if (showType === 'tv' && storyOver) {
+			void autosyncFinished();
+			noteCaughtUp();
+		}
 		if (tvMode) saveProgressLeaving();
 		else saveProgressSync();
 		offerRatingOnLeaving();
@@ -6964,6 +7095,8 @@
 		if (storyDuring(seg)) return;
 		const next = nextEpisode();
 		if (seg.type === 'credits' && seg.end >= duration - 20 && next && playable(next)) {
+			// (The sleep timer stops here: the credits play out, and it pauses at the end.)
+			if (sleepTimer.atEnd) return;
 			showQualityToast('Skipped the credits');
 			playEpisode(next);
 			return;
@@ -6971,6 +7104,25 @@
 		showQualityToast(seg.type === 'intro' ? 'Skipped the intro' : seg.type === 'recap' ? 'Skipped the recap' : 'Skipped the credits');
 		skipSegment(seg);
 	}
+
+	/* ------------------------------------------------------------ the sleep timer (sleepTimer.svelte.ts) */
+
+	function goToSleep() {
+		// As if paused by hand: nothing that reloads the video or fetches the next one starts it again.
+		userPaused = true;
+		loadPaused = true;
+		slept = true;
+		videoEl?.pause();
+		showControls = true;
+		notePlayerEvent('paused by the sleep timer');
+	}
+	onMount(() => (sportsMode ? undefined : sleepingPlayer(goToSleep)));
+	$effect(() => {
+		if (playing) slept = false;
+	});
+	$effect(() => {
+		if (together.code) untrack(() => setSleep(0));
+	});
 
 	/*
 	 * Autosync keeps the library up to date as you watch a show:
@@ -7074,7 +7226,8 @@
 			const answer = await fetch('/api/entries', {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id: libraryEntryId, action: 'finished_show' })
+				body: JSON.stringify({ id: libraryEntryId, action: 'finished_show' }),
+				keepalive: true
 			}).then((r) => (r.ok ? r.json() : null));
 			if (answer?.status) libraryEntryStatus = answer.status;
 		} catch {}
@@ -7098,6 +7251,7 @@
 		fetch('/api/watch/caught-up', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
+			keepalive: true,
 			body: JSON.stringify({ title, year: lastResolveArgs?.title === title ? lastResolveArgs.year : '', season: ep.season, episode: ep.episode })
 		}).catch(() => {});
 	}
@@ -7105,9 +7259,12 @@
 	let episodeListWhole = $state(true);
 
 	async function refreshEpisodeSources(args: NonNullable<typeof lastResolveArgs>, pending: string[], tries = 0) {
-		await new Promise((resolve) => setTimeout(resolve, 4000));
+		// Short wait first: the player's provisional list is answered from Showbox's folder while the
+		// full list (other sources) is still being combined; asking again with resume_finish=1 picks
+		// up that same combine as it finishes instead of starting a second lookup.
+		await new Promise((resolve) => setTimeout(resolve, 1200));
 		if (lastResolveArgs !== args) return;
-		const params = new URLSearchParams({ title: args.title, nostream: '1' });
+		const params = new URLSearchParams({ title: args.title, nostream: '1', resume_finish: '1' });
 		if (args.type) params.set('type', args.type);
 		if (args.year) params.set('year', args.year);
 		if (args.tmdb) params.set('tmdb', args.tmdb);
@@ -7473,7 +7630,9 @@
 			// The profile's subtitle language (Settings → Language), when "turn subtitles on when the
 			// audio isn't it" is on and what's heard is another language: the dub playing, else the
 			// title's own language. English ones when there are none in it, if that's on too.
-			const heard = activeFile && isLanguageDub(activeFile) ? profileAudio : (languageFromLabel(originalLanguage)?.name ?? '');
+			const heard = activeFile && isLanguageDub(activeFile) ? profileAudio
+				: activeFile && profileAudio !== 'English' && matchesAudio(activeFile, 'English') ? 'English'
+				: (languageFromLabel(originalLanguage)?.name ?? '');
 			const wantOwn = subtitlesWhenForeign && Boolean(heard) && heard !== profileSubtitle;
 			const own = wantOwn ? orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === profileSubtitle) : [];
 			const ownPick = wantOwn ? (own[0] ?? (subtitlesEnglishToo ? english[0] : undefined)) : undefined;
@@ -7785,7 +7944,8 @@
 		for (let n = 1; n < season; n++) before += lastOf(n);
 		const params = new URLSearchParams({ title, season: String(season), before: String(before), count: String(lastOf(season)), tmdb: String(resolvedTmdbId || '') });
 		try {
-			const resp = await fetch(`/api/watch/episode-names?${params}`);
+			// The episode picker asks for exactly this too: whoever is first, both get the one answer.
+			const resp = await askOnce(`/api/watch/episode-names?${params}`, { keepFor: A_WHILE });
 			if (resp.ok) episodeNames = await resp.json();
 		} catch {}
 	}
@@ -7852,6 +8012,13 @@
 				if (inLanguage !== (hlsInstance?.audioTrack ?? hlsActiveAudio)) switchAudioTrack(inLanguage);
 				return;
 			}
+			if (profileAudio !== 'English') {
+				const english = tracks.findIndex((t) => isEnglishTrack(t));
+				if (english >= 0) {
+					if (english !== (hlsInstance?.audioTrack ?? hlsActiveAudio)) switchAudioTrack(english);
+					return;
+				}
+			}
 		}
 		let match = preferredAudioName
 			? tracks.findIndex((t) => (t.name || t.lang || '').toLowerCase() === preferredAudioName.toLowerCase())
@@ -7888,6 +8055,10 @@
 		tellChannel(false);
 		liveVerdict = { channel: liveNow.id, from: Infinity, told: false };
 		loading = false;
+		// A new channel starts playing, even when it replaces one the viewer had paused (and the
+		// old video's pause while it was swapped out must not count as the viewer pausing this one).
+		userPaused = false;
+		loadPaused = false;
 		liveDelayByHand = false;
 		liveAutoDelay = null;
 		liveCaptions = false;
@@ -7900,13 +8071,14 @@
 		const key = livePluto || String(wanted);
 		const playlist = `/api/live/playlist?ch=${encodeURIComponent(key)}`;
 		if (livePluto) { streamUrl = playlist; return; }
-		// DaddyLive's rebuilt site gives direct MP4 for some channels. Ask first; the same route
-		// redirects to the HLS playlist for channels that still use it.
+		// DaddyLive's rebuilt site gives direct MP4 for some channels, which need a plain <video> URL
+		// rather than hls.js. The probe is capped (the route answers from cache/at 3.5 s and carries
+		// on behind), so a slow hidden-window lookup no longer holds Loading for half a minute.
 		streamUrl = '';
 		loading = true;
 		let direct = false;
 		try {
-			const probe = await fetch(`/api/live/direct?ch=${encodeURIComponent(key)}`, { method: 'HEAD' }).catch(() => null);
+			const probe = await fetch(`/api/live/direct?ch=${encodeURIComponent(key)}`, { method: 'HEAD', signal: AbortSignal.timeout(4500) }).catch(() => null);
 			direct = probe?.status === 200;
 		} catch {}
 		if (liveNow.id !== wanted || livePluto) return;
@@ -7918,8 +8090,8 @@
 	async function loadLiveGame() {
 		const id = startParams.get('game');
 		const [found, kept] = await Promise.all([
-			id ? fetch(`/api/live/game?id=${encodeURIComponent(id)}`).then((r) => r.json()).catch(() => null) : null,
-			fetch('/api/live/saved').then((r) => r.json()).catch(() => null)
+			id ? fetch(`/api/live/game?id=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => null) : null,
+			fetch('/api/live/saved', { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => null)
 		]);
 		liveGame = found?.game ?? null;
 		if (liveGame) videoTitle = liveGame.title;
@@ -8359,10 +8531,14 @@
 		soundBlocked = false;
 		if (!promoted) {
 			videoEl.autoplay = canPlayLoaded(stayPaused);
-			videoEl.pause();
+			// Let the old media go before pausing it (load() already leaves the element paused, at
+			// readyState 0): pause() first fired onpause while the previous picture was still ready,
+			// which set userPaused and left the next live channel sitting paused (switching channels
+			// or failing over to the next one).
 			videoEl.removeAttribute('src');
 			videoEl.removeAttribute('crossorigin');
 			videoEl.load();
+			videoEl.pause();
 		} else {
 			playing = true;
 			currentTime = videoEl.currentTime;
@@ -8415,8 +8591,33 @@
 				...(liveMode
 					? // (One retry each: a channel that isn't on kept the page loading for minutes, 2026-11-15.
 						// Each retry is asked on the channel's next player server, daddylive.ts liveTrouble.)
-						{ manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 40_000, maxLoadTimeMs: 60_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 1, retryDelayMs: 2000, maxRetryDelayMs: 4000 } } } }
+						// (One timeout retry; a network error is fatal at once: the playlist route has
+						// already tried the channel's servers, so the channel itself is off and the next
+						// one of the game's channels should start.)
+						{ manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 25_000, maxLoadTimeMs: 35_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 0, retryDelayMs: 0, maxRetryDelayMs: 0 } } } }
 					: {}),
+				// Live pieces: one quick retry, then the error is fatal so a channel whose video
+				// server refuses its pieces (OnDemand's Server 1 for NFL Network did, 2026-12-21)
+				// moves to the next of the game's channels in a couple of seconds instead of
+				// sitting on the loading spinner for half a minute. Once a channel has played, a
+				// fatal error reloads that channel a few times before leaving it (refreshStream).
+				fragLoadPolicy: liveMode
+					? {
+							default: {
+								maxTimeToFirstByteMs: 8000,
+								maxLoadTimeMs: 30_000,
+								timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
+								errorRetry: { maxNumRetry: 1, retryDelayMs: 300, maxRetryDelayMs: 600 }
+							}
+						}
+					: {
+							default: {
+								maxTimeToFirstByteMs: isTv() ? 12_000 : 5000,
+								maxLoadTimeMs: 120_000,
+								timeoutRetry: { maxNumRetry: 6, retryDelayMs: 0, maxRetryDelayMs: 0 },
+								errorRetry: { maxNumRetry: 4, retryDelayMs: 1000, maxRetryDelayMs: 8000 }
+							}
+						},
 				enableWebVTT: false,
 				enableIMSC1: false,
 				// How far ahead to load. hls.js takes the larger of maxBufferLength and what maxBufferSize
@@ -8440,25 +8641,12 @@
 				liveSyncDurationCount: 3,
 				enableWorker: true,
 				startFragPrefetch: true,
-				// A piece with no answer after 5 s is asked for again (a busy server leaves one
-				// hanging now and then); a slow one that is arriving is never cut off. On a TV, 12 s:
-				// its pieces come through the computer over Wi-Fi, and on a slow one every
-				// first piece was cut off at 5 s and asked again, so House of Guinness never started
-				// (two reports, 2026-11-25).
-				fragLoadPolicy: {
-					default: {
-						maxTimeToFirstByteMs: isTv() ? 12_000 : 5000,
-						maxLoadTimeMs: 120_000,
-						timeoutRetry: { maxNumRetry: 6, retryDelayMs: 0, maxRetryDelayMs: 0 },
-						errorRetry: { maxNumRetry: 4, retryDelayMs: 1000, maxRetryDelayMs: 8000 }
-					}
-				},
 				abrEwmaDefaultEstimate: 50_000_000,
 				// A failed piece leaves the picked quality picked (holdLevel says why).
 				preserveManualLevelOnError: true,
 				xhrSetup: (xhr: XMLHttpRequest) => {
 					xhr.addEventListener('progress', markBytes);
-					try { xhr.setRequestHeader('Referer', 'https://www.febbox.com/'); } catch {}
+					try { xhr.setRequestHeader('Referer', 'https://www.febcloud.com/'); } catch {}
 				}
 			});
 			hls.subtitleDisplay = false;
@@ -8540,7 +8728,7 @@
 					// The mini player: the big player's quality (`height`), when this copy has it.
 					const bigHeight = miniMode ? Number(startParams.get('height')) : 0;
 					const same = bigHeight ? playableLevels.filter((i) => hls.levels[i].height === bigHeight) : [];
-					const best = same.length ? same[same.length - 1] : hd.length ? hd[hd.length - 1] : playableLevels[playableLevels.length - 1];
+					const best = same.length ? same[same.length - 1] : hd.length ? hd[hd.length - 1] : cappedStartLevel(hls.levels, playableLevels, preferredQuality);
 					// Chosen before loading starts: no first piece in another quality to throw away.
 					hls.startLevel = best;
 					holdLevel(hls, best);
@@ -8787,6 +8975,11 @@
 			const source = loadingCopy ? untrack(() => shareOf(loadingCopy)) : '';
 			const relay = crossSite && source && loadingCopy && !isPlaylist(url)
 				? `/api/watch/stream?media=1&share_key=${encodeURIComponent(source)}&fid=${loadingCopy.fid}` : '';
+			// Internet Archive's file answers don't send CORS headers, so a crossOrigin=anonymous
+			// video can wait at readyState 0 instead of failing over. Play Archive files through
+			// Catalog from the start (same-origin, byte ranges kept); if that fails, try it directly.
+			const throughCatalog = crossSite && source.startsWith('archive:') && Boolean(relay);
+			const startedAt = throughCatalog ? relay : url;
 			const current = () => videoEl === video && streamUrl === url;
 			const playPlain = (address: string) => {
 				video.src = address;
@@ -8810,8 +9003,12 @@
 					playPlain(url);
 				};
 				video.addEventListener('error', () => {
-					if (!current() || video.src !== new URL(url, location.href).href || video.readyState > 0) return;
+					if (!current() || video.src !== new URL(startedAt, location.href).href || video.readyState > 0) return;
 					if (!relay) return nativeFallback();
+					if (throughCatalog) {
+						notePlayerEvent('media relay failed; trying Internet Archive directly');
+						return nativeFallback();
+					}
 					notePlayerEvent('direct media refused; retrying through Catalog for audio');
 					video.addEventListener('error', nativeFallback, { once: true, signal: mediaEvents.signal });
 					playPlain(relay);
@@ -8835,7 +9032,7 @@
 					loadAndResumeProgress();
 				}
 			}, { once: true, signal: mediaEvents.signal });
-			playPlain(url);
+			playPlain(startedAt);
 		}
 
 		watchForStall();
@@ -9411,8 +9608,12 @@
 					const finished = finishResumeSources(args, params);
 					await glitchySoon;
 					if (lastResolveArgs !== args || mine !== episodeSwitch || ep !== activeEpisode) return;
-					const preferred = loggedIn && !profileAudio && startFid === null && !keptSource()?.source && !febboxOut()
-						? pickFor(ep.files) : null;
+					// Audio follows Catalog's language automatically now (profileAudio is always set), so
+					// never gate the fast resume shortcut on it. Start the saved Showbox file by ID while
+					// the full episode list and other sources finish loading.
+					const savedCopy = data.resumeFid ? ep.files.find((f) => f.fid === data.resumeFid) : null;
+					const preferred = loggedIn && startFid === null && !keptSource()?.source && !febboxOut()
+						? savedCopy ?? pickFor(ep.files) : null;
 					if (preferred && preferred.fid > 0 && !preferred.source && shareOf(preferred) === data.resumeShareKey &&
 						(!data.resumeFid || preferred.fid === data.resumeFid) &&
 						!lowOnly(preferred.fid) && !isGlitchy(preferred) && !knownEmpty(preferred) && !knownForeign(preferred)) {
@@ -9723,7 +9924,14 @@
 					moveToLanguage();
 					return;
 				}
-				const said = file.source ? cantPlay(file.source, data.debug, 'this one') : 'Could not get that quality.';
+				const gone = !file.source && /No fid|File not found|Share not found|file does not exist|unavailable/i.test(data.debug ?? '');
+				const said = file.source
+					? cantPlay(file.source, data.debug, 'this one')
+					: gone
+						? 'That Showbox copy is no longer available.'
+						: data.debug
+							? cantPlay('Showbox', data.debug, 'that copy')
+							: 'Showbox could not get that copy.';
 				// Something still playing: it carries on, so a passing message, and the stream info
 				// stays about it. (It was a red line that never went, and "7Movies has nothing for
 				// this right now" under Movy's stream info.)
@@ -9757,6 +9965,8 @@
 		if (duration > 0 && currentTime >= duration * 0.9) finishedDownload();
 		const mine = ++episodeSwitch;
 		acceptCopy = null;
+		// (The next one picked after the sleep timer: it plays.)
+		if (slept) slept = userPaused = loadPaused = false;
 		// A skip still settling was for the episode before.
 		clearTimeout(jumpTimer);
 		pendingJump = null;
@@ -9928,7 +10138,7 @@
 	// Waits on the app's word, not popup.closed (Google's sign-in page makes it look closed early).
 	async function loginToFebbox() {
 		const asked = Date.now();
-		const popup = window.open('https://www.febbox.com/login', '_blank');
+		const popup = window.open('https://www.febcloud.com/login', '_blank');
 		if (!popup) {
 			problem = "The sign-in window couldn't be opened";
 			notAFault = problem;
@@ -9979,9 +10189,9 @@
 		untrack(() => {
 			if (hidden) {
 				if (videoEl) videoEl.autoplay = false;
-				if (videoTitle) sayStopped();
+				if (videoTitle && !inPiP) sayStopped();
 				playOnReturn = Boolean(videoEl && !videoEl.paused) || ((loading || resolving || loadingEpisode) && !userPaused);
-				if (videoEl && !videoEl.paused) {
+				if (videoEl && !videoEl.paused && !inPiP) {
 					userPaused = true;
 					videoEl.pause();
 				}
@@ -10050,12 +10260,12 @@
 				if (showFilePicker) void sharpnessForMenu();
 			}}
 		>
-			{activeFile && playingCopy(activeFile) ? [showType === 'movie' ? movieCopyLabel(activeFile, hasCuts, inCinemas) : '', fileLabel(activeFile), sourceLabel(activeFile)].filter(Boolean).join(' · ') : 'Sources'}
-			<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+			{activeFile && playingCopy(activeFile) ? [showType === 'movie' ? movieCopyLabel(activeFile, cutLabels, inCinemas) : '', fileLabel(activeFile), sourceLabel(activeFile)].filter(Boolean).join(' · ') : 'Sources'}
+			<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 		</button>
 		{#if showFilePicker}
 			<div class="popup popup-files" use:fitOnScreen={0.55}>
-				{#if cameraWarning}<p role="status">{cameraWarning}</p>{/if}
+				{#if cameraWarning}<p class="file-warning" role="status">{cameraWarning}</p>{/if}
 				{#each groupedFiles as group, gi (group.key)}
 					<p class="popup-label" class:popup-group-sep={gi > 0}>{groupedFiles.length > 1 ? group.label : 'Sources'}</p>
 					{#each group.files as f (copyId(f))}
@@ -10070,7 +10280,7 @@
 						>
 							{#if playingCopy(f)}<span class="popup-check">&#10003;</span>{/if}
 							<span class="sub-name-row">
-								<span class="sub-name-text">{[showType === 'movie' ? movieCopyLabel(f, hasCuts, inCinemas) : '', fileRowLabel(f, groupedFiles.length > 1)].filter(Boolean).join(' · ')}{#if knownMbps(f)}<span class="copy-mbps" title={copySharp[copyKey(f)]?.from === 'played' ? 'Measured during playback' : 'Estimated from the playlist or sample segments'}> · {copySharp[copyKey(f)]?.from === 'played' ? '' : '≈'}{knownMbps(f)} Mbps</span>{/if}</span>
+								<span class="sub-name-text">{[showType === 'movie' ? movieCopyLabel(f, cutLabels, inCinemas) : '', fileRowLabel(f, groupedFiles.length > 1)].filter(Boolean).join(' · ')}{#if knownMbps(f)}{' · '}<span class="copy-mbps" title={copySharp[copyKey(f)]?.from === 'played' ? 'Measured during playback' : 'Estimated from the playlist or sample segments'}>{copySharp[copyKey(f)]?.from === 'played' ? '' : '≈ '}{knownMbps(f)} Mbps</span>{/if}</span>
 								{#if sharpestKey === copyKey(f)}<span class="sub-source-badge sharpest">Sharpest</span>{/if}
 								{#if hasImaxLabel(f.name)}<span class="sub-source-badge">IMAX</span>{/if}
 								<span class="sub-source-badge">{sourceLabel(f)}</span>
@@ -10090,6 +10300,7 @@
 
 {#if streamUrl || needsLogin || liveWaitFor !== null}
 	<!-- ============================================================= PLAYER VIEW -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="player-page"
 		class:mini={miniMode}
@@ -10099,6 +10310,7 @@
 		data-tv-player={streamUrl ? '' : undefined}
 		onmousemove={wakeCursor}
 	>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="player-bar"
 			class:bar-hidden={(isFullscreen || tvMode) && !showControls}
@@ -10123,7 +10335,7 @@
 					>
 						{liveNow.name || `Channel ${liveNow.id}`}
 						{#if liveGame && liveGame.channels.length > 1}
-							<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+							<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 						{/if}
 					</button>
 					{#if showFilePicker && liveGame}
@@ -10155,7 +10367,7 @@
 					>
 						{replayVersions[replayVersion] ?? 'Replay'}
 						{#if replayVersions.filter(Boolean).length > 1}
-							<svg class="file-arrow" class:open={showFilePicker} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+							<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 						{/if}
 					</button>
 					{#if showFilePicker}
@@ -10237,6 +10449,7 @@
 
 		<!-- The episode and cast lists count as the player too: their buttons sit in the top bar
 			 right above them, and the bar has to stay up on the way there in full screen. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="player-body"
 			onmousemove={showControlsBriefly}
@@ -10251,7 +10464,7 @@
 					<div class="sidebar-head">
 						<span class="sidebar-label">Episodes</span>
 						<button type="button" class="sidebar-hide" onclick={toggleEpisodes} title="Hide the episode list">
-							<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+							<Icon name="chevron-left" size={16} />
 							Hide
 						</button>
 					</div>
@@ -10418,11 +10631,12 @@
 									}}
 								>Switch source</button>
 							{/if}
-							<button type="button" class="glitch-hint-close" aria-label="Dismiss" onclick={() => (glitchHint = false)}>×</button>
+							<button type="button" class="glitch-hint-close" aria-label="Dismiss" onclick={() => (glitchHint = false)}><Icon name="x" size={14} /></button>
 						</div>
 					{/if}
 				{#snippet videoClicks()}
 					<!-- click-to-play / double-click-fullscreen layer -->
+					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<div
 						class="click-layer"
 						role="button"
@@ -10484,24 +10698,18 @@
 						<div class="ctrl-row" data-tv-up=".progress-wrap">
 							<button class="ctrl-btn" onclick={togglePlay} title={playing ? 'Pause (k)' : 'Play (k)'}>
 								{#if playing}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+									<Icon name="pause" size={28} filled />
 								{:else}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M8 5v14l11-7z"/></svg>
+									<Icon name="play" size={28} filled />
 								{/if}
 							</button>
 
 							<button class="ctrl-btn" onclick={() => skip(-10)} title="Back 10s">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-									<path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>
-									<text x="12" y="16" text-anchor="middle" font-size="7" font-weight="700" font-family="sans-serif">10</text>
-								</svg>
+								<Icon name="rotate-ccw" size={22}><text x="12" y="16" text-anchor="middle" font-size="8" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">10</text></Icon>
 							</button>
 
 							<button class="ctrl-btn" onclick={() => skip(10)} title="Forward 10s">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22">
-									<path d="M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z"/>
-									<text x="12" y="16" text-anchor="middle" font-size="7" font-weight="700" font-family="sans-serif">10</text>
-								</svg>
+								<Icon name="rotate-cw" size={22}><text x="12" y="16" text-anchor="middle" font-size="8" font-weight="700" font-family="sans-serif" fill="currentColor" stroke="none">10</text></Icon>
 							</button>
 
 							{#if miniMode && showType === 'tv' && previousEpisode()}
@@ -10511,7 +10719,7 @@
 									onclick={() => { const ep = previousEpisode(); if (ep) playEpisode(ep); }}
 									title="Previous episode"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+									<Icon name="skip-back" size={24} filled />
 								</button>
 							{/if}
 
@@ -10523,18 +10731,18 @@
 									onclick={() => playEpisode(next)}
 									title="Next episode: S{next.season}E{next.episode}"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+									<Icon name="skip-forward" size={24} filled />
 								</button>
 							{/if}
 
 							<div class="vol-group">
 								<button class="ctrl-btn" onclick={toggleMute} title={muted ? 'Unmute (m)' : 'Mute (m)'}>
 									{#if muted || volume === 0}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0021 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 003.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+										<Icon name="volume-off" size={22} />
 									{:else if volume < 0.5}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M18.5 12A4.5 4.5 0 0016 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"/></svg>
+										<Icon name="volume-low" size={22} />
 									{:else}
-										<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+										<Icon name="volume-high" size={22} />
 									{/if}
 								</button>
 								<div class="vol-slider">
@@ -10567,7 +10775,7 @@
 									}}
 									title="Subtitles and audio"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19 4H5c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z"/></svg>
+									<Icon name="captions" size={22} />
 								</button>
 
 								<button
@@ -10576,18 +10784,19 @@
 									onclick={() => { showSettings = !showSettings; showCaptions = false; showDelay = false; showAudioPicker = false; }}
 									title="Settings"
 								>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 110-7.2 3.6 3.6 0 010 7.2z"/></svg>
+									<Icon name="settings" size={22} />
 								</button>
 
-								<button class="ctrl-btn pip-btn" onclick={togglePiP} title="Picture in picture">
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/></svg>
+								<button class="ctrl-btn pip-btn" onclick={togglePiP} disabled={pipOpening} title="Picture in picture">
+									<Icon name="pip" size={22} />
+
 								</button>
 
 							<button class="ctrl-btn fs-btn" onclick={toggleFS} title={isFullscreen ? 'Exit fullscreen (f)' : 'Fullscreen (f)'}>
 								{#if isFullscreen}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>
+									<Icon name="minimize" size={22} />
 								{:else}
-									<svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+									<Icon name="maximize" size={22} />
 								{/if}
 							</button>
 						</div>
@@ -10643,7 +10852,7 @@
 						onplay={() => {
 							if (videoSlot !== slot) return;
 							// Never plays out of sight (a load finishing while another page is open); on coming back.
-							if (away) {
+							if (away && !inPiP) {
 								playOnReturn = true;
 								videoEl?.pause();
 								return;
@@ -10660,6 +10869,7 @@
 							}
 							pausedAtWall = 0;
 							userPaused = false;
+							loadPaused = false;
 							scheduleHide();
 							if (pipVideo?.paused) pipVideo.play().catch(() => {});
 						}}
@@ -10787,7 +10997,7 @@
 							<span>{slowOffer.decoder ? 'The picture keeps failing at this quality.' : 'Keeps stopping to load.'}</span>
 							<!-- First, so the TV's highlight starts on it. -->
 							{#if slowFix}<button type="button" onclick={() => slowFix && slowChoice(slowFix.choice)}>{slowFix.label}</button>{/if}
-							<button type="button" class="slow-offer-close" aria-label="Keep loading" title="Keep loading" onclick={() => slowChoice('keep')}>×</button>
+							<button type="button" class="slow-offer-close" aria-label="Keep loading" title="Keep loading" onclick={() => slowChoice('keep')}><Icon name="x" size={14} /></button>
 						</div>
 					{/if}
 
@@ -10863,8 +11073,16 @@
 
 					<!-- "Rate it", once it's finished -->
 					<!-- skip intro / next episode -->
-					{#if activeSkip || nextEp}
+					{#if activeSkip || nextEp || sleepSoon() || slept}
 						<div class="next-ep-overlay">
+							{#if slept && !playing}
+								<p class="sleep-note" role="status">Paused by the sleep timer</p>
+							{:else if sleepSoon()}
+								<button type="button" class="next-ep-btn" onclick={() => setSleep(0)}>
+									<span class="next-ep-label">Pausing in {sleepTimer.left} s</span>
+									<span class="next-ep-title">Keep watching</span>
+								</button>
+							{/if}
 							{#if activeSkip}
 								{@const seg = activeSkip}
 								<button type="button" class="skip-btn" class:tucked={skipTucked} tabindex={skipTucked ? -1 : undefined} bind:this={skipButton} onclick={() => skipSegment(seg)}>{SKIP_LABELS[seg.type]}</button>
@@ -10874,9 +11092,9 @@
 									<span class="next-ep-label">
 										{#if countdown !== null}
 											Next episode in {countdown}
-										{:else if autoplayNext && duration > 0 && (duration - currentTime) <= 0.5}
+										{:else if goesOn && duration > 0 && (duration - currentTime) <= 0.5}
 											Auto-playing...
-										{:else if autoplayNext}
+										{:else if goesOn}
 											{pm ? p('Next Episode') : 'Next Episode'} (auto)
 										{:else}
 											{pm ? p('Next Episode') : 'Next Episode'}
@@ -10897,10 +11115,10 @@
 								<button type="button" class="bar-btn cast-btn" class:active={castOpen} aria-expanded={castOpen} onclick={toggleCredits}>Credits</button>
 							{/if}
 							<button type="button" class="mini-btn" onclick={() => leaveMini(true)} title="Back to Catalog">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg>
+								<Icon name="external-link" size={18} />
 							</button>
 							<button type="button" class="mini-btn" onclick={() => leaveMini(false)} title="Close">
-								<svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+								<Icon name="x" size={18} />
 							</button>
 						</div>
 					{/if}
@@ -10978,6 +11196,17 @@
 									</button>
 								{/each}
 							</div>
+							{#if !sportsMode && !together.code}
+								<hr class="popup-divider" />
+								<p class="popup-label">Sleep timer{#if sleepTimer.minutes}<span class="sleep-left">{Math.ceil(sleepTimer.left / 60)} min left</span>{/if}</p>
+								<div class="speed-row">
+									<button type="button" class="speed-chip" class:active={!sleepTimer.minutes && !sleepTimer.atEnd} aria-pressed={!sleepTimer.minutes && !sleepTimer.atEnd} onclick={() => setSleep(0)}>Off</button>
+									{#each SLEEP_MINUTES as minutes (minutes)}
+										<button type="button" class="speed-chip" class:active={sleepTimer.minutes === minutes} aria-pressed={sleepTimer.minutes === minutes} onclick={() => setSleep(minutes)}>{minutes} min</button>
+									{/each}
+									<button type="button" class="speed-chip" class:active={sleepTimer.atEnd} aria-pressed={sleepTimer.atEnd} onclick={() => setSleep('end')}>{showType === 'tv' ? 'End of episode' : 'End of film'}</button>
+								</div>
+							{/if}
 							<hr class="popup-divider" />
 							<div class="brightness-head">
 								<p class="popup-label">Brightness</p>
@@ -11144,7 +11373,7 @@
 								<hr class="popup-divider" />
 								<button class="popup-item more-languages" onclick={() => (showMoreLanguages = !showMoreLanguages)}>
 									More languages
-									<svg class="file-arrow" class:open={showMoreLanguages} viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 10l5 5 5-5z"/></svg>
+									<Icon name="chevron-down" size={14} class={['file-arrow', showMoreLanguages && 'open']} />
 								</button>
 								{#if showMoreLanguages}
 									{#each otherLanguages as language (language)}
@@ -11196,7 +11425,7 @@
 							{#if !tvMode && !sportsMode}
 								<hr class="popup-divider" />
 								<button class="popup-item" onclick={uploadSubtitle}>
-									<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" style="flex:none;opacity:0.6"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zM6 20V4h7v5h5v11H6z"/></svg>
+									<Icon name="file" size={16} style="flex:none;opacity:0.6" />
 									Upload subtitle file
 								</button>
 							{/if}
@@ -11399,7 +11628,7 @@
 	.empty-msg { margin-top: 34px; text-align: center; }
 
 	/* --------------------------------------------------------- player page (full viewport) */
-	.player-page { position: fixed; inset: 0; display: flex; flex-direction: column; z-index: 100; background: #000; }
+	.player-page { position: fixed; inset: var(--titlebar-h, 0px) 0 0 0; display: flex; flex-direction: column; z-index: 100; background: #000; }
 
 	/* ---------------------------------------------------------------- the mini player */
 	/*
@@ -11507,13 +11736,14 @@
 	@keyframes toast-fade { 0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
 	.file-pick-wrap { position: relative; flex: none; }
 	.file-pick-btn { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-	.file-arrow { flex: none; opacity: 0.7; transition: transform 0.15s; }
-	.more-languages .file-arrow { margin-left: auto; }
+	:global(.file-arrow) { flex: none; opacity: 0.7; transition: transform 0.15s; }
+	.more-languages :global(.file-arrow) { margin-left: auto; }
 	.language-option { padding-left: 28px; }
-	.file-arrow.open { transform: rotate(180deg); }
+	:global(.file-arrow.open) { transform: rotate(180deg); }
 	.popup-files.popup-files { position: absolute; top: calc(100% + 4px); left: auto; right: 0; bottom: auto; min-width: min(240px, calc(100vw - 16px)); max-width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto; z-index: 25; }
 	.popup-files { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.35) transparent; overscroll-behavior: contain; }
 	.popup-files .popup-group-sep { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+	.popup-files .file-warning { margin: 6px 8px 8px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.1); border-left: 3px solid #d9a441; border-radius: 6px; background: rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.78); font-size: 0.76rem; font-weight: 500; line-height: 1.4; white-space: normal; }
 	.glitch-hint { position: absolute; right: 18px; bottom: 84px; z-index: 22; display: inline-flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 999px; background: rgba(16, 16, 18, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.92); font-size: 0.82rem; backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); pointer-events: auto; }
 	.glitch-hint-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.14); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 	.glitch-hint-btn:hover { background: rgba(255, 255, 255, 0.24); }
@@ -11723,6 +11953,8 @@
 	.speed-chip { padding: 4px 8px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; background: none; color: rgba(255, 255, 255, 0.8); font-size: 0.78rem; cursor: pointer; font-variant-numeric: tabular-nums; }
 	.speed-chip:hover, .speed-chip:focus-visible { background: rgba(255, 255, 255, 0.08); }
 	.speed-chip.active { color: var(--accent, #e994c2); border-color: var(--accent, #e994c2); }
+	.sleep-left { margin-inline-start: 8px; color: var(--accent, #e994c2); font-variant-numeric: tabular-nums; }
+	.sleep-note { margin: 0; padding: 10px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 0.9rem; }
 	.brightness-head { display: flex; align-items: center; justify-content: space-between; padding-right: 12px; }
 	.brightness-head .popup-label { margin-bottom: 0; }
 	.brightness-reset { border: 0; background: none; color: rgba(255, 255, 255, 0.58); font: inherit; font-size: 0.72rem; cursor: pointer; }

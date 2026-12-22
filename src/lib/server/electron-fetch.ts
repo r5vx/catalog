@@ -166,12 +166,12 @@ let counter = 0;
  * A live channel's stream address and the headers it's asked with, read from its page by the
  * desktop app (electron/liveCapture.cjs). Null outside the app.
  */
-export function electronLiveCapture(page: string, referrer: string, channelName?: string): Promise<{ url: string; headers: Record<string, string>; error?: string } | null> {
+export function electronLiveCapture(page: string, referrer: string, channelName?: string, waitMs?: number): Promise<{ url: string; headers: Record<string, string>; error?: string } | null> {
 	if (typeof process.send !== 'function') return Promise.resolve(null);
 	const id = String(++counter);
 	return new Promise((resolve) => {
 		pending.set(id, resolve as (r: unknown) => void);
-		process.send!({ type: 'live-capture', id, page, referrer, channelName });
+		process.send!({ type: 'live-capture', id, page, referrer, channelName, waitMs });
 		setTimeout(() => {
 			if (pending.has(id)) {
 				pending.delete(id);

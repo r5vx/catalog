@@ -24,9 +24,9 @@ const isPlaylist = (url) => {
 const looking = new Map();
 
 /** `{ url, headers }` for the stream on `page`, or `{ error }`. */
-function captureLive(page, referrer) {
+function captureLive(page, referrer, waitMs) {
 	if (looking.has(page)) return looking.get(page);
-	const result = look(page, referrer).finally(() => looking.delete(page));
+	const result = look(page, referrer, waitMs).finally(() => looking.delete(page));
 	looking.set(page, result);
 	return result;
 }
@@ -35,21 +35,30 @@ function captureLive(page, referrer) {
 const NEW_SITE = 'https://daddylive.day/channel';
 const newReading = new Map();
 let newHooked = false;
-let newRunning = null;
+/** Captures under way, by channel name: a second request for another channel must not get this one's answer. */
+const newRunning = new Map();
 function hookNew(ses) {
 	if (newHooked) return;
 	newHooked = true;
 	const isMedia = (url, type) => {
+		if (!['media', 'xhr', 'fetch'].includes(type)) return false;
 		try {
-			return type === 'media' && /\.(?:mp4|m3u8)(?:$|[?#])/i.test(new URL(url).pathname + new URL(url).search);
+			const path = new URL(url).pathname;
+			// Playlists only, never a plain .mp4: the embed page also plays video adverts as MP4 files
+			// (vidwestxyz.com/…/high_1920x1080_6000.mp4 etc.), and one of those was taken for the
+			// channel's stream, so the player showed adverts instead of the channel (2026-12-21).
+			return /\.m3u8$/i.test(path) || /^\/api\/proxy\/playlist\/?$/i.test(path);
 		} catch {
 			return false;
 		}
 	};
 	ses.webRequest.onBeforeRequest((details, done) => {
+		let host = '';
+		try { host = new URL(details.url).host; } catch {}
+		const ad = ADVERTS.test(host.split('.')[0]) || ADVERTS.test(host);
 		const look = newReading.get(details.webContentsId);
-		if (look && !look.found && isMedia(details.url, details.resourceType)) look.found = details.url;
-		done({});
+		if (!ad && look && !look.found && isMedia(details.url, details.resourceType)) look.found = details.url;
+		done({ cancel: ad });
 	});
 	ses.webRequest.onBeforeSendHeaders((details, done) => {
 		const look = newReading.get(details.webContentsId);
@@ -62,13 +71,15 @@ function hookNew(ses) {
 
 /**
  * The new DaddyLive site has no numbered `stream-<n>.php` pages: `/channel` lists its channels,
- * and clicking one opens a SPA page whose player resolves a direct MP4. One capture at a time,
- * because the channel list page is heavy and there is only one hidden window for it.
+ * and clicking one opens a SPA page whose player resolves a direct MP4. One capture per channel
+ * name; different names run side by side and never share each other's answer.
  */
 function captureDaddyNew(name) {
-	if (newRunning) return newRunning;
-	const run = lookNew(name).finally(() => { newRunning = null; });
-	newRunning = run;
+	const key = String(name).trim().toLowerCase();
+	const already = newRunning.get(key);
+	if (already) return already;
+	const run = lookNew(name).finally(() => { if (newRunning.get(key) === run) newRunning.delete(key); });
+	newRunning.set(key, run);
 	return run;
 }
 
@@ -94,12 +105,12 @@ async function lookNew(name) {
 		let clicked = false;
 		const wanted = String(name).trim().toLowerCase();
 		const click = `(() => { const want = ${JSON.stringify(wanted)}; const a = [...document.querySelectorAll('a[href*="source="]')].find(a => (a.textContent || '').trim().toLowerCase() === want); if (!a) return false; a.click(); return true; })()`;
-		while (!clicked && Date.now() - started < 14_000 && !win.isDestroyed()) {
+		while (!clicked && Date.now() - started < 7_000 && !win.isDestroyed()) {
 			await new Promise((r) => setTimeout(r, 250));
 			try { clicked = await win.webContents.executeJavaScript(click); } catch {}
 		}
 		if (!clicked) return { error: 'new DaddyLive channel not found' };
-		while (!found.found && Date.now() - started < 36_000 && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 150));
+		while (!found.found && Date.now() - started < 12_000 && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 150));
 		if (!found.found) return { error: 'no new DaddyLive stream found' };
 		for (let i = 0; i < 12 && !found.headers.has(found.found); i++) await new Promise((r) => setTimeout(r, 100));
 		const h = found.headers.get(found.found) ?? {};
@@ -144,7 +155,7 @@ function hook(ses) {
 	});
 }
 
-async function look(page, referrer) {
+async function look(page, referrer, waitMs) {
 	const ses = session.fromPartition('live');
 	hook(ses);
 	const site = new URL(page).host;
@@ -178,7 +189,11 @@ async function look(page, referrer) {
 			})();
 		}
 		const started = Date.now();
-		while (!found.found && Date.now() - started < 25_000 && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 200));
+		// Working players hand over their playlist in 2-5 s; a dead page is given up at 15 s instead
+		// of 25 so the player can move on to the next channel without half a minute's wait. DaddyLive's
+		// old player pages pass a shorter wait (their dead channels are skipped for the next one).
+		const patience = waitMs > 0 ? waitMs : 15_000;
+		while (!found.found && Date.now() - started < patience && !win.isDestroyed()) await new Promise((r) => setTimeout(r, 200));
 		if (!found.found) return { error: 'no stream found' };
 		// The headers come a moment after the request itself.
 		for (let i = 0; i < 10 && !found.headers.has(found.found); i++) await new Promise((r) => setTimeout(r, 100));

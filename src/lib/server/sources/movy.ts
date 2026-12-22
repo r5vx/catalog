@@ -1,6 +1,7 @@
 /**
- * Movy (movy.sx): films and TV that Showbox and 7Movies may not have — old films especially
- * (The She Beast, 2026-10-17). Asked by TMDB id, season and episode, like 7Movies.
+ * Movy (www.movy.sc; moved from movy.sx in December 2026): films and TV that Showbox and 7Movies
+ * may not have — old films especially (The She Beast, 2026-10-17). Asked by TMDB id, season and
+ * episode, like 7Movies.
  *
  * Its lookups only answer its own page, so the desktop app opens that page out of sight and
  * notes the video playlist its player asks for (electron/main.cjs, `findOnMovy`). It tries its
@@ -25,7 +26,7 @@ import { trustVideoHost } from '../relayHosts';
 import { noteSourceAnswer } from '../sourceAnswers';
 import { noteNoAnswer } from '../noAnswer';
 
-const SITE = 'https://www.movy.sx';
+const SITE = 'https://www.movy.sc';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const MINUTE = 60 * 1000;
 

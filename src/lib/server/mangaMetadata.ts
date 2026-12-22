@@ -336,7 +336,7 @@ async function fetchFeatured(): Promise<MangaMetadata[]> {
 	return rows(result?.trending);
 }
 
-const order: Record<string, string> = { popular: 'POPULARITY_DESC', trending: 'TRENDING_DESC', latest: 'START_DATE_DESC', title: 'TITLE_ENGLISH', rating: 'SCORE_DESC' };
+const order: Record<string, string> = { popular: 'POPULARITY_DESC', trending: 'TRENDING_DESC', latest: 'START_DATE_DESC', newest: 'START_DATE_DESC', oldest: 'START_DATE', title: 'TITLE_ENGLISH', rating: 'SCORE_DESC' };
 type MangaFilterPage = { results: MangaMetadata[]; next: boolean };
 type MangaFilters = {
 	query: string; genre: string; genres?: string[]; excludeGenres?: string[];

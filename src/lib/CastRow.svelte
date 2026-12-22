@@ -168,7 +168,7 @@
 		background: none;
 		border: none;
 		color: var(--ink-soft);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		padding: 3px 10px;
 		border-radius: 6px;
@@ -182,7 +182,7 @@
 
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -227,7 +227,7 @@
 		color: #fff;
 		font-family: var(--display);
 		font-weight: 700;
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		letter-spacing: 0.04em;
 		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 	}
@@ -238,18 +238,18 @@
 	}
 
 	.who {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		font-weight: 600;
 		line-height: 1.25;
 	}
 
 	.role {
-		font-size: 0.73rem;
+		font-size: var(--text-2xs);
 		line-height: 1.25;
 	}
 
 	.hint {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 8px 0 0;
 	}
 </style>

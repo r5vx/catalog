@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
+	import { askOnce } from '$lib/askOnce';
 	import { page } from '$app/state';
 
 	/**
@@ -59,7 +60,9 @@
 
 	async function look(): Promise<'found' | 'none' | 'wait'> {
 		try {
-			const response = await fetch('/api/update');
+			// Settings preloads the same thing as the app opens. Nothing is kept: this is also what
+			// follows a download's progress, which has to be the real state every time.
+			const response = await askOnce('/api/update');
 			if (!response.ok) return 'wait';
 
 			if (!response.headers.get('content-type')?.includes('application/json')) return 'wait';
@@ -166,7 +169,7 @@
 		border-radius: 12px;
 		padding: 8px 14px;
 		margin-bottom: 14px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		box-shadow: 0 4px 18px -6px rgb(0 0 0 / 28%);
 	}
 
@@ -187,7 +190,7 @@
 
 	.actions .btn {
 		padding: 4px 10px;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		border-radius: 8px;
 	}
 

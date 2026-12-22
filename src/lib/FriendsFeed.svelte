@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -124,7 +125,7 @@
 							<span class="person-name" data-no-translate>{item.friend.name}</span>
 						</span>
 						<span class="small">
-							{#if item.rating != null}<span class="rating tabular">★ {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
+							{#if item.rating != null}<span class="rating tabular"><Icon name="star" size="1em" filled inline /> {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
 						</span>
 					</div>
 				</li>
@@ -169,7 +170,7 @@
 		border-radius: 999px;
 		background: none;
 		color: var(--ink-soft);
-		font: 600 0.8rem/1 var(--body);
+		font: 600 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 
@@ -200,7 +201,7 @@
 		border-radius: 999px;
 		background: var(--surface);
 		color: var(--ink-soft);
-		font: 500 0.85rem/1.2 var(--body);
+		font: 500 var(--text-sm)/1.2 var(--body);
 		cursor: pointer;
 	}
 
@@ -296,7 +297,7 @@
 
 	/* The episode watched last, for a show or anime. */
 	.episode {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		color: var(--ink-soft);
 	}
@@ -310,7 +311,7 @@
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.rating {
@@ -318,6 +319,6 @@
 	}
 
 	.small {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 </style>

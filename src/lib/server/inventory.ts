@@ -70,8 +70,9 @@ const PACE: Record<string, { at: number; gap: number }> = {
 	HiAnime: { at: 6, gap: 150 },
 	KickAssAnime: { at: 6, gap: 150 },
 	AniPM: { at: 1, gap: 1200 },
+	AniDream: { at: 4, gap: 100 },
 	Fanyme: { at: 1, gap: 3500 },
-	Animegg: { at: 1, gap: 0 },
+	Animegg: { at: 1, gap: 1200 },
 	AnimeSuge: { at: 1, gap: 3500 }
 };
 /**
@@ -79,18 +80,18 @@ const PACE: Record<string, { at: number; gap: number }> = {
  * back), but every count and list leaves them out, for past days too. To bring one back: take it
  * out of here and give it a pace above.
  */
-const GONE = ['Aniwave'];
+const GONE = ['Aniwave', 'AllAnime'];
 const isGone = (source: string) => GONE.includes(source);
 /** For SQL: `source NOT IN ${GONE_SQL}`. */
 const GONE_SQL = `(${GONE.map((name) => `'${name}'`).join(', ')})`;
-const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'Fanyme', 'AnimeSuge']);
+const ANIME_ONLY = new Set(['HiAnime', 'KickAssAnime', 'AniPM', 'AniDream', 'Fanyme', 'Animegg', 'AnimeSuge']);
 /**
  * Sources that publish everything they have. Their lists are gone through instead of TMDB's
  * (inventoryOwn.ts), whichever titles were picked, and only what may be in them is asked about: their
  * old and little-known films are far down TMDB's list (27 of the Library of Congress's 862 are among
  * the 200,000 most popular), and going through all 1.4 million titles for them took hours each.
  */
-const OWN_LIST = new Set(['Library of Congress', 'NFB', 'ARTE', 'Animegg']);
+const OWN_LIST = new Set(['Library of Congress', 'NFB', 'ARTE']);
 /** Asked about what it's known to have first, then about the rest like any other: YouTube's videos already placed on a title. */
 const OWN_FIRST = new Set([...OWN_LIST, 'YouTube']);
 const OWN_EVERY_MS = 24 * 60 * 60_000;
@@ -317,7 +318,7 @@ async function startChild() {
 		ORIGIN: `http://127.0.0.1:${port}`
 	};
 	// Not the desktop app's server: none of its jobs (updates, Discord, moving data).
-	for (const key of ['CATALOG_DESKTOP', 'CATALOG_DISCORD_PRESENCE', 'CATALOG_UPDATE_MODE', 'CATALOG_MOVE_DATA', 'CATALOG_WIDEVINE']) delete env[key];
+	for (const key of ['CATALOG_DESKTOP', 'CATALOG_DISCORD_PRESENCE', 'CATALOG_UPDATE_MODE', 'CATALOG_MOVE_DATA']) delete env[key];
 	const started = spawn(process.execPath, [entry], { cwd: process.cwd(), stdio: ['ignore', log, log], env, windowsHide: true });
 	child = started;
 	started.on('exit', () => {
@@ -900,7 +901,7 @@ export function inventoryStatus() {
 /** `listed`: on the source but only copy-protected, so not playable in Catalog (Tubi). */
 export type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed: number; problem: string };
 /** The sources whose own whole list is gone through, so every title is covered though few were asked about. */
-const coversAll = [...OWN_LIST].filter(source => source !== 'Animegg');
+const coversAll = [...OWN_LIST];
 
 /*
  * The counts that read the whole inventory (each source's totals, "Any source", the popularity

@@ -1,6 +1,8 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import '$lib/arcade-game.css';
 	import GameSwitcher from '$lib/GameSwitcher.svelte';
+	import FriendTopScore from '$lib/FriendTopScore.svelte';
 	/*
 	 * Freeze Frame (Games → guess the movie): six frames from one film. The first is seen, and
 	 * each miss or skip shows the next; six tries. Another film of the same series shows yellow.
@@ -313,6 +315,7 @@
 				<div class="stats tabular">
 					<span class="stat"><strong>{streaks[level] ?? 0}</strong> streak</span>
 					{#if best[level]}<span class="stat faint">best {best[level]}</span>{/if}
+					<FriendTopScore board={`freeze|${level}`} best={best[level] ?? 0} />
 				</div>
 			{:else}
 				<div class="stats tabular">
@@ -320,6 +323,7 @@
 						<span class="stat"><strong>{round.stats.streak}</strong> day streak</span>
 						<span class="stat faint">best {round.stats.best}</span>
 					{/if}
+					<FriendTopScore board="freeze-day" best={round?.stats?.best ?? 0} />
 				</div>
 			{/if}
 
@@ -410,11 +414,11 @@
 						</div>
 						<button type="button" class="arcade-submit" disabled={sending || !suggestions[highlighted]} onclick={() => send(suggestions[highlighted])}>
 							Submit guess
-							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h16v9H4zM4 11l-1-4 16-4 1 4zM7 6l3 3m3-5 3 4M4 14h16"/></svg>
+							<Icon name="clapperboard" size="1rem" />
 						</button>
 						<button type="button" class="ghost" disabled={sending} onclick={() => send(null)}>
 							{play.tries.length === data.frames - 1 ? 'Give up' : 'Reveal next frame'}
-							<svg class="projection-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><circle cx="11" cy="7" r="1.4"/><circle cx="7" cy="13" r="1.4"/><circle cx="15" cy="13" r="1.4"/><path d="M11 19h10"/></svg>
+							<Icon name="film" size="1rem" />
 						</button>
 					</div>
 				{/if}
@@ -683,15 +687,6 @@
 	.leader span:nth-child(2) { animation-delay: .35s !important; }
 	.leader span:nth-child(3) { animation-delay: .7s !important; }
 	@keyframes count { from { opacity: 1; } to { opacity: 0; } }
-	.projection-icon {
-		width: 1rem;
-		height: 1rem;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.5;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
 	/* A frame that didn't load after two more tries. */
 	.frame-failed {
 		position: absolute;

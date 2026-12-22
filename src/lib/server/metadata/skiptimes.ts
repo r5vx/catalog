@@ -147,9 +147,9 @@ async function locate(title: string, overallEpisode: number, year = '') {
 
 /**
  * Which MyAnimeList entry and episode the nth episode of a series is (counted from its first),
- * or null. HiAnime's player is asked by these (sources/hianime.ts).
+ * or null. HiAnime's player is asked by these (sources/hianime.ts). `year`: when it began, if known.
  */
-export const malEpisodeOf = (title: string, overallEpisode: number) => locate(title, overallEpisode);
+export const malEpisodeOf = (title: string, overallEpisode: number, year = '') => locate(title, overallEpisode, year);
 
 const KIND: Record<string, SkipSegment['type']> = {
 	op: 'intro',

@@ -6,7 +6,7 @@ import { dbPath, dataDir } from '$lib/server/db';
 import { updateSettings } from '$lib/server/settings';
 import { LIMITS, SHARES, storageReportAsync, keepWithinLimit, tellAppItsShare, clearKept, type StorageReport } from '$lib/server/storage';
 import { DOWNLOAD_LIMITS_GB, downloadsAheadLimitGb } from '$lib/server/episodeDownloads';
-import { onThisComputer } from '$lib/server/profile';
+import { currentProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { applyFriendSongsSetting, friendSongsKept, songsKeptSize } from '$lib/server/profileSongs';
 import type { RequestEvent } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
@@ -42,6 +42,8 @@ export const load: PageServerLoad = async (event) => ({
 	dbPath,
 	dataDir,
 	canMoveData: canMoveData(event),
+	// Only where Catalog runs, as its owner (api/restore says no to anyone else).
+	canRestore: onThisComputer(event.request.headers, event.getClientAddress()) && currentProfile() === MAIN_PROFILE,
 
 	// Storage: streamed async so Settings → Library opens immediately without blocking on disk walks.
 	report: fastStorageReportAsync(),

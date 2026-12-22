@@ -3,7 +3,10 @@
 	import { page } from '$app/state';
 	import { enhance } from '$app/forms';
 	import { STATUSES, SORTS } from '$lib/constants';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import Storage from './Storage.svelte';
+	import RestoreBackup from './RestoreBackup.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -148,34 +151,20 @@
 		<div class="head"><h2>Export</h2></div>
 
 		<div class="picks">
-			<label class="field">
+			<div class="field">
 				<span>Include</span>
-				<select bind:value={exportCat}>
-					<option value="">Everything</option>
-					{#each data.categories as category (category.id)}
-						<option value={category.slug}>{category.name}</option>
-					{/each}
-				</select>
-			</label>
+				<SelectMenu fullWidth ariaLabel="Include" value={exportCat} onchange={(next) => (exportCat = next)} options={[{ value: '', label: 'Everything' }, ...data.categories.map((one) => ({ value: one.slug, label: one.name }))]} />
+			</div>
 
-			<label class="field">
+			<div class="field">
 				<span>Status</span>
-				<select bind:value={exportStatus}>
-					<option value="">Any</option>
-					{#each STATUSES as option (option.value)}
-						<option value={option.value}>{option.label}</option>
-					{/each}
-				</select>
-			</label>
+				<SelectMenu fullWidth ariaLabel="Status" value={exportStatus} onchange={(next) => (exportStatus = next)} options={[{ value: '', label: 'Any' }, ...STATUSES]} />
+			</div>
 
-			<label class="field">
+			<div class="field">
 				<span>Order</span>
-				<select bind:value={exportSort}>
-					{#each SORTS as option (option.value)}
-						<option value={option.value}>{option.label}</option>
-					{/each}
-				</select>
-			</label>
+				<SelectMenu fullWidth ariaLabel="Order" value={exportSort} onchange={(next) => (exportSort = next)} options={SORTS} />
+			</div>
 		</div>
 
 		<div class="export-actions">
@@ -191,6 +180,7 @@
 			<span class="muted">Full backup</span>
 			<a class="btn" href="/api/export?format=json" download>Download</a>
 		</div>
+		{#if data.canRestore}<RestoreBackup />{/if}
 	</section>
 
 	<section class="card">
@@ -205,15 +195,10 @@
 			<input type="text" bind:value={shareName} placeholder="Optional" maxlength="40" />
 		</label>
 
-		<label class="toggle">
-			<input type="checkbox" bind:checked={shareRatings} />
-			Include my ratings
-		</label>
-
-		<label class="toggle">
-			<input type="checkbox" bind:checked={shareNotes} />
-			Include my reviews
-		</label>
+		<div class="setting-list">
+			<SettingToggle title="Include my ratings" checked={shareRatings} onchange={(on) => (shareRatings = on)} />
+			<SettingToggle title="Include my reviews" checked={shareNotes} onchange={(on) => (shareNotes = on)} />
+		</div>
 
 		<div class="export-actions">
 			<a class="btn btn-primary" href={shareHref} download>Make a share file</a>
@@ -297,7 +282,7 @@
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -339,11 +324,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -357,22 +342,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
-	}
-
-	.toggle {
-		display: inline-flex;
-		/* Only the box and its words take a click (a stretched row turned "Keep my friends list private" off from the far right, 2026-11-18). */
-		align-self: flex-start;
-		max-width: 100%;
-		align-items: center;
-		gap: 8px;
-		font-size: 0.9rem;
-		color: var(--ink-soft);
-		cursor: pointer;
-	}
-
-	.toggle input {
-		width: auto;
 	}
 
 	/* ---------------------------------------------------------- progress */
@@ -405,7 +374,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 
@@ -413,7 +382,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.good {
@@ -435,7 +404,7 @@
 	}
 
 	.saved-row .muted {
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.paths {
@@ -447,7 +416,7 @@
 	}
 
 	.paths dt {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -461,7 +430,7 @@
 
 	.paths code {
 		font-family: var(--mono);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		overflow-wrap: anywhere;
 	}
 

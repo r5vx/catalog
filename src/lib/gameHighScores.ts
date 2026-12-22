@@ -20,6 +20,12 @@ export type Player = {
 	nameChecked?: boolean;
 };
 
+/** Only players confirmed by the accepted-friends list; fail closed on a missing/old list. */
+export function friendsOnLeaderboard<T extends { id: string }>(players: T[], friends: { id: string }[] | null | undefined): T[] {
+	const accepted = new Set((friends ?? []).map((friend) => friend.id).filter(Boolean));
+	return players.filter((player) => accepted.has(player.id));
+}
+
 /**
  * Boards sent to the meeting point. "My movies" and typed-in Catasong genres ("q:…") stay on this
  * computer: nobody else has the same one.

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { p } from '$lib/altText';
 	import MoreButton from '$lib/MoreButton.svelte';
@@ -304,11 +305,7 @@
 						onpointerup={(event) => stopDrag(event, note)}
 						onlostpointercapture={(event) => { if (drag?.pointer === event.pointerId) drag = null; }}
 						onkeydown={(event) => moveWithKey(event, note)}>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-							<circle cx="9" cy="5" r="1.65" /><circle cx="15" cy="5" r="1.65" />
-							<circle cx="9" cy="12" r="1.65" /><circle cx="15" cy="12" r="1.65" />
-							<circle cx="9" cy="19" r="1.65" /><circle cx="15" cy="19" r="1.65" />
-						</svg>
+						<Icon name="grip" size={16} />
 					</button>
 					<MoreButton label="Options for {note.title}" top={13} onopen={(e) => openMenu(e, note)} />
 				</li>
@@ -385,11 +382,6 @@
 		min-width: 0;
 	}
 
-	.toolbar select {
-		width: auto;
-		min-width: 140px;
-	}
-
 	.view-picker {
 		display: flex;
 		align-items: center;
@@ -405,7 +397,7 @@
 		border-radius: inherit;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 .82rem var(--body);
+		font: 600 var(--text-sm) var(--body);
 		cursor: pointer;
 	}
 	.view-picker button:hover { color: var(--ink); }
@@ -425,7 +417,7 @@
 		border-radius: 100px;
 		background: var(--surface-2);
 		color: var(--ink-soft);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 	}
 	.tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -438,10 +430,6 @@
 		.toolbar input {
 			flex-basis: 100%;
 		}
-
-		.toolbar select {
-			flex: 1;
-		}
 	}
 
 	mark {
@@ -452,7 +440,7 @@
 	}
 
 	.count {
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		margin: 0 0 12px 2px;
 	}
 
@@ -515,13 +503,13 @@
 	.pages .drop-target a { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
 
 	.name {
-		font: 600 1.14rem/1.3 var(--display);
+		font: 600 var(--text-lg)/1.3 var(--display);
 		padding-right: 24px;
 		overflow-wrap: anywhere;
 	}
 
 	.when {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		white-space: nowrap;
 		flex-shrink: 0;
 		margin-top: auto;
@@ -530,7 +518,7 @@
 	}
 
 	.preview {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		display: -webkit-box;
 		-webkit-box-orient: vertical;
@@ -571,6 +559,6 @@
 		box-shadow: var(--shadow);
 	}
 
-	.empty h3 { font-size: 1.4rem; }
+	.empty h3 { font-size: var(--text-xl); }
 	.empty p { margin: 0 0 4px; }
 </style>

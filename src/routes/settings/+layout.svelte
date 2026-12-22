@@ -326,8 +326,9 @@
 	}
 
 	.back {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		width: fit-content;
+		line-height: 24px;
 	}
 
 	.back:hover {
@@ -370,7 +371,7 @@
 	}
 
 	.results .hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		overflow: hidden;
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
@@ -380,7 +381,7 @@
 
 	.results .none {
 		padding: 9px 12px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	:global(.panel section.settings-found) {
@@ -434,7 +435,7 @@
 	.name {
 		grid-area: name;
 		font-weight: 600;
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -451,7 +452,7 @@
 
 	.hint {
 		grid-area: hint;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 		line-height: 1.35;
 	}
 
@@ -466,7 +467,7 @@
 	}
 
 	.version {
-		font-size: 0.74rem;
+		font-size: var(--text-2xs);
 		margin: 16px 0 0;
 		padding-left: 12px;
 	}
@@ -490,7 +491,7 @@
 
 	.panel :global(.tabs button) {
 		padding: 9px 16px;
-		font-size: 0.94rem;
+		font-size: var(--text-md);
 		font-weight: 500;
 		color: var(--ink-soft);
 		border: 1px solid transparent;

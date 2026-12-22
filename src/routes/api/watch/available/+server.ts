@@ -23,8 +23,7 @@ export async function GET({ url, request }: RequestEvent) {
 		const ua = request.headers.get('user-agent') ?? '';
 		const canOpen = catalogDesktop(ua) || appleMobile(ua) || url.searchParams.get('handoff') === '1';
 		if (!answer.sources.length) return json(answer);
-		const tv = /CatalogTV\//.test(ua);
-		const sources = answer.sources.filter(s => (!s.tmdb || !tmdb || s.tmdb === tmdb) && (s.name !== 'YouTube' || canOpen) && (s.name !== 'Animegg' || catalogDesktop(ua)) && !(tv && s.name === 'Animegg')).map(s => {
+		const sources = answer.sources.filter(s => (!s.tmdb || !tmdb || s.tmdb === tmdb) && (s.name !== 'YouTube' || canOpen)).map(s => {
 			if (id && s.state === 'yes' && (s.name === 'Movy' || s.name === '7Movies') && sourceHasNot(s.name, { type: type === 'tv' ? 'tv' : 'movie', id, season: 1, episode: 1 })) return { ...s, state: 'no' as const };
 			return s;
 		});

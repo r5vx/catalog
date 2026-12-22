@@ -3,9 +3,12 @@
 	 * Where you can watch it, in your country.
 	 *
 	 * The question a library can't normally answer — you know you want to see
-	 * it, the problem is finding it. Asked for after the page has drawn,
-	 * because it's an extra network round trip and the poster shouldn't wait.
+	 * it, the problem is finding it. Asked for as this part of the page is
+	 * scrolled towards, because it's a slow network round trip and neither the
+	 * poster nor the episodes should wait behind it.
 	 */
+	import { whenNear } from '$lib/whenNear';
+
 	type Offer = { name: string; logo: string | null };
 
 	type Where = {
@@ -84,7 +87,15 @@
 		}
 	});
 
+	/**
+	 * Set by `whenNear` on the marker below, once this part of the page is nearly on screen.
+	 * Looking a title up with every streaming service took 1.3 s, and it was asked for as the
+	 * page opened even though it sits well below what you first see (2026-12-19).
+	 */
+	let near = $state(false);
+
 	$effect(() => {
+		if (!near) return;
 		// Read up front so the effect re-runs when the page shows a different
 		// title, rather than holding the first one's answer.
 		const query = entryId
@@ -121,7 +132,10 @@
 	});
 </script>
 
-{#if looking}
+{#if !near}
+	<!-- Nothing to show yet: a marker of no height, so the lookup starts as this is scrolled to. -->
+	<div class="watch-marker" use:whenNear={() => (near = true)} aria-hidden="true"></div>
+{:else if looking}
 	<section class="watch">
 		<h2 class="label">Where to watch</h2>
 		<p class="faint small">Checking…</p>
@@ -168,9 +182,13 @@
 {/if}
 
 <style>
+	/* Takes up nothing: it's only there for the observer to watch. */
+	.watch-marker {
+		height: 0;
+	}
 	.label {
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -193,7 +211,7 @@
 
 	.kind {
 		flex: 0 0 66px;
-		font-size: 0.76rem;
+		font-size: var(--text-xs);
 	}
 
 	ul {
@@ -210,7 +228,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		padding: 3px 10px 3px 3px;
 		border: 1px solid var(--rule);
 		border-radius: 9px;
@@ -235,7 +253,7 @@
 	}
 
 	.small {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 6px 0 0;
 	}
 

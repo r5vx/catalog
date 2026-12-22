@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 
@@ -37,16 +38,16 @@
 	<div class="body">
 		<span class="mark" aria-hidden="true">
 			{#if missing}
-				<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 9h18M8 5l-2 4M13 5l-2 4M18 5l-2 4" /></svg>
+				<Icon name="clapperboard" size={30} />
 			{:else}
-				<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 20h20L12 3z" /><path d="M12 10v4M12 17h.01" /></svg>
+				<Icon name="warning" size={30} />
 			{/if}
 		</span>
 		<h1>{heading}</h1>
 		<p>{detail}</p>
 
 		<form class="find" onsubmit={search} role="search">
-			<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+			<Icon name="search" size={18} />
 			<input type="search" placeholder="Find a film, show or anime" aria-label="Search" bind:value={query} />
 		</form>
 
@@ -115,7 +116,7 @@
 	p {
 		margin: 0;
 		color: var(--ink-soft);
-		font-size: 1rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 	}
 
@@ -164,7 +165,7 @@
 		height: 44px;
 		padding: 0 22px;
 		border-radius: 999px;
-		font: 600 0.95rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 		text-decoration: none;
 	}

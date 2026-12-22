@@ -1,8 +1,10 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import NetworkBanner from '$lib/NetworkBanner.svelte';
 	import RokuInstall from '$lib/RokuInstall.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import FireTvInstall from '$lib/FireTvInstall.svelte';
 	import { FIRE_TV_CODE } from '$lib/tvInstall';
 	import type { PageData } from './$types';
@@ -104,9 +106,9 @@
 					<strong class="address tabular">{where}</strong>
 					<button type="button" class="copy" onclick={copyAddress} aria-label="Copy the address">
 						{#if copied}
-							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
+							<Icon name="check" size={16} />
 						{:else}
-							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h8" /></svg>
+							<Icon name="copy" size={16} />
 						{/if}
 					</button>
 				</div>
@@ -149,7 +151,7 @@
 		<section class="card">
 			<div class="card-head">
 				<span class="logo" aria-hidden="true">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="12" rx="2" /><path d="M7 20h10" /></svg>
+					<Icon name="monitor" />
 				</span>
 				<div>
 					<h2>Fire TV</h2>
@@ -196,7 +198,7 @@
 		<section class="card">
 			<div class="card-head">
 				<span class="logo" aria-hidden="true">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2" /><path d="M7 12h.01M17 12h.01" /></svg>
+					<Icon name="tv-minimal" />
 				</span>
 				<div>
 					<h2>Roku</h2>
@@ -220,21 +222,18 @@
 	{/if}
 {/if}
 
-<section class="card slim layout-row">
-	<div>
-		<h2>TV layout on the Fire TV</h2>
-		<p class="muted">Big rows made for the remote. Off, the TV shows the same screens as this computer.</p>
-		{#if !onTv}<a class="link" href="/tv">Try the TV layout here</a>{/if}
+<section class="card slim">
+	<h2>TV layout on the Fire TV</h2>
+	<div class="setting-list">
+		<SettingToggle title="Use the TV layout on the TV app" hint="Big rows made for the remote. Off, the TV shows the same screens as this computer." checked={tvLayout} onchange={setTvLayout} />
 	</div>
-	<label class="switch">
-		<input type="checkbox" checked={tvLayout} onchange={(e) => setTvLayout(e.currentTarget.checked)} aria-label="Use the TV layout on the TV app" />
-	</label>
+	{#if !onTv}<a class="link" href="/tv">Try the TV layout here</a>{/if}
 </section>
 
 <style>
 	h2 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 	}
 
 	p {
@@ -244,16 +243,16 @@
 
 	.muted {
 		color: var(--ink-soft);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 	}
 
 	.faint {
 		color: var(--ink-faint);
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.small {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.card {
@@ -296,7 +295,7 @@
 
 	.kicker {
 		color: var(--ink-soft);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 	}
 
@@ -384,7 +383,7 @@
 		color: var(--accent);
 	}
 
-	.logo svg {
+	.logo :global(svg) {
 		width: 22px;
 		height: 22px;
 	}
@@ -405,7 +404,7 @@
 		padding: 10px 12px;
 		border-radius: 12px;
 		background: var(--sunk);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		line-height: 1.45;
 		color: var(--ink-soft);
 	}
@@ -424,7 +423,7 @@
 		background: var(--accent-bg);
 		color: var(--accent);
 		font-weight: 700;
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 	}
 
 	.link {
@@ -434,7 +433,7 @@
 		padding: 0;
 		color: var(--accent);
 		font: inherit;
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 		text-decoration: none;
@@ -458,14 +457,7 @@
 		border-radius: 999px;
 		background: var(--sunk);
 		border: 1px solid var(--rule);
-		font-size: 0.85rem;
-	}
-
-	.layout-row {
-		flex-direction: row;
-		align-items: center;
-		justify-content: space-between;
-		gap: 18px;
+		font-size: var(--text-sm);
 	}
 
 	.fix-network {
@@ -492,49 +484,6 @@
 		color: var(--warn);
 	}
 
-	.layout-row > div {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-
-	/* A sliding switch made from the page's own checkbox. */
-	.switch input {
-		appearance: none;
-		-webkit-appearance: none;
-		position: relative;
-		width: 46px;
-		height: 26px;
-		min-width: 46px;
-		border-radius: 999px;
-		background: var(--surface-2);
-		border: 1px solid var(--rule-firm);
-		cursor: pointer;
-		transition: background 0.15s ease;
-	}
-
-	.switch input::after {
-		content: '';
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 20px;
-		height: 20px;
-		border-radius: 50%;
-		background: var(--ink-soft);
-		transition: transform 0.15s ease, background 0.15s ease;
-	}
-
-	.switch input:checked {
-		background: var(--accent);
-		border-color: var(--accent);
-	}
-
-	.switch input:checked::after {
-		transform: translateX(20px);
-		background: var(--accent-ink, #141414);
-	}
-
 	.pill-btn {
 		align-self: flex-start;
 		height: 40px;
@@ -543,7 +492,7 @@
 		border: 1px solid var(--rule-firm);
 		background: none;
 		color: var(--ink);
-		font: 600 0.9rem var(--body);
+		font: 600 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 

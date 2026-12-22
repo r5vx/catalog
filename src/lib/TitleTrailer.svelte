@@ -15,7 +15,7 @@
 
 <style>
 	aside { width:100%; max-width:34rem; min-width:0; }
-	h2 { margin:0 0 .45rem; font-size:.78rem; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); }
+	h2 { margin:0 0 .45rem; font-family:var(--body); font-size:var(--text-xs); font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); }
 	a { display:grid; place-items:center; aspect-ratio:16/9; border-radius:var(--radius); overflow:hidden; background:#111; color:white; }
 	img, span { grid-area:1/1; }
 	img { width:100%; height:100%; object-fit:cover; min-height:0; }

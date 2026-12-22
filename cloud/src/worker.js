@@ -117,6 +117,7 @@ function lookOf(value) {
 	const font = typeof v.font === 'string' && /^[a-z0-9-]{0,30}$/.test(v.font) ? v.font : '';
 	const effect = v.effect === 'gradient' || v.effect === 'glow' ? v.effect : 'solid';
 	const colors = (Array.isArray(v.colors) ? v.colors : []).filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 2).map((c) => c.toLowerCase());
+	const outline = v.outline === 'dark' || v.outline === 'light' ? v.outline : null;
 	const bannerSize = v.bannerSize === 'compact' || v.bannerSize === 'large' || v.bannerSize === 'tall' ? v.bannerSize : null;
 	const bannerDim = typeof v.bannerDim === 'number' && Number.isFinite(v.bannerDim) ? Math.round(Math.min(85, Math.max(0, v.bannerDim))) : null;
 	const bannerFit = v.bannerFit && typeof v.bannerFit === 'object' && Number.isFinite(Number(v.bannerFit.x)) && Number.isFinite(Number(v.bannerFit.y)) && Number.isFinite(Number(v.bannerFit.zoom))
@@ -150,6 +151,8 @@ function lookOf(value) {
 		if (typeof v.appLook.accent === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.accent)) out.accent = v.appLook.accent.toLowerCase();
 		if (v.appLook.customTheme && typeof v.appLook.customTheme === 'object') out.customTheme = v.appLook.customTheme;
 		if (v.appLook.look && typeof v.appLook.look === 'object') out.look = v.appLook.look;
+		if (typeof v.appLook.titleBar === 'boolean') out.titleBar = v.appLook.titleBar;
+		if (typeof v.appLook.titleBarColor === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.titleBarColor)) out.titleBarColor = v.appLook.titleBarColor.toLowerCase();
 		// Their background and logo (Catalog 4.15): the pictures themselves are in look_pictures.
 		const background = lookBackgroundOf(v.appLook.background);
 		if (background) out.background = background;
@@ -175,7 +178,7 @@ function lookOf(value) {
 			fit: { x: between(Number(f.x) * 10, 0, 1000, 500) / 10, y: between(Number(f.y) * 10, 0, 1000, 500) / 10, zoom: between(Number(f.zoom) * 100, 100, 300, 100) / 100 }
 		};
 	})() : null;
-	if (!font && !colors.length && !bannerSize && bannerDim === null && !bannerFit && !bannerFlat && !bannerFill && !profileSong && !appLook && !panel && !pageBg) return null;
+	if (!font && !colors.length && !bannerSize && bannerDim === null && !bannerFit && !bannerFlat && !bannerFill && !profileSong && !appLook && !panel && !pageBg && !outline) return null;
 	// Extras on top (Catalog 4.7 on): a glow over a gradient, a shine (+ optional shimmerSpeed, banner controls, profileSong, appLook). Older Catalogs ignore them.
 	const rawSpeed = v.shimmer === true && typeof v.shimmerSpeed === 'number' && Number.isFinite(v.shimmerSpeed)
 		? Math.round(Math.min(3, Math.max(0.5, v.shimmerSpeed)) * 100) / 100
@@ -187,6 +190,7 @@ function lookOf(value) {
 		...(v.glow === true ? { glow: true } : {}),
 		...(v.shimmer === true ? { shimmer: true } : {}),
 		...(v.shimmer === true && rawSpeed !== 1 ? { shimmerSpeed: rawSpeed } : {}),
+		...(outline ? { outline } : {}),
 		...(bannerSize ? { bannerSize } : {}),
 		...(bannerDim !== null ? { bannerDim } : {}),
 		...(bannerFit ? { bannerFit } : {}),
@@ -1169,13 +1173,14 @@ async function answer(request, env, ctx) {
 		return json({ ok: true, written: writes.length });
 	}
 
-	// Global leaderboard across all Catalog users (display-only; offensive names masked to '***').
+	// Friends leaderboard only: this account and its accepted friends. Never all Catalog users.
 	if (is('GET', '/v1/games')) {
 		await gamesTable(env.DB);
 		const [people, rows] = await env.DB.batch([
 			env.DB.prepare('SELECT a.id, a.name, v.rev AS avatar, l.name_style FROM accounts a LEFT JOIN avatars v ON v.account = a.id LEFT JOIN looks l ON l.account = a.id WHERE a.id IN (SELECT DISTINCT account FROM game_bests WHERE board != \'freeze|mine\' AND best > 0)'),
 			env.DB.prepare("SELECT account, board, best, at FROM game_bests WHERE board != 'freeze|mine' AND best > 0")
 		]);
+		const accepted = new Set((await env.DB.prepare('SELECT b FROM friends WHERE a = ?').bind(account.id).all()).results.map((r) => r.b));
 		const allowed = await nameWhitelist(env.DB);
 		const bests = new Map();
 		const bestAt = new Map();
@@ -1190,7 +1195,7 @@ async function answer(request, env, ctx) {
 		return json({
 			me: { id: account.id, name: account.name, avatar: account.avatar ?? 0, bests: bests.get(account.id) ?? {} },
 			friends: people.results
-				.filter((r) => r.id !== account.id && bests.has(r.id))
+				.filter((r) => r.id !== account.id && accepted.has(r.id) && bests.has(r.id))
 				.map((r) => ({ id: r.id, name: shownName(r.name, allowed), nameChecked: true, avatar: r.avatar ?? 0, nameStyle: lookOf(r.name_style), bests: bests.get(r.id), bestAt: bestAt.get(r.id) ?? {} }))
 		});
 	}

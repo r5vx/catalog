@@ -20,7 +20,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		if (!Number.isSafeInteger(fid) || !/^[\w-]+$/.test(shareKey) && !/^(archive|debrid|addon|nyaa):/.test(shareKey)) error(400, 'Not a direct source');
 		const link = await streamLink(shareKey, fid);
 		if (!link.url.startsWith('https://') || /\.m3u8(?:[?#]|$)/i.test(link.url)) error(404, 'No direct media for this copy');
-		return directMedia(link.url, request, fid > 0 ? 'https://www.febbox.com/' : undefined);
+		return directMedia(link.url, request, fid > 0 ? 'https://www.febcloud.com/' : undefined);
 	}
 	return json(await streamLink(shareKey, fid, refresh, ahead));
 };

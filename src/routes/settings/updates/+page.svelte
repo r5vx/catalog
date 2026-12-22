@@ -1,4 +1,8 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import SettingRow from '$lib/SettingRow.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { settingsCache } from '$lib/settingsCache';
 	import { untrack } from 'svelte';
@@ -308,39 +312,19 @@
 
 	{#if data.updateMode !== 'none'}
 		<section class="card prefs-card">
-			<div class="switch-list">
-				<label class="switch-row">
-					<span class="switch-copy">
-						<span class="switch-title">Tell me when an update is ready</span>
-						<span class="switch-sub">Show a subtle update badge when a new version is available.</span>
-					</span>
-					<span class="switch">
-						<input type="checkbox" checked={!muted} onchange={(e) => setMuted(!e.currentTarget.checked)} />
-						<span class="track"></span>
-					</span>
-				</label>
+			<div class="setting-list">
+				<SettingToggle title="Tell me when an update is ready" hint="Show a subtle update badge when a new version is available." checked={!muted} onchange={(on) => setMuted(!on)} />
 				{#if night.available}
-					<div class="switch-row">
-						<label class="switch-copy" for="night-toggle">
-							<span class="switch-title">Install updates automatically</span>
-							<span class="switch-sub">Catalog restarts at the chosen hour — or after 6 hours once idle for 30 minutes.</span>
-						</label>
-						<div class="night-controls">
-							<select value={night.hour} disabled={!night.on} aria-label="Auto-update hour" onchange={(e) => setNight(night.on, Number(e.currentTarget.value))}>
-								{#each Array.from({ length: 24 }, (_, h) => h) as h (h)}
-									<option value={h}>{hourName(h)}</option>
-								{/each}
-							</select>
-							<label class="switch">
-								<input id="night-toggle" type="checkbox" checked={night.on} onchange={(e) => setNight(e.currentTarget.checked, night.hour)} />
-								<span class="track"></span>
-							</label>
-						</div>
-					</div>
+					<SettingToggle title="Install updates automatically" hint="Catalog restarts at the chosen hour — or after 6 hours once idle for 30 minutes." checked={night.on} onchange={(on) => setNight(on, night.hour)} />
+					{#if night.on}
+						<SettingRow indent title="Auto-update hour">
+							<SelectMenu align="right" ariaLabel="Auto-update hour" value={String(night.hour)} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourName(h) }))} onchange={(next) => setNight(true, Number(next))} />
+						</SettingRow>
+					{/if}
 				{/if}
 			</div>
 			{#if night.available && night.needsPermission}
-				<p class="faint hint">Windows may ask for permission during a manual update. Approve its prompt to continue. You can move an all-users installation to your account to enable automatic updates without that prompt.</p>
+				<p class="faint hint">Windows may ask for permission during a manual update. Approve it to continue. To get automatic updates without that prompt, move an all-users installation to your own account.</p>
 				{#if move.status === 'downloading'}
 					<p class="faint hint">Getting the installer…</p>
 				{:else if move.status === 'closing'}
@@ -378,7 +362,7 @@
 				{@const open = isOpen(rel.version, i)}
 				<article class="release" class:collapsed={!open}>
 					<button class="release-toggle" onclick={() => toggle(rel.version, i)}>
-						<svg class="chevron" class:open viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
+						<Icon name="chevron-down" size={16} class={['chevron', open && 'open']} />
 						<span class="release-title">
 							<span class="version">{rel.version === 'Unreleased' ? 'Coming next' : `Version ${rel.version}`}</span>
 							{#if rel.title}<span class="release-subtitle">{rel.title}</span>{/if}
@@ -433,7 +417,7 @@
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -441,7 +425,7 @@
 		border-radius: var(--radius-sm);
 		padding: 9px 13px;
 		margin: 0;
-		font-size: 0.89rem;
+		font-size: var(--text-sm);
 	}
 
 	.bad {
@@ -457,12 +441,12 @@
 	}
 
 	.hint {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		margin: 0;
 	}
 
 	.mac-heading {
-		font-size: 1rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -481,105 +465,6 @@
 		border-radius: var(--radius);
 		background: var(--surface);
 		align-items: stretch;
-	}
-
-	.switch-list {
-		display: flex;
-		flex-direction: column;
-		width: 100%;
-	}
-
-	.switch-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 10px 0;
-		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-		cursor: pointer;
-	}
-
-	.switch-row:first-child {
-		border-top: 0;
-		padding-top: 2px;
-	}
-
-	.switch-row:last-child {
-		padding-bottom: 2px;
-	}
-
-	.switch-copy {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-		cursor: pointer;
-	}
-
-	.switch-title {
-		font-size: 0.94rem;
-		color: var(--ink);
-	}
-
-	.switch-sub {
-		font-size: 0.82rem;
-		color: var(--ink-faint);
-	}
-
-	.night-controls {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		flex-shrink: 0;
-	}
-
-	.switch {
-		position: relative;
-		flex-shrink: 0;
-		width: 40px;
-		height: 22px;
-	}
-
-	.switch input {
-		position: absolute;
-		opacity: 0;
-		inset: 0;
-		margin: 0;
-		cursor: pointer;
-	}
-
-	.switch .track {
-		display: block;
-		width: 100%;
-		height: 100%;
-		border-radius: 999px;
-		background: var(--rule);
-		transition: background 0.16s ease;
-	}
-
-	.switch .track::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 16px;
-		height: 16px;
-		border-radius: 50%;
-		background: #fff;
-		transition: transform 0.16s ease;
-	}
-
-	.switch input:checked + .track {
-		background: var(--accent);
-	}
-
-	.switch input:checked + .track::after {
-		transform: translateX(18px);
-	}
-
-	.switch input:focus-visible + .track {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
 	}
 
 	/* ------------------------------------------------------- the progress */
@@ -627,7 +512,7 @@
 		justify-content: space-between;
 		gap: 12px;
 		margin: 0;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		font-weight: 600;
 	}
 
@@ -646,7 +531,7 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.changes {
@@ -683,7 +568,7 @@
 		opacity: 0.8;
 	}
 
-	.chevron {
+	.release-toggle :global(.chevron) {
 		flex: none;
 		align-self: flex-start;
 		margin-top: 4px;
@@ -692,7 +577,7 @@
 		opacity: 0.5;
 	}
 
-	.chevron.open {
+	.release-toggle :global(.chevron.open) {
 		transform: rotate(0deg);
 	}
 
@@ -704,7 +589,7 @@
 	}
 
 	.version {
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		font-weight: 700;
 		color: var(--accent);
 	}
@@ -712,11 +597,11 @@
 	.release-subtitle {
 		font-weight: 500;
 		color: var(--ink-soft);
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 
 	.when {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		font-weight: 400;
 		margin-left: auto;
 		white-space: nowrap;
@@ -738,7 +623,7 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 12px;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		line-height: 1.45;
 		color: var(--ink);
 	}

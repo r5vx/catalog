@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	/**
 	 * Back to the video kept loaded while another page is open (src/lib/keptPlayer.svelte.ts):
 	 * in the sidebar, or (`floating`) bottom left where there's no sidebar (`besideNav`: there is
@@ -21,7 +22,7 @@
 				<img src={kept.poster} alt="" />
 			{:else}
 				<span class="play" aria-hidden="true">
-					<svg viewBox="0 0 16 16" width="12" height="12"><path d="M5 3.5v9l7-4.5z" /></svg>
+					<Icon name="play" size={12} filled />
 				</span>
 			{/if}
 			<span class="words">
@@ -30,7 +31,7 @@
 			</span>
 		</button>
 		<button type="button" class="close" onclick={letGo} title="Close the video" aria-label="Close the video">
-			<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+			<Icon name="x" size={12} />
 		</button>
 	</div>
 {/if}
@@ -84,7 +85,7 @@
 	}
 
 	.back:hover {
-		background: var(--hover, var(--surface-2));
+		background: var(--hover);
 	}
 
 	img,
@@ -103,10 +104,6 @@
 		color: var(--accent-ink);
 	}
 
-	.play path {
-		fill: currentColor;
-	}
-
 	.words {
 		min-width: 0;
 		display: flex;
@@ -115,7 +112,7 @@
 	}
 
 	.label {
-		font-size: 0.68rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
@@ -123,7 +120,7 @@
 	}
 
 	.name {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -149,12 +146,5 @@
 	.close:hover {
 		background: var(--surface-2);
 		color: var(--ink);
-	}
-
-	.close path {
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.7;
-		stroke-linecap: round;
 	}
 </style>

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { qualityName } from '$lib/qualityName';
-	import { LANGUAGES as ALL_LANGUAGES } from '$lib/i18n/languages';
 	import { untrack } from 'svelte';
 	import WatchProgress from './WatchProgress.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import SettingRow from '$lib/SettingRow.svelte';
+	import SettingToggle from '$lib/SettingToggle.svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { discordLocal } from '$lib/discordPresence.svelte';
@@ -242,26 +244,6 @@
 	const lastedFor = (stop: Stop) =>
 		stop.stoppedSeconds == null ? null : stop.ended === 'still' ? 'still stopped after 30 s' : stop.ended === 'left' ? `${stop.stoppedSeconds} s, then left or changed` : `${stop.stoppedSeconds} s`;
 
-	/*
-	 * This profile's audio language (src/lib/server/audioLanguage.ts): films and shows come dubbed
-	 * in it where Movy has a copy, the original otherwise.
-	 */
-	const LANGUAGES = [{ code: '', name: 'Original' }, ...ALL_LANGUAGES.filter((l) => l.code !== 'en').map((l) => ({ code: l.code as string, name: l.name }))];
-	let audioLanguage = $state('');
-	let audioSaved = $state(false);
-	$effect(() => {
-		fetch('/api/profile-audio')
-			.then((r) => (r.ok ? r.json() : null))
-			.then((d) => {
-				if (d) audioLanguage = d.language ?? '';
-			})
-			.catch(() => {});
-	});
-	async function saveAudioLanguage() {
-		audioSaved = false;
-		await fetch('/api/profile-audio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: audioLanguage }) }).catch(() => {});
-		audioSaved = true;
-	}
 </script>
 
 <svelte:head><title>Playback · Catalog</title></svelte:head>
@@ -285,133 +267,72 @@
 	<section class="card">
 		<div class="head"><h2>Player preferences</h2></div>
 		<p class="muted">Defaults used when you start watching. You can still override any of these inside the player.</p>
-		<div class="switch-list">
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Default anime audio</span>
-					<span class="switch-sub">Preferred audio track when starting an anime.</span>
-				</span>
-				<select bind:value={prefAnimeAudio} onchange={savePlayerPrefs} aria-label="Default anime audio">
-					<option value="Japanese">Sub (Japanese)</option>
-					<option value="English">Dub (English)</option>
-				</select>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Default video quality</span>
-					<span class="switch-sub">Preferred resolution when multiple streams are available.</span>
-				</span>
-				<select bind:value={prefQuality} onchange={savePlayerPrefs} aria-label="Default video quality">
-					<option value="4K">4K / Highest</option>
-					<option value="1080p">1080p (Recommended)</option>
-					<option value="720p">720p</option>
-					<option value="480p">480p</option>
-				</select>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Default captions</span>
-					<span class="switch-sub">Choose whether subtitles turn on automatically, always, or never.</span>
-				</span>
-				<select bind:value={prefCaptions} onchange={savePlayerPrefs} aria-label="Default captions">
-					<option value="auto">Auto (on for Sub / foreign)</option>
-					<option value="on">Always on</option>
-					<option value="off">Always off</option>
-				</select>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Video framing</span>
-					<span class="switch-sub">Keep original aspect ratio or crop to fill widescreen displays.</span>
-				</span>
-				<select bind:value={prefVideoFit} onchange={savePlayerPrefs} aria-label="Video framing">
-					<option value="contain">Fit (original ratio)</option>
-					<option value="cover">Fill screen (crop)</option>
-				</select>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Auto-play next episode</span>
-					<span class="switch-sub">Automatically advance when an episode finishes.</span>
-				</span>
-				<span class="switch">
-					<input type="checkbox" bind:checked={prefAutoplay} onchange={savePlayerPrefs} />
-					<span class="track"></span>
-				</span>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Auto-skip intros &amp; credits</span>
-					<span class="switch-sub">Automatically skip detected opening and ending sequences.</span>
-				</span>
-				<span class="switch">
-					<input type="checkbox" bind:checked={prefAutoSkip} onchange={savePlayerPrefs} />
-					<span class="track"></span>
-				</span>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Auto-sync subtitles</span>
-					<span class="switch-sub">Automatically align subtitle timing with speech when needed.</span>
-				</span>
-				<span class="switch">
-					<input type="checkbox" bind:checked={prefSubAutoSync} onchange={savePlayerPrefs} />
-					<span class="track"></span>
-				</span>
-			</label>
+		<div class="setting-list">
+			<SettingRow title="Default anime audio" hint="Preferred audio track when starting an anime.">
+				<SelectMenu
+					align="right"
+					ariaLabel="Default anime audio"
+					value={prefAnimeAudio}
+					options={[
+						{ value: 'Japanese', label: 'Sub (Japanese)' },
+						{ value: 'English', label: 'Dub (English)' }
+					]}
+					onchange={(next) => { prefAnimeAudio = next as typeof prefAnimeAudio; savePlayerPrefs(); }}
+				/>
+			</SettingRow>
+			<SettingRow title="Default video quality" hint="Preferred resolution when multiple streams are available.">
+				<SelectMenu
+					align="right"
+					ariaLabel="Default video quality"
+					value={prefQuality}
+					options={[
+						{ value: '4K', label: '4K / Highest' },
+						{ value: '1080p', label: '1080p (Recommended)' },
+						{ value: '720p', label: '720p' },
+						{ value: '480p', label: '480p' }
+					]}
+					onchange={(next) => { prefQuality = next; savePlayerPrefs(); }}
+				/>
+			</SettingRow>
+			<SettingRow title="Default captions" hint="Choose whether subtitles turn on automatically, always, or never.">
+				<SelectMenu
+					align="right"
+					ariaLabel="Default captions"
+					value={prefCaptions}
+					options={[
+						{ value: 'auto', label: 'Auto (on for Sub / foreign)' },
+						{ value: 'on', label: 'Always on' },
+						{ value: 'off', label: 'Always off' }
+					]}
+					onchange={(next) => { prefCaptions = next as typeof prefCaptions; savePlayerPrefs(); }}
+				/>
+			</SettingRow>
+			<SettingRow title="Video framing" hint="Keep original aspect ratio or crop to fill widescreen displays.">
+				<SelectMenu
+					align="right"
+					ariaLabel="Video framing"
+					value={prefVideoFit}
+					options={[
+						{ value: 'contain', label: 'Fit (original ratio)' },
+						{ value: 'cover', label: 'Fill screen (crop)' }
+					]}
+					onchange={(next) => { prefVideoFit = next as typeof prefVideoFit; savePlayerPrefs(); }}
+				/>
+			</SettingRow>
+			<SettingToggle title="Auto-play next episode" hint="Automatically advance when an episode finishes." checked={prefAutoplay} onchange={(on) => { prefAutoplay = on; savePlayerPrefs(); }} />
+			<SettingToggle title="Auto-skip intros & credits" hint="Automatically skip detected opening and ending sequences." checked={prefAutoSkip} onchange={(on) => { prefAutoSkip = on; savePlayerPrefs(); }} />
+			<SettingToggle title="Auto-sync subtitles" hint="Automatically align subtitle timing with speech when needed." checked={prefSubAutoSync} onchange={(on) => { prefSubAutoSync = on; savePlayerPrefs(); }} />
 		</div>
 		{#if prefSaved}<p class="faint small">Saved.</p>{/if}
-	</section>
-
-	<section class="card">
-		<div class="head"><h2>Audio language</h2></div>
-		<p class="muted">
-			For this profile. Plays dubbed where there's a copy in this language (often lower quality). Subtitles and Catalog's own language are in Settings → Language.
-		</p>
-		<div class="inline-form">
-			<select bind:value={audioLanguage} onchange={saveAudioLanguage} aria-label="Audio language">
-				{#each LANGUAGES as language (language.code)}
-					<option value={language.code}>{language.name}</option>
-				{/each}
-			</select>
-			{#if audioSaved}<span class="muted">Saved.</span>{/if}
-		</div>
 	</section>
 
 	{#if discord}
 		<section class="card">
 			<div class="head"><h2>Discord Rich Presence</h2></div>
-			<div class="switch-list">
-				<label class="switch-row">
-					<span class="switch-copy">
-						<span class="switch-title">Share activity on Discord</span>
-						<span class="switch-sub">Show what you’re watching or playing in the Discord desktop app for this profile.</span>
-					</span>
-					<span class="switch">
-						<input type="checkbox" checked={discord.enabled} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: event.currentTarget.checked, hideTitle: discord?.hideTitle ?? false, hideGames: discord?.hideGames ?? false })} />
-						<span class="track"></span>
-					</span>
-				</label>
-				<label class="switch-row">
-					<span class="switch-copy">
-						<span class="switch-title">Hide title and artwork</span>
-						<span class="switch-sub">Show that you’re using Catalog without revealing the movie or show.</span>
-					</span>
-					<span class="switch">
-						<input type="checkbox" checked={discord.hideTitle} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: event.currentTarget.checked, hideGames: discord?.hideGames ?? false })} />
-						<span class="track"></span>
-					</span>
-				</label>
-				<label class="switch-row">
-					<span class="switch-copy">
-						<span class="switch-title">Hide when playing games</span>
-						<span class="switch-sub">Don’t show Catasong, Guess the Anime, or Freeze Frame on Discord.</span>
-					</span>
-					<span class="switch">
-						<input type="checkbox" checked={Boolean(discord.hideGames)} disabled={savingDiscord} onchange={(event) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: discord?.hideTitle ?? false, hideGames: event.currentTarget.checked })} />
-						<span class="track"></span>
-					</span>
-				</label>
+			<div class="setting-list">
+				<SettingToggle title="Share activity on Discord" hint="Show what you’re watching or playing in the Discord desktop app for this profile." checked={discord.enabled} disabled={savingDiscord} onchange={(on) => saveDiscord({ enabled: on, hideTitle: discord?.hideTitle ?? false, hideGames: discord?.hideGames ?? false })} />
+				<SettingToggle title="Hide title and artwork" hint="Show that you’re using Catalog without revealing the movie or show." checked={discord.hideTitle} disabled={savingDiscord} onchange={(on) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: on, hideGames: discord?.hideGames ?? false })} />
+				<SettingToggle title="Hide when playing games" hint="Don’t show Catasong, Guess the Anime, or Freeze Frame on Discord." checked={Boolean(discord.hideGames)} disabled={savingDiscord} onchange={(on) => saveDiscord({ enabled: discord?.enabled ?? false, hideTitle: discord?.hideTitle ?? false, hideGames: on })} />
 			</div>
 			{#if discordSaveFailed}<p class="muted" role="status">Couldn’t save Discord settings. Try again.</p>{/if}
 		</section>
@@ -419,27 +340,9 @@
 
 	<section class="card">
 		<div class="head"><h2>Sources &amp; video rendering</h2></div>
-		<div class="switch-list">
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Solve Cloudflare checks automatically</span>
-					<span class="switch-sub">Checks Showbox in the background for all devices. Skips AllAnime copies that need human verification. Turn off for manual checks.</span>
-				</span>
-				<span class="switch">
-					<input type="checkbox" checked={autoSolve} onchange={(e) => saveAutoSolve(e.currentTarget.checked)} />
-					<span class="track"></span>
-				</span>
-			</label>
-			<label class="switch-row">
-				<span class="switch-copy">
-					<span class="switch-title">Draw video without the graphics card's overlay</span>
-					<span class="switch-sub">Try this if video jumps or flickers on this computer. Takes effect on next launch.</span>
-				</span>
-				<span class="switch">
-					<input type="checkbox" checked={noOverlay} onchange={(e) => saveNoOverlay(e.currentTarget.checked)} />
-					<span class="track"></span>
-				</span>
-			</label>
+		<div class="setting-list">
+			<SettingToggle title="Solve Cloudflare checks automatically" hint="Checks Showbox in the background for all devices. Turn off for manual checks." checked={autoSolve} onchange={saveAutoSolve} />
+			<SettingToggle title="Draw video without the graphics card's overlay" hint="Try this if video jumps or flickers on this computer. Takes effect on next launch." checked={noOverlay} onchange={saveNoOverlay} />
 		</div>
 		{#if autoSolveSaved}<p class="faint small">Saved.</p>{/if}
 		{#if overlaySaved}<p class="faint small">Saved. Close Catalog and open it again.</p>{/if}
@@ -534,7 +437,7 @@
 		border-radius: var(--radius-sm);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		cursor: pointer;
 	}
 
@@ -564,119 +467,8 @@
 		margin-top: 0;
 	}
 
-	.switch-list {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.switch-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 16px;
-		padding: 11px 0;
-		border-top: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-		cursor: pointer;
-	}
-
-	/* Every dropdown the same width, so they line up down the card (they started wherever their
-	   row's words ended). */
-	.switch-row > select {
-		flex: 0 0 15rem;
-		width: 15rem;
-	}
-
-	/* A phone: the words over the dropdown, which gets the whole width ("1080p (Recommer" was cut). */
-	@media (max-width: 560px) {
-		.switch-row:has(> select) {
-			flex-direction: column;
-			align-items: stretch;
-			gap: 8px;
-		}
-
-		.switch-row > select {
-			flex: none;
-			width: 100%;
-		}
-	}
-
-	.switch-row:first-child {
-		border-top: 0;
-		padding-top: 2px;
-	}
-
-	.switch-row:last-child {
-		padding-bottom: 2px;
-	}
-
-	.switch-copy {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-	}
-
-	.switch-title {
-		font-size: 0.94rem;
-		color: var(--ink);
-	}
-
-	.switch-sub {
-		font-size: 0.82rem;
-		color: var(--ink-faint);
-	}
-
-	.switch {
-		position: relative;
-		flex-shrink: 0;
-		width: 40px;
-		height: 22px;
-	}
-
-	.switch input {
-		position: absolute;
-		opacity: 0;
-		inset: 0;
-		margin: 0;
-		cursor: pointer;
-	}
-
-	.switch .track {
-		display: block;
-		width: 100%;
-		height: 100%;
-		border-radius: 999px;
-		background: var(--rule);
-		transition: background 0.16s ease;
-	}
-
-	.switch .track::after {
-		content: '';
-		position: absolute;
-		top: 3px;
-		left: 3px;
-		width: 16px;
-		height: 16px;
-		border-radius: 50%;
-		background: #fff;
-		transition: transform 0.16s ease;
-	}
-
-	.switch input:checked + .track {
-		background: var(--accent);
-	}
-
-	.switch input:checked + .track::after {
-		transform: translateX(18px);
-	}
-
-	.switch input:focus-visible + .track {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-
 	.small {
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 	}
 
 	/* Watch progress, under the playback sections: the same space as between any two. */
@@ -696,11 +488,11 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 	}
 
 	.muted {
-		font-size: 0.93rem;
+		font-size: var(--text-md);
 		margin: 0;
 	}
 
@@ -738,7 +530,7 @@
 	}
 
 	.why {
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
 		white-space: nowrap;
 		overflow: hidden;
@@ -762,7 +554,7 @@
 		grid-template-columns: 130px 1fr;
 		gap: 2px 12px;
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	dt {

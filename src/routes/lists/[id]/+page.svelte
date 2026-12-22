@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { afterNavigate, beforeNavigate, goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
@@ -270,16 +271,14 @@
 {/snippet}
 
 {#snippet plane()}
-	<svg class="plane" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z" /></svg>
+	<Icon name="send" class="plane" />
 {/snippet}
 
 <ListHead {list} {watched} {posters} count={titles.length} edit={making ? edit : undefined}>
 	{#snippet who()}
 		{#if !making}
 			<span class="who">
-				<svg viewBox="0 0 24 24" aria-hidden="true">
-					{#if list.shared || data.sentTo}<circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2 .8 3.2 2.5 3.5 5.1" />{:else}<rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />{/if}
-				</svg>
+				<Icon name={list.shared || data.sentTo ? 'users' : 'lock'} />
 				{#if list.shared}Friends can see it{:else if data.sentTo === 1}Sent to 1 friend{:else if data.sentTo}Sent to {data.sentTo} friends{:else}Only you can see it{/if}
 			</span>
 		{/if}
@@ -294,7 +293,7 @@
 		{#if !making}<button type="button" class="btn" onclick={() => openToChange('name')}>Edit</button>{/if}
 		{#if id}
 			<button type="button" class="btn dots" aria-label="More options" title="More options" onclick={openMenu}>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+				<Icon name="more" />
 			</button>
 		{/if}
 	{/snippet}
@@ -352,7 +351,7 @@
 	.back {
 		display: inline-block;
 		margin-bottom: 10px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	/* The name and the words, typed right where they show. */
@@ -387,7 +386,7 @@
 		min-height: 0;
 		margin-bottom: 14px;
 		border-bottom-width: 1px;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 		line-height: 1.5;
 		resize: none;
 		field-sizing: content;
@@ -409,20 +408,15 @@
 		align-items: center;
 		gap: 6px;
 	}
-	.who svg,
-	.plane {
+	.who :global(svg),
+	:global(.plane) {
 		width: 16px;
 		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 	.dots {
 		padding-inline: 10px;
 	}
-	.dots svg {
+	.dots :global(svg) {
 		width: 18px;
 		height: 18px;
 		fill: currentColor;
@@ -434,7 +428,7 @@
 
 	.aside {
 		margin: 0 0 14px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 	.aside a,
@@ -464,7 +458,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 		cursor: pointer;
 	}
@@ -480,7 +474,7 @@
 		text-align: center;
 	}
 	.nothing h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 	.nothing p {
 		margin: 0;

@@ -194,7 +194,7 @@
 	}
 
 	h2 {
-		font-size: 1.1rem;
+		font-size: var(--text-lg);
 		margin: 0;
 	}
 
@@ -241,12 +241,12 @@
 	}
 
 	.meter-label {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		color: var(--ink-soft);
 	}
 
 	.meter-value {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 	}
@@ -295,7 +295,7 @@
 		background: transparent;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -316,7 +316,7 @@
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 		font-variant-numeric: tabular-nums;
 		text-align: right;
@@ -367,7 +367,7 @@
 		border-radius: var(--radius-sm);
 		background: var(--surface);
 		box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
-		font-size: 0.82rem;
+		font-size: var(--text-sm);
 		white-space: nowrap;
 		pointer-events: none;
 		z-index: 2;
@@ -377,7 +377,7 @@
 		grid-column: 2;
 		display: flex;
 		justify-content: space-between;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 
@@ -385,7 +385,7 @@
 		width: 100%;
 		margin-top: 10px;
 		border-collapse: collapse;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
 	}
 

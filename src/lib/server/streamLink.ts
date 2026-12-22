@@ -31,8 +31,11 @@ import { debridStream, parseDebridShareKey } from './sources/debrid';
 import { addonStream, parseAddonShareKey } from './sources/addons';
 import { nyaaStream, parseNyaaShareKey } from './sources/nyaa';
 import { channelStream, parseChannelShareKey } from './sources/channels';
-import { allanimeStream, parseAllanimeShareKey } from './sources/allanime';
+import { animeggStream } from './sources/animegg';
+import { parseAnimeggShareKey, parseAnimeggSeriesKey } from '../animegg';
+import { parseAllanimeShareKey } from './sources/allanime';
 import { fanymeStream, parseFanymeShareKey } from './sources/fanyme';
+import { anidreamStream, parseAnidreamShareKey } from './sources/anidream';
 import { kaaStream, parseKaaShareKey } from './sources/kickassanime';
 import { trustVideoHost } from './relayHosts';
 
@@ -213,13 +216,18 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 		return { url: found.url };
 	}
 
-	// AllAnime can require a human check even when the listing was available.
+	// Animegg: the embed's direct MP4, asked with Animegg's own Referer/Origin through the relay.
+	if (parseAnimeggShareKey(shareKey) || parseAnimeggSeriesKey(shareKey)) {
+		const found = await animeggStream(shareKey, refresh);
+		if (!found.url) return { url: '', debug: await nothingFrom('Animegg', found.why ?? "Animegg couldn't play this right now") };
+		trustVideoHost(found.url, 'animegg');
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}&direct=1` };
+	}
+
+	// AllAnime is disabled while allmanga.to is down. Old cached/library copies fail quickly rather
+	// than falling through to Showbox's default handler.
 	if (parseAllanimeShareKey(shareKey)) {
-		const found = await allanimeStream(shareKey, refresh);
-		if (found.why === 'verification-required') return { url: '', debug: found.why };
-		if (!found.url) return { url: '', debug: await nothingFrom('AllAnime', found.why) };
-		const direct = !/\.m3u8(\?|$|#)|master\.m3u8|playlist\.m3u8/i.test(found.url);
-		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}${direct ? '&direct=1' : ''}` };
+		return { url: '', debug: 'AllAnime is no longer available' };
 	}
 
 	// Fanyme (sources/fanyme.ts): FlixCloud embed loaded in a hidden window, HLS intercepted.
@@ -227,6 +235,13 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 		const found = await fanymeStream(shareKey, refresh);
 		if (!found.url) return { url: '', debug: await nothingFrom('Fanyme', found.why) };
 		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}${found.key ? `&fk=${encodeURIComponent(found.key)}` : ''}` };
+	}
+
+	// AniDream: direct FlixCloud HLS from its server functions, no embed window or `fk` transform.
+	if (parseAnidreamShareKey(shareKey)) {
+		const found = await anidreamStream(shareKey, refresh);
+		if (!found.url) return { url: '', debug: await nothingFrom('AniDream', found.why) };
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}` };
 	}
 
 	// KickAssAnime (sources/kickassanime.ts): open JSON API + direct HLS through the relay.

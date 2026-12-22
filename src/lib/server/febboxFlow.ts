@@ -40,7 +40,7 @@ export async function febboxFlow(token = readSettings().febboxToken): Promise<Fl
 	if (known && Date.now() - known.at < KEEP) return known.flow;
 	let flow: Flow | null = null;
 	try {
-		const resp = await fetch('https://www.febbox.com/console', {
+		const resp = await fetch('https://www.febcloud.com/console', {
 			headers: {
 				Cookie: token,
 				'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -63,7 +63,7 @@ export async function febboxFlow(token = readSettings().febboxToken): Promise<Fl
  */
 export async function isSignedIn(cookies: string): Promise<boolean | null> {
 	try {
-		const resp = await fetch('https://www.febbox.com/console', {
+		const resp = await fetch('https://www.febcloud.com/console', {
 			headers: {
 				Cookie: cookies,
 				'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'

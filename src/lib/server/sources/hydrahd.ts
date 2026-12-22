@@ -9,6 +9,7 @@ import { appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FileOption } from '../showbox';
+import { electronFetch } from '../electron-fetch';
 import { normalizeTitle } from '../metadata/types';
 import { playerPlaylist } from './playerPlaylist';
 import { trustVideoHost } from '../relayHosts';
@@ -36,6 +37,16 @@ function rememberVideoHeaders(cdnUrl: string, embedUrl: string): void {
 		const origin = new URL(embedUrl).origin;
 		videoHeaders.set(host, { 'User-Agent': UA, Referer: embedUrl, Origin: origin });
 	} catch {}
+}
+/**
+ * Its playlists rotate the pieces between CDN hosts (moon, deepcreek, noblepanda, solaranchor):
+ * a host named inside a playlist wants the headers of the playlist that named it.
+ */
+export function shareHydrahdHeaders(from: URL, to: URL): boolean {
+	const headers = videoHeaders.get(from.host);
+	if (!headers) return false;
+	videoHeaders.set(to.host, headers);
+	return true;
 }
 
 type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number };
@@ -80,58 +91,123 @@ export async function hydrahdPage(title: string, what: What): Promise<string> {
 /** Best-first embed order. Alfa (1src.org) removed: under maintenance since late 2026. */
 const PREFER = ['vidup.to', 'ythd.org', 'play.xpass.top', 'vixsrc.to', 'vidbolt.pro', 'airflix1.com', 'www.vidy.st', 'primesrc.me', 'embedmaster.link'];
 
+/**
+ * One AJAX read of the site: plain fetch and the desktop app's own browser both ask, and the first
+ * that answers wins. Node's fetch waited out its timeout on hydrahd.app while the site answered
+ * other requests normally (2026-12-21 evening); Chromium's network stack in the app goes out its
+ * own way (DNS, proxy, HTTP/2), so a stall in one no longer fails the lookup.
+ */
+function fetchPickHtml(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<string> {
+	const plain = fetch(url, { headers, signal: AbortSignal.any([signal, AbortSignal.timeout(PICK_ATTEMPT_MS)]) }).then(async (resp) => {
+		if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+		return resp.text();
+	});
+	const viaApp = electronFetch(url, { headers }).then((r) => {
+		if (r.status >= 200 && r.status < 300 && r.body) return r.body;
+		throw new Error(r.error || `HTTP ${r.status || 'no answer'}`);
+	});
+	return new Promise<string>((resolve, reject) => {
+		let left = 2;
+		let settled = false;
+		const errors: unknown[] = [];
+		const cleanup = () => signal.removeEventListener('abort', onAbort);
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(new Error('aborted'));
+		};
+		const ok = (html: string) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(html);
+		};
+		const fail = (e: unknown) => {
+			errors.push(e);
+			if (settled) return;
+			if (--left === 0) {
+				settled = true;
+				cleanup();
+				reject(new AggregateError(errors, 'pick fetch failed'));
+			}
+		};
+		if (signal.aborted) return onAbort();
+		signal.addEventListener('abort', onAbort, { once: true });
+		plain.then(ok, fail);
+		viaApp.then(ok, fail);
+	});
+}
+
+const PICK_ATTEMPT_MS = 10_000;
+const PICK_ATTEMPTS = 3;
+
 /** Fetch the AJAX endpoint and return usable embed URLs, best first. */
 async function pickServers(what: What, signal: AbortSignal, failure: Lookup): Promise<string[]> {
 	const url =
 		what.type === 'tv'
 			? `${SITE}/ajax/tv_0.php?i=&t=${what.id}&s=${what.season}&e=${what.episode}`
 			: `${SITE}/ajax/mov_0.php?i=&t=${what.id}`;
+	const headers = { 'X-Requested-With': 'XMLHttpRequest', Referer: `${SITE}/`, 'User-Agent': UA };
 	hLog(`pickServers ${what.type}:${what.id} s${what.season}e${what.episode} url=${url}`);
-	try {
-		const response = await fetch(url, {
-			headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: `${SITE}/`, 'User-Agent': UA },
-			signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
-		});
-		if (!response.ok) { hLog(`pickServers ${response.status}`); return []; }
-		const html = await response.text();
-		hLog(`pickServers html length=${html.length}`);
-		const links: string[] = [];
-		for (const m of html.matchAll(/data-link="([^"]+)"/g)) {
-			const link = m[1].replace(/&amp;/g, '&');
-			if (!link.startsWith('https://') || !URL.canParse(link) || link.includes('premium')) continue;
-			if (link === `${SITE}/ajax/update.html`) {
-				if (/^[^>]*>\s*<p>\s*Alfa\s*<\/p>/i.test(html.slice(m.index + m[0].length))) failure.alfaMaintenance = true;
-				hLog(`pickServers: skipped update.html (alfaMaintenance=${failure.alfaMaintenance})`);
+	let lastError = '';
+	for (let attempt = 1; attempt <= PICK_ATTEMPTS && !signal.aborted; attempt++) {
+		try {
+			const html = await fetchPickHtml(url, headers, signal);
+			if (signal.aborted) return [];
+			hLog(`pickServers html length=${html.length}${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
+			const links: string[] = [];
+			for (const m of html.matchAll(/data-link="([^"]+)"/g)) {
+				const link = m[1].replace(/&amp;/g, '&');
+				if (!link.startsWith('https://') || !URL.canParse(link) || link.includes('premium')) continue;
+				if (link === `${SITE}/ajax/update.html`) {
+					if (/^[^>]*>\s*<p>\s*Alfa\s*<\/p>/i.test(html.slice(m.index + m[0].length))) failure.alfaMaintenance = true;
+					hLog(`pickServers: skipped update.html (alfaMaintenance=${failure.alfaMaintenance})`);
+					continue;
+				}
+				links.push(link);
+			}
+			hLog(`pickServers: ${links.length} embed links found: ${links.map(l => new URL(l).hostname).join(', ')}`);
+			if (!links.length) {
+				// The page answered without servers: most likely a maintenance/placeholder page; try
+				// again before saying the site has nothing.
+				lastError = 'no embed links';
+				if (attempt < PICK_ATTEMPTS) await new Promise((r) => setTimeout(r, 400));
 				continue;
 			}
-			links.push(link);
-		}
-		hLog(`pickServers: ${links.length} embed links found: ${links.map(l => new URL(l).hostname).join(', ')}`);
-		if (!links.length) return [];
-		const sorted: string[] = [];
-		if (what.type === 'tv') {
-			for (const url of [alfaUrl(what), hydraOneUrl(what)]) {
-				if (links.includes(url)) sorted.push(url);
+			const sorted: string[] = [];
+			if (what.type === 'tv') {
+				for (const url of [alfaUrl(what), hydraOneUrl(what)]) {
+					if (links.includes(url)) sorted.push(url);
+				}
 			}
+			for (const host of PREFER) {
+				const found = links.find(link => new URL(link).hostname === host);
+				if (found && !sorted.includes(found)) sorted.push(found);
+			}
+			for (const link of links) {
+				if (!sorted.includes(link)) sorted.push(link);
+			}
+			hLog(`pickServers: sorted order = ${sorted.map(l => new URL(l).hostname).join(', ')}`);
+			failure.reason = undefined;
+			return sorted;
+		} catch (err) {
+			if (signal.aborted) return [];
+			lastError = String((err as Error)?.message ?? err);
+			hLog(`pickServers attempt ${attempt} error: ${lastError}`);
+			if (attempt < PICK_ATTEMPTS) await new Promise((r) => setTimeout(r, 350));
 		}
-		for (const host of PREFER) {
-			const found = links.find(link => new URL(link).hostname === host);
-			if (found && !sorted.includes(found)) sorted.push(found);
-		}
-		for (const link of links) {
-			if (!sorted.includes(link)) sorted.push(link);
-		}
-		hLog(`pickServers: sorted order = ${sorted.map(l => new URL(l).hostname).join(', ')}`);
-		return sorted;
-	} catch (err) {
-		hLog(`pickServers error: ${(err as Error)?.message}`);
-		return [];
 	}
+	if (!signal.aborted) {
+		failure.reason = /timeout|aborted|timed out/i.test(lastError) ? 'timeout' : 'no answer';
+		hLog(`pickServers gave up: reason=${failure.reason} (${lastError})`);
+	}
+	return [];
 }
 
 const alfaUrl = (what: What) => `https://www.1src.org/embed/tv/${what.id}/${what.season}/${what.episode}`;
 const hydraOneUrl = (what: What) => `https://ythd.org/embed/${what.id}/${what.season}-${what.episode}/`;
-type Lookup = { url: string | null; alfaMaintenance?: boolean; reason?: 'timeout' | 'playlist unavailable' | 'video refused' | 'load failed' };
+type Lookup = { url: string | null; alfaMaintenance?: boolean; reason?: 'timeout' | 'no answer' | 'playlist unavailable' | 'video refused' };
 const known = new Map<string, Lookup & { at: number }>();
 const asking = new Map<string, Promise<Lookup>>();
 const POSITIVE = 5 * MINUTE;
@@ -200,7 +276,7 @@ async function firstPlaylist(what: What, signal: AbortSignal, failure: Lookup): 
 			if (reply?.error === 'cancelled') return finish(null);
 			if (reply?.error === 'video refused') failure.reason = 'video refused';
 			else if (reply?.error === 'playlist unavailable' && failure.reason !== 'video refused') failure.reason = 'playlist unavailable';
-			else if (reply?.error === 'timeout' && failure.reason === 'load failed') failure.reason = 'timeout';
+			else if (reply?.error === 'timeout' && failure.reason !== 'video refused' && failure.reason !== 'playlist unavailable') failure.reason = 'timeout';
 			void start();
 		}
 		signal.addEventListener('abort', () => finish(null), { once: true });
@@ -211,13 +287,15 @@ async function firstPlaylist(what: What, signal: AbortSignal, failure: Lookup): 
 async function resolveStream(what: What, shareKey: string): Promise<Lookup> {
 	hLog(`resolveStream ${shareKey}`);
 	const controller = new AbortController();
-	const failure: Lookup = { url: null, reason: 'load failed' };
+	const failure: Lookup = { url: null };
 	try {
 		const result = await waitForListing('HydraHD', firstPlaylist(what, controller.signal, failure), LOOKUP_BUDGET);
 		if (!result) {
 			noteNoAnswer('HydraHD');
 			noteSourceAnswer('HydraHD', what, 'unsure');
-			if (result === undefined && failure.reason === 'load failed') failure.reason = 'timeout';
+			// The lookup ran out of time, or the site gave no usable servers: say which, never the
+			// raw "load failed" that used to show on the source pill.
+			failure.reason ??= result === undefined ? 'timeout' : 'no answer';
 			hLog(`resolveStream ${shareKey} → FAIL reason=${failure.reason} alfaMaintenance=${failure.alfaMaintenance}`);
 			return failure;
 		}

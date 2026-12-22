@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
 	import { isTv } from '$lib/tv';
 	import Wordmark from '$lib/Wordmark.svelte';
@@ -91,7 +92,7 @@
 			<span></span>
 			<button type="button" class="key" onclick={() => press('0')}>0</button>
 			<button type="button" class="key soft" onclick={rubOut} aria-label="Delete">
-				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H9l-6 7 6 7h12z" /><path d="m16 10-4 4m0-4 4 4" /></svg>
+				<Icon name="backspace" size={22} />
 			</button>
 		</div>
 
@@ -145,7 +146,7 @@
 	.ask {
 		margin: -6px 0 0;
 		color: var(--ink-soft);
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 
 	/* The real box: still typed into and read by password managers, just not seen. */
@@ -214,7 +215,7 @@
 		border-radius: 12px;
 		background: var(--surface-2);
 		color: var(--ink);
-		font: 600 1.25rem/1 var(--body);
+		font: 600 var(--text-xl)/1 var(--body);
 		cursor: pointer;
 		display: grid;
 		place-items: center;
@@ -240,7 +241,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink, #141414);
-		font: 700 1rem var(--body);
+		font: 700 var(--text-md) var(--body);
 		cursor: pointer;
 	}
 
@@ -259,6 +260,6 @@
 		color: var(--accent);
 		border-radius: 12px;
 		padding: 8px 12px;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 	}
 </style>

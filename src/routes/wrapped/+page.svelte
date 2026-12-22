@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { readableLogo } from '$lib/readableLogo';
 	/**
 	 * Catalog Wrapped ($lib/wrapped.ts): the year as a show of full-screen slides, made of the posters
@@ -360,13 +361,13 @@
 						<ol class="podium">
 							{#each w.rated as title, i (title.key)}
 								<li style:--place={i} {@attach rise(250 + i * 140, '8vh')}>
-									<span class="score" data-no-translate>★ {title.rating.toFixed(1)}</span>
+									<span class="score" data-no-translate><Icon name="star" size="1em" filled inline /> {title.rating.toFixed(1)}</span>
 									{@render poster(title, '30vw')}
 									<strong data-no-translate>{title.title}</strong>
 								</li>
 							{/each}
 						</ol>
-						{#if w.average !== null}<p class="sub" {@attach rise(1200)}><span>Average rating</span><span class="strong" data-no-translate>★ {w.average.toFixed(1)}</span></p>{/if}
+						{#if w.average !== null}<p class="sub" {@attach rise(1200)}><span>Average rating</span><span class="strong" data-no-translate><Icon name="star" size="1em" filled inline /> {w.average.toFixed(1)}</span></p>{/if}
 					</div>
 				{:else if slide === 'genres'}
 					{@render backdrop('genres')}
@@ -500,10 +501,10 @@
 		<div class="corner">
 			{#if slide !== 'end'}
 				<button type="button" aria-label={paused ? 'Play' : 'Pause'} onclick={() => (paused = !paused)}>
-					<svg viewBox="0 0 24 24" aria-hidden="true">{#if paused}<path d="M8 5v14l11-7z" />{:else}<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" />{/if}</svg>
+					<Icon name={paused ? 'play' : 'pause'} filled />
 				</button>
 			{/if}
-			<button type="button" aria-label="Close" onclick={leave}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z" /></svg></button>
+			<button type="button" aria-label="Close" onclick={leave}><Icon name="x" /></button>
 		</div>
 	{/if}
 </main>
@@ -516,7 +517,7 @@
 		--u: min(1vw, 1.78vh);
 		--edge: calc(var(--u) * 6);
 		position: fixed;
-		inset: 0;
+		inset: var(--titlebar-h, 0px) 0 0 0;
 		z-index: 70;
 		overflow: hidden;
 		background: var(--night);
@@ -553,7 +554,7 @@
 	.corner { position: absolute; top: calc(var(--u) * 2.4); right: calc(var(--u) * 1.4); display: flex; gap: calc(var(--u) * 0.4); }
 	.corner button { display: grid; place-items: center; width: max(40px, calc(var(--u) * 3)); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: none; color: rgb(255 255 255 / 75%); cursor: pointer; }
 	.corner button:hover, .corner button:focus-visible { background: rgb(255 255 255 / 16%); color: #fff; }
-	.corner svg { width: 60%; fill: currentColor; }
+	.corner :global(svg) { width: 60%; fill: currentColor; }
 	:global(html.tv) .corner { display: none; }
 	/* (Some TVs cut the edges off.) */
 	:global(html.tv) .bars { inset: calc(var(--u) * 2.6) calc(var(--u) * 3) auto; }

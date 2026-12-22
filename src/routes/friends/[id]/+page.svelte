@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
@@ -14,6 +15,7 @@
 	import ProfileSongPlayer from '$lib/ProfileSongPlayer.svelte';
 	import { coverFor } from '$lib/songCover';
 	import { letterColor } from '$lib/avatarColor';
+	import { inkFor } from '$lib/accent';
 	import { BANNER_SIZES, FONTS, GRADIENTS, NO_STYLE, SHIMMER_SPEED_MAX, SHIMMER_SPEED_MIN, SONG_MAX_SECONDS, SONG_PLAYER_SIZES, SONG_PLAYER_STYLES, PANEL_STYLES, PANEL_SHAPES, PAGE_BG_DIM_MOST, PAGE_BG_BLUR_MOST, loadFont, songStart, nameStyleToSave, readNameStyle, type NameStyle, type SongPlayerPos, type SongPlayerSize, type SongPlayerStyle } from '$lib/nameStyle';
 	import PictureCropDialog from '$lib/PictureCropDialog.svelte';
 	import PictureAdjust from '$lib/PictureAdjust.svelte';
@@ -601,7 +603,7 @@
 		const al = look?.appLook;
 		const nameColor = look?.colors?.[0];
 		const profileColor = /^#[0-9a-f]{6}$/i.test(person.color ?? '') ? person.color : undefined;
-		const resolvedAccent = al?.accent ?? profileColor ?? nameColor ?? (color.startsWith('#') ? color : undefined);
+		const resolvedAccent = profileColor ?? al?.accent ?? nameColor ?? (color.startsWith('#') ? color : undefined);
 		// (Each Catalog now sends its look by itself, online.ts shareAppLook; an older one shows its color.)
 		// Their background and logo come along when their Catalog sends a logo (4.15 on): then no
 		// background means they have none (src/lib/lookPictures.ts).
@@ -613,6 +615,8 @@
 			accent: resolvedAccent,
 			customTheme: (al?.customTheme as never) ?? null,
 			look: (al?.look as never) ?? null,
+			...(typeof al?.titleBar === 'boolean' ? { titleBar: al.titleBar } : {}),
+			...(al?.titleBarColor ? { titleBarColor: al.titleBarColor } : {}),
 			...(sendsPictures ? { background: friendBackground(person.id, al?.background ?? null), logo: friendLogo(person.id, al?.logo ?? null) } : {})
 		});
 	}
@@ -828,6 +832,21 @@
 		nameDraft = { ...nameDraft, pageBg: { dim: 45, blur: 0, ...(nameDraft.pageBg ?? {}), ...change } };
 	}
 	const look = $derived(editing ? nameDraft : mergedLook);
+	/**
+	 * A friend's page uses their own highlight colors by default (their profile accent, then the
+	 * highlight color their Catalog sends, then their picture's main color), not this computer's
+	 * accent. While "Try their look" is previewing, the layout's previewed theme/accent takes over.
+	 */
+	const friendAccent = $derived.by(() => {
+		if (person.me || lookPreview.current) return '';
+		const pick = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : '');
+		return pick(person.color) || pick(look?.appLook?.accent) || pick(pictureColor) || pick(color);
+	});
+	const friendAccentStyle = $derived(
+		friendAccent
+			? `--accent: ${friendAccent}; --accent-ink: ${inkFor(friendAccent)}; --accent-bg: color-mix(in srgb, ${friendAccent} 14%, var(--surface));`
+			: undefined
+	);
 	// Your own song, kept on this computer so it plays at once.
 	$effect(() => {
 		const id = person.me ? mergedLook.profileSong?.youtubeId : undefined;
@@ -1276,7 +1295,11 @@
 			...(typeof page.data.theme === 'string' ? { theme: page.data.theme } : {}),
 			...(typeof page.data.accent === 'string' ? { accent: page.data.accent } : {}),
 			...(page.data.customTheme ? { customTheme: page.data.customTheme } : {}),
-			...(page.data.look ? { look: page.data.look } : {})
+			...(page.data.look ? { look: page.data.look } : {}),
+			...(typeof (page.data as { titleBar?: boolean }).titleBar === 'boolean' ? { titleBar: (page.data as { titleBar?: boolean }).titleBar } : {}),
+			...(typeof (page.data as { titleBarColor?: string }).titleBarColor === 'string' && (page.data as { titleBarColor?: string }).titleBarColor
+				? { titleBarColor: (page.data as { titleBarColor?: string }).titleBarColor }
+				: {})
 		};
 		const draftToSave: NameStyle = {
 			...nameDraft,
@@ -1343,7 +1366,7 @@
 				onkeydown={nudgeSong}
 			>
 				<span class="song-grab-tag">
-					<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></svg>
+					<Icon name="grip" size={13} />
 					{t('Drag to move')}
 				</span>
 			</button>
@@ -1369,7 +1392,7 @@
 
 <svelte:window onclick={() => { moreMenuOpen = false; }} onkeydown={(e) => { if (e.key === 'Escape') moreMenuOpen = false; }} />
 
-<article class="profile" style:--profile={color}>
+<article class="profile" style:--profile={color} style={friendAccentStyle}>
 	<!-- Editing: the profile on top as friends will see it, the editor under it (owner, 2026-12-09: side by side left too much empty space). -->
 	<div class="studio" class:editing>
 	<div class="studio-preview">
@@ -1442,52 +1465,52 @@
 		<div class="action-bar" bind:this={actionBarBox} style:margin-top={songLayout.push ? `${songLayout.push}px` : undefined}>
 			{#if person.me}
 				<button type="button" class="pill-btn primary" disabled={editing} onclick={startEditing}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+					<Icon name="pencil-line" size={15} />
 					{editing ? t('Editing profile') : t('Edit profile')}
 				</button>
 				{#if !person.hidden}
 					<a class="pill-btn" href="/friends/{person.id}/library">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+						<Icon name="layout-grid" size={15} />
 						{t('My library as friends see it')}
 					</a>
 				{/if}
 				{#each data.years as year (year)}
 					<a class="pill-btn" href="/wrapped?year={year}">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg>
+						<Icon name="calendar" size={15} />
 						{year} Wrapped
 					</a>
 				{/each}
 			{:else}
 				{#if !person.hidden}
 					<a class="pill-btn primary" href="/friends/{person.id}/library">
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+						<Icon name="layout-grid" size={15} />
 						{t('Library')}
 					</a>
 				{/if}
 				{#if person.watching?.room}
 					<button type="button" class="pill-btn primary" onclick={watchAlong}>
-						<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+						<Icon name="play" size={15} />
 						{t('Watch along')}
 					</button>
 				{/if}
 				<a class="pill-btn" href="/messages?with={person.id}">
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+					<Icon name="message-square" size={15} />
 					{t('Messages')}
 				</a>
 				<button type="button" class="pill-btn" onclick={() => openChat({ id: person.id, name: person.name })}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+					<Icon name="message-circle" size={15} />
 					{t('Whisper')}
 				</button>
 				{#if look?.appLook && !look.appLook.closed}
 				<button type="button" class="pill-btn" onclick={tryTheirLook}>
-					<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6Z"/></svg>
+					<Icon name="palette" size={15} />
 					{t('Try their look')}
 				</button>
 				{/if}
-				<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div class="more-wrap" onclick={(e) => e.stopPropagation()}>
 					<button type="button" class="pill-btn icon-only" aria-label="More friend actions" aria-expanded={moreMenuOpen} onclick={() => (moreMenuOpen = !moreMenuOpen)}>
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+						<Icon name="more" size={16} />
 					</button>
 					{#if moreMenuOpen}
 						<div class="more-menu ctx-menu" role="menu">
@@ -1719,10 +1742,10 @@
 								{#if songPreviewLoading === pkey}
 									{t('Loading…')}
 								{:else if songPreviewKey === pkey}
-									<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /></svg>
+									<Icon name="stop" size={12} filled />
 									{t('Stop')}
 								{:else}
-									<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.8c0-1 1.1-1.6 1.9-1.1l10.6 7.2c.8.5.8 1.7 0 2.2L8.9 20.3c-.8.5-1.9-.1-1.9-1.1V4.8Z" /></svg>
+									<Icon name="play" size={12} filled />
 									{t('Preview')}
 								{/if}
 							</button>
@@ -1816,7 +1839,7 @@
 						</div>
 					{/if}
 					<div class="song-search-bar">
-						<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+						<Icon name="search" size={16} />
 						<input
 							type="search"
 							bind:value={songQuery}
@@ -1837,7 +1860,7 @@
 									<button type="button" class="song-thumb-btn" title={isPlaying ? 'Stop preview' : 'Preview song'} onclick={() => void toggleSongPreview(s)}>
 										{#if s.art}<img src={s.art} alt="" class="song-thumb" />{/if}
 										<span class="thumb-overlay" class:visible={isPlaying}>
-											{#if songPreviewLoading === skey}…{:else if isPlaying}❚❚{:else}▶{/if}
+											{#if songPreviewLoading === skey}…{:else if isPlaying}<Icon name="pause" size={12} filled />{:else}<Icon name="play" size={12} filled />{/if}
 										</span>
 									</button>
 									<div class="song-info">
@@ -1935,6 +1958,19 @@
 						</label>
 					{/if}
 				</div>
+				<div class="effects extras outline-pick" role="radiogroup" aria-label={t('Outline')}>
+					<span class="faint small">{t('Outline')}</span>
+					{#each [['', 'None'], ['dark', 'Dark'], ['light', 'Light']] as [value, label] (label)}
+						<button
+							type="button"
+							class="size-pill"
+							class:on={(nameDraft.outline ?? '') === value}
+							role="radio"
+							aria-checked={(nameDraft.outline ?? '') === value}
+							onclick={() => (nameDraft = { ...nameDraft, outline: value ? (value as 'dark' | 'light') : undefined })}
+						>{t(label)}</button>
+					{/each}
+				</div>
 				{#if nameDraft.colors.length}
 					<div class="color">
 						<input type="color" aria-label="First color" value={nameDraft.colors[0]} oninput={(e) => setNameColor(0, e.currentTarget.value)} />
@@ -1997,7 +2033,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.total}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+					<Icon name="eye" />
 				</div>
 				<span>{t('watched')}</span>
 				<div class="count-bar"><i style="width: {person.counts.total ? 100 : 0}%"></i></div>
@@ -2005,7 +2041,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.films}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /></svg>
+					<Icon name="film" />
 				</div>
 				<span>{t('films')}{#if person.counts.total}{` · ${shareOf(person.counts.films)}%`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.films)}%"></i></div>
@@ -2013,7 +2049,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.shows}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M8 21h8M9 2l3 4 3-4" /></svg>
+					<Icon name="tv" />
 				</div>
 				<span>{t('shows')}{#if person.counts.total}{` · ${shareOf(person.counts.shows)}%`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.shows)}%"></i></div>
@@ -2021,7 +2057,7 @@
 			<li>
 				<div class="count-top">
 					<strong class="tabular">{person.counts.rated}</strong>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z" /></svg>
+					<Icon name="star" />
 				</div>
 				<span>{t('rated')}{#if stats?.avg != null}{` · ${t('avg')} ${stats.avg.toFixed(1)}`}{/if}</span>
 				<div class="count-bar"><i style="width: {shareOf(person.counts.rated)}%"></i></div>
@@ -2128,7 +2164,7 @@
 									title={other.asked ? t('Accept friend request') : t('Add friend')}
 									aria-label={other.asked ? `${t('Accept friend request')}: ${other.name}` : `${t('Add friend')}: ${other.name}`}
 									onclick={() => ask(other)}
-								>{other.asked ? '✓' : '+'}</button>
+								><Icon name={other.asked ? 'check' : 'plus'} size={14} /></button>
 							{/if}
 						{/if}
 					</li>
@@ -2277,7 +2313,7 @@
 		background: color-mix(in srgb, var(--surface) 74%, transparent);
 		backdrop-filter: blur(12px);
 		color: var(--ink);
-		font: 600 0.84rem/1 var(--font-ui);
+		font: 600 var(--text-sm)/1 var(--body);
 		text-decoration: none;
 		cursor: pointer;
 		transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease;
@@ -2361,7 +2397,7 @@
 		border-radius: 999px;
 		background: var(--accent);
 		color: var(--accent-ink);
-		font: 700 0.7rem/1 var(--body);
+		font: 700 var(--text-2xs)/1 var(--body);
 		white-space: nowrap;
 	}
 	/* Put anywhere on the header (dragged while editing): over everything in it but the buttons. */
@@ -2418,8 +2454,8 @@
 	}
 	.song-now-art { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
 	.song-now-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-	.song-now-words strong { font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.song-now-words span { font-size: 0.8rem; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-now-words strong { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-now-words span { font-size: var(--text-xs); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.song-now .pill-btn { display: inline-flex; align-items: center; gap: 6px; }
 	.song-looks {
 		display: grid;
@@ -2461,7 +2497,7 @@
 	.look-mini.look-cassette { width: 380px; }
 	.look-mini.look-minimal { zoom: 0.5; }
 	.look-mini.look-ipod { zoom: 0.32; }
-	.look-name { padding: 8px 12px; font-size: 0.84rem; font-weight: 600; }
+	.look-name { padding: 8px 12px; font-size: var(--text-sm); font-weight: 600; }
 	.look-card.on .look-name::after {
 		content: '';
 		display: inline-block;
@@ -2488,7 +2524,7 @@
 		text-align: center;
 	}
 	.too-long { white-space: nowrap; padding: 0 6px; }
-	.layout-name { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); }
+	.layout-name { font-size: var(--text-xs); font-weight: 600; color: var(--ink-soft); }
 	.segmented {
 		display: inline-flex;
 		padding: 3px;
@@ -2506,7 +2542,7 @@
 		padding: 6px 12px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 0.8rem/1 var(--body);
+		font: 600 var(--text-xs)/1 var(--body);
 		cursor: pointer;
 	}
 	.segmented button:hover { color: var(--ink); }
@@ -2523,17 +2559,17 @@
 		margin-top: 12px;
 		padding: 5px 6px 5px 14px;
 		border-radius: 999px;
-		background: var(--bg);
+		background: var(--paper);
 		border: 1px solid var(--rule);
 	}
-	.song-search-bar svg { color: var(--ink-soft); flex-shrink: 0; }
+	.song-search-bar :global(svg) { color: var(--ink-soft); flex-shrink: 0; }
 	.song-search-bar input {
 		flex: 1;
 		min-width: 0;
 		border: 0;
 		background: transparent;
 		color: var(--ink);
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		outline: none;
 	}
 	.song-results {
@@ -2552,12 +2588,12 @@
 		gap: 12px;
 		padding: 7px 10px 7px 7px;
 		border-radius: 10px;
-		background: color-mix(in srgb, var(--bg) 75%, transparent);
+		background: color-mix(in srgb, var(--paper) 75%, transparent);
 		border: 1px solid transparent;
 		transition: border-color 0.14s ease, background 0.14s ease;
 	}
 	.song-results li:hover, .song-results li.playing {
-		background: var(--bg);
+		background: var(--paper);
 		border-color: var(--rule);
 	}
 	.song-results li.playing {
@@ -2588,13 +2624,13 @@
 		place-items: center;
 		background: rgb(0 0 0 / 52%);
 		color: #fff;
-		font-size: 0.9rem;
+		font-size: var(--text-md);
 		opacity: 0;
 		transition: opacity 0.14s ease;
 	}
 	.song-thumb-btn:hover .thumb-overlay, .thumb-overlay.visible { opacity: 1; }
 	.song-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-	.song-info strong { font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.song-info strong { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.song-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.use-song-btn {
 		height: 32px;
@@ -2603,7 +2639,7 @@
 		border: 1px solid var(--rule);
 		background: var(--surface);
 		color: var(--ink);
-		font: 500 0.82rem/1 var(--font-ui);
+		font: 500 var(--text-sm)/1 var(--body);
 		cursor: pointer;
 		flex-shrink: 0;
 		transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
@@ -2637,7 +2673,7 @@
 		background: var(--surface-2);
 		color: var(--ink);
 		font: inherit;
-		font-size: 1.05rem;
+		font-size: var(--text-lg);
 		text-align: left;
 		cursor: pointer;
 		overflow: hidden;
@@ -2653,7 +2689,7 @@
 	}
 
 	.font-label {
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 	}
 
 	.extra {
@@ -2666,7 +2702,7 @@
 
 	.shimmer-speed {
 		margin-left: 6px;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 
 	.shimmer-speed input[type='range'] {
@@ -2828,7 +2864,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		cursor: pointer;
-		font: 600 0.74rem/1.2 var(--font-ui);
+		font: 600 var(--text-2xs)/1.2 var(--body);
 		text-align: center;
 	}
 	.shape-option.on { border-color: var(--accent); color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -2890,7 +2926,7 @@
 	}
 
 	.now {
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 
 	.dot {
@@ -2908,7 +2944,7 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		gap: 4px 10px;
-		font-size: 0.95rem;
+		font-size: var(--text-md);
 	}
 	.friend-code strong {
 		letter-spacing: 0.08em;
@@ -2925,7 +2961,7 @@
 	}
 
 	.bio {
-		font-size: 1.02rem;
+		font-size: var(--text-lg);
 		white-space: pre-line;
 	}
 
@@ -2958,7 +2994,7 @@
 	}
 
 	.counts span {
-		font-size: 0.8rem;
+		font-size: var(--text-xs);
 		color: var(--ink-soft);
 	}
 
@@ -2969,7 +3005,7 @@
 		gap: 8px;
 	}
 
-	.count-top svg {
+	.count-top :global(svg) {
 		flex: none;
 		width: 18px;
 		height: 18px;
@@ -3055,7 +3091,7 @@
 	.shelf-title {
 		margin: 0 0 10px;
 		font-family: var(--display);
-		font-size: 1.2rem;
+		font-size: var(--text-lg);
 		font-weight: 600;
 	}
 
@@ -3084,7 +3120,7 @@
 		background: none;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.88rem;
+		font-size: var(--text-sm);
 		font-weight: 600;
 		cursor: pointer;
 	}
@@ -3109,7 +3145,7 @@
 		display: block;
 		margin: 0 0 10px;
 		font-family: var(--body);
-		font-size: 0.72rem;
+		font-size: var(--text-2xs);
 		font-weight: 600;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
@@ -3143,8 +3179,8 @@
 		border: 1px solid var(--rule);
 		border-radius: 50%;
 		background: transparent;
-		color: var(--ink-muted);
-		font-size: 0.95rem;
+		color: var(--ink-soft);
+		font-size: var(--text-md);
 		line-height: 1;
 		cursor: pointer;
 		transition: border-color 0.15s, color 0.15s, background 0.15s;
@@ -3153,7 +3189,7 @@
 	.add-person:hover {
 		border-color: var(--accent);
 		color: var(--accent);
-		background: var(--accent-soft);
+		background: var(--accent-bg);
 	}
 
 	.edit {
@@ -3180,7 +3216,7 @@
 	.edit-title {
 		margin: 0 0 2px;
 		font-family: var(--display);
-		font-size: 1.25rem;
+		font-size: var(--text-xl);
 		font-weight: 600;
 	}
 
@@ -3228,7 +3264,7 @@
 		border-radius: 9px;
 		background: transparent;
 		color: var(--ink-soft);
-		font: 600 0.85rem/1.1 var(--body);
+		font: 600 var(--text-sm)/1.1 var(--body);
 		cursor: pointer;
 		white-space: nowrap;
 		transition: background 0.12s ease, color 0.12s ease;
@@ -3239,7 +3275,7 @@
 		color: var(--ink);
 		box-shadow: 0 1px 3px rgb(0 0 0 / 25%), inset 0 -2px 0 var(--accent);
 	}
-	.tab-count { font-size: 0.72rem; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+	.tab-count { font-size: var(--text-2xs); color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 
 	.edit-panel { display: contents; }
 
@@ -3284,7 +3320,7 @@
 		background: var(--surface);
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.84rem;
+		font-size: var(--text-sm);
 		font-weight: 500;
 		cursor: pointer;
 		transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -3354,14 +3390,14 @@
 		padding: 0;
 		color: var(--ink-soft);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 		text-decoration: underline;
 	}
 
 	.link.plain {
 		color: var(--ink);
-		font-size: 0.92rem;
+		font-size: var(--text-md);
 		text-decoration: none;
 		text-align: left;
 	}
@@ -3371,6 +3407,6 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 	}
 </style>

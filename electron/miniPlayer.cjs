@@ -139,12 +139,24 @@ async function handOver(main, shown) {
 	}
 	if (shown.isDestroyed()) return;
 	if (!ready) {
-		shown.show();
-		keepOnTop(shown);
 		readying = false;
+		if (!shown.isDestroyed()) shown.close();
+		if (!main.isDestroyed()) {
+			main.show();
+			main.focus();
+		}
 		return;
 	}
 	const handed = await ask(main, 'window.catalogHandToMini ? window.catalogHandToMini() : null', 2000, null);
+	if (!handed) {
+		readying = false;
+		if (!shown.isDestroyed()) shown.close();
+		if (!main.isDestroyed()) {
+			main.show();
+			main.focus();
+		}
+		return;
+	}
 	await ask(shown, `window.catalogMiniGo ? window.catalogMiniGo(${JSON.stringify(handed)}) : false`, 1500, false);
 	readying = false;
 	if (shown.isDestroyed()) return;
@@ -179,7 +191,7 @@ async function closeMini(back) {
 		const ready = await ask(opener, `window.catalogPrepareBack ? window.catalogPrepareBack(${JSON.stringify(leaving)}) : false`, 7000, false);
 		if (ready && leaving) {
 			const now = await ask(shown, 'window.catalogMiniStop ? window.catalogMiniStop() : null', 1000, null);
-			if (now && Number.isFinite(now.at)) leaving = { ...leaving, at: now.at };
+			if (now && Number.isFinite(now.at)) leaving = { ...leaving, at: now.at, playing: Boolean(now.playing) };
 		}
 	}
 	if (!shown.isDestroyed()) shown.close();

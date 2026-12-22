@@ -136,7 +136,7 @@
 
 <style>
 	.small {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		margin: 0;
 	}
 
@@ -187,11 +187,11 @@
 	}
 
 	.when {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 	}
 
 	.preview {
-		font-size: 0.85rem;
+		font-size: var(--text-sm);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -219,7 +219,7 @@
 	}
 
 	.empty h2 {
-		font-size: 1.3rem;
+		font-size: var(--text-xl);
 	}
 
 	@media (max-width: 560px) {

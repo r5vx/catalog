@@ -66,13 +66,14 @@ const lib = new URL('../../src/lib/', import.meta.url);
 const source = path => new URL(path + '.ts', lib).href;
 const stubs = new Map(Object.entries({
 	'server/electron-fetch': `export const electronMovyFind = async (...args) => globalThis.find(...args);
+		export const electronFetch = async () => ({ status: 0, body: '', error: 'not in Electron' });
 		export const electronSolveTurnstile = async (...args) => globalThis.verificationWindow(...args);`,
 	'server/youtube': 'export const inDesktopApp=()=>true, isVideoId=()=>true, keptSeconds=()=>globalThis.officialSeconds??0, readIndex=()=>globalThis.officialIndex??null, startCapture=()=>null;',
 	'server/metadata/tmdb': 'export const tmdbGet=async(path,params)=>globalThis.publisherTmdb ? globalThis.publisherTmdb(path,params) : ({results:globalThis.hits}), fetchAlternativeTitles=async()=>[], toResult=()=>null;',
 	'server/metadata/anilist':'export const fetchRomajiTitle=async()=>null, toResult=()=>null;',
 	'server/metadata':'export const searchAll=async()=>[];',
 	'server/combinedEpisodes': `import * as real from '${source('server/combinedEpisodes')}?real'; export const tmdbShow=(...args)=>globalThis.episodeLookup ? real.tmdbShow(...args) : globalThis.series(...args), unasked=()=>[], unaskedSetup=()=>"fixture", discoverEpisodes=(...args)=>globalThis.episodeLookup ? real.discoverEpisodes(...args) : undefined, combineEpisodes=async (...args)=>globalThis.episodeLookup ? real.combineEpisodes(...args) : globalThis.list(args[1],args[3]);`,
-	'server/showbox': `export { bestMatch } from '${source('server/showbox')}?real'; export const searchShowbox=async()=>globalThis.showbox??[], getFebboxLink=()=>null, extractShareKey=()=>null, listEpisodes=(url)=>globalThis.episodeLookup?.("Febbox",url), listMovieFiles=()=>[], getStreamUrl=async()=>null, resolveSlugId=()=>0; export class FebboxRefused extends Error{}`,
+	'server/showbox': `export { bestMatch } from '${source('server/showbox')}?real'; export const searchShowbox=async()=>globalThis.showbox??[], getFebboxLink=()=>null, extractShareKey=()=>null, deadShowboxFile=()=>false, listEpisodes=(url)=>globalThis.episodeLookup?.("Febbox",url), listMovieFiles=()=>[], getStreamUrl=async()=>null, resolveSlugId=()=>0; export class FebboxRefused extends Error{}`,
 	'server/febboxList':'export const febboxListing=()=>null; export class FebboxRefused extends Error{}',
 	'server/febboxAccounts':'export const febboxAccountsName=()=>"", accountsToUse=()=>[], noteHeldBack=()=>{};',
 	'server/settings':'export const readSettings=()=>globalThis.fixtureSettings ?? {}, onFebboxAccountChange=()=>{}, updateSettings=patch=>globalThis.fixtureSettingsWrite?.(patch);',

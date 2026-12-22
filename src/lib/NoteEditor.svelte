@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { askText, confirmAction } from '$lib/confirm.svelte';
@@ -909,7 +910,7 @@
 		<button type="button" title="Table" aria-label="Table" class:on={on.table} aria-haspopup="menu" aria-expanded={menu?.name === 'table'} onclick={(event) => openMenu('table', event)}><NoteIcon name="table" /></button>
 		{@render tool('Divider', 'divider', () => run('insertHorizontalRule'))}
 		<label class="image-btn" title="Add an image">
-			{#if uploading}…{:else}<svg class="icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2.5 11.5 6 8l2.5 2.5L10.5 9l3 3" /></svg>{/if}
+			{#if uploading}…{:else}<Icon name="image" size={15} />{/if}
 			<input
 				type="file"
 				accept="image/*"
@@ -926,10 +927,7 @@
 		<span class="sep" aria-hidden="true"></span>
 
 		<button type="button" title="Find in note (Ctrl+F)" aria-label="Find in note" onclick={() => finder?.show()}>
-			<svg class="icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-				<circle cx="7" cy="7" r="4.5" />
-				<path d="M10.4 10.4 14 14" />
-			</svg>
+			<Icon name="search" size={15} />
 		</button>
 
 		<span class="status faint" aria-live="polite">{status}</span>
@@ -1078,7 +1076,7 @@
 		border: 1px solid transparent;
 		border-radius: 3px;
 		color: var(--ink-soft);
-		font-size: 0.86rem;
+		font-size: var(--text-sm);
 		cursor: pointer;
 	}
 
@@ -1258,7 +1256,7 @@
 
 	.status {
 		margin-left: auto;
-		font-size: 0.75rem;
+		font-size: var(--text-xs);
 		padding-right: 4px;
 		min-width: 60px;
 		text-align: right;
@@ -1282,11 +1280,11 @@
 
 	/* The editor writes plain tags, so they're styled here rather than inline. */
 	.page :global(h2) {
-		font-size: 1.4rem;
+		font-size: var(--text-xl);
 		margin: 1.2em 0 0.4em;
 	}
 	.page :global(h3) {
-		font-size: 1.15rem;
+		font-size: var(--text-lg);
 		margin: 1.1em 0 0.35em;
 	}
 	.page :global(p) {
@@ -1326,7 +1324,7 @@
 		width: 18px;
 		height: 18px;
 		background: var(--accent);
-		border: 2px solid var(--bg);
+		border: 2px solid var(--paper);
 		border-radius: 3px;
 		cursor: nwse-resize;
 		z-index: 3;
@@ -1344,7 +1342,7 @@
 		border-radius: 3px;
 	}
 	.hint {
-		font-size: 0.78rem;
+		font-size: var(--text-xs);
 		margin: 12px 2px 0;
 	}
 

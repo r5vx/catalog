@@ -9,6 +9,7 @@ import {
 	listEpisodes,
 	listMovieFiles,
 	getStreamUrl,
+	deadShowboxFile,
 	FebboxRefused,
 	bestMatch,
 	isBadCompanionMatch,
@@ -36,7 +37,7 @@ import { filmOnlyInCinemas } from '$lib/server/metadata/cinemas';
 import { bestMeasuredMovie, isFourK, matchesAudio, movieCopyKey, movieCut, movieWarning, pickFile, savedMovieCut, PREFERRED_QUALITY } from '$lib/watch';
 import { fetchAlternativeTitles, tmdbGet } from '$lib/server/metadata/tmdb';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
-import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList } from '$lib/server/combinedEpisodes';
+import { combineEpisodes, discoverEpisodes, tmdbShow, unasked, unaskedSetup, type EpisodeList, type ListedEpisode } from '$lib/server/combinedEpisodes';
 import { aniwaveFilm, hianimeFilm, kaaFilm, anipmFilm, animesugeFilm } from '$lib/server/sources';
 import { filmCopiesOfShow } from '$lib/server/sources/specials';
 import { waitForListing } from '$lib/server/noAnswer';
@@ -49,7 +50,7 @@ import { confirmedHydrahd, hydrahdStream } from '$lib/server/sources/hydrahd';
 import { vidriftCopyBroken, vidriftStream } from '$lib/server/sources/vidrift';
 import { movyStream } from '$lib/server/sources/movy';
 import { movyDubCopy, parseMovyShareKey } from '$lib/server/sources/movy';
-import { audioLanguage, audioLanguageName, dubLanguage, languagePrefs, subtitleLanguageName } from '$lib/server/audioLanguage';
+import { audioLanguage, audioLanguageName, dubLanguage, languagePrefs, preferredAudioLanguages, subtitleLanguageName } from '$lib/server/audioLanguage';
 import type { FileOption } from '$lib/server/showbox';
 import { nyaaCopy, nyaaOn } from '$lib/server/sources/nyaa';
 import { xumoFilm, withXumo } from '$lib/server/sources/xumo';
@@ -62,6 +63,7 @@ import { discoveredFilmCopies } from '$lib/server/sources/freeFilms';
 import { locFilm } from '$lib/server/sources/libraryOfCongress';
 import { nfbFilm } from '$lib/server/sources/nfb';
 import { arteFilm } from '$lib/server/sources/arte';
+import { animeggFilm } from '$lib/server/sources/animegg';
 import { filmFacts } from '$lib/server/filmFacts';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { ensureMinutes, keptMinutes, keptSharpness, measureEpisodeAhead, measureFilmAhead } from '$lib/server/copySharpness';
@@ -178,6 +180,7 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 						hianimeFilm(title, year).catch(() => null),
 						kaaFilm(title, year).catch(() => null),
 						anipmFilm(title, year).catch(() => null),
+						animeggFilm(title, year).catch(() => []),
 						animesugeFilm(title, year).catch(() => null)
 						// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveFilm for later.
 						// aniwaveFilm(title, year).catch(() => null)
@@ -192,8 +195,10 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 	const besides = (found: FileOption[]) => found.filter((f) => !ofShow.some((other) => other.source === f.source));
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
 	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
-	// The Library of Congress's scan before the Archive's; NFB's and ARTE's last.
-	return [...official, ...locFilm(id), ...archive, ...verified, ...ofShow, ...besides(animeCopies), ...freeCopies, ...nfb, ...arte, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
+	// Archive uploads are the last resort: they are user uploads (often slow or the wrong
+	// transfer), so a real source's copy comes first. NFB and ARTE are proper publishers' copies;
+	// the Library of Congress's scans are next after the official lists.
+	return [...official, ...locFilm(id), ...verified, ...ofShow, ...besides(animeCopies), ...freeCopies, ...nfb, ...arte, ...archive, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
 
 async function findOnShowbox(title: string, type: string, year: string) {
@@ -445,7 +450,7 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 		/** Playing from another source because Showbox's folder came back empty this time. */
 		let otherInstead = false;
 		if (saved) {
-			const shareUrl = `https://www.febbox.com/share/${saved.shareKey}`;
+			const shareUrl = `https://www.febcloud.com/share/${saved.shareKey}`;
 			if (saved.type === 'tv') {
 				discovery = discoverEpisodes(saved.title, year, saved.showboxId, timing, selectedId);
 				const listed = await timed(timing, 'febbox-list', () => listing(listEpisodes(shareUrl)));
@@ -640,27 +645,75 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 		if (matchType === 'tv' && episodeData && shareKey) {
 			const main = episodeData as EpisodeList;
 			const verified = resumeCopy?.shareKey ? Promise.withResolvers<EpisodeList>() : undefined;
-			const combined = timed(timing, 'combined-episodes', () =>
-				combineEpisodes(main, matchTitle, matchId, year, timing, discovery, resumeCopy && verified && ((episodes) => {
+			/*
+			 * Opening the player without a saved Showbox copy: answer with the show's copies from
+			 * Showbox's own folder as soon as its numbering is worked out, while the other sources
+			 * (HiAnime, AniDream, KickAssAnime...) join in the background (finishResumeSources /
+			 * refreshEpisodeSources asks again with resume_finish=1 and merges them). Without this an
+			 * anime's Watch waited for every source before the first frame (8-10 s). Other callers
+			 * (title pages, downloads, Roku rows) still get the complete list in one answer.
+			 */
+			// progressTitle as the response reports it (the client asks progress under this name), for
+			// choosing the same episode from saved history when the URL didn't name one.
+			const watchTitle = progress?.title ?? (dated ? `${title} (${year})` : title);
+			const watchedProgress = !verified && playing && type === 'tv' && asked.episode <= 0 ? watchedEpisodesForTitle(watchTitle) : [];
+			const early = !verified && playing && type === 'tv' ? Promise.withResolvers<EpisodeList>() : undefined;
+			const onShowboxReady = (episodes: ListedEpisode[]) => {
+				if (verified) {
 					const target = episodes.find(ep => ep.season === asked.season && ep.episode === asked.episode);
 					if (!target || target.available === false ||
 						!target.files.some(f => !f.source && f.fid > 0 &&
-							(f.shareKey || target.shareKey || shareKey) === resumeCopy.shareKey &&
-							(!resumeCopy.fid || f.fid === resumeCopy.fid))) return;
+							(f.shareKey || target.shareKey || shareKey) === resumeCopy!.shareKey &&
+							(!resumeCopy!.fid || f.fid === resumeCopy!.fid))) return;
 					verified.resolve({
 						seasons: [target.season], episodes: [{ ...target, files: [...target.files] }],
 						qualities: main.qualities, partial: true, pendingSources: ['Other sources']
 					});
-				}))).then(keep);
-			const first = verified ? await Promise.race([
+					return;
+				}
+				if (!early) return;
+				// A specific episode was asked for: only answer early when Showbox's own list has it
+				// (with its numbering). Otherwise the other sources may have it, so wait for the full list.
+				if (asked.episode > 0 && !episodes.some(ep => ep.season === asked.season && ep.episode === asked.episode && ep.available !== false)) return;
+				// No episode in the URL (title page's Watch): the client asks progress and opens the last
+				// episode watched (or the one after it when that one finished). Only answer early when
+				// Showbox's list leads to the same episode; if that episode is only on another source,
+				// wait for the full list instead of starting the wrong one.
+				if (asked.episode <= 0 && watchedProgress.length) {
+					const last = watchedProgress.reduce((a, b) => b.season > a.season || (b.season === a.season && b.episode > a.episode) ? b : a);
+					let targetSeason = last.season;
+					let targetEpisode = last.episode;
+					if (last.pct >= 0.9) {
+						const idx = episodes.findIndex(ep => ep.season === targetSeason && ep.episode === targetEpisode);
+						if (idx < 0 || idx + 1 >= episodes.length) return;
+						targetSeason = episodes[idx + 1].season;
+						targetEpisode = episodes[idx + 1].episode;
+					}
+					if (!episodes.some(ep => ep.season === targetSeason && ep.episode === targetEpisode && ep.available !== false)) return;
+				}
+				const list = episodes.map(ep => ({ ...ep, files: [...ep.files] }));
+				early.resolve({
+					seasons: [...new Set(list.map(ep => ep.season))],
+					episodes: list,
+					qualities: main.qualities,
+					partial: true,
+					pendingSources: ['Other sources']
+				});
+			};
+			const combined = timed(timing, 'combined-episodes', () =>
+				combineEpisodes(main, matchTitle, matchId, year, timing, discovery, onShowboxReady)).then(keep);
+			const provisional = verified ?? early;
+			const first = provisional ? await Promise.race([
 				combined.then(result => ({ result })),
-				verified.promise.then(provisional => ({ provisional }))
+				provisional.promise.then(value => ({ provisional: value }))
 			]) : { result: await combined };
 			if ('result' in first) episodeData = first.result.episodes;
 			else {
 				episodeData = first.provisional;
-				resumeFid = resumeCopy!.fid;
-				resumeShareKey = resumeCopy!.shareKey!;
+				if (verified) {
+					resumeFid = resumeCopy!.fid;
+					resumeShareKey = resumeCopy!.shareKey!;
+				}
 				completingResumes.set(continuationKey, combined);
 				void combined.finally(() => setTimeout(() => {
 					if (completingResumes.get(continuationKey) === combined) completingResumes.delete(continuationKey);
@@ -701,7 +754,8 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 		const original = episodeData as EpisodeList;
 		const epData = { ...original, episodes: original.episodes.map(ep => {
 			const candidate = parseVidfastShareKey(ep.vidfastCandidate ?? '');
-			const files = ep.files.filter(f => nativeCopy(f) && f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)) && !vidriftCopyBroken(f));
+			const files = ep.files.filter(f => nativeCopy(f) && f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)) && !vidriftCopyBroken(f) &&
+				(f.source || !deadShowboxFile(ep.shareKey ?? shareKey, f.fid)));
 			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
 			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : []), ...(riveWhat ? confirmedHydrahd(riveWhat) : [])] : files) };
 		}) };
@@ -772,20 +826,22 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 	// copies that are known to be there.
 	const film = { type: 'movie' as const, id: filmId ?? 0, season: 0, episode: 0 };
 	const listedUnasked = (f: FileOption) => Boolean(filmId) && (f.source === '7Movies' || f.source === 'Movy');
-	const preferredAudio = audioLanguageName(dubLanguage());
+	const preferredAudios = preferredAudioLanguages();
+	const preferredAudio = preferredAudios[0] ?? '';
 	const requestedCut = Number(url.searchParams.get('cut_fid'));
 	const saved = getWatchProgress(progressTitle, 'movie', 0, 0);
 	const movieResume = saved && saved.currentTime > 5 && saved.currentTime < saved.duration * 0.95 &&
 		(!saved.tmdbId || !filmId || saved.tmdbId === filmId) &&
 		(!saved.shareKey || !saved.fid || saved.fid < 0 || saved.shareKey === shareKey) ? saved : null;
 	function movieChoice() {
-		const known = (movieFileList as FileOption[]).filter(f => nativeCopy(f) && !['Vidfast', 'Rive', 'Vixsrc', 'HydraHD'].includes(f.source ?? '') && !(listedUnasked(f) && sourceHasNot(f.source!, film)) && !vidriftCopyBroken(f));
+		const known = (movieFileList as FileOption[]).filter(f => nativeCopy(f) && !['Vidfast', 'Rive', 'Vixsrc', 'HydraHD'].includes(f.source ?? '') && !(listedUnasked(f) && sourceHasNot(f.source!, film)) && !vidriftCopyBroken(f) &&
+			(f.source || !deadShowboxFile(shareKey, f.fid)));
 		const unanswered = (f: FileOption) => listedUnasked(f) && !sourceHas(f.source!, film);
 		const confirmed = filmId ? [...confirmedVidfast(film), ...confirmedRive(film), ...confirmedVixsrc(film), ...confirmedHydrahd(film)] : [];
 		const files = withDub([...known.filter(f => !unanswered(f)), ...confirmed, ...known.filter(unanswered).map(f => ({ ...f, pendingLink: true }))]);
 		if (!files.length) return null;
 		const available = files.filter(f => febboxToken || f.source);
-		const preferred = available.filter(f => matchesAudio(f, preferredAudio));
+		const preferred = preferredAudios.map((audio) => available.filter((f) => matchesAudio(f, audio))).find((list) => list.length) ?? [];
 		const candidates = preferred.length ? preferred : available.length ? available : files;
 		const cut = requestedCut
 			? savedMovieCut(available, requestedCut, url.searchParams.get('cut_key') ?? undefined)
