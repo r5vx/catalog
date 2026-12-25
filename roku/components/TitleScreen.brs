@@ -8,7 +8,7 @@ sub init()
         left: { color: "soft", font: "Small" }
         about: { color: "ink", font: "Small" }
         status: { color: "faint", font: "Small" }
-        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
     })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")
@@ -89,7 +89,7 @@ sub onTitle(event as Object)
         m.bar.width = 300 * progress
         m.bar.translation = [96, y + 14]
         if going.left <> invalid then
-            m.leftLabel.text = text(going.left) + " min left"
+            m.leftLabel.text = text(going.leftText)
             m.leftLabel.translation = [420, y]
         end if
         y = y + 50
@@ -178,7 +178,7 @@ sub build()
         buttons.Push({ label: "▶  " + title.playLabel, act: "play", primary: true })
         if title.continuing <> invalid and title.type = "tv" then buttons.Push({ label: loc("From the start"), act: "start" })
     end if
-    if m.inList then buttons.Push({ label: "✓ My List", act: "" }) else buttons.Push({ label: "+ My List", act: "list" })
+    if m.inList then buttons.Push({ label: loc("✓ My List"), act: "" }) else buttons.Push({ label: loc("+ My List"), act: "list" })
     addRow(content, "buttons", "", buttons, sizes, heights, labels, [380, 80], 120)
 
     if m.seasonData <> invalid then

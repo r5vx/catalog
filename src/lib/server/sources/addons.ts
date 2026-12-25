@@ -138,7 +138,7 @@ export async function readAddon(link: string): Promise<{ addon: Addon } | { erro
 
 	if (!movies && !shows && !catalogs.length) {
 		if (stream) return { error: `${name} only has streams for other things (live TV, channels...).` };
-		return { error: `${name} has no streams or lists for films and shows (it may only add subtitles).` };
+		return { error: `${name} has no streams or lists for movies and shows (it may only add subtitles).` };
 	}
 	return { addon: { base, key: keyOf(base), name, ids: ids ?? 'tt', movies, shows, streams: movies || shows, catalogs } };
 }

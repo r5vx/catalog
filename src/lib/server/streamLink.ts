@@ -46,10 +46,12 @@ import { trustVideoHost } from './relayHosts';
  * while Febbox's allowance has room, else a good way past the spot. (It depended on the room being
  * known at that moment, and played straight from Febbox when it wasn't: Wonder Man S1E4 started
  * that way, 2026-12-14, so nothing of it or of the next episode was downloaded.)
+ *
+ * `at`: where it will be watched from, for a YouTube copy, which is kept from there on.
  */
-export async function streamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
+export async function streamLink(shareKey: string, fid: number, refresh = false, ahead = false, at = 0): Promise<{ url: string; debug?: string }> {
 	if (!nativeCopy({ shareKey })) return { url: '', debug: 'Site player only' };
-	const result = await resolveStreamLink(shareKey, fid, refresh, ahead);
+	const result = await resolveStreamLink(shareKey, fid, refresh, ahead, at);
 	// Automatically attach `copy=` to every relayed HLS stream (current & future sources) so
 	// episodeDownloads.ts pre-downloads segments ahead onto disk for fast startup and seeking.
 	if (
@@ -67,7 +69,20 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
 	return result;
 }
 
-async function resolveStreamLink(shareKey: string, fid: number, refresh = false, ahead = false): Promise<{ url: string; debug?: string }> {
+/**
+ * Whether an address is an HLS playlist. Most end in .m3u8, but Rive's CORS player uses `/m3u8?url=...`
+ * with no dot; treating that as a direct file sent the playlist to <video> and it failed with
+ * DEMUXER_ERROR_DETECTED_HLS (report 328).
+ */
+function isHlsAddress(address: string): boolean {
+	try {
+		const pathname = new URL(address).pathname.toLowerCase();
+		if (pathname.endsWith('.m3u8') || /(^|\/)(m3u8|master|playlist)$/.test(pathname)) return true;
+	} catch {}
+	return /\.m3u8(?:[?#]|$)|(?:master|playlist)\.m3u8/i.test(address);
+}
+
+async function resolveStreamLink(shareKey: string, fid: number, refresh: boolean, ahead: boolean, at: number): Promise<{ url: string; debug?: string }> {
 	if (shareKey.startsWith('archive:')) return { url: archiveStream(shareKey, fid) || discoveredArchiveStream(shareKey, fid) };
 	// The Library of Congress (sources/libraryOfCongress.ts): its MP4, or its playlist through the relay.
 	if (shareKey.startsWith('loc:')) {
@@ -142,7 +157,7 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 		if (!playlist) return { url: '', debug: await nothingFrom('Rive', 'Rive has nothing for this right now') };
 		// Rive now also hands out whole MP4 files (its CORS proxy answers a byte range); those
 		// must not be fed to hls.js. A playlist still goes through the relay as before.
-		const direct = !/\.m3u8(?:\?|$|#|%3f)|master\.m3u8|playlist\.m3u8/i.test(playlist);
+		const direct = !isHlsAddress(playlist);
 		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}${direct ? '&direct=1' : ''}` };
 	}
 
@@ -211,7 +226,7 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh = false,
 
 	// A trusted channel's video (sources/channels.ts): kept by the desktop app's hidden YouTube window, as HLS.
 	if (parseChannelShareKey(shareKey)) {
-		const found = await channelStream(shareKey);
+		const found = await channelStream(shareKey, at);
 		if (!found.url) return { url: '', debug: found.why };
 		return { url: found.url };
 	}

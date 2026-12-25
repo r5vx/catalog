@@ -10,11 +10,8 @@ import type { RequestHandler } from './$types';
  * "More like this" asks, so that row was gone from every title until then.
  */
 export const GET: RequestHandler = async () => {
-	const profile = currentProfile();
-	const res = await cloud<{ friends?: { id: string; name: string; avatar?: number }[] }>('/v1/friends', { profile });
-	if (!res.ok || !res.data) return json({ friends: [], online: false });
-	const raw = Array.isArray(res.data) ? res.data : (res.data.friends ?? []);
-	return json({ friends: raw, online: true });
+	const answer = await cloud<{ friends?: { id: string; name: string; avatar?: number }[] }>('/v1/friends', { profile: currentProfile() });
+	return json(answer.ok ? { friends: answer.data?.friends ?? [] } : { friends: null, problem: answer.error });
 };
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -31,6 +28,6 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: 'Choose a friend first' }, { status: 400 });
 	}
 	const res = await cloud('/v1/recommendations', { method: 'POST', profile, body });
-	if (!res.ok) return json({ error: res.error || 'Could not send recommendation' }, { status: res.status || 502 });
+	if (!res.ok) return json({ error: res.error || "Couldn't send the recommendation." }, { status: res.status || 502 });
 	return json({ ok: true });
 };

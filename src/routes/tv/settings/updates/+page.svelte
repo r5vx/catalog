@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { save } from '$lib/save.svelte';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
 
@@ -31,18 +32,15 @@
 	});
 
 	async function check() {
-		await fetch('/api/update?action=check', { method: 'POST' });
+		await save('/api/update?action=check');
 		look();
 	}
 
 	/** Installing at night by itself, on or off (the hour is set on the computer; 4 AM to start). */
 	async function toggleNight() {
+		const before = night;
 		night = { ...night, on: !night.on };
-		await fetch('/api/update?action=night', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ on: night.on, hour: night.hour })
-		});
+		if (!(await save('/api/update?action=night', { on: night.on, hour: night.hour }))) night = before;
 	}
 
 	async function install() {

@@ -20,7 +20,7 @@ sub init()
         where: { color: "soft", font: "MediumBold" }
         places: { color: "soft", font: "Medium", focusedFont: "MediumBold" }
         status: { color: "soft", font: "Small" }
-        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
         found: { color: "soft", font: "Small" }
     })
     m.places = m.top.findNode("places")

@@ -1,4 +1,6 @@
 import { expandedSeriesName, releaseParts } from '../release';
+import type { ShowStart } from '../episodeList.svelte';
+import type { Place } from '../progress';
 import { tmdbGet } from './metadata/tmdb';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason, tmdbSeasonOf } from './episodeOrder';
@@ -161,4 +163,26 @@ export function keptPlayerList(title: string, year: string): { list: PlayerList;
 
 export function keepPlayerList(title: string, year: string, list: PlayerList): void {
 	saveOrderCache(playerListKey(title, year), list, Date.now());
+}
+
+/**
+ * What a title's page opens its episode list with (src/lib/episodeList.svelte.ts): on the season being watched, or for an
+ * anime season's own entry the season that came out that year. `title`: the name it plays under.
+ */
+export function showStart(
+	show: { showId: number; seasons: TvSeason[] } | null,
+	{ source, title, year, continuing }: { source: string; title: string; year: number | null; continuing: (Place & { done?: boolean }) | null }
+): ShowStart | null {
+	if (!show?.seasons.length) return null;
+	const has = (season: number | undefined) => show.seasons.some((s) => s.number === season);
+	const sameYear = source === 'anilist' ? show.seasons.find((s) => s.year === year)?.number : undefined;
+	const playYear = String(year ?? '');
+	return {
+		// (Never on Specials, season 0, unless one is being watched: the page opened on them, 2026-11-15.)
+		show: { ...show, season: continuing && has(continuing.season) ? continuing.season : sameYear || show.seasons[0].number },
+		playTitle: title,
+		playYear,
+		keptList: keptPlayerList(title, playYear)?.list ?? null,
+		continuing: continuing && { season: continuing.season, episode: continuing.episode, done: Boolean(continuing.done) }
+	};
 }

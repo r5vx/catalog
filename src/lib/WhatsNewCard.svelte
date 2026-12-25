@@ -7,6 +7,7 @@
 	 * this version. Never over the player or the PIN screen.
 	 */
 	import { goto } from '$app/navigation';
+	import { isHelperPage } from '$lib/helperPages';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 
@@ -16,7 +17,7 @@
 	let closed = $state(false);
 	let closeButton: HTMLButtonElement | undefined = $state();
 	const tv = $derived(page.url.pathname.startsWith('/tv'));
-	const hidden = $derived(/^\/(watch|login|profiles|welcome|setup|tv\/profiles|speech-maker|word-timer|strip-maker|skip-maker|caption-timer)/.test(page.url.pathname));
+	const hidden = $derived(isHelperPage(page.url.pathname) || /^\/(watch|login|profiles|welcome|tv\/profiles)/.test(page.url.pathname));
 	$effect(() => {
 		if (card && !closed && !hidden && tv) {
 			const frame = requestAnimationFrame(() => requestAnimationFrame(() => closeButton?.focus()));

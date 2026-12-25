@@ -24,15 +24,23 @@ export type KeptMeta = {
 	name: string;
 };
 
-/** Where each one is: kept, being kept (bytes so far), or a problem. */
-export const kept = $state<{ ids: number[]; saving: Record<number, number>; problems: Record<number, string> }>({ ids: [], saving: {}, problems: {} });
+/** One thing whole on this phone. `key` is its .json's name: a download's id, or `manga-…` (`pages` is 0 for a video). */
+export type KeptItem = { key: string; name: string; picture: string | null; pages: number };
 
-const workers = new Map<number, Worker>();
+/** Where each one is: kept (the downloads' ids, and everything), being kept (bytes so far), or a problem. */
+export const kept = $state<{ ids: number[]; items: KeptItem[]; saving: Record<number, number>; problems: Record<number, string> }>({
+	ids: [], items: [], saving: {}, problems: {}
+});
+
+const workers = new Map<number | string, Worker>();
 
 /** Whether this phone can keep files for Catalog (a secure address, a browser that can). */
 export function canKeep(): boolean {
 	return typeof window !== 'undefined' && window.isSecureContext && typeof navigator.storage?.getDirectory === 'function' && typeof Worker !== 'undefined';
 }
+
+/** The phone app (the secure Tailscale address), where what's kept can be opened again: not the computer itself. */
+export const onPhoneApp = (): boolean => canKeep() && location.protocol === 'https:';
 
 async function folder(): Promise<FileSystemDirectoryHandle | null> {
 	try {
@@ -60,77 +68,47 @@ export async function keptVideo(id: number): Promise<File | null> {
 	}
 }
 
-/** Which downloads are whole on this phone. */
+/** What's whole on this phone, newest first. */
 export async function refreshKept(): Promise<void> {
 	if (!canKeep()) return;
 	const dir = await folder();
 	if (!dir) return;
-	const ids: number[] = [];
+	const items: (KeptItem & { at: number })[] = [];
 	try {
 		for await (const name of (dir as FileSystemDirectoryHandle & { keys(): AsyncIterable<string> }).keys()) {
-			const m = name.match(/^(\d+)\.json$/);
-			if (m) ids.push(Number(m[1]));
+			const key = name.match(/^(\d+|manga-.+)\.json$/)?.[1];
+			if (!key) continue;
+			const meta = await dir.getFileHandle(name).then((file) => file.getFile()).then((file) => file.text()).then(JSON.parse).catch(() => null);
+			if (meta) items.push({ key, name: meta.name ?? meta.title, picture: meta.poster ?? meta.cover ?? null, pages: meta.files?.length ?? 0, at: meta.keptAt ?? 0 });
 		}
 	} catch {}
-	kept.ids = ids;
+	kept.items = items.sort((a, b) => b.at - a.at);
+	kept.ids = items.filter((item) => /^\d+$/.test(item.key)).map((item) => Number(item.key));
 }
 
-/** Save a manga chapter's page images directly into this phone's offline OPFS storage (`kept/`). */
-export async function keepMangaChapter(opts: {
+/**
+ * Keeps a manga chapter on this phone; false when a page couldn't be fetched or there's no room.
+ * `key` is the title and the chapter's own number: its end is used, since a long title left no
+ * room for the number and each chapter took the last one's place.
+ */
+export async function keepMangaChapter(chapter: {
 	key: string;
 	title: string;
-	chapterLabel: string;
+	label: string;
 	cover?: string;
-	pages: { url: string }[];
-	onProgress?: (done: number, total: number) => void;
+	/** Catalog's own addresses for them. */
+	pages: string[];
+	onProgress?: (done: number) => void;
 }): Promise<boolean> {
-	if (!canKeep() || !opts.pages.length) return false;
-	const dir = await folder();
-	if (!dir) return false;
-	const slug = opts.key.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 64);
-	const files: string[] = [];
-	for (let i = 0; i < opts.pages.length; i++) {
-		const res = await fetch(opts.pages[i].url).catch(() => null);
-		if (!res?.ok) continue;
-		const blob = await res.blob();
-		const fname = `manga-${slug}-p${String(i).padStart(3, '0')}.img`;
-		const fh = await dir.getFileHandle(fname, { create: true });
-		const w = await fh.createWritable();
-		await w.write(blob);
-		await w.close();
-		files.push(fname);
-		opts.onProgress?.(i + 1, opts.pages.length);
-	}
-	if (!files.length) return false;
-	let coverFile: string | null = null;
-	if (opts.cover) {
-		const cres = await fetch(opts.cover).catch(() => null);
-		if (cres?.ok) {
-			coverFile = `manga-${slug}-cover.img`;
-			const fh = await dir.getFileHandle(coverFile, { create: true });
-			const w = await fh.createWritable();
-			await w.write(await cres.blob());
-			await w.close();
-		}
-	}
-	const meta = {
-		kind: 'manga',
-		slug,
-		title: opts.title,
-		name: `${opts.title} — ${opts.chapterLabel}`,
-		chapterLabel: opts.chapterLabel,
-		coverFile,
-		files,
-		keptAt: Date.now()
-	};
-	const mf = await dir.getFileHandle(`manga-${slug}.json`, { create: true });
-	const mw = await mf.createWritable();
-	await mw.write(JSON.stringify(meta));
-	await mw.close();
-	return true;
+	if (!canKeep() || !chapter.pages.length) return false;
+	navigator.storage.persist?.().catch(() => {});
+	const meta = { title: chapter.title, name: `${chapter.title} — ${chapter.label}` };
+	const message = { action: 'keep-manga', meta, pages: chapter.pages, cover: chapter.cover };
+	return run(`manga-${chapter.key.replace(/[^a-z0-9_-]+/gi, '_').slice(-64)}`, message, chapter.onProgress)
+		.then(() => true, () => false);
 }
 
-function run(id: number, message: Record<string, unknown>, onProgress?: (bytes: number) => void): Promise<void> {
+function run(id: number | string, message: Record<string, unknown>, onProgress?: (done: number) => void): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const worker = new Worker(new URL('./phoneKeep.worker.ts', import.meta.url), { type: 'module' });
 		workers.set(id, worker);
@@ -172,11 +150,11 @@ export async function keepOnPhone(meta: KeptMeta): Promise<boolean> {
 	}
 }
 
-export function stopKeeping(id: number): void {
+export function stopKeeping(id: number | string): void {
 	workers.get(id)?.postMessage({ action: 'stop' });
 }
 
-export async function removeFromPhone(id: number): Promise<void> {
+export async function removeFromPhone(id: number | string): Promise<void> {
 	stopKeeping(id);
 	await run(id, { action: 'remove' }).catch(() => {});
 	await refreshKept();
@@ -185,8 +163,8 @@ export async function removeFromPhone(id: number): Promise<void> {
 type KeptPlace = { place: number; duration: number; at: number };
 
 /**
- * Places from watching with no connection, handed to Catalog: the download's own place and the
- * title's (Continue Watching), as the player sends them. Each goes once it's been taken.
+ * Places from watching with no connection, handed to Catalog: the title's (Continue Watching), unless it was watched on
+ * another screen since, and the download's own. Each goes once it's been taken.
  */
 export async function sendKeptPlaces(): Promise<void> {
 	let places: Record<string, KeptPlace> = {};
@@ -196,27 +174,23 @@ export async function sendKeptPlaces(): Promise<void> {
 		return;
 	}
 	const dir = Object.keys(places).length ? await folder() : null;
-	for (const [id, where] of Object.entries(places)) {
+	const post = (path: string, body: object) =>
+		fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+	for (const [id, { place, duration, at }] of Object.entries(places)) {
 		let meta: KeptMeta | null = null;
 		try {
 			meta = dir ? JSON.parse(await (await (await dir.getFileHandle(`${id}.json`)).getFile()).text()) : null;
 		} catch {}
-		const sent = await fetch(`/api/downloads/${id}`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ place: where.place, duration: where.duration })
-		})
-			.then((r) => r.ok || r.status === 404)
-			.catch(() => false);
-		if (!sent) continue;
+		let old = false;
 		if (meta) {
 			const type = meta.kind === 'episode' ? 'tv' : meta.kind === 'replay' ? 'replay' : 'movie';
-			await fetch('/api/watch/progress', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: meta.title, type, year: meta.year, tmdbId: meta.tmdbId, season: meta.season, episode: meta.episode, currentTime: where.place, duration: where.duration, posterUrl: meta.poster ?? '' })
-			}).catch(() => {});
+			const { title, year, tmdbId, season, episode } = meta;
+			const taken = await post('/api/watch/progress', { title, type, year, tmdbId, season, episode, currentTime: place, duration, at });
+			if (!taken?.ok) continue;
+			old = (await taken.json().catch(() => null))?.newer === true;
 		}
+		const answer = old ? null : await post(`/api/downloads/${id}`, { place, duration });
+		if (!old && !answer?.ok && answer?.status !== 404) continue;
 		delete places[id];
 	}
 	try {

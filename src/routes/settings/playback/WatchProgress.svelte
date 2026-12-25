@@ -5,6 +5,7 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { askText } from '$lib/confirm.svelte';
 	import { settingsCache } from '$lib/settingsCache';
+	import { save } from '$lib/save.svelte';
 
 	interface ProgressEntry {
 		title: string;
@@ -103,14 +104,14 @@
 			season: String(e.season),
 			episode: String(e.episode)
 		});
-		await fetch(`/api/watch/progress?${params}`, { method: 'DELETE' });
+		if (!(await save(`/api/watch/progress?${params}`, {}, 'DELETE'))) return;
 		entries = entries.filter(
 			(x) => !(x.title === e.title && x.type === e.type && x.season === e.season && x.episode === e.episode)
 		);
 	}
 
 	async function deleteTitle(g: TitleGroup) {
-		await fetch(`/api/watch/progress?title=${encodeURIComponent(g.title)}&type=${g.type}&all_episodes=1`, { method: 'DELETE' });
+		if (!(await save(`/api/watch/progress?title=${encodeURIComponent(g.title)}&type=${g.type}&all_episodes=1`, {}, 'DELETE'))) return;
 		entries = entries.filter((x) => !(x.title === g.title && x.type === g.type));
 	}
 
@@ -150,8 +151,7 @@
 			return;
 		}
 		clearing = true;
-		await fetch('/api/watch/progress', { method: 'DELETE' });
-		entries = [];
+		if (await save('/api/watch/progress', {}, 'DELETE')) entries = [];
 		clearing = false;
 	}
 
@@ -194,7 +194,7 @@
 					<li class="group">
 						<button class="group-header" onclick={() => toggle(key)} oncontextmenu={(ev) => groupMenu(ev, group)}>
 							<div class="info">
-								<span class="title">{group.title}</span>
+								<span class="title" data-no-translate>{group.title}</span>
 								<span class="details muted">
 									{[
 										group.type === 'tv' ? 'TV' : group.type,

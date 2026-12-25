@@ -14,17 +14,19 @@
 	import { ANIME_GAME_NAME } from './gameNames';
 	import { recentHighScores, streakUnit, type Player } from './gameHighScores';
 	import { scoresCache, type LeaderboardAnswer } from './gamesCache';
+	import { dateAndTime } from './dates';
 
 	type Option = { value: string; label: string };
 
 	let {
 		anisongLevels,
 		genres,
+		mainGenres,
 		freezeLevels,
 		mine,
 		myName,
 		profile
-	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string; profile: number } = $props();
+	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; mainGenres: string[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string; profile: number } = $props();
 
 	let game = $state<'anisong' | 'catasong' | 'freeze'>('anisong');
 	let answerMode = $state<'choice' | 'typed'>('choice');
@@ -83,20 +85,11 @@
 		});
 	});
 
-	/** Catasong genres: the featured ones, plus any genre someone here has a streak in. */
+	/** Catasong genres: the main ones, and any other someone here has a streak in. */
 	const genreOptions = $derived.by(() => {
-		const list = [...genres];
-		const seen = new Set(list.map((g) => g.key));
-		for (const person of [me, ...(answer?.friends ?? [])]) {
-			for (const key of Object.keys(person.bests)) {
-				const parts = key.split('|');
-				if ((parts[0] === 'catasong' || parts[0] === 'catasong-day') && parts[1] && !seen.has(parts[1]) && !parts[1].startsWith('q:')) {
-					seen.add(parts[1]);
-					list.push({ key: parts[1], label: parts[1] });
-				}
-			}
-		}
-		return list;
+		const boards = [me, ...(answer?.friends ?? [])].flatMap((person) => Object.keys(person.bests).map((key) => key.split('|')));
+		const played = new Set(boards.filter(([name]) => name === 'catasong' || name === 'catasong-day').map(([, genre]) => genre));
+		return genres.filter(({ key }) => mainGenres.includes(key) || played.has(key));
 	});
 
 	const hasModes = $derived(game !== 'freeze');
@@ -105,7 +98,6 @@
 	let feedRows = $state(2);
 	const feedColumns = $derived(Math.max(1, Math.min(5, Math.floor((feedWidth + 10) / 164))));
 	const feedSlots = $derived(feedRows * feedColumns);
-	const scoreDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 	let controls: HTMLDivElement;
 
 	async function showBoard(board: (typeof highScores)[number]['board']) {
@@ -160,7 +152,7 @@
 						<span class="score-value tabular">
 							<strong>{item.score}</strong> <span class="unit">{streakUnit(item.board.daily)}</span>
 						</span>
-						<time datetime={new Date(item.at).toISOString()}>{scoreDate.format(item.at)}</time>
+						<time datetime={new Date(item.at).toISOString()}>{dateAndTime(item.at)}</time>
 					</button>
 				</li>
 			{/each}

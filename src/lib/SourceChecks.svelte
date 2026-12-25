@@ -4,6 +4,7 @@
 	import { ALL_SOURCES } from './sourceList';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import Icon from '$lib/Icon.svelte';
+	import { copyText } from '$lib/copyText.svelte';
 
 	/** Each source being looked through for the Watch button, and how it went. */
 	let {
@@ -90,27 +91,26 @@
 	let showUnavailable = $state(false);
 
 	function failureLabel(source: SourceCheck) {
-		if (source.name === 'Rive' && riveTimeout) return 'host timed out (522)';
-		if (source.reason === 'video refused') return source.alfaMaintenance
-			? 'video refused · Alfa under maintenance' : 'video server refused playback';
-		if (source.alfaMaintenance) return 'no playable video · Alfa under maintenance';
+		if (source.name === 'Rive' && riveTimeout) return 'timed out';
+		if (source.alfaMaintenance) return 'no video, its server is under maintenance';
+		if (source.reason === 'video refused') return 'its video server turned Catalog away';
 		if (source.reason === 'timeout') return 'timed out';
-		if (source.reason === 'playlist unavailable') return 'stream failed in Catalog';
+		if (source.reason === 'playlist unavailable') return "didn't play in Catalog";
 		if (source.reason) return source.reason;
 		if (source.state === 'unanswered') return 'no answer';
 		return source.name === 'Rive' ? 'blocked' : 'refused';
 	}
 
 	function sourceTip(source: SourceCheck): string | undefined {
-		if (listing(source) && source.name !== 'YouTube') return 'Listed on the site. Catalog has no direct video for this listing.';
+		if (listing(source) && source.name !== 'YouTube') return "It's on the site, but Catalog can't play it from there.";
 		if (source.name === 'YouTube') {
-			return series ? 'YouTube has a matched upload for one or more episodes' : 'YouTube has a matched upload for this movie';
+			return series ? 'YouTube has one or more of its episodes' : 'YouTube has this movie';
 		}
-		if (source.reason === 'video refused') return 'The playlist opened, but the video server refused the first segment (HTTP 401 or 403).';
+		if (source.reason === 'video refused') return 'The site answered, but its video server turned Catalog away.';
 		if (series && source.state === 'yes') {
-			if (source.pilotListed === false) return 'Available on this source (later episodes)';
-			if (pilotCheck(source)) return 'Confirmed available on this source (checked via Episode 1; episode coverage can vary)';
-			return 'Confirmed in this source\'s catalog (episode coverage can vary)';
+			if (source.pilotListed === false) return 'This source has the later episodes.';
+			if (pilotCheck(source)) return 'This source has episode 1. Some later ones may be missing.';
+			return 'This source lists the show. Some episodes may be missing.';
 		}
 		return undefined;
 	}
@@ -145,7 +145,7 @@
 		const href = title ? openHref(source) : `https://${info.domain}`;
 		menuItems = [
 			{ label: `Open on ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
-			{ label: 'Copy site link', run: () => void navigator.clipboard.writeText(`https://${info.domain}`).catch(() => {}) }
+			{ label: 'Copy site link', run: () => void copyText(`https://${info.domain}`) }
 		];
 		at = menuAt(event, menuItems.length);
 	}
@@ -164,7 +164,7 @@
 				{:else}
 					<span aria-hidden="true"><Icon name="check" size="1em" inline /></span>
 				{/if}
-				{source.name}{#if failed} · {failureLabel(source)}{/if}
+				<span data-no-translate>{source.name}</span>{failed ? ` · ${failureLabel(source)}` : ''}
 			</a>
 		{:else}
 			{#if source.state === 'checking'}
@@ -176,7 +176,7 @@
 			{:else}
 				<span aria-hidden="true"><Icon name={source.state === 'yes' ? 'check' : 'x'} size="1em" inline /></span>
 			{/if}
-			{source.name}{#if failed} · {failureLabel(source)}{/if}
+			<span data-no-translate>{source.name}</span>{failed ? ` · ${failureLabel(source)}` : ''}
 		{/if}
 	</li>
 {/snippet}
@@ -200,20 +200,6 @@
 
 <style>
 	.source-checks li.unanswered { color: var(--ink-soft); }
-	.scope-note { margin: 10px 0 0; color: var(--ink-soft); font-size: var(--text-sm); }
-	.pass-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-	.pass {
-		padding: 4px 12px;
-		border: 1px solid var(--warn);
-		border-radius: 999px;
-		background: transparent;
-		color: var(--warn);
-		font-size: var(--text-sm);
-		cursor: pointer;
-	}
-	.pass:hover:not(:disabled) { background: var(--surface); }
-	.pass:disabled { opacity: .7; cursor: default; }
-	.pass-failed { color: var(--ink-faint); }
 	.source-checks {
 		display: flex;
 		flex-wrap: wrap;

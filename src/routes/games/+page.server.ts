@@ -1,5 +1,5 @@
 import { LEVELS as ANISONG_LEVELS, postersFor, warmDaily } from '$lib/server/catasong/anime';
-import { coversFor, genreList } from '$lib/server/catasong/daily';
+import { allGenres, coversFor, genreList } from '$lib/server/catasong/daily';
 import { previewManifest, LEVELS as FREEZE_LEVELS, warmIndex } from '$lib/server/catasong/movie';
 import { myBests } from '$lib/server/gameScores';
 import { listProfiles } from '$lib/server/db/queries';
@@ -20,7 +20,8 @@ export function load() {
 		leaderboard: {
 			profile,
 			anisongLevels: ANISONG_LEVELS.map(({ value, label }) => ({ value, label })),
-			genres: genreList(),
+			genres: allGenres(),
+			mainGenres: genreList().map(({ key }) => key),
 			freezeLevels: FREEZE_LEVELS.filter(({ value }) => value !== 'mine').map(({ value, label }) => ({ value, label })),
 			mine: myBests(),
 			myName: listProfiles().find((one) => one.id === profile)?.name ?? 'Me'

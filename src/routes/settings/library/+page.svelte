@@ -53,11 +53,12 @@
 	);
 
 	const fileHref = (format: string) => `/api/export?format=${format}&${exportQuery}`;
+	const BACKUP = '/api/export?format=json';
 
 	/* ------------------------------------------------------- filling it in */
 
 	type Backfill = {
-		status: 'idle' | 'working' | 'done' | 'failed';
+		status: 'idle' | 'working' | 'done';
 		done: number;
 		total: number;
 		label: string;
@@ -176,10 +177,31 @@
 			<a class="btn" href={fileHref('txt')} download>Plain list</a>
 		</div>
 
+		{#if data.canBackup}
 		<div class="saved-row">
 			<span class="muted">Full backup</span>
-			<a class="btn" href="/api/export?format=json" download>Download</a>
+			{#if data.backupNeedsPin}
+				<form
+					class="pin"
+					method="POST"
+					action="?/backup"
+					use:enhance={() => async ({ result, update }) => {
+						await update();
+						if (result.type === 'success') location.assign(BACKUP);
+					}}
+				>
+					<input type="password" name="pin" placeholder="PIN" aria-label="PIN" autocomplete="off" />
+					<button type="submit" class="btn">Download</button>
+				</form>
+			{:else}
+				<a class="btn" href={BACKUP} download>Download</a>
+			{/if}
 		</div>
+		{#if data.backupNeedsPin}
+			<p class="faint">Your locked pages are in the backup, so it needs your PIN.</p>
+			{#if form && 'pinError' in form}<p class="msg bad" role="alert">{form.pinError}</p>{/if}
+		{/if}
+		{/if}
 		{#if data.canRestore}<RestoreBackup />{/if}
 	</section>
 
@@ -187,7 +209,9 @@
 		<div class="head"><h2>Share with someone</h2></div>
 
 		<p class="muted">
-			A copy of your list for someone else's Catalog. Your ratings and reviews only if you tick them.
+			{data.keepsRatings
+				? "A copy of your list for someone else's Catalog. Your ratings and reviews only if you tick them."
+				: "A copy of your list for someone else's Catalog."}
 		</p>
 
 		<label class="field">
@@ -195,19 +219,21 @@
 			<input type="text" bind:value={shareName} placeholder="Optional" maxlength="40" />
 		</label>
 
-		<div class="setting-list">
-			<SettingToggle title="Include my ratings" checked={shareRatings} onchange={(on) => (shareRatings = on)} />
-			<SettingToggle title="Include my reviews" checked={shareNotes} onchange={(on) => (shareNotes = on)} />
-		</div>
+		{#if data.keepsRatings}
+			<div class="setting-list">
+				<SettingToggle title="Include my ratings" checked={shareRatings} onchange={(on) => (shareRatings = on)} />
+				<SettingToggle title="Include my reviews" checked={shareNotes} onchange={(on) => (shareNotes = on)} />
+			</div>
+		{/if}
 
 		<div class="export-actions">
 			<a class="btn btn-primary" href={shareHref} download>Make a share file</a>
-			<a class="btn" href="/shared">Open someone else's</a>
+			<a class="btn" href="/?cat=friends">Open someone else's</a>
 		</div>
 	</section>
 </div>
 {:else if tab === 'storage'}
-<!-- Storage: what's kept to load faster, and the episodes downloaded ahead (was its own page until 2026-11-14). -->
+<!-- Storage: what's kept to load faster, and the video kept while you watch (was its own page until 2026-11-14). -->
 <div class="part"><Storage {data} {form} /></div>
 {:else}
 <div class="sections">
@@ -391,6 +417,19 @@
 		color: var(--good);
 	}
 
+	.bad {
+		border: 1px solid var(--danger);
+		color: var(--danger);
+	}
+
+	.pin {
+		display: flex;
+		gap: 8px;
+	}
+
+	.pin input {
+		width: 9ch;
+	}
 
 	.saved-row {
 		display: flex;

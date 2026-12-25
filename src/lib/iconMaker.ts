@@ -55,7 +55,7 @@ export const ICON_MARKS = [
 	{ id: 'bolt', label: 'Bolt' },
 	{ id: 'moon', label: 'Moon' },
 	{ id: 'sparkle', label: 'Sparkle' },
-	{ id: 'film', label: 'Film' },
+	{ id: 'film', label: 'Film strip' },
 	{ id: 'popcorn', label: 'Popcorn' },
 	{ id: 'paw', label: 'Paw' },
 	{ id: 'letter', label: 'Letter' }

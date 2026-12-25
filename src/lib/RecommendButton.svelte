@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
 	import Avatar from '$lib/Avatar.svelte';
+	import { fitOnScreen } from '$lib/fitOnScreen';
 
 	let {
 		tkey,
@@ -20,14 +21,17 @@
 		avatar?: number;
 	}
 
-	let open = $state(false);
+	/** Begins again when the page goes on to another title: this button stays ("Sent" did too, and that friend couldn't be sent this one). */
+	const anew = <T,>(start: T): T => (void tkey, start);
+	let open = $derived(anew(false));
+	let note = $derived(anew(''));
+	let sentTo = $derived(anew<Record<string, boolean>>({}));
+	let status = $derived(anew(''));
 	let wrapEl = $state<HTMLSpanElement | undefined>(undefined);
-	let friends = $state<FriendRow[]>([]);
-	let loading = $state(false);
-	let loaded = $state(false);
-	let note = $state('');
-	let sentTo = $state<Record<string, boolean>>({});
-	let status = $state('');
+	/** Null until they've been asked for. */
+	let friends = $state<FriendRow[] | null>(null);
+	/** Why there's nobody to send it to. */
+	let problem = $state('');
 
 	$effect(() => {
 		if (!open) return;
@@ -48,21 +52,17 @@
 	async function toggle() {
 		open = !open;
 		status = '';
-		if (open && !loaded) {
-			loading = true;
-			try {
-				const res = await fetch('/api/recommend');
-				if (res.ok) {
-					const data = (await res.json()) as { friends?: FriendRow[] };
-					friends = data.friends ?? [];
-				}
-			} catch {}
-			loaded = true;
-			loading = false;
-		}
+		if (!open) return;
+		const answer = await fetch('/api/recommend')
+			.then((response) => (response.ok ? (response.json() as Promise<{ friends: FriendRow[] | null; problem?: string }>) : null))
+			.catch(() => null);
+		// (Those from the last time stay when they can't be asked for now.)
+		friends = answer?.friends ?? friends;
+		problem = answer ? (answer.problem ?? '') : "Couldn't load.";
 	}
 
 	async function send(friend: FriendRow) {
+		const about = tkey;
 		status = '';
 		try {
 			const res = await fetch('/api/recommend', {
@@ -70,15 +70,16 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ to: friend.id, tkey, title, poster, href, note: note.trim() })
 			});
+			if (about !== tkey) return;
 			if (res.ok) {
 				sentTo = { ...sentTo, [friend.id]: true };
 				status = `Sent to ${friend.name}!`;
 			} else {
 				const err = (await res.json().catch(() => ({}))) as { error?: string };
-				status = err.error || 'Could not send recommendation';
+				status = err.error || "Couldn't send the recommendation.";
 			}
 		} catch {
-			status = 'Could not send recommendation';
+			status = "Couldn't send the recommendation.";
 		}
 	}
 </script>
@@ -90,26 +91,32 @@
 	</button>
 
 	{#if open}
-		<div class="rec-pop" role="dialog" aria-label="Recommend to a friend">
+		<div class="rec-pop" role="dialog" aria-label="Recommend to a friend" use:fitOnScreen>
 			<div class="rec-head">
 				<strong>Recommend to a friend</strong>
 				<button type="button" class="rec-x" onclick={() => (open = false)} aria-label="Close"><Icon name="x" size={14} /></button>
 			</div>
 			<input type="text" class="rec-note" maxlength="200" placeholder="Add a short note (optional)…" bind:value={note} />
-			{#if loading}
-				<p class="rec-msg">Loading friends…</p>
-			{:else if !friends.length}
-				<p class="rec-msg">Connect Catalog Online & add friends to send recommendations.</p>
+			{#if !friends?.length}
+				{#if /isn't online/.test(problem)}
+					<p class="rec-msg"><a href="/settings/online">Connect Catalog Online & add friends to send recommendations.</a></p>
+				{:else if problem}
+					<p class="rec-msg">{problem}</p>
+				{:else if friends}
+					<p class="rec-msg"><a href="/?cat=friends">No friends yet. Add one from the Friends page.</a></p>
+				{:else}
+					<p class="rec-msg">Loading friends…</p>
+				{/if}
 			{:else}
 				<ul class="rec-list">
 					{#each friends as f (f.id)}
 						<li>
 							<span class="rec-who">
 								<Avatar id={f.id} name={f.name} rev={f.avatar ?? 0} size={24} />
-								<span>{f.name}</span>
+								<span data-no-translate>{f.name}</span>
 							</span>
 							<button type="button" class="rec-send" disabled={Boolean(sentTo[f.id])} onclick={() => void send(f)}>
-								{sentTo[f.id] ? 'Sent ✓' : 'Send'}
+								{#if sentTo[f.id]}<Icon name="check" size="1em" inline /> Sent{:else}Send{/if}
 							</button>
 						</li>
 					{/each}

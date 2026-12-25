@@ -7,6 +7,7 @@
  *   npm run build                                                   (with CATALOG_DB on a throwaway library)
  *   node scripts/dev/look-test.mjs <a library copy> <scratch folder>
  */
+import { codes as LANGUAGES, readWords } from './i18n-add.mjs';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
@@ -23,13 +24,13 @@ mkdirSync(dirname(library), { recursive: true });
 for (const end of ['', '-wal', '-shm']) rmSync(library + end, { force: true });
 copyFileSync(from, library);
 {
-	const db = new DatabaseSync(library);
+	const db = new DatabaseSync(library, { timeout: 10_000 });
 	db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key LIKE 'febbox%' OR key IN ('titleBar', 'titleBarColor', 'theme', 'look', 'pinHash', 'tailscaleWithCatalog', 'publicNetworkOk')");
 	db.exec("DELETE FROM watch_order_cache WHERE cache_key LIKE 'language-prefs|%'".replace('cache_key', db.prepare('PRAGMA table_info(watch_order_cache)').all()[0].name));
 	db.close();
 }
 const saved = (key) => {
-	const db = new DatabaseSync(library, { readOnly: true });
+	const db = new DatabaseSync(library, { readOnly: true, timeout: 10_000 });
 	try {
 		return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
 	} finally {
@@ -52,35 +53,9 @@ const bar = await import(`data:text/javascript,${encodeURIComponent(stripTypeScr
 check('a title bar color is #rrggbb and nothing else', bar.isBarColor('#1E4d8c') && ['', 'red', '#123', '#1234567', '#12345g', ' #123456', null, undefined, 7].every((one) => !bar.isBarColor(one)));
 check('words on it are white on dark, dark on light', bar.titleBarInk('#1e4d8c') === '#ffffff' && bar.titleBarInk('#000000') === '#ffffff' && bar.titleBarInk('#ffd966') === '#14201d' && bar.titleBarInk('#ffffff') === '#14201d');
 
-const LANGUAGES = readdirSync(join(repo, 'src/lib/i18n/dict')).map((file) => file.replace('.ts', '')).filter((code) => /^[a-z]{2}$/.test(code));
-const lines = JSON.parse(read('src/lib/i18n/more/lines.ts').replace(/^[\s\S]*?export default /, '').replace(/ as string\[\];\s*$/, ''));
-const numberOf = new Map(lines.map((line, i) => [line, i]));
-const firstDict = Object.fromEntries(LANGUAGES.map((code) => [code, read(`src/lib/i18n/dict/${code}.ts`)]));
-/** The numbers each language has, from both ways its parts are written. */
-const has = Object.fromEntries(
-	LANGUAGES.map((code) => {
-		const numbers = new Set();
-		for (const file of readdirSync(join(repo, 'src/lib/i18n/more')).filter((f) => f.startsWith(`${code}-`))) {
-			const text = read(`src/lib/i18n/more/${file}`);
-			for (const m of text.matchAll(/^\t(\d+): /gm)) numbers.add(Number(m[1]));
-			const block = text.match(/from: (\d+), lines: `([\s\S]*)` \}/);
-			if (block) {
-				let at = Number(block[1]);
-				for (const raw of block[2].split('\n')) {
-					const count = raw.match(/^#(\d+)$/);
-					if (count) at = Number(count[1]);
-					else {
-						if (raw.trim()) numbers.add(at);
-						at++;
-					}
-				}
-			}
-		}
-		return [code, numbers];
-	})
-);
-const translated = (code, line) => (numberOf.has(line) && has[code].has(numberOf.get(line))) || firstDict[code].includes(JSON.stringify(line)) || firstDict[code].includes(`'${line.replaceAll("'", "\\'")}'`);
-const words = new Set(["Title bar uses the theme's colors", 'Off: the one Windows draws.', 'Restart Catalog to finish this.', 'Themed title bar', 'Title bar color', 'Use theme colors']);
+const lines = Object.fromEntries(LANGUAGES.map((code) => [code, readWords(code)]));
+const translated = (code, line) => line in lines[code];
+const words = new Set(['Off: the one Windows draws.', 'Restart Catalog to finish this.', 'Themed title bar', 'Title bar color', 'Use theme colors']);
 (function walk(folder) {
 	for (const one of readdirSync(join(repo, folder), { withFileTypes: true })) {
 		if (one.isDirectory() && one.name !== 'owner') walk(`${folder}/${one.name}`);
@@ -201,7 +176,7 @@ await offlineRun({
 		for (const width of [390, 360]) {
 			await page.size(width, 800, true);
 			await open('/?library=1');
-			const tops = await page.eval(`[...document.querySelectorAll('.toolbar .dropdown-trigger')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right)]; })`);
+			const tops = await page.eval(`[...document.querySelectorAll('.filter-bar .dropdown-trigger')].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right)]; })`);
 			check(`Filter, status and order on one row at ${width}`, tops.length === 3 && tops.every(([y, right]) => Math.abs(y - tops[0][0]) <= 2 && right <= width), tops);
 		}
 		check('no errors on any page', !page.problems.length, page.problems.slice(0, 3));

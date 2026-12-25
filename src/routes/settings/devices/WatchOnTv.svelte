@@ -7,7 +7,9 @@
 	import SettingToggle from '$lib/SettingToggle.svelte';
 	import FireTvInstall from '$lib/FireTvInstall.svelte';
 	import { FIRE_TV_CODE } from '$lib/tvInstall';
+	import { save } from '$lib/save.svelte';
 	import type { PageData } from './$types';
+	import { Copier } from '$lib/copyText.svelte';
 
 	/**
 	 * Watch on TV: this computer's address and the TV code in one big card, then a card each for
@@ -46,24 +48,15 @@
 
 	async function setTvLayout(on: boolean) {
 		tvLayout = on;
-		await fetch('/api/tv-layout', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ layout: on ? 'tv' : 'full' })
-		});
+		if (!(await save('/api/tv-layout', { layout: on ? 'tv' : 'full' }))) {
+			tvLayout = !on;
+			return;
+		}
 		// On the TV itself, switch straight away.
 		if (onTv && on) window.location.href = '/tv';
 	}
 
-	let copied = $state(false);
-	async function copyAddress() {
-		if (!where) return;
-		try {
-			await navigator.clipboard.writeText(where);
-			copied = true;
-			setTimeout(() => (copied = false), 1600);
-		} catch {}
-	}
+	const copier = new Copier();
 
 	let showSteps = $state(false);
 	let fixingNetwork = $state(false);
@@ -104,8 +97,8 @@
 				<span class="kicker">If the TV asks, enter this address</span>
 				<div class="address-row">
 					<strong class="address tabular">{where}</strong>
-					<button type="button" class="copy" onclick={copyAddress} aria-label="Copy the address">
-						{#if copied}
+					<button type="button" class="copy" onclick={() => copier.copy(where)} aria-label="Copy the address">
+						{#if copier.done}
 							<Icon name="check" size={16} />
 						{:else}
 							<Icon name="copy" size={16} />
@@ -166,30 +159,22 @@
 				<ol class="steps">
 					<li>
 						<span class="num">1</span>
-						<span>Install <strong>Downloader</strong> from the Amazon Appstore.</span>
+						<span>Install <strong data-no-translate>Downloader</strong> from the Amazon Appstore.</span>
 					</li>
 					<li>
 						<span class="num">2</span>
 						<span>
-							<strong>Settings → My Fire TV → Developer options → Install unknown apps</strong>, on for Downloader.
-							No Developer options? Press OK on <em>About</em>'s device name seven times.
+							Open <strong>Settings → My Fire TV → Developer options → Install unknown apps</strong> and turn it on for Downloader.
+							No Developer options? Press OK on the TV's name in <em>About</em> seven times.
 						</span>
 					</li>
 					<li>
 						<span class="num">3</span>
-						<span>
-							{#if FIRE_TV_CODE}
-								In Downloader, type <strong class="tabular">{FIRE_TV_CODE}</strong>, then Go and Install.
-							{:else}
-								In Downloader, type
-								{#if where}<strong class="tabular">http://{where}/catalog-tv.apk</strong>{:else}this computer's address followed by <strong>/catalog-tv.apk</strong>{/if},
-								then Go and Install.
-							{/if}
-						</span>
+						<span>In Downloader, type <strong class="tabular" data-no-translate>{FIRE_TV_CODE}</strong>, choose Go, then Install.</span>
 					</li>
 					<li>
 						<span class="num">4</span>
-						<span>Open <strong>Catalog</strong>. It finds this computer by itself, or type the address above.</span>
+						<span>Open <strong data-no-translate>Catalog</strong>. It finds this computer by itself, or type the address above.</span>
 					</li>
 				</ol>
 			{/if}
@@ -214,7 +199,7 @@
 			<h2>Other addresses</h2>
 			<div class="chips">
 				{#each data.addresses as a (a.address)}
-					<span class="chip tabular">{a.address}:{data.port}{#if a.tailscale}<span class="faint">{' · '}Tailscale</span>{/if}</span>
+					<span class="chip tabular">{a.address}:{data.port}{#if a.tailscale}<span class="faint">&nbsp;· Tailscale</span>{/if}</span>
 				{/each}
 			</div>
 			<p class="faint small">The Tailscale one only helps a TV that has Tailscale too.</p>
@@ -279,6 +264,7 @@
 	}
 
 	.connect-part {
+		container-type: inline-size;
 		flex: 1 1 300px;
 		display: flex;
 		flex-direction: column;
@@ -306,9 +292,10 @@
 	}
 
 	.address {
-		font-size: clamp(1.5rem, 3vw, 2.1rem);
+		/* (In one piece, however narrow its box: it's typed over from here.) */
+		font-size: clamp(1.05rem, 6.5cqi, 2.1rem);
 		letter-spacing: 0.01em;
-		word-break: break-all;
+		white-space: nowrap;
 	}
 
 	.copy {

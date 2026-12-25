@@ -1,7 +1,8 @@
 import { error, json } from '@sveltejs/kit';
-import { isMangaSource, mangaCopyLookups, mangaPages } from '$lib/server/mangaCatalog';
+import { isMangaSource, mangaCopyOn, mangaPages } from '$lib/server/mangaCatalog';
 import { mangaMetadata } from '$lib/server/mangaMetadata';
-import { saveMangaProgress, removeMangaProgress } from '$lib/server/mangaProgress';
+import { safeMangaCover, saveMangaProgress } from '$lib/server/mangaProgress';
+import { removeManga } from '$lib/server/undoRemoval';
 import { noteWatching } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
@@ -14,7 +15,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const edition = url.searchParams.get('edition') || undefined;
 	if (!title?.trim() || title.length > 180 || !isMangaSource(source) || !chapter || chapter.length > 80) error(400, 'Invalid chapter');
 	const metadata = Number(url.searchParams.get('meta')) || undefined;
-	const copy = await mangaCopyLookups(title, year, edition, mangaMetadata(title, year, metadata)).find(item => item.source === source)?.copy;
+	const copy = await mangaCopyOn(source, title, year, edition, mangaMetadata(title, year, metadata)).catch(() => undefined);
 	if (!copy) error(404, 'Manga source not found');
 	const pages = await mangaPages(copy, chapter).catch(() => null);
 	if (!pages?.length) error(502, 'Chapter pages unavailable');
@@ -32,7 +33,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		!isMangaSource(source) || typeof edition !== 'string' || !edition || edition.length > 150 ||
 		!Number.isInteger(page) || page < 0 || page >= 2000 || typeof finished !== 'boolean')
 		error(400, 'Invalid progress');
-	const art = typeof cover === 'string' && cover.length <= 500 && /^(?:\/api\/manga\/toonkotsu\/cover\/|https:\/\/(?:s4\.anilist\.co\/file\/|temp\.compsci88\.com\/cover\/|mangadot\.net\/uploads\/|uploads\.mangadex\.org\/covers\/|cdn\.atsu\.moe\/static\/posters\/))/.test(cover) ? cover : undefined;
+	const art = safeMangaCover(cover);
 	saveMangaProgress(title, year, scope, { chapter, source, edition, page, finished: Number(finished) }, {
 		cover: art, label: typeof label === 'string' ? label.slice(0, 180) : undefined,
 		pageCount: Number.isInteger(pageCount) && pageCount > page && pageCount <= 2000 ? pageCount : undefined,
@@ -48,6 +49,5 @@ export const DELETE: RequestHandler = async ({ request }) => {
 	const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 180) : '';
 	const series = typeof body?.series === 'string' && body.series.length <= 600 ? body.series : undefined;
 	if (!title && !series) error(400, 'Missing title');
-	removeMangaProgress(title, series);
-	return json({ ok: true });
+	return json({ ok: true, undo: removeManga(title, series) });
 };

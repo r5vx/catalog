@@ -22,7 +22,8 @@ import { genresByEntry, importDays, tasteOf, timeOf, watchedDay } from './profil
 import { localDay, watchedHours } from './watchDays';
 import { runtime as lengthText, WATCHED_SQL } from '$lib/constants';
 import { releaseParts } from '$lib/release';
-import { FIRST_WRAPPED_YEAR, shortDay, wrappedSeason, type Wrapped, type WrappedArt, type WrappedOffer, type WrappedTitle } from '$lib/wrapped';
+import { shortDay } from '$lib/dates';
+import { FIRST_WRAPPED_YEAR, wrappedSeason, type Wrapped, type WrappedArt, type WrappedOffer, type WrappedTitle } from '$lib/wrapped';
 
 /** Fewer titles and episodes than this in a year, and there's nothing to look back on. */
 const ENOUGH = 5;

@@ -7,7 +7,7 @@
 	import { letterColor } from '$lib/avatarColor';
 
 	type Props = { id: string; name: string; rev?: number; size?: number; src?: string };
-	/** `src`: a picture to show instead (one just picked, before it's saved). */
+	/** `src`: a picture to show instead (one just picked, before it's saved; a reviewer's on another site). */
 	let { id, name, rev = 0, size = 32, src = '' }: Props = $props();
 
 	// A picture that didn't load is tried again (15 s, 30 s, 45 s later): one failed load used to
@@ -32,9 +32,10 @@
 </script>
 
 {#if picture}
-	<img class="avatar" src={picture} alt="" title={name} style:width="{size}px" style:height="{size}px" onerror={failed} />
+	<img class="avatar" src={picture} alt="" title={name} data-no-translate style:width="{size}px" style:height="{size}px" onerror={failed}
+		loading={src ? 'lazy' : undefined} referrerpolicy="no-referrer" />
 {:else}
-	<span class="avatar letter" title={name} style:width="{size}px" style:height="{size}px" style:font-size="{Math.round(size * 0.45)}px" style:background={color} aria-hidden="true">{letter}</span>
+	<span class="avatar letter" title={name} data-no-translate style:width="{size}px" style:height="{size}px" style:font-size="{Math.round(size * 0.45)}px" style:background={color} aria-hidden="true">{letter}</span>
 {/if}
 
 <style>

@@ -6,7 +6,7 @@
 
 **Everything you've watched, and everything you want to watch, in one app.**
 
-A library for films, TV and anime with its own player. It runs on your computer and plays on your TVs and phones too.
+A library for films, TV, anime and manga, with its own player and reader. It runs on your computer and plays on your TVs and phones too.
 
 **[Download the latest release](https://github.com/r5vx/catalog/releases/latest)** · Windows · Mac · Linux
 
@@ -23,7 +23,7 @@ A library for films, TV and anime with its own player. It runs on your computer 
 - **Subtitles that fit.** Catalog picks them and times them to the sound by itself.
 - **Skip Intro and Skip Credits** on most shows and anime.
 - **One computer for the whole house.** Fire TVs, Rokus and phones play through it, each person with their own profile and progress.
-- **More than films.** Live TV, sports and YouTube without ads, in the same app.
+- **More than films.** Manga, live TV, sports and YouTube without ads, in the same app.
 - **Watch with friends.** Watch together in step, chat while you watch, see what friends are watching.
 - **Debrid if you have it.** Real-Debrid, TorBox, AllDebrid and Premiumize work too, but you don't need one.
 
@@ -58,12 +58,12 @@ Catalog started as a list of everything its author had watched, and grew into th
 - **A player that finds the video.** Press Watch and Catalog looks across its built-in sources, picks the sharpest copy, finds subtitles and times them to the sound, and skips the intro for you.
 - **The house's TV box.** One computer runs Catalog and every Fire TV, Roku and phone in the house plays through it, each person with their own profile.
 
-Everything else (Live TV, YouTube, friends, Notes) grew around those three.
+Everything else (manga, Live TV, YouTube, friends, games, Notes) grew around those three.
 
 ## Features
 
 **Your library**
-- Films, TV shows and anime, each in its own tab, with posters and details from TMDB and AniList
+- Films, TV shows, anime and manga, each in its own tab, with posters and details from TMDB and AniList
 - Statuses: Watching, Completed, Want to watch, On hold, Dropped, Rewatching and Caught up
 - Ratings out of 5 or 10 stars, a review, favorites and how many times you've watched it
 - Started and Finished dates that fill themselves in as you watch
@@ -75,7 +75,7 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - Profiles for everyone in the house, each with their own library, progress and settings
 - An optional PIN to lock Catalog
 - Import everything you've watched from MyAnimeList, AniList, Kitsu, Letterboxd or IMDb, or paste a list
-- Export everything as a backup you can restore
+- Export everything as a backup, and bring it back in Settings: it shows what's inside first
 
 **Watch lists**
 - Franchises in the order to watch them, with your progress and what's up next
@@ -85,25 +85,29 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - Friends' public lists, with what you've watched ticked, and a copy of any of them in your own
 
 **Finding something to watch**
-- Browse what's trending now or the best of all time, by genre, for films, shows and anime
+- Browse what's trending now or the best of all time, by genre, for films, shows, anime and manga
 - Random: a box that bursts open with a pick, glowing by its rating, with Roll again
 - More like this under every title, matched on taste, topic, genre, director and series (not on ratings)
-- Title pages with cast, the season's episodes, an episode ratings chart, where to stream it legally, and which friends watched it
+- Title pages with cast, the season's episodes, an episode ratings chart, how long the rest of a show takes, where to stream it legally, and which friends watched it
+- Filler and recap episodes marked for anime
 - Cast and crew pages, including the video games an actor has voiced
 - A Music tab: who did the music, the soundtrack's songs, and an anime's openings and endings
 - IMDb, Rotten Tomatoes and Metacritic scores, age ratings, awards and box office
 - Lists from Stremio addons as rows on Browse
 
 **The player**
-- Picks the sharpest copy it can find, up to 4K, and shows each copy's real sharpness
-- Sources built in: Showbox (with a free Febbox account), 7Movies, Movy, Vidfast, Aniwave and HiAnime
+- Plays the sharpest copy it can find in the language you picked, up to 4K, and shows each copy's real sharpness
+- Sources built in for films and shows: Showbox (with a free Febbox account), 7Movies, Movy, Vidfast, Rive, Vixsrc and HydraHD
+- For anime: HiAnime, AniPM, AniDream, AnimeSuge, Fanyme, Animegg and KickAssAnime, subbed and dubbed
+- Free and legal ones too: Internet Archive, Tubi, Plex, Pluto TV, Xumo Play, Library of Congress, NFB, ARTE and publishers' own YouTube channels
 - Optional debrid (Real-Debrid, TorBox, AllDebrid, Premiumize) and Stremio addons, only using releases whose sound it can play
 - Falls back to another source by itself when one stops, keeping the same audio language
 - Fetches ahead while you watch so it doesn't stop to buffer, and gets the next episode ready
-- Japanese audio for anime by default, and dubbed audio in Spanish, French, German or Hindi where there's a copy
+- Remembers the language you pick for each show; anime starts in Japanese on an English Catalog
 - Skip Intro, Skip Recap and Skip Credits, from skip databases or found by comparing episodes' sound, with auto-skip
 - Next episode by itself, preview pictures on the progress bar, volume up to 300%
 - A mini player that stays on top in the corner, and leaving the player keeps the video ready for 30 minutes
+- A sleep timer: 15 to 90 minutes, or the end of the episode
 - Rate a film or a series right where it ends
 - Playback stats and a log of every time a video stopped to load, with a best guess at why
 - Xbox and PlayStation controllers work everywhere
@@ -121,6 +125,10 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - Captions auto-time on downloads too, with no internet
 - A Downloads page to play, delete or send one to a phone
 
+**Manga and webtoons**
+- Reads them in the app from Weeb Central, Atsumaru, MangaDot and Toonkotsu, one page at a time or as a strip that scrolls by itself
+- Remembers the chapter and page you're on, with a Continue reading row on Home
+
 **Live TV and sports**
 - Today's and tomorrow's games by sport, with the channels showing each, team logos and live scores
 - About 900 channels, plus TV shows like Jeopardy! and SNL
@@ -130,6 +138,7 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 **YouTube**
 - YouTube's own website with no ads before videos, in its own window or inside Catalog, with tabs
 - On Fire TV, Roku and phones too, with each person's own YouTube account
+- Picture in picture with all of YouTube's own controls
 
 **TVs and phones**
 - A Fire TV app, installed and updated from the computer, laid out like Netflix, with Who's watching
@@ -142,6 +151,8 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - See what friends are watching and what they've rated, and their whole library
 - Watch together in a room (play, pause and skips happen in every house) or watch along with a friend
 - Whispers that pop up even while watching, group chat in a room, and a Messages page
+- Comments under titles, and recommending one to a friend
+- Games with a leaderboard of you and your friends: Catasong, Guess the Anime and Freeze Frame
 - Your progress and library kept in step on every computer you use
 - Problems report themselves, so they can be fixed
 
@@ -150,8 +161,9 @@ Everything else (Live TV, YouTube, friends, Notes) grew around those three.
 - Lock a note behind your PIN, version history, and Recently deleted for 7 days
 
 **Look**
-- Light, dark, black and a Custom theme where you pick every color
-- An accent color, a background picture you can move, zoom, dim and blur, and a wide layout with a sidebar
+- Light, dark and black, seven themes with a moving background (Synthwave, Arcade, Noir, Blueprint, Ember, Sakura, Tactical), and a Custom one where you pick every color
+- An accent color, a background picture you can move, zoom, dim and blur, your choice of font, and a wide layout with a sidebar
+- In 13 languages
 - Your own logo and desktop icon, sized and placed to fit
 
 ## Install
@@ -220,14 +232,15 @@ npm install
 npm run app        run the desktop app from source
 npm run dev        development server with live reload
 npm run check      type-check the project
+npm test           run the quick tests
 npm run backup     back up now
 npm run restore    preview a restore (-- --write to apply)
 npm run release    build, pack and publish a new version
 ```
 
-To use a JSON backup downloaded from **Settings → Library**, run
-`npm run restore -- --from "path/to/catalog-backup.json"` to preview it. Close
-Catalog, then add `--write` to restore it. Use `--to "path/to/library.db"` to
+**Settings → Library → Restore a backup** brings a JSON backup back. Without
+the app: `npm run restore -- --from "path/to/catalog-backup.json"` previews it.
+Close Catalog, then add `--write` to restore it. Use `--to "path/to/library.db"` to
 restore into a separate database. JSON backups hold every profile's list and
 progress, notes and manga, but not settings or uploaded image files.
 

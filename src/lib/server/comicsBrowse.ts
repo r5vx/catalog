@@ -100,6 +100,13 @@ const GENRES: Record<number, string> = {
 	28: 'Action', 12: 'Adventure', 35: 'Comedy', 80: 'Crime', 18: 'Drama', 14: 'Fantasy', 36: 'Historical',
 	27: 'Horror', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi', 53: 'Thriller', 10752: 'Military'
 };
+
+/** One genre both ways: TMDB's number, and the name on manga sites. */
+export const genreIn = (genre: string): { number: number | undefined; name: string } => ({
+	number: Number(genre) || Number(Object.keys(GENRES).find((one) => GENRES[Number(one)] === genre)) || undefined,
+	name: Number(genre) ? (GENRES[Number(genre)] ?? '') : genre
+});
+
 const SORTS: Record<string, string> = { vote_count: 'popular', vote_average: 'rating', popularity: 'popular', release_date_desc: 'latest', release_date_asc: 'oldest' };
 
 /** Manga beside the films, shows and anime on Everything's front page, under the same filters. Null when nobody answered. */

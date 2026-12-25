@@ -25,19 +25,26 @@ import type { RequestHandler } from './$types';
 /** Create a blank page. */
 export const PUT: RequestHandler = async () => json({ id: createNote() });
 
-/** Save a page. Called as you type, so it has to be cheap and forgiving. */
+/** When a page last changed (?id=): one left open looks again when you come back to it. */
+export const GET: RequestHandler = async ({ url, cookies }) => {
+	const note = getNote(Number(url.searchParams.get('id')));
+	if (!note) error(404, "That page doesn't exist.");
+	if (!mayOpenNote(note, cookies)) error(403, 'That page is locked.');
+	return json({ updatedAt: note.updatedAt });
+};
+
+/** Save a page. Called as you type, so it has to be cheap and forgiving. `since`: see updateNote. */
 export const POST: RequestHandler = async ({ request, cookies }) => {
-	const body = (await request.json()) as { id?: number; title?: string; body?: string };
+	const body = (await request.json()) as { id?: number; title?: string; body?: string; since?: string };
 
 	const note = body.id ? getNote(body.id) : null;
-	if (!note) error(404, 'That page does not exist.');
+	if (!note) error(404, "That page doesn't exist.");
 
 	if (!mayOpenNote(note, cookies)) {
 		error(403, 'That page is locked.');
 	}
 
-	updateNote(note.id, sanitizeTitle(body.title ?? '') || 'Untitled', sanitizeHtml(body.body ?? ''));
-	return json({ ok: true, savedAt: new Date().toISOString() });
+	return json({ ok: true, ...updateNote(note.id, sanitizeTitle(body.title ?? '') || 'Untitled', sanitizeHtml(body.body ?? ''), body.since) });
 };
 
 export const DELETE: RequestHandler = async ({ request, cookies }) => {
@@ -45,7 +52,7 @@ export const DELETE: RequestHandler = async ({ request, cookies }) => {
 	if (!id) error(400, 'Need a page to delete.');
 
 	const note = getNote(id);
-	if (!note) error(404, 'That page does not exist.');
+	if (!note) error(404, "That page doesn't exist.");
 
 	if (!mayOpenNote(note, cookies)) {
 		error(403, 'That page is locked.');
@@ -74,7 +81,7 @@ export const PATCH: RequestHandler = async ({ request, cookies }) => {
 		on?: boolean;
 	};
 	const note = id ? getNote(id) : null;
-	if (!note) error(404, 'That page does not exist.');
+	if (!note) error(404, "That page doesn't exist.");
 
 	// Pinning and tagging show nothing of what's written, so they don't need the PIN.
 	if (action === 'pin') {
@@ -98,7 +105,7 @@ export const PATCH: RequestHandler = async ({ request, cookies }) => {
 		if (!note.deletedAt) error(400, 'Delete it first; it goes to Recently deleted.');
 		eraseNote(note.id);
 	} else if (action === 'version') {
-		if (!versionId || !restoreVersion(note.id, versionId)) error(404, 'That version does not exist.');
+		if (!versionId || !restoreVersion(note.id, versionId)) error(404, "That version doesn't exist.");
 	} else error(400, 'Unknown action.');
 
 	return json({ ok: true });

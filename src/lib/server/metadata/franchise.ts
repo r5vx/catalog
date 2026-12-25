@@ -23,11 +23,9 @@
  */
 import { normalizeTitle, withoutQualifier, type SearchResult } from './types';
 import { toResult } from './anilist';
-import { animeNodes as nodes, anilistResting, anilistSaidWait, type AnimeNode as Node } from './anilistNodes';
+import { animeNodes as nodes, askAniList, type AnimeNode as Node } from './anilistNodes';
 import { savedAnimeRoots, saveAnimeRoots } from '../db/queries';
 import { tmdbGet } from './tmdb';
-
-const ENDPOINT = 'https://graphql.anilist.co';
 
 const NODE_QUERY = `
 query ($ids: [Int], $page: Int) {
@@ -165,26 +163,10 @@ function parentOf(node: Node): number | null {
 
 async function fetchNodes(ids: number[]): Promise<boolean> {
 	const missing = [...new Set(ids)].filter((id) => !nodes.has(id));
-	if (missing.length && anilistResting()) return false;
 	for (let i = 0; i < missing.length; i += 50) {
-		const batch = missing.slice(i, i + 50);
-		try {
-			const resp = await fetch(ENDPOINT, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-				body: JSON.stringify({ query: NODE_QUERY, variables: { ids: batch, page: 1 } }),
-				signal: AbortSignal.timeout(10000)
-			});
-			if (resp.status === 429) {
-				anilistSaidWait(resp);
-				return false;
-			}
-			if (!resp.ok) return false;
-			const media = ((await resp.json())?.data?.Page?.media ?? []) as Node[];
-			for (const m of media) nodes.set(m.id, m);
-		} catch {
-			return false;
-		}
+		const answer = await askAniList<{ Page?: { media?: Node[] } }>(NODE_QUERY, { ids: missing.slice(i, i + 50), page: 1 });
+		if (!answer) return false;
+		for (const m of answer.Page?.media ?? []) nodes.set(m.id, m);
 	}
 	return true;
 }

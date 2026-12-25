@@ -12,6 +12,8 @@
  * reached, what was found is shown but not kept, and asked again in a quarter of an hour.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { askAniList } from './anilistNodes';
+import { jikan } from './jikan';
 import { hasTmdbKey, tmdbGet, type TmdbItem } from './tmdb';
 import { malEpisodeOf } from './skiptimes';
 
@@ -127,29 +129,21 @@ function anilistMusic(id: number): Promise<AniListMusic | null> {
 	const kept = anilistKept.get(id);
 	if (kept) return kept;
 	const work = (async () => {
-		try {
-			const response = await fetch('https://graphql.anilist.co', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-				body: JSON.stringify({
-					// (Music staff sit past the first fifty on a big show: two pages, most relevant first, in one ask.)
-					query:
-						'query ($id: Int) { Media(id: $id) { idMal one: staff(page: 1, perPage: 50, sort: [RELEVANCE]) { edges { role node { id name { full } image { medium } } } } two: staff(page: 2, perPage: 50, sort: [RELEVANCE]) { edges { role node { id name { full } image { medium } } } } } }',
-					variables: { id }
-				}),
-				signal: AbortSignal.timeout(10_000)
-			});
-			if (!response.ok) return null;
-			type Edge = { role: string; node: { id: number; name: { full: string }; image?: { medium?: string } } };
-			const media = (await response.json())?.data?.Media as { idMal: number | null; one?: { edges?: Edge[] }; two?: { edges?: Edge[] } } | undefined;
-			if (!media) return null;
-			const staff = [...(media.one?.edges ?? []), ...(media.two?.edges ?? [])]
-				.filter((edge) => MUSIC_JOBS.test(edge.role))
-				.map((edge) => ({ name: edge.node.name.full, job: edge.role, photo: edge.node.image?.medium ?? null, sourceId: `anilist:${edge.node.id}` }));
-			return { idMal: media.idMal ?? null, staff };
-		} catch {
+		type Edge = { role: string; node: { id: number; name: { full: string }; image?: { medium?: string } } };
+		type Staff = { edges?: Edge[] };
+		// (Music staff sit past the first fifty on a big show: two pages, most relevant first, in one ask.)
+		const media = (await askAniList<{ Media: { idMal: number | null; one?: Staff; two?: Staff } | null }>(
+			'query ($id: Int) { Media(id: $id) { idMal one: staff(page: 1, perPage: 50, sort: [RELEVANCE]) { edges { role node { id name { full } image { medium } } } } two: staff(page: 2, perPage: 50, sort: [RELEVANCE]) { edges { role node { id name { full } image { medium } } } } } }',
+			{ id }
+		))?.Media;
+		if (!media) {
+			anilistKept.delete(id);
 			return null;
 		}
+		const staff = [...(media.one?.edges ?? []), ...(media.two?.edges ?? [])]
+			.filter((edge) => MUSIC_JOBS.test(edge.role))
+			.map((edge) => ({ name: edge.node.name.full, job: edge.role, photo: edge.node.image?.medium ?? null, sourceId: `anilist:${edge.node.id}` }));
+		return { idMal: media.idMal ?? null, staff };
 	})();
 	anilistKept.set(id, work);
 	setTimeout(() => anilistKept.delete(id), 10 * 60_000).unref?.();
@@ -291,17 +285,8 @@ export async function filmSoundtrackSongs(title: string, year: string): Promise<
 
 /* ------------------------------------------------------------ an anime's openings and endings (Jikan) */
 
-async function jikan<T>(path: string): Promise<T | null> {
-	try {
-		const response = await fetch(`https://api.jikan.moe/v4/${path}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12_000) });
-		return response.ok ? ((await response.json()) as T) : null;
-	} catch {
-		return null;
-	}
-}
-
 /** MyAnimeList's id: AniList knows it; for TMDB's anime, MyAnimeList is searched by name and year. */
-async function malIdOf(ask: MusicAsk): Promise<number | null> {
+export async function malIdOf(ask: Pick<MusicAsk, 'source' | 'sourceId' | 'title' | 'year'>): Promise<number | null> {
 	if (ask.source === 'anilist') return (await anilistMusic(Number(ask.sourceId)))?.idMal ?? null;
 	type Found = { data?: { mal_id: number; title: string; title_english?: string | null; year?: number | null; aired?: { prop?: { from?: { year?: number | null } } } }[] };
 	const found = await jikan<Found>(`anime?q=${encodeURIComponent(ask.title)}&limit=10`);

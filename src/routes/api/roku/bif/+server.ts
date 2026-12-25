@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { askAs } from '$lib/server/askAs';
 import { bifOf } from '$lib/server/bif';
 import { stripFor } from '$lib/server/previewStrips';
 import type { RequestHandler } from './$types';
@@ -7,15 +8,16 @@ import type { RequestHandler } from './$types';
 const lengths = new Map<string, number>();
 
 /** A playlist's length in seconds (its first quality's pieces added up); 0 if it can't be read. */
-async function playlistLength(address: string, headers: Record<string, string>): Promise<number> {
-	const read = async (at: string) => {
-		const resp = await fetch(at, { headers, signal: AbortSignal.timeout(10_000) });
+async function playlistLength(address: URL, headersFor: (address: URL) => Record<string, string>): Promise<number> {
+	const read = async (at: URL) => {
+		// (Showbox's own video server wants Febbox's Referer.)
+		const resp = await fetch(at, { headers: { ...headersFor(at), Referer: 'https://www.febcloud.com/' }, signal: AbortSignal.timeout(10_000) });
 		return resp.ok ? resp.text() : '';
 	};
 	try {
 		let list = await read(address);
 		const variant = /#EXT-X-STREAM-INF[^\n]*\n([^#\s][^\n]*)/.exec(list)?.[1]?.trim();
-		if (variant) list = await read(new URL(variant, address).href);
+		if (variant) list = await read(new URL(variant, address));
 		return [...list.matchAll(/#EXTINF:([\d.]+)/g)].reduce((total, m) => total + Number(m[1]), 0);
 	} catch {
 		return 0;
@@ -40,21 +42,9 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const copy = `${share}|${fid}`;
 	let length = lengths.get(copy) ?? 0;
 	if (!length) {
-		// Asked of this same Catalog as the Roku (its PIN cookie), as /api/roku/play does.
-		const forward: Record<string, string> = {};
-		for (const name of ['cookie', 'user-agent']) {
-			const value = request.headers.get(name);
-			if (value) forward[name] = value;
-		}
-		const stream = await fetch(new URL(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${fid}`, url.origin), { headers: forward })
-			.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : null))
-			.catch(() => null);
-		if (stream?.url) {
-			const address = new URL(stream.url, url.origin);
-			// Showbox's own video server wants Febbox's Referer.
-			const headers = address.pathname.startsWith('/api/') ? forward : { ...forward, Referer: 'https://www.febcloud.com/' };
-			length = await playlistLength(address.href, headers);
-		}
+		const { ask, headersFor } = askAs({ request, url });
+		const stream = await ask<{ url?: string }>(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${fid}`);
+		if (stream?.url) length = await playlistLength(new URL(stream.url, url.origin), headersFor);
 		if (length > 0) lengths.set(copy, length);
 	}
 	if (!(length > 0)) return error(404, "That video's length isn't known");

@@ -1,4 +1,5 @@
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { decodeText } from '../pageText';
 import { isPublisherReplay, sports, type SportsReplay } from './replayRules';
 import { videoListing } from './videoListing';
 import channelIds from './replay-channels.json';
@@ -44,14 +45,6 @@ export function newReplays(): { version: number; rows: SportsReplay[] } {
 	return { version, rows: k.rows };
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-function unescape(text: string): string {
-	return text.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, code: string) => {
-		if (code[0] === '#') return String.fromCodePoint(code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : Number(code.slice(1)));
-		return ENTITIES[code.toLowerCase()] ?? whole;
-	});
-}
-
 /** A channel's newest uploads: id, title and the day it went up. */
 async function newestUploads(channelId: string): Promise<{ videoId: string; title: string; date: string }[]> {
 	const response = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
@@ -61,7 +54,7 @@ async function newestUploads(channelId: string): Promise<{ videoId: string; titl
 		const videoId = entry.match(/<yt:videoId>([\w-]{11})<\/yt:videoId>/)?.[1];
 		const title = entry.match(/<title>([^<]*)<\/title>/)?.[1];
 		const date = entry.match(/<published>(\d{4}-\d{2}-\d{2})/)?.[1];
-		return videoId && title && date ? [{ videoId, title: unescape(title).trim(), date }] : [];
+		return videoId && title && date ? [{ videoId, title: decodeText(title).trim(), date }] : [];
 	});
 }
 

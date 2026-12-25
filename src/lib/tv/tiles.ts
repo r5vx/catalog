@@ -1,5 +1,6 @@
 import { watchTypeOf } from '$lib/watchType';
 import { whenText } from '$lib/airs';
+import { statusLabel } from '$lib/constants';
 /**
  * Everything a TV screen shows as a poster, in one shape: where OK goes, and what the banner
  * above the rows says about it while it's highlighted.
@@ -23,9 +24,63 @@ export type Tile = {
 
 /** Which kind of poster it is, and what's needed to act on it from its menu. */
 export type TileMenu =
-	| { kind: 'continue'; title: string; type: string; entryId: number | null; link: { source: string; id: string } | null; newEpisode?: boolean }
+	| ({ kind: 'continue'; newEpisode?: boolean } & Started)
 	| { kind: 'library'; id: number; status: string }
 	| { kind: 'result'; source: string; sourceId: string };
+
+/** Something from Continue watching. `link` is its own page, when it's known which title it is; `entryId` its number in the library. */
+type Started = {
+	title: string;
+	type: string;
+	releaseYear?: string;
+	posterUrl?: string | null;
+	entryId: number | null;
+	link: { source: string; id: string } | null;
+	needsRelease?: boolean;
+};
+
+/** Something asked of the computer. */
+type Call = { method: 'POST' | 'PATCH' | 'DELETE'; path: string; body?: object };
+
+/** Off Continue watching only: deleting its places here once wiped every episode's green tick for the show. */
+export const offContinue = ({ title, type }: { title: string; type: string }): Call => ({
+	method: 'DELETE',
+	path: `/api/watch/progress?title=${encodeURIComponent(title)}&type=${type}&hide=1`
+});
+
+/** Completed: one that isn't in the library yet goes into it, by its own page's number, else by its name. */
+export function completeStarted({ title, type, releaseYear, posterUrl = null, entryId, link }: Started): Call {
+	if (entryId) return { method: 'PATCH', path: '/api/entries', body: { id: entryId, action: 'complete' } };
+	if (link) return { method: 'POST', path: '/api/add', body: { source: link.source, sourceId: link.id, status: 'completed' } };
+	const result = { source: 'tmdb', sourceId: '', title, year: Number(releaseYear) || null, posterUrl, categorySlug: type === 'movie' ? 'movies' : 'tv' };
+	return { method: 'POST', path: '/api/entries', body: { result, status: 'completed' } };
+}
+
+/** (Not for a sports replay, or a name with no release picked.) */
+export const canComplete = (item: { type: string; needsRelease?: boolean }) => item.type !== 'replay' && !item.needsRelease;
+
+/** What the remote's menu button offers on a poster, on the Fire TV (TvMenu.svelte) and the Roku: each line's calls are made one after another. */
+export function menuOf(what: TileMenu): { label: string; calls: Call[] }[] {
+	const add = (source: string, sourceId: string, status: string): Call => ({ method: 'POST', path: '/api/add', body: { source, sourceId, status } });
+	if (what.kind === 'continue') {
+		return [
+			...(what.newEpisode ? [{ label: 'Dismiss new episode', calls: [{ method: 'POST' as const, path: '/api/watch/caught-up', body: { title: what.title, dismiss: true } }] }] : []),
+			// (A show is done with, not just this episode.)
+			...(canComplete(what) ? [{ label: what.type === 'tv' ? 'Mark completed' : 'Mark as watched', calls: [completeStarted(what), offContinue(what)] }] : []),
+			{ label: 'Remove from Continue watching', calls: [offContinue(what)] }
+		];
+	}
+	if (what.kind === 'library') {
+		return [
+			...(what.status !== 'completed' ? [{ label: 'Mark as watched', calls: [{ method: 'PATCH' as const, path: '/api/entries', body: { id: what.id, action: 'complete' } }] }] : []),
+			{ label: 'Remove from library', calls: [{ method: 'DELETE', path: '/api/entries', body: { id: what.id } }] }
+		];
+	}
+	return [
+		{ label: 'Add to Want to watch', calls: [add(what.source, what.sourceId, 'planned')] },
+		{ label: 'Mark as watched', calls: [add(what.source, what.sourceId, 'completed')] }
+	];
+}
 
 export type TileRow = { label: string; tiles: Tile[] };
 
@@ -44,8 +99,7 @@ export function bigPicture(url: string | null): string | null {
 /** A title's own TV page. */
 export const titleHref = (source: string, sourceId: string) => `/tv/title/${source}/${encodeURIComponent(sourceId)}`;
 
-/** Straight into the player, picking up where it was left. */
-/** `over`: from the episode's (or film's) start, not where it was left. */
+/** Straight into the player, picking up where it was left. `over`: from the episode's (or film's) start instead. */
 export function playHref(title: string, type: string, year?: number | string | null, season?: number, episode?: number, over = false, tmdb?: string) {
 	const params = new URLSearchParams({ title, type, auto: '1' });
 	if (over) params.set('over', '1');
@@ -57,6 +111,10 @@ export function playHref(title: string, type: string, year?: number | string | n
 	}
 	return `/watch?${params}`;
 }
+
+/** Where a Continue Watching card opens: at its episode, or the next one there is when that was seen to the end (the computer picks it). */
+export const resumeHref = (item: { title: string; type: string; season: number; episode: number; done?: boolean; href?: string; releaseYear?: string }) =>
+	item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.done ? 0 : item.episode);
 
 export type LibraryCardItem = {
 	id: number;
@@ -74,14 +132,6 @@ export type LibraryCardItem = {
 };
 
 type LibraryItem = LibraryCardItem & { overview: string | null; categoryName: string };
-
-const STATUS_WORDS: Record<string, string> = {
-	watching: 'Watching',
-	completed: 'Watched',
-	planned: 'Want to watch',
-	paused: 'On hold',
-	dropped: 'Dropped'
-};
 
 const reachedIn = (item: LibraryCardItem) => item.lastSeason && item.lastEpisode ? `S${item.lastSeason}E${item.lastEpisode}` : null;
 
@@ -103,7 +153,7 @@ export function fromLibraryCard(item: LibraryCardItem) {
 export function fromLibrary(item: LibraryItem): Tile {
 	return {
 		...fromLibraryCard(item),
-		meta: [item.year, item.categoryName, STATUS_WORDS[item.status], reachedIn(item)].filter(Boolean).join(' · '),
+		meta: [item.year, item.categoryName, item.status === 'completed' ? 'Watched' : statusLabel(item.status), reachedIn(item)].filter(Boolean).join(' · '),
 		overview: item.overview
 	};
 }
@@ -146,6 +196,8 @@ type Continuing = {
 	link?: { source: string; id: string } | null;
 	/** A new episode is out (season/episode are its), not yet dismissed. */
 	newEpisode?: boolean;
+	/** Seen to the end: it opens on the next one. */
+	done?: boolean;
 	/** Where it opens, when not the usual player address (a sports replay). */
 	href?: string;
 	releaseYear?: string;
@@ -153,20 +205,20 @@ type Continuing = {
 
 export function fromContinue(item: Continuing, overview: string | null = null): Tile {
 	const episode = item.type === 'tv' && item.season ? `S${item.season}E${item.episode}` : null;
-	const left = item.duration > 0 ? Math.max(0, Math.round((item.duration - item.currentTime) / 60)) : null;
+	const left = item.done ? 'Watched' : item.duration - item.currentTime >= 30 ? `${Math.round((item.duration - item.currentTime) / 60)} min left` : null;
 	const fresh = Boolean(item.newEpisode && episode);
 	return {
 		key: `cw-${item.type}-${item.title}`,
-		href: item.needsRelease ? `/tv/search?q=${encodeURIComponent(item.title)}` : item.href ?? (item.link ? titleHref(item.link.source, item.link.id) : playHref(item.title, item.type, item.releaseYear, item.season, item.episode)),
+		href: item.needsRelease ? `/tv/search?q=${encodeURIComponent(item.title)}` : item.link && !item.href ? titleHref(item.link.source, item.link.id) : resumeHref(item),
 		title: item.title,
 		poster: item.posterUrl,
 		meta: item.needsRelease ? 'Choose release' : fresh
 			? `New episode · ${episode}`
-			: [episode, left !== null && left > 0 ? `${left} min left` : null].filter(Boolean).join(' · ') || 'Continue watching',
+			: [episode, left].filter(Boolean).join(' · ') || 'Continue watching',
 		overview,
 		note: fresh ? `New · ${episode}` : episode,
 		noteNew: fresh,
 		progress: item.duration > 0 ? item.currentTime / item.duration : null,
-		menu: { kind: 'continue', title: item.title, type: item.type, entryId: item.entryId ?? null, link: item.link ?? null, newEpisode: fresh }
+		menu: { kind: 'continue', title: item.title, type: item.type, releaseYear: item.releaseYear, posterUrl: item.posterUrl, entryId: item.entryId ?? null, link: item.link ?? null, needsRelease: item.needsRelease, newEpisode: fresh }
 	};
 }

@@ -1,6 +1,22 @@
 import { getOrderCache, saveOrderCache } from './db/queries';
 
 const HOUR = 60 * 60 * 1000;
+/** Answers remembered in memory for `ms` (the 96 newest); one that failed is asked for again. */
+export function remembered<T>(ask: (key: string) => Promise<T>, ms: number): (key: string) => Promise<T> {
+	const answers = new Map<string, { until: number; pending: Promise<T> }>();
+	return (key) => {
+		const known = answers.get(key);
+		if (known && known.until > Date.now()) return known.pending;
+		if (answers.size >= 96) answers.delete(answers.keys().next().value!);
+		const pending = ask(key).catch((problem) => {
+			if (answers.get(key)?.pending === pending) answers.delete(key);
+			throw problem;
+		});
+		answers.set(key, { until: Date.now() + ms, pending });
+		return pending;
+	};
+}
+
 /** Asked for now: a second one wanting the same waits for it instead of asking too. */
 const asking = new Map<string, Promise<unknown>>();
 

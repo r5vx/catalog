@@ -8,6 +8,7 @@
 	import { HIGHLIGHTS, NO_COLOR, NO_HIGHLIGHT, TEXT_COLORS } from '$lib/noteColors';
 	import { caretPath, cleanPaste, escapeHtml, hrefFor, isOneLink, linkAll, linksIn, linkText, markedUp, putCaret, putRight } from '$lib/noteEditing';
 	import '$lib/noteBody.css';
+	import { keepPicture } from '$lib/keepPicture';
 
 	type Props = {
 		initialTitle: string;
@@ -18,7 +19,11 @@
 	};
 
 	let { initialTitle, initialBody, onsave, onleave }: Props = $props();
+	// (Once: the page's data asked for again, as a new online status does, put the last saved text back over
+	// what was just typed.)
+	const startBody = untrack(() => initialBody);
 	let dirty = false;
+	export const unsaved = () => dirty;
 	let editedThisVisit = false;
 	let rerouting = false;
 
@@ -89,7 +94,7 @@
 	type Step = { html: string; caret: number[] | null };
 	let undoStack: Step[] = [];
 	let redoStack: Step[] = [];
-	let lastSnapshot: Step = { html: untrack(() => initialBody), caret: null };
+	let lastSnapshot: Step = { html: startBody, caret: null };
 	let undoTimer: ReturnType<typeof setTimeout>;
 
 	onMount(() => {
@@ -443,21 +448,10 @@
 	async function upload(file: File) {
 		uploading = true;
 		status = 'Adding image…';
-		try {
-			const form = new FormData();
-			form.append('file', file);
-
-			const response = await fetch('/api/media', { method: 'POST', body: form });
-			if (!response.ok) {
-				status = 'Image failed';
-				return;
-			}
-
-			const { url } = await response.json();
-			run('insertHTML', `<img src="${url}" alt="" />`);
-		} finally {
-			uploading = false;
-		}
+		const { url, problem } = await keepPicture(file);
+		uploading = false;
+		if (url) run('insertHTML', `<img src="${url}" alt="" />`);
+		else status = problem;
 	}
 
 	/** Ctrl+Shift+V: the words alone. */
@@ -499,12 +493,18 @@
 		changed();
 	}
 
-	function onDrop(event: DragEvent) {
-		const file = [...(event.dataTransfer?.files ?? [])].find((f) => f.type.startsWith('image/'));
-		if (!file) return;
+	/** Dropped pictures go in where they were dropped, one after the other. */
+	async function onDrop(event: DragEvent) {
+		const files = [...(event.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+		if (!files.length) return;
 
 		event.preventDefault();
-		upload(file);
+		const there = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+		if (there && editor?.contains(there.startContainer)) {
+			getSelection()?.removeAllRanges();
+			getSelection()?.addRange(there);
+		}
+		for (const file of files) await upload(file);
 	}
 
 	/**
@@ -536,6 +536,8 @@
 			event.preventDefault();
 			save();
 		}
+		// (The title and Find have their own undo: Ctrl+Z there took back the last change in the note instead.)
+		if ((event.target as HTMLElement).closest?.('input, textarea')) return;
 		if (mod && event.key.toLowerCase() === 'z' && !event.shiftKey) {
 			event.preventDefault();
 			customUndo();
@@ -857,6 +859,7 @@
 <div class="wrap">
 	<input
 		class="title"
+		data-page-name
 		bind:value={title}
 		oninput={queueSave}
 		onblur={save}
@@ -997,7 +1000,7 @@
 			ondragover={(e) => e.preventDefault()}
 			onclick={onEditorClick}
 		>
-			{@html initialBody}
+			{@html startBody}
 		</div>
 		{#if resizingImg}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->

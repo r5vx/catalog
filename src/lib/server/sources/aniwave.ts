@@ -14,6 +14,7 @@
  * passes it on (`/api/watch/relay`). That works the same on the desktop, a phone and the TV.
  */
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { decodeText } from '../pageText';
 import { looksLikeCheck, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 
 const BASE = 'https://aniwaves.ru';
@@ -90,8 +91,7 @@ function saved<T>(key: string, maxAge: number): T | undefined {
 	return hit && Date.now() - hit.at < maxAge ? (hit.value as T) : undefined;
 }
 
-const unescape = (s: string) =>
-	s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&eacute;/g, 'é').replace(/&[a-z]+;/g, '');
+const readable = (s: string) => decodeText(s).replace(/&[a-z]+;/gi, '');
 
 /** "Jul 3, 2026 to Sep 18, 2026" → "2026-07-03". */
 function startDate(text: string): string | null {
@@ -118,8 +118,8 @@ export async function searchAniwave(query: string): Promise<AniwaveEntry[]> {
 		const dots = [...item.matchAll(/<span class="dot">([^<]*)<\/span>/g)].map((m) => m[1].trim());
 		entries.push({
 			id,
-			name: unescape(name),
-			jp: unescape(item.match(/data-jp="([^"]*)"/)?.[1] ?? ''),
+			name: readable(name),
+			jp: readable(item.match(/data-jp="([^"]*)"/)?.[1] ?? ''),
 			type: dots[0] ?? '',
 			start: dots[1] ? startDate(dots[1]) : null
 		});
@@ -146,7 +146,7 @@ export async function aniwaveEpisodes(id: number): Promise<AniwaveEpisode[]> {
 			number: Number(m[1]),
 			sub: /data-sub="1"/.test(tag),
 			dub: /data-dub="1"/.test(tag),
-			title: unescape(m[2].match(/class="d-title"[^>]*>([^<]*)</)?.[1]?.trim() ?? '')
+			title: readable(m[2].match(/class="d-title"[^>]*>([^<]*)</)?.[1]?.trim() ?? '')
 		});
 	}
 	saveOrderCache(key, episodes, Date.now());

@@ -7,6 +7,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import { LANGUAGES, languageByCode, readPrefs, type LanguageCode } from '$lib/i18n/languages';
 	import { switchLanguage } from '$lib/i18n/translate';
+	import { save } from '$lib/save.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { form, data }: { form: ActionData; data: PageData } = $props();
@@ -17,12 +18,7 @@
 	async function pickLanguage(code: string) {
 		const next = languageByCode(code);
 		if (!next || next.code === prefs.app) return;
-		const answer = await fetch('/api/profile-language', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ app: next.code })
-		}).catch(() => null);
-		if (!answer?.ok) return;
+		if (!(await save('/api/profile-language', { app: next.code }))) return;
 		// Right to left on or off needs a fresh layout; anything else changes in place.
 		if (Boolean(languageByCode(prefs.app)?.rtl) !== Boolean(next.rtl)) return location.reload();
 		await switchLanguage(next.code as LanguageCode, { dates: prefs.dates });
@@ -41,7 +37,7 @@
 	</div>
 	<div class="column">
 		<h1 class="brand"><Wordmark height="2.8rem" /></h1>
-		<p class="lead">Every film, show and anime you've watched, in one place.</p>
+		<p class="lead">Every movie, show and anime you've watched, in one place.</p>
 
 		<section class="setup">
 			<div class="setup-head">
@@ -52,7 +48,7 @@
 			<ol class="steps">
 				<li>
 					<span class="num">1</span>
-					<span>Make a free account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noreferrer">themoviedb.org</a></span>
+					<span>On <a href="https://www.themoviedb.org/signup" target="_blank" rel="noreferrer">themoviedb.org</a>, make a free account</span>
 				</li>
 				<li>
 					<span class="num">2</span>
@@ -78,7 +74,7 @@
 		</section>
 
 		<form method="POST" action="?/skip">
-			<button type="submit" class="skip">Skip for now →</button>
+			<button type="submit" class="skip">Skip for now <Icon name="arrow-right" size="1em" inline /></button>
 		</form>
 	</div>
 </main>
@@ -286,6 +282,9 @@
 		}
 		.key-row {
 			flex-direction: column;
+		}
+		.key-box {
+			flex: none;
 		}
 	}
 </style>

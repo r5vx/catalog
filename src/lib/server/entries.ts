@@ -1,4 +1,5 @@
-import { insertEntry, categoryIdForSlug, saveFacts, entryIdForSource, entryIdForShow, localToday } from './db/queries';
+import { insertEntry, categoryIdForSlug, listCategories, saveFacts, saveProfileTitle, entryIdForSource, entryIdForShow, localToday } from './db/queries';
+import { currentProfile, MAIN_PROFILE } from './profile';
 import { showRoots } from './metadata/franchise';
 import { setTags } from './db/tags';
 import { setCast } from './db/people';
@@ -23,7 +24,7 @@ type Overrides = {
 /**
  * Turn a search result into a library entry. Everything the provider knows is
  * filled in; everything only you know (rating, notes) stays empty until you
- * feel like adding it.
+ * feel like adding it. On someone else's profile it goes on their own list.
  */
 export function createFromResult(result: SearchResult, overrides: Overrides = {}): number {
 	const categoryId = overrides.categoryId ?? categoryIdForSlug(result.categorySlug);
@@ -31,6 +32,15 @@ export function createFromResult(result: SearchResult, overrides: Overrides = {}
 	// can't have been watched, however it was added: it goes on the list as wanted.
 	const notOut = Boolean(result.unreleased);
 	const status = notOut ? 'planned' : (overrides.status ?? 'completed');
+
+	if (currentProfile() !== MAIN_PROFILE) {
+		return saveProfileTitle({
+			source: result.source, sourceId: result.sourceId, title: result.title, year: result.year,
+			category: listCategories().find((one) => one.id === categoryId)?.slug ?? result.categorySlug,
+			posterUrl: result.posterUrl, overview: result.overview,
+			status, lastSeason: overrides.lastSeason ?? null, lastEpisode: overrides.lastEpisode ?? null
+		});
+	}
 
 	const id = insertEntry({
 		categoryId,
@@ -99,15 +109,9 @@ function soon(work: () => Promise<false | void>): void {
 }
 
 /**
- * Add something by its provider id alone.
- *
- * Used wherever you're looking at a title rather than a search result — the
- * browse page, someone else's shared list — so those can put it straight in
- * your library without sending you off to search for what's already in front
- * of you.
- *
- * Adding the same thing twice returns the entry you already have rather than
- * making a duplicate.
+ * Add something by its number alone, wherever you're looking at a title rather than a search result:
+ * into the library, or onto their own list for someone else in the house. One that's there already
+ * (`already`) is left as it is.
  */
 export async function addFromSource(
 	source: string,

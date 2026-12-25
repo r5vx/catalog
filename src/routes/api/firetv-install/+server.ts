@@ -14,11 +14,7 @@ const allowed = (address: string) => isHomeAddress(address) || (Boolean(process.
  * POST { address }: starts installing the TV app on it (answers { job }).
  */
 function fromComputer(request: Request, getClientAddress: () => string) {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	if (!onThisComputer(request.headers, address)) error(403, 'Only from the computer Catalog runs on');
+	if (!onThisComputer({ request, getClientAddress })) error(403, 'Only from the computer Catalog runs on');
 }
 
 export const GET: RequestHandler = async ({ request, getClientAddress, url }) => {

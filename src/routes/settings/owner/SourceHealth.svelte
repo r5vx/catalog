@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { clock } from '$lib/dates';
 	type Result = { id: string; name: string; status: string; level?: 'ok' | 'warn' | 'bad'; detail?: string; code: number; ms: number };
 	let results = $state<Result[]>([]);
 	let at = $state(0);
@@ -31,7 +32,7 @@
 	<h2>Source health</h2>
 	<p>Tests each source's live API or site from this computer, flagging downed, TLS-broken, parked/hijacked, and Cloudflare-blocked domains.</p>
 	<button class="btn" onclick={check} oncontextmenu={checkMenu} disabled={busy}>{busy ? 'Checking sources…' : 'Check sources'}</button>
-	<div role="status">{problem || (at ? `Last checked ${new Date(at).toLocaleTimeString()}` : '')}</div>
+	<div role="status">{problem || (at ? `Last checked ${clock(at)}` : '')}</div>
 	{#if results.length}
 		{#if broken.length || warned.length}
 			<div class="summary" class:bad={broken.length > 0}>

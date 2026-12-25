@@ -27,7 +27,6 @@ export const settingsCache: {
 };
 
 let preloading: Promise<void> | null = null;
-const today = () => new Date().toLocaleDateString('en-CA');
 
 export function preloadSettings(isOwner = false): Promise<void> {
 	if (preloading) return preloading;

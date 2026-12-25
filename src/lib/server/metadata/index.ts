@@ -356,8 +356,8 @@ export type Shelf = {
 export const BROWSE_CATEGORIES = ['movies', 'tv', 'anime'] as const;
 
 const LABELS: Record<string, Record<BrowseMode, string>> = {
-	movies: { trending: 'Films people are watching', popular: 'The biggest films of all time' },
-	tv: { trending: 'Series people are watching', popular: 'The biggest series of all time' },
+	movies: { trending: 'Movies people are watching', popular: 'The biggest movies of all time' },
+	tv: { trending: 'Shows people are watching', popular: 'The biggest shows of all time' },
 	anime: { trending: 'Anime people are watching', popular: 'The biggest anime of all time' }
 };
 

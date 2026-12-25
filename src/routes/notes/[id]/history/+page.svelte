@@ -1,18 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import NoteView from '$lib/NoteView.svelte';
+	import BackLink from '$lib/BackLink.svelte';
 	import type { PageData } from './$types';
+	import { dateAndTime } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 
 	let { data }: { data: PageData } = $props();
 
 	/** null = the page as it is now. */
 	let selectedId = $state<number | null>(null);
 	const selected = $derived(data.versions.find((v) => v.id === selectedId) ?? null);
-	let problem = $state('');
 	let restoring = $state(false);
-
-	const stamp = (iso: string) =>
-		new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 	/** Word count from the HTML, for telling versions apart at a glance. */
 	function words(html: string) {
@@ -24,29 +23,19 @@
 	async function restore() {
 		if (!selected) return;
 		restoring = true;
-		problem = '';
-		const response = await fetch('/api/notes', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: data.note.id, action: 'version', versionId: selected.id })
-		});
+		const restored = await save('/api/notes', { id: data.note.id, action: 'version', versionId: selected.id }, 'PATCH', "That version couldn't be restored. Try again.");
 		restoring = false;
-		if (!response.ok) {
-			problem = "That version couldn't be restored. Try again.";
-			return;
-		}
-		goto(`/notes/${data.note.id}`, { invalidateAll: true });
+		if (restored) goto(`/notes/${data.note.id}`, { invalidateAll: true });
 	}
 </script>
 
 <svelte:head><title>Version history · {data.note.title} · Catalog</title></svelte:head>
 
-<a href="/notes/{data.note.id}" class="back faint">&larr; {data.note.title}</a>
+<BackLink href="/notes/{data.note.id}"><span data-no-translate data-page-name>{data.note.title}</span></BackLink>
 
 <h1>Version history</h1>
 <p class="muted lede">Saved as you edit, and just before most of a page is deleted.</p>
 
-{#if problem}<p class="msg bad" role="alert">{problem}</p>{/if}
 
 <div class="layout">
 	<ol class="versions">
@@ -59,7 +48,7 @@
 		{#each data.versions as version (version.id)}
 			<li>
 				<button type="button" class:active={selectedId === version.id} onclick={() => (selectedId = version.id)}>
-					<span class="v-when tabular">{stamp(version.savedAt)}</span>
+					<span class="v-when tabular">{dateAndTime(version.savedAt)}</span>
 					<span class="v-meta faint">{version.title} · {words(version.body)}</span>
 				</button>
 			</li>
@@ -71,7 +60,7 @@
 
 	<section class="preview">
 		<div class="preview-bar">
-			<span class="faint">{selected ? `Version from ${stamp(selected.savedAt)}` : 'The page as it is now'}</span>
+			<span class="faint">{selected ? `Version from ${dateAndTime(selected.savedAt)}` : 'The page as it is now'}</span>
 			{#if selected}
 				<button type="button" class="btn btn-primary" disabled={restoring} onclick={restore}>
 					{restoring ? 'Restoring…' : 'Restore this version'}
@@ -83,16 +72,6 @@
 </div>
 
 <style>
-	.back {
-		font-size: var(--text-sm);
-		display: inline-block;
-		margin-bottom: 10px;
-	}
-
-	.back:hover {
-		color: var(--accent);
-	}
-
 	h1 {
 		font-size: clamp(1.6rem, 4.5vw, 2.1rem);
 	}

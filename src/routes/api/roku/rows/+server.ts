@@ -1,13 +1,14 @@
 import { releaseParts } from '$lib/release';
-import { isWatched } from '$lib/constants';
+import { hasStatus, isWatched } from '$lib/constants';
 import { error, json } from '@sveltejs/kit';
 import { tvLibrary } from '$lib/server/db/queries';
 import { withNextAir } from '$lib/server/nextAirs';
 import { continueWatchingWithPosters } from '$lib/server/continueWatching';
 import { browseShelves } from '$lib/server/metadata';
+import { rokuSay } from '$lib/server/rokuWords';
 import { continueTitleLink } from '$lib/server/tvLinks';
 import { browseFor } from '$lib/server/tvBrowse';
-import { bigPicture, fromContinue, fromLibrary, fromResult, type Tile, type TileMenu, type TileRow } from '$lib/tv/tiles';
+import { bigPicture, fromContinue, fromLibrary, fromResult, menuOf, type Tile, type TileRow } from '$lib/tv/tiles';
 import type { RequestHandler } from './$types';
 
 /**
@@ -50,7 +51,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	} else if (screen === 'library') {
 		const status = url.searchParams.get('status') ?? '';
 		const library = withNextAir(tvLibrary());
-		rows = [{ label: '', tiles: (status ? library.filter((item) => item.status === status) : library).map(fromLibrary) }];
+		rows = [{ label: '', tiles: library.filter((item) => hasStatus(item, status)).map(fromLibrary) }];
 	} else {
 		const found = browseFor(screen);
 		if (!found) return error(404, 'Nothing here.');
@@ -64,9 +65,18 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 	const more = await Promise.race([later, new Promise<TileRow[]>((resolve) => setTimeout(() => resolve([]), wait))]);
 	// The banner's picture, at a size fit for half a TV; where OK goes; what * offers.
-	const withBig = (tile: Tile) => ({ ...tile, big: bigPicture(tile.poster), go: goOf(tile.href), actions: tile.menu ? actionsFor(tile.menu) : [], warm: warmOf(tile) });
+	const say = await rokuSay();
+	const withBig = (tile: Tile) => ({
+		...tile,
+		meta: say(tile.meta),
+		note: tile.note && say(tile.note),
+		big: bigPicture(tile.poster),
+		go: goOf(tile.href),
+		actions: tile.menu ? menuOf(tile.menu).map((one) => ({ ...one, label: say(one.label) })) : [],
+		warm: warmOf(tile)
+	});
 	return json({
-		rows: [...rows, ...more].filter((row) => row.tiles.length).map((row) => ({ label: row.label, tiles: row.tiles.slice(0, screen === 'library' ? 1000 : 120).map(withBig) }))
+		rows: [...rows, ...more].filter((row) => row.tiles.length).map((row) => ({ label: say(row.label), tiles: row.tiles.slice(0, screen === 'library' ? 1000 : 120).map(withBig) }))
 	});
 };
 
@@ -87,35 +97,6 @@ function goOf(href: string) {
 		year: q.get('year') ?? '', tmdb: q.get('tmdb') ?? '',
 		season: Number(q.get('resume_s') ?? 0), episode: Number(q.get('resume_e') ?? 0)
 	};
-}
-
-type Call = { method: string; path: string; body?: unknown };
-
-/** What the remote's menu button offers for a tile, as on the Fire TV (src/lib/tv/TvMenu.svelte): the calls each makes. */
-function actionsFor(what: TileMenu): { label: string; calls: Call[] }[] {
-	if (what.kind === 'continue') {
-		const off: Call = { method: 'DELETE', path: `/api/watch/progress?title=${encodeURIComponent(what.title)}&type=${what.type}&hide=1` };
-		const complete: Call | null = what.entryId
-			? { method: 'PATCH', path: '/api/entries', body: { id: what.entryId, action: 'complete' } }
-			: what.link
-				? { method: 'POST', path: '/api/add', body: { source: what.link.source, sourceId: what.link.id, status: 'completed' } }
-				: null;
-		return [
-			...(what.newEpisode ? [{ label: 'Dismiss new episode', calls: [{ method: 'POST', path: '/api/watch/caught-up', body: { title: what.title, dismiss: true } }] }] : []),
-			{ label: 'Mark as watched', calls: complete ? [complete, off] : [off] },
-			{ label: 'Remove from Continue Watching', calls: [off] }
-		];
-	}
-	if (what.kind === 'library') {
-		return [
-			...(what.status !== 'completed' ? [{ label: 'Mark as watched', calls: [{ method: 'PATCH', path: '/api/entries', body: { id: what.id, action: 'complete' } }] }] : []),
-			{ label: 'Remove from My Library', calls: [{ method: 'DELETE', path: '/api/entries', body: { id: what.id } }] }
-		];
-	}
-	return [
-		{ label: 'Add to My List', calls: [{ method: 'POST', path: '/api/add', body: { source: what.source, sourceId: what.sourceId, status: 'planned' } }] },
-		{ label: 'Mark as watched', calls: [{ method: 'POST', path: '/api/add', body: { source: what.source, sourceId: what.sourceId, status: 'completed' } }] }
-	];
 }
 
 /**

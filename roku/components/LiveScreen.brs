@@ -152,7 +152,7 @@ end sub
 sub askSearch()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
     dialog.title = loc("Search Live TV")
-    dialog.message = ["A team, a league or a channel"]
+    dialog.message = [loc("A team, a league or a channel")]
     dialog.text = m.searched
     dialog.buttons = [loc("Search"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onSearch")
@@ -260,7 +260,7 @@ sub openBox()
         if m.channels.Count() = 8 then exit for
     end for
     m.isSaved = m.saved.DoesExist(m.game.id)
-    if m.isSaved then names.Push("★ Saved") else names.Push("☆ Save")
+    if m.isSaved then names.Push("★ " + loc("Saved")) else names.Push("☆ " + loc("Save"))
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
     dialog.title = m.game.label
     dialog.message = [m.game.sub]

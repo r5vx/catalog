@@ -79,12 +79,13 @@ try {
 	const { GET: live } = await import('../../.svelte-kit/output/server/entries/endpoints/api/live/playlist/_server.ts.js');
 	reply = () => new Response('#EXTM3U\n#EXTINF:4,\npiece.ts\n');
 	for (const ch of [11, 22]) {
-		const url = new URL(`http://catalog.test/api/live/playlist?check=1&ch=${ch}`);
-		assert.equal((await live({ url })).status, 502);
-		assert.equal((await live({ url })).status, 204);
+		const url = new URL(`http://catalog.test/api/live/playlist?ch=${ch}`);
+		const answer = await live({ url });
+		assert.equal(answer.status, 200);
+		assert.match(await answer.text(), /^\/api\/watch\/relay\?u=.*piece\.ts$/m);
 	}
 	assert.deepEqual(paths, ['/stream/stream-11.php', '/cast/stream-11.php', '/stream/stream-22.php', '/cast/stream-22.php']);
-	console.log('Live: a failed DaddyLive capture advances exactly one player and does not affect the next channel.');
+	console.log('Live: a failed DaddyLive capture tries exactly one more player, at once, and does not affect the next channel.');
 } finally {
 	if (send) process.send = send;
 	else delete process.send;

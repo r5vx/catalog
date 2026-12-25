@@ -10,12 +10,8 @@ import { cachedYouTubeWall } from '$lib/server/youtubeWall';
  * YouTube's mobile website through the computer instead (src/lib/server/youtubePhone.ts).
  */
 export const load: PageServerLoad = async ({ request, getClientAddress, url }) => {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
 	const desktop = typeof process.send === 'function' && !!process.env.CATALOG_DESKTOP;
-	const canOpen = desktop && onThisComputer(request.headers, address);
+	const canOpen = desktop && onThisComputer({ request, getClientAddress });
 	const agent = request.headers.get('user-agent') ?? '';
 	// Not on an iPhone yet: through the computer, YouTube stops a video about a minute in with
 	// "Something went wrong", so the page says it isn't available there instead of opening it.

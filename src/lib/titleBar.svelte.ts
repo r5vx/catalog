@@ -16,6 +16,9 @@ type Bridge = {
 	titleBar(request: BarRequest): Promise<BarAnswer>;
 	titleBarInfo(): Promise<{ drawn: boolean; height: number }>;
 	relaunch(): void;
+	/** The program's own texts, asked for and handed back in the page's language (i18n/outsidePages.ts). */
+	lines(): Promise<string[]>;
+	words(words: Record<string, string>): void;
 };
 
 export const titleBarBridge = (): Bridge | undefined =>

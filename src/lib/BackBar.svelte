@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import Icon from '$lib/Icon.svelte';
 	import { libraryHref } from '$lib/nav';
 	import { p } from '$lib/altText';
 	import { safeBack } from '$lib/back';
@@ -19,7 +20,7 @@
 		library = libraryHref();
 	});
 
-	const previous = $derived(safeBack((page.state as { returnTo?: string }).returnTo ?? null));
+	const previous = $derived(safeBack(page.state.returnTo ?? null));
 	const backTo = $derived(href ?? previous ?? library);
 	const backLabel = $derived(href || previous ? (pm ? p(label) : label) : (pm ? p('Library') : 'Library'));
 	function goBack(event: MouseEvent) {
@@ -35,7 +36,7 @@
 </script>
 
 <nav class="bar">
-	<a href={backTo} class="faint" onclick={goBack}>&larr; {backLabel}</a>
+	<a href={backTo} class="faint" onclick={goBack}><Icon name="arrow-left" size="1em" inline /> {backLabel}</a>
 	{#if showHome}
 		<a href={library} class="faint home">{pm ? p('Library') : 'Library'}</a>
 	{/if}

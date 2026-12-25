@@ -1,14 +1,29 @@
+<script module lang="ts">
+	/** Comments begun and not posted yet, by `tkey`: still there when you come back to the page. */
+	const unsent = new Map<string, string>();
+</script>
+
 <script lang="ts">
+	/**
+	 * What people on Catalog say about a title, a manga or a chapter (`tkey`), and below it what's written on other
+	 * sites (`externalKind` and `externalId`, src/lib/server/webReviews.ts). Under a title's page, and in the manga reader.
+	 */
 	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
+	import type { WebReview } from '$lib/server/webReviews';
+	import { confirmAction } from '$lib/confirm.svelte';
 	import { shownName } from '$lib/profanity';
 	import { whenNear } from '$lib/whenNear';
+	import { shortDate } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 
+	/** `id` below zero: written while this Catalog wasn't online, only on this computer. */
 	interface CatalogComment {
 		id: number;
 		parentId: number | null;
 		account: string;
+		/** '': you. */
 		name: string;
 		avatar: number;
 		nameStyle: string | null;
@@ -22,17 +37,6 @@
 		nameChecked?: boolean;
 	}
 
-	interface ExternalComment {
-		id: string;
-		author: string;
-		avatar?: string | null;
-		rating?: number | null;
-		body: string;
-		at: number;
-		source: string;
-		url?: string;
-	}
-
 	let {
 		tkey,
 		title,
@@ -40,9 +44,7 @@
 		poster = null,
 		externalKind = '',
 		externalId = '',
-		externalMeta = 0,
 		userRating = null,
-		promptRating = false,
 		compact = false
 	}: {
 		tkey: string;
@@ -51,88 +53,63 @@
 		poster?: string | null;
 		externalKind?: 'movie' | 'tv' | 'manga' | 'anime' | '';
 		externalId?: string;
-		externalMeta?: number;
+		/** Out of ten; it can go with the comment. */
 		userRating?: number | null;
-		promptRating?: boolean | number | null;
 		compact?: boolean;
 	} = $props();
-
-	const effectiveRating = $derived(userRating ?? (typeof promptRating === 'number' ? promptRating : null));
 
 	type Me = { id: string; name: string; avatar: number };
 	const me = $derived(page.data.onlineMe as Me | null | undefined);
 
+	/** Begins again when the page goes on to another title: this section stays, and what was begun was about the last one. */
+	const anew = <T,>(start: T): T => (void tkey, start);
+
 	let sort = $state<'top' | 'new'>('top');
-	let comments = $state<CatalogComment[]>([]);
-	let webComments = $state<ExternalComment[]>([]);
-	let loading = $state(true);
+	let comments = $derived(anew<CatalogComment[]>([]));
+	let loading = $derived(anew(true));
+	/** Why the comments aren't here. */
+	let problem = $derived(anew(''));
+	let webComments = $state<WebReview[]>([]);
 	let webLoading = $state(false);
-	let draft = $state('');
-	let spoiler = $state(false);
-	let includeRating = $state(false);
-	let posting = $state(false);
-	let replyTo = $state<CatalogComment | null>(null);
-	let revealed = $state<Record<number, boolean>>({});
-	let expandedWeb = $state<Record<string, boolean>>({});
 	let webShown = $state(12);
-	let errorMsg = $state('');
+	/** Spoilers shown and long reviews opened, by their id. */
+	let opened = $derived(anew<Record<string, boolean>>({}));
+
+	let draft = $derived(unsent.get(tkey) ?? '');
+	let spoiler = $derived(anew(false));
+	let withRating = $derived(anew(Boolean(userRating)));
+	let replyTo = $derived(anew<CatalogComment | null>(null));
+	let refused = $derived(anew(''));
+	let posting = $state(false);
 	let composerEl = $state<HTMLTextAreaElement | null>(null);
+
 	let catalogLook = 0;
-	let webLook = 0;
-	let commentsKey = '';
-
-	$effect(() => {
-		if (promptRating && effectiveRating) {
-			includeRating = true;
-		}
-	});
-
 	async function loadCatalog() {
 		const look = ++catalogLook;
-		// This component stays mounted while moving between title pages: never show the old title's
-		// comments under the new one, and ignore a slow answer that arrives after a newer request.
-		if (commentsKey !== tkey) {
-			commentsKey = tkey;
-			comments = [];
-		}
-		loading = true;
-		try {
-			const res = await fetch(`/api/comments?tkey=${encodeURIComponent(tkey)}&sort=${sort}`);
-			if (res.ok) {
-				const data = (await res.json()) as { comments?: CatalogComment[] };
-				if (look !== catalogLook) return;
-				// Seen by every Catalog user: flagged names masked as on the leaderboards (an older meeting point doesn't).
-				comments = (data.comments ?? []).map((c) => ({ ...c, name: shownName(c) }));
-			}
-		} catch {}
-		finally {
-			if (look === catalogLook) loading = false;
-		}
+		const answer = await fetch(`/api/comments?tkey=${encodeURIComponent(tkey)}&sort=${sort}`)
+			.then((response) => (response.ok ? (response.json() as Promise<{ comments: CatalogComment[]; problem?: string }>) : null))
+			.catch(() => null);
+		// (A slow answer about the title before, or in the other order.)
+		if (look !== catalogLook) return;
+		loading = false;
+		problem = answer ? (answer.problem ?? '') : "Couldn't load.";
+		// Seen by every Catalog user: flagged names masked as on the leaderboards (an older friends server doesn't).
+		if (answer) comments = answer.comments.map((one) => ({ ...one, name: one.name && shownName(one) }));
 	}
 
+	let webLook = 0;
 	async function loadWeb() {
 		const look = ++webLook;
-		// Reviews belong to the current title: clear the previous title's while fetching, and let
-		// only the newest request fill the list (a late reply used to land under the new title).
 		webComments = [];
 		webShown = 12;
-		expandedWeb = {};
-		if (!externalKind) { webLoading = false; return; }
-		webLoading = true;
-		try {
-			const qs = new URLSearchParams({ external: '1', kind: externalKind, title });
-			if (externalId) qs.set('id', externalId);
-			if (externalMeta) qs.set('meta', String(externalMeta));
-			const res = await fetch(`/api/comments?${qs}`);
-			if (res.ok) {
-				const data = (await res.json()) as { comments?: ExternalComment[] };
-				if (look !== webLook) return;
-				webComments = data.comments ?? [];
-			}
-		} catch {}
-		finally {
-			if (look === webLook) webLoading = false;
-		}
+		webLoading = Boolean(externalKind);
+		if (!externalKind) return;
+		const answer = await fetch(`/api/comments/web?${new URLSearchParams({ kind: externalKind, id: externalId, title })}`)
+			.then((response) => (response.ok ? (response.json() as Promise<{ comments: WebReview[] }>) : null))
+			.catch(() => null);
+		if (look !== webLook) return;
+		webLoading = false;
+		webComments = answer?.comments ?? [];
 	}
 
 	/**
@@ -143,98 +120,134 @@
 	 * it in front of the episodes and the Watch button (2026-12-19).
 	 */
 	let near = $state(false);
-
 	$effect(() => {
-		tkey;
-		sort;
-		if (!near) return;
-		void loadCatalog();
+		void tkey;
+		void sort;
+		if (near) void loadCatalog();
 	});
-
 	$effect(() => {
-		tkey;
-		externalKind;
-		externalId;
-		externalMeta;
-		title;
-		if (!near) return;
-		void loadWeb();
+		void [externalKind, externalId, title];
+		if (near) void loadWeb();
 	});
 
 	async function submit() {
 		const text = draft.trim();
 		if (!text || posting) return;
+		const about = tkey;
 		posting = true;
-		errorMsg = '';
-		try {
-			const res = await fetch('/api/comments', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					tkey,
-					body: text,
-					parentId: replyTo ? (replyTo.parentId ?? replyTo.id) : null,
-					rating: includeRating && effectiveRating ? effectiveRating : null,
-					spoiler,
-					title,
-					poster,
-					href: href || (typeof window !== 'undefined' ? window.location.pathname + window.location.search : '')
-				})
-			});
-			if (res.ok) {
-				draft = '';
-				spoiler = false;
-				replyTo = null;
-				await loadCatalog();
-			} else {
-				const err = (await res.json().catch(() => ({}))) as { error?: string };
-				errorMsg = err.error || 'Could not post comment';
-			}
-		} catch {
-			errorMsg = 'Could not post comment';
-		}
+		refused = '';
+		const response = await fetch('/api/comments', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				tkey,
+				body: text,
+				parentId: replyTo?.id ?? null,
+				rating: withRating ? userRating : null,
+				spoiler,
+				title,
+				poster,
+				href: href || location.pathname + location.search
+			})
+		}).catch(() => null);
+		const answer = (await response?.json().catch(() => null)) as { error?: string } | null | undefined;
 		posting = false;
+		if (response?.ok) unsent.delete(about);
+		// (Another title's page by now.)
+		if (about !== tkey) return;
+		if (response?.ok) {
+			draft = '';
+			spoiler = false;
+			replyTo = null;
+			await loadCatalog();
+		} else refused = answer?.error ?? "Couldn't post the comment.";
 	}
 
 	async function vote(c: CatalogComment) {
-		const wasVoted = c.voted;
-		comments = comments.map((row) =>
-			row.id === c.id ? { ...row, voted: !wasVoted, votes: Math.max(0, row.votes + (wasVoted ? -1 : 1)) } : row
-		);
-		await fetch('/api/comments', {
-			method: 'PATCH',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ id: c.id })
-		}).catch(() => {});
+		const now = (voted: boolean, votes: number) => (comments = comments.map((row) => (row.id === c.id ? { ...row, voted, votes } : row)));
+		now(!c.voted, Math.max(0, c.votes + (c.voted ? -1 : 1)));
+		if (!(await save('/api/comments', { id: c.id }, 'PATCH'))) now(c.voted, c.votes);
 	}
 
 	async function remove(c: CatalogComment) {
+		if (!(await confirmAction({ title: 'Delete this comment?', confirmLabel: 'Delete' }))) return;
+		if (!(await save(`/api/comments?id=${c.id}`, {}, 'DELETE'))) return;
 		comments = comments.filter((row) => row.id !== c.id);
-		await fetch(`/api/comments?id=${c.id}`, { method: 'DELETE' }).catch(() => {});
+		if (replyTo?.id === c.id) replyTo = null;
 	}
 
 	function timeAgo(ms: number): string {
-		const diff = Math.max(0, Date.now() - ms);
-		const m = Math.floor(diff / 60_000);
-		if (m < 1) return 'just now';
-		if (m < 60) return `${m}m ago`;
-		const h = Math.floor(m / 60);
-		if (h < 24) return `${h}h ago`;
-		const d = Math.floor(h / 24);
-		if (d < 30) return `${d}d ago`;
-		return new Date(ms).toLocaleDateString();
+		const minutes = Math.floor(Math.max(0, Date.now() - ms) / 60_000);
+		if (minutes < 1) return 'just now';
+		if (minutes < 60) return `${minutes}m ago`;
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return `${hours}h ago`;
+		const days = Math.floor(hours / 24);
+		return days < 30 ? `${days}d ago` : shortDate(ms);
 	}
 
-	const topLevel = $derived(comments.filter((c) => !c.parentId));
-	const repliesFor = (id: number) => comments.filter((c) => c.parentId === id);
-	const totalCount = $derived(comments.length + webComments.length);
+	const shown = $derived(new Set(comments.map((c) => c.id)));
+	// (One whose comment was deleted stands by itself.)
+	const topLevel = $derived(comments.filter((c) => !c.parentId || !shown.has(c.parentId)));
+	/** In the order they were said. */
+	const repliesTo = (id: number) => comments.filter((c) => c.parentId === id).sort((a, b) => a.at - b.at);
+	const LONG = 360;
 </script>
+
+{#snippet score(rating: number)}
+	<span class="cs-score"><Icon name="star" size="1em" filled inline /> {rating}</span>
+{/snippet}
+
+<!-- What someone wrote; behind a button when it gives the story away. -->
+{#snippet words(id: string | number, body: string, hidden: boolean)}
+	{#if hidden && !opened[id]}
+		<button type="button" class="cs-spoiler" onclick={() => (opened = { ...opened, [id]: true })}>Spoiler — click to reveal</button>
+	{:else}
+		<p class="cs-text" data-no-translate>{body}</p>
+	{/if}
+{/snippet}
+
+{#snippet comment(c: CatalogComment, isReply: boolean)}
+	{@const replies = isReply ? [] : repliesTo(c.id)}
+	<li class="cs-item">
+		<div class="cs-av"><Avatar id={c.account} name={c.name || 'You'} rev={c.avatar ?? 0} size={isReply ? 26 : compact ? 30 : 36} /></div>
+		<div class="cs-body">
+			<div class="cs-meta">
+				{#if c.name}<strong class="cs-name" data-no-translate>{c.name}</strong>{:else}<strong class="cs-name">You</strong>{/if}
+				{#if c.id < 0}
+					<span class="cs-badge web">Only on this computer</span>
+				{:else}
+					<span class="cs-badge catalog" title="Catalog member"><Icon name="star" size="1em" filled inline /> Catalog</span>
+				{/if}
+				{#if c.rating}{@render score(c.rating)}{/if}
+				<span class="cs-time">{timeAgo(c.at)}</span>
+			</div>
+			{@render words(c.id, c.body, c.spoiler)}
+			<div class="cs-actions">
+				<button type="button" class="cs-act" class:voted={c.voted} aria-pressed={c.voted} title="Upvote" onclick={() => void vote(c)}>
+					<Icon name="arrow-up" size="1.1em" /> <span>{c.votes}</span>
+				</button>
+				{#if !isReply}
+					<button type="button" class="cs-act" onclick={() => { replyTo = c; composerEl?.focus(); }}>Reply</button>
+				{/if}
+				{#if c.mine}
+					<button type="button" class="cs-act danger" onclick={() => void remove(c)}>Delete</button>
+				{/if}
+			</div>
+			{#if replies.length}
+				<ul class="cs-replies">
+					{#each replies as reply (reply.id)}{@render comment(reply, true)}{/each}
+				</ul>
+			{/if}
+		</div>
+	</li>
+{/snippet}
 
 <section class="comments-shell" class:compact aria-label="Comments" use:whenNear={() => (near = true)}>
 	<header class="cs-header">
 		<div class="cs-title-group">
 			{#if !compact}<h3>Comments</h3>{/if}
-			<span class="cs-total">{totalCount}</span>
+			<span class="cs-total">{comments.length + webComments.length}</span>
 		</div>
 		<div class="cs-sort" role="group" aria-label="Sort comments">
 			<button type="button" class:on={sort === 'top'} onclick={() => (sort = 'top')}>Top</button>
@@ -242,44 +255,37 @@
 		</div>
 	</header>
 
-	{#if promptRating && effectiveRating}
+	{#if userRating}
 		<div class="cs-prompt">
-			<span>You rated this <strong><Icon name="star" size="1em" filled inline /> {effectiveRating}</strong> — share a quick thought?</span>
+			<span>You rated this <strong><Icon name="star" size="1em" filled inline /> {userRating}</strong></span>
 		</div>
 	{/if}
 
 	<form class="cs-composer" onsubmit={(e) => { e.preventDefault(); void submit(); }}>
 		<div class="cs-compose-row">
-			<div class="cs-me-av">
-				{#if me?.id}
-					<Avatar id={me.id} name={me.name || 'You'} rev={me.avatar ?? 0} size={compact ? 30 : 36} />
-				{:else}
-					<span class="cs-fallback-av">Y</span>
-				{/if}
-			</div>
+			<div class="cs-av"><Avatar id={me?.id ?? ''} name={me?.name || 'You'} rev={me?.avatar ?? 0} size={compact ? 30 : 36} /></div>
 			<div class="cs-compose-box">
 				{#if replyTo}
 					<div class="cs-reply-banner">
-						<span>Replying to <strong>{replyTo.name}</strong></span>
+						<span>Replying to <strong data-no-translate>{replyTo.name || 'You'}</strong></span>
 						<button type="button" onclick={() => (replyTo = null)} aria-label="Cancel reply"><Icon name="x" size={14} /></button>
 					</div>
 				{/if}
 				<textarea
 					bind:this={composerEl}
 					bind:value={draft}
+					oninput={() => unsent.set(tkey, draft)}
 					rows={1}
 					maxlength="1200"
-					placeholder={replyTo ? `Reply to ${replyTo.name}…` : `Add a comment…`}
+					placeholder={replyTo?.name ? `Reply to ${replyTo.name}…` : 'Add a comment…'}
 					onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void submit(); } }}
 				></textarea>
 				<div class="cs-compose-bar">
 					<div class="cs-compose-toggles">
-						<button type="button" class="cs-chip" class:on={spoiler} onclick={() => (spoiler = !spoiler)}>
-							Spoiler
-						</button>
-						{#if effectiveRating}
-							<button type="button" class="cs-chip" class:on={includeRating} onclick={() => (includeRating = !includeRating)}>
-								<Icon name="star" size="1em" filled inline /> {effectiveRating}
+						<button type="button" class="cs-chip" class:on={spoiler} aria-pressed={spoiler} onclick={() => (spoiler = !spoiler)}>Spoiler</button>
+						{#if userRating}
+							<button type="button" class="cs-chip" class:on={withRating} aria-pressed={withRating} onclick={() => (withRating = !withRating)}>
+								<Icon name="star" size="1em" filled inline /> {userRating}
 							</button>
 						{/if}
 					</div>
@@ -289,132 +295,51 @@
 				</div>
 			</div>
 		</div>
-		{#if errorMsg}<p class="cs-err">{errorMsg}</p>{/if}
+		{#if refused}<p class="cs-err">{refused}</p>{/if}
 	</form>
 
-	<!-- Catalog comments (always on top) -->
-	{#if loading && !comments.length}
-		<p class="cs-muted">Loading comments…</p>
-	{:else if topLevel.length}
+	{#if problem}
+		<p class="cs-muted">{problem} <button type="button" class="cs-act" onclick={() => void loadCatalog()}>Try again</button></p>
+	{/if}
+	{#if topLevel.length}
 		<ul class="cs-feed">
-			{#each topLevel as c (c.id)}
-				{@const reps = repliesFor(c.id)}
-				<li class="cs-item">
-					<div class="cs-av">
-						{#if c.account && !c.account.startsWith('local:')}
-							<Avatar id={c.account} name={c.name} rev={c.avatar ?? 0} size={compact ? 30 : 36} />
-						{:else}
-							<span class="cs-fallback-av">{(c.name || '?')[0].toUpperCase()}</span>
-						{/if}
-					</div>
-					<div class="cs-body">
-						<div class="cs-meta">
-							<strong class="cs-name" data-no-translate>{c.name}</strong>
-							<span class="cs-badge catalog" title="Catalog member">★ Catalog</span>
-							{#if c.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {c.rating}</span>{/if}
-							<span class="cs-time">{timeAgo(c.at)}</span>
-						</div>
-						{#if c.spoiler && !revealed[c.id]}
-							<button type="button" class="cs-spoiler" onclick={() => (revealed = { ...revealed, [c.id]: true })}>
-								Spoiler — click to reveal
-							</button>
-						{:else}
-							<p class="cs-text" data-no-translate>{c.body}</p>
-						{/if}
-						<div class="cs-actions">
-							<button type="button" class="cs-act" class:voted={c.voted} onclick={() => void vote(c)}>
-								▲ <span>{c.votes}</span>
-							</button>
-							<button type="button" class="cs-act" onclick={() => { replyTo = c; composerEl?.focus(); }}>
-								Reply
-							</button>
-							{#if c.mine}
-								<button type="button" class="cs-act danger" onclick={() => void remove(c)}>Delete</button>
-							{/if}
-						</div>
-
-						{#if reps.length}
-							<ul class="cs-replies">
-								{#each reps as r (r.id)}
-									<li class="cs-item reply">
-										<div class="cs-av">
-											{#if r.account && !r.account.startsWith('local:')}
-												<Avatar id={r.account} name={r.name} rev={r.avatar ?? 0} size={26} />
-											{:else}
-												<span class="cs-fallback-av sm">{(r.name || '?')[0].toUpperCase()}</span>
-											{/if}
-										</div>
-										<div class="cs-body">
-											<div class="cs-meta">
-												<strong class="cs-name" data-no-translate>{r.name}</strong>
-												<span class="cs-badge catalog">★ Catalog</span>
-												<span class="cs-time">{timeAgo(r.at)}</span>
-											</div>
-											{#if r.spoiler && !revealed[r.id]}
-												<button type="button" class="cs-spoiler" onclick={() => (revealed = { ...revealed, [r.id]: true })}>
-													Spoiler — click to reveal
-												</button>
-											{:else}
-												<p class="cs-text" data-no-translate>{r.body}</p>
-											{/if}
-											<div class="cs-actions">
-												<button type="button" class="cs-act" class:voted={r.voted} onclick={() => void vote(r)}>
-													▲ <span>{r.votes}</span>
-												</button>
-												{#if r.mine}
-													<button type="button" class="cs-act danger" onclick={() => void remove(r)}>Delete</button>
-												{/if}
-											</div>
-										</div>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
-				</li>
-			{/each}
+			{#each topLevel as c (c.id)}{@render comment(c, false)}{/each}
 		</ul>
-	{:else if !webComments.length && !webLoading}
-		<p class="cs-muted">No comments yet — start the conversation.</p>
+	{:else if loading}
+		<p class="cs-muted">Loading comments…</p>
+	{:else if !problem && !webComments.length && !webLoading}
+		<p class="cs-muted">No comments yet.</p>
 	{/if}
 
-	<!-- Web reviews seamlessly below Catalog comments -->
-	{#if externalKind && (webLoading || webComments.length)}
-		<div class="cs-divider">
-			<span>From the web</span>
-		</div>
-		{#if webLoading && !webComments.length}
+	{#if webLoading || webComments.length}
+		<div class="cs-divider"><span>From the web</span></div>
+		{#if webLoading}
 			<p class="cs-muted">Loading reviews from the web…</p>
 		{:else}
 			<ul class="cs-feed web-feed">
 				{#each webComments.slice(0, webShown) as w (w.id)}
-					{@const isLong = w.body.length > 360}
-					{@const isOpen = Boolean(expandedWeb[w.id])}
+					{@const hidden = w.spoiler && !opened[w.id]}
+					{@const long = w.body.length > LONG}
+					{@const all = opened[`whole:${w.id}`]}
 					<li class="cs-item">
-						<div class="cs-av">
-							{#if w.avatar}
-								<img class="cs-web-img" src={w.avatar} alt="" loading="lazy" referrerpolicy="no-referrer" />
-							{:else}
-								<span class="cs-fallback-av">{(w.author || '?')[0].toUpperCase()}</span>
-							{/if}
-						</div>
+						<div class="cs-av"><Avatar id={w.author} name={w.author} src={w.avatar ?? ''} size={compact ? 30 : 36} /></div>
 						<div class="cs-body">
 							<div class="cs-meta">
-								<strong class="cs-name">{w.author}</strong>
+								<strong class="cs-name" data-no-translate>{w.author}</strong>
 								<span class="cs-badge web">{w.source}</span>
 								{#if w.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {w.rating}/10</span>{/if}
-								<span class="cs-time">{timeAgo(w.at)}</span>
+								{#if w.at}<span class="cs-time">{timeAgo(w.at)}</span>{/if}
 							</div>
-							<p class="cs-text" data-no-translate>{isLong && !isOpen ? w.body.slice(0, 360) + '…' : w.body}</p>
+							{@render words(w.id, long && !all ? `${w.body.slice(0, LONG)}…` : w.body, w.spoiler)}
 							<div class="cs-actions">
-								{#if isLong}
-									<button type="button" class="cs-act" onclick={() => (expandedWeb = { ...expandedWeb, [w.id]: !isOpen })}>
-										{isOpen ? 'Show less' : 'Read more'}
+								{#if long && !hidden}
+									<button type="button" class="cs-act" onclick={() => (opened = { ...opened, [`whole:${w.id}`]: !all })}>
+										{all ? 'Show less' : 'Read more'}
 									</button>
 								{/if}
 								{#if w.url}
 									<a class="cs-site-btn" href={w.url} target="_blank" rel="noopener noreferrer">
-										View on {w.source} ↗
+										View on {w.source} <Icon name="external-link" size="1em" inline />
 									</a>
 								{/if}
 							</div>
@@ -510,25 +435,9 @@
 		align-items: flex-start;
 		gap: 10px;
 	}
-	.cs-me-av, .cs-av {
+	.cs-av {
 		flex: none;
 		padding-top: 2px;
-	}
-	.cs-fallback-av {
-		width: 34px;
-		height: 34px;
-		border-radius: 50%;
-		display: grid;
-		place-items: center;
-		font-weight: 700;
-		font-size: var(--text-sm);
-		background: color-mix(in srgb, var(--accent) 22%, var(--surface));
-		color: var(--ink);
-	}
-	.cs-fallback-av.sm, .compact .cs-fallback-av {
-		width: 28px;
-		height: 28px;
-		font-size: var(--text-xs);
 	}
 	.cs-compose-box {
 		flex: 1;
@@ -626,7 +535,7 @@
 		font-size: var(--text-sm);
 		font-weight: 700;
 		background: var(--accent);
-		color: #0b0b0e;
+		color: var(--accent-ink);
 		cursor: pointer;
 	}
 	.cs-post-btn:disabled {
@@ -655,17 +564,6 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 10px;
-	}
-	.cs-web-img {
-		width: 34px;
-		height: 34px;
-		border-radius: 50%;
-		object-fit: cover;
-		display: block;
-	}
-	.compact .cs-web-img {
-		width: 28px;
-		height: 28px;
 	}
 	.cs-body {
 		flex: 1;

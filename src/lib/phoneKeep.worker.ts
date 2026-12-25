@@ -5,8 +5,11 @@
  * in a worker, because Safari only writes those files from one. An MP4 cut short (the app closed,
  * the connection lost) carries on from where it got to next time.
  *
- * Messages in: { action: 'keep', id, meta } | { action: 'remove', id } | { action: 'stop' }.
- * Out: { progress: bytes } | { done: true } | { error: string }.
+ * A manga chapter is `<key>-p000.img` and on, `<key>-cover.img`, and `<key>.json`.
+ *
+ * Messages in: { action: 'keep', id, meta } | { action: 'keep-manga', id: key, meta, pages, cover } |
+ * { action: 'remove', id } | { action: 'stop' }.
+ * Out: { progress: bytes, or pages } | { done: true } | { error: string }.
  */
 type Meta = { bytes: number; hasSubtitles: boolean; poster: string | null } & Record<string, unknown>;
 
@@ -102,18 +105,57 @@ async function keep(id: number, meta: Meta) {
 	postMessage({ done: true });
 }
 
-async function remove(id: number) {
+const picture = (url: string) =>
+	fetch(url)
+		.then((r) => (r.ok ? r.arrayBuffer() : null))
+		.catch(() => null);
+
+async function keepManga(key: string, meta: Record<string, unknown>, pages: string[], cover?: string) {
 	const folder = await keptFolder();
-	for (const ext of ['json', 'mp4', 'vtt', 'jpg']) await folder.removeEntry(`${id}.${ext}`).catch(() => {});
+	const files: string[] = [];
+	for (const [i, url] of pages.entries()) {
+		const bytes = (await picture(url)) ?? (await picture(url));
+		// Kept whole or not at all: a chapter with a page missing looked complete.
+		if (!bytes) {
+			await removeFiles(key);
+			throw new Error("A page couldn't be loaded");
+		}
+		files.push(`${key}-p${String(i).padStart(3, '0')}.img`);
+		await writeWhole(folder, files[i], new Uint8Array(bytes));
+		postMessage({ progress: i + 1 });
+	}
+	const front = cover ? await picture(cover) : null;
+	if (front) await writeWhole(folder, `${key}-cover.img`, new Uint8Array(front));
+	const about = { ...meta, kind: 'manga', cover, coverFile: front ? `${key}-cover.img` : null, files, keptAt: Date.now() };
+	await writeWhole(folder, `${key}.json`, new TextEncoder().encode(JSON.stringify(about)));
+	postMessage({ done: true });
+}
+
+/** All the files of a download or a chapter, its .json first: half a removal isn't listed. */
+async function removeFiles(key: string) {
+	const folder = await keptFolder();
+	const own = new RegExp(`^${key}(\\.(json|mp4|vtt|jpg)|-(p\\d+|cover)\\.img)$`);
+	const names: string[] = [];
+	for await (const name of (folder as FileSystemDirectoryHandle & { keys(): AsyncIterable<string> }).keys()) if (own.test(name)) names.push(name);
+	names.sort((a, b) => Number(b.endsWith('.json')) - Number(a.endsWith('.json')));
+	for (const name of names) await folder.removeEntry(name).catch(() => {});
+}
+
+async function remove(key: string) {
+	await removeFiles(key);
 	postMessage({ done: true });
 }
 
 onmessage = (event: MessageEvent) => {
-	const { action, id, meta } = event.data ?? {};
+	const { action, id, meta, pages, cover } = event.data ?? {};
 	if (action === 'stop') {
 		stopped = true;
 		return;
 	}
-	const work = action === 'keep' ? keep(Number(id), meta) : action === 'remove' ? remove(Number(id)) : Promise.resolve();
+	const work =
+		action === 'keep' ? keep(Number(id), meta)
+		: action === 'keep-manga' ? keepManga(id, meta, pages, cover)
+		: action === 'remove' ? remove(String(id))
+		: Promise.resolve();
 	work.catch((e: unknown) => postMessage({ error: e instanceof Error ? e.message : "Couldn't keep it on this phone" }));
 };

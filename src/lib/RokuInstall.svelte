@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { clock } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 	/**
 	 * Settings → TV: puts Catalog on a Roku from here (src/lib/server/rokuInstall.ts). Finds the
 	 * Rokus on the Wi-Fi, says which have developer mode on, and installs with the password set
@@ -57,12 +59,10 @@
 
 	async function forget() {
 		if (!chosen?.serial) return;
-		await fetch(`/api/roku-install?serial=${encodeURIComponent(chosen.serial)}`, { method: 'DELETE' });
 		const serial = chosen.serial;
+		if (!(await save(`/api/roku-install?serial=${encodeURIComponent(serial)}`, {}, 'DELETE'))) return;
 		if (rokus) rokus = rokus.map((x) => (x.serial === serial ? { ...x, remembered: false, refused: false } : x));
 	}
-
-	const when = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 </script>
 
 <div class="roku">
@@ -96,10 +96,11 @@
 
 	{#if chosen && !chosen.developerMode}
 		<div class="howto">
-			<p><strong>Turn on developer mode on {chosen.name}</strong> (once). With the Roku remote, on the Home screen press:</p>
+			<p><strong>Turn on developer mode on {chosen.name} (once)</strong></p>
+			<p>On its Home screen, press these on the Roku remote:</p>
 			<p class="keys">Home ×3, Up ×2, Right, Left, Right, Left, Right</p>
 			<p class="muted">
-				Choose <em>Enable installer and restart</em>, agree, and set a password (write it down). The Roku restarts; then press
+				Choose <em data-no-translate>Enable installer and restart</em>, agree, and set a password (write it down). The Roku restarts; then press
 				Look again.
 			</p>
 		</div>
@@ -131,7 +132,7 @@
 	{/if}
 
 	{#if lastUpdate}
-		<p class="faint small">Last automatic update: {lastUpdate.name} at {when(lastUpdate.at)}. {lastUpdate.message}</p>
+		<p class="faint small">Last automatic update: {lastUpdate.name} at {clock(lastUpdate.at)}. {lastUpdate.message}</p>
 	{/if}
 
 	{#if answer}

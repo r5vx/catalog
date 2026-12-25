@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { findSong, songDir } from '$lib/server/profileSongs';
+import { onThisComputer } from '$lib/server/profile';
 import { inDesktopApp } from '$lib/server/youtube';
 import type { RequestHandler } from './$types';
 
@@ -29,20 +30,23 @@ if (!g.__catalogProfileMusicListener && typeof process.on === 'function') {
 	});
 }
 
-/** Reports current hidden Electron profile-music status + whether `videoId` is already cached locally on disk. */
-export const GET: RequestHandler = async ({ url }) => {
-	const vid = url.searchParams.get('videoId') || playerState.videoId;
-	return json({
-		desktop: inDesktopApp(),
-		...playerState,
-		cached: isCachedOnDisk(vid)
-	});
+/**
+ * The desktop app's hidden player is heard at the computer, so only its own pages may use it. A phone
+ * waits for the kept file and plays that itself (src/lib/songPlayer.svelte.ts).
+ */
+const mayUse = (event: Parameters<typeof onThisComputer>[0]) => inDesktopApp() && onThisComputer(event);
+const NOT_HERE = { ok: false, desktop: false };
+
+/** What the hidden player is doing, and whether `videoId` is kept already. */
+export const GET: RequestHandler = async (event) => {
+	if (!mayUse(event)) return json(NOT_HERE);
+	return json({ desktop: true, ...playerState, cached: isCachedOnDisk(event.url.searchParams.get('videoId') || playerState.videoId) });
 };
 
-/** Controls Catalog's hidden Electron YouTube player & local audio cacher for full-song Profile Theme Songs. */
-export const POST: RequestHandler = async ({ request }) => {
-	const body = (await request.json().catch(() => null)) as {
-		action?: 'preload' | 'cache' | 'play' | 'pause' | 'stop' | 'restart' | 'volume' | 'delete' | 'seek';
+/** Works the hidden player: a whole song that isn't kept yet. */
+export const POST: RequestHandler = async (event) => {
+	const body = (await event.request.json().catch(() => null)) as {
+		action?: 'play' | 'pause' | 'stop' | 'restart' | 'volume' | 'seek';
 		videoId?: string;
 		volume?: number;
 		/** Where the song starts, in seconds (its owner picked a part of the video). */
@@ -52,8 +56,13 @@ export const POST: RequestHandler = async ({ request }) => {
 	} | null;
 	if (!body?.action) return json({ ok: false }, { status: 400 });
 	const vid = typeof body.videoId === 'string' && /^[\w-]{6,20}$/.test(body.videoId) ? body.videoId : undefined;
-	if (!inDesktopApp()) return json({ ok: false, desktop: false, ...playerState, cached: isCachedOnDisk(vid) });
-	if (body.action === 'stop') {
+	if (!mayUse(event)) return json(NOT_HERE);
+	// (Said here at once, so a look right after never gets the state from before.)
+	if (body.action === 'play' && vid) {
+		playerState.status = 'loading';
+		playerState.videoId = vid;
+		playerState.at = playerState.length = 0;
+	} else if (body.action === 'stop') {
 		playerState.status = 'idle';
 		playerState.videoId = '';
 	} else if (body.action === 'pause') {

@@ -10,6 +10,7 @@
  * the pieces it really loads (the most trusted), or this file loads two pieces of a copy nobody
  * has played (or, when its playlist gives each piece's size, reads them without loading any).
  */
+import { movieCopyKey } from '$lib/watch';
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { streamLink } from './streamLink';
 import { ownFetch } from './ownFetch';
@@ -281,57 +282,21 @@ export function measureCopy(key: string, shareKey: string, fid: number): Promise
 
 type Copy = { fid: number; shareKey?: string; source?: string; pendingLink?: boolean; hevc?: boolean };
 
-/** Sample only confirmed movie streams. Later title-page answers can add a copy to the same work. */
-export function measureFilmAhead(
-	filmShareKey: string, showbox: Copy | undefined, files: Copy[], sampled = new Set<string>(), measured?: () => void
-): void {
-	function sample(key: string, shareKey: string, fid: number) {
-		if (sampled.has(key)) return;
-		sampled.add(key);
-		if (keptSharpness([key])[key]) return;
-		void measureCopy(key, shareKey, fid).then(answer => {
-			if (answer) measured?.();
-		}).catch(() => {});
-	}
-	if (filmShareKey && showbox && !showbox.source) {
-		sample(showbox.shareKey ?? `fid:${showbox.fid}`, filmShareKey, showbox.fid);
-	}
-	for (const file of files) {
-		const key = file.shareKey;
-		if (!key || file.pendingLink || file.hevc || !/^(vidfast|rive|vixsrc|hydrahd|movy|vidrift):(?:movie|tv):/.test(key)) continue;
-		sample(key, key, file.fid);
-	}
-}
-
-type EpisodeCopy = Copy & { unverifiedAudio?: boolean };
-
 /**
- * A TV title-page preview has the episode's playable copies listed but has never measured them.
- * Read each copy's bitrate/height in the background (three at a time), so Watch can pick the
- * highest-quality one when the person has let the checks finish. The client also ensures
- * measurements on an automatic start; both share measureCopy's in-flight map, so nothing is
- * measured twice.
+ * Measures copies nobody has played yet, in the background, three at a time: a title's page is open, and Watch then
+ * starts the sharpest one. The player measures what's left as it starts; both share measureCopy's work, so nothing is
+ * measured twice. `share`: where Showbox's files are. `sampled`: those asked for already, when a title's list grows.
  */
-export function measureEpisodeAhead(files: EpisodeCopy[], episodeShare: string): void {
-	const seen = new Set<string>();
-	const queue: { key: string; shareKey: string; fid: number }[] = [];
-	for (const file of files) {
-		if (!file.fid || file.pendingLink || file.unverifiedAudio) continue;
-		const key = file.shareKey ?? `fid:${file.fid}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		queue.push({ key, shareKey: file.shareKey ?? episodeShare, fid: file.fid });
-	}
-	let active = 0;
-	const next = () => {
-		while (active < 3 && queue.length) {
-			const job = queue.shift()!;
-			active++;
-			void measureCopy(job.key, job.shareKey, job.fid).catch(() => {}).finally(() => {
-				active--;
-				next();
-			});
-		}
+export async function measureAhead(files: Copy[], share = '', sampled = new Set<string>(), measured?: () => void): Promise<void> {
+	const queue = files.flatMap((file) => {
+		const key = movieCopyKey(file);
+		const shareKey = file.shareKey ?? share;
+		if (!file.fid || !shareKey || file.pendingLink || file.hevc || sampled.has(key)) return [];
+		sampled.add(key);
+		return keptSharpness([key])[key] ? [] : [{ key, shareKey, fid: file.fid }];
+	});
+	const work = async () => {
+		for (let job = queue.shift(); job; job = queue.shift()) if (await measureCopy(job.key, job.shareKey, job.fid)) measured?.();
 	};
-	next();
+	await Promise.all([work(), work(), work()]);
 }

@@ -2,11 +2,12 @@
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import NoAdsMark from '$lib/NoAdsMark.svelte';
 	import BackBar from '$lib/BackBar.svelte';
+	import { save } from '$lib/save.svelte';
 
 	/**
 	 * YouTube from the sidebar. Nothing opens until the button is pressed. In the desktop app it opens
 	 * YouTube's normal website without ads (electron/youtubeWindow.cjs): in its own window, or, with
-	 * the switch on, over all of Catalog's window (a pink circle beside YouTube's logo comes back).
+	 * the switch on, over all of Catalog's window (the pink arrow at the start of its tabs comes back).
 	 * A phone opens YouTube's mobile website through the computer (src/lib/server/youtubePhone.ts),
 	 * without ads. Anywhere else (another computer's browser) it can't.
 	 */
@@ -26,11 +27,7 @@
 
 	async function setInside(on: boolean) {
 		inside = on;
-		await fetch('/api/desktop/youtube', {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ inside: on })
-		}).catch(() => {});
+		if (!(await save('/api/desktop/youtube', { inside: on }, 'PUT'))) inside = !on;
 	}
 
 	/*
@@ -131,7 +128,7 @@
 				<span class="track" aria-hidden="true"><span class="knob"></span></span>
 				<span class="words">
 					<strong>Open inside Catalog</strong>
-					<span>Fills Catalog's window. The pink circle beside YouTube's logo comes back here.</span>
+					<span>Fills Catalog's window. The pink arrow at the top left brings you back here.</span>
 				</span>
 			</label>
 
@@ -172,7 +169,7 @@
 				<span class="open-words">Open YouTube</span>
 				<span class="no-ads"><NoAdsMark />No ads</span>
 			</a>
-			<p class="state">The pink circle beside YouTube's logo comes back here.</p>
+			<p class="state">The pink circle beside YouTube's logo brings you back here.</p>
 		{:else}
 			<svg class="mark still" viewBox="0 0 68 48" aria-hidden="true">
 				<path

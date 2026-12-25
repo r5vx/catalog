@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
+	import { addTitle } from '$lib/save.svelte';
 	/**
 	 * "More like this" under a title (src/lib/server/recommendations.ts says where it comes
 	 * from). Asked for as the row comes up to the screen, so it never holds the page back or
@@ -85,7 +86,6 @@
 	/* ------------------------------------------------ right-click */
 
 	let menu = $state<{ x: number; y: number; item: Suggestion } | null>(null);
-	let problem = $state('');
 
 	function openMenu(e: MouseEvent, item: Suggestion) {
 		e.preventDefault();
@@ -104,25 +104,9 @@
 
 	async function add(item: Suggestion, status: 'completed' | 'watching' | 'planned') {
 		closeMenu();
-		problem = '';
-		try {
-			const response = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: item.source, sourceId: item.sourceId, status })
-			});
-			if (!response.ok) {
-				problem = 'That could not be added. Try again in a moment.';
-				return;
-			}
-			const added = (await response.json()) as { id?: number };
-			// Marked at once, as the library now has it.
-			items = items.map((s) =>
-				s === item ? { ...s, entryId: added.id ?? s.entryId, watched: status === 'completed', watching: status === 'watching' } : s
-			);
-		} catch {
-			problem = 'That could not be added — no connection.';
-		}
+		const id = await addTitle(item.source, item.sourceId, status);
+		// Marked at once, as the library now has it.
+		if (id !== null) items = items.map((s) => (s === item ? { ...s, entryId: id, watched: status === 'completed', watching: status === 'watching' } : s));
 	}
 </script>
 
@@ -140,7 +124,6 @@
 				<span class="switch-label">Show watched</span>
 			</button>
 		</div>
-		{#if problem}<p class="problem">{problem}</p>{/if}
 		{#if loading}
 			<div class="row" aria-hidden="true">
 				{#each Array.from({ length: 8 }) as _, i (i)}
@@ -156,7 +139,7 @@
 				{#each shown as item (`${item.source}:${item.sourceId}`)}
 					<a class="card" href="/title/{item.source}/{item.sourceId}" oncontextmenu={(e) => openMenu(e, item)}>
 						<div class="poster">
-							{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{:else}<PosterPlaceholder title={item.title} year={item.year} kind={item.kind} />{/if}
+							{#if item.posterUrl}<img src={item.posterUrl} alt="" loading="lazy" />{:else}<PosterPlaceholder title={item.title} />{/if}
 						</div>
 						<span class="name" data-no-translate>{item.title}</span>
 						<span class="meta faint">{[item.year, item.why ?? item.kind].filter(Boolean).join(' · ')}</span>
@@ -186,7 +169,7 @@
 		{:else}
 			<button type="button" onclick={() => add(menu!.item, 'completed')}>Add as completed</button>
 			<button type="button" onclick={() => add(menu!.item, 'watching')}>Add as watching</button>
-			<button type="button" onclick={() => add(menu!.item, 'planned')}>Add to watchlist</button>
+			<button type="button" onclick={() => add(menu!.item, 'planned')}>Add to Want to watch</button>
 		{/if}
 	</div>
 {/if}
@@ -260,12 +243,6 @@
 	.switch:focus-visible .track {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
-	}
-
-	.problem {
-		margin: 0;
-		font-size: var(--text-sm);
-		color: var(--danger);
 	}
 
 	.row {

@@ -1,9 +1,9 @@
 import { db } from './db';
 import { currentProfile } from './profile';
-import { mangaChapterLabel, mangaHref, mangaTitleKey, type MangaSource } from '../manga';
+import { mangaChapterLabel, mangaHref, mangaTitleKey, readToTheEnd, type MangaSource } from '../manga';
 import { mangaCopyLookups, mangaCover } from './mangaCatalog';
 import { catalogMangaCover, mangaDexCover } from './mangaIdentity';
-import { mangaMetadata, cachedMangaMetadata } from './mangaMetadata';
+import { mangaDetailsSoon } from './mangaMetadata';
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS manga_progress (
@@ -134,6 +134,8 @@ function seriesToSave(title: string, year: number | undefined, edition: string |
 }
 
 const nameOf = (series: string) => (JSON.parse(series) as [string])[0];
+/** Its title as it was read under; from the key when that wasn't kept. */
+const titleOf = (title: string | null | undefined, name: string) => title || name.replace(/(^| )\p{L}/gu, (char) => char.toUpperCase());
 
 /**
  * A manga read under two keys (with its year and without it, before 4.16) is one manga: the newest
@@ -284,12 +286,8 @@ export async function mangaLibraryEntries() {
 	const picked = mangaStatusByKey();
 	const read = await Promise.all(rows.map(async (row, idx) => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
-		const baseTitle = row.title || name.replace(/(^| )\p{L}/gu, char => char.toUpperCase());
-		const cached = cachedMangaMetadata(baseTitle, year ?? undefined, row.metadata);
-		const item = cached ?? await Promise.race([
-			mangaMetadata(baseTitle, year ?? undefined, row.metadata).catch(() => null),
-			new Promise<null>((r) => setTimeout(() => r(null), 450))
-		]);
+		const baseTitle = titleOf(row.title, name);
+		const item = await mangaDetailsSoon(baseTitle, year ?? undefined, row.metadata);
 		const title = item?.title ?? baseTitle;
 		const resolvedYear = year ?? item?.year ?? null;
 		const cover = catalogMangaCover(item?.cover || item?.fallbackCover || row.cover || null) ?? null;
@@ -300,9 +298,6 @@ export async function mangaLibraryEntries() {
 			: row.label
 				? row.label
 				: row.chapter.replace(/^label:/, '');
-		// Read to its last chapter (AniList counts them once a manga has ended). The newest chapter being
-		// finished isn't enough: every manga was Completed whenever reading stopped at a chapter's end.
-		const readToTheEnd = Boolean(row.finished && item?.chapters && num >= item.chapters);
 		const iso = row.updated_at ? new Date(Number(row.updated_at)).toISOString() : '';
 		// By the name and year it was read under, so its page finds the chapters already read.
 		const href = mangaHref(baseTitle, year ?? undefined, row.source, undefined, edition || undefined, row.metadata ?? item?.id);
@@ -315,8 +310,7 @@ export async function mangaLibraryEntries() {
 			categoryId: -1,
 			categoryName: kind,
 			categorySlug: 'manga',
-			categoryEmoji: '',
-			status: picked.get(name) ?? (readToTheEnd ? 'completed' : 'watching'),
+			status: picked.get(name) ?? (readToTheEnd(row, item?.chapters) ? 'completed' : 'watching'),
 			rating: null,
 			favorite: false,
 			lastSeason: null,
@@ -327,7 +321,7 @@ export async function mangaLibraryEntries() {
 			link: href
 		};
 	}));
-	return [...read, ...addedMangaEntries(read.length, new Set([...rows.map((row) => nameOf(row.series)), ...read.map((m) => mangaTitleKey(m.title))]))];
+	return [...read, ...await addedMangaEntries(read.length, new Set([...rows.map((row) => nameOf(row.series)), ...read.map((m) => mangaTitleKey(m.title))]))];
 }
 
 /** Manga added but not read here yet, as library cards (after the ones being read). */
@@ -335,22 +329,21 @@ function addedMangaEntries(after: number, readKeys: Set<string>) {
 	const rows = db
 		.prepare('SELECT series, title, cover, metadata, status, added_at FROM manga_added WHERE profile=? ORDER BY added_at DESC')
 		.all(currentProfile()) as { series: string; title: string; cover: string | null; metadata: number | null; status: string; added_at: number }[];
-	return rows
+	return Promise.all(rows
 		.filter((row) => !readKeys.has(nameOf(row.series)) && !readKeys.has(mangaTitleKey(row.title)))
-		.map((row, idx) => {
+		.map(async (row, idx) => {
 			const [, year] = JSON.parse(row.series) as [string, number | null, string];
-			const cached = cachedMangaMetadata(row.title, year ?? undefined, row.metadata ?? undefined);
+			const item = await mangaDetailsSoon(row.title, year ?? undefined, row.metadata ?? undefined);
 			const iso = new Date(Number(row.added_at)).toISOString();
-		return {
-			id: -(after + idx + 1),
-			series: row.series,
-			title: row.title,
-				year: year ?? cached?.year ?? null,
-				posterUrl: catalogMangaCover(row.cover || cached?.cover || cached?.fallbackCover || null) ?? null,
+			return {
+				id: -(after + idx + 1),
+				series: row.series,
+				title: row.title,
+				year: year ?? item?.year ?? null,
+				posterUrl: catalogMangaCover(row.cover || item?.cover || item?.fallbackCover || null) ?? null,
 				categoryId: -1,
-				categoryName: cached?.kind || 'Manga',
+				categoryName: item?.kind || 'Manga',
 				categorySlug: 'manga',
-				categoryEmoji: '',
 				status: row.status,
 				rating: null,
 				favorite: false,
@@ -359,9 +352,9 @@ function addedMangaEntries(after: number, readKeys: Set<string>) {
 				chapterLabel: '',
 				updatedAt: iso,
 				createdAt: iso,
-				link: mangaHref(row.title, year ?? undefined, undefined, undefined, undefined, row.metadata ?? cached?.id)
+				link: mangaHref(row.title, year ?? undefined, undefined, undefined, undefined, row.metadata ?? item?.id)
 			};
-		});
+		}));
 }
 
 export function mangaProgress(title: string, year?: number, edition?: string) {
@@ -404,7 +397,7 @@ export function mangaReadLately(profile: number, most: number): MangaRead[] {
 		const one = found.get(name);
 		if (!one) {
 			found.set(name, {
-				title: row.title || name.replace(/(^| )\p{L}/gu, (char) => char.toUpperCase()), year,
+				title: titleOf(row.title, name), year,
 				metadata: row.metadata, cover: row.cover, at: row.at, chapter: number, fromChapter: number, last: row.at, done: false
 			});
 			continue;
@@ -515,20 +508,23 @@ export function continueReading() {
 	`).all(currentProfile()) as ContinueRow[]).slice(0, 16);
 	return Promise.all(latest.map(async row => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
-		const title = row.title || name.replace(/(^| )\p{L}/gu, char => char.toUpperCase());
+		const title = titleOf(row.title, name);
 		const link = mangaHref(title, year ?? undefined, row.source, undefined, edition || undefined, row.metadata);
 		const number = row.chapter.startsWith('number:') ? Number(row.chapter.slice(7)) : NaN;
 		const chapter = Number.isFinite(number) ? mangaChapterLabel(number, row.label || undefined) : row.label || row.chapter.replace(/^label:/, '');
-		const metadata = mangaMetadata(title, year ?? undefined, row.metadata);
-		const item = await metadata;
-		const cover = catalogMangaCover(item?.cover ?? await mangaCover(metadata, mangaCopyLookups(title, year ?? undefined, edition || undefined, metadata)) ?? row.cover ?? undefined);
-		return { key: row.series, title: item?.title ?? title, cover, fallbackCover: item?.fallbackCover, href: link + '&resume=1',
+		const item = await mangaDetailsSoon(title, year ?? undefined, row.metadata);
+		// (No picture anywhere: the reading sites are asked, half a second long. What they say is remembered for the next look.)
+		const cover = catalogMangaCover(item?.cover ?? item?.fallbackCover ?? row.cover ?? await Promise.race([
+			mangaCover(Promise.resolve(item), mangaCopyLookups(title, year ?? undefined, edition || undefined, Promise.resolve(item))),
+			new Promise<undefined>((done) => setTimeout(done, 450))
+		]));
+		return { key: row.series, title: item?.title ?? title, metaId: row.metadata ?? item?.id, cover, fallbackCover: item?.fallbackCover, href: link + '&resume=1',
 			subtitle: row.finished ? 'Up next' : `${chapter} · Page ${row.page + 1}`,
 			progress: row.finished ? 100 : 100 * (row.page + 1) / (row.page_count || 100) };
 	}));
 }
 
-/** A cover address from the page, kept only when it's one of the manga sites' own (as /api/manga POST checks). */
+/** A cover address from the page, kept only when it's one of the manga sites' own. */
 export function safeMangaCover(cover: unknown): string | undefined {
 	// (Browse loads MangaDex's through Catalog: keep that proxied address, never MangaDex's hotlink.)
 	const through = typeof cover === 'string' && /^\/api\/manga\/cover\?id=([0-9a-f-]{36})&file=([\w.%-]{4,160})(?:&|$)/i.exec(cover);

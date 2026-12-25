@@ -1,6 +1,7 @@
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FillerMark } from '$lib/episodeMarks';
 import { fetchRomajiTitle } from './anilist';
+import { jikan } from './jikan';
 import { malEpisodeOf } from './skiptimes';
 
 /**
@@ -38,13 +39,8 @@ function pageOf(malId: number, page: number): Promise<Page | null> {
 		// (Not reached: what was kept before is still right, episodes don't stop being filler.)
 		if (Date.now() < restUntil) return known ?? null;
 		try {
-			const response = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`, {
-				headers: { 'User-Agent': 'Catalog/4 (personal media library)', Accept: 'application/json' },
-				signal: AbortSignal.timeout(10_000)
-			});
-			if (!response.ok) throw new Error(`Jikan said ${response.status}`);
-			const answer = (await response.json()) as Answer;
-			if (!Array.isArray(answer.data)) throw new Error('Jikan sent something else');
+			const answer = await jikan<Answer>(`anime/${malId}/episodes?page=${page}`, 10_000);
+			if (!Array.isArray(answer?.data)) throw new Error('no answer');
 			const found: Page = {
 				last: !answer.pagination?.has_next_page,
 				marks: answer.data

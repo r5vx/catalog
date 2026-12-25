@@ -3,6 +3,7 @@
  * from December 1 to January 15 (WrappedCard.svelte); your own profile keeps every year's. All of it
  * comes from the library on this computer (server/wrapped.ts).
  */
+import { month as longMonth, shortMonth, weekday } from './dates';
 
 export type WrappedTitle = {
 	/** "tmdb:tv:65942", "anilist:21355", or its name when nothing else is known. */
@@ -76,12 +77,9 @@ export function spread<T>(list: T[]): T[] {
 	return list.map((_, i) => list[(i * step) % n]);
 }
 
-const dayOf = (day: string) => new Date(`${day}T12:00:00`);
 /** "Oct 28", "October 28", "Wednesday", "October": translate.ts writes these the language's own way. */
-export const shortDay = (day: string) => dayOf(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-export const weekdayName = (day: string) => dayOf(day).toLocaleDateString('en-US', { weekday: 'long' });
-export const monthName = (month: string, style: 'short' | 'long' = 'short') => dayOf(`${month}-01`).toLocaleDateString('en-US', { month: style });
+export const monthName = (month: string, style: 'short' | 'long' = 'short') => (style === 'long' ? longMonth : shortMonth)(`${month}-01`);
 /** Sunday is 0. (2026-11-29 was one.) */
-export const weekdayAt = (index: number) => weekdayName(`2026-${index === 0 ? '11-29' : index === 1 ? '11-30' : `12-0${index - 1}`}`);
+export const weekdayAt = (index: number) => weekday(`2026-${index === 0 ? '11-29' : index === 1 ? '11-30' : `12-0${index - 1}`}`);
 /** "11 PM". */
 export const hourName = (hour: number) => `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`;

@@ -43,15 +43,19 @@ export async function readSoundTrack(playlistUrl: string, signal?: AbortSignal):
 	const pieces: SoundTrack['pieces'] = [];
 	let at = 0;
 	let length = 0;
+	// (A YouTube copy opened part way: what's before that is only named, not there.)
+	let gap = false;
 	for (const line of playlist.split('\n').map((l) => l.trim())) {
 		if (line.startsWith('#EXTINF:')) length = parseFloat(line.slice(8));
 		else if (line.startsWith('#EXT-X-BYTERANGE:')) range = rangeOf(line.slice(17));
+		else if (line === '#EXT-X-GAP') gap = true;
 		else if (line && !line.startsWith('#')) {
 			if (!Number.isFinite(length) || length <= 0) return null;
-			pieces.push({ url: new URL(line, playlistUrl).href, at, length, ...(range ? { range } : {}) });
+			if (!gap) pieces.push({ url: new URL(line, playlistUrl).href, at, length, ...(range ? { range } : {}) });
 			at += length;
 			length = 0;
 			range = undefined;
+			gap = false;
 		}
 	}
 	return pieces.length ? { init: init ? new URL(init, playlistUrl).href : null, ...(initRange ? { initRange } : {}), pieces, duration: at } : null;

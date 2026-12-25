@@ -9,12 +9,14 @@
  */
 import { randomBytes } from 'node:crypto';
 import { db } from './db/index';
-import { currentProfile, MAIN_PROFILE } from './profile';
+import { libraryTable } from './db/libraryTable';
+import { libraryTitles } from './db/people';
+import { currentProfile } from './profile';
 import { mangaInLibraryKeys, mangaLibraryStatus } from './mangaProgress';
 import { catalogMangaCover } from './mangaIdentity';
-import { normalizeTitle } from './metadata/types';
 import { isWatched } from '$lib/constants';
 import { mangaTitleKey } from '$lib/manga';
+import { titleFinder } from '$lib/titleFinder';
 import { watchTypeOf } from '$lib/watchType';
 import { LISTS_MOST, LIST_ABOUT_MOST, LIST_KEY, LIST_NAME_MOST, LIST_TITLES_MOST, type ListCardInfo, type ListedTitle, type ListIdea, type ListTitle } from '$lib/lists';
 
@@ -45,21 +47,9 @@ export function listTitleFrom(value: unknown): ListTitle | null {
 
 /* ------------------------------------------------------------ what your library says about a title */
 
-/**
- * Looks titles up in this profile's library: by site and id, else by name and year when the library
- * has it from the other site (an anime from AniList here, TMDB in the list). Two titles of one site
- * with the same name and year are two titles.
- */
+/** Looks titles up in this profile's library (titleFinder.ts; two seasons in a list are two titles). */
 export function libraryLookup(): (title: ListTitle) => ListedTitle {
-	const profile = currentProfile();
-	type Row = { id: number | null; source: string; sourceId: string | null; title: string; year: number | null; status: string; poster: string | null };
-	const rows = (
-		profile === MAIN_PROFILE
-			? db.prepare('SELECT id, source, source_id AS sourceId, title, year, status, poster_url AS poster FROM entries').all()
-			: db.prepare('SELECT NULL AS id, source, source_id AS sourceId, title, year, status, poster_url AS poster FROM profile_titles WHERE profile = ?').all(profile)
-	) as Row[];
-	const byKey = new Map(rows.filter((r) => r.sourceId).map((r) => [`${r.source}:${r.sourceId}`, r]));
-	const byName = new Map(rows.map((r) => [`${normalizeTitle(r.title)}|${r.year ?? ''}`, r]));
+	const find = titleFinder(libraryTitles());
 	let manga: Set<string> | null = null;
 	return (title) => {
 		if (title.type === 'manga') {
@@ -67,13 +57,10 @@ export function libraryLookup(): (title: ListTitle) => ListedTitle {
 			const status = mangaLibraryStatus(title.title) ?? (manga.has(mangaTitleKey(title.title)) ? 'watching' : null);
 			return { ...title, status, watched: isWatched(status), entryId: null };
 		}
-		let row = byKey.get(title.key);
-		if (!row) {
-			const named = byName.get(`${normalizeTitle(title.title)}|${title.year}`);
-			if (named && normalizeTitle(title.title) && !title.key.startsWith(`${named.source}:`)) row = named;
-		}
+		const [source, ...number] = title.key.split(':');
+		const row = find({ title: title.title, year: title.year, source, sourceId: number.join(':') });
 		// (Your own picture for it, when you've changed it in the library.)
-		return { ...title, poster: row?.poster || title.poster, status: row?.status ?? null, watched: isWatched(row?.status), entryId: row?.id ?? null };
+		return { ...title, poster: row?.posterUrl || title.poster, status: row?.status ?? null, watched: isWatched(row?.status), entryId: row?.id ?? null };
 	};
 }
 
@@ -120,24 +107,14 @@ export function listsForTitle(key: string): { id: string; name: string; count: n
 
 /** This profile's own titles to make a list from: favorites and the best rated first, then the latest. Not what's only planned. */
 export function libraryIdeas(): ListIdea[] {
-	const profile = currentProfile();
 	type Row = { source: string; sourceId: string; title: string; year: number | null; poster: string | null; category: string; episodes: number | null };
-	const rows = (
-		profile === MAIN_PROFILE
-			? db
-					.prepare(
-						`SELECT e.source, e.source_id AS sourceId, e.title, e.year, e.poster_url AS poster, c.slug AS category, e.episodes_total AS episodes
-						 FROM entries e JOIN categories c ON c.id = e.category_id WHERE e.source_id IS NOT NULL AND e.status != 'planned'
-						 ORDER BY e.favorite DESC, COALESCE(e.rating, 0) DESC, COALESCE(e.finished_on, e.updated_at) DESC`
-					)
-					.all()
-			: db
-					.prepare(
-						`SELECT source, source_id AS sourceId, title, year, poster_url AS poster, category, NULL AS episodes
-						 FROM profile_titles WHERE profile = ? AND status != 'planned' ORDER BY updated_at DESC`
-					)
-					.all(profile)
-	) as Row[];
+	const rows = db
+		.prepare(
+			`SELECT e.source, e.source_id AS sourceId, e.title, e.year, e.poster_url AS poster, c.slug AS category, e.episodes_total AS episodes
+			 FROM ${libraryTable()} e JOIN categories c ON c.id = e.category_id WHERE e.source_id IS NOT NULL AND e.status != 'planned'
+			 ORDER BY e.favorite DESC, COALESCE(e.rating, 0) DESC, COALESCE(e.finished_on, e.updated_at) DESC`
+		)
+		.all() as Row[];
 	const kinds: Record<string, string> = { movies: 'Movie', tv: 'TV', anime: 'Anime' };
 	return rows
 		.map((r) => ({

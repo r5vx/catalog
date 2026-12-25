@@ -72,7 +72,7 @@
 		<p class="lead">This computer isn't online. Turn it on under Settings → Online on the computer first.</p>
 	{:else if stage === 'done'}
 		<p class="lead">
-			{profileName ? `${profileName} on this TV` : 'This profile'} is now {name ? name : 'you'}: the same friends, messages and library as on your computer.
+			{name ? `Connected as ${name}.` : 'Connected.'} This profile now has the same friends, messages and library as your computer.
 		</p>
 		<div class="actions" data-tv-row>
 			<a href="/tv/settings" class="button" data-tv-item bind:this={doneButton}>Done</a>

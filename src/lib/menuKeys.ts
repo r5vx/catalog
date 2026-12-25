@@ -135,6 +135,14 @@ export function menuKeys(node: HTMLElement): () => void {
 	const before = document.activeElement;
 	let entered = false;
 	const onkeydown = (event: KeyboardEvent) => {
+		if (event.defaultPrevented) return;
+		// Like a click beside it.
+		const beside = node.previousElementSibling;
+		if (event.key === 'Escape' && beside instanceof HTMLElement && beside.classList.contains('ctx-backdrop')) {
+			event.preventDefault();
+			event.stopPropagation();
+			return beside.click();
+		}
 		const outside = !node.contains(document.activeElement);
 		// Only the arrows go into it from outside: letters still belong to the page.
 		if (outside && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;

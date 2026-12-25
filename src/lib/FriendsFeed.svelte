@@ -6,6 +6,7 @@
 	import { wording } from '$lib/altText';
 	import { withBack } from '$lib/back';
 	import { itemHref, placeTag, watchedDay } from '$lib/friendLinks';
+	import { save } from '$lib/save.svelte';
 
 	/**
 	 * What friends watched and read lately, newest first, with the rating they gave (the library's
@@ -39,17 +40,14 @@
 	const withItems = $derived(friends.filter((friend) => friend.items.length).sort((a, b) => a.name.localeCompare(b.name)));
 	const picked = $derived(people.filter((id) => withItems.some((friend) => friend.id === id)));
 
-	const save = (what: { friendsFeedSize?: string; friendsFeedPeople?: string[] }) =>
-		void fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what) }).catch(() => {});
-
 	function setSize(next: string) {
 		size = next;
-		save({ friendsFeedSize: next });
+		void save('/api/tabs', { friendsFeedSize: next });
 	}
 	/** From everyone, a click shows only that friend; more clicks add others or take them out again. */
 	function pick(id: string | null) {
 		people = id === null ? [] : picked.includes(id) ? picked.filter((one) => one !== id) : [...picked, id];
-		save({ friendsFeedPeople: people });
+		void save('/api/tabs', { friendsFeedPeople: people });
 	}
 
 	const feed = $derived.by(() => {

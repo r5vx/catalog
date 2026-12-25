@@ -13,7 +13,7 @@
 		data.library.find((item) => item.title.toLowerCase() === title.toLowerCase())?.overview ?? null;
 
 	const rows = $derived<TileRow[]>([
-		{ label: 'Continue Watching', tiles: data.continueWatching.map((item) => fromContinue(item, overviewOf(item.title))) },
+		{ label: 'Continue watching', tiles: data.continueWatching.map((item) => fromContinue(item, overviewOf(item.title))) },
 		{ label: 'Watching', tiles: data.library.filter((item) => item.status === 'watching').map(fromLibrary) },
 		{ label: 'Want to watch', tiles: data.library.filter((item) => item.status === 'planned').map(fromLibrary) },
 		// The 40 watched most lately: all of them (hundreds) would weigh a TV down.

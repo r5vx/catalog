@@ -3,9 +3,10 @@
 	import SourceCards from './SourceCards.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { PageData } from './$types';
+	import { Copier, copyText } from '$lib/copyText.svelte';
 
 	let { data }: { data: PageData } = $props();
-	let copied = $state(false);
+	const copier = new Copier();
 	let at = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 
@@ -19,7 +20,7 @@
 		},
 		{
 			href: '/settings/services',
-			label: 'Film & TV search',
+			label: 'Movie & TV search',
 			value: data.tmdbKeySaved ? 'Connected' : 'Off',
 			detail: data.extraScores ? 'TMDB + extra scores active' : 'Configure TMDB & score sources',
 			on: data.tmdbKeySaved
@@ -55,20 +56,10 @@
 		...(data.owner ? [{ href: '/settings/owner', label: 'Owner', value: 'Manage', detail: 'Source health, server use & reports', on: undefined }] : [])
 	]);
 
-	async function copyPath() {
-		try {
-			await navigator.clipboard.writeText(data.dbPath);
-			copied = true;
-			setTimeout(() => (copied = false), 1800);
-		} catch {
-			// clipboard unavailable
-		}
-	}
-
 	function cardMenu(event: MouseEvent, card: { href: string; label: string }) {
 		menuItems = [
 			{ label: `Open ${card.label}`, run: () => void goto(card.href) },
-			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(new URL(card.href, location.origin).href).catch(() => {}) }
+			{ label: 'Copy link', run: () => void copyText(new URL(card.href, location.origin).href) }
 		];
 		at = menuAt(event, menuItems.length);
 	}
@@ -98,8 +89,8 @@
 			<span class="label db-label">Library file</span>
 			<code>{data.dbPath}</code>
 		</div>
-		<button type="button" class="btn copy-btn" onclick={copyPath}>
-			{copied ? 'Copied' : 'Copy path'}
+		<button type="button" class="btn copy-btn" onclick={() => copier.copy(data.dbPath)}>
+			{copier.done ? 'Copied' : 'Copy path'}
 		</button>
 	</div>
 </section>

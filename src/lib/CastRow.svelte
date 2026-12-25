@@ -1,21 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { askOnce, A_WHILE } from './askOnce';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import { initialsOf, letterColor } from './avatarColor';
 
 	/**
-	 * Who's in it, in billing order.
-	 *
-	 * Anyone already in your library links to their page. On a title you don't
-	 * own, most of the cast won't be — those render as plain faces rather than
-	 * dead links.
+	 * Who's in it, in billing order. Each one leads to their page: by their number here, or the site's where the library
+	 * has nobody by that name.
 	 */
 	let {
 		cast,
 		back = null,
-		heading = 'Cast',
-		note = null,
-		animeTitle = null
+		anime = null
 	}: {
 		cast: {
 			id?: number | null;
@@ -27,40 +23,27 @@
 		}[];
 		/** The page to return to, so a long chain of links stays navigable. */
 		back?: string | null;
-		heading?: string;
-		note?: string | null;
-		/** When set (anime titles), offers a Sub / Dub cast toggle fetching English dub VAs. */
-		animeTitle?: string | null;
+		/** An anime: Sub and Dub, for the voices of its English dub. `anilist`: its number there, or a remake's could come. */
+		anime?: { title: string; anilist: string } | null;
 	} = $props();
 
 	let castMode = $state<'sub' | 'dub'>('sub');
+	/** Null until the answer is there. */
 	let dubCast = $state<typeof cast | null>(null);
-	let dubLoading = $state(false);
-	let dubCheckedTitle = $state('');
-
+	const dubAddress = $derived(anime ? `/api/watch/cast?${new URLSearchParams({ title: anime.title, anilist: anime.anilist, lang: 'en', strict: '1' })}` : '');
 	$effect(() => {
-		const t = animeTitle ?? '';
-		if (t !== dubCheckedTitle) {
-			castMode = 'sub';
-			dubCast = null;
-			dubLoading = false;
-			dubCheckedTitle = t;
-		}
+		void dubAddress;
+		castMode = 'sub';
+		dubCast = null;
 	});
 
 	async function pickCastMode(mode: 'sub' | 'dub') {
 		castMode = mode;
-		if (mode === 'dub' && dubCast === null && animeTitle && !dubLoading) {
-			dubLoading = true;
-			try {
-				const res = await fetch(`/api/watch/cast?${new URLSearchParams({ title: animeTitle, type: 'tv', lang: 'en', strict: '1' })}`);
-				dubCast = res.ok ? await res.json() : [];
-			} catch {
-				dubCast = [];
-			} finally {
-				dubLoading = false;
-			}
-		}
+		if (mode === 'sub' || dubCast) return;
+		const asked = dubAddress;
+		const found = await askOnce(asked, { keepFor: A_WHILE }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+		// (Not when another title's page is open by now.)
+		if (asked === dubAddress) dubCast = found;
 	}
 
 	const shownCast = $derived(castMode === 'dub' ? (dubCast ?? []) : cast);
@@ -97,15 +80,15 @@
 {#if cast.length > 0}
 	<section class="cast">
 		<div class="cast-head">
-			<h2 class="label">{heading}</h2>
-			{#if animeTitle}
+			<h2 class="label">Cast</h2>
+			{#if anime}
 				<div class="cast-toggle" role="group" aria-label="Voice cast language">
 					<button type="button" class:on={castMode === 'sub'} onclick={() => pickCastMode('sub')}>Sub</button>
 					<button type="button" class:on={castMode === 'dub'} onclick={() => pickCastMode('dub')}>Dub</button>
 				</div>
 			{/if}
 		</div>
-		{#if castMode === 'dub' && dubLoading}
+		{#if castMode === 'dub' && !dubCast}
 			<p class="faint small">Loading English dub cast…</p>
 		{:else if castMode === 'dub' && shownCast.length === 0}
 			<p class="faint small">No English dub cast listed for this title.</p>
@@ -121,7 +104,7 @@
 								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
 							<span class="who" data-no-translate>{person.name}</span>
-							{#if person.character}<span class="role faint">{person.character}</span>{/if}
+							{#if person.character}<span class="role faint" data-no-translate>{person.character}</span>{/if}
 						</a>
 					{:else}
 						<div class="plain">
@@ -131,14 +114,13 @@
 								<span class="noface" style:--tint={letterColor(person.name)} aria-hidden="true">{initialsOf(person.name)}</span>
 							{/if}
 							<span class="who" data-no-translate>{person.name}</span>
-							{#if person.character}<span class="role faint">{person.character}</span>{/if}
+							{#if person.character}<span class="role faint" data-no-translate>{person.character}</span>{/if}
 						</div>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 		{/if}
-		{#if note}<p class="faint hint">{note}</p>{/if}
 	</section>
 {/if}
 
@@ -246,10 +228,5 @@
 	.role {
 		font-size: var(--text-2xs);
 		line-height: 1.25;
-	}
-
-	.hint {
-		font-size: var(--text-xs);
-		margin: 8px 0 0;
 	}
 </style>

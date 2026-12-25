@@ -17,7 +17,7 @@ mkdirSync(join(work, 'notes'), { recursive: true });
 for (const end of ['', '-wal', '-shm']) rmSync(library + end, { force: true });
 copyFileSync(from, library);
 const sql = (text, ...values) => {
-	const db = new DatabaseSync(library);
+	const db = new DatabaseSync(library, { timeout: 10_000 });
 	db.exec('PRAGMA busy_timeout = 5000');
 	try {
 		return db.prepare(text)[/^select/i.test(text) ? 'get' : 'run'](...values);
@@ -48,7 +48,8 @@ await offlineRun({
 			await wait(400);
 			await api('POST', { id, title: 'Editor test', body });
 			await page.nav(`${base}/notes/${id}`);
-			for (let i = 0; i < 60 && !(await page.eval("Boolean(document.querySelector('.toolbar .wide'))").catch(() => false)); i++) await wait(200);
+			// Its editor is on the page before it listens: it's ready once it answers something dragged over it.
+			for (let i = 0; i < 100 && !(await page.eval("document.querySelector('[contenteditable=true]')?.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true })) === false").catch(() => false)); i++) await wait(150);
 			await wait(700);
 			await page.eval("window.ed = document.querySelector('[contenteditable=true]'); ed.focus(); const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r)");
 		};

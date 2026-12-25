@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import BackLink from '$lib/BackLink.svelte';
 	/**
 	 * Adding to the library: search, with results as posters, and the other ways in below it (a list
 	 * from another site, a pasted list, by hand). Rebuilt 2026-11-20 (owner: "revamp the add page
@@ -11,8 +12,9 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { p } from '$lib/altText';
 	import type { SearchResult } from '$lib/server/metadata/types';
-	import type { InLibrary } from '$lib/server/db/queries';
-	import { STATUSES, WATCHED_STATUSES } from '$lib/constants';
+	import type { Owned } from '$lib/server/ownTitle';
+	import { isWatched, MANGA_STATUSES, statusesToAdd, statusLabel } from '$lib/constants';
+	import { addManga, save } from '$lib/save.svelte';
 	import { mangaHref } from '$lib/manga';
 	import type { PageData } from './$types';
 
@@ -40,8 +42,8 @@
 	 * "+1 rewatch" (or Mark watched) instead of Add (owner, 2026-12-03: adding from a phone, films
 	 * already in the library still said Add).
 	 */
-	let owned = $state<Record<string, InLibrary>>({});
-	/** key -> what was just done to an owned one ("Rewatch added", "Marked watched"). */
+	let owned = $state<Record<string, Owned>>({});
+	/** key -> what was just done to one in the library ("Rewatch added", "Marked watched"). */
 	let ownedNote = $state<Record<string, string>>({});
 	/** key -> the id of the entry made (films, shows, anime), or 0 for a manga added. */
 	let added = $state<Record<string, number>>({});
@@ -140,7 +142,7 @@
 		} catch {
 			if (mine === sequence) {
 				results = [];
-				problem = 'Could not reach the search service. Check your internet connection.';
+				problem = "Couldn't reach the search service. Check your internet connection.";
 			}
 		} finally {
 			if (mine === sequence) {
@@ -159,81 +161,38 @@
 	async function add(result: SearchResult, status: string) {
 		busy = result.key;
 		menuFor = null;
-		try {
-			const response = await fetch('/api/entries', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ result, categoryId: categoryIdFor(result), status, markWatchedToday: status === 'completed' })
-			});
-			if (!response.ok) throw new Error();
-			const payload = await response.json();
-			added[result.key] = payload.id;
-			addedAs[result.key] = status;
-		} catch {
-			ownedNote[result.key] = 'Couldn’t add that';
-		} finally {
-			busy = null;
-		}
+		const what = { result, categoryId: categoryIdFor(result), status, markWatchedToday: status === 'completed' };
+		const saved = await save<{ id: number }>('/api/entries', what, 'POST', "Couldn't add it. Try again.");
+		busy = null;
+		if (!saved) return;
+		added[result.key] = saved.id;
+		addedAs[result.key] = status;
 	}
 
 	/** Manga go to the library with a status (src/routes/api/manga/library). */
-	async function addManga(item: MangaResult, status: string) {
-		busy = item.key;
+	async function pickManga({ key, title, year, posterUrl, metaId }: MangaResult, status: string) {
+		busy = key;
 		menuFor = null;
-		try {
-			const response = await fetch('/api/manga/library', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: item.title, year: item.year ?? undefined, cover: item.posterUrl ?? undefined, metaId: item.metaId, status })
-			});
-			if (!response.ok) throw new Error();
-			added[item.key] = 0;
-			addedAs[item.key] = status;
-		} catch {
-			ownedNote[item.key] = 'Couldn’t add that';
-		} finally {
-			busy = null;
-		}
+		const saved = await addManga({ title, year, cover: posterUrl, metaId }, status);
+		busy = null;
+		if (!saved) return;
+		added[key] = 0;
+		addedAs[key] = status;
 	}
 
 	const addedCount = $derived(Object.keys(added).length);
-
-	const statusLabel = (status: string) => STATUSES.find((s) => s.value === status)?.label ?? status;
-	const watched = (status: string) => (WATCHED_STATUSES as readonly string[]).includes(status);
-
-	/** Manga statuses in reading words (the library keeps its own values). */
-	const MANGA_STATUSES = [
-		{ value: 'watching', label: 'Reading' },
-		{ value: 'caught_up', label: 'Caught up' },
-		{ value: 'completed', label: 'Completed' },
-		{ value: 'planned', label: 'Want to read' },
-		{ value: 'paused', label: 'On hold' },
-		{ value: 'dropped', label: 'Dropped' }
-	];
-	const mangaStatusLabel = (status: string) => MANGA_STATUSES.find((s) => s.value === status)?.label ?? status;
-	/** Statuses for a film: no "Caught up" (a film has no episodes still to come). */
-	const statusesFor = (slug: string) => (slug === 'movies' ? STATUSES.filter((s) => s.value !== 'caught_up' && s.value !== 'rewatching') : STATUSES.filter((s) => s.value !== 'rewatching'));
 
 	/** One more rewatch, or Completed today for one not watched yet. */
 	async function watchedAgain(result: SearchResult) {
 		const entry = owned[result.key];
 		if (!entry) return;
-		const again = watched(entry.status);
+		const again = isWatched(entry.status);
 		busy = result.key;
-		try {
-			const response = await fetch('/api/entries', {
-				method: 'PATCH',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id: entry.id, action: again ? 'rewatch' : 'complete' })
-			});
-			if (!response.ok) throw new Error();
-			owned[result.key] = again ? { ...entry, rewatches: entry.rewatches + 1 } : { ...entry, status: 'completed' };
-			ownedNote[result.key] = again ? 'Rewatch added' : 'Marked watched';
-		} catch {
-			ownedNote[result.key] = 'Couldn’t save that';
-		} finally {
-			busy = null;
-		}
+		const saved = await save('/api/entries', { id: entry.id, action: again ? 'rewatch' : 'complete' }, 'PATCH');
+		busy = null;
+		if (!saved) return;
+		owned[result.key] = again ? { ...entry, rewatches: entry.rewatches + 1 } : { ...entry, status: 'completed' };
+		ownedNote[result.key] = again ? 'Rewatch added' : 'Marked watched';
 	}
 
 	const counts = $derived({
@@ -245,19 +204,21 @@
 	});
 	const KINDS: { value: Kind; label: string }[] = [
 		{ value: 'all', label: 'All' },
-		{ value: 'movies', label: 'Films' },
+		{ value: 'movies', label: 'Movies' },
 		{ value: 'tv', label: 'Shows' },
 		{ value: 'anime', label: 'Anime' },
 		{ value: 'manga', label: 'Manga & Webtoons' }
 	];
-	const shownResults = $derived(kind === 'all' ? results : kind === 'manga' ? [] : results.filter((r) => r.categorySlug === kind));
-	const shownManga = $derived(kind === 'all' || kind === 'manga' ? manga : []);
+	/** The kind picked, as long as this search has any of it: Manga stayed picked for the next search, and nothing showed. */
+	const shownKind = $derived(counts[kind] ? kind : 'all');
+	const shownResults = $derived(shownKind === 'all' ? results : results.filter((r) => r.categorySlug === shownKind));
+	const shownManga = $derived(shownKind === 'all' || shownKind === 'manga' ? manga : []);
 	const nothing = $derived(searched && !loading && !results.length && !manga.length && !problem);
 </script>
 
 <svelte:head><title>{t('alt:Add to your library')} · {t('alt:Catalog#2')}</title></svelte:head>
 
-<a href="/?library=1" class="back faint">&larr; {t('Library')}</a>
+<BackLink href="/?library=1">{t('Library')}</BackLink>
 
 <section class="hero">
 	<h1>{t('alt:Add to your library')}</h1>
@@ -286,7 +247,7 @@
 		<div class="kinds" role="tablist" aria-label="Show">
 			{#each KINDS as option (option.value)}
 				{#if option.value === 'all' || counts[option.value]}
-					<button type="button" role="tab" class="kind" class:on={kind === option.value} aria-selected={kind === option.value} onclick={() => (kind = option.value)}>
+					<button type="button" role="tab" class="kind" class:on={shownKind === option.value} aria-selected={shownKind === option.value} onclick={() => (kind = option.value)}>
 						{option.label}
 						<span class="count tabular">{counts[option.value]}</span>
 					</button>
@@ -298,20 +259,24 @@
 		</div>
 	{:else}
 		<p class="faint hint" aria-live="polite">
-			{#if nothing}Nothing found for that.{:else}Films, shows, anime and manga.{/if}
+			{#if nothing}Nothing found for that.{:else}Movies, shows, anime and manga.{/if}
 		</p>
 	{/if}
 </section>
 
+{#snippet openManga(item: MangaResult)}
+	<a href={mangaHref(item.title, item.year ?? undefined, undefined, undefined, undefined, item.metaId)} class="card-btn">{t('Open')}</a>
+{/snippet}
+
 {#if !data.tmdbEnabled}
-	<p class="notice">Films and shows need a free TMDB key: <a href="/settings/services">Settings → Services</a>.</p>
+	<p class="notice">Movies and shows need a free TMDB key: <a href="/settings/services">Settings → Services</a>.</p>
 {/if}
 {#if problem}
 	<p class="notice problem" role="alert">{problem}</p>
 {/if}
 
 {#if shownResults.length}
-	{#if kind === 'all' && shownManga.length}<h2 class="group-title">Films, shows and anime</h2>{/if}
+	{#if shownKind === 'all' && shownManga.length}<h2 class="group-title">Movies, shows and anime</h2>{/if}
 	<ul class="results">
 		{#each shownResults as result (result.key)}
 			{@const isAdded = added[result.key] !== undefined}
@@ -340,9 +305,11 @@
 				{:else if mine}
 					<p class="state">{statusLabel(mine.status)}{mine.rewatches ? ` · rewatched ${mine.rewatches}×` : ''}</p>
 					<div class="pair">
-						<button type="button" class="card-btn accent" disabled={busy === result.key} onclick={() => watchedAgain(result)}>
-							{busy === result.key ? 'Saving…' : watched(mine.status) ? '+1 rewatch' : 'Mark watched'}
-						</button>
+						{#if !data.ownList || !isWatched(mine.status)}
+							<button type="button" class="card-btn accent" disabled={busy === result.key} onclick={() => watchedAgain(result)}>
+								{busy === result.key ? 'Saving…' : isWatched(mine.status) ? '+1 rewatch' : 'Mark watched'}
+							</button>
+						{/if}
 						<a href="/entry/{mine.id}" class="card-btn">{t('Open')}</a>
 					</div>
 					{#if ownedNote[result.key]}<p class="state good" role="status">{ownedNote[result.key]}</p>{/if}
@@ -364,13 +331,12 @@
 									{/each}
 								</div>
 								{#if !result.confident}<p class="guess">A guess: worth checking</p>{/if}
-								{#each statusesFor(slug) as option (option.value)}
+								{#each statusesToAdd(slug === 'movies') as option (option.value)}
 									<button type="button" role="menuitem" class="status" onclick={() => add(result, option.value)}>{option.label}</button>
 								{/each}
 							</div>
 						{/if}
 					</div>
-					{#if ownedNote[result.key]}<p class="state bad" role="status">{ownedNote[result.key]}</p>{/if}
 				{/if}
 			</li>
 		{/each}
@@ -378,7 +344,7 @@
 {/if}
 
 {#if shownManga.length}
-	{#if kind === 'all' && shownResults.length}<h2 class="group-title">Manga & Webtoons</h2>{/if}
+	{#if shownKind === 'all' && shownResults.length}<h2 class="group-title">Manga & Webtoons</h2>{/if}
 	<ul class="results">
 		{#each shownManga as item (item.key)}
 			{@const isAdded = added[item.key] !== undefined}
@@ -399,8 +365,8 @@
 				<h3 title={item.title} data-no-translate>{item.title}</h3>
 				<p class="facts tabular">{item.year ?? '—'} · {item.kind}{item.chapters ? ` · ${item.chapters} ch.` : ''}</p>
 				{#if isAdded}
-					<p class="state good">Added · {mangaStatusLabel(addedAs[item.key])}</p>
-					<a href={mangaHref(item.title, item.year ?? undefined, undefined, undefined, undefined, item.metaId)} class="card-btn">{t('Open')}</a>
+					<p class="state good">{item.inLibrary ? '' : 'Added · '}{statusLabel(addedAs[item.key], true)}</p>
+					{@render openManga(item)}
 				{:else}
 					<div class="add-wrap">
 						<button type="button" class="card-btn accent add" aria-expanded={menuFor === item.key} disabled={busy === item.key}
@@ -413,12 +379,12 @@
 						{#if menuFor === item.key}
 							<div class="add-menu" role="menu">
 								{#each MANGA_STATUSES as option (option.value)}
-									<button type="button" role="menuitem" class="status" onclick={() => addManga(item, option.value)}>{option.label}</button>
+									<button type="button" role="menuitem" class="status" onclick={() => pickManga(item, option.value)}>{option.label}</button>
 								{/each}
 							</div>
 						{/if}
 					</div>
-					{#if ownedNote[item.key]}<p class="state bad" role="status">{ownedNote[item.key]}</p>{/if}
+					{#if item.inLibrary}{@render openManga(item)}{/if}
 				{/if}
 			</li>
 		{/each}
@@ -443,28 +409,20 @@
 				<strong>Paste a list</strong>
 				<span class="faint">One title a line, from notes or anywhere else</span>
 			</a>
-			<a class="way" href="/entry/manual">
-				<span class="way-icon" aria-hidden="true">
-					<Icon name="pencil" size={22} />
-				</span>
-				<strong>Add by hand</strong>
-				<span class="faint">For something no database has</span>
-			</a>
+			{#if !data.ownList}
+				<a class="way" href="/entry/manual">
+					<span class="way-icon" aria-hidden="true">
+						<Icon name="pencil" size={22} />
+					</span>
+					<strong>Add by hand</strong>
+					<span class="faint">For something no database has</span>
+				</a>
+			{/if}
 		</div>
 	</section>
 {/if}
 
 <style>
-	.back {
-		display: inline-block;
-		font-size: var(--text-sm);
-		margin-bottom: 14px;
-	}
-
-	.back:hover {
-		color: var(--accent);
-	}
-
 	.hero {
 		display: flex;
 		flex-direction: column;
@@ -733,10 +691,6 @@
 
 	.state.good {
 		color: var(--good);
-	}
-
-	.state.bad {
-		color: var(--warn);
 	}
 
 	/* Buttons: small pills, the accent one filled. */

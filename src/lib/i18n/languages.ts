@@ -36,7 +36,7 @@ export const LANGUAGES: Language[] = [
 	{ code: 'hi', name: 'Hindi', native: 'हिन्दी', tmdb: 'hi-IN', locale: 'hi-IN', aliases: ['hin'], movy: true },
 	{ code: 'ja', name: 'Japanese', native: '日本語', tmdb: 'ja-JP', locale: 'ja-JP', aliases: ['jpn', 'jap'] },
 	{ code: 'ko', name: 'Korean', native: '한국어', tmdb: 'ko-KR', locale: 'ko-KR', aliases: ['kor'] },
-	{ code: 'zh', name: 'Chinese', native: '中文', tmdb: 'zh-CN', locale: 'zh-CN', aliases: ['chi', 'zho', 'mandarin', 'chinese (simplified)', 'cantonese'] },
+	{ code: 'zh', name: 'Chinese', native: '中文', tmdb: 'zh-CN', locale: 'zh-CN', aliases: ['chi', 'zho', 'cn', 'mandarin', 'chinese (simplified)', 'cantonese'] },
 	{ code: 'ar', name: 'Arabic', native: 'العربية', rtl: true, tmdb: 'ar-SA', locale: 'ar', aliases: ['ara'] },
 	{ code: 'ru', name: 'Russian', native: 'Русский', tmdb: 'ru-RU', locale: 'ru-RU', aliases: ['rus'] },
 	{ code: 'tl', name: 'Filipino', native: 'Filipino', tmdb: 'tl-PH', locale: 'fil-PH', aliases: ['tagalog', 'fil', 'tgl'] }
@@ -52,6 +52,50 @@ export function languageFromLabel(label: string | null | undefined): Language | 
 	return LANGUAGES.find(
 		(l) => l.code === head || l.name.toLowerCase() === text || l.native.toLowerCase() === text || text.startsWith(l.name.toLowerCase()) || l.aliases.includes(text) || l.aliases.includes(head)
 	);
+}
+
+const world = (() => {
+	try {
+		return new Intl.DisplayNames(['en'], { type: 'language' });
+	} catch {
+		return null;
+	}
+})();
+const nameOfCode = (code: string) => {
+	try {
+		const name = world?.of(code) ?? '';
+		return name.toLowerCase() === code.toLowerCase() ? '' : name;
+	} catch {
+		return '';
+	}
+};
+/** Every language's code by its English name in lower case: tells a track called "Ukrainian" from one called "Stereo". */
+let codes: Map<string, string> | undefined;
+function codeOfName(name: string): string | undefined {
+	if (!codes) {
+		const letters = [...'abcdefghijklmnopqrstuvwxyz'];
+		codes = new Map(letters.flatMap((a) => letters.map((b) => [nameOfCode(a + b).toLowerCase(), a + b] as const)).filter(([one]) => one));
+	}
+	return codes.get(name.toLowerCase());
+}
+
+/** A language's English name the way another one says it ("Estonian" is "Estnisch" in German), if it is one. */
+export function languageIn(name: string, locale: string): string | undefined {
+	const code = codeOfName(name);
+	return code && (new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? undefined);
+}
+
+/** Any language's English name, from its code or a track's label ("uk", "ukr", "Ukrainian"); '' when it isn't one. */
+export function languageNameOf(label: string | null | undefined): string {
+	const text = (label ?? '').trim();
+	const own = languageFromLabel(text)?.name;
+	if (own || !text) return own ?? '';
+	const code = /^([a-z]{2,3})([-_][a-z0-9]+)*$/i.exec(text)?.[1].toLowerCase() ?? '';
+	const name = !code ? text : /^(und|mul|mis|zxx|unk|qaa)$/.test(code) ? '' : nameOfCode(code);
+	if (!name) return '';
+	// ("Norwegian Bokmål" is Norwegian, "Mandarin Chinese" Chinese.)
+	const known = codeOfName(name.split(/[^\p{L}]/u)[0]) ?? codeOfName(name);
+	return languageFromLabel(name)?.name ?? (known ? nameOfCode(known) : code ? name : '');
 }
 
 /** A copy's file name mentions this language ("…HINDI.Dual.Audio…", "[Latino]"), so it likely has it. */
@@ -110,3 +154,5 @@ export function readPrefs(raw: unknown): LanguagePrefs {
 
 /** The subtitle language in effect: the one picked, else the app language. */
 export const subtitleLanguage = (prefs: LanguagePrefs): LanguageCode => prefs.subtitles || prefs.app;
+/** The languages subtitles are wanted in, best first: that one, then English unless Settings → Language says not to. */
+export const subtitleLanguages = (prefs: LanguagePrefs): LanguageCode[] => [...new Set<LanguageCode>([subtitleLanguage(prefs), ...(prefs.subtitlesEnglishToo ? (['en'] as const) : [])])];

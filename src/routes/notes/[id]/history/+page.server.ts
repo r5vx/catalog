@@ -5,7 +5,7 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, cookies }) => {
 	const note = getNote(Number(params.id));
-	if (!note) error(404, 'That page does not exist.');
+	if (!note) error(404, "That page doesn't exist.");
 
 	// A locked page's history is as private as the page: the PIN is asked for there first.
 	if (!mayOpenNote(note, cookies)) redirect(303, `/notes/${note.id}`);

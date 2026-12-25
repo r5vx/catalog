@@ -3,6 +3,7 @@ import { BACKUP_TABLES, backupRows } from './backupTables';
 import { listCategories, listForExport, localToday } from './db/queries';
 import { localDay } from './watchDays';
 import { SORTS, statusLabel } from '$lib/constants';
+import { fullDate } from '$lib/dates';
 import type { ExportRow } from './db/queries';
 
 /**
@@ -125,11 +126,8 @@ export function toCsv(rows: ExportRow[]): string {
 
 /* --------------------------------------------------------------------- text */
 
-const longDate = (date: Date) =>
-	date.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
-
 export function toText(rows: ExportRow[]): string {
-	const out: string[] = [`Catalog — ${longDate(new Date())}`, `${rows.length} titles`, ''];
+	const out: string[] = [`Catalog — ${fullDate(new Date())}`, `${rows.length} titles`, ''];
 
 	// Rows arrive already grouped by category, so a heading goes in whenever
 	// the category changes rather than needing a second pass.

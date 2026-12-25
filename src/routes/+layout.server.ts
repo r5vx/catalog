@@ -1,7 +1,7 @@
 import { readLook } from '$lib/look';
 import { readSettings } from '$lib/server/settings';
-import { listCategories, countsByCategory, sharedCatalogCount, continueWatchingList, listProfiles } from '$lib/server/db/queries';
-import { currentProfile, onThisComputer } from '$lib/server/profile';
+import { listCategories, countsByCategory, sharedCatalogCount, listProfiles } from '$lib/server/db/queries';
+import { currentProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { discordAvailable, discordPreference } from '$lib/server/discordPresence';
 import { countNotes } from '$lib/server/db/notes';
 import { mangaReadingCount } from '$lib/server/mangaProgress';
@@ -35,11 +35,7 @@ function whoIsWatching(local: boolean) {
 export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies, url }) => {
 	// TV preview can select a different profile on the same device.
 	void url.pathname;
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	const local = onThisComputer(request.headers, address);
+	const local = onThisComputer({ request, getClientAddress });
 	const settings = readSettings();
 	const seen = cookies.get(WHATS_NEW_SEEN);
 	const updateCard = whatsNewCard(seen);
@@ -57,21 +53,19 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 
 	// The sidebar's tabs and their counts, as the library's own tabs have them.
 	const sideNav = settings.sideNav !== '0';
-	let sideTabs = null;
-	if (sideNav) {
-		const countByCategory = countsByCategory();
-		const watching = new Set(continueWatchingList().map((item) => `${item.title}:${item.type}`));
-		sideTabs = {
-			categories: listCategories(),
-			countByCategory,
-			total: Object.values(countByCategory).reduce((sum, n) => sum + n, 0),
-			noteCount: countNotes(),
-			mangaCount: mangaReadingCount(),
-			// Shared catalogs and online friends together: the people on the Friends tab.
-			friendCount: sharedCatalogCount() + (onlineConnected() ? (friendCountOf(currentProfile()) ?? 0) : 0),
-			watchingCount: watching.size
-		};
-	}
+	const notesAllowed = currentProfile() === MAIN_PROFILE;
+	const countByCategory = countsByCategory();
+	const sideTabs = sideNav
+		? {
+				categories: listCategories(),
+				countByCategory,
+				total: Object.values(countByCategory).reduce((sum, n) => sum + n, 0),
+				noteCount: notesAllowed ? countNotes() : 0,
+				mangaCount: mangaReadingCount(),
+				// Shared catalogs and online friends together: the people on the Friends tab.
+				friendCount: sharedCatalogCount() + (onlineConnected() ? (friendCountOf(currentProfile()) ?? 0) : 0)
+			}
+		: null;
 
 	// Online: who you are there, for the My profile button (id '' until the server has said).
 	const online = onlineConnected();
@@ -89,6 +83,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		// The status beside My profile (online, away, dnd, invisible).
 		onlineStatus: online ? statusOf(currentProfile()) : 'online',
 		sideTabs,
+		notesAllowed,
 		// No TMDB key: a banner says so (src/lib/TmdbBanner.svelte), as most pages need one.
 		tmdbMissing: !hasTmdbKey(),
 		accent: isHexColour(saved) ? saved : DEFAULT_ACCENT,

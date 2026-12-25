@@ -7,6 +7,7 @@
  */
 import { isWatched } from '$lib/constants';
 import { db } from './db/index';
+import { libraryTable } from './db/libraryTable';
 import { watchedExtras, skippedTitles, getOrderCache, saveOrderCache, myWatchOrders } from './db/queries';
 import { tmdbGet } from './metadata/tmdb';
 import { normalizeTitle } from './metadata/types';
@@ -199,7 +200,7 @@ type Base = Omit<ResolvedItem, 'entryId' | 'status' | 'released' | 'skipped'>;
 /** Adds what the library knows, then sorts into release order (undated last). */
 function finish(items: Base[]): ResolvedItem[] {
 	const owned = db
-		.prepare('SELECT id, title, year, status, source, source_id AS sourceId, last_season AS lastSeason FROM entries')
+		.prepare(`SELECT abs(id) AS id, title, year, status, source, source_id AS sourceId, last_season AS lastSeason FROM ${libraryTable()}`)
 		.all() as unknown as Owned[];
 	const bySource = new Map(owned.filter((e) => e.sourceId).map((e) => [`${e.source}:${e.sourceId}`, e]));
 	const byTitle = new Map(owned.map((e) => [`${normalizeTitle(e.title)}|${e.year ?? ''}`, e]));

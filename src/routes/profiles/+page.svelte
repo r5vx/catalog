@@ -34,7 +34,9 @@
 				problem = answer?.message ?? "Couldn't switch profiles.";
 				return;
 			}
-			await goto(data.next, { invalidateAll: true });
+			// (Someone else: opened afresh, or what this page keeps, like whispers and Live TV, would still be the last one's.)
+			if (id === data.playbackProfile) await goto(data.next, { invalidateAll: true });
+			else location.assign(data.next);
 		} catch {
 			problem = "Couldn't switch profiles.";
 		} finally {
@@ -51,9 +53,9 @@
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ action: 'add', name })
-		});
-		const answer = await resp.json().catch(() => null);
-		if (!resp.ok || typeof answer?.id !== 'number') {
+		}).catch(() => null);
+		const answer = await resp?.json().catch(() => null);
+		if (!resp?.ok || typeof answer?.id !== 'number') {
 			problem = answer?.message ?? "That profile couldn't be added.";
 			return;
 		}

@@ -38,8 +38,9 @@ type ChatAnswer = { messages: Message[]; last: number; history?: Message[]; unre
 const SHOWN_FOR = 7000;
 /**
  * How often to ask (owner, 2026-11-15: "ask less often"): every 15 s while talking (a message came
- * or went in the last 5 minutes, or the box is open), every 60 s when quiet, every 3 minutes while
- * Catalog is behind other windows, never while it's minimized. Coming back to it asks at once.
+ * or went in the last 5 minutes, or the box or the Messages page is open), every 60 s when quiet,
+ * every 3 minutes while Catalog is behind other windows, never while it's minimized. Coming back to it
+ * asks at once.
  */
 const ASK_TALKING = 15_000;
 const ASK_QUIET = 60_000;
@@ -59,8 +60,9 @@ function videoPlaying(): boolean {
 
 function askEvery(): number {
 	if (chat.live) return ASK_SAFETY;
-	if (chat.open || Date.now() - lastTalk < TALKING_FOR) return ASK_TALKING;
-	return document.hasFocus() || videoPlaying() ? ASK_QUIET : ASK_AWAY;
+	const looking = document.hasFocus() || videoPlaying();
+	if (chat.open || Date.now() - lastTalk < TALKING_FOR || (looking && location.pathname === '/messages')) return ASK_TALKING;
+	return looking ? ASK_QUIET : ASK_AWAY;
 }
 
 export const chat = $state({
@@ -386,8 +388,9 @@ export async function sendMessage(text: string, to: { room?: string; friend?: st
 	}
 }
 
-/** Whispers from `friend` up to `upto` were read (the Messages page). */
-export async function markRead(friend: string, upto: number): Promise<void> {
+/** Whispers from `friend` were read, up to `upto` (else every one that has come so far). */
+export async function markRead(friend: string, upto = chat.last): Promise<void> {
+	if (!upto) return;
 	try {
 		const response = await fetch('/api/online/c/messages/read', {
 			method: 'POST',

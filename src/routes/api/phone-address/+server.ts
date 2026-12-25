@@ -10,22 +10,14 @@ import type { RequestHandler } from './$types';
  * sign-in page), 'withCatalog' { on } has it connect whenever Catalog opens.
  */
 export const GET: RequestHandler = async ({ request, getClientAddress, url }) => {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	const local = onThisComputer(request.headers, address);
+	const local = onThisComputer({ request, getClientAddress });
 	if (local && url.searchParams.has('startup')) await tailscaleWithCatalog();
 	return json(await phoneAddress(local), { headers: { 'Cache-Control': 'no-store' } });
 };
 
 /** Only from the computer Catalog runs on: it changes that computer's Tailscale. */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	if (!onThisComputer(request.headers, address)) return error(403, 'Turn it on from the computer Catalog runs on');
+	if (!onThisComputer({ request, getClientAddress })) return error(403, 'Turn it on from the computer Catalog runs on');
 	const { action, on } = (await request.json().catch(() => ({}))) as { action?: string; on?: boolean };
 	if (action === 'install') return json(await installTailscale());
 	if (action === 'connect') return json(await connectTailscale());

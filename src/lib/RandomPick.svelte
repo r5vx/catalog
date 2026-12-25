@@ -6,6 +6,7 @@
 	import { watchHref } from '$lib/friendLinks';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { SearchResult } from '$lib/server/metadata/types';
+	import { addTitle, save } from '$lib/save.svelte';
 
 	/**
 	 * Browse → Random (owner, 2026-11-15: "more fun ... some lootbox ... it does like an opening
@@ -16,12 +17,12 @@
 	 * Want to watch, Completed, Open, or Roll again. Under the box: film, series, anime, or several
 	 * of them (each roll picks one of those on); really
 	 * random anime (any of TMDB's, not only popular ones; off unless turned on); leave out what's
-	 * in the library (on); only the genre Browse is showing. Those are kept in settings.
+	 * in the library (on). Those are kept in settings. The genre starts as the one Browse is showing.
 	 */
 	type Kind = 'movies' | 'tv' | 'anime' | 'comics';
 	type BrowsePick = { href: string; title: string; posterUrl: string | null; year?: number; kind?: string; overview?: string; externalRating?: number };
 	type Phase = 'idle' | 'shaking' | 'opening' | 'shown' | 'failed';
-	let { cat = '', genre = null, genreName = '', genreOptions = [] }: { cat?: string; genre?: number | null; genreName?: string; genreOptions?: { value: string; label: string }[] } = $props();
+	let { cat = '', genre = '', genres = [] }: { cat?: string; genre?: string; genres?: { value: string; label: string }[] } = $props();
 	const fixedKind = $derived(cat === 'actors' ? 'actors' : null);
 
 	const KINDS: { value: Kind; label: string }[] = [
@@ -39,12 +40,11 @@
 	/** No box to open: the pick comes straight out (the window's "Skip the box"). */
 	let quick = $state(false);
 	let leaveOutLibrary = $state(true);
-	let useGenre = $state(true);
 	let pickedGenre = $state('');
 	// (Raw: a $state object is a proxy, and `pick === found` below was never true, so it never settled.)
 	let pick = $state.raw<SearchResult | BrowsePick | null>(null);
 	let problem = $state('');
-	/** What it was added to the library as ('' not yet), or a problem doing so. */
+	/** What it was added to the library as ('' not yet). */
 	let added = $state('');
 	let adding = $state(false);
 	let crateEl = $state<HTMLButtonElement | null>(null);
@@ -87,11 +87,7 @@
 		deep = saved?.deep ?? false;
 		quick = saved?.quick ?? false;
 		leaveOutLibrary = !(saved?.library ?? false);
-		useGenre = true;
-		pickedGenre = cat === 'comics'
-			? (page.url.searchParams.get('genre') ?? '')
-			: (genre ? String(genre) : '');
-		newBoxColor();
+		pickedGenre = genre;
 		newBoxColor();
 		reset();
 		await tick();
@@ -121,7 +117,7 @@
 
 	function keep() {
 		saved = { kinds: [...kinds], deep, library: !leaveOutLibrary, quick };
-		void fetch('/api/browse/random', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(saved) }).catch(() => {});
+		void save('/api/browse/random', saved);
 	}
 
 	/** On or off; the last one on stays on (there has to be something to pick from). */
@@ -154,20 +150,16 @@
 		// One of the kinds on, each as likely as the others.
 		const kind = kinds[Math.floor(Math.random() * kinds.length)] ?? 'movies';
 		const params = new URLSearchParams({ kind: fixedKind ?? kind });
-		if (kind === 'comics') {
-			for (const key of ['q', 'genre', 'genres', 'xgenres', 'tags', 'xtags', 'status', 'from', 'to', 'year', 'sort']) {
+		// The manga tab's own filters count too (its genres until another one is picked here).
+		if (cat === 'comics' && kind === 'comics') {
+			for (const key of ['q', 'xgenres', 'tags', 'xtags', 'status', 'from', 'to', 'year', 'sort', ...(pickedGenre === genre ? ['genres'] : [])]) {
 				const value = page.url.searchParams.get(key);
 				if (value) params.set(key, value);
 			}
 			const type = page.url.searchParams.get('kind');
 			if (type) params.set('type', type);
-			if (pickedGenre) params.set('genre', pickedGenre);
-			else params.delete('genre');
-		} else if (pickedGenre) {
-			params.set('genre', pickedGenre);
-		} else if (genre && useGenre) {
-			params.set('genre', String(genre));
 		}
+		if (pickedGenre) params.set('genre', pickedGenre);
 		if (deep) params.set('deep', '1');
 		if (!leaveOutLibrary) params.set('library', '1');
 		const asked = fetch(`/api/browse/random?${params}`)
@@ -201,13 +193,9 @@
 	async function addAs(status: 'planned' | 'completed') {
 		if (!pick || 'href' in pick || adding) return;
 		adding = true;
-		const response = await fetch('/api/add', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ source: pick.source, sourceId: pick.sourceId, status })
-		}).catch(() => null);
+		const id = await addTitle(pick.source, pick.sourceId, status);
 		adding = false;
-		added = response?.ok ? (status === 'planned' ? t('Added to Want to watch') : t('Added as Completed')) : t("Couldn't add it");
+		if (id !== null) added = status === 'planned' ? t('Added to Want to watch') : t('Added as Completed');
 	}
 
 	function onKey(event: KeyboardEvent) {
@@ -359,19 +347,17 @@
 					{#if !fixedKind}
 					<label><input type="checkbox" bind:checked={leaveOutLibrary} onchange={keep} /> {t("Leave out what's in my library")}</label>
 					{/if}
-					{#if fixedKind !== 'actors' && genreOptions.length > 1}
+					{#if !fixedKind}
 						<div class="genre-pick">
 							<span>{t('Genre')}</span>
 							<SelectMenu
 								ariaLabel="Genre"
-								options={genreOptions}
+								options={genres}
 								value={pickedGenre}
 								direction="up"
 								onchange={(next) => (pickedGenre = next)}
 							/>
 						</div>
-					{:else if !fixedKind && genre && genreName}
-						<label><input type="checkbox" bind:checked={useGenre} /> {t('Only')} {genreName}</label>
 					{/if}
 				</div>
 			</div>

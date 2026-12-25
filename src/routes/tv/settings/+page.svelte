@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { tvBridge } from '$lib/tvFrameRate';
+	import { save } from '$lib/save.svelte';
 
 	/** The TV's settings: the normal layout instead, or a different computer. */
 	let onTvApp = $state(false);
@@ -16,12 +17,7 @@
 			sureAboutNormal = true;
 			return;
 		}
-		await fetch('/api/tv-layout', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ layout: 'full' })
-		});
-		window.location.href = '/';
+		if (await save('/api/tv-layout', { layout: 'full' })) window.location.href = '/';
 	}
 
 	/* The TV's refresh rate matched to each video's frame rate (TV app 1.7 and later, tvFrameRate.ts). */
@@ -54,7 +50,7 @@
 		</a>
 		<a href="/tv/profiles" class="option" data-tv-item data-tv-autofocus>
 			<strong>Profiles</strong>
-			<span>Everyone gets their own Continue Watching and My List.</span>
+			<span>Everyone gets their own Continue watching and Want to watch lists.</span>
 		</a>
 		<a href="/tv/settings/connect" class="option" data-tv-item>
 			<strong>Connect your computer</strong>
@@ -64,7 +60,7 @@
 		{#if frameRateKnown}
 			<button type="button" class="option" data-tv-item onclick={toggleFrameRate}>
 				<strong>Match frame rate: {frameRateOn ? 'On' : 'Off'}</strong>
-				<span>The TV matches each video's frame rate, so films don't judder. The screen goes dark for a moment when it switches.</span>
+				<span>The TV matches each video's frame rate, so movies don't judder. The screen goes dark for a moment when it switches.</span>
 			</button>
 		{/if}
 		<button type="button" class="option" data-tv-item onclick={normalLayout}>

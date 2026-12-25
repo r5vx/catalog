@@ -34,6 +34,8 @@ export const GET: RequestHandler = async ({ params, request }) => {
 
 	const size = statSync(path).size;
 	const headers: Record<string, string> = { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000', 'Accept-Ranges': 'bytes' };
+	// (An SVG is a page of its own when opened by itself, and could run code as one.)
+	if (type === 'image/svg+xml') headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 	const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
 	if (range && (range[1] || range[2])) {
 		let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));

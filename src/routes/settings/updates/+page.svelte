@@ -5,6 +5,8 @@
 	import SettingToggle from '$lib/SettingToggle.svelte';
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { settingsCache } from '$lib/settingsCache';
+	import { fullDate } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
 
@@ -57,12 +59,9 @@
 	}
 
 	async function setNight(on: boolean, hour: number) {
+		const before = night;
 		night = { ...night, on, hour };
-		await fetch('/api/update?action=night', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ on, hour })
-		});
+		if (!(await save('/api/update?action=night', { on, hour }))) night = before;
 	}
 
 	const hourName = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
@@ -70,7 +69,7 @@
 
 	async function setMuted(next: boolean) {
 		muted = next;
-		await fetch(`/api/update?action=${next ? 'mute' : 'unmute'}`, { method: 'POST' });
+		if (!(await save(`/api/update?action=${next ? 'mute' : 'unmute'}`))) muted = !next;
 	}
 
 	async function fixQuarantine() {
@@ -155,12 +154,12 @@
 		try {
 			const response = await fetch('/api/update', { method: 'POST' });
 			if (!response.ok) {
-				rebuild = { status: 'failed', percent: 0, label: '', message: 'Could not start.' };
+				rebuild = { status: 'failed', percent: 0, label: '', message: "Couldn't start." };
 				return;
 			}
 			poll();
 		} catch {
-			rebuild = { status: 'failed', percent: 0, label: '', message: 'Could not start.' };
+			rebuild = { status: 'failed', percent: 0, label: '', message: "Couldn't start." };
 		}
 	}
 
@@ -200,7 +199,7 @@
 				return 'Checking…';
 			case 'downloading':
 				if ((release.percent ?? 0) >= 100) return 'Verifying the update…';
-				if (downloadQuiet) return `Waiting for download progress (last reported: ${release.percent ?? 0}%)…`;
+				if (downloadQuiet) return `Still downloading, ${release.percent ?? 0}% so far…`;
 				const target = release.fullDownload ? 'the full update' : release.version ?? 'the update';
 				return (release.percent ?? 0) > 0
 					? `Downloading ${target} — ${release.percent}%`
@@ -211,11 +210,11 @@
 				return 'You have the latest version.';
 			case 'error':
 				if (release.message?.includes('latest-mac.yml'))
-					return 'Auto-updates are not available on Mac. Download new versions from the GitHub release page.';
+					return "Auto-updates aren't available on Mac. Download new versions from the GitHub release page.";
 				// With the reason (its first line): "Could not check" alone left nothing to go on (2026-11-08).
 				return release.message
-					? `Could not check for updates: ${release.message.split('\n')[0].slice(0, 160)}`
-					: 'Could not check for updates.';
+					? `Couldn't check for updates: ${release.message.split('\n')[0].slice(0, 160)}`
+					: "Couldn't check for updates.";
 			default:
 				return '';
 		}
@@ -315,7 +314,7 @@
 			<div class="setting-list">
 				<SettingToggle title="Tell me when an update is ready" hint="Show a subtle update badge when a new version is available." checked={!muted} onchange={(on) => setMuted(!on)} />
 				{#if night.available}
-					<SettingToggle title="Install updates automatically" hint="Catalog restarts at the chosen hour — or after 6 hours once idle for 30 minutes." checked={night.on} onchange={(on) => setNight(on, night.hour)} />
+					<SettingToggle title="Install updates automatically" hint="Catalog restarts at the hour you pick, once nothing has played for 30 minutes. An update that has waited 6 hours is installed at any hour." checked={night.on} onchange={(on) => setNight(on, night.hour)} />
 					{#if night.on}
 						<SettingRow indent title="Auto-update hour">
 							<SelectMenu align="right" ariaLabel="Auto-update hour" value={String(night.hour)} options={Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: hourName(h) }))} onchange={(next) => setNight(true, Number(next))} />
@@ -346,7 +345,7 @@
 			{#if quarantineStatus === 'done'}
 				<p class="msg good">Done — Catalog will open normally now.</p>
 			{:else if quarantineStatus === 'error'}
-				<p class="msg bad">Could not fix automatically. Open Terminal and run: <code>xattr -cr /Applications/Catalog.app</code></p>
+				<p class="msg bad">Couldn't fix it. Open Terminal and run: <code>xattr -cr /Applications/Catalog.app</code></p>
 			{:else}
 				<button type="button" class="btn" onclick={fixQuarantine}>Fix Mac quarantine</button>
 			{/if}
@@ -368,7 +367,7 @@
 							{#if rel.title}<span class="release-subtitle">{rel.title}</span>{/if}
 							{#if rel.version === data.appVersion}<span class="pill completed">Yours</span>{/if}
 						</span>
-						{#if rel.date}<span class="when faint tabular">{rel.date}</span>{/if}
+						{#if rel.date}<span class="when faint tabular">{fullDate(rel.date)}</span>{/if}
 					</button>
 					{#if open}
 						<ul class="change-list">

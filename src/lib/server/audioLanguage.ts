@@ -31,12 +31,6 @@ export function saveLanguagePrefs(prefs: Partial<LanguagePrefs>, profile = curre
 /** Catalog's own language is the audio preference; the English fallback comes next. */
 export const dubLanguage = (profile = currentProfile()): LanguageCode => languagePrefs(profile).app;
 
-/** Audio names in order to prefer: Catalog's language, then English (once if it is English). */
-export function preferredAudioLanguages(profile = currentProfile()): string[] {
-	const primary = audioLanguageName(dubLanguage(profile)) || 'English';
-	return primary === 'English' ? ['English'] : [primary, 'English'];
-}
-
 /** The dub language when Movy has copies in it (its dub servers), else ''. */
 export function audioLanguage(profile = currentProfile()): MovyDub | '' {
 	const dub = dubLanguage(profile);

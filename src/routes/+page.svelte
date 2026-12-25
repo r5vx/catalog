@@ -1,15 +1,16 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
-	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
+	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
+	import CardRemove from '$lib/CardRemove.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { withBack } from '$lib/back';
-	import ContinueCard from '$lib/ContinueCard.svelte';
-	import { STATUSES, statusLabel, sortBadge, KEPT_FILTERS } from '$lib/constants';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { KeptFromFriends } from '$lib/keptFromFriends.svelte';
+	import { STATUSES, statusLabel, sortBadge, isWatched, KEPT_FILTERS } from '$lib/constants';
 	import { whenText } from '$lib/airs';
-	import { hiddenMarks } from '$lib/hiddenTitles';
 	import SortPicker from '$lib/SortPicker.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 
@@ -23,6 +24,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { navigating, page } from '$app/state';
 	import { rememberLibrary } from '$lib/nav';
+	import { SearchBox } from '$lib/searchBox.svelte';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
 	import WrappedCard from '$lib/WrappedCard.svelte';
@@ -32,8 +34,10 @@
 	import OnlineFriends from '$lib/OnlineFriends.svelte';
 	import FriendsFeed from '$lib/FriendsFeed.svelte';
 	import { p } from '$lib/altText';
+	import { removeManga, removeTitle, saveAndShow } from '$lib/save.svelte';
 	import { canList, pickLists } from '$lib/listBox.svelte';
 	import { mangaListKeyFrom } from '$lib/lists';
+	import { playHref } from '$lib/tv/tiles';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -69,11 +73,11 @@
 	// it was cleared on purpose rather than left out.
 	const kept = (key: string) => (KEPT_FILTERS as readonly string[]).includes(key);
 
-	function setParam(key: string, value: string) {
+	function setParam(key: string, value: string, replaceState = false) {
 		const params = new URLSearchParams(window.location.search);
 		if (value || kept(key)) params.set(key, value);
 		else params.delete(key);
-		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
+		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true, replaceState });
 	}
 
 	/** Tag filters are multi-value, so they replace all `tag` params at once. */
@@ -85,23 +89,7 @@
 		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
 	}
 
-	// (Seeded from the page's data; the effect below brings it back in step after a search.)
-	// svelte-ignore state_referenced_locally
-	let searchValue = $state(data.filters.q || '');
-	let searchEl = $state<HTMLInputElement | null>(null);
-	let searchTimer: ReturnType<typeof setTimeout>;
-
-	function onSearch() {
-		clearTimeout(searchTimer);
-		searchTimer = setTimeout(() => setParam('q', searchValue), 200);
-	}
-
-	$effect(() => {
-		const q = data.filters.q || '';
-		if (searchEl && document.activeElement !== searchEl) {
-			searchValue = q;
-		}
-	});
+	const search = new SearchBox(() => data.filters.q, (words, carriesOn) => setParam('q', words, carriesOn));
 
 	// Keep the current view so other pages can send you back to it.
 	$effect(() => {
@@ -122,9 +110,6 @@
 	const hasSearchOrFilter = $derived(
 		Boolean(data.filters.q || data.filters.status || data.filters.tags.length > 0 || data.filters.yearFrom || data.filters.yearTo)
 	);
-	const isFiltered = $derived(
-		Boolean(hasSearchOrFilter || data.filters.cat)
-	);
 
 	/** The filters narrowing the library, in words ("Want to watch", "Comedy", "2010–2019"). */
 	const narrowedBy = $derived(
@@ -135,162 +120,58 @@
 		].filter(Boolean)
 	);
 
-	let dismissed = $state<Set<string>>(new Set());
+	const friends = new KeptFromFriends(() => data.hiddenTokens ?? []);
 
-	/** Where a Continue Watching card opens: the player at its place, or a sports replay itself. */
-	const resumeHref = (item: { title: string; type: string; season: number; episode: number; href?: string; releaseYear?: string }) =>
-		item.href ?? `/watch?title=${encodeURIComponent(item.title)}&type=${item.type}&auto=1${item.releaseYear ? `&year=${encodeURIComponent(item.releaseYear)}` : ''}${item.type === 'tv' ? `&resume_s=${item.season}&resume_e=${item.episode}` : ''}`;
-	const continueItems = $derived(
-		(data.continueWatching ?? [])
-			.filter((w) => w.title && !dismissed.has(`${w.title}:${w.type}`))
-			.filter((w, i, arr) => arr.findIndex(x => x.title === w.title && x.type === w.type) === i)
-	);
+	/* ------------------------------------------------------------ right-click menus */
 
-	/** The "New episode" mark goes; the show stays, at the new episode. */
-	async function dismissNew(title: string) {
-		await fetch('/api/watch/caught-up', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title, dismiss: true })
-		});
-		invalidateAll();
+	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	const openMenu = (e: MouseEvent, items: MenuItem[]) => (menu = { at: menuAt(e, items.length), items });
+
+	/** A card's page: the library's own for its owner, the title's for someone else's list. */
+	function cardHref(entry: typeof data.entries[0]): string {
+		const here = `${page.url.pathname}${page.url.search}`;
+		if ('link' in entry) return withBack(String(entry.link), here);
+		return data.ownList ? withBack(`/title/${entry.source}/${encodeURIComponent(entry.sourceId ?? '')}`, here) : `/entry/${entry.id}`;
+	}
+	type Card = typeof data.entries[0];
+	function entryMenu(e: MouseEvent, entry: Card) {
+		const manga = entry.id < 0;
+		const key = 'source' in entry && entry.source && entry.sourceId ? `${entry.source}:${entry.sourceId}` : undefined;
+		const listKey = manga ? mangaListKeyFrom('link' in entry ? String(entry.link) : '') : key;
+		const href = cardHref(entry);
+		const mark = (action: 'complete' | 'rewatch') => void saveAndShow('/api/entries', { id: entry.id, action }, 'PATCH');
+		const tmdb = entry.source === 'tmdb' ? (entry.sourceId ?? undefined) : undefined;
+		// (The box to pick a list in opens where the menu was.)
+		const at = { x: e.clientX, y: e.clientY };
+		const pick = () => pickLists({ key: listKey!, title: entry.title, year: entry.year, type: manga ? 'manga' : watchTypeOf(entry), poster: entry.posterUrl }, at);
+
+		openMenu(e, [
+			...(manga
+				? [
+						{ label: 'Continue reading', run: () => void goto(`${href}${href.includes('?') ? '&' : '?'}resume=1`) },
+						{ label: 'View details', run: () => void goto(href) },
+						'-' as const
+					]
+				: [
+						{ label: 'Watch', run: () => void goto(playHref(entry.title, watchTypeOf(entry), entry.year, undefined, undefined, false, tmdb)) },
+						data.ownList ? { label: 'View details', run: () => void goto(href) } : { label: 'Edit', run: () => void goto(`/entry/${entry.id}?edit=1`) },
+						'-' as const,
+						...(entry.status !== 'completed' ? [{ label: 'Mark completed', run: () => mark('complete') }] : []),
+						...(!data.ownList && isWatched(entry.status) ? [{ label: 'Rewatched +1', run: () => mark('rewatch') }] : [])
+					]),
+			...(canList(listKey) ? [{ label: 'Add to a list…', run: pick }] : []),
+			friends.line(entry.title, key),
+			'-',
+			{ label: 'Remove from library', danger: true, run: () => void remove(entry) }
+		]);
 	}
 
-	async function removeContinue(title: string, type: string) {
-		dismissed = new Set([...dismissed, `${title}:${type}`]);
-		// Hide only — deleting here wiped every episode's green tick for the show.
-		await fetch(`/api/watch/progress?title=${encodeURIComponent(title)}&type=${type}&hide=1`, { method: 'DELETE' });
-		// The sidebar's Continue Watching count, too.
-		invalidateAll();
-	}
-
-	async function markCompleted(entryId: number | null, title: string, type: string, posterUrl?: string | null) {
-		if (!entryId) {
-			const categorySlug = type === 'movie' ? 'movies' : 'tv';
-			const result = {
-				key: `manual:${title}`, source: 'tmdb' as const, sourceId: '',
-				title, altTitle: null, year: null, posterUrl: posterUrl || null,
-				overview: null, categorySlug, confident: true, kind: type === 'movie' ? 'Movie' : 'TV',
-				episodesTotal: null, runtimeMinutes: null, externalRating: null, externalVotes: null,
-				popularity: 0
-			};
-			const resp = await fetch('/api/entries', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ result, status: 'completed' })
-			});
-			if (resp.ok) removeContinue(title, type);
-			invalidateAll();
-			return;
-		}
-		await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: entryId, action: 'complete' })
-		});
-		removeContinue(title, type);
-	}
-
-	async function markRewatched(entryId: number, title: string, type: string) {
-		await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: entryId, action: 'rewatch' })
-		});
-		removeContinue(title, type);
-	}
-
-	/* --------------------------------------------------------------- watching context menu */
-
-	let cwCtx = $state<{ x: number; y: number; item: typeof continueItems[0] } | null>(null);
-
-	function onWatchingContext(e: MouseEvent, item: typeof continueItems[0]) {
-		e.preventDefault();
-		cwCtx = { x: e.clientX, y: e.clientY, item };
-	}
-
-	function closeCwCtx() { cwCtx = null; }
-
-	/* --------------------------------------------------------------- context menu */
-
-	let ctxMenu = $state<{ x: number; y: number; entry: typeof data.entries[0] } | null>(null);
-	let hiddenTokens = $state<string[]>([]);
-	$effect(() => {
-		hiddenTokens = data.hiddenTokens ?? [];
-	});
-	const isEntryHidden = (title: string, key?: string | null) => hiddenMarks(title, key).some((mark) => hiddenTokens.includes(mark));
-	async function toggleHideFromFriends(title: string, key?: string | null) {
-		const hidden = !isEntryHidden(title, key);
-		const marks = hiddenMarks(title, key);
-		hiddenTokens = [...hiddenTokens.filter((mark) => !marks.includes(mark)), ...(hidden ? marks : [])];
-		await fetch('/api/online', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'hideTitle', title, key: key ?? undefined, hidden })
-		}).catch(() => {});
-	}
-
-	function onEntryContext(e: MouseEvent, entry: typeof data.entries[0]) {
-		e.preventDefault();
-		ctxMenu = { x: e.clientX, y: e.clientY, entry };
-	}
-
-	function closeCtx() { ctxMenu = null; }
-
-	/** "Add to a list…": the box opens where the menu was. */
-	function addCtxToList(key: string) {
-		const { x, y, entry } = ctxMenu!;
-		pickLists({ key, title: entry.title, year: entry.year, type: entry.id < 0 ? 'manga' : watchTypeOf(entry), poster: entry.posterUrl }, { x, y });
-		closeCtx();
-	}
-
-	async function ctxMarkCompleted() {
-		if (!ctxMenu) return;
-		await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: ctxMenu.entry.id, action: 'complete' })
-		});
-		closeCtx();
-		invalidateAll();
-	}
-
-	async function ctxRewatch() {
-		if (!ctxMenu) return;
-		await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: ctxMenu.entry.id, action: 'rewatch' })
-		});
-		closeCtx();
-		invalidateAll();
-	}
-
-	async function ctxDelete() {
-		if (!ctxMenu) return;
-		await removeEntry(ctxMenu.entry.id);
-		closeCtx();
-	}
-
-	async function removeManga(title: string, series?: string) {
-		const response = await fetch('/api/manga', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title, series })
-		}).catch(() => null);
-		if (response?.ok) await invalidateAll();
-	}
-
-	async function removeEntry(id: number) {
-		await fetch('/api/entries', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id })
-		});
-		invalidateAll();
+	async function remove(entry: { id: number; title: string; series?: string }) {
+		if (await ('link' in entry ? removeManga(entry.title, entry.series) : removeTitle(entry.id, entry.title))) await invalidateAll();
 	}
 </script>
 
+<svelte:window onkeydown={search.slash} />
 <!-- Its own title: the window would otherwise keep the last page's (She-Hulk · Catalog after backing out). -->
 <svelte:head><title>{pm ? p('alt:Catalog') : 'Catalog'}</title></svelte:head>
 
@@ -312,83 +193,27 @@
 	countByCategory={data.countByCategory}
 	total={data.total}
 	noteCount={data.noteCount}
-	watchingCount={continueItems.length}
 	friendCount={data.friendCount}
 	active={data.filters.cat}
 	altMode={pm}
 />
 
-{#if data.filters.cat === 'watching'}
-	{#if continueItems.length === 0}
-		<div class="empty">
-			<h2>{pm ? p('alt:Nothing here yet') : 'Nothing here yet'}</h2>
-			<p class="muted">{pm ? p('alt:Start watching something and it will appear here.') : 'Start watching something and it will appear here.'}</p>
-		</div>
-	{:else}
-		<ul class="grid">
-			{#each continueItems as item (`${item.title}:${item.type}`)}
-				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-				<li class="watching-item" oncontextmenu={(e) => onWatchingContext(e, item)}>
-					<ContinueCard {item} href={resumeHref(item)} />
-					{#if item.newEpisode}
-						<div class="new-badge">
-							New episode
-							<button type="button" title="Dismiss" aria-label="Dismiss" onclick={() => dismissNew(item.title)}>&times;</button>
-						</div>
-					{/if}
-					<div class="watching-actions">
-						{#if item.type === 'replay' || item.needsRelease}
-							<!-- A sports replay: nothing to mark in the library. -->
-						{:else if item.entryId && item.entryStatus === 'completed'}
-							<button
-								type="button"
-								class="watching-action"
-								title="Rewatched +1"
-								onclick={() => markRewatched(item.entryId!, item.title, item.type)}
-							><Icon name="rotate-cw" size={16} /></button>
-						{:else}
-							<button
-								type="button"
-								class="watching-action"
-								title="Mark completed"
-								onclick={() => markCompleted(item.entryId, item.title, item.type, item.posterUrl)}
-							><Icon name="check" size={16} /></button>
-						{/if}
-						<button
-							type="button"
-							class="watching-action"
-							title="More options"
-							aria-label="More options"
-							onclick={(e) => onWatchingContext(e, item)}
-						>
-							<Icon name="more" size={12} />
-						</button>
-						<button
-							type="button"
-							class="watching-dismiss"
-							title="Remove"
-							onclick={() => removeContinue(item.title, item.type)}
-						>&times;</button>
-					</div>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-{:else if data.filters.cat === 'friends'}
+{#if data.filters.cat === 'friends'}
 	<OnlineFriends initial={data.friendsStart} />
 	{#if data.friendsStart?.online}<FriendsFeed start={data.friendsStart.activity} startSize={data.friendsStart.feedSize} startPeople={data.friendsStart.feedPeople} />{/if}
-	<FriendsView owned={new Set(data.ownedKeys)} ownedMap={data.ownedMap} altMode={pm} files={data.friendsStart?.files ?? null} />
+	<FriendsView mine={data.myTitles} altMode={pm} files={data.friendsStart?.files ?? null} />
 {:else}
 	<FillingIn />
 
-	<div class="toolbar">
+	<div class="filter-bar" class:two={!data.hasTags}>
 		<input
 			type="search"
 			id="search"
-			placeholder={pm ? p('alt:Search titles and notes…') : "Search titles and notes…"}
-			bind:this={searchEl}
-			bind:value={searchValue}
-			oninput={onSearch}
+			placeholder={data.ownList ? 'Search your library' : data.notesAllowed === false ? (pm ? p('Search titles') : 'Search titles') : pm ? p('alt:Search titles and notes…') : "Search titles and notes…"}
+			bind:this={search.box}
+			bind:value={search.text}
+			oninput={search.typed}
+			onkeydown={search.key}
 			aria-label={pm ? p('alt:Search your library') : "Search your library"}
 		/>
 
@@ -444,7 +269,7 @@
 				<a href="/browse" class="btn action-chip">Browse Catalog</a>
 			{:else}
 				<h2>{pm ? p('alt:Your library is empty') : 'Your library is empty'}</h2>
-				<p class="muted">{pm ? p('alt:Films, shows, anime, and manga you watch, read, or save will appear here.') : 'Films, shows, anime, and manga you watch, read, or save will appear here.'}</p>
+				<p class="muted">{pm ? p('alt:Movies, shows, anime, and manga you watch, read, or save will appear here.') : 'Movies, shows, anime, and manga you watch, read, or save will appear here.'}</p>
 				<a href="/browse" class="btn action-chip">{pm ? p('alt:Browse Catalog') : 'Browse Catalog'}</a>
 			{/if}
 		</div>
@@ -452,25 +277,19 @@
 		<ul class="grid">
 			{#each entriesShown as entry (entry.id)}
 				{@const sorted = sortBadge(entry, data.filters.sort)}
-				<!-- A profile's own list (a phone, someone other than the owner): its cards open the title's
-				     page, and the owner's edit and remove aren't offered. -->
-				<li class="has-more" oncontextmenu={(e) => (data.ownList ? undefined : onEntryContext(e, entry))}>
-					<a href={'link' in entry ? withBack(String(entry.link), `${page.url.pathname}${page.url.search}`) : `/entry/${entry.id}`} class="card">
+				<li class="has-more" oncontextmenu={(e) => entryMenu(e, entry)}>
+					<a href={cardHref(entry)} class="card">
 						<div class="poster">
 							{#if entry.posterUrl}
 								<img src={entry.posterUrl} srcset={posterSrcset(entry.posterUrl)} sizes={POSTER_SIZES} alt="" loading="lazy" />
 							{:else}
-								<span class="poster-fallback" aria-hidden="true">{entry.categoryEmoji}</span>
+								<PosterPlaceholder title={entry.title} />
 							{/if}
-							{#if !data.ownList}
-								<MoreButton onopen={(e) => onEntryContext(e, entry)} top={entry.favorite ? 30 : 6} />
-							{/if}
+							<MoreButton onopen={(e) => entryMenu(e, entry)} top={entry.favorite ? 30 : 6} />
 							{#if entry.favorite}
 								<span class="fav" title="Favorite" aria-label="Favorite"><Icon name="star" size="1em" filled /></span>
 							{/if}
-							{#if !data.ownList}
-						<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); if ('link' in entry) removeManga(entry.title, (entry as { series?: string }).series); else removeEntry(entry.id); }}>&times;</button>
-							{/if}
+							<CardRemove onremove={() => remove(entry)} />
 						</div>
 
 						<div class="meta">
@@ -483,7 +302,7 @@
 							<!-- What it's sorted by, then its status: both tags on one row. -->
 							<div class="badges">
 								{#if sorted}
-									<span class="sorted tabular">{sorted}</span>
+									<span class="sorted tabular">{#if data.filters.sort === 'rating'}<Icon name="star" size="1em" filled inline />&nbsp;{/if}{sorted}</span>
 								{/if}
 								<!-- Caught up, with the next episode announced: when it airs instead. -->
 								{#if entry.nextAir}
@@ -501,115 +320,12 @@
 	{/if}
 {/if}
 
-{#if ctxMenu}
-	{@const isMangaEntry = ctxMenu.entry.id < 0}
-	{@const entryKey = 'source' in ctxMenu.entry && ctxMenu.entry.source && ctxMenu.entry.sourceId ? `${ctxMenu.entry.source}:${ctxMenu.entry.sourceId}` : undefined}
-	{@const entryHidden = isEntryHidden(ctxMenu.entry.title, entryKey)}
-	{@const listKey = isMangaEntry ? mangaListKeyFrom('link' in ctxMenu.entry ? String(ctxMenu.entry.link) : '') : entryKey}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
-	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
-		{#if isMangaEntry}
-			{@const mangaLink = 'link' in ctxMenu!.entry ? withBack(String(ctxMenu!.entry.link), `${page.url.pathname}${page.url.search}`) : `/manga/${encodeURIComponent(ctxMenu!.entry.title)}`}
-			<button type="button" onclick={() => { goto(mangaLink + (mangaLink.includes('?') ? '&' : '?') + 'resume=1'); closeCtx(); }}>
-				Continue reading
-			</button>
-			<button type="button" onclick={() => { goto(mangaLink); closeCtx(); }}>
-				View details
-			</button>
-			<hr />
-			{#if canList(listKey)}<button type="button" onclick={() => addCtxToList(listKey)}>Add to a list…</button>{/if}
-			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
-				{entryHidden ? 'Show to friends' : 'Hide from friends'}
-			</button>
-			<hr />
-				<button type="button" class="ctx-danger" onclick={() => { removeManga(ctxMenu!.entry.title, (ctxMenu!.entry as { series?: string }).series); closeCtx(); }}>
-				Remove from library
-			</button>
-		{:else}
-			<button type="button" onclick={() => { const e = ctxMenu!.entry; const t = watchTypeOf(e); goto(`/watch?title=${encodeURIComponent(e.title)}&type=${t}${e.year ? `&year=${e.year}` : ''}&auto=1`); closeCtx(); }}>
-				{pm ? p('Watch') : 'Watch'}
-			</button>
-			<button type="button" onclick={() => { goto(`/entry/${ctxMenu!.entry.id}?edit=1`); closeCtx(); }}>
-				{pm ? p('Edit') : 'Edit'}
-			</button>
-			<hr />
-			{#if ctxMenu.entry.status !== 'completed'}
-				<button type="button" onclick={ctxMarkCompleted}>
-					{pm ? p('Mark completed') : 'Mark completed'}
-				</button>
-			{/if}
-			<button type="button" onclick={ctxRewatch}>
-				{pm ? p('Rewatched +1') : 'Rewatched +1'}
-			</button>
-			{#if canList(listKey)}<button type="button" onclick={() => addCtxToList(listKey)}>Add to a list…</button>{/if}
-			<button type="button" onclick={() => { toggleHideFromFriends(ctxMenu!.entry.title, entryKey); closeCtx(); }}>
-				{entryHidden ? 'Show to friends' : 'Hide from friends'}
-			</button>
-			<hr />
-			<button type="button" class="ctx-danger" onclick={ctxDelete}>
-				{pm ? p('Remove from library') : 'Remove from library'}
-			</button>
-		{/if}
-	</div>
-{/if}
-
-{#if cwCtx}
-	{@const cwHidden = isEntryHidden(cwCtx.item.title)}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
-	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
-		<button type="button" onclick={() => { goto(resumeHref(cwCtx!.item)); closeCwCtx(); }}>
-			{cwCtx.item.needsRelease ? 'Choose release' : pm ? p('Resume') : 'Resume'}
-		</button>
-		<button type="button" onclick={() => { toggleHideFromFriends(cwCtx!.item.title); closeCwCtx(); }}>
-			{cwHidden ? 'Show to friends' : 'Hide from friends'}
-		</button>
-		<hr />
-		{#if cwCtx.item.type === 'replay' || cwCtx.item.needsRelease}
-			<!-- A sports replay: nothing to mark in the library. -->
-		{:else if cwCtx.item.entryId && cwCtx.item.entryStatus === 'completed'}
-			<button type="button" onclick={() => { markRewatched(cwCtx!.item.entryId!, cwCtx!.item.title, cwCtx!.item.type); closeCwCtx(); }}>
-				{pm ? p('Rewatched +1') : 'Rewatched +1'}
-			</button>
-		{:else}
-			<button type="button" onclick={() => { markCompleted(cwCtx!.item.entryId, cwCtx!.item.title, cwCtx!.item.type, cwCtx!.item.posterUrl); closeCwCtx(); }}>
-				{pm ? p('Mark completed') : 'Mark completed'}
-			</button>
-		{/if}
-		{#if cwCtx.item.entryId}
-			<button type="button" onclick={() => { goto(`/entry/${cwCtx!.item.entryId}`); closeCwCtx(); }}>
-				{pm ? p('View details') : 'View details'}
-			</button>
-		{:else if cwCtx.item.type !== 'replay'}
-			<button type="button" onclick={() => { goto(`/browse?q=${encodeURIComponent(cwCtx!.item.title)}`); closeCwCtx(); }}>
-				View details
-			</button>
-		{/if}
-		<hr />
-		<button type="button" class="ctx-danger" onclick={() => { removeContinue(cwCtx!.item.title, cwCtx!.item.type); closeCwCtx(); }}>
-			{pm ? p('Remove') : 'Remove'}
-		</button>
-	</div>
-{/if}
+{#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 
 <style>
 	.wrapped-here { margin-bottom: 22px; }
 
-	.count {
-		font-size: var(--text-sm);
-	}
-
-	.count-breakdown {
-		opacity: 0.7;
-	}
-
-
-
-
-
-
-.narrowed {
+	.narrowed {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
@@ -621,39 +337,6 @@
 
 	.narrowed a {
 		color: var(--accent);
-	}
-
-	.toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-		margin-bottom: 24px;
-	}
-
-	.toolbar :global(.chips) {
-		order: 99;
-		margin-bottom: 0;
-	}
-
-	.toolbar input {
-		flex: 1 1 220px;
-		min-width: 0;
-	}
-
-	@media (max-width: 560px) {
-		.toolbar input {
-			flex-basis: 100%;
-		}
-		/* Filter as wide as its word; the status and the order share the rest of the row. */
-		.toolbar > :global(.select-menu),
-		.toolbar > :global(.select-menu + .wrap) {
-			flex: 1 1 28%;
-			min-width: 0;
-		}
-		.toolbar > :global(.select-menu .dropdown-trigger),
-		.toolbar > :global(.select-menu + .wrap .dropdown-trigger) {
-			width: 100%;
-		}
 	}
 
 	.grid {
@@ -713,11 +396,6 @@
 		display: block;
 	}
 
-	.poster-fallback {
-		font-size: 2rem;
-		opacity: 0.4;
-	}
-
 	.fav {
 		position: absolute;
 		top: 6px;
@@ -726,29 +404,6 @@
 		font-size: var(--text-md);
 		text-shadow: 0 1px 3px rgb(0 0 0 / 45%);
 	}
-
-	.hover-remove {
-		position: absolute;
-		top: 6px;
-		left: 6px;
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		border: none;
-		background: rgba(0,0,0,0.65);
-		color: #fff;
-		font-size: var(--text-lg);
-		line-height: 1;
-		display: grid;
-		place-items: center;
-		cursor: pointer;
-		opacity: 0;
-		transition: opacity 0.12s ease;
-		z-index: 2;
-	}
-
-	li:hover .hover-remove { opacity: 1; }
-	.hover-remove:hover { background: var(--danger); }
 
 	.meta {
 		display: flex;
@@ -789,34 +444,6 @@
 		min-width: 0;
 	}
 
-	.waiting {
-		font-size: var(--text-2xs);
-		font-weight: 600;
-		padding: 2px 6px;
-		border-radius: var(--radius-sm);
-		background: var(--good-bg);
-		color: var(--good);
-		border: 1px solid var(--good);
-	}
-
-	.rating.mine {
-		background: var(--accent-bg);
-		color: var(--accent);
-		border-color: var(--accent);
-	}
-
-	.rating,
-	.rewatch,
-	.sorted {
-		font-size: var(--text-2xs);
-		font-weight: 600;
-		padding: 2px 6px;
-		border-radius: var(--radius-sm);
-		background: var(--sunk);
-		color: var(--ink-soft);
-		border: 1px solid var(--rule);
-	}
-
 	/* Both tags always share one row: their text shrinks with a narrower card (never bigger
 	   than usual), so the longest pair, "Sep 28, 2026" and "Want to watch", always fits. */
 	.badges .pill {
@@ -828,9 +455,11 @@
 
 	/* The value you sorted on leads, so the column reads down the page. */
 	.sorted {
+		border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+		border-radius: var(--radius-sm);
 		background: var(--accent-bg);
 		color: var(--accent);
-		border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+		font-weight: 600;
 		flex: none;
 		font-size: min(0.66rem, calc(6.6cqi - 2px));
 		padding: 1px 4px;
@@ -838,6 +467,30 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		min-width: 0;
+	}
+
+	/* A phone's cards: no capitals and hardly any room around the words, so the words themselves can be
+	   bigger and still share the row. */
+	@container (max-width: 150px) {
+		.badges {
+			gap: 3px;
+		}
+
+		.badges .pill,
+		.sorted {
+			font-size: calc((100cqi - 19px) / 13.8);
+			padding: 1px 3px;
+			letter-spacing: 0;
+		}
+
+		.badges .pill {
+			display: block;
+			flex: 0 1 auto;
+			min-width: 0;
+			text-transform: none;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
 	}
 
 	.empty {
@@ -857,77 +510,6 @@
 
 	.empty .btn {
 		margin-top: 8px;
-	}
-
-	.watching-item {
-		position: relative;
-	}
-
-	/* A new episode came out of a show that was caught up. */
-	.new-badge {
-		position: absolute;
-		top: 6px;
-		left: 6px;
-		z-index: 1;
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		padding: 2px 4px 2px 8px;
-		border-radius: 999px;
-		background: var(--accent);
-		color: var(--accent-ink);
-		font-size: var(--text-2xs);
-		font-weight: 700;
-	}
-
-	.new-badge button {
-		border: none;
-		background: none;
-		color: inherit;
-		font-size: var(--text-md);
-		line-height: 1;
-		padding: 0 3px;
-		cursor: pointer;
-		opacity: 0.75;
-	}
-
-	.new-badge button:hover {
-		opacity: 1;
-	}
-
-	.watching-actions {
-		position: absolute;
-		top: 4px;
-		right: 4px;
-		display: flex;
-		gap: 4px;
-		z-index: 1;
-		opacity: 0;
-		transition: opacity 0.15s ease;
-	}
-
-	.watching-item:hover .watching-actions {
-		opacity: 1;
-	}
-
-	.watching-dismiss,
-	.watching-action {
-		background: rgb(0 0 0 / 55%);
-		border: none;
-		color: #fff;
-		font-size: var(--text-md);
-		cursor: pointer;
-		padding: 2px 7px;
-		line-height: 1;
-		border-radius: 50%;
-	}
-
-	.watching-dismiss:hover {
-		background: var(--danger);
-	}
-
-	.watching-action:hover {
-		background: var(--accent);
 	}
 
 </style>

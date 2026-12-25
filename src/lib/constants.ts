@@ -1,3 +1,4 @@
+import { shortDate } from './dates';
 import { money } from './format';
 
 /** Watch states. Change the labels here and they change everywhere in the app. */
@@ -10,6 +11,11 @@ export const STATUSES = [
 	{ value: 'paused', label: 'On hold' },
 	{ value: 'dropped', label: 'Dropped' }
 ] as const;
+
+/** The statuses a title can have: a film has no episodes still to come, so it's never Caught up. */
+export const statusesFor = (film: boolean) => STATUSES.filter((s) => !film || s.value !== 'caught_up');
+/** Those something can be added as: nobody rewatches what they haven't added yet. */
+export const statusesToAdd = (film: boolean) => statusesFor(film).filter((s) => s.value !== 'rewatching');
 
 /** Library choices that are remembered between visits (see the library's page.server.ts). */
 export const KEPT_FILTERS = ['status', 'sort', 'tag', 'yearFrom', 'yearTo'] as const;
@@ -24,12 +30,17 @@ export const WATCHED_STATUSES = ['completed', 'rewatching', 'caught_up'] as cons
 export const isWatched = (status: string | null | undefined) => (WATCHED_STATUSES as readonly string[]).includes(status ?? '');
 /** The same, for SQL: `status IN ${WATCHED_SQL}`. */
 export const WATCHED_SQL = `(${WATCHED_STATUSES.map((s) => `'${s}'`).join(', ')})`;
+/** The TV's and the Roku's library by one of its filters: "Watched" takes in Rewatching and Caught up too. */
+export const hasStatus = (item: { status: string }, wanted: string) => !wanted || (wanted === 'completed' ? isWatched(item.status) : item.status === wanted);
 
 /** `manga`: what's read says so. */
 export const statusLabel = (value: string, manga = false) =>
 	manga && value === 'watching' ? 'Reading'
 		: manga && value === 'planned' ? 'Want to read'
 		: (STATUSES.find((s) => s.value === value)?.label ?? value);
+
+/** What a manga can be added as, in reading words. */
+export const MANGA_STATUSES = statusesToAdd(false).map(({ value }) => ({ value, label: statusLabel(value, true) }));
 
 /**
  * How the library can be ordered. `column` maps to a real database column, and
@@ -86,17 +97,10 @@ type Sortable = {
 	finishedOn?: string | null;
 };
 
-// Made once: making one for every card was half the time a library of 500 took to open (2026-12-12).
-const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+// (Made once: making one for every card was half the time a library of 500 took to open, 2026-12-12.)
 const COUNT_FORMAT = new Intl.NumberFormat();
 
-const shortDate = (value: string | null | undefined) => {
-	if (!value) return null;
-	// (A day with no time, like the one it was finished on, is that day here. Read as it stands it's midnight in
-	// London, still the day before in America: sorted by Recently finished, every card was a day early.)
-	const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
-	return Number.isNaN(date.getTime()) ? null : DAY_FORMAT.format(date);
-};
+const dayOf = (value: string | null | undefined) => (value && shortDate(value)) || null;
 
 /** "2h 46m" reads faster than "166 min" for anything over an hour. */
 export const runtime = (minutes: number | null | undefined) => {
@@ -129,13 +133,13 @@ export function sortBadge(entry: Sortable, sort: string): string | null {
 		case 'votes':
 			return entry.externalVotes ? `${COUNT_FORMAT.format(entry.externalVotes)} votes` : null;
 		case 'recent':
-			return shortDate(entry.createdAt);
+			return dayOf(entry.createdAt);
 		case 'updated':
-			return shortDate(entry.updatedAt);
+			return dayOf(entry.updatedAt);
 		case 'finished':
-			return shortDate(entry.finishedOn);
+			return dayOf(entry.finishedOn);
 		case 'rating':
-			return entry.rating == null ? null : `★ ${entry.rating.toFixed(1)}`;
+			return entry.rating == null ? null : entry.rating.toFixed(1);
 		case 'public':
 			return entry.externalRating == null ? null : entry.externalRating.toFixed(1);
 		case 'rewatches':

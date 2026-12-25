@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 
 const source = readFileSync('src/lib/server/youtubeWall.ts', 'utf8')
-	.replace(/^import .*;\n/gm, '').replace(/export /g, '');
+	.replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 const code = ts.transpileModule(source, {
 	compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
 }).outputText;

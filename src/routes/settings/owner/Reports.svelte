@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { settingsCache } from '$lib/settingsCache';
+	import { clock, dayAndTime } from '$lib/dates';
 
 	/*
 	 * Problem reports Catalogs sent by themselves (stops to load, errors, subtitles that didn't
@@ -19,7 +20,6 @@
 	let openBody = $state('');
 
 	const kindName: Record<string, string> = { stop: 'Stopped to load', subtitles: "Subtitles didn't match", error: 'Error' };
-	const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 	async function load(silent = false) {
 		if (!silent) looking = true;
@@ -79,7 +79,7 @@
 	<div class="bar">
 		<button type="button" class="btn" onclick={() => void load(false)} disabled={looking}>{looking ? 'Looking…' : 'Look again'}</button>
 		{#if waiting.length}<button type="button" class="btn" onclick={() => markReviewed(waiting, true)}>Mark all reviewed</button>{/if}
-		{#if lookedAt && !looking}<span class="faint small">Looked at {new Date(lookedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>{/if}
+		{#if lookedAt && !looking}<span class="faint small">Looked at {clock(lookedAt)}</span>{/if}
 	</div>
 	{#if problem}<p class="msg bad">{problem}</p>{/if}
 	{#if !reports.length && !problem && !looking}<p class="faint">No reports.</p>{/if}
@@ -90,7 +90,7 @@
 				<span class="num tabular">#{report.id}</span>
 				<span class="what">
 					<strong>{report.title || 'A video'}</strong>
-					<span class="faint small">{kindName[report.kind] ?? report.kind} · {report.houseName || 'a computer'} · {when(report.created)}</span>
+					<span class="faint small">{kindName[report.kind] ?? report.kind} · {report.houseName || 'a computer'} · {dayAndTime(report.created)}</span>
 				</span>
 			</button>
 			<span class="actions">

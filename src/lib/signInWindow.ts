@@ -1,3 +1,6 @@
+/** Whether a Febbox sign-in from here reaches Catalog: only the desktop app sees its own window's; a phone's or TV's browser keeps it to itself. */
+export const canSignInHere = () => typeof navigator !== 'undefined' && /Electron\//.test(navigator.userAgent);
+
 /** How the app's Febbox sign-in window went, as the app tells the server (api/watch/save-token). */
 export type SignInOutcome = { at: number; result: string; name: string };
 

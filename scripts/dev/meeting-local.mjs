@@ -2,7 +2,7 @@
 // file standing in for Cloudflare D1. The Bell (live socket) is left out: env.BELL is undefined, so
 // /v1/push answers 404 and Catalog falls back to asking now and then.
 // Usage: node scripts/dev/meeting-local.mjs <repo> <db file in the scratchpad> <port, e.g. 8787>
-// Join code LOCALTEST, owner key "localadmin-key-for-testing-only" (header X-Catalog-Admin).
+// Join code LOCALTEST (or CATALOG_JOIN_CODE), owner key "localadmin-key-for-testing-only" (header X-Catalog-Admin).
 // Point a library copy at it with scripts/dev/meeting-local-prep.mjs <copy> http://127.0.0.1:8787
 // (drops the copy's real online keys first). Never point the real library or the real server here.
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,7 @@ const [repo, dbFile, port = '8787'] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url));
 
 const fresh = !existsSync(dbFile);
-const sqlite = new DatabaseSync(dbFile);
+const sqlite = new DatabaseSync(dbFile, { timeout: 10_000 });
 if (fresh) sqlite.exec(readFileSync(join(repo, 'cloud/schema.sql'), 'utf8'));
 
 const plain = (v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v === undefined ? null : v);
@@ -75,7 +75,7 @@ const copy = join(here, 'worker-under-test.mjs');
 writeFileSync(copy, src);
 const worker = (await import(pathToFileURL(copy).href + '?t=' + Date.now())).default;
 
-const env = { DB, JOIN_CODE: 'LOCALTEST', ADMIN_KEY: 'localadmin-key-for-testing-only' };
+const env = { DB, JOIN_CODE: process.env.CATALOG_JOIN_CODE ?? 'LOCALTEST', ADMIN_KEY: 'localadmin-key-for-testing-only' };
 const ctx = { waitUntil: (p) => Promise.resolve(p).catch((e) => console.error('[waitUntil]', e?.message)), passThroughOnException() {} };
 
 createServer(async (req, res) => {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
 	import Chevron from '$lib/Chevron.svelte';
-	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
+	import { brokenLogos, readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { onMount, untrack } from 'svelte';
 	import { largeHomeBackdrop } from '$lib/homeBackdrop';
 	import type { HomeHeroSize } from '$lib/homeSections';
@@ -63,7 +63,6 @@
 	$effect(() => {
 		inPlace = featured?.key;
 	});
-	let failedLogo = $state<string>();
 	function moveTo(index: number) {
 		shown = (index + hero.length) % hero.length;
 		manualMove += 1;
@@ -117,8 +116,8 @@
 				{@const logo = art[featured.key]?.logo}
 				<div class="featured">
 					<a class="hero-title-link" href={featured.infoHref ?? featured.href}>
-						{#if homeLogos && logo && logo !== failedLogo}
-							<img class="hero-logo" src={logo} alt={featured.title} data-logo-wait use:readableLogo={{ src: logo, over: 'dark' }} onerror={() => failedLogo = logo} />
+						{#if homeLogos && logo && !brokenLogos.has(logo)}
+							<img class="hero-logo" src={logo} alt={featured.title} data-logo-wait use:readableLogo={{ src: logo, over: 'dark' }} />
 						{:else}
 							<h1 data-no-translate>{featured.title}</h1>
 						{/if}
@@ -158,14 +157,15 @@
 		</div>
 		<div class="slide-dots">
 			{#each hero as item, i (item.key)}
-				<button type="button" class:on={i === current} aria-current={i === current ? 'true' : undefined} aria-label="Show {item.title}" onclick={() => moveTo(i)}></button>
+				<button type="button" class:on={i === current} aria-current={i === current ? 'true' : undefined} aria-label={item.title} data-no-translate onclick={() => moveTo(i)}></button>
 			{/each}
 		</div>
 	{/if}
 </section>
 
 <style>
-	.hero { grid-area: 2 / 1 / 3 / -1; }
+	/* (On a phone Home has two rows above it: back, your picture and Add; then the sections.) */
+	.hero { grid-area: 3 / 1 / 4 / -1; }
 	.slide-arrows {
 		position: absolute;
 		right: clamp(24px, 3.2vw, 48px);

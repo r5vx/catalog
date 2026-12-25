@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
+	import Icon from '$lib/Icon.svelte';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { page } from '$app/state';
 	import { p } from '$lib/altText';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
@@ -11,8 +12,10 @@
 	import ListCard from '$lib/ListCard.svelte';
 	import SendList from '$lib/SendList.svelte';
 	import type { ListCardInfo } from '$lib/lists';
+	import { save, saveAndShow } from '$lib/save.svelte';
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
+	import { hasEveryWord } from '$lib/searchKey';
 
 	type Hit = { id: string; name: string; kind: 'list' | 'collection'; posterUrl: string | null; count: number | null; finished?: boolean };
 
@@ -41,8 +44,7 @@
 	}
 
 	/** Your own watch lists whose name has every word typed. */
-	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
-	const matches = (name: string) => words.every((w) => name.toLowerCase().includes(w));
+	const matches = (name: string) => hasEveryWord(name, query);
 
 	let searchEl = $state<HTMLInputElement | null>(null);
 
@@ -62,22 +64,12 @@
 	}
 
 	async function add(hit: Hit) {
-		await fetch('/api/orders', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: hit.id, name: hit.name })
-		});
-		goto(`/orders/${hit.id}`);
+		if (await save('/api/orders', { id: hit.id, name: hit.name })) goto(`/orders/${hit.id}`);
 	}
 
 	async function remove(id: string) {
 		removed = [...removed, id];
-		await fetch('/api/orders', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id })
-		});
-		invalidateAll();
+		if (!(await saveAndShow('/api/orders', { id }, 'DELETE'))) removed = removed.filter((one) => one !== id);
 	}
 
 	/* ------------------------------------------------ your own lists, and friends' */
@@ -108,17 +100,15 @@
 		listMenu = { at: menuAt(e, items.length), items };
 	}
 	async function deleteList(list: ListCardInfo) {
-		const yes = await confirmAction({ title: `Delete “${list.name}”?`, message: 'The titles stay in your library. Only the list goes.', confirmLabel: 'Delete list' });
+		const yes = await confirmAction({ title: `Delete “${list.name}”?`, message: 'The titles stay in your library. Only the list is deleted.', confirmLabel: 'Delete list' });
 		if (!yes) return;
-		await fetch(`/api/lists/${list.id}`, { method: 'DELETE' });
-		invalidateAll();
+		await saveAndShow(`/api/lists/${list.id}`, {}, 'DELETE');
 	}
 	async function share(shared: boolean) {
 		if (!sending) return;
 		const { id } = sending;
 		sending = { ...sending, shared };
-		await fetch(`/api/lists/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shared }) }).catch(() => null);
-		invalidateAll();
+		if (!(await saveAndShow(`/api/lists/${id}`, { shared }, 'PATCH')) && sending) sending = { ...sending, shared: !shared };
 	}
 
 	let menu = $state<{ x: number; y: number; id: string } | null>(null);
@@ -144,7 +134,6 @@
 	countByCategory={data.countByCategory}
 	total={data.total}
 	noteCount={data.noteCount}
-	watchingCount={data.watchingCount}
 	friendCount={data.friendCount}
 	active="orders"
 	altMode={pm}
@@ -159,9 +148,9 @@
 		bind:value={query}
 		oninput={onQuery}
 	/>
-	<a href="/lists/new" class="btn action-chip">+ New list</a>
+	<a href="/lists/new" class="btn action-chip"><Icon name="plus" size={15} /> New list</a>
 	<button type="button" class="btn action-chip" onclick={toggleAdd}>
-		{adding ? 'Done' : '+ Add franchise'}
+		{#if adding}Done{:else}<Icon name="plus" size={15} /> Add franchise{/if}
 	</button>
 </div>
 
@@ -183,13 +172,13 @@
 						<button type="button" class="hit" class:mine onclick={() => (mine ? goto(`/orders/${hit.id}`) : add(hit))}>
 							<div class="hit-poster">
 								{#if hit.posterUrl}<img src={hit.posterUrl} alt="" loading="lazy" />{/if}
-								<span class="hit-action">{mine ? 'Open' : '+ Add'}</span>
-								{#if hit.finished}<span class="hit-added">Finished</span>
+								<span class="hit-action">{#if mine}Open{:else}<Icon name="plus" size="1.1em" /> Add{/if}</span>
+								{#if hit.finished}<span class="hit-added">Completed</span>
 								{:else if mine}<span class="hit-added">Added</span>{/if}
 							</div>
 							<span class="hit-name">{hit.name}</span>
 							<span class="faint small">
-								{hit.kind === 'list' ? 'Films and series' : 'Films'}{hit.count ? ` · ${hit.count}` : ''}
+								{hit.kind === 'list' ? 'Movies and shows' : 'Movies'}{hit.count ? ` · ${hit.count}` : ''}
 							</span>
 						</button>
 					</li>
@@ -220,8 +209,8 @@
 			<h2>No lists yet</h2>
 			<p class="muted">Make your own from any titles, or add a franchise to see it in release order, and what's next.</p>
 			<div class="empty-buttons">
-				<a href="/lists/new" class="btn btn-primary">+ New list</a>
-				<button type="button" class="btn action-chip" onclick={toggleAdd}>+ Add franchise</button>
+				<a href="/lists/new" class="btn btn-primary"><Icon name="plus" size={15} /> New list</a>
+				<button type="button" class="btn action-chip" onclick={toggleAdd}><Icon name="plus" size={15} /> Add franchise</button>
 			</div>
 		</div>
 	{/if}
@@ -250,13 +239,13 @@
 							{/if}
 							<MoreButton onopen={(e) => onCardMenu(e, f.id)} />
 							{#if f.finished}
-								<span class="pct finished">Finished</span>
+								<span class="pct finished">Completed</span>
 							{:else}
 								<span class="pct tabular">{f.released ? Math.round((f.watched / f.released) * 100) : 0}%</span>
 							{/if}
 						</div>
 						<div class="info">
-							<h2>{f.name}</h2>
+							<h2 data-no-translate>{f.name}</h2>
 							<p class="progress-text tabular"><strong>{f.watched}</strong> of {f.released} watched</p>
 							<div class="bar"><div class="fill" style:width="{f.released ? (f.watched / f.released) * 100 : 0}%"></div></div>
 							{#if f.upNext}
@@ -265,7 +254,7 @@
 									<span data-no-translate>{f.upNext.title}</span>{f.upNext.season ? ` · Season ${f.upNext.season}` : ''}
 								</p>
 							{:else if f.released}
-								<p class="next done">{f.finished ? 'Finished' : 'All caught up'}</p>
+								<p class="next done">{f.finished ? 'Completed' : 'All caught up'}</p>
 							{/if}
 						</div>
 					</a>
@@ -421,8 +410,10 @@
 	.hit-action {
 		position: absolute;
 		inset: 0;
-		display: grid;
-		place-items: center;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
 		background: rgb(0 0 0 / 55%);
 		color: #fff;
 		font-weight: 700;
@@ -433,6 +424,21 @@
 	.hit:hover .hit-action,
 	.hit:focus-visible .hit-action {
 		opacity: 1;
+	}
+
+	/* A touch screen can't hover: a small "Add" in the corner, so it's clear what a tap does. */
+	@media (hover: none) {
+		.hit-action {
+			inset: 6px 6px auto auto;
+			padding: 3px 9px;
+			border-radius: 999px;
+			font-size: var(--text-2xs);
+			opacity: 1;
+		}
+
+		.mine .hit-action {
+			display: none;
+		}
 	}
 
 	.hit-added {

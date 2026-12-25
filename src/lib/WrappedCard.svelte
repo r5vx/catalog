@@ -5,6 +5,7 @@
 	 * this year; Settings → Personalization → Home brings it back. `tv`: the TV screens' tile.
 	 */
 	import { invalidateAll } from '$app/navigation';
+	import Icon from '$lib/Icon.svelte';
 	import { spread, type WrappedOffer } from '$lib/wrapped';
 
 	let { offer, tv = false }: { offer: WrappedOffer; tv?: boolean } = $props();
@@ -31,7 +32,7 @@
 			<span class="cut" aria-hidden="true">{offer.year}</span>
 			<span class="words"><strong>Wrapped</strong>{#if !tv}<span class="view">View</span>{/if}</span>
 		</a>
-		{#if !tv}<button type="button" class="off" title="Hide" aria-label="Hide" onclick={hide}>&times;</button>{/if}
+		{#if !tv}<button type="button" class="off" title="Hide" aria-label="Hide" onclick={hide}><Icon name="x" size={18} /></button>{/if}
 	</section>
 {/if}
 
@@ -121,8 +122,9 @@
 		border-radius: 50%;
 		background: rgb(10 11 15 / 62%);
 		color: rgb(255 255 255 / 80%);
-		font-size: var(--text-xl);
-		line-height: 1;
+		display: grid;
+		place-items: center;
+		padding: 0;
 		cursor: pointer;
 	}
 	.off:hover { background: rgb(10 11 15 / 90%); color: #fff; }

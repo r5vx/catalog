@@ -89,7 +89,7 @@ export function startRebuild(): boolean {
 			status: 'failed',
 			percent: 0,
 			label: '',
-			message: 'Could not start the build. Is Node installed?'
+			message: "Couldn't start the build. Is Node installed?"
 		};
 	});
 

@@ -33,7 +33,7 @@
 		/** Your own list: takes a title out. */
 		onremove?: (item: ListedTitle) => void;
 		/** A title went to Want to watch (or couldn't). */
-		onadded?: (item: ListedTitle, ok: boolean) => void;
+		onadded?: (item: ListedTitle) => void;
 	} = $props();
 
 	const here = $derived(page.url.pathname + page.url.search);
@@ -102,7 +102,7 @@
 				? { label: 'Start reading', run: () => goto(withBack(`${mangaPage(item)}${mangaPage(item).includes('?') ? '&' : '?'}read=1`, here)) }
 				: { label: 'Watch', run: () => goto(watchHref(item)) },
 			{ label: 'View details', run: () => goto(pageOf(item)) },
-			...(item.status ? [] : [{ label: manga(item) ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item, ok)) }]),
+			...(item.status ? [] : [{ label: manga(item) ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => ok && onadded?.(item)) }]),
 			...addToListItem(item, spot)
 		];
 		if (onorder && items.length > 1) {
@@ -129,7 +129,7 @@
 			ondragend={end}
 			oncontextmenu={(e) => open(e, item)}
 		>
-			<a href={pageOf(item)} draggable="false" title={item.title}>
+			<a href={pageOf(item)} draggable="false">
 				<span class="cover">
 					{#if item.poster}
 						<img src={item.poster} srcset={posterSrcset(item.poster)} sizes={POSTER_SIZES} alt="" loading="lazy" draggable="false" referrerpolicy={manga(item) ? 'no-referrer' : undefined} />
@@ -141,7 +141,7 @@
 						<span class="seen-mark" role="img" aria-label={manga(item) ? 'Read' : 'Watched'}><Icon name="check" /></span>
 					{/if}
 				</span>
-				<span class="name" data-no-translate>{item.title}</span>
+				<span class="name" title={item.title} data-no-translate>{item.title}</span>
 				<span class="meta faint">{[item.year, said(item)].filter(Boolean).join(' · ')}</span>
 			</a>
 			<MoreButton onopen={(e) => open(e, item)} />

@@ -94,6 +94,7 @@ export function notAGame(row: Pick<SportsReplay, 'uploadTitle' | 'sport' | 'seco
 	const t = row.uploadTitle;
 	if (/\bvertical\b/i.test(t)) return true;
 	if (/\bgame previews?\b|\bpreviews?\b|\bpredictions?\b|\bpre-?(?:game|match|race|show)\b|\bpost-?(?:game|match|race|show)\b|\bwhat to watch\b/i.test(t) && !FULL_GAME.test(t)) return true;
+	if (/\bmini-?movie\b|\b(?:series|day) highlights\b/i.test(t)) return true;
 	if (/\beverything (?:that )?happened\b|\bin review\b|\bwrap-?up\b/i.test(t) || (/\brecap\b/i.test(t) && !FULL_GAME.test(t))) return true;
 	if (/\bpodcast\b|\bpress conference\b|\bmedia (?:briefing|day)\b|\binterview\b|\bdebate\b|\breaction\b|\bwatch ?(?:along|party)\b|\bdraft\b|\bdocumentary\b|\bvlog\b|\bpod\b/i.test(t)) return true;
 	if (/\bfull show\b/i.test(t) && !EVENT_SHOWS.has(row.sport)) return true;

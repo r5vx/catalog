@@ -47,7 +47,7 @@
 					share = ep?.shareKey || share;
 				}
 				// (Through the computer's own downloads: the next episode's sound is fetched ahead anyway, once.)
-				link = await fetch(`/api/watch/stream?share_key=${share}&fid=${fid}&ahead=1`)
+				link = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${fid}&ahead=1`)
 					.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : {}))
 					.then((r: { url?: string }) => r.url ?? '');
 			}

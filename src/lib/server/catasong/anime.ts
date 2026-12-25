@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dbPath } from '../db';
-import { anilistResting, anilistSaidWait } from '../metadata/anilistNodes';
+import { anilistResting, askAniList } from '../metadata/anilistNodes';
 import { sameShowByName, showRoots } from '../metadata/franchise';
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { getOrderCache, saveOrderCache, libraryAnime } from '../db/queries';
@@ -72,7 +72,6 @@ type Pool = { shows: Show[]; themes: Theme[]; page: number; done: boolean; ids?:
 
 const KEEP = 14 * 24 * 60 * 60 * 1000;
 const MINE_KEEP = 24 * 60 * 60 * 1000;
-const ANILIST = 'https://graphql.anilist.co';
 const THEMES = 'https://rs.animethemes.moe/graphql';
 const AUDIO = 'https://a.animethemes.moe/';
 /** AnimeThemes asks for a User-Agent. A plain name, nothing that says whose Catalog it is (as music.ts). */
@@ -101,31 +100,15 @@ type BrowseShow = Show & { popularRelative?: boolean };
 
 /** One page of shows, or null when AniList can't be asked right now. */
 async function showsPage(page: number, ids?: number[], popularity?: number): Promise<BrowseShow[] | null> {
-	if (anilistResting()) return null;
-	try {
-		const response = await fetch(ANILIST, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: SHOWS_QUERY, variables: { page, ids, popularity, niche: popularity !== undefined } }),
-			signal: AbortSignal.timeout(10_000)
-		});
-		if (response.status === 429) {
-			anilistSaidWait(response);
-			return null;
-		}
-		if (!response.ok) return null;
-		const payload = (await response.json()) as { data?: { Page?: { media?: AniListShow[] } } };
-		return (payload.data?.Page?.media ?? []).map((m) => ({
-			id: m.id,
-			english: m.title.english,
-			romaji: m.title.romaji ?? m.title.english ?? '',
-			cover: m.coverImage.large,
-			year: m.seasonYear,
-			popularRelative: m.relations?.edges.some(e => ['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE'].includes(e.relationType) && (e.node.popularity ?? 0) >= NICHE_MAX)
-		}));
-	} catch {
-		return null;
-	}
+	const answer = await askAniList<{ Page?: { media?: AniListShow[] } }>(SHOWS_QUERY, { page, ids, popularity, niche: popularity !== undefined });
+	return answer && (answer.Page?.media ?? []).map((m) => ({
+		id: m.id,
+		english: m.title.english,
+		romaji: m.title.romaji ?? m.title.english ?? '',
+		cover: m.coverImage.large,
+		year: m.seasonYear,
+		popularRelative: m.relations?.edges.some(e => ['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE'].includes(e.relationType) && (e.node.popularity ?? 0) >= NICHE_MAX)
+	}));
 }
 
 const THEMES_QUERY = (ids: number[]) => `
@@ -217,39 +200,23 @@ let matched: Record<string, Show | 0> | undefined;
  */
 async function matchOnAniList(batch: { key: string; title: string; year: number | null }[]): Promise<boolean> {
 	if (batch.length === 0) return true;
-	if (anilistResting()) return false;
 	const query = `query (${batch.map((_, n) => `$s${n}: String`).join(', ')}) { ${batch
 		.map(
 			(_, n) =>
 				`m${n}: Page(perPage: 3) { media(search: $s${n}, type: ANIME, isAdult: false) { id title { romaji english } coverImage { large } seasonYear } }`
 		)
 		.join(' ')} }`;
-	const variables = Object.fromEntries(batch.map((a, n) => [`s${n}`, a.title]));
-	try {
-		const response = await fetch(ANILIST, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query, variables }),
-			signal: AbortSignal.timeout(10_000)
-		});
-		if (response.status === 429) {
-			anilistSaidWait(response);
-			return false;
-		}
-		if (!response.ok) return false;
-		const payload = (await response.json()) as { data?: Record<string, { media: AniListShow[] }> };
-		batch.forEach((a, n) => {
-			const found = payload.data?.[`m${n}`]?.media ?? [];
-			const near = found.find((m) => a.year && m.seasonYear && Math.abs(m.seasonYear - a.year) <= 1) ?? found[0];
-			matched![a.key] = near
-				? { id: near.id, english: near.title.english, romaji: near.title.romaji ?? near.title.english ?? a.title, cover: near.coverImage.large, year: near.seasonYear }
-				: 0;
-		});
-		saveOrderCache(MATCH_KEY, matched, Date.now());
-		return true;
-	} catch {
-		return false;
-	}
+	const answer = await askAniList<Record<string, { media: AniListShow[] }>>(query, Object.fromEntries(batch.map((a, n) => [`s${n}`, a.title])));
+	if (!answer) return false;
+	batch.forEach((a, n) => {
+		const found = answer[`m${n}`]?.media ?? [];
+		const near = found.find((m) => a.year && m.seasonYear && Math.abs(m.seasonYear - a.year) <= 1) ?? found[0];
+		matched![a.key] = near
+			? { id: near.id, english: near.title.english, romaji: near.title.romaji ?? near.title.english ?? a.title, cover: near.coverImage.large, year: near.seasonYear }
+			: 0;
+	});
+	saveOrderCache(MATCH_KEY, matched, Date.now());
+	return true;
 }
 
 /**

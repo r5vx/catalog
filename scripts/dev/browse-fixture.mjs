@@ -1,4 +1,4 @@
-// Offline provider fixture for browse-check.mjs.
+// Made-up answers in place of TMDB's and AniList's, loaded in front of the server by browse-test.mjs.
 const fetchLocal = globalThis.fetch;
 const movie = (id, title) => ({
 	id, title, media_type: 'movie', release_date: '2016-06-01', vote_count: 420,

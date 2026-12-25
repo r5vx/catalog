@@ -6,8 +6,9 @@
 	 */
 	import { page } from '$app/state';
 	import { STATUSES } from '$lib/constants';
+	import BackLink from '$lib/BackLink.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { groupMatches, matchListBatches, type ImportRow, type ListItem, type ListSite } from '$lib/listImport';
-	import type { SearchResult } from '$lib/server/metadata/types';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -18,8 +19,8 @@
 		{ id: 'mal', name: 'MyAnimeList', by: 'user', what: 'Anime', help: 'Your username on MyAnimeList. The list needs to be public (it is unless you changed it).' },
 		{ id: 'anilist', name: 'AniList', by: 'user', what: 'Anime', help: 'Your username on AniList. The list needs to be public.' },
 		{ id: 'kitsu', name: 'Kitsu', by: 'user', what: 'Anime', help: 'Your username on Kitsu.' },
-		{ id: 'letterboxd', name: 'Letterboxd', by: 'file', what: 'Films', help: "On Letterboxd: Settings → Import & Export → Export your data. Open the file it gives you and pick ratings.csv (or watched.csv for everything, rated or not)." },
-		{ id: 'imdb', name: 'IMDb', by: 'file', what: 'Films and shows', help: 'On IMDb: Your ratings → the three dots → Export. Pick the file it gives you.' }
+		{ id: 'letterboxd', name: 'Letterboxd', by: 'file', what: 'Movies', help: "On Letterboxd: Settings → Import & Export → Export your data. Open the file it gives you and pick ratings.csv (or watched.csv for everything, rated or not)." },
+		{ id: 'imdb', name: 'IMDb', by: 'file', what: 'Movies and shows', help: 'On IMDb: Your ratings → the three dots → Export. Pick the file it gives you.' }
 	];
 
 	let site = $state<Site | null>(null);
@@ -136,7 +137,7 @@
 
 <svelte:head><title>Import from another site · Catalog</title></svelte:head>
 
-<a href="/entry/new" class="back faint">&larr; Add</a>
+<BackLink href="/entry/new">Add</BackLink>
 <h1>Import from another site</h1>
 
 {#if !data.tmdbEnabled}
@@ -144,7 +145,11 @@
 {/if}
 
 {#if stage === 'pick' || stage === 'loading'}
-	<p class="muted lede">Everything you've marked on another site comes into your library: what you finished, what you're watching, what you want to watch, and your scores.</p>
+	<p class="muted lede">
+		{data.keepsRatings
+			? "Everything you've marked on another site comes into your library: what you finished, what you're watching, what you want to watch, and your scores."
+			: "Everything you've marked on another site comes into your library: what you finished, what you're watching and what you want to watch."}
+	</p>
 	<div class="sites" role="radiogroup" aria-label="Which site">
 		{#each SITES as s (s.id)}
 			<button type="button" class="site" class:on={site?.id === s.id} role="radio" aria-checked={site?.id === s.id} onclick={() => pickSite(s)}>
@@ -216,11 +221,12 @@
 					<div class="thumb">{#if option.posterUrl}<img src={option.posterUrl} alt="" loading="lazy" />{/if}</div>
 					<div class="what">
 						{#if row.options.length > 1 && tab === 'add'}
-							<select bind:value={row.selected} aria-label="Which title this is">
-								{#each row.options as o (o.key)}
-									<option value={o.key}>{o.title} ({o.year ?? '?'}, {o.kind})</option>
-								{/each}
-							</select>
+							<SelectMenu
+								ariaLabel="Which title this is"
+								value={row.selected}
+								options={row.options.map((o) => ({ value: o.key, label: `${o.title} (${o.year ?? '?'}, ${o.kind})`, plain: true }))}
+								onchange={(next) => (row.selected = next)}
+							/>
 						{:else}
 							<strong>{option.title}</strong> <span class="faint">{option.year ?? ''}</span>
 						{/if}
@@ -231,7 +237,7 @@
 					<div class="facts">
 						<span class="chip">{statusLabel(row.status)}</span>
 						{#if row.lastSeason && row.lastEpisode && row.status !== 'completed'}<span class="faint tabular">S{row.lastSeason} E{row.lastEpisode}</span>{/if}
-						{#if row.rating !== null}<span class="faint tabular">{rated(row.rating)}</span>{/if}
+						{#if row.rating !== null && data.keepsRatings}<span class="faint tabular">{rated(row.rating)}</span>{/if}
 					</div>
 				</li>
 			{/each}
@@ -250,12 +256,6 @@
 {/if}
 
 <style>
-	.back {
-		display: inline-block;
-		font-size: var(--text-sm);
-		margin-bottom: 14px;
-	}
-
 	h1 {
 		font-size: clamp(1.6rem, 4vw, 2.2rem);
 		margin-bottom: 8px;
@@ -443,10 +443,10 @@
 		min-width: 0;
 	}
 
-	.what select {
-		max-width: 420px;
+	.what :global(.select-trigger) {
+		max-width: min(420px, 100%);
 		font-size: var(--text-md);
-		padding: 4px 6px;
+		padding: 4px 8px;
 	}
 
 	.from {

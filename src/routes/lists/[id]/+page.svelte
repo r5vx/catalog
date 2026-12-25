@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import BackLink from '$lib/BackLink.svelte';
 	import { afterNavigate, beforeNavigate, goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
@@ -227,7 +228,7 @@
 	}
 
 	async function remove() {
-		const yes = await confirmAction({ title: `Delete “${list.name || UNNAMED}”?`, message: 'The titles stay in your library. Only the list goes.', confirmLabel: 'Delete list' });
+		const yes = await confirmAction({ title: `Delete “${list.name || UNNAMED}”?`, message: 'The titles stay in your library. Only the list is deleted.', confirmLabel: 'Delete list' });
 		if (!yes) return;
 		await line;
 		const { ok, answer } = await ask(`/api/lists/${id}`, 'DELETE', {});
@@ -249,7 +250,7 @@
 
 <BackToTop />
 
-<a href="/orders" class="back faint">&larr; Watch list</a>
+<BackLink href="/orders">Watch list</BackLink>
 
 {#snippet edit()}
 	<input
@@ -287,7 +288,7 @@
 		{#if making}
 			<button type="button" class="btn btn-primary" onclick={done}>Done</button>
 		{:else}
-			<button type="button" class="btn btn-primary" onclick={() => openToChange('search')}>+ Add titles</button>
+			<button type="button" class="btn btn-primary" onclick={() => openToChange('search')}><Icon name="plus" size={15} /> Add titles</button>
 		{/if}
 		<button type="button" class="btn" disabled={!titles.length} onclick={openSend}>{@render plane()}Send to friends</button>
 		{#if !making}<button type="button" class="btn" onclick={() => openToChange('name')}>Edit</button>{/if}
@@ -325,7 +326,7 @@
 			{numbers}
 			onorder={canMove ? reorder : undefined}
 			onremove={takeOut}
-			onadded={(_item, ok) => (ok ? void invalidate('catalog:lists') : (note = FAILED))}
+			onadded={() => void invalidate('catalog:lists')}
 		/>
 	{:else}
 		<p class="muted">You've watched everything in this list.</p>
@@ -334,7 +335,7 @@
 	<div class="nothing">
 		<h2>Nothing in it yet</h2>
 		<p class="muted">Search here, or use Add to a list on any title's page or right-click menu.</p>
-		<button type="button" class="btn btn-primary" onclick={() => openToChange('search')}>+ Add titles</button>
+		<button type="button" class="btn btn-primary" onclick={() => openToChange('search')}><Icon name="plus" size={15} /> Add titles</button>
 	</div>
 {/if}
 
@@ -348,12 +349,6 @@
 {#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 
 <style>
-	.back {
-		display: inline-block;
-		margin-bottom: 10px;
-		font-size: var(--text-sm);
-	}
-
 	/* The name and the words, typed right where they show. */
 	.name-box,
 	.about-box {

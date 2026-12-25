@@ -39,7 +39,7 @@
 	}
 
 	async function streamFor(file: File, share: string): Promise<string> {
-		const resp = await fetch(`/api/watch/stream?share_key=${file.shareKey || share}&fid=${file.fid}`);
+		const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(file.shareKey || share)}&fid=${file.fid}`);
 		return resp.ok ? ((await resp.json()).url ?? '') : '';
 	}
 

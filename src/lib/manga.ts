@@ -31,6 +31,8 @@ export const mangaTags = [
 	'Full Color', 'Long Strip', 'Seinen', 'Shounen', 'Shoujo', 'Josei',
 	"Boys' Love", 'Yuri'
 ] as const;
+/** A tag's name on the page: AniList's own, except where it means something else here. */
+export const mangaTagName = (tag: string) => ({ Football: 'Soccer', Space: 'Outer space' } as Record<string, string>)[tag] ?? tag;
 export const mangaKinds = { JP: 'Manga', KR: 'Manhwa', CN: 'Manhua', TW: 'Manhua' } as const;
 export const mangaStatuses = { RELEASING: 'Ongoing', FINISHED: 'Completed', HIATUS: 'On hiatus', CANCELLED: 'Cancelled', NOT_YET_RELEASED: 'Upcoming' } as const;
 export const mangaSorts = { popular: 'All-time popular', trending: 'Trending', latest: 'Newest releases', title: 'Title A–Z', rating: 'Highest rated' } as const;
@@ -111,6 +113,10 @@ export function mangaChapterLabel(number: number | null, title?: string) {
 	const name = title?.replace(/^(?:ch\.|chapter)\s*\d+(?:\.\d+)?(?:\s*[·:\-]\s*|\s+|$)/i, '').trim();
 	return name && name !== label ? label + ' · ' + name : label;
 }
+
+/** Whether the newest chapter read is its last one (AniList counts them once a manga has ended). Being caught up isn't enough: more may come. */
+export const readToTheEnd = (newest: { chapter: string; finished: number } | undefined, chapters?: number) =>
+	Boolean(newest?.finished && chapters && newest.chapter.startsWith('number:') && Number(newest.chapter.slice(7)) >= chapters);
 
 export function groupMangaTitles(results: MangaTitle[]) {
 	const groups: MangaTitle[][] = [];

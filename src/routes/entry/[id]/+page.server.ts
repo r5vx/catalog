@@ -6,17 +6,19 @@ import {
 	deleteEntry,
 	saveOverview,
 	saveFacts,
-	clearScoreStamp
+	clearScoreStamp,
+	profileTitle
 } from '$lib/server/db/queries';
 import { castForEntry, setCast } from '$lib/server/db/people';
 import { tagsForEntry, setTags } from '$lib/server/db/tags';
 import { fetchDetails } from '$lib/server/metadata/details';
+import { localizedTitle } from '$lib/server/metadata/localized';
 import { searchAll } from '$lib/server/metadata';
 import { omdbConfigured } from '$lib/server/metadata/omdb';
 import { parseEntryForm } from '$lib/server/form';
 import { markEpisodesUpTo } from '$lib/server/episodesReached';
 import { error, fail, redirect } from '@sveltejs/kit';
-import { safeBack } from '$lib/back';
+import { safeBack, withBack } from '$lib/back';
 import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { nextAirOf } from '$lib/server/nextAirs';
@@ -24,7 +26,7 @@ import { homeBackdropFor } from '$lib/server/thisWeek';
 import { extrasAnswered } from '$lib/server/extrasSeen';
 import { playsAsFilm } from '$lib/watchType';
 import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
-import { currentProfile } from '$lib/server/profile';
+import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import type { PageServerLoad, Actions } from './$types';
 
 const verifiedSources = new Set<number>();
@@ -65,9 +67,21 @@ async function verifySource(entry: { id: number; title: string; year: number | n
 }
 
 
+/** These pages are the owner's: what's on someone else's own list has the title's page for its own. */
+const ownersOnly = () => {
+	if (currentProfile() !== MAIN_PROFILE) error(403, 'Not on this profile');
+};
+
 export const load: PageServerLoad = async ({ params, url }) => {
+	if (currentProfile() !== MAIN_PROFILE) {
+		const theirs = profileTitle(Number(params.id));
+		if (!theirs) error(404, "That entry doesn't exist.");
+		const its = `/title/${theirs.source}/${encodeURIComponent(theirs.sourceId)}`;
+		const back = safeBack(url.searchParams.get('back'));
+		redirect(303, back ? withBack(its, back) : its);
+	}
 	const entry = getEntry(Number(params.id));
-	if (!entry) error(404, 'That entry does not exist.');
+	if (!entry) error(404, "That entry doesn't exist.");
 	// "More like this" starts now, while the page loads.
 	if (entry.sourceId) startMoreLikeThis(entry.source, entry.sourceId, entry.title);
 	const categories = listCategories();
@@ -84,6 +98,10 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const initialHeroArt = heroKey
 		? await Promise.race([heroArtWork, new Promise<null>((r) => setTimeout(() => r(null), 80).unref?.())])
 		: null;
+
+	// The description in the profile's language (Settings → Language), only to show: the library keeps its own.
+	const localWork = entry.sourceId ? localizedTitle(entry.source, entry.sourceId, entry.overview).then((local) => local?.overview ?? null, () => null) : Promise.resolve(null);
+	const localNow = await Promise.race([localWork, new Promise<undefined>((r) => setTimeout(() => r(undefined), 80).unref?.())]);
 
 	const isAnime = entry.source === 'anilist' || cat?.slug === 'anime';
 	const mangaSource = isAnime
@@ -102,10 +120,14 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		showHideButton: onlineSwitches().hideButton,
 		// "Seen all of it?" was answered (src/lib/SeenAllOfIt.svelte).
 		extrasAnswered: extrasAnswered(entry.id),
-		// A caught-up show's next episode as last asked of TMDB (nextAirs.ts), over the stored one.
-		entry: { ...entry, nextAirDate: nextAirOf(entry.title, entry.year)?.date ?? entry.nextAirDate },
+		entry,
+		/** The day the next episode of a caught-up show airs, as last asked of TMDB. */
+		nextAir: nextAirOf(entry.title, entry.year)?.date ?? null,
 		heroBackdrop: initialHeroArt?.url ?? null,
 		titleLogo: initialHeroArt?.logo ?? null,
+		localOverview: localNow ?? null,
+		/** That description when it came too late to be in the page. */
+		lateOverview: localNow === undefined ? localWork : null,
 		heroArt: initialHeroArt ? Promise.resolve(initialHeroArt) : heroArtWork,
 		categories,
 		cast: castForEntry(entry.id),
@@ -121,6 +143,7 @@ export const actions: Actions = {
 	 * save themselves at the top of the page (QuickEdit), so this never writes over them.
 	 */
 	details: async ({ request, params }) => {
+		ownersOnly();
 		const form = await request.formData();
 		const { error: problem, values } = parseEntryForm(form);
 
@@ -140,8 +163,9 @@ export const actions: Actions = {
 	 * short cast list until it's asked again.
 	 */
 	refresh: async ({ params }) => {
+		ownersOnly();
 		const entry = getEntry(Number(params.id));
-		if (!entry) error(404, 'That entry does not exist.');
+		if (!entry) error(404, "That entry doesn't exist.");
 
 		if (!entry.sourceId) {
 			return fail(400, { error: 'Nothing to refresh — this one was added by hand.' });
@@ -162,7 +186,7 @@ export const actions: Actions = {
 		}
 
 		if (!details.title) {
-			return fail(400, { error: 'Could not reach the database. Try again in a minute.' });
+			return fail(400, { error: "Couldn't reach the database. Try again in a minute." });
 		}
 
 		if (details.overview) saveOverview(entry.id, details.overview);
@@ -181,6 +205,7 @@ export const actions: Actions = {
 	},
 
 	delete: async ({ params }) => {
+		ownersOnly();
 		deleteEntry(Number(params.id));
 		redirect(303, '/?library=1');
 	}

@@ -1,15 +1,16 @@
 <script lang="ts">
-	import { readableLogo, readLogosAhead } from '$lib/readableLogo';
+	import Icon from '$lib/Icon.svelte';
+	import { brokenLogos, readableLogo, readLogosAhead } from '$lib/readableLogo';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { mixWeekly } from '$lib/mixWeekly';
 	import { isHomeHeroMode, type HomeHeroMode } from '$lib/homeSections';
 	import TvRow from '$lib/tv/TvRow.svelte';
 	import TvCard from '$lib/tv/TvCard.svelte';
 	import WrappedCard from '$lib/WrappedCard.svelte';
 	import { fromContinue, type Tile } from '$lib/tv/tiles';
-	import { relativeDay } from '$lib/relativeDay';
+	import { relativeDay, shortDay } from '$lib/dates';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -17,7 +18,7 @@
 	type Item = List['items'][number];
 	type Name = 'watchList' | 'yours' | 'soon' | 'popular' | 'anime' | 'streaming' | 'cinemas' | 'shows';
 	const sections: { key: Name; label: string }[] = [
-		{ key: 'watchList', label: 'From your watch list' },
+		{ key: 'watchList', label: 'From your Want to watch list' },
 		{ key: 'yours', label: 'Updates' },
 		{ key: 'soon', label: 'Coming up' },
 		{ key: 'popular', label: 'Popular right now' },
@@ -29,8 +30,8 @@
 	let lists = $state<Partial<Record<Name, List>>>({});
 	let selected = $state<string | null>(null);
 	let continueTiles = $state<Tile[]>([]);
-	let heroBackdrops = $state<Record<string, string | null | undefined>>(data.initialHeroBackdrops ?? {});
-	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
+	let heroBackdrops = $state<Record<string, string | null | undefined>>(untrack(() => data.initialHeroBackdrops ?? {}));
+	let heroLogos = $state<Record<string, string | undefined>>(untrack(() => data.initialHeroLogos ?? {}));
 	const homeHero = $derived<HomeHeroMode>(isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all');
 	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	const all = $derived(Object.values(lists).flatMap((list) => list?.items ?? []));
@@ -92,9 +93,8 @@
 		el.addEventListener('catalog:tv-slide', move);
 		return () => el.removeEventListener('catalog:tv-slide', move);
 	};
-	/** "Today", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts): a weekday alone read as last or next week. */
+	/** "Today", "3 days ago", "In 3 days", "Dec 4" (src/lib/dates.ts): a weekday alone read as last or next week. */
 	const day = (date: string) => relativeDay(date, (data.week?.today ?? ''));
-	const short = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	function itemsFor(key: Name): Item[] {
 		const items = lists[key]?.items ?? [];
 		return key === 'anime' ? [...items].sort((a, b) =>
@@ -119,19 +119,23 @@
 		{#if featuredArt}<img class="art" src={featuredArt} alt="" />{/if}
 		<div class="shade"></div>
 		<button type="button" class="featured" data-tv-item data-tv-autofocus data-tv-carousel={hero.length > 1 || undefined}
-			aria-disabled={!featured} aria-label={featured ? `Open ${featured.title}` : 'Home'}
+			aria-disabled={!featured}
 			onclick={() => { if (featured) goto(featured.href); }} {@attach carousel}>
-			{#if featuredLogo}
+			{#if featuredLogo && !brokenLogos.has(featuredLogo)}
 				<img class="hero-logo" src={featuredLogo} alt={featured?.title ?? ''} data-logo-wait use:readableLogo={{ src: featuredLogo }} />
+			{:else if featured}
+				<strong data-no-translate>{featured.title}</strong>
 			{:else}
-				<strong>{featured?.title ?? (pending ? 'Loading…' : 'Nothing new this week.')}</strong>
+				<strong>{pending ? 'Loading…' : 'Nothing new this week.'}</strong>
 			{/if}
 			{#if featured}<span class="meta">{featured.date ? `${day(featured.date)} · ` : ''}{featured.what}</span>{/if}
 			{#if featured?.overview}<span class="overview" data-no-translate>{featured.overview}</span>{/if}
 			{#if hero.length > 1}
-				<span class="slides" aria-hidden="true">‹
+				<span class="slides" aria-hidden="true">
+					<Icon name="chevron-left" size="1em" />
 					<span class="dots">{#each hero as item (item.href)}<span class:on={item.href === featured?.href}></span>{/each}</span>
-					›</span>
+					<Icon name="chevron-right" size="1em" />
+				</span>
 			{/if}
 		</button>
 	</header>
@@ -157,7 +161,7 @@
 						{/if}
 						{#each itemsFor(section.key) as item (item.key)}
 							<TvCard href={item.href} title={item.title} poster={item.poster} showTitle
-									note={[section.key === 'watchList' ? short(item.date) : day(item.date), item.what].filter(Boolean).join(' · ')} onfocus={() => (selected = item.href)} />
+									note={[section.key === 'watchList' ? shortDay(item.date) : day(item.date), item.what].filter(Boolean).join(' · ')} onfocus={() => (selected = item.href)} />
 						{/each}
 					</TvRow>
 				{/if}
@@ -171,7 +175,7 @@
 	.screen { position: absolute; inset: 0; display: flex; flex-direction: column; }
 	.hero { position: relative; flex: none; height: 44vh; overflow: hidden; }
 	.art { position: absolute; inset: 0 0 0 auto; width: 78%; height: 100%; object-fit: cover; object-position: center 22%; opacity: 0.82; }
-	.shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--paper) 22%, color-mix(in srgb, var(--paper) 50%, transparent) 46%, transparent 82%), linear-gradient(0deg, var(--paper) 0%, transparent 55%); }
+	.shade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--paper) 23%, color-mix(in srgb, var(--paper) 72%, transparent) 50%, transparent 86%), linear-gradient(0deg, var(--paper) 0%, transparent 55%); }
 	.featured { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4vw; width: 64%; margin: 1vh 1vw; padding: 1vw; border: 0.2vw solid transparent; border-radius: 0.6vw; background: transparent; color: var(--ink); text-align: left; }
 	.featured:focus, .featured:global(.tv-focused) { border-color: var(--ink); outline: none; }
 	.hero-logo { display: block; max-width: min(32vw, 460px); max-height: 11vh; width: auto; height: auto; object-fit: contain; object-position: left center; filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.75)); margin: 0.2vw 0; }

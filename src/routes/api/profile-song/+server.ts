@@ -14,17 +14,14 @@ export type SongPick = {
 export const GET: RequestHandler = async ({ url }) => {
 	const q = (url.searchParams.get('q') ?? '').trim();
 	if (q.length < 2) return json({ songs: [] });
-	try {
-		const results = await searchYouTube(`${q} official audio`);
-		const songs: SongPick[] = results.slice(0, 8).map((v) => ({
-			title: v.title,
-			artist: v.channel,
-			youtubeId: v.id,
-			length: v.length,
-			art: v.thumb
-		}));
-		return json({ songs });
-	} catch {
-		return json({ songs: [] });
-	}
+	const results = await searchYouTube(`${q} official audio`).catch(() => null);
+	if (!results) return json({ songs: [] }, { status: 502 });
+	const songs: SongPick[] = results.slice(0, 8).map((v) => ({
+		title: v.title,
+		artist: v.channel,
+		youtubeId: v.id,
+		length: v.length,
+		art: v.thumb
+	}));
+	return json({ songs });
 };

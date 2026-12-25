@@ -1,35 +1,35 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
+import { linesIn } from './i18n-load.mjs';
+import { loadTs as loadFile } from './load-ts.mjs';
+import { askAs } from '../../src/lib/server/askAs.ts';
 import * as release from '../../src/lib/release.ts';
 import * as watchType from '../../src/lib/watchType.ts';
 import { videoFromShare } from '../../src/lib/youtubeDevice.ts';
 
 // Run with node --test scripts/dev/roku-check.mjs. Mock upstream responses, not the Roku routes.
-function loadTs(file, mocks = {}) {
-	const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
-		compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
-	});
-	const { exports } = { exports: {} };
-	const load = (id) => {
-		if (id === '@sveltejs/kit') return {
-			json: Response.json.bind(Response),
-			error: (status, message) => { throw Object.assign(new Error(message), { status }); }
-		};
-		if (id in mocks) return mocks[id];
-		throw new Error(`Missing test dependency: ${id}`);
-	};
-	new Function('exports', 'require', outputText)(exports, load);
-	return exports;
-}
+// (What the computer says is in English here, unless a test asks for another language.)
+const loadTs = (file, mocks) => loadFile(file, { '$lib/server/rokuWords': { rokuSay: async () => (line) => line }, ...mocks });
 
 function route(name, mocks = {}) {
-	return loadTs(new URL(`../../src/routes/api/roku/${name}/+server.ts`, import.meta.url), mocks).GET;
+	return loadTs(`src/routes/api/roku/${name}/+server.ts`, mocks).GET;
 }
 
+test('the Roku gets a word for what it says, and none for the names of its nodes', async () => {
+	// (createChild(loc("Group")) with a word for "Group" made no node, and the next line stopped the app.)
+	const lines = (await import('../../src/lib/i18n/rokuLines.ts')).default;
+	const names = ['Group', 'Label', 'Poster', 'Rectangle', 'Font', 'Timer', 'Video', 'Scene', 'Task', 'ContentNode'];
+	assert.deepEqual(lines.filter((line) => names.includes(line) || /Bold$/.test(line)), []);
+	for (const file of readdirSync('roku/components').filter((name) => name.endsWith('.brs')))
+		assert.doesNotMatch(readFileSync(`roku/components/${file}`, 'utf8'), /(createChild|CreateObject|lookFont)\(loc\(|loc\("[A-Za-z]+Bold"/, `${file} translates the name of a node or a font`);
+	const german = new Set(Object.keys((await import('../../src/lib/i18n/words/de.ts')).default).map((line) => line.toLowerCase()));
+	const same = ['Catalog', 'YouTube'];
+	assert.deepEqual(lines.filter((line) => !german.has(line.toLowerCase()) && !same.includes(line)), []);
+});
+
 test('hello sends only the resolved public look and preserves Roku update states', async () => {
-	const { rokuLook } = loadTs(new URL('../../src/lib/rokuLook.ts', import.meta.url), {
+	const { rokuLook } = loadTs('src/lib/rokuLook.ts', {
 		'./accent': await import('../../src/lib/accent.ts'),
 		'./customTheme': await import('../../src/lib/customTheme.ts')
 	});
@@ -77,63 +77,104 @@ const requestAt = (path) => {
 };
 
 test('Continue Watching warms and resumes the saved Alice release or requests a release choice', async () => {
-	const tiles = loadTs(new URL('../../src/lib/tv/tiles.ts', import.meta.url), {
-		'$lib/watchType': {}, '$lib/airs': {}
+	const tiles = loadTs('src/lib/tv/tiles.ts', {
+		'$lib/watchType': {}, '$lib/airs': {}, '$lib/constants': { statusLabel: (status) => status }
 	});
 	const saved = {
 		title: 'Alice', type: 'tv', season: 1, episode: 6, currentTime: 67, duration: 3000,
 		href: '/watch?title=Alice&type=tv&resume_s=1&resume_e=6', releaseYear: '2020', tmdbId: 97267
 	};
-	const rows = route('rows', {
+	const mocks = {
 		'$lib/release': release,
 		'$lib/constants': { isWatched: () => false },
 		'$lib/server/db/queries': { tvLibrary: () => [] },
 		'$lib/server/nextAirs': { withNextAir: items => items },
-		'$lib/server/continueWatching': { continueWatchingWithPosters: async () => [saved, { ...saved, needsRelease: true }] },
-		'$lib/server/tvLinks': { continueTitleLink: item => item.needsRelease ? null : { source: 'tmdb', id: 'tv:97267' } },
+		'$lib/server/continueWatching': { continueWatchingWithPosters: async () => [saved, { ...saved, needsRelease: true }, { ...saved, title: 'Nobody knows', type: 'movie', tmdbId: 0 }] },
+		'$lib/server/tvLinks': { continueTitleLink: item => item.needsRelease || !item.tmdbId ? null : { source: 'tmdb', id: 'tv:97267' } },
 		'$lib/server/metadata': { browseShelves: async () => [] },
 		'$lib/server/tvBrowse': {}, '$lib/tv/tiles': tiles
-	});
+	};
+	const rows = route('rows', mocks);
+	const inGerman = route('rows', { ...mocks, '$lib/server/rokuWords': { rokuSay: () => linesIn('de') } });
 	const result = await (await rows(requestAt('/api/roku/rows'))).json();
-	const [resume, ambiguous] = result.rows[0].tiles;
+	const [resume, ambiguous, unknown] = result.rows[0].tiles;
 	const selection = { title: 'Alice', type: 'tv', year: '2020', tmdb: 'tv:97267', season: 1, episode: 6 };
 	assert.deepEqual(resume.warm, selection);
 	assert.deepEqual(resume.go, { place: 'play', ...selection });
 	assert.equal(ambiguous.warm, null);
 	assert.deepEqual(ambiguous.go, { place: 'search', query: 'Alice' });
+	assert.deepEqual(ambiguous.actions.map((one) => one.label), ['Remove from Continue watching'], 'which one it is has to be picked first');
+	const [completed] = unknown.actions;
+	assert.deepEqual([completed.label, completed.calls[0].path, completed.calls[0].body.result.title], ['Mark as watched', '/api/entries', 'Nobody knows'], 'one without a number goes in by its name');
+	assert.equal(completed.calls.length, 2, 'and off the row');
+	// In German, all of it but the title; what it starts in the background stays as it was.
+	const [row] = (await (await inGerman(requestAt('/api/roku/rows'))).json()).rows;
+	assert.equal(row.label, 'Weiterschauen');
+	assert.equal(row.tiles[0].title, 'Alice');
+	assert.equal(row.tiles[0].meta, 'S1E6 · noch 49 Min.');
+	assert.deepEqual(row.tiles[0].actions.map((one) => one.label), ['Als abgeschlossen markieren', 'Aus Weiterschauen entfernen']);
+	assert.deepEqual(row.tiles[0].warm, selection);
+});
+
+test('subtitles start in the profile’s language, captions first, then in English unless it says not to', async () => {
+	const { subtitlesToTry } = loadTs('src/lib/server/rokuCaptions.ts', {
+		'node:crypto': {}, '$lib/subtitleFormats': {}, '$lib/subtitleAds': {}, '$lib/subtitleAlign': {}, './heardSpeech': {}, './audioLanguage': {}, '$lib/i18n/languages': languages
+	});
+	const sub = (language, fileName, more = {}) => ({ url: fileName, language, fileName, ...more });
+	const list = [sub('Spanish', 'es.srt', { default: true }), sub('English', 'en.srt'), sub('English', 'en.SDH.srt'), sub('German', 'de.srt'), sub('German', 'de.CC.srt'), sub('ger', 'de2.srt')];
+	const tried = (prefs) => subtitlesToTry(list, languages.subtitleLanguages({ ...languages.DEFAULT_PREFS, ...prefs })).map((one) => one.fileName);
+	assert.deepEqual(tried({}), ['en.SDH.srt', 'en.srt']);
+	assert.deepEqual(tried({ app: 'de' }), ['de.CC.srt', 'de.srt', 'de2.srt', 'en.SDH.srt']);
+	assert.deepEqual(tried({ app: 'de', subtitlesEnglishToo: false }), ['de.CC.srt', 'de.srt', 'de2.srt']);
+	assert.deepEqual(tried({ app: 'de', subtitles: 'en' }), ['en.SDH.srt', 'en.srt']);
+	assert.deepEqual(tried({ app: 'ko', subtitlesEnglishToo: false }), []);
 });
 
 const file = { fid: -1, source: 'Test source', shareKey: 'test:tv:42:1:1', quality: '1080p' };
 const seasonOne = { season: 1, episode: 1, files: [file] };
 const seasonTwo = { season: 2, episode: 1, files: [file] };
 
-const fallback = loadTs(new URL('../../src/lib/sourceFallback.ts', import.meta.url));
-const watch = loadTs(new URL('../../src/lib/watch.ts', import.meta.url), {
-	'./i18n/languages': {},
+const languages = await import('../../src/lib/i18n/languages.ts');
+const fallback = loadTs('src/lib/sourceFallback.ts');
+const watch = loadTs('src/lib/watch.ts', {
+	'./i18n/languages': languages,
 	'./sourceFallback': fallback
 });
+const choice = loadTs('src/lib/copyChoice.ts', {
+	'./i18n/languages': languages, './sourceFallback': fallback, './watch': watch
+});
 
-function playback(t, { title = 'Fixture', resolved = title, tmdbId, libraryEntry, files, inCinemas, cutFid, saved = null, episodes = [seasonOne, seasonTwo], address = '/api/test/media.m3u8', debug, playlist } = {}) {
+/** `anime`, `picked` (the language picked for the show) and `samples` (each copy's Mbps) are what the copy is chosen by; `noLink`: copies with nothing to play. */
+function playback(t, { title = 'Fixture', resolved = title, tmdbId, libraryEntry, files, inCinemas, cutFid, saved = null, episodes = [seasonOne, seasonTwo], address = '/api/test/media.m3u8', debug, playlist, anime = false, picked = '', samples = {}, lastCopy = null, noLink = [] } = {}) {
 	const fetched = [];
 	const probed = [];
+	const kept = [];
+	const original = anime ? 'Japanese' : 'English';
 	t.mock.method(globalThis, 'fetch', async (addressToFetch, options) => {
 		const url = new URL(addressToFetch);
 		fetched.push({ url, cookie: new Headers(options.headers).get('cookie') });
-		if (url.pathname === '/api/watch/resolve') return Response.json({ title: resolved, tmdbId, libraryEntry, files, inCinemas, cutFid, shareKey: files ? 'movie-folder' : undefined, episodes: { episodes } });
-		if (url.pathname === '/api/watch/is-anime') return Response.json({ anime: false });
-		if (url.pathname === '/api/watch/stream') return Response.json({ url: address, debug });
+		if (url.pathname === '/api/watch/resolve') return Response.json({ title: resolved, tmdbId, libraryEntry, files, inCinemas, cutFid, shareKey: files ? 'movie-folder' : undefined, episodes: { episodes }, lastCopy });
+		if (url.pathname === '/api/watch/stream') return Response.json({ url: noLink.includes(url.searchParams.get('share_key')) ? '' : address, debug });
 		if (url.pathname === '/api/watch/strip/prepare') return Response.json({});
 		if (url.href === base + address && playlist) return new Response(playlist);
 		return new Response('#EXTM3U\n#EXTINF:15,\npiece.ts\n');
 	});
 	const play = route('play', {
+		'$lib/server/askAs': { askAs },
 		'$lib/youtubeDevice': { videoFromShare },
 		'$lib/server/online': { reportProblem: () => {} },
 		'$lib/server/reportScreen': { reportScreen: () => ({}) },
 		'$lib/server/db/queries': { getWatchProgress: () => saved },
 		'$lib/release': release,
 		'$lib/sourceFallback': fallback,
-		'$lib/server/copySharpness': { keptSharpness: () => ({}) },
+		'$lib/copyChoice': choice,
+		'$lib/server/copySharpness': { measureAhead: async () => {} },
+		'$lib/server/likelyCopy': {
+			choosingFor: async (_title, type, _year, { last }) => () => ({
+				languages: choice.audioWanted({ picked, catalog: 'English', original, anime }), original, anime, movie: type === 'movie', last, samples, heard: {}
+			}),
+			keepShowAudio: (_title, language) => kept.push(language)
+		},
 		'$lib/watchType': watchType,
 		'$lib/watch': watch,
 		'$lib/server/settings': { readSettings: () => ({}) },
@@ -143,8 +184,41 @@ function playback(t, { title = 'Fixture', resolved = title, tmdbId, libraryEntry
 			qualitiesAt: async (...args) => { probed.push(args); return [2500, 1500]; }
 		}
 	});
-	return { play: async (query = '') => (await play(requestAt(`/api/roku/play?title=${encodeURIComponent(title)}&${query}`))).json(), fetched, probed };
+	return { play: async (query = '') => (await play(requestAt(`/api/roku/play?title=${encodeURIComponent(title)}&${query}`))).json(), fetched, probed, kept };
 }
+
+test('an anime plays its sharpest copy in the language picked for it, as in the computer’s player', async t => {
+	const copy = (source, fid, sound) => ({ source, fid, quality: '1080p', name: source, size: '', audio: sound === 'sub' ? 'Japanese' : 'English', shareKey: `${source.toLowerCase()}:show:1:${sound}` });
+	const showbox = { fid: 5, quality: '1080p', size: '1 GB', name: 'Show.S01E01.1080p.dual.mkv' };
+	const suge = copy('AnimeSuge', -21, 'sub'), hianime = copy('HiAnime', -6, 'sub'), dub = copy('HiAnime', -7, 'dub');
+	const samples = Object.fromEntries([['fid:5', 1.9], [suge.shareKey, 5.1], [hianime.shareKey, 2.6], [dub.shareKey, 6.4]].map(([key, mbps]) => [key, { mbps, height: 1080, from: 'measured' }]));
+	const given = { anime: true, samples, episodes: [{ ...seasonOne, shareKey: 'show-folder', files: [showbox, hianime, dub, suge] }] };
+
+	let roku = playback(t, given);
+	let plan = await roku.play();
+	assert.equal(plan.shareKey, suge.shareKey);
+	assert.equal(plan.anime, true); // (Japanese sound and English subtitles on.)
+	assert.equal(roku.fetched[0].url.searchParams.get('whole'), '1');
+
+	// Its video isn't there: the next in Japanese, never the dub, however sharp that is.
+	roku = playback(t, { ...given, noLink: [suge.shareKey] });
+	plan = await roku.play();
+	assert.equal(plan.anime, true);
+	assert.ok(!roku.fetched.some(({ url }) => url.searchParams.get('share_key') === dub.shareKey));
+
+	// The dub picked for this show before.
+	plan = await playback(t, { ...given, picked: 'English' }).play();
+	assert.equal(plan.shareKey, dub.shareKey);
+	assert.equal(plan.anime, false);
+
+	// Picked in the player's Source menu: the show's language from then on. (A fresh link for the one playing isn't a pick.)
+	roku = playback(t, given);
+	const menu = `fid=${dub.fid}&copy=${encodeURIComponent(dub.shareKey)}`;
+	assert.equal((await roku.play(menu + '&refresh=1')).shareKey, dub.shareKey);
+	assert.deepEqual(roku.kept, []);
+	assert.equal((await roku.play(menu)).shareKey, dub.shareKey);
+	assert.deepEqual(roku.kept, ['English']);
+});
 
 test('Roku resumes the saved movie cut and respects an explicit switch', async t => {
 	const files = ['Theatrical', 'Extended'].map((cut, i) => ({ fid: i + 1, quality: '1080p', size: '4 GB', name: `Fellowship.${cut}.mkv` }));

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
 	import { onMount } from 'svelte';
+	import { shortDate } from '$lib/dates';
 
 	type User = {
 		id: string;
@@ -145,7 +146,6 @@
 		}
 	}
 
-	const longDay = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 	function ago(ms: number) {
 		if (!ms) return 'Never';
@@ -156,7 +156,7 @@
 		if (hours < 24) return `${hours} h ago`;
 		const days = Math.round(hours / 24);
 		if (days < 30) return days === 1 ? 'Yesterday' : `${days} days ago`;
-		return longDay(ms);
+		return shortDate(ms);
 	}
 
 	const episodeOf = (w: NonNullable<User['watching']>) => (w.season || w.episode ? ` · S${w.season}E${w.episode}` : '');
@@ -249,12 +249,12 @@
 								<button type="button" class="link" onclick={() => (editing = null)}>Cancel</button>
 							</form>
 							{#if u.firstComputer && dayOf(u.firstComputer) !== dayOf(u.joined)}
-								<button type="button" class="link small" onclick={() => (editDay = dayOf(u.firstComputer!))}>First computer joined {longDay(u.firstComputer)}</button>
+								<button type="button" class="link small" onclick={() => (editDay = dayOf(u.firstComputer!))}>First computer joined {shortDate(u.firstComputer)}</button>
 							{/if}
 							{#if dayProblem}<span class="bad small">{dayProblem}</span>{/if}
 						{:else}
 							<span class="joined-line"><span class="faint small">Joined</span>
-							<button type="button" class="day" onclick={() => startEdit(u)} title="Change the join date">{longDay(u.joined)}</button></span>
+							<button type="button" class="day" onclick={() => startEdit(u)} title="Change the join date">{shortDate(u.joined)}</button></span>
 						{/if}
 						{#if u.flagged && !isListed(u)}
 							<button type="button" class="link" onclick={() => addToWhitelist(u.name)}>Whitelist name</button>

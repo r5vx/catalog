@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { searchAll, hasTmdbKey } from '$lib/server/metadata';
-import { libraryMatches } from '$lib/server/db/queries';
+import { ownedAmong } from '$lib/server/ownTitle';
 import { parseTitle } from '$lib/parseTitle';
 import type { RequestHandler } from './$types';
 
@@ -11,5 +11,5 @@ export const GET: RequestHandler = async ({ url }) => {
 	const results = await searchAll(title, { year });
 
 	// Which are in the library already, by result key (the Add page: "+1 rewatch" instead of Add).
-	return json({ results, inLibrary: libraryMatches(results), tmdbEnabled: hasTmdbKey() });
+	return json({ results, inLibrary: ownedAmong(results), tmdbEnabled: hasTmdbKey() });
 };

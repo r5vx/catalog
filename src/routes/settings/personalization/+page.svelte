@@ -2,7 +2,6 @@
 	import Caret from '$lib/Caret.svelte';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
-	import { enhance } from '$app/forms';
 	import { ACCENT_PRESETS } from '$lib/accent';
 	import { CUSTOM_COLOURS, THEME_COLOURS, applyCustomTheme, type CustomTheme } from '$lib/customTheme';
 	import { DEFAULT_DIM, MAX_DIM, MAX_BLUR, isVideoBackground, videoStill } from '$lib/background';
@@ -29,6 +28,9 @@
 	import { page } from '$app/state';
 	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, customFontValue, type Look, type CustomFont } from '$lib/look';
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, HOME_SECTIONS, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
+	import { save, saveAndShow } from '$lib/save.svelte';
+	import { keepPicture } from '$lib/keepPicture';
+	import { Copier } from '$lib/copyText.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -64,11 +66,7 @@
 	let allowAdultFilter = $state(untrack(() => data.allowAdultFilter));
 	async function setAllowAdultFilter(on: boolean) {
 		allowAdultFilter = on;
-		await fetch('/api/browse-adult', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ allow: on })
-		}).catch(() => {});
+		if (!(await save('/api/browse-adult', { allow: on }))) allowAdultFilter = !on;
 	}
 
 	const HEADING_STYLES = [
@@ -80,50 +78,38 @@
 		{ id: 'plain', label: 'Plain (off)' }
 	] as const;
 	let browseHeadingStyle = $state(untrack(() => data.browseHeadingStyle || 'neon'));
-	async function setBrowseHeadingStyle(style: string) {
+	function setBrowseHeadingStyle(style: string) {
 		browseHeadingStyle = style;
-		const body = new FormData();
-		body.set('style', style);
-		await fetch('?/browseHeadingStyle', { method: 'POST', body }).catch(() => {});
+		void save('?/browseHeadingStyle', { style });
 	}
 
 	let confirmResetAll = $state(false);
 	let resettingAll = $state(false);
 	async function resetEverything() {
 		resettingAll = true;
-		try {
-			await fetch('?/resetAll', { method: 'POST', body: new FormData() });
-			window.location.reload();
-		} finally {
-			resettingAll = false;
-			confirmResetAll = false;
-		}
+		if (await save('?/resetAll')) window.location.reload();
+		resettingAll = false;
+		confirmResetAll = false;
 	}
 
-	async function chooseHomeHero(mode: HomeHeroMode) {
+	function chooseHomeHero(mode: HomeHeroMode) {
 		homeHero = mode;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHero: mode }) }).catch(() => {});
-		await invalidateAll();
+		void saveAndShow('/api/tabs', { homeHero });
 	}
 
-	async function chooseHomeHeroSize(size: HomeHeroSize) {
+	function chooseHomeHeroSize(size: HomeHeroSize) {
 		homeHeroSize = size;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHeroSize: size }) }).catch(() => {});
-		await invalidateAll();
+		void saveAndShow('/api/tabs', { homeHeroSize });
 	}
 
-	async function chooseHomeLogos(show: boolean) {
+	function chooseHomeLogos(show: boolean) {
 		homeLogos = show;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: show }) }).catch(() => {});
-		await invalidateAll();
+		void saveAndShow('/api/tabs', { homeLogos });
 	}
 
-	async function chooseOpenOn(value: 'new' | 'library') {
+	function chooseOpenOn(value: 'new' | 'library') {
 		openOn = value;
-		const body = new FormData();
-		body.set('openOn', value);
-		await fetch('?/saveOpenOn', { method: 'POST', body });
-		await invalidateAll();
+		void saveAndShow('?/saveOpenOn', { openOn });
 	}
 
 	/* ----------------------------------------------------------- fonts, sizes, corners, motion (look.ts) */
@@ -144,10 +130,7 @@
 	async function setLook(change: Partial<Look>) {
 		look = { ...look, ...change };
 		applyLook(look);
-		const body = new FormData();
-		body.set('look', JSON.stringify(look));
-		await fetch('?/saveLook', { method: 'POST', body });
-		await invalidateAll();
+		await saveAndShow('?/saveLook', { look: JSON.stringify(look) });
 	}
 	const SYSTEM_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 	const customFont = (value: string) => (look.customFonts ?? []).find((f) => customFontValue(f.id) === value);
@@ -167,28 +150,19 @@
 		const file = input.files?.[0];
 		if (!file || fontUploading) return;
 		fontError = '';
+		input.value = '';
 		if (file.size > 20 * 1024 * 1024) {
-			fontError = "That font didn't work.";
-			input.value = '';
+			fontError = 'That font is larger than 20 MB.';
 			return;
 		}
 		fontUploading = true;
-		try {
-			const body = new FormData();
-			body.set('file', file);
-			const response = await fetch('/api/fonts', { method: 'POST', body });
-			const answer = await response.json().catch(() => null);
-			if (!response.ok || !answer?.font) {
-				fontError = "That font didn't work.";
-				return;
-			}
-			await setLook({ customFonts: [...(look.customFonts ?? []), answer.font as CustomFont] });
-		} catch {
-			fontError = "That font didn't work.";
-		} finally {
-			fontUploading = false;
-			input.value = '';
-		}
+		const body = new FormData();
+		body.set('file', file);
+		const response = await fetch('/api/fonts', { method: 'POST', body }).catch(() => null);
+		const answer = await response?.json().catch(() => null);
+		fontUploading = false;
+		if (answer?.font) await setLook({ customFonts: [...(look.customFonts ?? []), answer.font as CustomFont] });
+		else fontError = answer?.message ?? "That font didn't work.";
 	}
 
 	async function removeFont(font: CustomFont) {
@@ -196,11 +170,7 @@
 		if (look.heading === customFontValue(font.id)) change.heading = '';
 		if (look.body === customFontValue(font.id)) change.body = '';
 		await setLook(change);
-		await fetch('/api/fonts', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ file: font.file })
-		}).catch(() => {});
+		await save('/api/fonts', { file: font.file }, 'DELETE');
 	}
 
 	/* ----------------------------------------------------------- Home's sections and the library's cards */
@@ -232,67 +202,43 @@
 	const sortOptions = SORTS.map((one) => ({ value: one.value, label: one.label, group: one.group }));
 	async function setSortShown(value: string, on: boolean) {
 		data.hiddenSorts = on ? data.hiddenSorts.filter((v: string) => v !== value) : [...data.hiddenSorts, value];
-		const body = new FormData();
-		for (const s of SORTS) if (!data.hiddenSorts.includes(s.value)) body.append('sort', s.value);
-		await fetch('?/saveSorts', { method: 'POST', body });
+		await save('?/saveSorts', { sort: SORTS.map((s) => s.value).filter((one) => !data.hiddenSorts.includes(one)) });
 	}
-	async function saveHiddenList(list: string[], kind: 'home' | 'tiles') {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: list, [kind]: true }) });
-		await invalidateAll();
-	}
-	async function showWrapped(year: number, shown: boolean) {
-		await fetch('/api/wrapped', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year, hide: !shown }) });
-		await invalidateAll();
-	}
+	const saveHiddenList = (list: string[], kind: 'home' | 'tiles') => saveAndShow('/api/tabs', { hidden: list, [kind]: true });
+	const showWrapped = (year: number, shown: boolean) => saveAndShow('/api/wrapped', { year, hide: !shown });
 	function toggleIn(list: string[], key: string, shown: boolean) {
 		return shown ? list.filter((k) => k !== key) : [...list, key];
 	}
-	async function chooseRatingStars(count: 5 | 10) {
+	function chooseRatingStars(count: 5 | 10) {
 		ratingStars = count;
-		const body = new FormData();
-		body.set('ratingStars', String(count));
-		await fetch('?/saveRatingStars', { method: 'POST', body });
-		await invalidateAll();
+		void saveAndShow('?/saveRatingStars', { ratingStars });
 	}
 
-	async function chooseSideNav(on: boolean) {
+	function chooseSideNav(on: boolean) {
 		sideNav = on;
-		const body = new FormData();
-		body.set('sideNav', on ? '1' : '0');
-		await fetch('?/saveSideNav', { method: 'POST', body });
-		await invalidateAll();
+		void saveAndShow('?/saveSideNav', { sideNav: on ? 1 : 0 });
 	}
-	async function chooseTitleBar(on: boolean) {
+	function chooseTitleBar(on: boolean) {
 		titleBar = on;
-		const body = new FormData();
-		body.set('titleBar', on ? '1' : '0');
-		await fetch('?/saveTitleBar', { method: 'POST', body });
-		await invalidateAll();
+		void saveAndShow('?/saveTitleBar', { titleBar: on ? 1 : 0 });
 	}
 	/** A chosen #rrggbb colour; empty goes back to the theme's colours. */
-	async function chooseTitleBarColor(value: string) {
-		const next = isBarColor(value) ? value.toLowerCase() : '';
-		titleBarColor = next;
-		const body = new FormData();
-		body.set('titleBarColor', next);
-		await fetch('?/saveTitleBarColor', { method: 'POST', body });
-		await invalidateAll();
+	function chooseTitleBarColor(value: string) {
+		titleBarColor = isBarColor(value) ? value.toLowerCase() : '';
+		void saveAndShow('?/saveTitleBarColor', { titleBarColor });
+	}
+	async function chooseLayout(wide: boolean) {
+		wideLayout = wide;
+		if (await save('?/saveLayout', { wideLayout: wide ? 1 : 0 })) window.location.reload();
+		else wideLayout = !wide;
 	}
 	const altMode = $derived((data as any).altMode as boolean);
 	let codeText = $state('');
-	let codeError = $state('');
 	/** Turned on or off: the words on screen jumble into their new wording (lib/WordScramble.svelte), then every page's data is fetched again. */
 	let scrambling = $state<'on' | 'off' | null>(null);
 
 	async function applyCode(off = false) {
-		codeError = '';
-		const body = new FormData();
-		if (off) body.set('off', '1');
-		else body.set('code', codeText);
-		const resp = await fetch('?/saveCode', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-		const answer = await resp.json().catch(() => null);
-		if (answer?.type === 'success') scrambling = off ? 'off' : 'on';
-		else codeError = 'That code does nothing.';
+		if (await save('?/saveCode', off ? { off: 1 } : { code: codeText }, 'POST', 'That code does nothing.')) scrambling = off ? 'off' : 'on';
 	}
 
 	const THEMES = [
@@ -313,9 +259,7 @@
 		if (value) document.documentElement.dataset.theme = value;
 		else delete document.documentElement.dataset.theme;
 		applyCustomTheme(null);
-		const body = new FormData();
-		body.set('theme', value);
-		await fetch('?/saveTheme', { method: 'POST', body });
+		if (!(await save('?/saveTheme', { theme: value }))) return;
 		await followTheme(value);
 		await invalidateAll();
 	}
@@ -365,7 +309,7 @@
 	let custom = $state<CustomTheme>(untrack(() => ({ ...data.customTheme })));
 	let customTyped = $state<CustomTheme>(untrack(() => ({ ...data.customTheme })));
 	let customSaved = untrack(() => data.customSaved);
-	let copied = $state(false);
+	const copier = new Copier();
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 	/** The look in use right now, as a starting point the first time Custom is picked. */
@@ -416,21 +360,15 @@
 	function saveCustomSoon(wait = 400) {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(async () => {
-			const body = new FormData();
-			for (const { key } of CUSTOM_COLOURS) body.set(key, custom[key]);
-			await fetch('?/saveCustomTheme', { method: 'POST', body });
-			customSaved = true;
-			await invalidateAll();
+			customSaved = await saveAndShow('?/saveCustomTheme', Object.fromEntries(CUSTOM_COLOURS.map(({ key }) => [key, custom[key]])));
 		}, wait);
 	}
 
 	/** Every code at once, one per line ("Background #111614"), to keep or to share. */
-	async function copyCodes() {
+	function copyCodes() {
 		const lines = CUSTOM_COLOURS.map(({ key, label }) => `${label} ${custom[key]}`);
 		lines.push(`Accent ${accent}`);
-		await navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
-		copied = true;
-		setTimeout(() => (copied = false), 1500);
+		void copier.copy(lines.join('\n'));
 	}
 
 	/* ------------------------------------------------------- background picture */
@@ -458,10 +396,7 @@
 	let backgroundError = $state('');
 
 	async function saveBackground(fields: Record<string, string>) {
-		const body = new FormData();
-		for (const [key, value] of Object.entries(fields)) body.set(key, value);
-		await fetch('?/saveBackground', { method: 'POST', body });
-		await invalidateAll();
+		await saveAndShow('?/saveBackground', fields);
 		backgroundPreview.dim = null;
 		backgroundPreview.blur = null;
 	}
@@ -472,44 +407,18 @@
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
-		backgroundError = '';
-		// A video makes a moving background (60 MB at most: the server takes 64 MB a request).
-		const video = /\.(mp4|webm)$/i.test(file.name);
-		// Checked here, so the message is about the picture's real size.
-		if (!video && file.size > 20 * 1024 * 1024) {
-			backgroundError = 'That picture is larger than 20 MB.';
-			return;
-		}
-		if (video && file.size > 60 * 1024 * 1024) {
-			backgroundError = 'That video is larger than 60 MB.';
-			return;
-		}
 		uploading = true;
-		try {
-			const body = new FormData();
-			body.set('file', file);
-			if (video) body.set('video', '1');
-			const resp = await fetch('/api/media', { method: 'POST', body });
-			if (!resp.ok) {
-				backgroundError = 'That picture could not be used.';
-				return;
-			}
-			const { url } = await resp.json();
-			// A new picture starts in the middle, not zoomed.
-			bgFit = { ...DEFAULT_FIT };
-			await saveBackground({ image: url, dim: String(dim), blur: String(blur), fit: JSON.stringify(bgFit) });
-		} catch {
-			backgroundError = 'That picture could not be used.';
-		} finally {
-			uploading = false;
-		}
+		const { url, problem } = await keepPicture(file, true);
+		uploading = false;
+		backgroundError = problem;
+		if (!url) return;
+		// A new picture starts in the middle, not zoomed.
+		bgFit = { ...DEFAULT_FIT };
+		await saveBackground({ image: url, dim: String(dim), blur: String(blur), fit: JSON.stringify(bgFit) });
 	}
 
 	async function removeBackground() {
-		await fetch('?/removeBackground', { method: 'POST', body: new FormData() });
-		dim = DEFAULT_DIM;
-		blur = 0;
-		await invalidateAll();
+		if (await saveAndShow('?/removeBackground')) [dim, blur] = [DEFAULT_DIM, 0];
 	}
 
 	/* ---------------------------------------------------------------- logo (src/lib/logo.ts) */
@@ -528,18 +437,8 @@
 	/** Saves the logo with any of its parts changed, then every page shows it. */
 	async function saveLogo(change: { kind?: string; words?: string; image?: string; dot?: string }, refresh = true) {
 		logoError = '';
-		const body = new FormData();
-		body.set('kind', change.kind ?? logoKind);
-		body.set('words', change.words ?? logoWords);
-		body.set('image', change.image ?? data.logo.image);
-		body.set('dot', change.dot ?? data.logo.dot);
-		body.set('size', String(logoSize));
-		body.set('x', String(logoX));
-		body.set('y', String(logoY));
-		const resp = await fetch('?/saveLogo', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-		const answer = await resp.json().catch(() => null);
-		if (answer?.type !== 'success') logoError = "That logo couldn't be saved.";
-		if (refresh) await invalidateAll();
+		const logo = { kind: logoKind, words: logoWords, image: data.logo.image, dot: data.logo.dot, ...change, size: logoSize, x: logoX, y: logoY };
+		if ((await save('?/saveLogo', logo, 'POST', "That logo couldn't be saved.")) && refresh) await invalidateAll();
 	}
 
 	// The words are saved as they're typed (after a short pause), so the logo everywhere follows the box.
@@ -562,31 +461,27 @@
 		if (kind === 'catalog' || kind === 'cat' || kind === 'theme' || (kind === 'words' && logoWords.trim()) || (kind === 'picture' && data.logo.image)) void saveLogo({ kind });
 	}
 
-	/** A picture of your own, stored on this computer like the background. */
-	async function uploadPicture(event: Event): Promise<string | null> {
+	/** The file just picked; the box is empty again after, so the same one can be picked twice. */
+	function pickedFile(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
-		if (!file || file.size > 20 * 1024 * 1024) return null;
-		const body = new FormData();
-		body.set('file', file);
-		const resp = await fetch('/api/media', { method: 'POST', body }).catch(() => null);
-		if (!resp?.ok) return null;
-		return ((await resp.json()) as { url: string }).url;
+		return file;
 	}
 
 	async function chooseLogoPicture(event: Event) {
+		const file = pickedFile(event);
+		if (!file) return;
 		logoUploading = true;
-		const url = await uploadPicture(event);
+		const { url, problem } = await keepPicture(file);
 		logoUploading = false;
-		if (url) {
-			// A new picture starts at its usual size and place.
-			logoSize = 100;
-			logoX = 0;
-			logoY = 0;
-			await saveLogo({ kind: 'picture', image: url });
-		}
-		else logoError = 'That picture could not be used.';
+		logoError = problem;
+		if (!url) return;
+		// A new picture starts at its usual size and place.
+		logoSize = 100;
+		logoX = 0;
+		logoY = 0;
+		await saveLogo({ kind: 'picture', image: url });
 	}
 
 	/* ---------------------------------------------------------------- app icon (desktop app only) */
@@ -668,25 +563,22 @@
 		iconError = '';
 		iconSaved = false;
 		try {
-			const body = new FormData();
-			body.set('kind', iconKind);
-			if (iconKind !== 'pink') {
-				body.set('png', await drawIcon());
-				body.set('color', iconColor);
-				body.set('image', iconImage);
-				body.set('round', iconRound ? '1' : '0');
-				body.set('fit', JSON.stringify(iconFit));
-				if (iconKind === 'theme' && iconTheme) body.set('pack', iconTheme.value);
-				if (iconKind === 'made') body.set('design', JSON.stringify(design));
-			}
-			const resp = await fetch('?/saveAppIcon', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-			const answer = await resp.json().catch(() => null);
-			if (answer?.type === 'success') {
+			const icon = iconKind === 'pink' ? { kind: iconKind } : {
+				kind: iconKind,
+				png: await drawIcon(),
+				color: iconColor,
+				image: iconImage,
+				round: iconRound ? 1 : 0,
+				fit: JSON.stringify(iconFit),
+				...(iconKind === 'theme' && iconTheme ? { pack: iconTheme.value } : {}),
+				...(iconKind === 'made' ? { design: JSON.stringify(design) } : {})
+			};
+			if (await save('?/saveAppIcon', icon, 'POST', "That icon couldn't be saved.")) {
 				iconSaved = true;
 				savedDesign = JSON.stringify(iconKind === 'made' ? design : null);
-			} else iconError = "That icon couldn't be saved.";
+			}
 		} catch {
-			iconError = 'That picture could not be used.';
+			iconError = "That picture couldn't be used.";
 		} finally {
 			iconBusy = false;
 		}
@@ -703,16 +595,8 @@
 		iconRefreshing = true;
 		iconRefreshed = false;
 		iconError = '';
-		try {
-			const resp = await fetch('?/refreshAppIcon', { method: 'POST', body: new FormData(), headers: { 'x-sveltekit-action': 'true' } });
-			const answer = await resp.json().catch(() => null);
-			if (answer?.type === 'success') iconRefreshed = true;
-			else iconError = "The icon couldn't be refreshed.";
-		} catch {
-			iconError = "The icon couldn't be refreshed.";
-		} finally {
-			iconRefreshing = false;
-		}
+		iconRefreshed = Boolean(await save('?/refreshAppIcon', {}, 'POST', "The icon couldn't be refreshed."));
+		iconRefreshing = false;
 	}
 
 	/** Pink and a theme's icon are used at once; the maker waits for Use this icon, a picture for a picture. */
@@ -725,13 +609,13 @@
 	}
 
 	async function chooseIconPicture(event: Event) {
+		const file = pickedFile(event);
+		if (!file) return;
 		iconBusy = true;
-		const url = await uploadPicture(event);
+		const { url, problem } = await keepPicture(file);
 		iconBusy = false;
-		if (!url) {
-			iconError = 'That picture could not be used.';
-			return;
-		}
+		iconError = problem;
+		if (!url) return;
 		iconImage = url;
 		iconKind = 'picture';
 		// A new picture starts in the middle, not zoomed.
@@ -835,7 +719,7 @@
 				<button type="button" class="btn" onclick={() => startFrom('light')}>Light</button>
 				<button type="button" class="btn" onclick={() => startFrom('dark')}>Dark</button>
 				<button type="button" class="btn" onclick={() => startFrom('black')}>Black</button>
-				<button type="button" class="btn copy" onclick={copyCodes}>{copied ? 'Copied' : 'Copy codes'}</button>
+				<button type="button" class="btn copy" onclick={copyCodes}>{copier.done ? 'Copied' : 'Copy codes'}</button>
 			</div>
 		</div>
 	{/if}
@@ -1181,8 +1065,8 @@
 					<div class="maker-group">
 						<span class="maker-name">Colors</span>
 						<div class="maker-colors">
-							<label class="maker-color"><input type="color" value={design.color} onchange={(e) => setDesign({ color: e.currentTarget.value, ...(design.topperColor === design.color ? { topperColor: e.currentTarget.value } : {}) })} />Main</label>
-							<label class="maker-color"><input type="color" value={design.color2} onchange={(e) => setDesign({ color2: e.currentTarget.value })} />Second</label>
+							<label class="maker-color"><input type="color" value={design.color} onchange={(e) => setDesign({ color: e.currentTarget.value, ...(design.topperColor === design.color ? { topperColor: e.currentTarget.value } : {}) })} />Main color</label>
+							<label class="maker-color"><input type="color" value={design.color2} onchange={(e) => setDesign({ color2: e.currentTarget.value })} />Second color</label>
 							<button type="button" class="btn small-btn" onclick={() => setDesign({ color: design.color2, color2: design.color })}>Swap</button>
 						</div>
 					</div>
@@ -1333,7 +1217,7 @@
 			type="button"
 			class="layout-card"
 			class:picked={!wideLayout}
-			onclick={async () => { wideLayout = false; const b = new FormData(); b.set('wideLayout', '0'); await fetch('?/saveLayout', { method: 'POST', body: b }); window.location.reload(); }}
+			onclick={() => chooseLayout(false)}
 		>
 			<span class="layout-preview centered-preview">
 				<span class="layout-bar"></span>
@@ -1348,7 +1232,7 @@
 			type="button"
 			class="layout-card"
 			class:picked={wideLayout}
-			onclick={async () => { wideLayout = true; const b = new FormData(); b.set('wideLayout', '1'); await fetch('?/saveLayout', { method: 'POST', body: b }); window.location.reload(); }}
+			onclick={() => chooseLayout(true)}
 		>
 			<span class="layout-preview wide-preview">
 				<span class="layout-bar"></span>
@@ -1634,7 +1518,6 @@
 			<input type="text" inputmode="numeric" autocomplete="off" placeholder="Enter a code" aria-label="Code" bind:value={codeText} />
 			<button type="submit" class="btn" disabled={!codeText.trim()}>Apply</button>
 		</form>
-		{#if codeError}<p class="msg bad" role="alert">{codeError}</p>{/if}
 	{/if}
 </section>
 {/if}

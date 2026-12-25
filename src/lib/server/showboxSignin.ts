@@ -1,4 +1,4 @@
-import { readSettings, updateSettings } from './settings';
+import { febboxAccountOf, readSettings, updateSettings } from './settings';
 import { electronSyncCookies } from './electron-fetch';
 
 /**
@@ -27,11 +27,16 @@ function expiresAt(token: string): number {
 	}
 }
 
+/** Whether the date Febbox wrote into a sign-in says it has run out. */
+export function hasRunOut(token: string): boolean {
+	const expires = expiresAt(token);
+	return expires > 0 && expires <= Date.now();
+}
+
 export function showboxSignin(): ShowboxSignin {
 	const token = readSettings().febboxToken ?? '';
 	if (!token.trim()) return { state: 'missing' };
-	const expires = expiresAt(token);
-	return { state: expires && expires <= Date.now() ? 'expired' : 'ok' };
+	return { state: hasRunOut(token) ? 'expired' : 'ok' };
 }
 
 let renewing = false;
@@ -44,6 +49,9 @@ export async function keepShowboxSigninFresh(): Promise<void> {
 		const held = await electronSyncCookies();
 		if (held.error || !held.token) return;
 		const saved = readSettings().febboxToken ?? '';
+		// Only the saved account's own: a sign-in taken out in Settings came back by itself at the next
+		// start, and someone else's pasted key was replaced by this computer's (found 2026-12-23).
+		if (!saved || febboxAccountOf(saved) !== febboxAccountOf(held.token)) return;
 		const heldUntil = expiresAt(held.token);
 		if (heldUntil > Date.now() && heldUntil > expiresAt(saved)) updateSettings({ febboxToken: held.token });
 	} catch {

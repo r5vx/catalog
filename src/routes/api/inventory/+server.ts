@@ -1,8 +1,9 @@
+import { onThisComputer } from '$lib/server/profile';
 import { error, json } from '@sveltejs/kit';
 import { INVENTORY_SOURCES, inventoryCheck } from '$lib/server/availability';
 import { ownTitles } from '$lib/server/inventoryOwn';
 import { tmdbFind } from '$lib/server/metadata/tmdb';
-import { liveChannels } from '$lib/server/sources/daddylive';
+import { daddyLive } from '$lib/server/sources/daddylive';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { replayList } from '$lib/server/sources/replays';
 import { officialInventoryCounts } from '$lib/server/sources/official';
@@ -31,7 +32,6 @@ if (on() && parent) {
 		}
 	}, 5000).unref();
 }
-const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 type Details = {
 	title?: string; name?: string; release_date?: string; first_air_date?: string; vote_count?: number;
@@ -40,7 +40,7 @@ type Details = {
 };
 
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
-	if (!on() || !LOOPBACK.has(getClientAddress())) error(404, 'Not found');
+	if (!on() || !onThisComputer({ request, getClientAddress })) error(404, 'Not found');
 	const ask = await request.json();
 
 	if (ask.do === 'sources') return json({ sources: INVENTORY_SOURCES });
@@ -93,7 +93,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			return { mangaCount, webtoonCount, atsuCount, total: mangaCount + webtoonCount };
 		};
 		const [daddy, pluto, replays, tubi, xumo, mangaStats, kaa, nfb, arte] = await Promise.allSettled([
-			liveChannels(),
+			daddyLive.channels(),
 			plutoLiveGuide(),
 			replayList(),
 			tubiCatalogCounts(),

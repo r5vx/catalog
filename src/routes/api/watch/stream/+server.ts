@@ -4,7 +4,7 @@ import { electronCloseTurnstile } from '$lib/server/electron-fetch';
 import { directMedia } from '$lib/server/directMedia';
 import type { RequestHandler } from './$types';
 
-/** A copy's playlist address (?share_key=&fid=, &refresh=1 for a new one): see streamLink.ts. */
+/** A copy's playlist address (?share_key=&fid=, &refresh=1 for a new one, &at= where it goes on): see streamLink.ts. */
 export const GET: RequestHandler = async ({ url, request }) => {
 	const shareKey = url.searchParams.get('share_key');
 	const fid = Number(url.searchParams.get('fid'));
@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		if (!link.url.startsWith('https://') || /\.m3u8(?:[?#]|$)/i.test(link.url)) error(404, 'No direct media for this copy');
 		return directMedia(link.url, request, fid > 0 ? 'https://www.febcloud.com/' : undefined);
 	}
-	return json(await streamLink(shareKey, fid, refresh, ahead));
+	return json(await streamLink(shareKey, fid, refresh, ahead, Number(url.searchParams.get('at')) || 0));
 };
 
 /** Explicitly close any open AllAnime verification window when the player navigates back. */

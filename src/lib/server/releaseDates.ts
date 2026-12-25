@@ -45,7 +45,7 @@ function lookUp(showId: number, known: Listed | undefined): Promise<Listed> {
 			let id = known?.id;
 			if (id === undefined) {
 				const ids = await tmdbGet<{ imdb_id?: string | null }>(`/tv/${showId}/external_ids`);
-				if (!ids) throw new Error('TMDB did not answer');
+				if (!ids) throw new Error("TMDB didn't answer");
 				id = ids.imdb_id ? ((await ask<{ id: number }>(`/lookup/shows?imdb=${encodeURIComponent(ids.imdb_id)}`))?.id ?? null) : null;
 			}
 			const listed: Listed = { id, episodes: {} };

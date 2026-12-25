@@ -2,15 +2,15 @@
 	import type { Snippet } from 'svelte';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { posterSrcset, POSTER_SIZES } from '$lib/poster';
-	let { href, title, poster, fallback, year, kind, subtitle, overview, mine = false, oncontextmenu, actions, footer }: {
-		href: string; title: string; poster?: string | null; fallback?: string; year?: string | number | null;
-		kind: string; subtitle?: string; overview?: string | null; mine?: boolean; oncontextmenu?: (e: MouseEvent) => void;
+	let { href, title, poster, fallback, subtitle, overview, mine = false, oncontextmenu, actions, footer }: {
+		href: string; title: string; poster?: string | null; fallback?: string;
+		subtitle?: string; overview?: string | null; mine?: boolean; oncontextmenu?: (e: MouseEvent) => void;
 		actions?: Snippet; footer?: Snippet;
 	} = $props();
 </script>
 
 <li class="card" class:mine class:has-more={Boolean(actions)} {oncontextmenu}>
-	<a {href} class="card-link" aria-label={title}></a>
+	<a {href} class="card-link" aria-label={title} data-no-translate></a>
 	<div class="poster">
 		{#if poster}
 			<img src={poster} srcset={posterSrcset(poster)} sizes={POSTER_SIZES} alt="" loading="lazy" decoding="async"
@@ -19,7 +19,7 @@
 					event.currentTarget.setAttribute('src', fallback);
 				} }} />
 		{:else}
-			<PosterPlaceholder {title} year={year == null ? undefined : Number(year)} {kind} />
+			<PosterPlaceholder {title} />
 		{/if}
 		{@render actions?.()}
 	</div>

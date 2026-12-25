@@ -1,5 +1,6 @@
 import { continueWatchingList, forgetFinishedSubtitles, libraryProgressTmdbId, rememberProgressIdentity, type ContinueItem } from './db/queries';
 import { releaseParts, sameName, tmdbIdFromCopy } from '../release';
+import { resumeHref } from '../tv/tiles';
 import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet, type TmdbItem } from './metadata/tmdb';
 
@@ -29,12 +30,7 @@ async function repairRelease(item: ContinueItem): Promise<ContinueItem> {
 		rememberProgressIdentity(item.title, item.type, item.season, item.episode, tmdbId, releaseYear);
 	}
 	if (!releaseYear || !item.needsRelease) return releaseYear ? { ...item, releaseYear, tmdbId } : item;
-	const params = new URLSearchParams({ title, type: item.type, auto: '1', year: releaseYear });
-	if (item.type === 'tv') {
-		params.set('resume_s', String(item.season));
-		params.set('resume_e', String(item.episode));
-	}
-	return { ...item, needsRelease: false, href: `/watch?${params}`, releaseYear, tmdbId, posterUrl: item.savedPoster || null };
+	return { ...item, needsRelease: false, href: resumeHref({ ...item, title, releaseYear, href: undefined }), releaseYear, tmdbId, posterUrl: item.savedPoster || null };
 }
 
 /**

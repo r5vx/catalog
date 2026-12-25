@@ -33,7 +33,7 @@ export async function answerExtras(entryId: number, seen: SeenExtras): Promise<b
 		INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, tmdb_id, release_year, updated_at)
 		VALUES (?, ?, ?, 0, ?, 100, 100, ?, ?, ?)
 		ON CONFLICT (profile, title, type, season, episode)
-		DO UPDATE SET duration = MAX(watch_progress.duration, 1), "current_time" = MAX(watch_progress.duration, 1)
+		DO UPDATE SET duration = MAX(watch_progress.duration, 1), "current_time" = MAX(watch_progress.duration, 1), again = 0
 	`);
 	db.exec('BEGIN');
 	try {

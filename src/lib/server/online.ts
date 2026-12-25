@@ -26,6 +26,7 @@ import { mangaTitleKey } from '$lib/manga';
 import { hiddenMarks } from '$lib/hiddenTitles';
 import { releaseParts } from '$lib/release';
 import { watchTypeOf } from '$lib/watchType';
+import { whichPlace } from '$lib/progress';
 import { appVersion } from './updater';
 import { reportContext } from './reportContext';
 import { readLook, shareLook } from '$lib/look';
@@ -116,10 +117,6 @@ function profileName(profile: number): string {
 }
 
 /**
- * Someone's picture from the meeting point (Settings → Online), as the image itself.
- * Null when they have none or the server can't be reached.
- */
-/**
  * Pictures already fetched, by person, kind and version (the `?v=` the page asks with): a profile
  * opened again shows its banner at once instead of asking the server (owner, 2026-11-18: a banner
  * profile took 4 s). The newest 40 are kept.
@@ -132,6 +129,10 @@ const pictures = new Map<string, { bytes: ArrayBuffer; type: string }>();
  */
 type PictureKind = 'avatar' | 'banner' | 'profile' | LookPictureKind;
 
+/**
+ * Someone's picture from the meeting point (Settings → Online), as the image itself.
+ * Null when they have none or the server can't be reached.
+ */
 export async function cloudPicture(account: string, kind: PictureKind = 'avatar', profile = 0, version = ''): Promise<{ bytes: ArrayBuffer; type: string } | null> {
 	const key = version ? `${kind}|${account}|${version}|${kind === 'avatar' ? '' : profile}` : '';
 	const kept = key ? pictures.get(key) : undefined;
@@ -210,8 +211,9 @@ export function pushAddress(): { url: string; authorization: string } | null {
 export type OnlineSwitches = { reports: boolean; share: boolean; shared: boolean; along: boolean; autoJoin: boolean; chatButton: boolean; hideButton: boolean };
 
 /**
- * On unless turned off: problem reports, sharing what's watched with friends, shared timings, and
- * friends watching along. Off unless turned on: opening what the room starts without asking.
+ * On unless turned off: problem reports, sharing what's watched with friends, shared skip times, friends watching
+ * along, and opening what the room starts without asking. Off unless turned on: the chat button, and Hide from friends
+ * on title pages.
  */
 export function onlineSwitches(): OnlineSwitches {
 	const s = readSettings();
@@ -306,7 +308,7 @@ export async function sendExplicitReport(kind: string, title: string, details: R
 		body: { kind, title, body: scrub({ version, at: new Date().toISOString(), details: { ...reportContext.getStore(), ...details } }) },
 		timeout: 15_000
 	});
-	return res.ok ? { ok: true } : { ok: false, error: 'Could not reach Catalog Online right now.' };
+	return res.ok ? { ok: true } : { ok: false, error: "Couldn't reach Catalog Online right now." };
 }
 
 /* ------------------------------------------------------------ hidden titles (per-profile privacy) */
@@ -363,23 +365,53 @@ export function setHiddenFromFriends(profile: number, opts: { title?: string | n
 	}
 	seenSent.delete(profile);
 	activitySent.delete(profile);
-	void shareSeen().catch(() => {});
-	void shareActivity().catch(() => {});
+	void serialSharing(async () => {
+		await shareSeen();
+		await shareActivity();
+	}).catch(() => {});
 	// Out of this profile's public lists too (or back in them).
 	void import('./listsOnline').then((m) => m.listsSoon(profile)).catch(() => {});
 }
 
-/** Called when a user turns off "Show friends what I'm watching" so their entire library/activity clears immediately. */
-export async function clearSharedVisibility(): Promise<void> {
-	if (!onlineConnected()) return;
-	for (const { id: profile } of listProfiles()) {
-		said.delete(profile);
-		seenSent.delete(profile);
-		activitySent.delete(profile);
-		void cloud('/v1/presence', { method: 'DELETE', profile });
-		void cloud('/v1/seen', { method: 'PUT', profile, body: { reset: true, add: [] }, timeout: 15_000 });
-		void cloud('/v1/activity', { method: 'PUT', profile, body: { items: [] }, timeout: 15_000 });
-	}
+/**
+ * "Show friends my library…" turned off (Settings → Online): everything of it at the server is taken back. Asked again at
+ * every look (shareSeen) until the server has answered: the computer may be offline just then, and friends would go on
+ * seeing the library with the switch off.
+ */
+let takenBack = false;
+async function takeBackShared(): Promise<void> {
+	const answers = await Promise.all(
+		listProfiles().flatMap(({ id: profile }) => {
+			said.delete(profile);
+			seenSent.delete(profile);
+			activitySent.delete(profile);
+			return [
+				cloud('/v1/presence', { method: 'DELETE', profile }),
+				cloud('/v1/seen', { method: 'PUT', profile, body: { reset: true, add: [] } }),
+				cloud('/v1/activity', { method: 'PUT', profile, body: { items: [] } })
+			];
+		})
+	);
+	// (Refused, 4xx, is an answer too: asking again wouldn't change it. Nothing came, or a busy server: again.)
+	takenBack = answers.every(({ status }) => status >= 200 && status < 500 && status !== 429);
+}
+
+/** Its switch was turned on or off: sent, or taken back, at once and one after the other; every share waits its turn so nothing is put back after "take back". */
+let sharingTurn: Promise<unknown> = Promise.resolve();
+function serialSharing<T>(task: () => Promise<T>): Promise<T> {
+	const next = sharingTurn.then(task, task);
+	sharingTurn = next.then(
+		() => undefined,
+		() => undefined
+	);
+	return next;
+}
+export function sharingSwitched(): void {
+	takenBack = false;
+	void serialSharing(async () => {
+		await shareSeen();
+		await shareActivity();
+	}).catch(() => {});
 }
 
 /* ------------------------------------------------------------ what's being watched, for friends */
@@ -400,7 +432,6 @@ export function noteWatchingMore(profile: number, more: { title: string; year: s
 	if (!before || before.title !== more.title || before.room !== more.room) said.delete(profile);
 }
 
-/** Called as the player saves its place: tells this profile's friends, a minute apart at most. */
 /**
  * The player was left (or closed): friends stop seeing this profile as watching straight away.
  * It used to stay up to three minutes after the last saved place, and longer to look at, since the
@@ -414,14 +445,14 @@ export function noteStopped(profile: number): void {
 	void cloud('/v1/presence', { method: 'DELETE', profile });
 }
 
+/** Profiles whose pause already sent their places (a save comes every 10 s while paused). */
+const pauseSynced = new Set<number>();
+
 /**
  * The video is paused, or the player is kept out of sight: friends stop seeing this profile as
  * watching (owner, 2026-11-16). Said once (a save comes every 10 s while paused); the year and
  * room are kept, so pressing play says it all again at the next save.
  */
-/** Profiles whose pause already sent their places (a save comes every 10 s while paused). */
-const pauseSynced = new Set<number>();
-
 export function notePaused(profile: number): void {
 	if (!pauseSynced.has(profile)) {
 		pauseSynced.add(profile);
@@ -433,6 +464,7 @@ export function notePaused(profile: number): void {
 	void cloud('/v1/presence', { method: 'DELETE', profile });
 }
 
+/** Called as the player saves its place: tells this profile's friends, a minute apart at most. */
 export function noteWatching(profile: number, what: { title: string; type: string; season: number; episode: number; poster?: string }): void {
 	pauseSynced.delete(profile);
 	const switches = onlineSwitches();
@@ -522,7 +554,8 @@ export async function serverKeepsAll(): Promise<boolean> {
  * come from the library, anyone else's from their own list. Sent whole, and only when changed.
  */
 export async function shareSeen(): Promise<void> {
-	if (!onlineConnected() || !onlineSwitches().share) return;
+	if (!onlineConnected()) return;
+	if (!onlineSwitches().share) return takenBack ? undefined : takeBackShared();
 	// Every status (friends can see Want to watch, Watching…) once the server keeps them apart.
 	const keepsAll = await serverKeepsAll();
 	const which = keepsAll ? '' : `AND status IN ${WATCHED_SQL}`;
@@ -745,12 +778,6 @@ export async function shareActivity(): Promise<void> {
 }
 
 /**
- * This computer's look as friends get it, for one account: theme, highlight color, custom theme,
- * Personalization, and (since 2026-12-10) the logo and the background picture. A picture goes
- * with the number the meeting point gave it for that account (uploadLookPicture); one not sent
- * up yet is left out, so friends see Catalog's logo or no background until it is.
- */
-/**
  * Whether a profile lets friends try its look (Settings → Online, or Edit profile). Off: friends get
  * `{ closed: true }` instead of the look, and their Catalog hides Try their look (owner, 2026-12-11).
  */
@@ -763,6 +790,12 @@ export function setLookShared(profile: number, on: boolean): void {
 	void shareAppLook().catch(() => {});
 }
 
+/**
+ * This computer's look as friends get it, for one account: theme, highlight color, custom theme,
+ * Personalization, and (since 2026-12-10) the logo and the background picture. A picture goes
+ * with the number the meeting point gave it for that account (uploadLookPicture); one not sent
+ * up yet is left out, so friends see Catalog's logo or no background until it is.
+ */
 function appLookOf(s: Settings, account: string, profile?: number) {
 	if (profile !== undefined && !lookShared(profile)) return { closed: true as const };
 	const sent = sentLookPictures(s);
@@ -942,8 +975,9 @@ export function keptProfileAnswer<T extends { watching?: unknown }>(profile: num
 	// (The same 2 minutes as the Friends page: an old "watching" isn't shown.)
 	return Date.now() - kept.at > WATCHING_KEPT_FOR ? { ...answer, watching: null } : answer;
 }
-export function forgetProfileAnswers(profile: number): void {
-	for (const key of [...profilesKept.keys()]) if (key.startsWith(`${profile}|`)) profilesKept.delete(key);
+export function forgetProfileAnswers(profile: number, id?: string): void {
+	const prefix = id ? `${profile}|${id}` : `${profile}|`;
+	for (const key of [...profilesKept.keys()]) if (id ? key === prefix : key.startsWith(prefix)) profilesKept.delete(key);
 }
 
 /**
@@ -995,7 +1029,11 @@ function syncState(): SyncState {
 	}
 }
 
-type ProgressRow = { title: string; type: string; season: number; episode: number; place: number; duration: number; poster: string; updated: string; tmdbId: number; year: string };
+/** `again`: being watched another time (1), its old place kept until it plays (watch_progress in db/index.ts). */
+type ProgressRow = { title: string; type: string; season: number; episode: number; place: number; duration: number; again: number; poster: string; updated: string; tmdbId: number; year: string };
+type SentPlace = { t?: number; d?: number; p?: string; i?: number; y?: string; a?: 1 };
+const sentPlace = (row: ProgressRow): SentPlace => ({ t: row.place, d: row.duration, p: row.poster ?? '', i: row.tmdbId, y: row.year, ...(row.again ? { a: 1 as const } : {}) });
+
 const syncing = new Set<number>();
 /** When each profile's last sync finished, and what it did (Settings → Online shows it). */
 export const lastSync = new Map<number, { at: number; sent: number; got: number; error: string }>();
@@ -1019,7 +1057,7 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 		// it: cut off at 2,000, the rest of a season ticked in the same second was never looked at again.
 		const changed = db
 			.prepare(
-				`SELECT title, type, season, episode, CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
+				`SELECT title, type, season, episode, CAST("current_time" AS REAL) AS place, duration, again, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
 				 FROM watch_progress WHERE profile = ? AND updated_at > ? ORDER BY updated_at`
 			)
 			.all(profile, state.pushed) as ProgressRow[];
@@ -1035,7 +1073,7 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 					rows: part.map((r) => ({
 						kind: 'progress',
 						key: `${r.title}|${r.type}|${r.season}|${r.episode}`,
-						value: { t: r.place, d: r.duration, p: r.poster ?? '', i: r.tmdbId, y: r.year },
+						value: sentPlace(r),
 						updated: Date.parse(`${r.updated.replace(' ', 'T')}Z`)
 					}))
 				}
@@ -1058,35 +1096,36 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 		let rev = state.rev;
 		let got = 0;
 		const take = db.prepare(
-			`INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, updated_at, tmdb_id, release_year)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', ?, '', 0, ?, ?, ?)
+			`INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, updated_at, tmdb_id, release_year, again)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, '', ?, '', 0, ?, ?, ?, ?)
 			 ON CONFLICT (profile, title, type, season, episode) DO UPDATE SET
 				"current_time" = excluded."current_time",
 				duration = excluded.duration,
 				poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE watch_progress.poster_url END,
 				tmdb_id = COALESCE(NULLIF(watch_progress.tmdb_id, 0), excluded.tmdb_id),
 				release_year = COALESCE(NULLIF(watch_progress.release_year, ''), excluded.release_year),
+				again = excluded.again,
 				updated_at = excluded.updated_at
 			 WHERE excluded.updated_at > watch_progress.updated_at`
 		);
-		// A show's episode: the place here, to keep the farther of the two.
+		// A show's episode: the place here, to keep the one that counts.
 		const mine = db.prepare(
-			`SELECT CAST("current_time" AS REAL) AS place, duration, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
+			`SELECT CAST("current_time" AS REAL) AS place, duration, again, poster_url AS poster, updated_at AS updated, tmdb_id AS tmdbId, release_year AS year
 			 FROM watch_progress WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`
 		);
-		const takeFarther = db.prepare(
-			`UPDATE watch_progress SET "current_time" = ?, duration = ?, updated_at = MAX(updated_at, ?),
+		const takeTheirs = db.prepare(
+			`UPDATE watch_progress SET "current_time" = ?, duration = ?, again = ?, updated_at = MAX(updated_at, ?),
 				poster_url = CASE WHEN ? != '' THEN ? ELSE poster_url END
 			 WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`
 		);
 		const stamp = db.prepare(`UPDATE watch_progress SET updated_at = ? WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?`);
 		const takeIdentity = db.prepare(`UPDATE watch_progress SET tmdb_id = COALESCE(NULLIF(tmdb_id, 0), ?), release_year = COALESCE(NULLIF(release_year, ''), ?)
 			WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ? AND (tmdb_id = 0 OR release_year = '')`);
-		/** Episodes where this computer had got farther: sent back out at once, so the others get the farther place too. */
-		const sendBack: { kind: string; key: string; value: { t: number; d: number; p: string; i: number; y: string }; updated: number }[] = [];
+		/** Episodes where this computer's place counts: sent back out at once, so the others get it too. */
+		const sendBack: { kind: string; key: string; value: SentPlace; updated: number }[] = [];
 		const asTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 		for (let round = 0; round < 20; round++) {
-			type Row = { kind: string; key: string; value: { t?: number; d?: number; p?: string; i?: number; y?: string }; updated: number };
+			type Row = { kind: string; key: string; value: SentPlace; updated: number };
 			const answer = await cloud<{ rows: Row[]; rev: number; more: boolean }>(`/v1/sync?since=${rev}`, { profile, timeout: 30_000 });
 			if (!answer.ok || !answer.data) return done(sent, got, answer.error);
 			for (const row of answer.data.rows) {
@@ -1098,6 +1137,7 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 				const duration = Number(row.value?.d);
 				if (!title || !Number.isFinite(place) || !Number.isFinite(duration)) continue;
 				const when = asTime(row.updated);
+				const again = row.value?.a === 1 ? 1 : 0;
 				const poster = /^https:\/\/image\.tmdb\.org\//.test(row.value?.p ?? '') ? row.value.p! : '';
 				const s = Number(season) || 0;
 				const e = Number(episode) || 0;
@@ -1106,23 +1146,23 @@ export async function syncNow(profile: number): Promise<{ sent: number; got: num
 				const year = /^\d{4}$/.test(row.value?.y ?? '') ? row.value.y! : '';
 				const kind = type === 'tv' ? 'tv' : 'movie';
 				if (tmdbId || year) takeIdentity.run(tmdbId, year, profile, title, kind, s, e);
-				// A show (owner, 2026-11-14: "for tv shows make it accept the one that has farther
-				// progress"): half an episode watched here and half there ends at the farther place on
-				// both, whichever was saved last. Films: the one saved last, as before.
+				// A show's episode, half of it watched here and half there, ends at the same place on both (whichPlace).
+				// Films: the one saved last.
 				const here = type === 'tv' ? (mine.get(profile, title, s, e) as ProgressRow | undefined) : undefined;
 				if (here) {
-					if (place > here.place) {
-						takeFarther.run(place, duration, when, poster, poster, profile, title, s, e);
+					const counts = whichPlace(here, { place, duration, again, updated: when });
+					if (counts === 'theirs') {
+						takeTheirs.run(place, duration, again || (place < duration * 0.9 ? here.again : 0), when, poster, poster, profile, title, s, e);
 						got++;
-					} else if (here.place > place) {
-						// Saved after the farther one there: this one goes back out, a second later than theirs.
+					} else if (counts === 'ours') {
+						// Saved before the one there: this one goes back out, a second later than theirs.
 						const theirs = row.updated + 1000;
 						if (Date.parse(`${here.updated.replace(' ', 'T')}Z`) < theirs) stamp.run(asTime(theirs), profile, title, s, e);
-						sendBack.push({ kind: 'progress', key: row.key, value: { t: here.place, d: here.duration, p: here.poster ?? '', i: here.tmdbId, y: here.year }, updated: Math.max(theirs, Date.parse(`${here.updated.replace(' ', 'T')}Z`) || 0) });
+						sendBack.push({ kind: 'progress', key: row.key, value: sentPlace(here), updated: Math.max(theirs, Date.parse(`${here.updated.replace(' ', 'T')}Z`) || 0) });
 					}
 					continue;
 				}
-				const result = take.run(profile, title, kind, s, e, place, duration, poster, when, tmdbId, year);
+				const result = take.run(profile, title, kind, s, e, place, duration, poster, when, tmdbId, year, again);
 				if (result.changes) got++;
 			}
 			rev = answer.data.rev;
@@ -1195,14 +1235,14 @@ export async function freshenProgress(profile: number): Promise<void> {
 /* ------------------------------------------------------------ work shared between houses */
 
 /** Something another house worked out (intro and credit times, say), or null. */
-export async function sharedGet<T>(kind: 'skips' | 'subtiming' | 'sharpness', key: string): Promise<T | null> {
+export async function sharedGet<T>(kind: 'skips', key: string): Promise<T | null> {
 	if (!onlineConnected() || !onlineSwitches().shared) return null;
 	const answer = await cloud<{ value: T | null }>(`/v1/shared/${kind}?key=${encodeURIComponent(key)}`, { timeout: 6000 });
 	return answer.data?.value ?? null;
 }
 
 /** Something this house worked out, for the others. */
-export function sharedPut(kind: 'skips' | 'subtiming' | 'sharpness', key: string, value: unknown): void {
+export function sharedPut(kind: 'skips', key: string, value: unknown): void {
 	if (!onlineConnected() || !onlineSwitches().shared) return;
 	void cloud(`/v1/shared/${kind}`, { method: 'PUT', body: { key, value } });
 }
@@ -1316,8 +1356,10 @@ async function shareIfLibraryChanged(): Promise<void> {
 		// (The first look only notes where things stand: startOnline sends soon after starting anyway.)
 		if (first) return;
 		sharingNow = true;
-		await shareSeen();
-		await shareActivity();
+		await serialSharing(async () => {
+			await shareSeen();
+			await shareActivity();
+		});
 	} catch {
 	} finally {
 		sharingNow = false;
@@ -1333,11 +1375,11 @@ export function startOnline(): void {
 	started = true;
 	const hello = () => void cloud<{ account: Me }>('/v1/hello', { profile: 0, body: { house: houseName() } }).then((answer) => keepMe(0, answer.data?.account));
 	setTimeout(hello, 20_000).unref?.();
-	setTimeout(() => void shareSeen().catch(() => {}), 90_000).unref?.();
-	setInterval(() => void shareSeen().catch(() => {}), 10 * 60 * 1000).unref?.();
+	setTimeout(() => void serialSharing(shareSeen).catch(() => {}), 90_000).unref?.();
+	setInterval(() => void serialSharing(shareSeen).catch(() => {}), 10 * 60 * 1000).unref?.();
 	// Lately watched, for friends' feed: soon after start, then every 5 minutes (sent only when changed).
-	setTimeout(() => void shareActivity().catch(() => {}), 60_000).unref?.();
-	setInterval(() => void shareActivity().catch(() => {}), 5 * 60 * 1000).unref?.();
+	setTimeout(() => void serialSharing(shareActivity).catch(() => {}), 60_000).unref?.();
+	setInterval(() => void serialSharing(shareActivity).catch(() => {}), 5 * 60 * 1000).unref?.();
 	// A rating or status changed: sent within about 20 s, not at the next 10-minute look (owner,
 	// 2026-11-16: "changed a rating... it took forever" on the profile).
 	setInterval(() => void shareIfLibraryChanged(), 20_000).unref?.();

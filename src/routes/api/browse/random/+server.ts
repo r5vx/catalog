@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { randomPick, tmdbGet, trendingPeopleTmdb } from '$lib/server/metadata/tmdb';
-import { comicBrowsePage, comicFilters } from '$lib/server/comicsBrowse';
+import { comicBrowsePage, comicFilters, genreIn } from '$lib/server/comicsBrowse';
 import { mangaLibraryEntries } from '$lib/server/mangaProgress';
 import { mangaTitleKey } from '$lib/manga';
 import { existingSourceKeysWithIds } from '$lib/server/db/queries';
@@ -39,9 +39,12 @@ function prefs(): Prefs | null {
 export const GET: RequestHandler = async ({ url }) => {
 	if (url.searchParams.get('prefs') === '1') return json({ prefs: prefs() });
 	const asked = url.searchParams.get('kind');
+	// The window has the genres of the tab it's opened on (a manga's by name, the rest by TMDB's number), whatever it picks.
+	const { number: genre, name: mangaGenre } = genreIn(url.searchParams.get('genre') ?? '');
 	if (asked === 'comics') {
 		const typeUrl = new URL(url);
 		typeUrl.searchParams.set('kind', url.searchParams.get('type') ?? '');
+		typeUrl.searchParams.set('genre', mangaGenre);
 		const filters = comicFilters(typeUrl);
 		const isDeep = url.searchParams.get('deep') === '1';
 		const skipTitles = url.searchParams.get('library') === '1'
@@ -89,7 +92,6 @@ export const GET: RequestHandler = async ({ url }) => {
 		} : null });
 	}
 	const kind = asked === 'tv' || asked === 'anime' ? asked : 'movies';
-	const genre = Number(url.searchParams.get('genre')) || undefined;
 	const skip = url.searchParams.get('library') === '1' ? new Set<string>() : new Set(Object.keys(existingSourceKeysWithIds()));
 	const pick = await randomPick(kind, genre, skip, url.searchParams.get('deep') === '1');
 	return json({ pick });

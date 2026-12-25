@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { json } from '@sveltejs/kit';
-import { VALID_SONG_ID, deleteSong, findSong, friendSongsKept, isMySong, tellSongWindow } from '$lib/server/profileSongs';
+import { VALID_SONG_ID, findSong, friendSongsKept, isMySong, tellSongWindow } from '$lib/server/profileSongs';
 import type { RequestHandler } from './$types';
 
 /**
@@ -62,10 +62,4 @@ export const POST: RequestHandler = async ({ params, url }) => {
 	if (url.searchParams.get('mine') !== '1' && !isMySong(id) && !friendSongsKept()) return json({ ok: true, cached: false, caching: false });
 	const asked = tellSongWindow({ action: 'cache', videoId: id });
 	return json({ ok: true, cached: false, caching: asked });
-};
-
-export const DELETE: RequestHandler = async ({ params }) => {
-	if (!VALID_SONG_ID.test(params.id)) return json({ ok: false }, { status: 400 });
-	deleteSong(params.id);
-	return json({ ok: true });
 };

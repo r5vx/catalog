@@ -1,13 +1,6 @@
 <script lang="ts">
-	let {
-		title,
-		year = null,
-		kind = null
-	}: {
-		title: string;
-		year?: string | number | null;
-		kind?: string | null;
-	} = $props();
+	/** Stands in for a poster a title doesn't have: its name. */
+	let { title }: { title: string } = $props();
 
 	/** Deterministic subtle hue from title so placeholders feel distinct instead of uniform grey. */
 	const hue = $derived.by(() => {

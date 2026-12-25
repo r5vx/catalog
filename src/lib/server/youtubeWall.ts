@@ -52,16 +52,12 @@ function refresh(): Promise<void> {
 			answers[index] = (await searchYouTube(query)).slice(0, 12).map((video) => video.id);
 		} catch {}
 		// (An unreachable YouTube answers nothing rather than failing.)
-		if (!answers[index].length) {
-			failed = true;
-			return;
-		}
+		if (!answers[index].length) failed = true;
 	})).finally(() => {
 		retryAt = Date.now() + RETRY;
 		const thumbs = gathered();
-		// Only save once every search has answered. Saving rich partial results here used to
-		// overwrite the old wall before a later search failed, defeating the guard below.
-		if (thumbs.length && (!failed || !before) && thumbs.length !== kept?.thumbs.length) keep(thumbs);
+		// When a search failed, the pictures from before stay, if there are any.
+		if (thumbs.length && (!failed || !before)) keep(thumbs);
 		ready();
 		asking = null;
 	});

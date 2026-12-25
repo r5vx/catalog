@@ -6,8 +6,10 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import { wording } from '$lib/altText';
 	import { chat, sendMessage, markRead, inviteRoom, type Message } from '$lib/chat.svelte';
-	import { together, joinRoom } from '$lib/watchTogether.svelte';
+	import { together } from '$lib/watchTogether.svelte';
+	import { enterRoom } from '$lib/friendLinks';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { clock, shortDay } from '$lib/dates';
 
 	/**
 	 * Whispers with each friend (owner, 2026-11-15: "a messages page so you can view your whispers
@@ -22,7 +24,11 @@
 	let threads = $state<Thread[]>([]);
 	let loaded = $state(false);
 	let online = $state(true);
+	/** The friends server didn't answer. */
+	let away = $state(false);
+	/** The conversation as the server had it, and whose it is. */
 	let messages = $state<Message[]>([]);
+	let messagesWith = $state('');
 	let more = $state(false);
 	let loadingOlder = $state(false);
 	let typed = $state('');
@@ -37,41 +43,65 @@
 
 	const withId = $derived(page.url.searchParams.get('with') ?? '');
 	const picked = $derived(threads.find((one) => one.id === withId) ?? null);
+	/** With what came or was sent since, here or from the corner's box. */
+	const lines = $derived.by(() => {
+		const since = chat.whispers.filter((one) => (one.from === withId || one.to === withId) && !messages.some((known) => known.id === one.id));
+		return [...messages, ...since].sort((a, b) => a.id - b.id);
+	});
+
+	/** The friends server didn't answer (an answer below 500 is its own, "Not a friend" say). */
+	const silent = (response: Response | null) => !response || response.status >= 500;
 
 	async function loadThreads() {
 		const response = await fetch('/api/online/c/messages/threads').catch(() => null);
+		const answer = await response?.json().catch(() => null);
+		online = !/isn't online/.test(answer?.error ?? '');
+		away = online && silent(response);
 		loaded = true;
-		if (!response?.ok) {
-			const said = await response?.json().catch(() => null);
-			if (/isn't online/.test(said?.error ?? '')) online = false;
-			return;
-		}
-		const answer = await response.json();
+		if (!response?.ok) return;
 		threads = answer.threads ?? [];
 		chat.unread = answer.unread ?? chat.unread;
 	}
 
 	async function loadConversation(id: string, before = 0) {
 		if (!id) return;
-		const answer = await fetch(`/api/online/c/messages/with/${id}${before ? `?before=${before}` : ''}`)
-			.then((r) => (r.ok ? r.json() : null))
-			.catch(() => null);
-		if (!answer || id !== withId) return;
+		const response = await fetch(`/api/online/c/messages/with/${id}${before ? `?before=${before}` : ''}`).catch(() => null);
+		const answer = response?.ok ? await response.json().catch(() => null) : null;
+		if (id !== withId) return;
+		away = online && silent(response);
+		if (!answer) return;
+		const below = listEl ? listEl.scrollHeight - listEl.scrollTop : 0;
 		messages = before ? [...answer.messages, ...messages] : answer.messages;
+		messagesWith = id;
 		more = answer.more;
-		if (!before) {
-			await tick();
-			if (listEl) listEl.scrollTop = listEl.scrollHeight;
-			const newest = [...messages].reverse().find((m) => m.from === id);
-			if (newest) {
-				await markRead(id, newest.id);
-				threads = threads.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
-			}
-		}
+		await tick();
+		// (Older ones go above what's being read, which stays where it is.)
+		if (listEl) listEl.scrollTop = before ? listEl.scrollHeight - below : listEl.scrollHeight;
+		if (!before) await readAll();
+	}
+
+	/** Everything the friend said is read. */
+	async function readAll() {
+		const id = withId;
+		const newest = lines.findLast((one) => one.from === id);
+		if (!newest) return;
+		await markRead(id, newest.id);
+		threads = threads.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
 	}
 
 	onMount(() => {
 		void loadThreads();
+	});
+
+	// Not reached: asked again until it is.
+	$effect(() => {
+		if (!away) return;
+		const timer = setInterval(() => {
+			if (document.hidden) return;
+			void loadThreads();
+			if (messagesWith !== withId) void loadConversation(withId);
+		}, 10_000);
+		return () => clearInterval(timer);
 	});
 
 	// The friend picked: their conversation.
@@ -81,18 +111,35 @@
 			if (draftFor) drafts[draftFor] = typed;
 			typed = drafts[id] ?? '';
 			draftFor = id;
+			problem = '';
+			messages = [];
+			messagesWith = '';
+			more = false;
+			void loadConversation(id);
 		});
-		messages = [];
-		void loadConversation(id);
 		void tick().then(() => inputEl?.focus());
 	});
 
-	// A whisper came in (the corner heard it): the list and, when it's theirs, the conversation.
+	// A whisper came (the corner heard it): the list, and it's read when it's theirs.
+	let heard = chat.heard;
 	$effect(() => {
-		if (!chat.heard) return;
-		void loadThreads();
-		const id = withId;
-		if (id) void loadConversation(id);
+		if (chat.heard === heard) return;
+		heard = chat.heard;
+		untrack(async () => {
+			if (withId && chat.whispers.at(-1)?.from === withId) await readAll();
+			await loadThreads();
+		});
+	});
+
+	// The newest line stays in sight, unless older ones are being read.
+	let atEnd = true;
+	$effect.pre(() => {
+		void lines.length;
+		if (listEl) atEnd = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 60;
+	});
+	$effect(() => {
+		void lines.length;
+		if (listEl && atEnd) listEl.scrollTop = listEl.scrollHeight;
 	});
 
 	async function send(event: SubmitEvent) {
@@ -114,9 +161,8 @@
 		}
 		problem = '';
 		if (typed === text) typed = '';
-		messages = [...messages, sent];
 		await tick();
-		if (withId === id && listEl) listEl.scrollTop = listEl.scrollHeight;
+		if (listEl) listEl.scrollTop = listEl.scrollHeight;
 	}
 
 	async function older() {
@@ -128,15 +174,11 @@
 	function when(at: number): string {
 		const date = new Date(at);
 		const today = new Date().toDateString() === date.toDateString();
-		return today ? date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+		return today ? clock(date) : shortDay(date);
 	}
 
 	async function markThreadRead(thread: Thread) {
-		const answer = await fetch(`/api/online/c/messages/with/${thread.id}`)
-			.then((response) => (response.ok ? response.json() : null))
-			.catch(() => null);
-		const newest = [...(answer?.messages ?? [])].reverse().find((message: Message) => message.from === thread.id);
-		if (newest) await markRead(thread.id, newest.id);
+		await markRead(thread.id);
 		threads = threads.map((one) => (one.id === thread.id ? { ...one, unread: 0 } : one));
 	}
 
@@ -157,8 +199,10 @@
 
 {#if !online}
 	<p class="faint">{t('Messages need Catalog online:')} <a href="/settings/online">{t('Settings')} → Online</a>.</p>
+{:else if away && !threads.length}
+	<p class="msg bad">{t("The server couldn't be reached")}</p>
 {:else if loaded && !threads.length}
-	<p class="faint">{t('No friends yet. Add one from the Friends page.')}</p>
+	<p><a href="/?cat=friends">{t('No friends yet. Add one from the Friends page.')}</a></p>
 {:else}
 	<div class="messages" class:picked={Boolean(withId)}>
 		<ul class="threads">
@@ -167,8 +211,8 @@
 					<button type="button" class:on={thread.id === withId} onclick={() => goto(`/messages?with=${thread.id}`, { replaceState: true, noScroll: true, keepFocus: true })}>
 						<Avatar id={thread.id} name={thread.name} rev={thread.avatar} size={36} />
 						<span class="about">
-							<span class="name">{thread.name}</span>
-							<span class="last faint">{thread.last ? `${thread.last.mine ? `${t('You')}: ` : ''}${thread.last.text}` : t('Say hello')}</span>
+							<span class="name" data-no-translate>{thread.name}</span>
+							<span class="last faint">{#if thread.last}{#if thread.last.mine}<span>{t('You')}:</span>&nbsp;{/if}<span data-no-translate>{thread.last.text}</span>{:else}{t('Say hello')}{/if}</span>
 						</span>
 						{#if thread.unread}<span class="badge">{thread.unread}</span>{:else if thread.last}<span class="faint small">{when(thread.last.at)}</span>{/if}
 					</button>
@@ -180,30 +224,30 @@
 			{#if picked}
 				<header>
 					<Avatar id={picked.id} name={picked.name} rev={picked.avatar} size={32} />
-					<a class="name" href="/friends/{picked.id}">{picked.name}</a>
+					<a class="name" href="/friends/{picked.id}" data-no-translate>{picked.name}</a>
 					<button type="button" class="btn small-btn back" onclick={() => goto('/messages', { replaceState: true })}>{t('All messages')}</button>
 				</header>
 				<ul class="lines" bind:this={listEl}>
 					{#if more}<li class="older"><button type="button" class="link" disabled={loadingOlder} onclick={older}>{t('Older messages')}</button></li>{/if}
-					{#each messages as message (message.id)}
+					{#each lines as message (message.id)}
 						<!-- Their invite to watch together: Join beside it. -->
 						{@const code = message.from === picked.id ? inviteRoom(message.text) : null}
 						<li class:mine={message.from !== picked.id}>
 							<span class="bubble" data-plain>{message.text}</span>
 							{#if code}
-								<button type="button" class="btn small-btn" onclick={() => joinRoom(code)} disabled={together.code === code}>{together.code === code ? t('In this room') : t('Join')}</button>
+								<button type="button" class="btn small-btn" onclick={() => enterRoom(code)} disabled={together.code === code}>{together.code === code ? t('In this room') : t('Join')}</button>
 							{/if}
 							<span class="faint small">{when(message.at)}</span>
 						</li>
 					{:else}
-						<li class="faint">{t('Nothing yet. Whispers also show in the corner of their screen, even while they watch.')}</li>
+						{#if messagesWith === withId}<li class="faint">{t('Nothing yet. Whispers also show in the corner of their screen, even while they watch.')}</li>{/if}
 					{/each}
 				</ul>
 				<form onsubmit={send}>
 					<input bind:this={inputEl} bind:value={typed} type="text" maxlength="500" autocomplete="off" placeholder="{t('Message')} {picked.name}" aria-label="Message" />
 					<button type="submit" class="btn btn-primary" disabled={!typed.trim()}>{t('Send')}</button>
 				</form>
-				{#if problem}<p class="msg bad">{problem}</p>{/if}
+				{#if problem || away}<p class="msg bad">{problem || t("The server couldn't be reached")}</p>{/if}
 			{:else}
 				<p class="faint pick">{t('Pick a friend to see your messages with them.')}</p>
 			{/if}

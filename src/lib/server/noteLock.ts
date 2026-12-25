@@ -6,6 +6,7 @@
  * anyone could read them all by locking a new one.
  */
 import type { Cookies } from '@sveltejs/kit';
+import { lockedNotes } from './db/notes';
 import { notePageToken, notesToken } from './settings';
 
 const ALL = 'catalog_notes';
@@ -18,6 +19,9 @@ const matches = (cookie: string | undefined, token: string) => Boolean(token) &&
 /** Whether this device may read and change the page. */
 export const mayOpenNote = (note: { id: number; locked: boolean }, cookies: Cookies): boolean =>
 	!note.locked || matches(cookies.get(ALL), notesToken()) || matches(cookies.get(ONE + note.id), notePageToken(note.id));
+
+/** Whether this device may have a full backup: every locked page is in it, as it was written. */
+export const mayBackUp = (cookies: Cookies): boolean => lockedNotes().every((note) => mayOpenNote(note, cookies));
 
 /** The PIN was typed. */
 export const openAllNotes = (cookies: Cookies): void => cookies.set(ALL, notesToken(), SESSION);

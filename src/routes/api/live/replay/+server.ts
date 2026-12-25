@@ -1,27 +1,45 @@
 import { error, json } from '@sveltejs/kit';
-import { replayAnswer } from '$lib/server/replayAnswer';
+import { findReplay, replayAnswer, replayName, type ReplayAnswer } from '$lib/server/replayAnswer';
 import { getWatchProgress } from '$lib/server/db/queries';
 import { qualitiesAt, rokuScreen } from '$lib/server/rokuQualities';
+import { rokuSay } from '$lib/server/rokuWords';
+import { channelStream } from '$lib/server/sources/channels';
+import { videoFromShare } from '$lib/youtubeDevice';
 import type { RequestHandler } from './$types';
 
 /**
- * One replay for the player (?id=): its versions that play, and the address of one (&v=<which>),
- * the full game first (server/replayAnswer.ts).
+ * One replay for the player and the Roku (?id=): its name here, where this profile left it, and an address to play.
+ * One of the sites' (server/replayAnswer.ts): its versions that play, and the address of one (&v=<which>), the full
+ * game first; &again=1: the address it had stopped working. An official channel's ("channel:<video>") plays through
+ * the computer's YouTube, from where it was left.
  */
 export const GET: RequestHandler = async ({ url, request }) => {
-	const asked = url.searchParams.get('v');
-	const answer = await replayAnswer(url.searchParams.get('id') ?? '', asked !== null ? Number(asked) : null);
-	if (!answer) return error(404, "That replay isn't listed any more.");
-	// Where this profile left it (the Roku starts there; Catalog's player asks for itself).
-	const kept = answer.replay?.title ? getWatchProgress(answer.replay.title, 'replay', 0, 0) : null;
+	const replay = await findReplay(url.searchParams.get('id') ?? '');
+	if (!replay) return error(404, "That replay isn't listed any more.");
+	const { page: _page, upload: _upload, about: _about, ...shown } = replay;
+	const title = replayName(replay);
+	const kept = getWatchProgress(title, 'replay', 0, 0);
 	const resumeAt = kept && kept.duration > 0 && kept.currentTime > 5 && kept.currentTime / kept.duration < 0.95 ? Math.round(kept.currentTime) : 0;
-	// The Roku: held at the replay's best quality it can show (MinBandwidth, kbps), the next ones to
-	// step down to if that won't start (server/rokuQualities.ts). Left to itself it dropped to a blurry
-	// one now and then, and came back (a college football replay, 2026-11-08).
-	const fromRoku = /CatalogTV\/.*Roku/.test(request.headers.get('user-agent') ?? '');
-	const cookie = request.headers.get('cookie') ?? '';
-	const qualities = fromRoku && answer.url ? await qualitiesAt(new URL(answer.url, url.origin).href, cookie ? { cookie } : {}, rokuScreen(request)) : [];
-	const minBandwidth = qualities.length > 1 ? qualities[0] : 0;
-	return json({ ...answer, resumeAt, minBandwidth, qualities });
-};
 
+	const fromRoku = /CatalogTV\/.*Roku/.test(request.headers.get('user-agent') ?? '');
+	let answer: ReplayAnswer;
+	let qualities: number[] = [];
+	if (videoFromShare(replay.id)) {
+		// (A Roku starts better with more of it ready, as its YouTube videos do.)
+		const opened = await channelStream(replay.id, resumeAt, fromRoku ? 12 : undefined);
+		answer = { versions: ['YouTube'], ...(opened.url ? { v: 0, url: opened.url } : { error: opened.why }) };
+	} else {
+		const asked = url.searchParams.get('v');
+		answer = await replayAnswer(replay, asked === null ? null : Number(asked), url.searchParams.has('again'));
+		// The Roku: held at the replay's best quality it can show (MinBandwidth, kbps), the next ones to
+		// step down to if that won't start (server/rokuQualities.ts). Left to itself it dropped to a blurry
+		// one now and then, and came back (a college football replay, 2026-11-08).
+		if (fromRoku && answer.url) {
+			const cookie = request.headers.get('cookie') ?? '';
+			qualities = await qualitiesAt(new URL(answer.url, url.origin).href, cookie ? { cookie } : {}, rokuScreen(request));
+		}
+	}
+	// (The Roku shows what it's told as it comes: its texts are translated here.)
+	if (answer.error && fromRoku) answer = { ...answer, error: (await rokuSay())(answer.error) };
+	return json({ ...answer, replay: { ...shown, title }, resumeAt, minBandwidth: qualities.length > 1 ? qualities[0] : 0, qualities });
+};

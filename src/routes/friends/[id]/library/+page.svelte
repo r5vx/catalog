@@ -7,6 +7,7 @@
 	import { STATUSES, isWatched } from '$lib/constants';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { untrack } from 'svelte';
 
 	/**
 	 * A friend's library (their Catalog shares it while "Friends see what's being watched" is on),
@@ -29,6 +30,8 @@
 	let search = $state('');
 	let loading = $state(true);
 	let note = $state('');
+	/** The friends server didn't answer: what's there stays, with a way to ask again. */
+	let away = $state(false);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let asked = 0;
 
@@ -43,18 +46,20 @@
 			.catch(() => null);
 		if (mine !== asked) return;
 		loading = false;
+		away = !answer;
 		if (!answer) return;
 		items = more ? [...items, ...answer.items] : answer.items;
 		total = answer.total;
 		statuses = Boolean(answer.statuses);
 	}
 
+	const who = $derived(data.person.id);
 	$effect(() => {
 		void kind;
 		void sort;
 		void status;
-		void data.person.id;
-		void load();
+		void who;
+		void untrack(load);
 	});
 
 	function lookFor(text: string) {
@@ -63,7 +68,7 @@
 		searchTimer = setTimeout(() => void load(), 300);
 	}
 
-	const added = (title: string, ok: boolean) => (note = ok ? `${title}: ${t('added to Want to watch')}` : t("Couldn't add it"));
+	const added = (title: string) => (note = `${title}: ${t('added to Want to watch')}`);
 </script>
 
 <svelte:head><title>{data.person.name}'s library · Catalog</title></svelte:head>
@@ -79,7 +84,7 @@
 <div class="tools">
 	<div class="tabs" role="tablist">
 		<button type="button" role="tab" aria-selected={kind === ''} class:on={kind === ''} onclick={() => (kind = '')}>{t('All')}</button>
-		<button type="button" role="tab" aria-selected={kind === 'movie'} class:on={kind === 'movie'} onclick={() => (kind = 'movie')}>{t('Films')}</button>
+		<button type="button" role="tab" aria-selected={kind === 'movie'} class:on={kind === 'movie'} onclick={() => (kind = 'movie')}>{t('Movies')}</button>
 		<button type="button" role="tab" aria-selected={kind === 'tv'} class:on={kind === 'tv'} onclick={() => (kind = 'tv')}>{t('Shows')}</button>
 		<button type="button" role="tab" aria-selected={kind === 'anime'} class:on={kind === 'anime'} onclick={() => (kind = 'anime')}>{t('Anime')}</button>
 	</div>
@@ -112,15 +117,18 @@
 
 {#if items.length}
 	<TitleShelf {items} grid onadded={added} />
-	{#if items.length < total}
+	{#if items.length < total && !away}
 		<div class="more" use:onReachBottom={() => { if (!loading) load(true); }}>
 			<span class="faint small">{loading ? 'Loading more…' : ''}</span>
 		</div>
 	{/if}
 {:else if loading}
 	<p class="faint">…</p>
-{:else}
+{:else if !away}
 	<p class="faint">{search ? t('Nothing by that name.') : t("Nothing shared yet. Their Catalog sends what they've watched every few minutes.")}</p>
+{/if}
+{#if away && !loading}
+	<p class="faint">{t("The server couldn't be reached")} <button type="button" class="btn" onclick={() => load(items.length > 0)}>{t('Try again')}</button></p>
 {/if}
 
 <style>

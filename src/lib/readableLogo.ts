@@ -10,9 +10,16 @@
  * are known, so a black logo never shows before its white one. `readLogosAhead` does that for logos
  * about to be shown (Home's slides).
  *
- *   <img src={logo} data-logo-wait use:readableLogo={{ src: logo }} />
+ *   {#if logo && !brokenLogos.has(logo)}
+ *     <img src={logo} data-logo-wait use:readableLogo={{ src: logo }} />
+ *   {:else}…the title in words…{/if}
  *   `over: 'dark'` where the words always sit on a dark picture, whatever the theme (Home, Wrapped).
  */
+import { SvelteSet } from 'svelte/reactivity';
+
+/** Logos that couldn't be fetched: the title is written out instead. Forgotten on the next page, which tries again. */
+export const brokenLogos = new SvelteSet<string>();
+
 type Look = { dark: number; light: number; plain: boolean; solid: boolean };
 type Options = { src: string | null | undefined; over?: 'page' | 'dark' };
 
@@ -116,6 +123,10 @@ export function readableLogo(node: HTMLImageElement, options: Options) {
 		show();
 	}
 	void apply();
+	const broken = () => { if (now.src) brokenLogos.add(now.src); };
+	node.addEventListener('error', broken);
+	// (It may have failed before this ran.)
+	if (node.complete && !node.naturalWidth) node.decode().catch(() => { if (!gone && now === options) broken(); });
 	// The theme can change with the page open.
 	const themes = new MutationObserver(() => void apply());
 	themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
@@ -134,6 +145,7 @@ export function readableLogo(node: HTMLImageElement, options: Options) {
 		destroy() {
 			gone = true;
 			clearTimeout(longest);
+			node.removeEventListener('error', broken);
 			themes.disconnect();
 		}
 	};

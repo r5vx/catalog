@@ -8,6 +8,8 @@
  * (2026-11-03). Used on the computer (downloads) and in the player (a file picked by hand).
  */
 
+import { framesToSrt } from './subtitleFormats';
+
 /** Windows' character set for each language's older subtitle files (by ISO 639 code). */
 const LEGACY: Record<string, string> = {
 	// Cyrillic
@@ -54,7 +56,7 @@ function utf16Guess(bytes: Uint8Array): 'utf-16le' | 'utf-16be' | null {
  * (Windows-1252), unless most letters are outside ASCII, which means another alphabet:
  * Cyrillic (Windows-1251), the most common one on subtitle sites.
  */
-export function subtitleText(bytes: Uint8Array, lang = ''): string {
+function charactersOf(bytes: Uint8Array, lang: string): string {
 	if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return decode(bytes.subarray(3), 'utf-8');
 	if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode(bytes.subarray(2), 'utf-16le');
 	if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode(bytes.subarray(2), 'utf-16be');
@@ -80,3 +82,6 @@ export function subtitleText(bytes: Uint8Array, lang = ''): string {
 	}
 	return decode(bytes, letters && high / letters > 0.4 ? 'windows-1251' : 'windows-1252');
 }
+
+/** A subtitle file, as text; a MicroDVD one as SRT. */
+export const subtitleText = (bytes: Uint8Array, lang = ''): string => framesToSrt(charactersOf(bytes, lang));

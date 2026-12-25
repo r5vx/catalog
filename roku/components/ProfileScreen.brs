@@ -79,7 +79,7 @@ end sub
 sub askName()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
     dialog.title = loc("Add profile")
-    dialog.message = ["Their name"]
+    dialog.message = [loc("Their name")]
     dialog.buttons = [loc("Add"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onName")
     m.nameDialog = dialog

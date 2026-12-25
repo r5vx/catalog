@@ -44,10 +44,9 @@ export type NameStyle = {
 	panel?: { style?: PanelStyle; shape?: PanelShape };
 	/**
 	 * A picture behind the whole profile page, as Settings' background is behind Catalog: its
-	 * darkening and blur (0–90, 0–20) and how it sits. `rev`: the meeting point's copy (friends see it
-	 * through it); `local`: the picture on this computer, for your own profile (never sent).
+	 * darkening and blur (0–90, 0–20) and how it sits. `rev`: the number of the meeting point's copy.
 	 */
-	pageBg?: { rev?: number; local?: string; dim: number; blur: number; fit?: { x: number; y: number; zoom: number } };
+	pageBg?: { rev?: number; dim: number; blur: number; fit?: { x: number; y: number; zoom: number } };
 	/** Optional MySpace-style profile theme song (full YouTube track or preview URL + player style, size & position). */
 	profileSong?: {
 		title: string;
@@ -114,21 +113,18 @@ export function panelFrom(v: unknown): NameStyle['panel'] {
 	return style || shape ? { ...(style ? { style } : {}), ...(shape ? { shape } : {}) } : undefined;
 }
 /**
- * A profile background, kept to what it can be; `local` only when `keepLocal` (this computer's own
- * copy). `needPicture` false keeps the settings of a picture that has no number yet (a new one going
- * up with the save: the meeting point gives it its number).
+ * A profile background, kept to what it can be. `needPicture` false keeps the settings of a picture
+ * that has no number yet (a new one going up with the save: the meeting point gives it its number).
  */
-export function pageBgFrom(v: unknown, keepLocal = false, needPicture = true): NameStyle['pageBg'] {
+function pageBgFrom(v: unknown, needPicture = true): NameStyle['pageBg'] {
 	if (!v || typeof v !== 'object') return undefined;
 	const o = v as Record<string, unknown>;
 	const rev = typeof o.rev === 'number' && Number.isFinite(o.rev) && o.rev > 0 ? Math.round(o.rev) : undefined;
-	const local = keepLocal && typeof o.local === 'string' && /^\/media\/[\w.-]+$/.test(o.local) ? o.local : undefined;
-	if (needPicture && !rev && !local) return undefined;
+	if (needPicture && !rev) return undefined;
 	const f = o.fit && typeof o.fit === 'object' ? (o.fit as Record<string, unknown>) : null;
 	const fit = f ? { x: Math.round(within(f.x, 0, 100, 50) * 10) / 10, y: Math.round(within(f.y, 0, 100, 50) * 10) / 10, zoom: Math.round(within(f.zoom, 1, 3, 1) * 100) / 100 } : undefined;
 	return {
 		...(rev ? { rev } : {}),
-		...(local ? { local } : {}),
 		dim: Math.round(within(o.dim, 0, PAGE_BG_DIM_MOST, 45)),
 		blur: Math.round(within(o.blur, 0, PAGE_BG_BLUR_MOST, 0)),
 		...(fit && (fit.x !== 50 || fit.y !== 50 || fit.zoom !== 1) ? { fit } : {})
@@ -271,7 +267,7 @@ export function readNameStyle(value: unknown): NameStyle {
 	if (o.bannerFill === true) style.bannerFill = true;
 	const panel = panelFrom(o.panel);
 	if (panel) style.panel = panel;
-	const pageBg = pageBgFrom(o.pageBg, true);
+	const pageBg = pageBgFrom(o.pageBg);
 	if (pageBg) style.pageBg = pageBg;
 	if (o.bannerFit && typeof o.bannerFit === 'object') {
 		const fx = Number(o.bannerFit.x);
@@ -361,8 +357,7 @@ export function nameStyleToSave(s: NameStyle): NameStyle {
 		...(s.bannerFlat ? { bannerFlat: true } : {}),
 		...(s.bannerFill ? { bannerFill: true } : {}),
 		...(panelFrom(s.panel) ? { panel: panelFrom(s.panel) } : {}),
-		// (Its picture on this computer stays here: friends get the meeting point's copy.)
-		...(s.pageBg ? { pageBg: pageBgFrom(s.pageBg, false, false) } : {}),
+		...(s.pageBg ? { pageBg: pageBgFrom(s.pageBg, false) } : {}),
 		...(s.profileSong && (s.profileSong.youtubeId || s.profileSong.previewUrl) ? { profileSong: s.profileSong } : {}),
 		...(s.appLook && Object.keys(s.appLook).length ? { appLook: s.appLook } : {})
 	};

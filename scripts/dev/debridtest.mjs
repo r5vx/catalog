@@ -251,7 +251,7 @@ check('TorBox: Breaking Bad S1E1 plays the episode file, not the sample', /\.(mk
 
 // Real-Debrid: can't ask without adding. The first two not ready: deleted again, the third plays.
 saved = await action('saveDebrid', { debridService: 'realdebrid', debridKey: GOOD });
-check('Real-Debrid key saved', saved.type === 'success' && /premium until 2027-01-01/.test(saved.debridOk ?? ''), saved.debridOk);
+check('Real-Debrid key saved', saved.type === 'success' && /paid until (Dec 31, 2026|Jan 1, 2027)/.test(saved.debridOk ?? ''), saved.debridOk);
 reset();
 state.cached = new Set(byHash.keys());
 got = await stream(FILM); // (to learn the order)

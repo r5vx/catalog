@@ -27,7 +27,7 @@ import { rewatchDays } from './db/rewatches';
 import { readSettings, updateSettings } from './settings';
 import { categoryIdForSlug, existingSourceKeysWithIds, insertEntry, listProfiles, noteRemoved } from './db/queries';
 import { cloud, everyRound, onlineConnected, onlineServerInfo, profileList } from './online';
-import { titleKey } from '$lib/titleKey';
+import { ownedId } from '$lib/titleKey';
 import { STATUSES } from '$lib/constants';
 import { recordConflict } from './syncConflicts';
 
@@ -111,6 +111,9 @@ function saveState(profile: number, value: { pushed: number; rev: number }): voi
 	all[String(profile)] = value;
 	updateSettings({ onlineLibraryState: JSON.stringify(all) });
 }
+
+/** Whether a removal of that moment has gone out to the person's other computers. */
+export const removalSent = (profile: number, at: number): boolean => (state()[String(profile)]?.pushed ?? 0) >= at;
 
 /* ------------------------------------------------------------ small helpers */
 
@@ -228,35 +231,34 @@ async function remoteRows(profile: number, since: number): Promise<{ rows: Remot
 /* ------------------------------------------------------------ matching a title from the other computer */
 
 type Here = { id: number; updated: number } | null;
+/** "tmdb:movie:123" → its site and its number there. */
+const parts = (key: string) => [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
 
 /**
- * Finds a title here: by its site and id, else (the other site's copy of an anime) by name and
- * year. Asks the library as it is now, so a title added earlier in the same round is found too.
- */
-/**
- * The title here a row from the other computer is about. `idOnly` (for removals): only the same
- * TMDB/AniList id counts, never the same name and year, so a title typed in by hand is never removed.
+ * The title here a row from the other computer is about: by its site and id, else (the other site's copy of an anime)
+ * by name and year. Asks the library as it is now, so a title added earlier in the same round is found too.
+ * `idOnly` (for removals): only the same TMDB/AniList id counts, so a title typed in by hand is never removed.
  */
 function matcher(profile: number, idOnly = false): (key: string, value: Value) => Here {
 	if (profile === 0) {
 		const keys = existingSourceKeysWithIds();
 		const byKey = db.prepare("SELECT id, updated_at AS updated FROM entries WHERE source = ? AND source_id = ?");
 		const byId = db.prepare('SELECT id, updated_at AS updated FROM entries WHERE id = ?');
-		const byName = db.prepare('SELECT id, updated_at AS updated FROM entries WHERE lower(title) = lower(?) AND year = ? LIMIT 1');
+		const byName = db.prepare('SELECT id, updated_at AS updated FROM entries WHERE source != ? AND lower(title) = lower(?) AND year = ? LIMIT 1');
 		return (key, value) => {
-			const at = key.indexOf(':');
-			const known = keys[key] ?? (!idOnly && value.t && value.y ? keys[titleKey(value.t, value.y)] : undefined);
-			const row = (byKey.get(key.slice(0, at), key.slice(at + 1)) ??
+			const [source, sourceId] = parts(key);
+			const known = idOnly ? keys[key] : ownedId(keys, { source, sourceId, title: value.t ?? '', year: value.t ? value.y : null });
+			const row = (byKey.get(source, sourceId) ??
 				(known ? byId.get(known) : undefined) ??
-				(!idOnly && value.t && value.y ? byName.get(value.t, value.y) : undefined)) as { id: number; updated: string } | undefined;
+				(!idOnly && value.t && value.y ? byName.get(source, value.t, value.y) : undefined)) as { id: number; updated: string } | undefined;
 			return row ? { id: row.id, updated: toMs(row.updated) } : null;
 		};
 	}
 	const byKey = db.prepare('SELECT id, updated_at AS updated FROM profile_titles WHERE profile = ? AND source = ? AND source_id = ?');
-	const byName = db.prepare('SELECT id, updated_at AS updated FROM profile_titles WHERE profile = ? AND lower(title) = lower(?) AND year = ? LIMIT 1');
+	const byName = db.prepare('SELECT id, updated_at AS updated FROM profile_titles WHERE profile = ? AND source != ? AND lower(title) = lower(?) AND year = ? LIMIT 1');
 	return (key, value) => {
-		const at = key.indexOf(':');
-		const row = (byKey.get(profile, key.slice(0, at), key.slice(at + 1)) ?? (!idOnly && value.t && value.y ? byName.get(profile, value.t, value.y) : undefined)) as
+		const [source, sourceId] = parts(key);
+		const row = (byKey.get(profile, source, sourceId) ?? (!idOnly && value.t && value.y ? byName.get(profile, source, value.t, value.y) : undefined)) as
 			| { id: number; updated: string }
 			| undefined;
 		return row ? { id: row.id, updated: toMs(row.updated) } : null;

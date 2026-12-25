@@ -28,8 +28,9 @@ import { readSettings } from '../settings';
 import { tmdbGet } from '../metadata/tmdb';
 import type { FileOption } from '../showbox';
 import { isPictureTrack, isTextTrack, playable, subtitleFile } from '../mkv';
-import { readMkvPictures, toSrt, type Cue } from '../pictureSubs';
+import { cuesToSrt, readMkvPictures, type Cue } from '../pictureSubs';
 import { linkInfo, linkSubtitles } from '../linkFile';
+import { decodeText } from '../pageText';
 import { debridAccountKey, debridSetting, getOnDebrid, serviceName, type Release } from './debrid';
 
 type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number };
@@ -59,8 +60,6 @@ export function nyaaCopy(what: What): FileOption[] {
 export type NyaaRelease = { id: number; title: string; seeders: number; bytes: number; trusted: boolean; remake: boolean; hash: string };
 
 const tag = (item: string, name: string) => item.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`))?.[1]?.trim() ?? '';
-const unescape = (s: string) =>
-	s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 function sizeBytes(size: string): number {
 	const m = size.match(/([\d.]+)\s*([KMGT])i?B/i);
@@ -71,7 +70,7 @@ function sizeBytes(size: string): number {
 export function releasesFrom(xml: string): NyaaRelease[] {
 	return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(([, item]) => ({
 		id: Number(tag(item, 'guid').match(/view\/(\d+)/)?.[1] ?? 0),
-		title: unescape(tag(item, 'title')),
+		title: decodeText(tag(item, 'title').replace(/<!\[CDATA\[|\]\]>/g, '')),
 		seeders: Number(tag(item, 'nyaa:seeders')) || 0,
 		bytes: sizeBytes(tag(item, 'nyaa:size')),
 		trusted: tag(item, 'nyaa:trusted') === 'Yes',
@@ -620,7 +619,7 @@ export async function fileSubtitleText(url: string): Promise<{ text: string; com
 						reading.read += count;
 					}
 					if (read.reader.done && reading.read === read.reader.lines.filter((l) => l.track === track.number).length) {
-						saveOrderCache(keptKey, toSrt(reading.cues), Date.now());
+						saveOrderCache(keptKey, cuesToSrt(reading.cues), Date.now());
 						reading.done = true;
 						pictureReadings.delete(readingKey);
 					}
@@ -631,7 +630,7 @@ export async function fileSubtitleText(url: string): Promise<{ text: string; com
 				}
 			})();
 		}
-		return { text: toSrt(reading.cues), complete: reading.done };
+		return { text: cuesToSrt(reading.cues), complete: reading.done };
 	}
 	return { text: subtitleFile(track, read.reader.lines).text, complete: read.reader.done };
 }

@@ -10,15 +10,15 @@
  * after that.
  *
  * Disk: %APPDATA%\Catalog\torrents\<info hash>, with the .torrent beside it, kept KEEP_MS after
- * last use (watching again later starts at once), within the downloads-ahead size in Settings →
- * Library, and never leaving under 5 GB free.
+ * last use (watching again later starts at once), within the limit for kept video in Settings →
+ * Library, and never leaving under 5 GB free. (storage.ts tidyVideos starts the tidying after a restart.)
  *
  * WebTorrent is loaded the first time a torrent plays, not at start-up.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './db';
-import { downloadsAheadLimitGb } from './episodeDownloads';
+import { downloadsAheadBytes, downloadsAheadLimitGb } from './episodeDownloads';
 import { readInfo, SubtitleReader, type MkvInfo, playable } from './mkv';
 
 /** Bytes a second shared with others, at most (the house's upload stays free for everything else). */
@@ -298,7 +298,8 @@ export function tidyTorrents(): void {
 		.filter((f) => !open.has(f.name))
 		.sort((a, b) => a.at - b.at);
 	let total = folders.reduce((n, f) => n + f.bytes, 0);
-	const limit = downloadsAheadLimitGb() * 1024 ** 3;
+	// (What the episodes downloaded ahead leave of it.)
+	const limit = downloadsAheadLimitGb() * 1024 ** 3 - downloadsAheadBytes();
 	let free = Infinity;
 	try {
 		const s = statfsSync(dataDir);

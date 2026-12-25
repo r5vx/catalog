@@ -9,13 +9,13 @@ import { hasPlaylistSubtitles, playlistSubtitleText } from '$lib/server/sources/
 import type { RequestHandler } from './$types';
 
 /**
- * Whether a download is really subtitles: SRT/VTT timings, ASS lines, or MicroDVD frames.
+ * Whether a download is really subtitles: SRT/VTT timings, or ASS lines. (MicroDVD ones are SRT by now: subtitleText.ts.)
  * OpenSubtitles' download server answered with its own error page instead, as an ordinary
  * success ("Sorry. We have problem with network connection to database server", 2026-10-17):
  * that page was kept as Madagascar's subtitles, which then showed nothing — even once
  * OpenSubtitles was back.
  */
-const isSubtitles = (text: string) => /-->|^\s*Dialogue:|^\s*\{\d+\}\{\d+\}/m.test(text);
+const isSubtitles = (text: string) => /-->|^\s*Dialogue:/m.test(text);
 
 /**
  * A subtitle file's text. Kept on this PC (for `show`) the first time, so it loads instantly

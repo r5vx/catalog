@@ -4,10 +4,11 @@
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { save } from '$lib/save.svelte';
 
 	/**
 	 * "Who's watching?", like Netflix's: everyone in the house has their own Continue Watching,
-	 * episodes watched and My List. The TV app opens here once there's more than one person, and
+	 * episodes watched and own list. The TV app opens here once there's more than one person, and
 	 * the picture at the top of the menu comes back to it. Manage profiles turns the pictures into
 	 * ways to rename or delete them.
 	 */
@@ -26,25 +27,18 @@
 	let remember = $state(untrack(() => Boolean(data.rememberProfile)));
 	async function toggleRemember() {
 		remember = !remember;
-		if (!remember) {
-			await fetch('/api/profiles', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ action: 'remember', on: false })
-			}).catch(() => {});
-		}
+		if (!remember && !(await save('/api/profiles', { action: 'remember', on: false }))) remember = true;
 	}
 
 	async function choose(id: number) {
 		if (choosing) return;
 		choosing = true;
 		try {
-			await fetch('/api/profiles', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ action: 'choose', id, remember })
-			});
-			await goto(data.openOn === 'library' ? '/tv' : '/tv/new', { invalidateAll: true });
+			if (!(await save('/api/profiles', { action: 'choose', id, remember }))) return;
+			const home = data.openOn === 'library' ? '/tv' : '/tv/new';
+			// (Someone else: opened afresh, or what this page keeps, like whispers and Live TV, would still be the last one's.)
+			if (id === data.playbackProfile) await goto(home, { invalidateAll: true });
+			else location.assign(home);
 		} finally {
 			choosing = false;
 		}
@@ -98,7 +92,7 @@
 		{/each}
 		{#if data.profiles.length < 8}
 			<a class="person" href="/tv/profiles/edit" data-tv-item oncontextmenu={addMenu}>
-				<span class="avatar add">+</span>
+				<span class="avatar add"><Icon name="plus" size="5vw" /></span>
 				<span class="name">Add profile</span>
 			</a>
 		{/if}
@@ -182,7 +176,6 @@
 	.avatar.add {
 		background: var(--surface-2);
 		color: var(--ink-soft);
-		font-weight: 300;
 	}
 
 	.pencil {

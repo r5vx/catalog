@@ -86,7 +86,7 @@ export const actions: Actions = {
 		const colour = String((await request.formData()).get('accentColor') ?? '').trim();
 
 		if (!isHexColour(colour)) {
-			return fail(400, { accentError: 'That is not a color. Use the picker or a #rrggbb value.' });
+			return fail(400, { accentError: "That isn't a color. Use the picker or a #rrggbb value." });
 		}
 
 		updateSettings({ accentColor: colour.toLowerCase() });
@@ -171,7 +171,7 @@ export const actions: Actions = {
 		const patch: Partial<Settings> = {};
 		const image = form.get('image');
 		if (image !== null) {
-			if (!isOwnPicture(String(image))) return fail(400, { backgroundError: 'That picture could not be used.' });
+			if (!isOwnPicture(String(image))) return fail(400, { backgroundError: "That picture couldn't be used." });
 			patch.backgroundImage = String(image);
 		}
 		if (form.has('dim')) patch.backgroundDim = String(clampTo(form.get('dim'), MAX_DIM, DEFAULT_DIM));
@@ -192,8 +192,8 @@ export const actions: Actions = {
 		const image = String(form.get('image') ?? '');
 		const dot = String(form.get('dot') ?? '').trim().toLowerCase();
 		if (kind === 'words' && !words) return fail(400, { logoError: 'Type the words first.' });
-		if (kind === 'picture' && !isOwnPicture(image)) return fail(400, { logoError: 'That picture could not be used.' });
-		if (dot && !isHexColour(dot)) return fail(400, { logoError: 'That is not a color.' });
+		if (kind === 'picture' && !isOwnPicture(image)) return fail(400, { logoError: "That picture couldn't be used." });
+		if (dot && !isHexColour(dot)) return fail(400, { logoError: "That isn't a color." });
 		updateSettings({
 			logoKind: kind === 'words' || kind === 'picture' || kind === 'cat' || kind === 'theme' ? kind : undefined,
 			logoWords: words || undefined,
@@ -217,7 +217,7 @@ export const actions: Actions = {
 			return { iconOk: true };
 		}
 		const png = pngFrom(String(form.get('png') ?? ''));
-		if (!png) return fail(400, { iconError: 'That icon could not be made.' });
+		if (!png) return fail(400, { iconError: "That icon couldn't be made." });
 		const choice: AppIconChoice = appIconFrom(
 			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', pack: String(form.get('pack') ?? ''), design: designFrom(form.get('design')), fit: String(form.get('fit') ?? '') })
 		);

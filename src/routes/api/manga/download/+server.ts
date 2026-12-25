@@ -1,11 +1,11 @@
-import { error, json } from '@sveltejs/kit';
+import { error, json, type RequestEvent } from '@sveltejs/kit';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { isMangaSource, mangaCopyLookups, mangaPages, mangaSeries } from '$lib/server/mangaCatalog';
+import { isAbsolute, join, resolve } from 'node:path';
+import { onThisComputer } from '$lib/server/profile';
+import { isMangaSource, mangaCopyOn, mangaPages, mangaSeries } from '$lib/server/mangaCatalog';
 import { mangaMetadata } from '$lib/server/mangaMetadata';
-import { atsuPageAsset } from '$lib/server/mangaAtsumaru';
-import { fetchAtsumaruImage, fetchToonkotsuImage, toonkotsuAssetRequest } from '$lib/server/mangaProviders';
+import { pictureType } from '$lib/server/mangaProviders';
 import type { RequestHandler } from './$types';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -83,167 +83,167 @@ function buildZip(entries: { name: string; data: Uint8Array }[]): Uint8Array {
 	return out;
 }
 
-function extFrom(contentType: string, url: string): string {
-	const ct = contentType.toLowerCase();
-	if (ct.includes('avif')) return 'avif';
-	if (ct.includes('webp')) return 'webp';
-	if (ct.includes('png')) return 'png';
-	if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpg';
-	const m = url.match(/\.(avif|webp|png|jpe?g)(?:$|\?)/i);
-	return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
-}
+const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif', 'image/gif': 'gif' };
+type Picture = { bytes: Uint8Array<ArrayBuffer>; type: string };
 
-async function fetchPageBytes(url: string): Promise<{ bytes: Uint8Array; ext: string } | null> {
-	try {
-		if (url.startsWith('/api/manga/atsumaru/')) {
-			const rest = url.slice('/api/manga/atsumaru/'.length);
-			const upstream = atsuPageAsset(rest);
-			if (!upstream) return null;
-			const got = await fetchAtsumaruImage(upstream);
-			return got?.length ? { bytes: new Uint8Array(got), ext: extFrom('', upstream) } : null;
-		}
-		if (url.startsWith('/api/manga/toonkotsu/')) {
-			const parts = url.slice('/api/manga/toonkotsu/'.length).split('/');
-			if (parts.length < 3) return null;
-			const req = toonkotsuAssetRequest(parts[0], parts[1], parts.slice(2).join('/'));
-			if (!req) return null;
-			const got = await fetchToonkotsuImage(req);
-			return got?.length ? { bytes: new Uint8Array(got), ext: extFrom('', url) } : null;
-		}
-		if (!/^https:\/\//i.test(url)) return null;
-		const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) });
-		if (!res.ok) return null;
-		const bytes = new Uint8Array(await res.arrayBuffer());
-		if (!bytes.length) return null;
-		return { bytes, ext: extFrom(res.headers.get('content-type') || '', url) };
-	} catch {
-		return null;
+/** A page's picture: Catalog's own address where the reader shows it by one (`ask` is the request's own fetch), else the site's. Asked twice. */
+async function pagePicture(ask: typeof fetch, address: string): Promise<Picture | null> {
+	// Only Catalog's own address (one leading slash; `//host` would leave this server) or a plain https page URL. Anything else (http, localhost, LAN) is refused.
+	const own = /^\/(?!\/)/.test(address);
+	let remote = false;
+	if (!own) {
+		try {
+			remote = new URL(address).protocol === 'https:';
+		} catch {}
+		if (!remote) return null;
 	}
+	for (let go = 0; go < 2; go++) {
+		const answer = await (own
+			? ask(address)
+			: fetch(address, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(15_000) })
+		).catch(() => null);
+		const bytes = answer?.ok ? new Uint8Array(await answer.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+		const type = bytes && pictureType(bytes);
+		if (bytes && type) return { bytes, type };
+	}
+	return null;
 }
 
 function safeFilename(raw: string): string {
 	return raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'chapter';
 }
 
-async function packChapters(opts: {
-	title: string;
-	source: string;
-	chapterIds: string[];
-	format: 'cbz' | 'zip';
-	year?: number;
-	edition?: string;
-	metaId?: number;
-}): Promise<{ zip: Uint8Array; filename: string; pageCount: number }> {
-	const { title, source, chapterIds, format, year, edition, metaId } = opts;
-	if (!title || !isMangaSource(source) || !chapterIds.length) error(400, 'Missing chapter parameters');
+type Wanted = { title: string; source: unknown; year?: number; edition?: string; metaId?: number };
 
-	const metadata = mangaMetadata(title, year, metaId);
-	const lookups = mangaCopyLookups(title, year, edition, metadata);
-	const copy = await lookups.find((item) => item.source === source)?.copy;
+async function copyOf({ title, source, year, edition, metaId }: Wanted) {
+	if (!title || !isMangaSource(source)) error(400, 'Missing chapter parameters');
+	const copy = await mangaCopyOn(source, title, year, edition, mangaMetadata(title, year, metaId)).catch(() => undefined);
 	if (!copy) error(404, 'Manga source not found');
+	return copy;
+}
 
+/** Chapters in one file at most: the reader asks for more in several (src/lib/chapterDownload.svelte.ts). */
+const MOST = 25;
+
+async function packChapters(ask: typeof fetch, wanted: Wanted, chapterIds: string[], format: 'cbz' | 'zip') {
+	if (!chapterIds.length || chapterIds.length > MOST) error(400, 'Missing chapter parameters');
+	const copy = await copyOf(wanted);
 	const series = await mangaSeries(copy).catch(() => null);
+	const listed = series ? [...series.chapters, ...series.pieces] : [];
 	const entries: { name: string; data: Uint8Array }[] = [];
 	const multi = chapterIds.length > 1;
 	const labels: string[] = [];
+	let missing = 0;
 
-	for (const chapterId of chapterIds.slice(0, 25)) {
-		const chapter = series?.chapters.find((c) => c.id === chapterId);
+	for (const chapterId of chapterIds) {
 		const pages = await mangaPages(copy, chapterId).catch(() => null);
 		if (!pages?.length) continue;
-		const results: ({ bytes: Uint8Array; ext: string } | null)[] = new Array(pages.length).fill(null);
+		const results: (Picture | null)[] = [];
 		let cursor = 0;
 		const worker = async () => {
 			while (cursor < pages.length) {
 				const idx = cursor++;
-				results[idx] = await fetchPageBytes(pages[idx].url);
+				results[idx] = await pagePicture(ask, pages[idx].url);
 			}
 		};
 		await Promise.all(Array.from({ length: Math.min(6, pages.length) }, () => worker()));
-		const pad = String(pages.length).length < 3 ? 3 : String(pages.length).length;
-		const chLabel = safeFilename(chapter?.label || chapterId);
+		const digits = Math.max(3, String(pages.length).length);
+		const chLabel = safeFilename(listed.find((c) => c.id === chapterId)?.label || chapterId);
 		labels.push(chLabel);
-		for (let i = 0; i < results.length; i++) {
-			const item = results[i];
-			if (!item) continue;
-			const base = `${String(i + 1).padStart(pad, '0')}.${item.ext}`;
+		for (const [i, item] of results.entries()) {
+			if (!item) {
+				missing++;
+				continue;
+			}
+			const base = `${String(i + 1).padStart(digits, '0')}.${EXTENSIONS[item.type]}`;
 			entries.push({ name: multi ? `${chLabel}/${base}` : base, data: item.bytes });
 		}
 	}
-	if (!entries.length) error(502, 'Could not download chapter pages');
+	if (!entries.length) error(502, "Couldn't download the chapter's pages");
 
-	const zip = buildZip(entries);
-	const ext = format === 'zip' ? 'zip' : 'cbz';
-	const suffix = multi ? `${labels[0]} to ${labels[labels.length - 1]} (${labels.length} chapters)` : (labels[0] || 'Chapter');
-	const filename = `${safeFilename(title)} - ${safeFilename(suffix)}.${ext}`;
-	return { zip, filename, pageCount: entries.length };
+	const suffix = multi ? `${labels[0]} to ${labels[labels.length - 1]} (${labels.length} chapters)` : labels[0];
+	// (Said in the name too: a chapter's own link on the page has nowhere else to say it.)
+	const lost = missing ? ` (${missing} ${missing === 1 ? 'page' : 'pages'} missing)` : '';
+	const filename = `${safeFilename(wanted.title)} - ${safeFilename(suffix)}${lost}.${format}`;
+	return { zip: buildZip(entries), filename, pageCount: entries.length, missing };
 }
 
-export const GET: RequestHandler = async ({ url }) => {
-	if (url.searchParams.get('defaultDir') === '1') {
-		return json({ dir: join(homedir(), 'Downloads', 'Catalog Manga') });
-	}
-	const title = (url.searchParams.get('title') ?? '').trim();
-	const source = url.searchParams.get('source') ?? '';
-	const single = (url.searchParams.get('chapter') ?? '').trim();
-	const multiRaw = (url.searchParams.get('chapters') ?? '').trim();
-	const chapterIds = multiRaw ? multiRaw.split(',').map((s) => s.trim()).filter(Boolean) : (single ? [single] : []);
-	const format: 'cbz' | 'zip' = url.searchParams.get('format') === 'zip' ? 'zip' : 'cbz';
-	const year = Number(url.searchParams.get('year')) || undefined;
-	const edition = url.searchParams.get('edition') || undefined;
-	const metaId = Number(url.searchParams.get('meta')) || undefined;
+const USUAL_FOLDER = join(homedir(), 'Downloads', 'Catalog Manga');
 
-	const { zip, filename } = await packChapters({ title, source, chapterIds, format, year, edition, metaId });
-	const cleanName = filename.replace(/"/g, '');
+/**
+ * The folder to save in, made if it isn't there. Another one than the usual can only be picked on the computer
+ * itself: until 2026-12-23 any device could have any file written anywhere, among the programs Windows starts too.
+ */
+async function folderFor(typed: string | undefined, event: RequestEvent): Promise<string> {
+	const wanted = (typed ?? '').trim();
+	const folder = isAbsolute(wanted) && onThisComputer(event) ? resolve(wanted) : USUAL_FOLDER;
+	await mkdir(folder, { recursive: true }).catch(() => error(400, "Catalog can't write to that folder."));
+	return folder;
+}
+
+async function save(folder: string, name: string, bytes: Uint8Array): Promise<string> {
+	const path = join(folder, name);
+	await writeFile(path, bytes).catch(() => error(400, "Catalog can't write to that folder."));
+	return path;
+}
+
+/**
+ * Chapters as a file (`chapter`, or `chapters` with commas between), for a browser to save. With `page` too, one
+ * page's picture: for a page shown straight from its site, where a browser doesn't hand the picture over.
+ */
+export const GET: RequestHandler = async (event) => {
+	const given = event.url.searchParams;
+	if (given.get('defaultDir') === '1') return json({ dir: USUAL_FOLDER, here: onThisComputer(event) });
+	const wanted = {
+		title: (given.get('title') ?? '').trim(),
+		source: given.get('source'),
+		year: Number(given.get('year')) || undefined,
+		edition: given.get('edition') || undefined,
+		metaId: Number(given.get('meta')) || undefined
+	};
+	const chapters = (given.get('chapters') ?? given.get('chapter') ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+
+	const page = given.get('page');
+	if (page !== null) {
+		const pages = await mangaPages(await copyOf(wanted), chapters[0] ?? '').catch(() => null);
+		const address = pages?.[Number(page)]?.url;
+		const picture = address ? await pagePicture(event.fetch, address) : null;
+		if (!picture) error(502);
+		return new Response(picture.bytes, { headers: { 'content-type': picture.type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600' } });
+	}
+
+	const format = given.get('format') === 'zip' ? 'zip' : 'cbz';
+	const { zip, filename, missing } = await packChapters(event.fetch, wanted, chapters, format);
 	// HTTP header ByteString must be ASCII (<= 255); keep full UTF-8 name in filename*=
-	const asciiName = cleanName.replace(/[^\x20-\x7e]+/g, '').replace(/\s+/g, ' ').trim() || `chapter.${format}`;
+	const asciiName = filename.replace(/[^\x20-\x7e]+/g, '').replace(/\s+/g, ' ').trim() || `chapter.${format}`;
 	return new Response(new Uint8Array(zip), {
 		headers: {
 			'content-type': format === 'zip' ? 'application/zip' : 'application/octet-stream',
-			'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(cleanName)}`,
+			'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
 			'content-length': String(zip.length),
+			'x-missing-pages': String(missing),
 			'cache-control': 'private, no-store'
 		}
 	});
 };
 
-export const POST: RequestHandler = async ({ request }) => {
-	const body = (await request.json().catch(() => null)) as {
-		title?: string;
-		source?: string;
-		chapters?: string[];
-		format?: 'cbz' | 'zip';
-		saveDir?: string;
-		year?: number;
-		edition?: string;
-		metaId?: number;
-		rawFilename?: string;
-		rawBase64?: string;
-	} | null;
-	if (body?.rawFilename && body.rawBase64) {
-		const targetDir = resolve((body.saveDir || '').trim() || join(homedir(), 'Downloads', 'Catalog Manga'));
-		await mkdir(targetDir, { recursive: true });
-		const safeName = body.rawFilename.replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim() || 'chapter.png';
-		const savedPath = join(targetDir, safeName);
-		await writeFile(savedPath, Buffer.from(body.rawBase64, 'base64'));
-		return json({ ok: true, savedPath });
+/** Saves on the computer: chapters (as a CBZ or ZIP), or a chapter the reader made into one long picture (a form with the picture in it). */
+export const POST: RequestHandler = async (event) => {
+	if (event.request.headers.get('content-type')?.startsWith('multipart/form-data')) {
+		const form = await event.request.formData().catch(() => null);
+		const sent = form?.get('picture');
+		const picture = sent instanceof File ? new Uint8Array(await sent.arrayBuffer()) : null;
+		if (!form || !picture || pictureType(picture) !== 'image/jpeg') error(415, "That isn't a picture.");
+		const said = (name: string) => safeFilename(String(form.get(name) ?? ''));
+		const folder = await folderFor(String(form.get('saveDir') ?? ''), event);
+		return json({ ok: true, savedPath: await save(folder, `${said('title')} - ${said('label')}.jpg`, picture) });
 	}
-	if (!body?.title || !body.source || !Array.isArray(body.chapters) || !body.chapters.length) {
-		error(400, 'Missing chapter parameters');
-	}
-	const format: 'cbz' | 'zip' = body.format === 'zip' ? 'zip' : 'cbz';
-	const { zip, filename, pageCount } = await packChapters({
-		title: body.title.trim(),
-		source: body.source,
-		chapterIds: body.chapters.map(String),
-		format,
-		year: body.year,
-		edition: body.edition,
-		metaId: body.metaId
-	});
-	const targetDir = resolve((body.saveDir || '').trim() || join(homedir(), 'Downloads', 'Catalog Manga'));
-	await mkdir(targetDir, { recursive: true });
-	const fullPath = join(targetDir, filename);
-	await writeFile(fullPath, zip);
-	return json({ ok: true, savedPath: fullPath, filename, pageCount });
+	const body = (await event.request.json().catch(() => null)) as (Wanted & { chapters?: unknown[]; format?: string; saveDir?: string }) | null;
+	if (!body?.title || !Array.isArray(body.chapters)) error(400, 'Missing chapter parameters');
+	// (Before the pages are fetched, which takes a while.)
+	const folder = await folderFor(body.saveDir, event);
+	const { zip, filename, pageCount, missing } = await packChapters(
+		event.fetch, { ...body, title: body.title.trim() }, body.chapters.map(String), body.format === 'zip' ? 'zip' : 'cbz'
+	);
+	return json({ ok: true, savedPath: await save(folder, filename, zip), pageCount, missing });
 };

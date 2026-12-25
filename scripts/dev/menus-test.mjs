@@ -15,11 +15,12 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const folder = join(S, 'menus'); rmSync(folder, { recursive: true, force: true }); mkdirSync(folder, { recursive: true });
 const library = join(folder, 'library.db');
 copyFileSync(from, library);
-const server = 'http://127.0.0.1:8787';
+const meetingPort = process.env.CATALOG_TEST_MEETING_PORT ?? '8787';
+const server = `http://127.0.0.1:${meetingPort}`;
 const run = (script, ...args) => spawn(process.execPath, [join(repo, 'scripts/dev', script), ...args], { stdio: 'inherit' });
-const meeting = run('meeting-local.mjs', repo, join(folder, 'meeting.db'), '8787');
+const meeting = run('meeting-local.mjs', repo, join(folder, 'meeting.db'), meetingPort);
 await new Promise((d) => run('meeting-local-prep.mjs', library, server).on('exit', d));
-const db = new DatabaseSync(library);
+const db = new DatabaseSync(library, { timeout: 10_000 });
 db.prepare("DELETE FROM settings WHERE key IN ('febboxToken','febboxMore','tailscaleWithCatalog','publicNetworkOk')").run();
 const entry = db.prepare("SELECT id FROM entries WHERE source='tmdb' LIMIT 1").get()?.id;
 db.close();
@@ -38,7 +39,11 @@ try {
 			check(`${name}: no stray symbols`, Boolean(m) && !m.text.some((t) => /[▶✓↻★☆]/.test(t)), m?.text);
 			console.log('     ', JSON.stringify(m?.text), JSON.stringify(m?.checks));
 			await page.shot(join(folder, name + '.png'));
-			// A right-click beside it closes it and opens nothing.
+			await page.key('Escape'); await wait(100);
+			check(`${name}: Escape closes it`, !(await menu()));
+			// So does a right-click beside it, which opens nothing.
+			await right(sel); await wait(150);
+			check(`${name}: opens again`, Boolean(await menu()));
 			await page.eval(`document.querySelector('.ctx-backdrop')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`); await wait(100);
 			check(`${name}: closes`, !(await menu()));
 			return m;

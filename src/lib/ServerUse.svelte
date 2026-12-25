@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { settingsCache } from '$lib/settingsCache';
+	import { shortDay } from '$lib/dates';
 
 	/**
 	 * Settings → Online, owner only: how much the meeting point (Cloudflare) is used each day,
@@ -62,7 +63,6 @@
 		const p = share(n, of);
 		return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
 	};
-	const dayName = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 	/** The last 30 days, oldest first; a day the server wasn't asked anything is 0. */
 	const shown = $derived.by(() => {
@@ -144,14 +144,14 @@
 							style:left="{((hovered + 0.5) / shown.length) * 100}%"
 							style:transform={hovered < 4 ? 'translateX(-12px)' : hovered > shown.length - 5 ? 'translateX(calc(-100% + 12px))' : 'translateX(-50%)'}
 						>
-							<strong>{dayName(d.day)}{d.day === todayKey() ? ' (so far)' : ''}</strong>
+							<strong>{shortDay(d.day)}{d.day === todayKey() ? ' (so far)' : ''}</strong>
 							<span>{number(d[measure])} {limitLabel.toLowerCase()}</span>
 							<span class="faint">{percent(d[measure], limits[measure])} of the limit</span>
 						</div>
 					{/if}
 				</div>
 				<div class="days" aria-hidden="true">
-					<span>{dayName(shown[0].day)}</span>
+					<span>{shortDay(shown[0].day)}</span>
 					<span>Today</span>
 				</div>
 			</div>
@@ -177,7 +177,7 @@
 				<thead><tr><th>Day</th><th>Requests</th><th>Rows read</th><th>Rows written</th></tr></thead>
 				<tbody>
 					{#each [...days].reverse() as d (d.day)}
-						<tr><td>{dayName(d.day)}</td><td>{number(d.requests)}</td><td>{number(d.rowsRead)}</td><td>{number(d.rowsWritten)}</td></tr>
+						<tr><td>{shortDay(d.day)}</td><td>{number(d.requests)}</td><td>{number(d.rowsRead)}</td><td>{number(d.rowsWritten)}</td></tr>
 					{/each}
 				</tbody>
 			</table>

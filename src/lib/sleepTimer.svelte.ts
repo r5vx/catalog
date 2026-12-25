@@ -6,7 +6,7 @@
  * it should), whether or not the video is paused meanwhile. With no player open when the time comes,
  * it only turns off. Nothing is saved: it's for tonight.
  *
- * Watching together, one person's timer would pause everyone, so the player turns it off in a room.
+ * Watching together, one person's timer would pause everyone, so the player turns it off once somebody else is in the room.
  */
 export const SLEEP_MINUTES = [15, 30, 45, 60, 90] as const;
 /** The last seconds, when the player says it's about to pause. */

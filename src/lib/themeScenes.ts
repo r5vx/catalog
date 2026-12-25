@@ -23,6 +23,9 @@ type SceneMaker = (w: number, h: number) => SceneRun;
 
 const TAU = Math.PI * 2;
 
+/** Where the mouse was last seen, and when (0: not yet). Kept up to date while a scene runs. */
+const pointer = { x: 0, y: 0, at: 0 };
+
 /** The same "random" numbers every time, so the hills don't move between pages. */
 function rng(seed: number) {
 	let a = seed >>> 0;
@@ -1130,6 +1133,566 @@ const tactical: SceneMaker = (w, h) => {
 };
 
 /* ==========================================================================
+   Clown: under the big top at night. A round carnival sign hangs high on the
+   right, its bulbs chasing each other, with a grinning clown leaning out of it.
+   Its eyes follow the mouse, it blinks and winks, and its nose glows. The red
+   and cream cloth of the tent fans out from behind the sign; two spotlights
+   wander over it, paper confetti flutters down, balloons sway in the corner.
+
+   `still` holds the tent, the strings of lights and the sign. The head and the
+   balloons are drawn once into pictures that `frame` moves.
+   ========================================================================== */
+const clown: SceneMaker = (w, h) => {
+	type P = [number, number];
+	/** How big things are drawn: 1 on a 1600 × 900 window. */
+	const u = clamp(Math.sqrt(w * h) / 1200, 0.5, 1.8);
+	const res = Math.min(window.devicePixelRatio || 1, 1.5);
+
+	const RED = '#d3202f', RED_DEEP = '#7d0d1c', CREAM = '#f7e3bd', GOLD = '#ffc53d', TEAL = '#17a7a5', INK = '#1c0508';
+
+	/* ---- Where the sign hangs, and how big it is: high up, so posters and their names come under it ---- */
+	const SIGN = Math.min(h * 0.185, w * 0.25);
+	const sx = Math.min(w * 0.735, w - SIGN * 1.22), sy = SIGN * 1.22;
+	/** The clown's head: 1 in its own drawing is this many pixels. */
+	const HEAD = SIGN * 0.62;
+
+	/* ---- The tent's cloth ---- */
+	/** Panels of cloth fanning out from behind the sign to past the edges. */
+	function tent(ctx: CanvasRenderingContext2D) {
+		const panels = 32;
+		const cloth = ctx.createConicGradient(0.05, sx, sy);
+		for (let i = 0; i < panels; i++) {
+			// Dark in the seams and lit on the belly, so it reads as cloth and not as a flat sunburst.
+			const [edge, body, shine] = i % 2 ? ['#6b0716', '#b0182a', '#d42a3b'] : ['#a4744a', '#e6c492', '#fbe6bf'];
+			for (const [at, color] of [[0, edge], [0.1, body], [0.38, shine], [0.72, body], [0.94, edge], [0.9999, edge]] as [number, string][]) cloth.addColorStop((i + at) / panels, color);
+		}
+		ctx.fillStyle = cloth;
+		ctx.fillRect(0, 0, w, h);
+		// Night inside the tent: warm light by the sign, and deep red dark by the time it reaches the floor.
+		ctx.globalCompositeOperation = 'multiply';
+		const dark = ctx.createRadialGradient(sx, sy, SIGN * 0.9, sx, sy, Math.hypot(w, h) * 0.86);
+		dark.addColorStop(0, '#d98a66');
+		dark.addColorStop(0.16, '#a04c40');
+		dark.addColorStop(0.42, '#5c2024');
+		dark.addColorStop(0.72, '#3a1016');
+		dark.addColorStop(1, '#26090f');
+		ctx.fillStyle = dark;
+		ctx.fillRect(0, 0, w, h);
+		ctx.globalCompositeOperation = 'source-over';
+	}
+
+	/** A string of lights between two points, hanging in the middle. Gives back where its bulbs are. */
+	function swag(ctx: CanvasRenderingContext2D, from: P, to: P, sag: number): P[] {
+		const mid: P = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 + sag * 2];
+		ctx.strokeStyle = 'rgb(12 2 4 / 90%)';
+		ctx.lineWidth = 2.4 * u;
+		ctx.beginPath();
+		ctx.moveTo(...from);
+		ctx.quadraticCurveTo(...mid, ...to);
+		ctx.stroke();
+		const long = Math.hypot(to[0] - from[0], to[1] - from[1]);
+		const n = Math.max(3, Math.round(long / (54 * u)));
+		return Array.from({ length: n - 1 }, (_, i): P => {
+			const t = (i + 1) / n, k = 1 - t;
+			return [k * k * from[0] + 2 * k * t * mid[0] + t * t * to[0], k * k * from[1] + 2 * k * t * mid[1] + t * t * to[1] + 7 * u];
+		});
+	}
+
+	/* ---- The sign ---- */
+	const RIM = SIGN * 0.13;
+	const bulbCount = 28;
+	const ring: P[] = Array.from({ length: bulbCount }, (_, i) => {
+		const a = (i / bulbCount) * TAU - Math.PI / 2;
+		return [sx + Math.cos(a) * (SIGN + RIM / 2), sy + Math.sin(a) * (SIGN + RIM / 2)];
+	});
+	function sign(ctx: CanvasRenderingContext2D) {
+		// Its light on the cloth.
+		const glow = ctx.createRadialGradient(sx, sy, SIGN, sx, sy, SIGN * 3.1);
+		for (let i = 0; i <= 12; i++) glow.addColorStop(i / 12, `rgb(255 150 60 / ${0.5 * Math.pow(1 - i / 12, 2.4)})`);
+		ctx.fillStyle = glow;
+		ctx.fillRect(0, 0, w, h);
+		ctx.save();
+		ctx.shadowColor = 'rgb(0 0 0 / 70%)';
+		ctx.shadowBlur = 34 * u;
+		ctx.shadowOffsetY = 12 * u;
+		const rim = ctx.createLinearGradient(sx - SIGN, sy - SIGN, sx + SIGN, sy + SIGN);
+		rim.addColorStop(0, '#e8323f');
+		rim.addColorStop(0.5, '#a51222');
+		rim.addColorStop(1, '#5e0814');
+		ctx.fillStyle = rim;
+		ctx.beginPath();
+		ctx.arc(sx, sy, SIGN + RIM, 0, TAU);
+		ctx.fill();
+		ctx.restore();
+		// Inside: near black, with gold rays, so the white face stands out.
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc(sx, sy, SIGN, 0, TAU);
+		ctx.clip();
+		ctx.fillStyle = '#2a060d';
+		ctx.fillRect(sx - SIGN, sy - SIGN, SIGN * 2, SIGN * 2);
+		const rays = 24;
+		for (let i = 0; i < rays; i++) {
+			const a = ((i - 0.25) / rays) * TAU, b = ((i + 0.25) / rays) * TAU;
+			ctx.fillStyle = '#e9a32c';
+			ctx.beginPath();
+			ctx.moveTo(sx, sy);
+			ctx.lineTo(sx + Math.cos(a) * SIGN * 1.1, sy + Math.sin(a) * SIGN * 1.1);
+			ctx.lineTo(sx + Math.cos(b) * SIGN * 1.1, sy + Math.sin(b) * SIGN * 1.1);
+			ctx.closePath();
+			ctx.fill();
+		}
+		const depth = ctx.createRadialGradient(sx, sy, SIGN * 0.35, sx, sy, SIGN);
+		depth.addColorStop(0, 'rgb(30 4 8 / 0%)');
+		depth.addColorStop(0.8, 'rgb(30 4 8 / 25%)');
+		depth.addColorStop(1, 'rgb(30 4 8 / 75%)');
+		ctx.fillStyle = depth;
+		ctx.fillRect(sx - SIGN, sy - SIGN, SIGN * 2, SIGN * 2);
+		ctx.restore();
+		for (const [r, width] of [[SIGN + RIM, 3.2], [SIGN, 3.6]]) {
+			ctx.strokeStyle = GOLD;
+			ctx.lineWidth = width * u;
+			ctx.beginPath();
+			ctx.arc(sx, sy, r, 0, TAU);
+			ctx.stroke();
+		}
+	}
+
+	/* ---- The clown. Drawn in its own units: 1 is about half its face's height, 0,0 between eyes and nose ---- */
+	const FACE = new Path2D('M0 -1.04C.5 -1.04 .8 -.7 .8 -.22C.8 .08 .78 .3 .66 .54C.5 .86 .26 1.04 0 1.04C-.26 1.04 -.5 .86 -.66 .54C-.78 .3 -.8 .08 -.8 -.22C-.8 -.7 -.5 -1.04 0 -1.04Z');
+	/** The painted mouth, corners curling up into the cheeks. */
+	const LIPS = new Path2D('M-.7 .14C-.62 .2 -.52 .3 -.4 .36C-.27 .42 -.13 .37 0 .4C.13 .37 .27 .42 .4 .36C.52 .3 .62 .2 .7 .14C.72 .5 .44 .88 0 .88C-.44 .88 -.72 .5 -.7 .14Z');
+	const MOUTH = new Path2D('M-.56 .34C-.4 .5 -.2 .51 0 .51C.2 .51 .4 .5 .56 .34C.52 .58 .32 .78 0 .78C-.32 .78 -.52 .58 -.56 .34Z');
+	const DIAMOND = new Path2D('M0 -.5C.05 -.3 .1 -.14 .19 0C.1 .14 .05 .28 0 .46C-.05 .28 -.1 .14 -.19 0C-.1 -.14 -.05 -.3 0 -.5Z');
+	const EYES: P[] = [[-0.33, -0.2], [0.33, -0.2]];
+
+	const HEAD_BOX = 2.1;
+	function drawHead() {
+		const size = HEAD * HEAD_BOX * 2 * res;
+		const c = canvas(size, size);
+		const g = c.getContext('2d')!;
+		g.translate(size / 2, size / 2);
+		g.scale(HEAD * res, HEAD * res);
+		g.lineJoin = 'round';
+		g.lineCap = 'round';
+
+		// The ruff: two rows of pleats fanned out under the chin.
+		const ruff = (cy: number, rx: number, ry: number, n: number, light: string, shade: string, trim: string) => {
+			for (let i = 0; i < n; i++) {
+				const a0 = Math.PI * (1.08 - (i / n) * 1.16), a1 = Math.PI * (1.08 - ((i + 1) / n) * 1.16);
+				const at = (a: number, k: number): P => [Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k];
+				const am = (a0 + a1) / 2;
+				const p0 = at(a0, 1), p1 = at(a1, 1), pm = at(am, 1.17);
+				const pleat = g.createLinearGradient(...p0, ...p1);
+				pleat.addColorStop(0, shade);
+				pleat.addColorStop(0.45, light);
+				pleat.addColorStop(1, shade);
+				g.fillStyle = pleat;
+				g.beginPath();
+				g.moveTo(0, cy - 0.1);
+				g.lineTo(...p0);
+				g.quadraticCurveTo(...pm, ...p1);
+				g.closePath();
+				g.fill();
+				g.strokeStyle = trim;
+				g.lineWidth = 0.045;
+				g.beginPath();
+				g.moveTo(...p0);
+				g.quadraticCurveTo(...pm, ...p1);
+				g.stroke();
+			}
+		};
+		ruff(0.86, 1.3, 0.62, 13, '#e8323f', '#7d0d1c', GOLD);
+		ruff(0.8, 1.02, 0.44, 11, '#fff3da', '#b98f69', RED);
+
+		// Curls on both sides, darker ones behind.
+		const r = rng(77);
+		for (const side of [-1, 1]) {
+			const curls: { x: number; y: number; s: number }[] = [];
+			for (let i = 0; i < 15; i++) {
+				const a = -1.15 + (i / 14) * 2.15;
+				const d = 0.3 + (i % 3) * 0.16 + r() * 0.05;
+				curls.push({ x: side * (0.66 + Math.cos(a) * d), y: -0.22 + Math.sin(a) * (0.42 + d * 0.35), s: 0.2 + r() * 0.07 });
+			}
+			curls.sort((p, q) => Math.abs(q.x) - Math.abs(p.x));
+			g.fillStyle = '#063f45';
+			for (const { x, y, s } of curls) {
+				g.beginPath();
+				g.arc(x, y, s + 0.035, 0, TAU);
+				g.fill();
+			}
+			for (const { x, y, s } of curls) {
+				const curl = g.createRadialGradient(x - s * 0.35, y - s * 0.45, s * 0.05, x, y, s);
+				curl.addColorStop(0, '#5fe6d6');
+				curl.addColorStop(0.45, TEAL);
+				curl.addColorStop(1, '#0a5f68');
+				g.fillStyle = curl;
+				g.beginPath();
+				g.arc(x, y, s, 0, TAU);
+				g.fill();
+				// The turn of the curl.
+				g.strokeStyle = 'rgb(4 58 66 / 75%)';
+				g.lineWidth = 0.022;
+				g.beginPath();
+				g.arc(x + side * s * 0.1, y + s * 0.08, s * 0.5, side > 0 ? 0.4 : 2.6, side > 0 ? 4.4 : 6.7);
+				g.stroke();
+			}
+		}
+
+		// The painted face, lit from the upper left.
+		const skin = g.createRadialGradient(-0.28, -0.5, 0.1, 0, 0, 1.25);
+		skin.addColorStop(0, '#fffaf0');
+		skin.addColorStop(0.55, '#f8e6cd');
+		skin.addColorStop(1, '#c98f74');
+		g.fillStyle = skin;
+		g.fill(FACE);
+		g.save();
+		g.clip(FACE);
+		// Its shaded side, with a hard edge like on a printed poster.
+		g.fillStyle = 'rgb(120 32 44 / 30%)';
+		g.fill(new Path2D('M.34 -1.1C.62 -.7 .6 -.3 .52 -.02C.66 .2 .62 .62 .3 1.1L1 1.1L1 -1.1Z'));
+		// Cheeks.
+		for (const side of [-1, 1]) {
+			const cheek = g.createRadialGradient(side * 0.55, 0.12, 0, side * 0.55, 0.12, 0.26);
+			cheek.addColorStop(0, 'rgb(238 74 84 / 60%)');
+			cheek.addColorStop(1, 'rgb(238 74 84 / 0%)');
+			g.fillStyle = cheek;
+			g.fillRect(-1, -1, 2, 2);
+		}
+		g.restore();
+		g.strokeStyle = INK;
+		g.lineWidth = 0.03;
+		g.stroke(FACE);
+
+		// Diamonds painted over the eyes, and thin arched brows.
+		for (const [x, y] of EYES) {
+			g.save();
+			g.translate(x, y);
+			g.fillStyle = RED;
+			g.fill(DIAMOND);
+			g.restore();
+			g.strokeStyle = INK;
+			g.lineWidth = 0.055;
+			g.beginPath();
+			const s = Math.sign(x);
+			g.moveTo(x - s * 0.17, y - 0.38);
+			g.quadraticCurveTo(x + s * 0.02, y - 0.66, x + s * 0.24, y - 0.36);
+			g.stroke();
+		}
+
+		// The grin.
+		const lips = g.createLinearGradient(0, 0.1, 0, 0.9);
+		lips.addColorStop(0, '#f0303f');
+		lips.addColorStop(1, '#9c0f20');
+		g.fillStyle = lips;
+		g.fill(LIPS);
+		g.lineWidth = 0.022;
+		g.strokeStyle = INK;
+		g.stroke(LIPS);
+		g.fillStyle = INK;
+		g.fill(MOUTH);
+		g.save();
+		g.clip(MOUTH);
+		g.fillStyle = '#fff6df';
+		g.fill(new Path2D('M-.6 .3C-.4 .5 -.2 .51 0 .51C.2 .51 .4 .5 .6 .3L.56 .5C.36 .66 .18 .67 0 .67C-.18 .67 -.36 .66 -.56 .5Z'));
+		g.strokeStyle = 'rgb(28 5 8 / 85%)';
+		g.lineWidth = 0.016;
+		for (let i = -4; i <= 4; i++) {
+			g.beginPath();
+			g.moveTo(i * 0.105, 0.36);
+			g.lineTo(i * 0.098, 0.74);
+			g.stroke();
+		}
+		g.restore();
+		// Where the smile folds into the cheeks.
+		g.strokeStyle = INK;
+		g.lineWidth = 0.035;
+		for (const s of [-1, 1]) {
+			g.beginPath();
+			g.moveTo(s * 0.63, 0.2);
+			g.quadraticCurveTo(s * 0.73, 0.12, s * 0.72, 0.02);
+			g.stroke();
+		}
+
+		// A small hat, worn at an angle.
+		g.save();
+		g.translate(0.24, -0.98);
+		g.rotate(0.24);
+		const felt = g.createLinearGradient(-0.3, 0, 0.32, 0);
+		felt.addColorStop(0, '#5a3440');
+		felt.addColorStop(0.35, '#2b1019');
+		felt.addColorStop(1, '#12040a');
+		g.fillStyle = felt;
+		g.strokeStyle = INK;
+		g.lineWidth = 0.025;
+		const crown = new Path2D('M-.29 0L-.34 -.56C-.2 -.63 .2 -.63 .34 -.56L.29 0Z');
+		g.fill(crown);
+		g.stroke(crown);
+		g.fillStyle = GOLD;
+		g.fill(new Path2D('M-.29 -.01L-.305 -.17C-.15 -.12 .15 -.12 .305 -.17L.29 -.01C.15 .04 -.15 .04 -.29 -.01Z'));
+		g.fillStyle = felt;
+		g.beginPath();
+		g.ellipse(0, 0.02, 0.5, 0.1, 0, 0, TAU);
+		g.fill();
+		g.stroke();
+		g.fillStyle = GOLD;
+		g.save();
+		g.beginPath();
+		g.rect(-0.6, -0.4, 1.2, 0.38);
+		g.clip();
+		g.fill(new Path2D('M-.29 0L-.305 -.17C-.15 -.11 .15 -.11 .305 -.17L.29 0C.15 .06 -.15 .06 -.29 0Z'));
+		g.restore();
+		g.restore();
+		return c;
+	}
+	const head = drawHead();
+
+	/** Eyes, lids and nose: what moves in the face. `look`: where it looks, −1 to 1. `shut`: each lid, 0 open to 1. */
+	function face(g: CanvasRenderingContext2D, look: P, shut: P, glow: number) {
+		EYES.forEach(([x, y], i) => {
+			const eye = new Path2D();
+			eye.ellipse(x, y, 0.15, 0.165, 0, 0, TAU);
+			g.fillStyle = '#fffdf4';
+			g.fill(eye);
+			g.save();
+			g.clip(eye);
+			const px = x + look[0] * 0.065, py = y + look[1] * 0.06 + 0.015;
+			g.fillStyle = '#0f7f86';
+			g.beginPath();
+			g.arc(px, py, 0.088, 0, TAU);
+			g.fill();
+			g.fillStyle = INK;
+			g.beginPath();
+			g.arc(px, py, 0.052, 0, TAU);
+			g.fill();
+			g.fillStyle = '#fff';
+			g.beginPath();
+			g.arc(px - 0.03, py - 0.035, 0.022, 0, TAU);
+			g.fill();
+			// The lids: the upper one always a little down on the outside, which makes the look sly. They meet below the middle.
+			const s = Math.sign(x), open = 1 - shut[i];
+			const upper = y + 0.07 - open * 0.17, lower = y + 0.09 + open * 0.13, tilt = s * 0.035 * open, bow = 0.07 * shut[i];
+			g.fillStyle = '#b3182a';
+			g.beginPath();
+			g.moveTo(x - 0.2, y - 0.2);
+			g.lineTo(x + 0.2, y - 0.2);
+			g.lineTo(x + 0.2, upper - tilt);
+			g.quadraticCurveTo(x, upper + bow, x - 0.2, upper + tilt);
+			g.fill();
+			g.beginPath();
+			g.moveTo(x - 0.2, y + 0.2);
+			g.lineTo(x + 0.2, y + 0.2);
+			g.lineTo(x + 0.2, lower - 0.03);
+			g.quadraticCurveTo(x, lower + bow - 0.01, x - 0.2, lower - 0.03);
+			g.fill();
+			g.strokeStyle = INK;
+			g.lineWidth = 0.038;
+			g.beginPath();
+			g.moveTo(x + 0.2, upper - tilt);
+			g.quadraticCurveTo(x, upper + bow, x - 0.2, upper + tilt);
+			g.stroke();
+			g.restore();
+			g.strokeStyle = INK;
+			g.lineWidth = 0.03;
+			g.stroke(eye);
+		});
+		// The nose, a lamp of its own.
+		g.save();
+		g.globalCompositeOperation = 'lighter';
+		g.globalAlpha = 0.35 + glow * 0.45;
+		g.drawImage(noseGlow, -0.62, 0.1 - 0.62, 1.24, 1.24);
+		g.restore();
+		const nose = g.createRadialGradient(-0.07, 0.02, 0.01, 0, 0.1, 0.21);
+		nose.addColorStop(0, '#ffd9cf');
+		nose.addColorStop(0.22, '#ff5a50');
+		nose.addColorStop(0.7, '#e3142b');
+		nose.addColorStop(1, '#8a0718');
+		g.fillStyle = nose;
+		g.strokeStyle = INK;
+		g.lineWidth = 0.022;
+		g.beginPath();
+		g.arc(0, 0.1, 0.2, 0, TAU);
+		g.fill();
+		g.stroke();
+	}
+	const noseGlow = glowSprite(256, [[0, 'rgb(255 60 50 / 90%)'], [0.35, 'rgb(255 40 40 / 40%)'], [1, 'rgb(255 30 30 / 0%)']]);
+
+	/* ---- Bulbs: dark glass drawn once, the light stamped over it ---- */
+	const lit = glowSprite(96, [[0, '#fffbe8'], [0.14, '#ffeaa6'], [0.2, 'rgb(255 196 84 / 62%)'], [0.5, 'rgb(255 150 50 / 18%)'], [1, 'rgb(255 130 40 / 0%)']]);
+	const strings: P[][] = [];
+	const lamp = (ctx: CanvasRenderingContext2D, x: number, y: number, s: number) => {
+		ctx.fillStyle = '#b87a2c';
+		ctx.beginPath();
+		ctx.arc(x, y, s, 0, TAU);
+		ctx.fill();
+	};
+
+	/* ---- Balloons in the bottom left corner ---- */
+	const r = rng(5);
+	const BALLOON_COLORS = [['#ff9d94', '#e0243a', '#7d0a1c'], ['#ffe9a6', '#f5b01f', '#9a5a08'], ['#92f0e3', '#17a7a5', '#075158'], ['#fffaf0', '#f2dcb8', '#a07850']];
+	const balloonPictures = BALLOON_COLORS.map(([light, body, deep]) => {
+		const s = 150;
+		const c = canvas(s, s * 1.3);
+		const g = c.getContext('2d')!;
+		g.translate(s / 2, s * 0.56);
+		const fill = g.createRadialGradient(-s * 0.14, -s * 0.2, s * 0.02, 0, 0, s * 0.56);
+		fill.addColorStop(0, light);
+		fill.addColorStop(0.34, body);
+		fill.addColorStop(1, deep);
+		g.fillStyle = fill;
+		g.beginPath();
+		g.moveTo(0, s * 0.56);
+		g.bezierCurveTo(-s * 0.2, s * 0.5, -s * 0.44, s * 0.2, -s * 0.44, -s * 0.08);
+		g.bezierCurveTo(-s * 0.44, -s * 0.36, -s * 0.24, -s * 0.52, 0, -s * 0.52);
+		g.bezierCurveTo(s * 0.24, -s * 0.52, s * 0.44, -s * 0.36, s * 0.44, -s * 0.08);
+		g.bezierCurveTo(s * 0.44, s * 0.2, s * 0.2, s * 0.5, 0, s * 0.56);
+		g.fill();
+		g.fillStyle = deep;
+		g.beginPath();
+		g.moveTo(0, s * 0.54);
+		g.lineTo(-s * 0.055, s * 0.63);
+		g.lineTo(s * 0.055, s * 0.63);
+		g.closePath();
+		g.fill();
+		g.strokeStyle = 'rgb(255 255 255 / 75%)';
+		g.lineWidth = s * 0.035;
+		g.lineCap = 'round';
+		g.beginPath();
+		g.arc(0, -s * 0.08, s * 0.33, Math.PI * 1.08, Math.PI * 1.36);
+		g.stroke();
+		return c;
+	});
+	const knot: P = [w * 0.235, h * 1.06];
+	const balloons = [[-0.62, 1.2, 0, 1], [0.62, 1.28, 1, 0.96], [-0.18, 1.62, 2, 0.98], [0.3, 1.8, 0, 1.04], [-0.42, 0.86, 3, 0.9], [0.24, 1.02, 0, 1.1]].map(([dx, up, color, size]) => ({
+		x: dx * 155 * u, y: -up * 190 * u, picture: balloonPictures[color], size: 128 * u * size, phase: r() * TAU
+	}));
+
+	/* ---- Confetti: strips of paper that turn over as they fall ---- */
+	const PAPER: P[] | string[][] = [['#ef2f42', '#8e1020'], ['#ffc53d', '#b27312'], ['#25c4bd', '#0c6a6c'], ['#fff0d2', '#c39c70']];
+	const count = Math.round(clamp(((w * h) / 1e6) * 46, 24, 100));
+	const papers = Array.from({ length: count }, (_, i) => {
+		const z = i < count * 0.06 ? 2 + r() * 0.6 : 0.5 + r() * 0.8;
+		return {
+			x: r() * w * 1.1 - w * 0.05, z, colors: PAPER[i % PAPER.length] as string[], ribbon: r() < 0.22,
+			life: (h + 120) / (38 * u * (0.5 + z * 0.5)), at: r(), phase: r() * TAU, turn: r() * TAU, quick: 0.7 + r() * 0.9
+		};
+	}).sort((a, b) => a.z - b.z);
+
+	/* ---- Spotlights: a soft-edged beam drawn once ---- */
+	const beam = (() => {
+		const c = canvas(256, 512);
+		const g = c.getContext('2d')!;
+		const pixels = g.createImageData(256, 512);
+		for (let y = 0; y < 512; y++) {
+			const half = 6 + (y / 512) * 116;
+			for (let x = 0; x < 256; x++) {
+				const off = Math.abs(x - 128) / half;
+				const across = off >= 1 ? 0 : Math.pow(Math.cos((off * Math.PI) / 2), 1.4);
+				const i = (y * 256 + x) * 4;
+				pixels.data[i] = 255;
+				pixels.data[i + 1] = 226;
+				pixels.data[i + 2] = 176;
+				pixels.data[i + 3] = 255 * across * 0.34 * Math.pow(1 - y / 512, 0.9);
+			}
+		}
+		g.putImageData(pixels, 0, 0);
+		return c;
+	})();
+	const beams = [{ x: w * 0.1, a: -0.42, swing: 0.2, speed: 0.21, p: 0 }, { x: w * 0.5, a: 0.12, swing: 0.3, speed: 0.17, p: 2 }];
+
+	const look: P = [0, 0];
+	return {
+		still(ctx) {
+			tent(ctx);
+			strings.length = 0;
+			strings.push(swag(ctx, [sx - SIGN * 0.98, sy - SIGN * 0.52], [-20, h * 0.05], h * 0.1));
+			strings.push(swag(ctx, [sx + SIGN * 0.98, sy - SIGN * 0.52], [w + 20, h * 0.02], h * 0.05));
+			sign(ctx);
+			for (const [x, y] of ring) lamp(ctx, x, y, RIM * 0.3);
+			for (const line of strings) for (const [x, y] of line) lamp(ctx, x, y, 4.6 * u);
+		},
+		frame(ctx, t, dt) {
+			ctx.save();
+			ctx.globalCompositeOperation = 'lighter';
+			for (const b of beams) {
+				ctx.save();
+				ctx.translate(b.x, -h * 0.08);
+				ctx.rotate(b.a + Math.sin(t * b.speed + b.p) * b.swing);
+				ctx.drawImage(beam, -h * 0.36, 0, h * 0.72, h * 1.35);
+				ctx.restore();
+			}
+			// The sign's bulbs chase each other round; the strings only flicker a little.
+			const put = (x: number, y: number, s: number, strength: number) => {
+				ctx.globalAlpha = strength;
+				ctx.drawImage(lit, x - s, y - s, s * 2, s * 2);
+			};
+			ring.forEach(([x, y], i) => {
+				const wave = (((i / 4 - t * 1.1) % 1) + 1) % 1;
+				put(x, y, RIM * 1.75, 0.3 + 0.7 * Math.pow(1 - wave, 1.6));
+			});
+			strings.forEach((line, k) => line.forEach(([x, y], i) => put(x, y, 27 * u, 0.72 + 0.28 * Math.sin(t * 1.3 + i * 1.7 + k))));
+			ctx.restore();
+
+			for (const p of papers) {
+				const age = ((t / p.life + p.at) % 1) * p.life;
+				const y = -50 + age * 38 * u * (0.5 + p.z * 0.5);
+				const x = p.x + Math.sin(age * 1.1 * p.quick + p.phase) * 26 * u * p.z;
+				const flip = Math.cos(age * 3.2 * p.quick + p.phase);
+				const wide = (p.ribbon ? 5 : 9) * u * p.z, tall = (p.ribbon ? 24 : 13) * u * p.z;
+				ctx.save();
+				ctx.translate(x, y);
+				ctx.rotate(p.turn + Math.sin(age * 0.8 + p.phase) * 0.9);
+				ctx.scale(1, 0.12 + 0.88 * Math.abs(flip));
+				ctx.globalAlpha = p.z > 1.5 ? 0.55 : 0.92;
+				// Its back is darker than its front.
+				ctx.fillStyle = p.colors[flip > 0 ? 0 : 1];
+				ctx.fillRect(-wide / 2, -tall / 2, wide, tall);
+				ctx.restore();
+			}
+
+			// The clown looks at the mouse; with none about, it looks around the tent.
+			const mouse = pointer.at && performance.now() - pointer.at < 6000;
+			const to: P = mouse
+				? [clamp((pointer.x - sx) / (w * 0.35), -1, 1), clamp((pointer.y - sy) / (h * 0.45), -1, 1)]
+				: [Math.sin(t * 0.37) * 0.9 + Math.sin(t * 0.9) * 0.1, 0.35 + Math.sin(t * 0.29 + 1) * 0.5];
+			const step = Math.min(1, dt * 6);
+			look[0] += (to[0] - look[0]) * step;
+			look[1] += (to[1] - look[1]) * step;
+			// A blink every few seconds, and every third one is a wink.
+			const beat = t % 4.6, turn = Math.floor(t / 4.6) % 3;
+			const closing = (long: number) => (beat < long ? Math.sin((beat / long) * Math.PI) : 0);
+			const shut: P = turn === 2 ? [0, Math.min(1, closing(0.6) * 1.5)] : [closing(0.22), closing(0.22)];
+			ctx.save();
+			ctx.translate(sx + look[0] * 4 * u, sy + SIGN * 0.1 + Math.sin(t * 1.1) * 3 * u);
+			ctx.rotate(-0.05 + Math.sin(t * 0.55) * 0.055);
+			ctx.scale(HEAD, HEAD);
+			ctx.drawImage(head, -HEAD_BOX, -HEAD_BOX, HEAD_BOX * 2, HEAD_BOX * 2);
+			face(ctx, look, shut, 0.5 + 0.5 * Math.sin(t * 1.8));
+			ctx.restore();
+
+			// Balloons, each on its own string, pulling at the same knot.
+			for (const b of balloons) {
+				const bx = knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
+				ctx.strokeStyle = 'rgb(247 227 189 / 45%)';
+				ctx.lineWidth = 1.3 * u;
+				ctx.beginPath();
+				ctx.moveTo(bx, by + b.size * 0.6);
+				ctx.quadraticCurveTo(bx, (by + knot[1]) / 2 + 30 * u, ...knot);
+				ctx.stroke();
+			}
+			for (const b of balloons) {
+				const bx = knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
+				ctx.save();
+				ctx.translate(bx, by);
+				ctx.rotate(b.x / (900 * u) + Math.sin(t * 0.6 + b.phase) * 0.05);
+				ctx.drawImage(b.picture, -b.size / 2, -b.size * 0.56, b.size, b.size * 1.3);
+				ctx.restore();
+			}
+		}
+	};
+};
+
+/* ==========================================================================
    Games (owner, 2026-12-11: "the same way you added moving backgrounds you
    could add moving backgrounds to the games"). Each in its game's colors from
    the Games page cards, see-through so light and dark themes both work.
@@ -1350,7 +1913,7 @@ const gameFreeze: SceneMaker = (w, h) => {
 	};
 };
 
-const SCENES: Record<string, SceneMaker> = { sakura, noir, synthwave, pixel, blueprint, ember, tactical, 'game-hub': gamesHub, 'game-catasong': gameCatasong, 'game-anisong': gameAnisong, 'game-freeze': gameFreeze };
+const SCENES: Record<string, SceneMaker> = { sakura, noir, synthwave, pixel, blueprint, ember, tactical, clown, 'game-hub': gamesHub, 'game-catasong': gameCatasong, 'game-anisong': gameAnisong, 'game-freeze': gameFreeze };
 /** Matcha was renamed Blueprint before release (src/lib/themePacks.ts). */
 const RENAMED: Record<string, string> = { matcha: 'blueprint' };
 
@@ -1430,6 +1993,11 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 		clearTimeout(resizeTimer);
 		resizeTimer = window.setTimeout(build, 200);
 	};
+	const onPointer = (e: PointerEvent) => {
+		pointer.x = e.clientX;
+		pointer.y = e.clientY;
+		pointer.at = performance.now();
+	};
 	let wasStill = backgroundsStill();
 	const watcher = new MutationObserver(() => {
 		if (Boolean(scene) && backgroundsStill() !== wasStill) {
@@ -1440,12 +2008,14 @@ export function runScene(theme: string, still: HTMLCanvasElement, moving: HTMLCa
 	build();
 	raf = requestAnimationFrame(tick);
 	window.addEventListener('resize', onResize);
+	window.addEventListener('pointermove', onPointer, { passive: true });
 	watcher.observe(root, { attributes: true, attributeFilter: ['data-motion'] });
 	return () => {
 		stopped = true;
 		cancelAnimationFrame(raf);
 		clearTimeout(resizeTimer);
 		window.removeEventListener('resize', onResize);
+		window.removeEventListener('pointermove', onPointer);
 		watcher.disconnect();
 		still.style.opacity = '';
 	};

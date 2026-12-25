@@ -104,6 +104,16 @@ async function test(page, base) {
 		check(`sorted by ${sort}, ones without it last`, list.length > 20 && list.every((value, i) => !i || value === null || (list[i - 1] !== null && (value - list[i - 1]) * way >= 0)));
 	}
 
+	// A place from a phone that was offline (phoneKeep.svelte.ts): only when nothing newer is here, and the subtitles stay.
+	const offline = (currentTime, at) => ask('POST', '/api/watch/progress', { title: 'Kept On A Phone', type: 'tv', season: 1, episode: 1, currentTime, duration: 1500, at });
+	const placeNow = () => row(`SELECT "current_time" AS at, sub_url AS sub FROM watch_progress WHERE title = 'Kept On A Phone'`);
+	played('Kept On A Phone', 'tv', 1, 1);
+	change("UPDATE watch_progress SET sub_url = 'https://fixture.invalid/a.srt' WHERE title = 'Kept On A Phone'");
+	check('watched offline last week, and here since: stays as here', (await offline(100, Date.now() - 7 * 86_400_000)).json?.newer === true && placeNow().at === 600);
+	await offline(900, Date.now() + 5000);
+	check('watched offline after it was here: taken, with its subtitles', placeNow().at === 900 && placeNow().sub.endsWith('a.srt'));
+	change("DELETE FROM watch_progress WHERE title = 'Kept On A Phone'");
+
 	const gump = found('movie:13', 'Forrest Gump', 1994);
 	change("DELETE FROM entries WHERE source_id = 'movie:13'");
 	const [one, other] = await Promise.all([ask('POST', '/api/entries', { result: gump, status: 'planned' }), ask('POST', '/api/entries', { result: gump, status: 'planned' })]);
@@ -151,7 +161,6 @@ async function test(page, base) {
 	await ask('PATCH', '/api/watch/progress', { ...threeOfTwo, watched: false });
 	const place = row(`SELECT "current_time" AS at, duration FROM watch_progress WHERE title = 'Test Show'`);
 	check('ticked and unticked: back to its start', place.at === 0 && place.duration === 1500);
-	check('Continue Watching is light', (await ask('GET', '/?cat=watching')).text.length < 150_000);
 
 	const series = JSON.stringify(['test manga', 2001, '']);
 	change("INSERT OR REPLACE INTO manga_progress (profile, series, chapter, source, edition, page, finished, updated_at) VALUES (0, ?, 'number:5', 'mangadex', 'x', 20, 1, ?)", series, Date.now());
@@ -187,6 +196,80 @@ async function test(page, base) {
 	await open('/?status=planned');
 	const theirs = (await ask('GET', '/?library=1', undefined, phoneOf(sam))).text;
 	check("the computer's filter isn't a phone's", ['completed', 'planned', 'watching'].every((status) => theirs.includes(`Sam ${status}`)));
+	const sheet = (await ask('GET', '/api/export?format=csv&sort=rating', undefined, phoneOf(sam))).text.trim().split(/\r?\n/);
+	check('their export is their own list', sheet.length === 4 && sheet.slice(1).every((line) => line.includes('Sam ')), `${sheet.length} lines`);
+
+	// Their library is their own list, not the owner's (2026-12-23: Import from a family phone went into the owner's
+	// library, Add answered "Couldn't add that", sorting did nothing and the counts were the owner's).
+	const count = (sql, ...values) => row(`SELECT COUNT(*) AS n FROM ${sql}`, ...values).n;
+	const ownersTitles = count('entries');
+	const asSam = async (method, path, body) => ask(method, path, body, phoneOf(sam));
+	const addedToTheirs = (await asSam('POST', '/api/entries', { result: found('movie:9101', 'Aardvark by Sam', 1999), status: 'planned' })).json?.id;
+	const imported = (await asSam('POST', '/api/import', {
+		items: [
+			{ result: found('tv:9102', 'Zebra by Sam', 2008), status: 'watching', lastSeason: 1, lastEpisode: 3 },
+			{ result: found('movie:9101', 'Aardvark by Sam', 1999), status: 'completed' }
+		]
+	})).json;
+	const onTheirs = (id) => row("SELECT status, category, last_episode AS episode FROM profile_titles WHERE profile = ? AND source_id = ?", sam, id);
+	check('Add and Import go to their own list', count('entries') === ownersTitles && imported?.imported === 1 && imported.skipped === 1
+		&& onTheirs('movie:9101')?.status === 'planned' && onTheirs('tv:9102')?.episode === 3 && onTheirs('tv:9102').category === 'tv', JSON.stringify(imported));
+	const inTurn = async (sort) => {
+		const text = (await asSam('GET', `/?library=1&sort=${sort}`)).text;
+		return [text, ['Aardvark by Sam', 'Zebra by Sam'].map((title) => text.indexOf(title))];
+	};
+	const [sortedByName, [a, z]] = await inTurn('title');
+	const [, [older, newer]] = await inTurn('year');
+	check('their sort works', a > 0 && z > a && newer > 0 && older > newer);
+	check('their counts are their own', !sortedByName.includes(`>${ownersTitles}<`) && sortedByName.includes('>5<'));
+	check('their Manga tab has no films', !(await asSam('GET', '/?library=1&cat=manga')).text.includes('by Sam'));
+	const itsPage = await fetch(`${base}/entry/${addedToTheirs}?back=%2F`, { redirect: 'manual', headers: phoneOf(sam) });
+	const byHand = await fetch(`${base}/entry/manual`, { redirect: 'manual', headers: phoneOf(sam) });
+	check('their titles open the title\'s own page', itsPage.headers.get('location') === '/title/tmdb/movie%3A9101?back=%2F' && byHand.headers.get('location') === '/entry/new', itsPage.headers.get('location'));
+
+	// Added again it stays as it is, unless that takes it further; and what plays moves it along (until 2026-12-23 adding a
+	// title they'd finished to Want to watch put it back there, and one they started playing stayed in Want to watch).
+	const addAs = async (who, id, status) => (await who('POST', '/api/entries', { result: found(id, `Added ${id}`, 2001), status })).json?.id;
+	const steps = {};
+	for (const [name, who, at] of [['owner', ask, (id) => row('SELECT status, last_episode AS episode FROM entries WHERE source_id = ?', id)], ['Sam', asSam, onTheirs]]) {
+		const told = (id, what) => who('PATCH', '/api/entries', { id, ...what });
+		const wanted = await addAs(who, 'movie:9103', 'planned');
+		const said = [];
+		for (const status of ['watching', 'planned', 'completed', 'watching', 'planned']) {
+			await addAs(who, 'movie:9103', status);
+			said.push(at('movie:9103').status);
+		}
+		const show = await addAs(who, 'tv:9104', 'planned');
+		const started = (await told(show, { action: 'started' })).json;
+		await told(show, { action: 'update_progress', season: 1, episode: 4 });
+		await told(show, { action: 'update_progress', season: 1, episode: 2, further: true });
+		said.push(started?.status, at('tv:9104').status, at('tv:9104').episode);
+		await told(show, { action: 'complete' });
+		await told(show, { action: 'status', status: 'rewatching' });
+		said.push(at('tv:9104').status);
+		steps[name] = said.join(' ');
+		await who('DELETE', '/api/entries', { id: wanted });
+		await who('DELETE', '/api/entries', { id: show });
+	}
+	const right = 'watching watching completed completed completed watching watching 4 rewatching';
+	check('adding again never takes a status back, and playing moves it along, for everyone', steps.owner === right && steps.Sam === right, JSON.stringify(steps));
+
+	// The player's "Add to library" in a show: Watching, at that episode (it was Completed).
+	const playing = { title: 'Breaking Bad', type: 'tv', tmdbId: 1396, year: '2008' };
+	const fromPlayer = (await asSam('POST', '/api/watch/add-to-library', { ...playing, season: 2, episode: 3 })).json;
+	const oncemore = (await asSam('POST', '/api/watch/add-to-library', { ...playing, season: 1, episode: 1 })).json;
+	check('a show added from the player is Watching, at that episode', fromPlayer?.status === 'watching' && !fromPlayer.already && fromPlayer.lastSeason === 2 && fromPlayer.lastEpisode === 3
+		&& oncemore?.already && oncemore.id === fromPlayer.id && oncemore.lastEpisode === 3, JSON.stringify([fromPlayer, oncemore]));
+	await asSam('DELETE', '/api/entries', { id: fromPlayer?.id });
+
+	await asSam('PATCH', '/api/orders', { extra: 'movie:76122', watched: true });
+	await asSam('PATCH', '/api/orders', { skip: 'movie:1726:1', skipped: true });
+	await ask('PATCH', '/api/orders', { extra: 'movie:76122', watched: false });
+	await ask('PATCH', '/api/orders', { skip: 'movie:1726:1', skipped: false });
+	check('their ticks on a watch list are their own', count('watched_extras WHERE source_id = ?', `${sam}|movie:76122`) === 1
+		&& count('skipped_titles WHERE item_key = ?', `${sam}|movie:1726:1`) === 1 && count("watched_extras WHERE source_id = 'movie:76122'") === 0);
+	await asSam('DELETE', '/api/entries', { id: addedToTheirs });
+	check('and one comes off again', !onTheirs('movie:9101') && count('entries') === ownersTitles);
 	await open('/?status=', 1200);
 	played('Four Rooms', 'movie', 0, 0, { profile: sam });
 	await ask('POST', '/api/lists', { name: "Sam's", title: film(8) }, phoneOf(sam));
@@ -214,6 +297,34 @@ async function test(page, base) {
 	await press(show);
 	check('hidden from friends on Home, and shown again', kept.includes('spider-man: no way home') && show !== hide && !hidden().includes('spider-man'), `${hide} → ${show}`);
 
+	/* ---- a picture that can't be used says why, and one that can is kept */
+
+	const drop = (name, type, size) => page.eval(`(() => {
+		const box = document.querySelector('.poster-box input[type=file], input[type=file][accept^="image"]');
+		const files = new DataTransfer();
+		files.items.add(new File([new Uint8Array(${size})], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+		box.files = files.files;
+		box.dispatchEvent(new Event('change', { bubbles: true }));
+	})()`);
+	await open('/entry/manual', 1500);
+	const words = [];
+	for (const [name, type, size] of [['old.bmp', 'image/bmp', 10], ['huge.png', 'image/png', 21 * 1024 * 1024]]) {
+		await drop(name, type, size);
+		await wait(700);
+		words.push(/[^\n]*(aren't supported|larger than)[^\n]*/.exec(await pageText())?.[0] ?? '');
+	}
+	check("a picture that can't be used says why", words[0] === ".bmp images aren't supported." && words[1] === 'That picture is larger than 20 MB.', words.join(' | '));
+
+	/* ---- the + on someone's page adds the whole title */
+
+	const someone = row("SELECT p.id FROM people p JOIN entry_cast c ON c.person_id = p.id WHERE p.source_id IS NOT NULL GROUP BY p.id ORDER BY count(*) DESC LIMIT 1").id;
+	await open(`/person/${someone}`, 4000);
+	const added = await page.eval(`(() => { const one = document.querySelector('.known li:has(.add)'); one.querySelector('.add').click(); return one.querySelector('.name').textContent; })()`);
+	await wait(3000);
+	const fromPerson = row('SELECT id, status, overview, runtime_minutes AS runtime, source_id AS s FROM entries WHERE title = ? ORDER BY id DESC LIMIT 1', added);
+	check("the + on someone's page adds the title with its description", fromPerson?.status === 'planned' && fromPerson.overview?.length > 20, JSON.stringify([added, fromPerson]).slice(0, 200));
+	if (fromPerson) await ask('DELETE', '/api/entries', { id: fromPerson.id });
+
 	/* ---- a status taken back, and what goes out as a file */
 
 	change("DELETE FROM entries WHERE source_id = 'movie:603'");
@@ -229,6 +340,36 @@ async function test(page, base) {
 	await setStatus('planned');
 	check('a date from before stays', finishedOn() === '2020-05-01');
 
+	// A show watched again: one more rewatch however it's ended, with its day; the day it was first finished stays.
+	const today = new Date().toLocaleDateString('en-CA');
+	const seenAgain = {};
+	for (const [name, sourceId, title, year, ended] of [['a show that has ended', 'tv:1396', 'Breaking Bad', 2008, 'completed'], ['one still coming out', 'tv:456', 'The Simpsons', 1989, 'caught_up']]) {
+		change('DELETE FROM entries WHERE source_id = ?', sourceId);
+		const { id } = (await ask('POST', '/api/entries', { result: found(sourceId, title, year, { kind: 'TV' }), status: 'completed', markWatchedToday: false })).json;
+		const ways = {
+			'at the end of its last episode': { action: 'finished_show' },
+			'with +1': { action: 'rewatch' },
+			'by its status': { action: 'set', fields: { status: ended } }
+		};
+		for (const [way, how] of Object.entries(ways)) {
+			change("UPDATE entries SET status = 'rewatching', rewatches = 1, finished_on = '2019-03-02', rewatch_dates = '{\"1\":\"2021-04-05\"}' WHERE id = ?", id);
+			await ask('PATCH', '/api/entries', { id, ...how });
+			const is = row('SELECT status, rewatches, finished_on AS day, rewatch_dates AS days FROM entries WHERE id = ?', id);
+			check(`${name}, watched again, ends ${way}`, is.status === ended && is.rewatches === 2 && is.day === '2019-03-02' && JSON.parse(is.days)[2] === today, JSON.stringify(is));
+		}
+		seenAgain[ended] = id;
+	}
+	await open(`/entry/${seenAgain.completed}`);
+	const days = (await pageText()).match(/Finished .*/)?.[0] ?? '';
+	check("its page says the day it was finished and the day it was seen again", days.startsWith('Finished Mar 2, 2019 · Rewatched ') && days.includes(new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })), days);
+	const quick = () => page.eval("[document.querySelector('.quick .count').textContent, document.querySelector('.quick .select-label').textContent]");
+	const shown = await quick();
+	await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+	await page.eval("document.querySelector('.quick [aria-label=\"One time more\"]').click()");
+	await wait(500);
+	check('a click there that is not saved goes back, and says so', JSON.stringify(await quick()) === JSON.stringify(shown) && (await page.eval("document.querySelector('.quick .said')?.textContent")) === "Couldn't save", JSON.stringify([shown, await quick()]));
+	await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+
 	// Added at 11 PM here (tomorrow in UTC), with a note written as a list and a tag with a comma in it.
 	// (Its genres and cast come from TMDB a moment after it's added, and replace its tags: not in the middle of this.)
 	for (let i = 0; i < 60 && none('SELECT 1 FROM entry_cast WHERE entry_id = ?', matrix); i++) await wait(500);
@@ -243,6 +384,89 @@ async function test(page, base) {
 	check('a note written as a list is no formula there', line.endsWith("'- loved it"));
 	const sharedTags = (await ask('GET', '/api/export?format=share')).json.titles.find((one) => one.title === 'The Matrix').tags;
 	check('a tag with a comma in it stays one tag', sharedTags.includes('Test Pictures, Inc.'));
+
+	/* ---- taken out of the library by a slip, and put back */
+
+	const whole = (id) => JSON.stringify([rows('SELECT * FROM entries WHERE id = ?', id), rows('SELECT * FROM entry_tags WHERE entry_id = ? ORDER BY tag_id', id), rows('SELECT * FROM entry_cast WHERE entry_id = ? ORDER BY person_id', id)]);
+	const undo = (key, headers) => ask('POST', '/api/undo', { key }, headers);
+	const isNews = () => !none("SELECT 1 FROM library_removed WHERE source_id = 'movie:603' AND profile = 0");
+	change("UPDATE entries SET rating = 8.5, finished_on = '2024-02-29', watched_at = '2024-02-29T20:00:00.000Z' WHERE id = ?", matrix);
+	const asItWas = whole(matrix);
+	const slip = (await ask('DELETE', '/api/entries', { id: matrix })).json.undo;
+	check('a title taken out is gone, and noted for the other computers', none('SELECT 1 FROM entries WHERE id = ?', matrix) && isNews());
+	check("someone else can't put it back", (await undo(slip, phoneOf(sam))).status === 404);
+	await undo(slip);
+	check('Undo brings all of it back: rating, review, days, tags and cast', whole(matrix) === asItWas && !isNews());
+	check('once', (await undo(slip)).status === 404);
+	await open(`/?library=1&q=${encodeURIComponent('The Matrix')}`);
+	const card = () => page.eval(`Boolean(document.querySelector('li a[href*="/entry/${matrix}"]'))`);
+	await page.eval(`document.querySelector('li a[href*="/entry/${matrix}"]').closest('li').querySelector('[aria-label="Remove from library"]').click()`);
+	await wait(1500);
+	check('the library says so', (await pageText()).includes('The Matrix is out of your library.') && !(await card()));
+	await page.eval("[...document.querySelectorAll('.notice-line button')].find((one) => one.textContent.trim() === 'Undo').click()");
+	await wait(1500);
+	check('and its Undo puts the card back', (await card()) && whole(matrix) === asItWas);
+
+	for (const chapter of ['number:1', 'number:2']) await ask('POST', '/api/manga', { title: 'Read By A Test', chapter, source: 'atsumaru', edition: 'x', page: 3, finished: true });
+	const readHere = () => JSON.stringify(rows("SELECT * FROM manga_progress WHERE series LIKE '%read by a test%' ORDER BY chapter"));
+	const chapters = readHere();
+	const mangaSlip = (await ask('DELETE', '/api/manga', { title: 'Read By A Test' })).json.undo;
+	const without = readHere();
+	await undo(mangaSlip);
+	check('a manga comes back with every chapter read', chapters.includes('number:2') && without === '[]' && readHere() === chapters, chapters.slice(0, 120));
+
+	await ask('POST', '/api/entries', { result: found('movie:604', 'The Matrix Reloaded', 2003), status: 'planned' }, phoneOf(sam));
+	const reloadedRow = () => JSON.stringify(rows("SELECT * FROM profile_titles WHERE profile = ? AND source_id = 'movie:604'", sam));
+	const [reloaded, theirRow] = [JSON.parse(reloadedRow())[0].id, reloadedRow()];
+	const theirSlip = (await ask('DELETE', '/api/entries', { id: reloaded }, phoneOf(sam))).json.undo;
+	const between = reloadedRow();
+	await undo(theirSlip, phoneOf(sam));
+	check("and so does one on someone else's own list", between === '[]' && reloadedRow() === theirRow);
+
+	/* ---- the menus at the top of the window; and a change that doesn't get through (a phone that lost the computer) */
+
+	const setting = (key) => row('SELECT value FROM settings WHERE key = ?', key)?.value;
+	change("DELETE FROM settings WHERE key = 'openOn'");
+	change("INSERT OR REPLACE INTO settings (key, value) VALUES ('sideNav', '0')");
+	await open('/?cat=watching', 800);
+	check("the library's old Continue watching address goes to Home", (await page.eval('location.pathname')) === '/new');
+	await open('/?library=1');
+	const fromMenu = async (choice) => {
+		await page.eval("document.querySelector('.nav-pill[href=\"/new\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 40 }))");
+		await wait(200);
+		await page.eval(`[...document.querySelectorAll('.ctx-menu button')].find((one) => one.textContent.trim() === '${choice}').click()`);
+		await wait(900);
+	};
+	await fromMenu('Set Home as start page');
+	check('"Set Home as start page" does', setting('openOn') === 'new', setting('openOn'));
+	const said = "document.querySelector('.notice-line')?.innerText.trim() ?? ''";
+	const connection = (offline) => page.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+	await connection(true);
+	await fromMenu('Switch to sidebar layout');
+	check('with no connection it says so, and the page stays', (await page.eval(said)) === "Catalog didn't answer. Try again." && (await page.eval("Boolean(document.querySelector('.nav-pill'))")), await page.eval(said));
+	await connection(false);
+	await fromMenu('Switch to sidebar layout');
+	check('once it answers, it works and the line goes', setting('sideNav') === '1' && (await page.eval(said)) === '' && !(await page.eval("Boolean(document.querySelector('.nav-pill'))")));
+
+	/* ---- a friend's file, and someone's films: a remake isn't the film you have */
+
+	if (none("SELECT 1 FROM entries WHERE source_id = 'movie:8587'")) await ask('POST', '/api/entries', { result: found('movie:8587', 'The Lion King', 1994), status: 'completed', markWatchedToday: false });
+	change("DELETE FROM entries WHERE source_id = 'movie:420818'");
+	const theirTitle = (title, year, sourceId, more = {}) => ({ title, year, category: 'Movies', status: 'completed', posterUrl: null, externalRating: null, imdbRating: null, rtScore: null, metascore: null, tags: [], ...(sourceId ? { source: 'tmdb', sourceId } : {}), ...more });
+	const file = { catalogShare: 1, from: 'Robin', titles: [
+		theirTitle('The Lion King', 2019, 'movie:420818', { rating: 7, notes: 'Too real' }), theirTitle('The Lion King', 1994, 'movie:8587'), theirTitle('The Matrix', 1999, null), theirTitle('Someday', 2027, 'movie:1', { status: 'planned' })
+	] };
+	const robin = (await ask('POST', '/api/shared', file)).json.id;
+	await open('/?cat=friends', 2500);
+	const cards = await page.eval("[...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
+	const marked = await page.eval("[...document.querySelectorAll('.card')].map((card) => card.classList.contains('mine'))");
+	check("a friend's file opens by itself when it's the only one, without their watchlist", cards.length === 3, cards.join(' | '));
+	check('the remake is one to add, the film you have is yours, and one with no number goes by its name', JSON.stringify(cards.map((card, i) => [/2019/.test(card), marked[i]])) === '[[true,false],[false,true],[false,true]]' || JSON.stringify(cards.map((card, i) => [/2019/.test(card), marked[i]])) === '[[false,true],[true,false],[false,true]]', JSON.stringify(marked));
+	check('their rating and review are there', cards.some((card) => card.includes('7/10') && card.includes('Too real')));
+	check("a title only on your watchlist isn't one you've seen", (await page.eval("document.querySelector('.friend-stats').innerText")).includes("1 you've also seen"));
+	await ask('DELETE', `/api/shared?id=${robin}`);
+	const favreau = (await ask('GET', '/person/tmdb:15277')).text;
+	check('someone is not in the older film of the same name', favreau.includes('Jon Favreau') && !favreau.includes('>The Lion King</h2>') && favreau.includes('movie:420818'));
 
 	/* ---- a full backup, restored */
 
@@ -295,6 +519,27 @@ async function test(page, base) {
 	await wait(1200);
 	check('then leaves as usual', (await page.eval('location.pathname')) === '/notes');
 
+	// The same page open on two devices: neither one's words are lost.
+	const elsewhere = (body) => ask('POST', '/api/notes', { id: note, title: 'Two devices', body });
+	const editorText = () => page.eval("document.querySelector('[contenteditable=\"true\"]').innerText");
+	await elsewhere('<p>What both see.</p>');
+	await open(`/notes/${note}`);
+	await elsewhere('<p>Written on the computer.</p>');
+	await page.eval("document.querySelector('[contenteditable=\"true\"]').focus(); document.execCommand('insertText', false, 'Written on the phone.')");
+	await wait(2500);
+	check('a page changed on two devices keeps both: one in the history', row('SELECT body FROM notes WHERE id = ?', note).body.includes('Written on the phone.')
+		&& !none("SELECT 1 FROM note_versions WHERE note_id = ? AND body LIKE '%Written on the computer.%'", note));
+	check('and says so', (await pageText()).includes('This page was changed on another device too.'));
+	await elsewhere('<p>Later, on the computer.</p>');
+	await page.eval("window.dispatchEvent(new Event('focus'))");
+	await wait(1500);
+	check('back at a page left open, it shows what another device wrote since', (await editorText()).includes('Later, on the computer.'), await editorText());
+	await page.eval("document.querySelector('[contenteditable=\"true\"]').focus(); document.execCommand('insertText', false, 'And on.')");
+	await wait(2500);
+	check('and goes on from there', /And on\..*Later|Later.*And on\./s.test(row('SELECT body FROM notes WHERE id = ?', note).body));
+	await toNotes();
+	await wait(1200);
+
 	/* ---- Clear, speed, phones, every page */
 
 	const choices = ['language-prefs|0', 'look-private|0', 'channel-links|1234', 'show-audio|0|bleach'];
@@ -317,7 +562,7 @@ async function test(page, base) {
 	check('on a phone every button is on the screen', await page.eval("[...document.querySelectorAll('.title-actions > *')].every((el) => el.getBoundingClientRect().right <= innerWidth)"));
 	await page.size(1600, 900);
 
-	const pages = '/ /new /browse /browse?cat=movies /browse?cat=anime /browse?cat=manga /live /twitch /youtube /games /catasong /catasong/anime /games/movie /downloads /notes /notes/deleted /orders /wrapped /messages /export /shared /import /import/list /entry/new /settings /settings/library /settings/online /settings/personalization /settings/playback /settings/services /settings/devices /settings/updates /?cat=friends /?cat=manga'.split(' ');
+	const pages = '/ /new /browse /browse?cat=movies /browse?cat=anime /browse?cat=manga /live /twitch /youtube /games /catasong /catasong/anime /games/movie /downloads /notes /notes/deleted /orders /wrapped /messages /export /import /import/list /entry/new /settings /settings/library /settings/online /settings/personalization /settings/playback /settings/services /settings/devices /settings/updates /?cat=friends /?cat=manga'.split(' ');
 	const broken = [];
 	for (const path of pages) {
 		const { status } = await fetch(base + path);
@@ -348,12 +593,15 @@ async function test(page, base) {
 	};
 	const reads = async () => (await visit(`/notes/${locked}`)).includes('marmalade');
 	await visit(`/notes/${note}?/lock`, {});
-	check('locking a page leaves it open here', (await visit(`/notes/${note}`)).includes('Written while it was down.'));
+	check('locking a page leaves it open here', (await visit(`/notes/${note}`)).includes('And on.'));
 	check('and opens no other locked page', !(await reads()));
 	await visit(`/notes/${locked}?/lock`, {});
 	check('nor does locking that one again', !(await reads()));
+	const backedUp = async () => (await visit('/api/export?format=json')).includes('marmalade');
+	check('nor has a full backup its words', !(await backedUp()));
 	await visit(`/notes/${locked}?/unlock`, { pin: '4821' });
 	check('the PIN opens it', await reads());
+	check('and has the backup too', await backedUp());
 
 	/* ---- five wrong PINs, then a wait: this computer and the other devices each have their own */
 
@@ -369,6 +617,21 @@ async function test(page, base) {
 	check('the sign-in page says how long', /Too many wrong PINs\. Try again in 0:[0-3]\d\./.test(signIn));
 	await wait(31_000);
 	check('after it, the right one works', (await roku('4821', phone)) === 200);
+
+	/* ---- a new PIN: from another device only with the one there is, which it then stays signed in with */
+
+	const settle = async (action, fields) => {
+		const answer = await fetch(`${base}/settings/devices?/${action}`, {
+			method: 'POST',
+			headers: { ...phone, origin: base, accept: 'application/json', cookie: `catalog_auth=${hash(`session:${row("SELECT value FROM settings WHERE key = 'pinHash'").value}`)}`, 'content-type': 'application/x-www-form-urlencoded', 'x-sveltekit-action': 'true' },
+			body: new URLSearchParams(fields)
+		});
+		return { type: (await answer.json()).type, stays: answer.headers.getSetCookie().some((one) => one.startsWith('catalog_auth=') && !/max-age=0/i.test(one)) };
+	};
+	const refused = [await settle('savePin', { pin: '7777' }), await settle('savePin', { pin: '7777', current: '1111' }), await settle('removePin', {})];
+	check('a phone that is only signed in can neither change nor remove the PIN', refused.every((one) => one.type === 'failure') && row("SELECT value FROM settings WHERE key = 'pinHash'").value === pin);
+	const changed = await settle('savePin', { pin: '7777', current: '4821' });
+	check('with the current one it can, and stays signed in', changed.type === 'success' && changed.stays && (await roku('7777', phone)) === 200);
 }
 
 await offlineRun({ library, work, test });

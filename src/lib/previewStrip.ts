@@ -12,6 +12,7 @@ import { rollTail } from './creditRoll';
  * the next time, on any screen. Used by the player and by /strip-maker, the computer's own
  * gatherer for TVs and the next episode.
  */
+
 /** `length`: the copy's length in seconds (pictures are kept per version: previewStrips.ts). */
 export type StripVideo = { title: string; type: string; season: number; episode: number; length: number };
 
@@ -156,7 +157,7 @@ export class PreviewStrip {
 			copy.ready = true;
 			if (!copy.busy) hls.stopLoad();
 			if (!this.pieceStarts.length) {
-				this.pieceStarts = data.details.fragments.map((f) => f.start);
+				this.pieceStarts = data.details.fragments.filter((f) => !f.gap).map((f) => f.start);
 				this.duration = data.details.totalduration;
 			}
 			this.pump();

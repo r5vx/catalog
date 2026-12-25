@@ -1,10 +1,12 @@
 import { fail } from '@sveltejs/kit';
 import { listCategories } from '$lib/server/db/queries';
 import { missingCount } from '$lib/server/backfill';
+import { mayBackUp, openAllNotes } from '$lib/server/noteLock';
+import { pinWait, tryPin } from '$lib/server/pinTries';
 import { desktopAvailable } from '$lib/server/pdf';
 import { dbPath, dataDir } from '$lib/server/db';
 import { updateSettings } from '$lib/server/settings';
-import { LIMITS, SHARES, storageReportAsync, keepWithinLimit, tellAppItsShare, clearKept, type StorageReport } from '$lib/server/storage';
+import { LIMITS, SHARES, storageReportAsync, keepWithinLimit, tellAppItsShare, tidyVideos, clearKept, type StorageReport } from '$lib/server/storage';
 import { DOWNLOAD_LIMITS_GB, downloadsAheadLimitGb } from '$lib/server/episodeDownloads';
 import { currentProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { applyFriendSongsSetting, friendSongsKept, songsKeptSize } from '$lib/server/profileSongs';
@@ -13,7 +15,7 @@ import type { PageServerLoad, Actions } from './$types';
 
 /** Settings → Library: the library itself (export, sharing, its files) and the space kept beside it (Storage.svelte). */
 const canMoveData = (event: RequestEvent) => process.env.CATALOG_MOVE_DATA === '1' &&
-	Boolean(process.connected && process.send) && onThisComputer(event.request.headers, event.getClientAddress());
+	Boolean(process.connected && process.send) && onThisComputer(event);
 
 let cachedReport: { at: number; value: StorageReport } | null = null;
 let inflightReport: Promise<StorageReport> | null = null;
@@ -37,13 +39,19 @@ export const load: PageServerLoad = async (event) => ({
 	categories: listCategories(),
 	// Only the desktop app can render a PDF; a browser gets the print page.
 	canMakePdf: desktopAvailable(),
+	/** Someone else's own list has no ratings or reviews to share (libraryTable.ts). */
+	keepsRatings: currentProfile() === MAIN_PROFILE,
+	// A full backup (with every note) is the owner's list only.
+	canBackup: currentProfile() === MAIN_PROFILE,
 	// How many titles are still missing a runtime, synopsis or scores.
 	missing: missingCount(),
 	dbPath,
 	dataDir,
 	canMoveData: canMoveData(event),
 	// Only where Catalog runs, as its owner (api/restore says no to anyone else).
-	canRestore: onThisComputer(event.request.headers, event.getClientAddress()) && currentProfile() === MAIN_PROFILE,
+	canRestore: onThisComputer(event) && currentProfile() === MAIN_PROFILE,
+	// Locked pages are in a full backup, so it asks for the PIN when this device hasn't opened them.
+	backupNeedsPin: !mayBackUp(event.cookies),
 
 	// Storage: streamed async so Settings → Library opens immediately without blocking on disk walks.
 	report: fastStorageReportAsync(),
@@ -55,8 +63,16 @@ export const load: PageServerLoad = async (event) => ({
 	songs: { ...songsKeptSize(), friends: friendSongsKept() }
 });
 
-/** Storage's forms. */
+/** The full backup's PIN, then Storage's forms. */
 export const actions: Actions = {
+	backup: async (event) => {
+		if (currentProfile() !== MAIN_PROFILE) return fail(403, { pinError: 'A full backup is only on the owner profile.' });
+		const pin = String((await event.request.formData()).get('pin') ?? '').trim();
+		if (!tryPin(pin, event)) return fail(400, { pinError: pinWait(event) ? 'Too many wrong PINs.' : "That PIN isn't right." });
+		openAllNotes(event.cookies);
+		return { opened: true };
+	},
+
 	moveData: async (event) => {
 		if (!canMoveData(event)) return fail(403, { error: 'Open Catalog on the Windows computer to move its files.' });
 		process.send?.({ type: 'choose-data-folder' });
@@ -77,6 +93,7 @@ export const actions: Actions = {
 		const gb = Number((await request.formData()).get('gb'));
 		if (!(DOWNLOAD_LIMITS_GB as readonly number[]).includes(gb)) return fail(400, { error: 'Pick one of the sizes.' });
 		updateSettings({ downloadsAheadGb: String(gb) });
+		await tidyVideos();
 		cachedReport = null;
 		return { saved: true };
 	},

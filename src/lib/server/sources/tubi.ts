@@ -112,7 +112,7 @@ async function build(): Promise<void> {
 			}
 			if (!found) break;
 		} catch {
-			if (i === 1) throw new Error('could not fetch the first movie sitemap');
+			if (i === 1) throw new Error("couldn't fetch the first movie sitemap");
 			missed++;
 		}
 	}
@@ -124,7 +124,7 @@ async function build(): Promise<void> {
 				shows.set(m[1], m[2]);
 			}
 		} catch {
-			if (i === 1 && !films.size) throw new Error('could not fetch sitemaps');
+			if (i === 1 && !films.size) throw new Error("couldn't fetch sitemaps");
 			missed++;
 		}
 	}

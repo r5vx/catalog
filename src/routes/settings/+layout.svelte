@@ -2,12 +2,14 @@
 	import { page } from '$app/state';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { beforeSettings } from '$lib/nav';
+	import BackLink from '$lib/BackLink.svelte';
 	import type { Snippet } from 'svelte';
 	import { p } from '$lib/altText';
 	import { pressedSection } from '$lib/codeBox.svelte';
 	import { preloadSettings } from '$lib/settingsCache';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { LayoutData } from './$types';
+	import { copyText } from '$lib/copyText.svelte';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
 	const pm = $derived(page.data.altMode);
@@ -46,7 +48,7 @@
 			{ label: `Open ${section.label}`, run: () => goto(section.href) },
 			...(subs.length ? ['-' as const, ...subs.map((s) => ({ label: s.label, run: () => goto(`${section.href}?tab=${s.tab}`) }))] : []),
 			'-',
-			{ label: 'Copy link', run: () => void navigator.clipboard?.writeText(`${location.origin}${section.href}`).catch(() => {}) }
+			{ label: 'Copy link', run: () => void copyText(`${location.origin}${section.href}`) }
 		];
 		sectionMenu = { at: menuAt(event, items.length), items };
 	}
@@ -236,9 +238,9 @@
 
 <header>
 	{#if atIndex}
-		<a href={backTo.url} class="back faint" onclick={goBack}>&larr; {pm ? p(backLabel) : backLabel}</a>
+		<BackLink href={backTo.url} onclick={goBack} flush>{pm ? p(backLabel) : backLabel}</BackLink>
 	{:else}
-		<a href="/settings" class="back faint">&larr; {pm ? p('Settings') : 'Settings'}</a>
+		<BackLink href="/settings" flush>{pm ? p('Settings') : 'Settings'}</BackLink>
 	{/if}
 	<h1>{atIndex ? (pm ? p('Settings') : 'Settings') : (pm ? p(current?.label ?? 'Settings') : (current?.label ?? 'Settings'))}</h1>
 </header>
@@ -323,16 +325,6 @@
 		flex-direction: column;
 		gap: 4px;
 		margin-bottom: 24px;
-	}
-
-	.back {
-		font-size: var(--text-sm);
-		width: fit-content;
-		line-height: 24px;
-	}
-
-	.back:hover {
-		color: var(--accent);
 	}
 
 	h1 {

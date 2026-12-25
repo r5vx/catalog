@@ -2,7 +2,7 @@
 	import Icon, { type IconName } from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import { afterNavigate, goto, pushState } from '$app/navigation';
-	import { startTvNav, tvBack, tvFocus, MENU_SCREENS } from '$lib/tvNav';
+	import { startTvNav, tvBack, tvFocus, tvSpot, MENU_SCREENS, type TvSpot } from '$lib/tvNav';
 	import { together, type RoomState } from '$lib/watchTogether.svelte';
 	import { watchHref } from '$lib/friendLinks';
 	import TvMenu from '$lib/tv/TvMenu.svelte';
@@ -27,10 +27,10 @@
 	/** The picture for each menu entry (src/lib/Icon.svelte). */
 	const TV_ICON: Record<string, IconName> = {
 		search: 'search',
-		home: 'home',
-		calendar: 'calendar',
-		movie: 'film',
 		library: 'library',
+		home: 'home',
+		movie: 'film',
+		all: 'layout-grid',
 		friends: 'users',
 		live: 'tv',
 		twitch: 'video',
@@ -39,12 +39,12 @@
 	};
 	const MENU = [
 		{ href: '/tv/search', label: 'Search', icon: 'search' },
-		{ href: '/tv', label: 'Library', icon: 'home' },
-		{ href: '/tv/new', label: 'Home', icon: 'calendar' },
+		{ href: '/tv', label: 'Library', icon: 'library' },
+		{ href: '/tv/new', label: 'Home', icon: 'home' },
 		// Movies, TV Shows and Anime are one entry; the three are along the top of its screen
 		// (owner, 2026-12-03: the TV's menu was too long).
 		{ href: '/tv/browse/movies', label: 'Browse', icon: 'movie' },
-		{ href: '/tv/library', label: 'My Library', icon: 'library' },
+		{ href: '/tv/library', label: 'All titles', icon: 'all' },
 		{ href: '/tv/friends', label: 'Friends', icon: 'friends' },
 		{ href: '/tv/live', label: 'Live TV', icon: 'live' },
 		{ href: '/games', label: 'Games', icon: 'games' },
@@ -69,7 +69,7 @@
 	let guardedPath = '';
 	async function guard() {
 		const path = page.url.pathname;
-		if (!MENU_SCREENS.test(path) || (page.state as { tvGuard?: boolean }).tvGuard) return;
+		if (!MENU_SCREENS.test(path) || page.state.tvGuard) return;
 		await tick();
 		pushState('', { tvGuard: true });
 		guardedPath = path;
@@ -78,7 +78,7 @@
 		const onPop = () =>
 			setTimeout(() => {
 				// Only the spare step coming off: still the same page, now without the mark.
-				if (location.pathname !== guardedPath || (page.state as { tvGuard?: boolean }).tvGuard) return;
+				if (location.pathname !== guardedPath || page.state.tvGuard) return;
 				tvBack();
 				guard();
 			}, 0);
@@ -92,25 +92,34 @@
 	 * with the remote on these screens (lib/ChatOverlay.svelte); in the player it can.
 	 */
 	let joinButton = $state<HTMLButtonElement | null>(null);
+	let beforeOffer: TvSpot | null = null;
 	const offer = $derived(together.offer);
 	$effect(() => {
-		if (offer && joinButton) tvFocus(joinButton);
+		if (!offer || !joinButton) return;
+		beforeOffer ??= tvSpot();
+		tvFocus(joinButton);
 	});
 	const offerLabel = (state: RoomState) => (state.type === 'tv' && state.season ? `${state.title} S${state.season}E${state.episode}` : state.title);
 	async function joinOffer(state: RoomState) {
-		together.offer = null;
+		together.offer = beforeOffer = null;
 		await goto(watchHref(state));
 	}
 	function skipOffer() {
-		together.offer = null;
-		startTvNav(app ?? null);
+		startTvNav(app ?? null, beforeOffer);
+		together.offer = beforeOffer = null;
 	}
 
-	// Each screen starts with something highlighted.
+	// Each screen starts with something highlighted; Back, on what was highlighted there before (restored after this).
 	afterNavigate(() => {
-		startTvNav(app ?? null);
+		startTvNav(app ?? null, null);
 		guard();
 	});
+	export const snapshot = {
+		capture: () => tvSpot(),
+		restore: (spot: TvSpot | null) => {
+			if (spot) startTvNav(app ?? null, spot);
+		}
+	};
 </script>
 
 <div class="tv-app" data-tv-app bind:this={app}>
@@ -130,7 +139,7 @@
 		<!-- Who's watching: their picture, and OK goes to pick someone else. -->
 		<a href="/tv/profiles" class="tv-nav-item" data-tv-item>
 			<span class="avatar" style:background={data.profile.color}>{data.profile.name.slice(0, 1).toUpperCase()}</span>
-			<span class="label">{data.profile.name}</span>
+			<span class="label" data-no-translate>{data.profile.name}</span>
 		</a>
 		{#each MENU as item (item.href)}
 			<a href={item.href} class="tv-nav-item" data-tv-item aria-current={here(item.href) ? 'page' : undefined}>
@@ -148,7 +157,7 @@
 		<TvMenu bind:showing={menuOpen} />
 		{#if offer && !menuOpen}
 			<div class="room-offer" role="dialog" aria-label="Someone in the room started something" data-tv-row>
-				<p><strong>{offer.by}</strong> started <strong>{offerLabel(offer)}</strong></p>
+				<p><strong data-no-translate>{offer.by}</strong> started <strong data-no-translate>{offerLabel(offer)}</strong></p>
 				<button type="button" class="offer-button" data-tv-item bind:this={joinButton} onclick={() => joinOffer(offer)}>Join</button>
 				<button type="button" class="offer-button" data-tv-item onclick={skipOffer}>Not now</button>
 			</div>

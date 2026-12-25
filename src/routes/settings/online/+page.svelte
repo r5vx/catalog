@@ -9,6 +9,8 @@
 	import SettingToggle from '$lib/SettingToggle.svelte';
 
 	import { chat } from '$lib/chat.svelte';
+	import { dayAndTime } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 
 	/** A line in the alternate wording when it's on (Settings → Personalization → Code), else as it is. */
 	const t = (text: string) => wording(page.data.altMode, text);
@@ -69,13 +71,13 @@
 
 	const post = (body: unknown) => fetch('/api/online', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 	const cloud = (path: string, method: string, body?: unknown) =>
-		fetch(`/api/online/c/${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async (r) => ({
-			ok: r.ok,
-			data: await r.json().catch(() => null)
-		}));
+		fetch(`/api/online/c/${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+			.then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => null) }))
+			.catch(() => ({ ok: false, data: null }));
 
 	/** What this profile keeps from its friends (on the server; null until known). */
 	let privacy = $state<{ hideProfile: boolean; hideFriends: boolean } | null>(settingsCache.onlinePrivacy);
+	let privacyProblem = $state('');
 
 	async function load() {
 		const fresh = await fetch('/api/online')
@@ -97,9 +99,15 @@
 
 	async function setPrivacy(which: 'hideProfile' | 'hideFriends', on: boolean) {
 		if (!privacy) return;
+		const before = privacy;
+		privacyProblem = '';
 		privacy = { ...privacy, [which]: on };
+		// (Not saved: the switch goes back, or it would say private while friends still see everything.)
+		if (!(await cloud('privacy', 'PUT', privacy)).ok) {
+			privacy = before;
+			privacyProblem = "Couldn't save that.";
+		}
 		settingsCache.onlinePrivacy = privacy;
-		await cloud('privacy', 'PUT', privacy);
 	}
 
 	onMount(load);
@@ -173,8 +181,7 @@
 			confirmLabel: 'Go offline'
 		});
 		if (!yes) return;
-		await post({ action: 'disconnect' });
-		await load();
+		if (await save('/api/online', { action: 'disconnect' })) await load();
 	}
 
 
@@ -183,7 +190,9 @@
 		status.switches[which] = on;
 		// (The corner's button, drawn by the root layout, goes or comes at once.)
 		if (which === 'chatButton') chat.button = on;
-		await post({ action: 'switches', ...status.switches });
+		if (await save('/api/online', { action: 'switches', [which]: on })) return;
+		status.switches[which] = !on;
+		if (which === 'chatButton') chat.button = !on;
 	}
 
 	/** Whether friends can try this profile's look (its own switch, per profile). */
@@ -193,14 +202,14 @@
 	});
 	async function setLookShared(on: boolean) {
 		lookShared = on;
-		await fetch('/api/online/look-sharing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
+		if (!(await save('/api/online/look-sharing', { on }))) lookShared = !on;
 	}
 
 	async function setSync(on: boolean) {
 		if (!status) return;
 		status.sync = on;
-		await post({ action: 'sync', on });
-		setTimeout(load, 4000);
+		if (await save('/api/online', { action: 'sync', on })) setTimeout(load, 4000);
+		else status.sync = !on;
 	}
 
 	async function saveName(event: SubmitEvent) {
@@ -221,12 +230,12 @@
 	async function setRemovals(on: boolean) {
 		if (!status) return;
 		status.removals = on;
-		await post({ action: 'removals', on });
+		if (!(await save('/api/online', { action: 'removals', on }))) status.removals = !on;
 	}
 
 	async function syncNow() {
 		working = true;
-		await post({ action: 'syncNow' }).catch(() => null);
+		await save('/api/online', { action: 'syncNow' });
 		working = false;
 		await load();
 	}
@@ -238,7 +247,7 @@
 		if (!on) {
 			libraryAsk = null;
 			status.library.on = false;
-			await post({ action: 'library', on: false });
+			if (!(await save('/api/online', { action: 'library', on: false }))) status.library.on = true;
 			return;
 		}
 		libraryLooking = true;
@@ -258,14 +267,14 @@
 		libraryAsk = null;
 		status.library.on = true;
 		working = true;
-		await post({ action: 'library', on: true }).catch(() => null);
+		if (!(await save('/api/online', { action: 'library', on: true }))) status.library.on = false;
 		working = false;
 		await load();
 	}
 
 	async function libraryNow() {
 		working = true;
-		await post({ action: 'libraryNow' }).catch(() => null);
+		await save('/api/online', { action: 'libraryNow' });
 		working = false;
 		await load();
 	}
@@ -324,18 +333,17 @@
 			return;
 		}
 		deleting = true;
-		const answer = await cloud('account/delete', 'POST', { account: account.id, confirmation }).catch(() => null);
-		if (answer?.ok) {
+		const answer = await cloud('account/delete', 'POST', { account: account.id, confirmation });
+		if (answer.ok) {
 			deleted = true;
 			await load();
 		} else {
-			deleteProblem = answer?.data?.error ?? "Couldn't delete your Online account";
+			deleteProblem = answer.data?.error ?? "Couldn't delete your Online account";
 		}
 		deleting = false;
 	}
 
 
-	const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 </script>
 
@@ -383,15 +391,15 @@
 	</section>
 {:else}
 	{@const live = status}
-	{#if status.problem}<p class="msg bad">{status.problem}</p>{/if}
+	{#if status.problem || problem}<p class="msg bad">{status.problem || problem}</p>{/if}
 
 	{#if status.account && ownNameCheck.flagged}
 		<section class="ask name-warn" role="status">
 			<p>
-				Your display name <strong>{status.account.name}</strong> is hidden as <code>***</code> to other people on leaderboards, in comments and in replies because it contains <code>"{ownNameCheck.matched}"</code> (<strong>{ownNameCheck.reason}</strong>). You still see your own name normally.
+				On leaderboards, in comments and in replies, other people see <code>***</code> instead of <strong data-no-translate>{status.account.name}</strong>, because your display name contains <code>"{ownNameCheck.matched}"</code> (<strong>{ownNameCheck.reason}</strong>). You still see your own name.
 			</p>
 			<button type="button" class="btn" disabled={nameReportSent} onclick={reportFalsePositiveName}>
-				{nameReportSent ? 'Sent to Problem Reports ✓' : 'Report false positive'}
+				{nameReportSent ? 'Sent to Problem Reports' : 'Report false positive'}
 			</button>
 		</section>
 	{/if}
@@ -400,7 +408,7 @@
 		<!-- Still called after the computer (joined before a name was asked for): asked here. -->
 		<section class="ask">
 			<h2>{t('Pick a name')}</h2>
-			<p class="muted">{t('Friends see this profile as')} <strong>{status.account.name}</strong>, {t("the computer's name.")}</p>
+			<p class="muted">Friends see this profile as {status.account.name}, the computer's name.</p>
 			<form onsubmit={saveName} class="row">
 				<input type="text" bind:value={newName} maxlength="30" autocomplete="off" placeholder={t('What friends will call you')} aria-label="Name" />
 				<button type="submit" class="btn btn-primary" disabled={naming || !newName.trim()}>{t('Save')}</button>
@@ -417,7 +425,7 @@
 				</div>
 				<Profile />
 				{#if status.account?.google}
-					<p class="faint small">Signed in with Google as <strong>{status.account.email}</strong>.</p>
+					<p class="faint small">Signed in with Google as <strong data-no-translate>{status.account.email}</strong>.</p>
 				{/if}
 			</section>
 
@@ -446,11 +454,11 @@
 				<div class="block">
 					<h3 class="label">Sync</h3>
 					<div class="setting-list">
-						<SettingToggle title={t('Sync Continue Watching across my computers')} checked={status.sync} onchange={setSync}>
+						<SettingToggle title={t('Sync Continue watching across my computers')} checked={status.sync} onchange={setSync}>
 							{#snippet sub()}
 								{#if live.sync}
 									{#if live.lastSync?.error}{live.lastSync.error}
-									{:else if live.lastSync}Last at {when(live.lastSync.at)}: {live.lastSync.sent} sent, {live.lastSync.got} taken.
+									{:else if live.lastSync}Last synced {dayAndTime(live.lastSync.at)} · {live.lastSync.sent} sent · {live.lastSync.got} received
 									{:else}Syncs every two minutes.{/if}
 									<button type="button" class="link" onclick={syncNow} disabled={working}>Sync now</button>
 								{:else}
@@ -463,7 +471,7 @@
 							{#snippet sub()}
 								{#if live.library.on}
 									{#if live.library.last?.error}{live.library.last.error}
-									{:else if live.library.last}Last at {when(live.library.last.at)}: {live.library.last.sent} sent, {live.library.last.taken} updated, {live.library.last.added} added{live.library.last.removed ? `, ${live.library.last.removed} removed` : ''}{live.library.last.left ? `, ${live.library.last.left} left` : ''}.
+									{:else if live.library.last}Last synced {dayAndTime(live.library.last.at)} · {live.library.last.sent} sent · {live.library.last.taken} updated · {live.library.last.added} added{live.library.last.removed ? ` · ${live.library.last.removed} removed` : ''}{live.library.last.left ? ` · ${live.library.last.left} left` : ''}
 									{:else}Syncs every two minutes.{/if}
 									<button type="button" class="link" onclick={libraryNow} disabled={working}>Sync now</button>
 								{:else}
@@ -473,7 +481,7 @@
 						</SettingToggle>
 
 						{#if status.library.on}
-							<SettingToggle indent title={t('Remove titles here when I remove them on another computer')} hint="Mirror deletions from your other linked computers." checked={status.removals} onchange={setRemovals} />
+							<SettingToggle indent title={t('Remove titles here when I remove them on another computer')} hint="When off, a title you remove there stays here." checked={status.removals} onchange={setRemovals} />
 						{/if}
 					</div>
 
@@ -482,13 +490,13 @@
 					{#if libraryAsk}
 						<div class="ask">
 							<p>
-								<strong class="tabular">{libraryAsk.here}</strong> titles here, <strong class="tabular">{libraryAsk.there}</strong> on your other computers.
+								Titles: <strong class="tabular">{libraryAsk.here}</strong> here, <strong class="tabular">{libraryAsk.there}</strong> on your other computers.
 							</p>
-							<ul>
-								<li><span class="tabular">{libraryAsk.add}</span> added here</li>
-								<li><span class="tabular">{libraryAsk.update}</span> updated here (changed there more recently)</li>
-								{#if libraryAsk.remove}<li><span class="tabular">{libraryAsk.remove}</span> removed here (removed there)</li>{/if}
-								<li><span class="tabular">{libraryAsk.send}</span> sent to your other computers</li>
+							<ul class="tabular">
+								<li>{libraryAsk.add} added here</li>
+								<li>{libraryAsk.update} updated here (changed there more recently)</li>
+								{#if libraryAsk.remove}<li>{libraryAsk.remove} removed here (removed there)</li>{/if}
+								<li>{libraryAsk.send} sent to your other computers</li>
 							</ul>
 							{#if libraryAsk.nameOnly}<p class="faint small">{libraryAsk.nameOnly === 1 ? '1 title typed in by name, with no TMDB or AniList match, stays' : `${libraryAsk.nameOnly} titles typed in by name, with no TMDB or AniList match, stay`} on this computer only.</p>{/if}
 							<p class="faint small">A copy of this library is saved in its backups folder first.</p>
@@ -507,7 +515,7 @@
 							<summary>Sync conflict history</summary>
 							<ul>
 								{#each status.conflicts as item}
-									<li><strong data-no-translate>{item.title}</strong> · {item.field} · {when(item.at)}<br />
+									<li><strong data-no-translate>{item.title}</strong> · {item.field} · {dayAndTime(item.at)}<br />
 										This computer: {item.local} · Other computer: {item.remote} · Kept {item.winner === 'local' ? 'this computer’s value' : 'the other computer’s value'}
 									</li>
 								{/each}
@@ -523,7 +531,7 @@
 				<h2>Social &amp; watch together</h2>
 				<div class="setting-list">
 					<SettingToggle title="Show friends my library & what I'm watching/reading" hint="Turn off to hide your entire library, watch history, and live watching/reading status from friends. (You can also hide single titles on their page.)" checked={status.switches.share} onchange={(on) => setSwitch('share', on)} />
-					<SettingToggle title="Let friends watch along" hint="Allow friends to join your playback session." checked={status.switches.along} onchange={(on) => setSwitch('along', on)} />
+					<SettingToggle title="Let friends watch along" hint="Friends can join what you're watching and see it in time with you." checked={status.switches.along} onchange={(on) => setSwitch('along', on)} />
 					<SettingToggle title="Let friends try my look" hint="Friends can put on your theme, colors, background and logo for a while from your profile." checked={lookShared} onchange={setLookShared} />
 					<SettingToggle title={t('Play what others start in a watch-together room')} hint="Automatically switch when someone in the room picks a title." checked={status.switches.autoJoin} onchange={(on) => setSwitch('autoJoin', on)} />
 					<SettingToggle title="Show the chat button" hint="Show the floating Whisper button in the corner (press Enter anywhere to open Whispers without it)." checked={status.switches.chatButton === true} onchange={(on) => setSwitch('chatButton', on)} />
@@ -537,10 +545,11 @@
 					{#if privacy}
 						<SettingToggle title={t('Keep my profile private')} hint="Hide your profile activity and library stats from others." checked={privacy.hideProfile} onchange={(on) => setPrivacy('hideProfile', on)} />
 						<SettingToggle title={t('Keep my friends list private')} hint="Prevent others from seeing who you're friends with." checked={privacy.hideFriends} onchange={(on) => setPrivacy('hideFriends', on)} />
+						{#if privacyProblem}<p class="msg bad">{privacyProblem}</p>{/if}
 					{/if}
 					<SettingToggle title={'Show "Hide from friends" button on title pages'} hint="You can always right-click any title in Library or Continue watching to hide it. Turn this on to also show a button on each title's page." checked={status.switches.hideButton} onchange={(on) => setSwitch('hideButton', on)} />
-					<SettingToggle title="Share Skip Intro and credits times" hint="Help everyone skip intros by sharing timestamps you mark." checked={status.switches.shared} onchange={(on) => setSwitch('shared', on)} />
-					<SettingToggle title="Send problem reports" hint="Automatically report playback stalls, subtitle mismatches, and errors." checked={status.switches.reports} onchange={(on) => setSwitch('reports', on)} />
+					<SettingToggle title="Share Skip Intro and credits times" hint="The skip times Catalog finds here are shared with everyone, and theirs are used here." checked={status.switches.shared} onchange={(on) => setSwitch('shared', on)} />
+					<SettingToggle title="Send problem reports" hint="When a video stops, subtitles don't fit or something goes wrong, a report is sent by itself." checked={status.switches.reports} onchange={(on) => setSwitch('reports', on)} />
 				</div>
 			</section>
 		</div>

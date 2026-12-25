@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { showUpdating, updating } from '$lib/updatingState.svelte';
 	import { askOnce } from '$lib/askOnce';
+	import { save } from '$lib/save.svelte';
 	import { page } from '$app/state';
 
 	/**
@@ -102,7 +103,7 @@
 
 	async function never() {
 		dismissed = true;
-		await fetch('/api/update?action=mute', { method: 'POST' });
+		await save('/api/update?action=mute');
 	}
 
 	async function updateNow() {

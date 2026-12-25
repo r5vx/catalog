@@ -4,10 +4,8 @@ import { aniwaveExtra } from '$lib/server/sources';
 import { parseAniwaveShareKey } from '$lib/server/sources/aniwave';
 import { tmdbGet } from '$lib/server/metadata/tmdb';
 import { normalizeTitle } from '$lib/server/metadata/types';
-import { entryIdForSource, findEntryByTitle, markEntryCompleted, profileTitleFor, completeProfileTitle } from '$lib/server/db/queries';
+import { findEntryByTitle, findEntryByTmdb, setTitleStatus } from '$lib/server/db/queries';
 import { addFromSource } from '$lib/server/entries';
-import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
-import { addProfileTitleFromSource } from '$lib/server/profileTitles';
 import type { RequestHandler } from './$types';
 
 /**
@@ -32,25 +30,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		found?.results.find((r) => (r.genre_ids ?? []).includes(16));
 	if (!film) return json({ ok: false });
 
-	const sourceId = `movie:${film.id}`;
-
-	// Someone else's profile on the TV: on their own list instead.
-	if (currentProfile() !== MAIN_PROFILE) {
-		const year = Number(film.release_date?.slice(0, 4)) || null;
-		const theirs = profileTitleFor('tmdb', sourceId, film.title, year);
-		if (theirs) {
-			completeProfileTitle(theirs.id);
-			return json({ ok: true, id: theirs.id });
-		}
-		const id = await addProfileTitleFromSource('tmdb', sourceId, 'completed');
-		return json({ ok: Boolean(id), id });
-	}
 	const filmYear = film.release_date?.slice(0, 4);
-	const owned = entryIdForSource('tmdb', sourceId) ?? (filmYear && findEntryByTitle(film.title, filmYear, 'movie', film.id)?.id);
+	const owned = findEntryByTmdb('movie', film.id) ?? (filmYear ? findEntryByTitle(film.title, filmYear, 'movie', film.id) : null);
 	if (owned) {
-		markEntryCompleted(owned, true);
-		return json({ ok: true, id: owned });
+		setTitleStatus(owned.id, 'completed', true);
+		return json({ ok: true, id: owned.id });
 	}
-	const added = await addFromSource('tmdb', sourceId, 'completed');
+	const added = await addFromSource('tmdb', `movie:${film.id}`, 'completed');
 	return json({ ok: Boolean(added), id: added?.id ?? null });
 };

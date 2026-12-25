@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { catalogDesktop } from './youtubeDevice';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
+	import { copyText } from '$lib/copyText.svelte';
 	let { path, label }: { path:string; label:string } = $props();
 	const href = $derived('https://www.youtube.com/' + path);
 	let failed = $state(false);
@@ -26,7 +27,7 @@
 		menuItems = [
 			{ label: "Open in Catalog's YouTube", run: () => void openCatalog() },
 			{ label: 'Open in browser', run: () => window.open(href, '_blank', 'noopener,noreferrer') },
-			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+			{ label: 'Copy link', run: () => void copyText(href) }
 		];
 		at = menuAt(event, menuItems.length);
 	}

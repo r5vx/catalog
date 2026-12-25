@@ -4,18 +4,20 @@
  * episode's copy picked here, and every one goes into the download queue (downloads.ts), which
  * fetches them one at a time.
  *
- * The copy, as the player's download dialog would: never Showbox's (it would use up Febbox's daily
- * allowance); for anime with a Japanese copy, never the English dub (Catalog never puts someone on
- * the dub by itself); then without subtitles burned into the picture, then H.264 before HEVC
- * (which not every phone or TV plays); otherwise the order the sources are listed in.
+ * The copy is the one that would play (copyChoice.ts), of the ones Catalog downloads: never Showbox's
+ * (it would use up Febbox's daily allowance).
  *
- * Captions (English) are fetched when each download's turn comes (downloads.ts `fetchCaptions`),
- * never all at once: ~350 subtitle downloads in a row once blocked the owner's address at
- * OpenSubtitles for a day. They aren't timed yet; playing a download times them to its sound.
+ * Captions, in the language of whoever asked, are fetched when each download's turn comes (downloads.ts
+ * `fetchCaptions`), never all at once: ~350 subtitle downloads in a row once blocked the owner's address
+ * at OpenSubtitles for a day. They aren't timed yet; playing a download times them to its sound.
  */
+import { bestCopy, inWantedAudio } from '$lib/copyChoice';
+import { subtitleLanguages } from '$lib/i18n/languages';
 import { ownFetch } from './ownFetch';
+import { languagePrefs, subtitleLanguageName } from './audioLanguage';
 import { startDownload } from './downloads';
 import { findDownload } from './db/queries';
+import { choosingFor, lastCopyOf } from './likelyCopy';
 import { parseAniwaveShareKey } from './sources/aniwave';
 import { parseHianimeShareKey } from './sources/hianime';
 import { parseVidriftShareKey } from './sources/vidrift';
@@ -24,6 +26,7 @@ import { parseVidfastShareKey } from './sources/vidfast';
 import { parseLocShareKey } from './sources/libraryOfCongress';
 import type { FileOption } from './showbox';
 import type { EpisodeList } from './combinedEpisodes';
+import { releaseParts } from '../release';
 
 /** A copy Catalog downloads: another source's than Showbox's. */
 export function downloadable(file: FileOption): boolean {
@@ -33,78 +36,69 @@ export function downloadable(file: FileOption): boolean {
 	return Boolean(parseLocShareKey(key) || parseAniwaveShareKey(key) || parseHianimeShareKey(key) || parseVidriftShareKey(key) || parseMovyShareKey(key) || parseVidfastShareKey(key));
 }
 
-/** The copy to download of an episode or film, or null when only Showbox has it. */
-export function pickCopy(files: FileOption[]): FileOption | null {
-	const ok = files.filter(downloadable);
-	if (!ok.length) return null;
-	const japanese = files.some((f) => f.audio === 'Japanese');
-	const cost = (f: FileOption) => (japanese && f.audio === 'English' ? 8 : 0) + (f.burnedIn ? 2 : 0) + (f.hevc ? 1 : 0);
-	// (A stable sort: the sources' own order among equals.)
-	return [...ok].sort((a, b) => cost(a) - cost(b))[0];
-}
+/** The title asked about, as its page has it. `dub`: this device starts anime in English (Settings → Playback). */
+export type AskedTitle = { title: string; type: 'tv' | 'movie'; year: string; tmdb: string; dub: boolean };
 
-type Resolved = { title: string; type: 'tv' | 'movie'; files?: FileOption[]; episodes?: EpisodeList; posterUrl?: string; error?: string };
+type Found = { title: string; type: 'tv' | 'movie'; tmdbId?: number; files?: FileOption[]; episodes?: EpisodeList; posterUrl?: string; error?: string };
 
-async function lookUp(title: string, type: 'tv' | 'movie', year: string): Promise<Resolved | null> {
-	const params = new URLSearchParams({ title, type, nostream: '1' });
-	if (year) params.set('year', year);
-	const answer = await ownFetch(`/api/watch/resolve?${params}`)
+/** The title's copies, and `pick`: the one to download of a film or an episode. */
+async function lookUp({ title: rawTitle, type, year: rawYear, tmdb, dub }: AskedTitle) {
+	// The downloads page can hand a dated show as "Show (2024)": lookup, show audio and last copy use the bare title, as resolve does.
+	const { title, year: releaseYear } = releaseParts(rawTitle, rawYear);
+	const year = releaseYear || rawYear;
+	const found: Found | null = await ownFetch(`/api/watch/resolve?${new URLSearchParams({ title: rawTitle, type, year: rawYear, tmdb, nostream: '1' })}`)
 		.then((r) => (r.ok ? r.json() : null))
 		.catch(() => null);
-	return answer && !answer.error ? answer : null;
+	if (!found || found.error) return null;
+	const id = found.tmdbId ?? 0;
+	const how = await choosingFor(title, type, year, { id, last: type === 'tv' ? lastCopyOf(title, year, id, false) : null, dub });
+	const pick = (files: FileOption[]) => {
+		const rule = how(files);
+		const heardIn = (some: FileOption[]) => inWantedAudio(some, rule.languages, rule.original, rule.heard);
+		const { files: own, language } = heardIn(files.filter(downloadable));
+		// Another dub than the one wanted isn't downloaded in its place, when only Showbox has that one.
+		if (language !== rule.original && language !== heardIn(files).language) return null;
+		// (HEVC, which not every phone and TV plays, only where there's nothing else.)
+		const copy = bestCopy(own, rule) ?? own[0];
+		const pickedLanguage = language || copy?.audio || '';
+		return copy ? { copy, language: pickedLanguage, dub: Boolean(rule.anime && pickedLanguage === 'English') } : null;
+	};
+	return { ...found, id, pick };
 }
 
-export type TitleEpisode = { season: number; episode: number; name: string | null; can: boolean; already: boolean };
+type TitleEpisode = { season: number; episode: number; can: boolean; already: boolean };
+/** `captions`: the language they'd come in ("English"). */
 export type TitleDownloads =
 	| { found: false }
-	| { found: true; type: 'movie'; title: string; can: boolean; already: boolean }
-	| { found: true; type: 'tv'; title: string; episodes: TitleEpisode[] };
-
-/** Episode names from TMDB, by season (the player's own lookup). */
-async function namesOf(title: string, season: number): Promise<Record<string, string>> {
-	const params = new URLSearchParams({ title, season: String(season) });
-	return ownFetch(`/api/watch/episode-names?${params}`)
-		.then((r) => (r.ok ? r.json() : {}))
-		.catch(() => ({}));
-}
+	| { found: true; type: 'movie'; captions: string; can: boolean; already: boolean }
+	| { found: true; type: 'tv'; captions: string; episodes: TitleEpisode[] };
 
 /** What a title's page can offer to download: the film, or each episode (can it, already in Downloads). */
-export async function titleDownloads(title: string, type: 'tv' | 'movie', year: string): Promise<TitleDownloads> {
-	const found = await lookUp(title, type, year);
+export async function titleDownloads(asked: AskedTitle): Promise<TitleDownloads> {
+	const found = await lookUp(asked);
 	if (!found) return { found: false };
+	const captions = subtitleLanguageName();
 	if (found.type !== 'tv') {
-		return {
-			found: true,
-			type: 'movie',
-			title: found.title,
-			can: Boolean(pickCopy(found.files ?? [])),
-			already: Boolean(findDownload('film', found.title, year, 0, 0, null))
-		};
+		const already = Boolean(findDownload('film', found.title, asked.year, 0, 0, null));
+		return { found: true, type: 'movie', captions, can: Boolean(found.pick(found.files ?? [])), already };
 	}
-	const listed = (found.episodes?.episodes ?? []).filter((ep) => ep.season > 0 && ep.available !== false);
-	const seasons = [...new Set(listed.map((ep) => ep.season))];
-	const names = new Map<number, Record<string, string>>();
-	await Promise.all(seasons.map(async (s) => names.set(s, await namesOf(found.title, s))));
 	return {
 		found: true,
 		type: 'tv',
-		title: found.title,
-		episodes: listed
+		captions,
+		episodes: (found.episodes?.episodes ?? [])
+			.filter((ep) => ep.season > 0 && ep.available !== false)
 			.sort((a, b) => a.season - b.season || a.episode - b.episode)
-			.map((ep) => ({
-				season: ep.season,
-				episode: ep.episode,
-				name: ep.name ?? names.get(ep.season)?.[String(ep.episode)] ?? null,
-				can: Boolean(pickCopy(ep.files)),
-				already: Boolean(findDownload('episode', found.title, year, ep.season, ep.episode, null))
+			.map(({ season, episode, files }) => ({
+				season,
+				episode,
+				can: Boolean(found.pick(files)),
+				already: Boolean(findDownload('episode', found.title, asked.year, season, episode, null))
 			}))
 	};
 }
 
-export type TitleAsk = {
-	title: string;
-	type: 'tv' | 'movie';
-	year: string;
+export type TitleAsk = AskedTitle & {
 	poster: string | null;
 	/** Which episodes ("season:episode"); null for a film. */
 	episodes: string[] | null;
@@ -115,45 +109,58 @@ export type TitleAsk = {
 
 /** Puts a film or the episodes asked into the download queue. How many went in, and how many couldn't. */
 export async function downloadTitle(ask: TitleAsk): Promise<{ added: number; already: number; none: number } | null> {
-	const found = await lookUp(ask.title, ask.type, ask.year);
+	const found = await lookUp(ask);
 	if (!found) return null;
-	const poster = ask.poster || found.posterUrl || null;
-	const base = { year: ask.year, poster, replayId: null, replayVersion: null, height: ask.height, audio: '', estimate: 0 };
-	let added = 0;
-	let already = 0;
-	let none = 0;
-	const put = (kind: 'film' | 'episode', copy: FileOption | null, season: number, episode: number, episodeName: string | null) => {
-		if (!copy) {
-			none += 1;
+	const languages = subtitleLanguages(languagePrefs());
+	const count = { added: 0, already: 0, none: 0 };
+	const put = (kind: 'film' | 'episode', files: FileOption[], season = 0, episode = 0, episodeName: string | null = null) => {
+		const picked = found.pick(files);
+		if (!picked) {
+			count.none += 1;
 			return;
 		}
-		const answer = startDownload({
-			...base,
+		const { already } = startDownload({
 			kind,
 			title: found.title,
+			year: ask.year,
 			season,
 			episode,
 			episodeName,
-			source: copy.source ?? '',
-			shareKey: copy.shareKey ?? null,
-			fid: copy.fid,
+			poster: ask.poster || found.posterUrl || null,
+			source: picked.copy.source ?? '',
+			shareKey: picked.copy.shareKey ?? null,
+			fid: picked.copy.fid,
+			replayId: null,
+			replayVersion: null,
+			height: ask.height,
+			audio: `${picked.language}|`,
 			subtitles: null,
-			wantsCaptions: ask.captions
+			captions: ask.captions ? { languages, dub: picked.dub, tmdb: found.id } : null,
+			estimate: 0
 		});
-		if (answer.already) already += 1;
-		else added += 1;
+		count[already ? 'already' : 'added'] += 1;
 	};
 
 	if (found.type !== 'tv') {
-		put('film', pickCopy(found.files ?? []), 0, 0, null);
-		return { added, already, none };
+		put('film', found.files ?? []);
+		return count;
 	}
-	const wanted = new Set(ask.episodes ?? []);
-	const episodes = (found.episodes?.episodes ?? [])
-		.filter((ep) => wanted.has(`${ep.season}:${ep.episode}`))
+	const listed = found.episodes?.episodes ?? [];
+	const wanted = listed
+		.filter((ep) => ask.episodes?.includes(`${ep.season}:${ep.episode}`))
 		.sort((a, b) => a.season - b.season || a.episode - b.episode);
 	const names = new Map<number, Record<string, string>>();
-	for (const s of new Set(episodes.map((ep) => ep.season))) names.set(s, await namesOf(found.title, s));
-	for (const ep of episodes) put('episode', pickCopy(ep.files), ep.season, ep.episode, ep.name ?? names.get(ep.season)?.[String(ep.episode)] ?? null);
-	return { added, already, none };
+	for (const { season } of wanted) if (!names.has(season)) names.set(season, await namesOf(found.title, found.id, season, listed));
+	for (const ep of wanted) put('episode', ep.files, ep.season, ep.episode, ep.name ?? names.get(ep.season)?.[ep.episode] ?? null);
+	return count;
+}
+
+/** A season's episode names from TMDB, counted into the player's list as the player does (it may split the show its own way). */
+async function namesOf(title: string, id: number, season: number, listed: EpisodeList['episodes']): Promise<Record<string, string>> {
+	const before = listed.filter((ep) => ep.season > 0 && ep.season < season).length;
+	const count = listed.filter((ep) => ep.season === season).length;
+	const params = new URLSearchParams({ title, season: String(season), before: String(before), count: String(count), tmdb: String(id || '') });
+	return ownFetch(`/api/watch/episode-names?${params}`)
+		.then((r) => (r.ok ? r.json() : {}))
+		.catch(() => ({}));
 }

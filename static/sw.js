@@ -4,7 +4,7 @@
  * computer off), the offline page answers instead, which plays what's kept on the phone
  * (offline.html). Online, everything comes from Catalog as usual; nothing else is kept.
  */
-const CACHE = 'catalog-offline-2';
+const CACHE = 'catalog-offline-3';
 const OFFLINE = ['/offline.html', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

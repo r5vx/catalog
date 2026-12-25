@@ -217,6 +217,8 @@ export async function mangaDexBrowsePage(
 ): Promise<{ results: MangaBrowseCard[]; next: boolean; page: number } | null> {
 	const { query, genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort, page, adult } = filters;
 
+	// (It doesn't list what isn't out yet: "Upcoming" showed everything.)
+	if (status && !STATUS_MAP[status]) return null;
 	// Multi-year ranges (e.g. 2015–2020) aren't supported by MangaDex's single `year` param → AniList fallback.
 	if ((yearFrom && yearTo && yearFrom !== yearTo) || (yearFrom && !yearTo) || (!yearFrom && yearTo)) {
 		return null;
@@ -245,7 +247,8 @@ export async function mangaDexBrowsePage(
 	const excludedTagIds: string[] = [];
 	for (const name of excludeNames) {
 		const id = resolveTagId(name, byName!);
-		if (id) excludedTagIds.push(id);
+		if (!id) return null;
+		excludedTagIds.push(id);
 	}
 	if (!adult && byName) {
 		for (const mature of ['sexual violence', 'smut', 'erotica', 'sexual content']) {
@@ -282,7 +285,7 @@ export async function mangaDexBrowsePage(
 		params.append('originalLanguage[]', 'zh-hk');
 	} else if (kind === 'TW') params.append('originalLanguage[]', 'zh-hk');
 
-	if (status && STATUS_MAP[status]) params.append('status[]', STATUS_MAP[status]);
+	if (status) params.append('status[]', STATUS_MAP[status]);
 	if (yearFrom && yearFrom === yearTo) params.set('year', String(yearFrom));
 
 	for (const id of includedTagIds) params.append('includedTags[]', id);

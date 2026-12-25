@@ -16,7 +16,7 @@
 	const tiles = $derived(data.items.map(fromLibraryCard));
 </script>
 
-<svelte:head><title>My Library · Catalog</title></svelte:head>
+<svelte:head><title>All titles · Catalog</title></svelte:head>
 
 <div class="library">
 	<div class="filters" data-tv-row>

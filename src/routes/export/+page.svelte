@@ -1,16 +1,14 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import BackLink from '$lib/BackLink.svelte';
 	import { statusLabel } from '$lib/constants';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import type { PageData } from './$types';
+	import { fullDate } from '$lib/dates';
 
 	let { data }: { data: PageData } = $props();
 
-	const today = new Date().toLocaleDateString('en-US', {
-		day: 'numeric',
-		month: 'long',
-		year: 'numeric'
-	});
+	const today = fullDate(new Date());
 
 	/** "S2E7" — where you left off, when you said. */
 	function episode(row: { lastSeason: number | null; lastEpisode: number | null }): string {
@@ -23,7 +21,7 @@
 <svelte:head><title>Catalog · Printable list</title></svelte:head>
 
 <div class="bar noprint">
-	<a href="/settings/library" class="back faint">&larr; Settings</a>
+	<BackLink href="/settings/library" flush>Settings</BackLink>
 	<div class="bar-actions">
 		{#if data.canMakePdf}
 			<a class="btn btn-primary" href="/api/export?format=pdf{data.query.replace('?', '&')}" download>
@@ -50,8 +48,8 @@
 						<th class="num">#</th>
 						<th>Title</th>
 						<th class="num">Year</th>
-						<th class="num">Mine</th>
-						<th class="num">Public</th>
+						<th class="num">My rating</th>
+						<th class="num">Public rating</th>
 						<th>Status</th>
 					</tr>
 				</thead>
@@ -60,7 +58,7 @@
 						<tr>
 							<td class="num faint">{index + 1}</td>
 							<td>
-								{row.title}
+								<span data-no-translate>{row.title}</span>
 								{#if row.favorite}<span class="star" title="Favorite"><Icon name="star" size="1em" filled /></span>{/if}
 								{#if episode(row)}<span class="mark">{episode(row)}</span>{/if}
 							</td>
@@ -90,10 +88,6 @@
 	.bar-actions {
 		display: flex;
 		gap: 8px;
-	}
-
-	.back:hover {
-		color: var(--accent);
 	}
 
 	header {
@@ -168,6 +162,12 @@
 		padding-left: 14px;
 	}
 
+	/* (Clear of the numbers before it.) */
+	th:last-child,
+	td:last-child {
+		padding-inline-start: 14px;
+	}
+
 	/* The row number is a .num too, but it's the left edge of the table. */
 	th:first-child,
 	td:first-child {
@@ -189,9 +189,29 @@
 		margin-top: 30px;
 	}
 
+	/* On a phone: no row numbers, and less room between the columns, so the status fits too. */
 	@media screen and (max-width: 560px) {
 		section {
 			overflow-x: auto;
+		}
+
+		th:first-child,
+		td:first-child {
+			display: none;
+		}
+
+		th {
+			letter-spacing: 0.02em;
+			padding-right: 0;
+		}
+
+		td {
+			padding-right: 0;
+		}
+
+		th + th + th,
+		td + td + td {
+			padding-inline-start: 10px;
 		}
 	}
 

@@ -1,6 +1,7 @@
 <script module lang="ts">
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import type { MangaBrowseCard } from '$lib/manga';
+	import { SearchBox } from '$lib/searchBox.svelte';
 
 	type BrowseResult = SearchResult | MangaBrowseCard;
 	type BrowseShelf = { key: string; label: string; results: BrowseResult[]; page: number; next?: boolean };
@@ -18,10 +19,14 @@
 
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import BackToTop from '$lib/BackToTop.svelte';
+	import CardRemove from '$lib/CardRemove.svelte';
+	import InLibraryTick from '$lib/InLibraryTick.svelte';
 	import { tick, untrack } from 'svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { mangaGenres, mangaSorts, mangaStatuses, mangaTags, mangaTitleKey } from '$lib/manga';
+	import { mangaGenres, mangaSorts, mangaStatuses, mangaTagName, mangaTags, mangaTitleKey } from '$lib/manga';
+	import { addManga as saveManga, addTitle, removeManga, removeTitle, saveAndShow } from '$lib/save.svelte';
 	import { withBack } from '$lib/back';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import BrowseCard from '$lib/BrowseCard.svelte';
@@ -38,7 +43,7 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import RandomPick from '$lib/RandomPick.svelte';
 	import { p, pRandom } from '$lib/altText';
-	import { titleKey } from '$lib/titleKey';
+	import { ownedId } from '$lib/titleKey';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -46,8 +51,8 @@
 
 	const TABS = [
 		{ value: '', label: 'Everything' },
-		{ value: 'movies', label: 'Films' },
-		{ value: 'tv', label: 'TV Series' },
+		{ value: 'movies', label: 'Movies' },
+		{ value: 'tv', label: 'TV Shows' },
 		{ value: 'anime', label: 'Anime' },
 		{ value: 'comics', label: 'Manga & Webtoons' },
 		{ value: 'actors', label: 'Actors' }
@@ -118,8 +123,8 @@
 		return `/browse?${params.toString()}`;
 	}
 
-	function setParam(key: string, value: string) {
-		goto(paramUrl(key, value), { keepFocus: true, noScroll: true });
+	function setParam(key: string, value: string, replaceState = false) {
+		goto(paramUrl(key, value), { keepFocus: true, noScroll: true, replaceState });
 	}
 
 	function preloadComics() {
@@ -146,51 +151,19 @@
 		setParams({ from: String(yearFromInput ?? ''), to: String(yearToInput ?? ''), year: '' });
 	}
 
-	let searchText = $state(untrack(() => data.q));
-	let searchEl = $state<HTMLInputElement | null>(null);
-	// Not while the box is being typed in: a slower, older search coming back (or the space the
-	// server trims off the end) would take away letters typed since. Same as the library's box.
-	$effect(() => {
-		const q = data.q;
-		if (searchEl && document.activeElement !== searchEl) searchText = q;
-	});
-
-	let typing: ReturnType<typeof setTimeout>;
-	function onSearch() {
-		clearTimeout(typing);
-		typing = setTimeout(() => setParam('q', searchText), 180);
-	}
-	/** Enter searches at once, without waiting for the pause. */
-	function onSearchKey(event: KeyboardEvent) {
-		if (event.key !== 'Enter' || searchText.trim() === data.q) return;
-		clearTimeout(typing);
-		setParam('q', searchText);
-	}
-
-	function onBrowseKeydown(e: KeyboardEvent) {
-		if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-			const tag = (document.activeElement as HTMLElement | null)?.tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-			e.preventDefault();
-			searchEl?.focus();
-			searchEl?.select();
-		}
-	}
+	const box = new SearchBox(() => data.q, (words, carriesOn) => setParam('q', words, carriesOn));
 
 	/* ------------------------------------------------- what you already have */
 
 	const owned = $derived(data.owned as Record<string, number>);
 	const posters = $derived((data.posters ?? {}) as Record<number, string>);
 	const keyOf = (result: SearchResult) => `${result.source}:${result.sourceId}`;
-	/** In the library from the other site (an AniList result for a TMDB entry): same title and year. */
-	const ownedByTitle = (result: SearchResult) => (result.year ? owned[titleKey(result.title, result.year)] : undefined);
 
 	/** Added during this visit — the page doesn't reload, so it tracks its own. */
 	let justAdded = $state<Record<string, number>>({});
 	/** Clicked but still waiting for the server (adding fetches its details): the card says so at once. */
 	let adding = $state<Record<string, boolean>>({});
 	let justRemoved = $state<Set<number>>(new Set());
-	let problem = $state('');
 	let extraActors = $state<{ id: number; name: string; photo: string; knownFor: string }[]>([]);
 	let actorPage = $state(0);
 	let actorLoading = $state(false);
@@ -258,25 +231,15 @@
 
 	function entryIdOf(result: SearchResult): number | null {
 		const k = keyOf(result);
-		const id = justAdded[k] ?? owned[k] ?? ownedByTitle(result);
+		const id = justAdded[k] ?? ownedId(owned, result);
 		return id === undefined || justRemoved.has(id) ? null : id;
 	}
 
 	async function remove(result: SearchResult) {
 		const id = entryIdOf(result);
 		if (!id) return;
-		problem = '';
-		try {
-			const response = await fetch('/api/entries', {
-				method: 'DELETE',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id })
-			});
-			if (!response.ok) throw new Error(String(response.status));
-			justRemoved = new Set([...justRemoved, id]);
-		} catch {
-			problem = 'That could not be removed. Try again in a moment.';
-		}
+		const back = () => (justRemoved = new Set([...justRemoved].filter((one) => one !== id)));
+		if (await removeTitle(id, result.title, back)) justRemoved = new Set([...justRemoved, id]);
 	}
 
 	/* Manga are kept apart from the rest of the library: by name and AniList number, with a status. */
@@ -299,26 +262,12 @@
 	}
 
 	async function addManga(result: MangaBrowseCard, status: 'watching' | 'planned' | 'completed') {
-		problem = '';
-		const response = await fetch('/api/manga/library', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ ...mangaOf(result), cover: result.posterUrl, status })
-		}).catch(() => null);
-		if (response?.ok) mangaAdded = { ...mangaAdded, [result.key]: true };
-		else problem = response ? 'That could not be added. Try again in a moment.' : 'That could not be added — no connection.';
+		if (await saveManga({ ...mangaOf(result), cover: result.posterUrl }, status)) mangaAdded = { ...mangaAdded, [result.key]: true };
 	}
 
-	/** Only for one added just now: taking out one that's been read loses its place, so that's on its own page. */
-	async function removeManga(result: MangaBrowseCard) {
-		problem = '';
-		const response = await fetch('/api/manga', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title: mangaOf(result).title })
-		}).catch(() => null);
-		if (response?.ok) mangaAdded = { ...mangaAdded, [result.key]: false };
-		else problem = 'That could not be removed. Try again in a moment.';
+	async function takeOutManga(result: MangaBrowseCard) {
+		const { title } = mangaOf(result);
+		if (await removeManga(title, undefined, () => (mangaAdded = { ...mangaAdded, [result.key]: true }))) mangaAdded = { ...mangaAdded, [result.key]: false };
 	}
 
 	let ctxMenu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
@@ -333,14 +282,14 @@
 				{ label: 'Start reading', run: () => void goto(withBack(result.href + (result.href.includes('?') ? '&' : '?') + 'read=1', here)) },
 				{ label: 'View details', run: () => void goto(link(result)) },
 				...addToListItem({ key: mangaListKeyFrom(result.href) ?? '', title: result.title, year: result.year, type: 'manga', poster: result.posterUrl }, spot),
-				...(mangaAdded[result.key]
-					? ['-' as const, { label: 'Remove from library', danger: true, run: () => void removeManga(result) }]
-					: haveManga(result)
-						? []
-						: ['-' as const,
-							{ label: 'Add as completed', run: () => void addManga(result, 'completed') },
-							{ label: 'Add as reading', run: () => void addManga(result, 'watching') },
-							{ label: 'Add to Want to read', run: () => void addManga(result, 'planned') }])
+				'-',
+				...(haveManga(result)
+					? [{ label: 'Remove from library', danger: true, run: () => void takeOutManga(result) }]
+					: [
+						{ label: 'Add as completed', run: () => void addManga(result, 'completed') },
+						{ label: 'Add as reading', run: () => void addManga(result, 'watching') },
+						{ label: 'Add to Want to read', run: () => void addManga(result, 'planned') }
+					])
 			]);
 			return;
 		}
@@ -362,7 +311,7 @@
 		else items.push(
 			{ label: label('Add as completed'), run: () => void add(result, 'completed') },
 			{ label: label('Add as watching'), run: () => void add(result, 'watching') },
-			{ label: label('Add to watchlist'), run: () => void add(result, 'planned') }
+			{ label: label('Add to Want to watch'), run: () => void add(result, 'planned') }
 		);
 		showCardMenu(event, items);
 	}
@@ -403,7 +352,7 @@
 		if (!q) return allComicTags;
 		return allComicTags.filter((t) => {
 			const lower = t.toLowerCase();
-			if (lower.includes(q)) return true;
+			if (lower.includes(q) || mangaTagName(t).toLowerCase().includes(q)) return true;
 			if (q === 'bl' && lower === "boys' love") return true;
 			if (q === 'gl' && lower === 'yuri') return true;
 			if ((q === 'yaoi' || q === 'shounen ai') && lower === "boys' love") return true;
@@ -419,32 +368,10 @@
 	async function add(result: SearchResult, status: string) {
 		const cardKey = keyOf(result);
 		if (adding[cardKey]) return;
-		problem = '';
-		adding = { ...adding, [cardKey]: true };
-
-		try {
-			const response = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: result.source, sourceId: result.sourceId, status })
-			});
-
-			if (!response.ok) {
-				problem = 'That could not be added. Try again in a moment.';
-				return;
-			}
-
-			const added = await response.json();
-			justAdded = { ...justAdded, [keyOf(result)]: added.id };
-		} catch {
-			problem = 'That could not be added — no connection.';
-		} finally {
-			if (adding[cardKey]) {
-				const next = { ...adding };
-				delete next[cardKey];
-				adding = next;
-			}
-		}
+		adding[cardKey] = true;
+		const id = await addTitle(result.source, result.sourceId, status);
+		adding[cardKey] = false;
+		if (id !== null) justAdded = { ...justAdded, [cardKey]: id };
 	}
 
 	type ResolvedContent = Awaited<typeof data.content>;
@@ -537,22 +464,20 @@
 
 	// A change of category or trending/all-time replaces the shelves entirely,
 	// so anything loaded on top of the old ones has to go with them.
-	const shelfView = $derived(JSON.stringify([data.q, data.cat, data.mode, data.sort, data.yearFrom, data.yearTo, data.genre, data.adult, data.groupFilms, comics]));
+	const shelfView = $derived(JSON.stringify([data.q, data.cat, data.mode, data.sort, data.yearFrom, data.yearTo, data.genre, data.genres, data.excludeGenres, data.adult, data.groupFilms, comics]));
 
 	/** Browse's 18+ switch (off unless turned on): ecchi and erotic anime in the shelves too. Search always finds them. */
 	let savingAdult = $state(false);
 	async function setAdult(on: boolean) {
 		savingAdult = true;
-		await fetch('/api/browse-adult', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null);
-		await invalidateAll();
+		await saveAndShow('/api/browse-adult', { on });
 		savingAdult = false;
 	}
 
 	/** An anime's films in its Specials tab (on unless turned off), or beside it in the anime shelves. */
 	async function setGroupFilms(on: boolean) {
 		savingAdult = true;
-		await fetch('/api/browse-films', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null);
-		await invalidateAll();
+		await saveAndShow('/api/browse-films', { on });
 		savingAdult = false;
 	}
 
@@ -723,27 +648,11 @@
 	/** Where "back" should return to, including whatever you searched for. */
 	const here = $derived(`/browse${page.url.search}`);
 
-	let showBackToTop = $state(false);
-
-	function onScroll() {
-		showBackToTop = window.scrollY > 600;
-	}
-
-	function scrollToTop() {
-		window.scrollTo({ top: 0, behavior: 'smooth' });
-	}
-
-	$effect(() => {
-		window.addEventListener('scroll', onScroll, { passive: true });
-		return () => window.removeEventListener('scroll', onScroll);
-	});
-
 	const link = (result: BrowseResult) => withBack(result.source === 'manga' ? result.href
 		: `/title/${result.source}/${encodeURIComponent(result.sourceId)}`, here);
 	const entryLink = (id: number) => `/entry/${id}?back=${encodeURIComponent(here)}`;
 
-	beforeNavigate(({ to, type }) => {
-		if (type === 'popstate' || to?.route.id !== '/browse') clearTimeout(typing);
+	beforeNavigate(({ to }) => {
 		if (to?.url.searchParams.get('back') === here &&
 			(to.route.id === '/title/[source]/[id]' || to.route.id === '/entry/[id]' || to.route.id === '/manga/[title]')) {
 			returnToShelf = { href: here, scroll: window.scrollY, extra, at, shelfMode, ended, manga: mangaFound };
@@ -752,8 +661,7 @@
 		}
 	});
 
-	afterNavigate(async ({ from, to, type }) => {
-		if (type === 'popstate') searchText = data.q;
+	afterNavigate(async ({ from, to }) => {
 		const saved = returnToShelf;
 		returnToShelf = undefined;
 		if (!saved || !to || saved.href !== to.url.pathname + to.url.search ||
@@ -771,7 +679,7 @@
 	});
 </script>
 
-<svelte:window onkeydown={onBrowseKeydown} />
+<svelte:window onkeydown={box.slash} />
 <svelte:head><title>{pm ? p('alt:Browse') : 'Browse'} · {pm ? p('alt:Catalog') : 'Catalog'}</title></svelte:head>
 
 <BackBar />
@@ -795,14 +703,14 @@
 	{#snippet search()}
 		<input
 			type="search"
-			placeholder={data.cat === 'comics' ? 'Search manga & webtoons…' : data.cat === 'actors' ? (pm ? p('alt:Search actors…') : "Search actors, directors, composers…") : (pm ? p('alt:Search for anything…') : "Search for anything… (press /)")}
-			bind:this={searchEl}
-			bind:value={searchText}
-			oninput={onSearch}
-			onkeydown={onSearchKey}
+			placeholder={data.cat === 'comics' ? 'Search manga & webtoons…' : data.cat === 'actors' ? (pm ? p('alt:Search actors…') : "Search actors, directors, composers…") : (pm ? p('alt:Search for anything…') : 'Search for anything…')}
+			bind:this={box.box}
+			bind:value={box.text}
+			oninput={box.typed}
+			onkeydown={box.key}
 			aria-label={data.cat === 'comics' ? 'Search manga & webtoons' : data.cat === 'actors' ? "Search actors" : "Search every title"}
 		/>
-		{#if !searchText}
+		{#if !box.text}
 			<kbd class="search-kbd" aria-hidden="true">/</kbd>
 		{/if}
 	{/snippet}
@@ -921,10 +829,11 @@
 							{#each visibleComicTags as t (t)}
 								{@const isInc = comics.tags.includes(t)}
 								{@const isExc = comics.excludeTags.includes(t)}
+								{@const name = mangaTagName(t)}
 								<button type="button" class="tri-chip" class:inc={isInc} class:exc={isExc}
-									title={isInc ? `Including ${t} (click to exclude)` : isExc ? `Excluding ${t} (click to clear)` : `Include ${t}`}
+									title={isInc ? `Including ${name} (click to exclude)` : isExc ? `Excluding ${name} (click to clear)` : `Include ${name}`}
 									onclick={() => cycleChip(t, 'tags', 'xtags', comics.tags, comics.excludeTags)}>
-									{#if isInc}<span class="tri-mark"><Icon name="plus" size="1em" /></span>{:else if isExc}<span class="tri-mark"><Icon name="x" size="1em" /></span>{/if}{t}
+									{#if isInc}<span class="tri-mark"><Icon name="plus" size="1em" /></span>{:else if isExc}<span class="tri-mark"><Icon name="x" size="1em" /></span>{/if}{name}
 								</button>
 							{/each}
 						</div>
@@ -965,12 +874,7 @@
 		{/if}
 
 		{#if comics || data.tmdbEnabled}
-			<RandomPick
-				cat={data.cat}
-				genre={data.genre}
-				genreName={GENRES.find((g) => g.value === String(data.genre ?? ''))?.label ?? ''}
-				genreOptions={comics ? COMIC_GENRES : GENRES}
-			/>
+			<RandomPick cat={data.cat} genre={(comics ? comicIncludeGenres : mediaIncludeGenres)[0]} genres={comics ? COMIC_GENRES : GENRES} />
 		{/if}
 	</div>
 {/if}
@@ -980,14 +884,10 @@
 {#snippet children()}
 {#if !data.tmdbEnabled && data.cat !== 'comics'}
 	<p class="msg" role="status">
-		Without a TMDB key this only finds anime. <a href="/settings/services">Add one</a> and films
-		and series appear here too.
+		Without a TMDB key this only finds anime. <a href="/settings/services">Add one</a> to find movies and shows too.
 	</p>
 {/if}
 
-{#if problem}
-	<p class="msg bad" role="alert">{problem}</p>
-{/if}
 
 {#snippet browsePeople(content: Extract<Awaited<PageData['content']>, { kind: 'people' }>)}
 	{#if resolvedQ && resolvedQ.length >= 2}
@@ -1011,13 +911,13 @@
 					{/if}
 					<span class="actor-who">
 						<span class="actor-name">
-							{person.name}
+							<span data-no-translate>{person.name}</span>
 							{#if person.inLibrary}
 								<span class="lib-chip">In library</span>
 							{/if}
 						</span>
-						{#if person.subtitle}
-							<span class="faint small tabular">{person.subtitle}</span>
+						{#if person.subtitle || person.known}
+							<span class="faint small tabular">{person.subtitle}{#if person.known}{person.subtitle ? ' · ' : ''}<span data-no-translate>{person.known}</span>{/if}</span>
 						{/if}
 					</span>
 				</a>
@@ -1039,7 +939,7 @@
 							</div>
 							<span class="trend-name" data-no-translate>{person.name}</span>
 							{#if person.knownFor}
-								<span class="trend-known faint">{person.knownFor}</span>
+								<span class="trend-known faint" data-no-translate>{person.knownFor}</span>
 							{/if}
 						</a>
 					</li>
@@ -1063,29 +963,29 @@
 	{@const manga = result.source === 'manga' ? result : null}
 	{@const mine = film ? have(film) : manga ? haveManga(manga) : false}
 	<BrowseCard href={link(result)} title={result.title} poster={film ? posterOf(film) : result.posterUrl}
-		fallback={result.source === 'manga' ? result.fallback : undefined} year={result.year} kind={result.kind}
+		fallback={result.source === 'manga' ? result.fallback : undefined}
 		{mine} overview={result.overview} oncontextmenu={(e) => onCardContext(e, result)}
 		subtitle={`${result.year ?? '—'} · ${result.kind}${result.externalRating ? ` · ${result.externalRating.toFixed(1)}` : ''}`}>
 		{#snippet actions()}
-			{#if mine}<span class="tick" title="In your library">&check;</span>{/if}
+			{#if mine}<InLibraryTick />{/if}
 			<MoreButton onopen={(e) => onCardContext(e, result)} top={mine ? 36 : 6} />
 			{#if film && mine}
-				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); remove(film); }}>&times;</button>
+				<CardRemove onremove={() => remove(film)} />
 			{:else if film && adding[keyOf(film)]}
 				<span class="hover-actions">
 					<button type="button" disabled>Adding…</button>
 				</span>
 			{:else if film}
 				<span class="hover-actions">
-					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(film, 'completed'); }}>+ Add</button>
-					<button type="button" title="Add to watchlist" onclick={(e) => { e.stopPropagation(); add(film, 'planned'); }}>♡ Watchlist</button>
+					<button type="button" title="Add as completed" onclick={(e) => { e.stopPropagation(); add(film, 'completed'); }}><Icon name="plus" size="1em" inline /> Add</button>
+					<button type="button" title="Add to Want to watch" onclick={(e) => { e.stopPropagation(); add(film, 'planned'); }}><Icon name="heart" size="1em" inline /> Want to watch</button>
 				</span>
-			{:else if manga && mangaAdded[manga.key]}
-				<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); void removeManga(manga); }}>&times;</button>
-			{:else if manga && !mine}
+			{:else if manga && mine}
+				<CardRemove onremove={() => void takeOutManga(manga)} />
+			{:else if manga}
 				<span class="hover-actions">
-					<button type="button" title="Add as reading" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'watching'); }}>+ Add</button>
-					<button type="button" title="Add to Want to read" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'planned'); }}>♡ Want to read</button>
+					<button type="button" title="Add as reading" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'watching'); }}><Icon name="plus" size="1em" inline /> Add</button>
+					<button type="button" title="Add to Want to read" onclick={(e) => { e.stopPropagation(); void addManga(manga, 'planned'); }}><Icon name="heart" size="1em" inline /> Want to read</button>
 				</span>
 			{/if}
 		{/snippet}
@@ -1093,7 +993,7 @@
 		{#if film && adding[keyOf(film)]}
 			<span class="added">Adding…</span>
 		{:else if film && mine && justAdded[keyOf(film)]}
-			<a class="added" href={entryLink(justAdded[keyOf(film)])}>{pm ? p('alt:Added →') : 'Added →'}</a>
+			<a class="added" href={entryLink(justAdded[keyOf(film)])}>{pm ? p('Added') : 'Added'} <Icon name="arrow-right" size="1em" inline /></a>
 		{:else if mine}
 			<span class="added">{pm ? p('In your library') : 'In your library'}</span>
 		{/if}
@@ -1151,8 +1051,8 @@
 		<section class="shelf">
 			<h2>
 				{data.mode === 'popular'
-					? withManga ? 'Popular across Films, TV, Anime & Manga' : 'Popular across Films, TV & Anime'
-					: withManga ? 'Trending across Films, TV, Anime & Manga' : 'Trending across Films, TV & Anime'}
+					? withManga ? 'Popular across Movies, TV, Anime & Manga' : 'Popular across Movies, TV & Anime'
+					: withManga ? 'Trending across Movies, TV, Anime & Manga' : 'Trending across Movies, TV & Anime'}
 			</h2>
 			{@render grid(interleaveShelves(mixedShelves))}
 			{#if allEnded}
@@ -1219,9 +1119,7 @@
 
 </BrowseLayout>
 
-{#if showBackToTop}
-	<button type="button" class="back-to-top" onclick={scrollToTop}>↑ Back to top</button>
-{/if}
+<BackToTop />
 
 {#if ctxMenu}<ContextMenu at={ctxMenu.at} items={ctxMenu.items} close={() => (ctxMenu = null)} />{/if}
 
@@ -1353,11 +1251,6 @@
 		color: var(--accent);
 	}
 
-	.bad {
-		border-color: var(--accent);
-		color: var(--accent);
-	}
-
 
 
 	:global(.card .added) {
@@ -1380,8 +1273,14 @@
 		transition: opacity 0.15s;
 	}
 
-	:global(.browse-layout .card:hover .hover-actions) {
+	:global(.browse-layout .card:hover .hover-actions),
+	:global(.hover-actions):focus-within {
 		opacity: 1;
+	}
+
+	/* A touch screen can't hover: they were pressed there without showing. The ⋯ menu has both. */
+	@media (hover: none) {
+		:global(.hover-actions) { display: none; }
 	}
 
 	:global(.hover-actions) button {
@@ -1395,6 +1294,8 @@
 		font-weight: 600;
 		cursor: pointer;
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	:global(.hover-actions) button:hover {
@@ -1402,43 +1303,6 @@
 		color: var(--accent-ink);
 	}
 
-	:global(.hover-remove) {
-		position: absolute;
-		top: 6px;
-		left: 6px;
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		border: none;
-		background: rgba(0,0,0,0.65);
-		color: #fff;
-		font-size: var(--text-lg);
-		line-height: 1;
-		display: grid;
-		place-items: center;
-		cursor: pointer;
-		opacity: 0;
-		transition: opacity 0.12s ease;
-		z-index: 2;
-	}
-
-	:global(.browse-layout .card:hover .hover-remove) { opacity: 1; }
-	:global(.hover-remove):hover { background: var(--danger); }
-
-	:global(.tick) {
-		position: absolute;
-		top: 6px;
-		right: 6px;
-		background: var(--good);
-		color: var(--paper);
-		width: 22px;
-		height: 22px;
-		border-radius: 50%;
-		display: grid;
-		place-items: center;
-		font-size: var(--text-xs);
-		font-weight: 700;
-	}
 
 
 .added {
@@ -1451,32 +1315,6 @@
 
 	.empty {
 		margin-top: 34px;
-	}
-
-	.back-to-top {
-		position: fixed;
-		bottom: 28px;
-		right: 28px;
-		z-index: 50;
-		padding: 10px 18px;
-		border-radius: 100px;
-		border: 1px solid var(--rule);
-		background: var(--surface);
-		color: var(--ink);
-		font-size: var(--text-sm);
-		font-weight: 600;
-		cursor: pointer;
-		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		white-space: nowrap;
-	}
-
-	.back-to-top:hover {
-		background: var(--accent);
-		color: var(--accent-ink);
-		border-color: var(--accent);
 	}
 
 
@@ -1566,6 +1404,14 @@
 		gap: 24px 20px;
 	}
 
+	/* Three to a row on a phone, like the posters on Home (it was one huge picture each). */
+	@media (max-width: 560px) {
+		.trend-grid {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 16px 10px;
+		}
+	}
+
 	.trend-grid a {
 		display: flex;
 		flex-direction: column;
@@ -1620,9 +1466,16 @@
 	}
 
 
+	/* (A phone or tablet has no such key.) */
+	@media (hover: none) {
+		.search-kbd {
+			display: none;
+		}
+	}
+
 	.search-kbd {
 		position: absolute;
-		right: 12px;
+		inset-inline-end: 12px;
 		padding: 1px 6px;
 		font-size: var(--text-2xs);
 		font-family: inherit;

@@ -48,7 +48,7 @@
 
 		<form class="find" onsubmit={search} role="search">
 			<Icon name="search" size={18} />
-			<input type="search" placeholder="Find a film, show or anime" aria-label="Search" bind:value={query} />
+			<input type="search" placeholder="Find a movie, show or anime" aria-label="Search" bind:value={query} />
 		</form>
 
 		<div class="ways">

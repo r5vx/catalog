@@ -21,7 +21,7 @@ const source = new DatabaseSync(resolve(from));
 source.exec(`VACUUM INTO '${library.replaceAll("'", "''")}'`);
 source.close();
 
-const db = new DatabaseSync(library);
+const db = new DatabaseSync(library, { timeout: 10_000 });
 // Nobody's account, no one's language: English on a computer with no meeting point.
 db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key = 'wrappedHidden'; DELETE FROM watch_order_cache WHERE key LIKE 'language-prefs|%'; DELETE FROM profiles WHERE id IN (901, 902)");
 db.exec("INSERT INTO profiles (id, name, color) VALUES (901, 'Ann', '#5b8def'), (902, 'Ben', '#f2a541')");
@@ -116,7 +116,7 @@ await offlineRun({
 		await say(12);
 		await wait(1500);
 		await say(12);
-		const kept = new DatabaseSync(library, { readOnly: true });
+		const kept = new DatabaseSync(library, { readOnly: true, timeout: 10_000 });
 		const rows = kept.prepare("SELECT seconds FROM watch_days WHERE title = 'A test of minutes'").all();
 		kept.close();
 		check('minutes watched are counted', rows.length === 1 && rows[0].seconds > 1.8 && rows[0].seconds < 3, JSON.stringify(rows));

@@ -1,73 +1,272 @@
 <script lang="ts">
-	import Icon from '$lib/Icon.svelte';
-	import LiveReplays from '$lib/LiveReplays.svelte';
-	import SelectMenu from '$lib/SelectMenu.svelte';
-	import { fitOnScreen } from '$lib/fitOnScreen';
 	/**
-	 * Live TV (sources/daddylive.ts): games from the schedule, by sport, with the channels showing
-	 * each; the 24/7 channels; and what's saved. The star saves a game (to watch later) or a
-	 * channel. Played through this computer, so it works on the phone and TVs too, but only while
-	 * the desktop app runs (it reads each channel's stream out of sight).
+	 * Live TV (server/liveGames.ts): games by sport, with the channels showing each; Pluto TV;
+	 * replays; the channels; and what's saved. The star saves a game (to watch later) or a channel.
+	 * Played through this computer, so it works on the phone and TVs too, but only while the desktop
+	 * app runs (it reads each channel's stream out of sight).
 	 *
 	 * With every sport showing, each sport gets a few games (on now first) and "See all"; with one
 	 * picked, its games go by On now, Later today, Tomorrow.
 	 */
-	import { onDestroy, onMount, tick } from 'svelte';
-	import BackBar from '$lib/BackBar.svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import LiveStar from '$lib/LiveStar.svelte';
+	import BackBar from '$lib/BackBar.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import GameArt from '$lib/GameArt.svelte';
+	import Icon from '$lib/Icon.svelte';
+	import LiveReplays from '$lib/LiveReplays.svelte';
+	import LiveStar from '$lib/LiveStar.svelte';
 	import LiveTonight from '$lib/LiveTonight.svelte';
+	import MoreButton from '$lib/MoreButton.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { countryByName } from '$lib/i18n/places';
 	import {
 		SPORTS,
 		ESPORTS_GAMES,
+		TIME_GROUPS,
 		bestChannel,
 		channelsBestFirst,
 		countryRank,
-		fetchReplays,
-		allCountriesKept,
-		keepAllCountries,
-		freshScores,
-		liveKept,
-		gameText,
 		hasFavorite,
+		inOrder,
 		isOnNow,
 		itemWord,
-		matches,
+		joinParts,
+		liveKept,
 		replayHref,
 		scoreText,
-		sendSaved,
-		sendForget,
-		sendTeam,
+		sportInSentence,
 		sportLabel,
-		joinParts,
 		timeGroup,
 		watchHref,
 		whenText,
 		type LiveChannel,
 		type LiveGame,
-		type LiveReplay,
-		type Sport,
-		type TeamArt,
-		type RecentReplay
+		type RecentReplay,
+		type Sport
 	} from '$lib/live';
+	import { LiveTv, channelHas, gameHas } from '$lib/liveGuide.svelte';
+	import { hasEveryWord } from '$lib/searchKey';
 
-	type Guide = {
-		games: LiveGame[];
-		channels: LiveChannel[];
-		savedGames: LiveGame[];
-		/** Favorite teams: their games first, under "Your teams". */
-		teams?: TeamArt[];
-		/** Replays watched lately, with how far each got. */
-		recentReplays?: RecentReplay[];
-		/** The sports this profile picked (null: not asked yet; empty: all of them). */
-		sports?: Sport[] | null;
-		savedChannels: number[];
-		recent: { id: number; name: string }[];
-		playable: boolean;
-		homeCountry?: string;
-	};
 	type Tab = 'games' | 'pluto' | 'channels' | 'replays' | 'saved';
+	/** One in the list, or one saved or watched lately that isn't listed any more. */
+	type Shown = { id: number; name: string } & Partial<LiveChannel>;
+
+	const KEPT = 'catalog:live';
+	/** Games shown for each sport with every sport showing; games and channels shown before "Show all". */
+	const PER_SPORT = 5;
+	const PER_SECTION = 40;
+	const CHANNELS_SHOWN = 120;
+
+	const live = new LiveTv();
+	const guide = $derived(live.guide);
+	const now = $derived(live.now);
+	/** The very first schedule is still on its way. */
+	const waiting = $derived(Boolean(guide?.more && !guide.games.length));
+
+	let tab = $state<Tab>('games');
+	let sport = $state<Sport | 'all'>('all');
+	let league = $state('');
+	/** A country picked this visit ('' too: every country); until then Where to watch's. */
+	let countryPicked = $state<string | null>(null);
+	const country = $derived(countryPicked ?? guide?.homeCountry ?? '');
+	let search = $state('');
+	const searched = $derived(search.trim());
+	/** Games showing all their channels, and lists showing everything. */
+	let opened = $state<string[]>([]);
+	let expanded = $state<string[]>([]);
+	function toggle<T>(list: T[], one: T): T[] {
+		return list.includes(one) ? list.filter((k) => k !== one) : [...list, one];
+	}
+
+	// Where you were, kept for coming back from a channel (read once the page is showing).
+	let restored = $state(false);
+	$effect(() => {
+		const keep = { tab, sport, country: countryPicked ?? undefined };
+		if (!restored) return;
+		try {
+			sessionStorage.setItem(KEPT, JSON.stringify(keep));
+		} catch {}
+	});
+	onMount(() => {
+		try {
+			const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? '{}');
+			if (kept.tab) tab = kept.tab;
+			if (kept.sport) sport = kept.sport;
+			if (typeof kept.country === 'string') countryPicked = kept.country;
+		} catch {}
+		restored = true;
+		void live.load();
+		void loadPlutoGuide();
+		const refresh = setInterval(() => {
+			if (tab === 'pluto' && !document.hidden) void loadPlutoGuide();
+		}, 120_000);
+		return () => {
+			clearInterval(refresh);
+			plutoRequest?.abort();
+		};
+	});
+
+	// --- The schedule ---
+
+	const found = (game: LiveGame) => !searched || gameHas(game, searched);
+	/** The sports picked. A search looks through all of them. */
+	const isMine = (s: Sport) => !live.picked || live.picked.has(s) || Boolean(searched);
+	const gamesFound = $derived((guide?.games ?? []).filter((g) => isMine(g.sport) && (live.isLocal(g) || Boolean(searched)) && found(g)));
+	/** Favorite teams' games, other countries' too. */
+	const yourTeams = $derived(inOrder((guide?.games ?? []).filter((g) => hasFavorite(g, live.favorites) && found(g)), live.favorites, now));
+	/** Each sport's games, for the every-sport view. */
+	const bySport = $derived(
+		SPORTS.map((s) => {
+			const list = inOrder(gamesFound.filter((g) => g.sport === s.key), live.favorites, now);
+			return { ...s, on: list.filter((g) => isOnNow(g, now)).length, total: list.length, first: list.slice(0, PER_SPORT) };
+		}).filter((s) => s.total)
+	);
+
+	const sportGames = $derived(sport === 'all' ? gamesFound : gamesFound.filter((g) => g.sport === sport));
+	const leagues = $derived.by(() => {
+		const tally = new Map<string, number>();
+		for (const g of sportGames) tally.set(g.league, (tally.get(g.league) ?? 0) + 1);
+		return [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+	});
+	const games = $derived(league ? sportGames.filter((g) => g.league === league) : sportGames);
+	const sections = $derived(TIME_GROUPS.map((name) => ({ name, games: games.filter((g) => timeGroup(g, now) === name) })).filter((s) => s.games.length));
+
+	const counts = $derived.by(() => {
+		const list: Record<string, number> = {};
+		for (const s of tab === 'channels' ? channelsFound.flatMap((c) => c.sports) : gamesFound.map((g) => g.sport)) list[s] = (list[s] ?? 0) + 1;
+		return list;
+	});
+	const sportsShown = $derived(SPORTS.filter((s) => (counts[s.key] && isMine(s.key)) || sport === s.key));
+
+	function pickSport(next: Sport | 'all') {
+		sport = next;
+		replayGame = '';
+		league = '';
+		window.scrollTo({ top: 0 });
+	}
+
+	/** Which sports to show: asked the first time Live TV opens, and changed with "Sports". */
+	let picking = $state(false);
+	let choice = $state<Sport[]>([]);
+	const asking = $derived(Boolean(guide && (guide.sports === null || picking)));
+	// (Only as it opens: the schedule renews itself behind it, which undid what was being picked.)
+	$effect(() => {
+		if (asking) choice = untrack(() => [...(guide?.sports ?? [])]);
+	});
+	function pickSports(list: Sport[]) {
+		picking = false;
+		if (sport !== 'all' && list.length && !list.includes(sport)) sport = 'all';
+		void live.pickSports(list);
+	}
+
+	// --- The channels ---
+
+	const channelsFound = $derived((guide?.channels ?? []).filter((c) => !searched || channelHas(c, searched)));
+	const countries = $derived.by(() => {
+		const all = new Set((guide?.channels ?? []).map((c) => c.country).filter(Boolean));
+		return [...all].sort((a, b) => countryRank(a, guide?.homeCountry) - countryRank(b, guide?.homeCountry) || countryByName(a).localeCompare(countryByName(b)));
+	});
+	/** Showing a game now (of the sport picked, if one is). */
+	const onNowHere = (id: number) => {
+		const game = live.showing.get(id);
+		return !!game && (sport === 'all' || game.sport === sport);
+	};
+	/** Whether it played the last time it was tried lately: 0 it did, 1 not tried, 2 it didn't. */
+	const playedRank = ({ tried }: Shown) => (tried ? (tried.ok ? 0 : 2) : 1);
+	const channels = $derived(
+		channelsFound
+			.filter((c) => (sport === 'all' || c.sports.includes(sport)) && (!country || searched || c.country === country))
+			.sort(
+				(a, b) =>
+					playedRank(a) - playedRank(b) ||
+					countryRank(a.country, guide?.homeCountry) - countryRank(b.country, guide?.homeCountry) ||
+					Number(b.sports.length > 0) - Number(a.sports.length > 0) ||
+					a.name.localeCompare(b.name)
+			)
+	);
+	const channelsOnNow = $derived(channels.filter((c) => onNowHere(c.id)));
+	const channelsRest = $derived(channels.filter((c) => !onNowHere(c.id)));
+
+	function channelBadgeText(name: string): string {
+		const words = name.replace(/\b(USA|UK|CA|AU|HD|SD|FHD|TV|NETWORK|CHANNEL)\b/gi, '').trim().split(/\s+/).filter(Boolean);
+		if (!words.length) return name.slice(0, 4).toUpperCase();
+		if (words[0].length <= 5) return words[0].toUpperCase();
+		return words.slice(0, 3).map((w) => w[0]).join('').toUpperCase();
+	}
+
+	function channelHue(name: string): number {
+		let h = 205;
+		for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+		return h;
+	}
+
+	// --- Saved, and Recently watched ---
+
+	const savedGames = $derived((guide?.savedGames ?? []).filter(found));
+	const channelsNamed = (list: { id: number; name: string }[] = []) => list.map(live.listed).filter((c) => !searched || channelHas(c, searched));
+	const savedChannels = $derived(channelsNamed(guide?.savedChannels));
+	const recentChannels = $derived(channelsNamed(guide?.recent));
+	const savedCount = $derived((guide?.savedGames.length ?? 0) + (guide?.savedChannels.length ?? 0));
+
+	// --- Right-click, and ⋯ on a game ---
+
+	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	const openMenu = (event: MouseEvent, items: MenuItem[]) => (menu = { at: menuAt(event, items.length), items });
+
+	const gameMenu = (game: LiveGame): MenuItem[] => [
+		...channelsBestFirst(game)
+			.slice(0, 6)
+			.map((channel) => ({ label: `Watch on ${channel.name}`, run: () => void goto(watchHref(channel, game)) })),
+		'-',
+		{ label: live.isSaved(game) ? 'Unsave' : 'Save for later', run: () => void live.saveGame(game) },
+		...(game.art?.teams ?? []).map((team) => ({ label: `Favorite ${team.name}`, checked: live.favorites.has(team.name), run: () => void live.toggleTeam(team) })),
+		{
+			label: `More ${sportInSentence(game.sport)}`,
+			run: () => {
+				tab = 'games';
+				pickSport(game.sport);
+			}
+		}
+	];
+
+	const clearAll: MenuItem = { label: 'Clear all', run: () => void live.forget('all') };
+	const forgetLine = (what: { id: number } | { replay: string }): MenuItem => ({ label: 'Remove from Recently watched', run: () => void live.forget(what) });
+
+	const replayMenu = (replay: RecentReplay): MenuItem[] => [{ label: 'Play', run: () => void goto(replayHref(replay)) }, forgetLine({ replay: replay.id }), clearAll];
+
+	function channelMenu(channel: Shown): MenuItem[] {
+		const showing = live.showing.get(channel.id);
+		return [
+			{ label: 'Watch', run: () => void goto(watchHref(channel, showing)) },
+			'-',
+			{ label: live.isSavedChannel(channel) ? 'Unsave' : 'Save', run: () => void live.saveChannel(channel) },
+			...(guide?.recent.some((c) => c.id === channel.id) ? [forgetLine({ id: channel.id }), clearAll] : []),
+			...(showing && !live.isSaved(showing) ? [{ label: `Save ${showing.title}`, run: () => void live.saveGame(showing) }] : [])
+		];
+	}
+
+	// --- Replays ---
+
+	let replayCounts = $state.raw<Record<string, number>>({});
+	let replayGames = $state.raw<Record<string, number>>({});
+	let replayGame = $state('');
+	const replayFilters = $derived(new URLSearchParams({
+		sports: searched ? '' : [...(live.picked ?? [])].join(','),
+		sport,
+		game: sport === 'esports' ? replayGame : '',
+		q: searched
+	}).toString());
+
+	/* Nothing on the schedule: Replays instead of an empty page (owner, 2026-11-15), once a visit. */
+	let movedToReplays = false;
+	$effect(() => {
+		if (movedToReplays || !guide || waiting || tab !== 'games' || searched || gamesFound.length) return;
+		movedToReplays = true;
+		tab = 'replays';
+	});
+
+	// --- Free TV (Pluto) ---
 
 	type PlutoLiveChannel = {
 		id: string;
@@ -85,7 +284,7 @@
 	};
 	type PlutoLiveGuide = { categories: string[]; channels: PlutoLiveChannel[] };
 
-	let plutoGuide = $state<PlutoLiveGuide | null>(liveKept.pluto as PlutoLiveGuide | null);
+	let plutoGuide = $state.raw(liveKept.pluto as PlutoLiveGuide | null);
 	let plutoFailed = $state(false);
 	let plutoRequest: AbortController | undefined;
 	let plutoCategory = $state('All');
@@ -93,6 +292,11 @@
 	let plutoShown = $state(PLUTO_PAGE_SIZE);
 	let plutoGrid = $state<HTMLDivElement>();
 	let plutoMore = $state<HTMLDivElement>();
+	$effect(() => {
+		void searched;
+		void plutoCategory;
+		plutoShown = PLUTO_PAGE_SIZE;
+	});
 
 	function showMorePluto(before = plutoShown) {
 		if (before !== plutoShown || before >= plutoFiltered.length) return;
@@ -122,36 +326,20 @@
 		const request = new AbortController();
 		plutoRequest = request;
 		plutoFailed = false;
-		try {
-			const r = await fetch('/api/live/pluto', { signal: request.signal });
-			if (!r.ok) throw new Error();
-			const guide: PlutoLiveGuide = await r.json();
-			if (!guide.channels.length) throw new Error();
-			if (!request.signal.aborted) {
-				plutoGuide = guide;
-				liveKept.pluto = guide;
-			}
-		} catch {
-			if (!request.signal.aborted) plutoFailed = true;
-		} finally {
-			plutoRequest = undefined;
-		}
+		const fresh: PlutoLiveGuide | null = await fetch('/api/live/pluto', { signal: request.signal })
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		plutoRequest = undefined;
+		if (request.signal.aborted) return;
+		if (fresh?.channels.length) liveKept.pluto = plutoGuide = fresh;
+		else plutoFailed = true;
 	}
 
-	const plutoFiltered = $derived.by(() => {
-		const list = plutoGuide?.channels ?? [];
-		const q = search.trim().toLowerCase();
-		return list.filter((c) => {
-			if (plutoCategory !== 'All' && c.category !== plutoCategory) return false;
-			if (!q) return true;
-			return (
-				c.name.toLowerCase().includes(q) ||
-				c.nowTitle.toLowerCase().includes(q) ||
-				c.nowEpisode.toLowerCase().includes(q) ||
-				c.category.toLowerCase().includes(q)
-			);
-		});
-	});
+	const plutoFiltered = $derived(
+		(plutoGuide?.channels ?? []).filter(
+			(c) => (plutoCategory === 'All' || c.category === plutoCategory) && (!searched || hasEveryWord(`${c.name} ${c.nowTitle} ${c.nowEpisode} ${c.category}`, searched))
+		)
+	);
 
 	function plutoProgress(start: number, stop: number, at: number): number {
 		if (!start || at < start || at >= stop) return 0;
@@ -166,341 +354,6 @@
 
 	const plutoWatchHref = (ch: PlutoLiveChannel) =>
 		`/watch?${new URLSearchParams({ live: `pluto:${ch.id}`, name: ch.nowTitle ? `${ch.name} — ${ch.nowTitle}` : ch.name })}`;
-
-	function channelBadgeText(name: string): string {
-		const words = name.replace(/\b(USA|UK|CA|AU|HD|SD|FHD|TV|NETWORK|CHANNEL)\b/gi, '').trim().split(/\s+/).filter(Boolean);
-		if (!words.length) return name.slice(0, 4).toUpperCase();
-		if (words[0].length <= 5) return words[0].toUpperCase();
-		return words.slice(0, 3).map((w) => w[0]).join('').toUpperCase();
-	}
-
-	function channelHue(name: string): number {
-		let h = 205;
-		for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
-		return h;
-	}
-
-	const KEPT = 'catalog:live';
-	/** Games shown for each sport with every sport showing; channels shown before "Show all". */
-	const PER_SPORT = 5;
-	const PER_SECTION = 40;
-	const CHANNELS_SHOWN = 120;
-
-	let guide = $state<Guide | null>(liveKept.guide as Guide | null);
-	let failed = $state(false);
-	let tab = $state<Tab>('games');
-	let sport = $state<Sport | 'all'>('all');
-	let league = $state('');
-	let country = $state('');
-	/** A country picked this visit ("Every country" included); otherwise Where to watch's. */
-	let countryPicked = false;
-	let search = $state('');
-	$effect(() => { void search; plutoShown = PLUTO_PAGE_SIZE; });
-	let now = $state(Date.now());
-	/** Games showing all their channels, and lists showing everything. */
-	let opened = $state<string[]>([]);
-	let expanded = $state<string[]>([]);
-
-	// Where you were, kept for coming back from a channel (read once the page is showing).
-	let restored = $state(false);
-	$effect(() => {
-		// The country only once picked by hand: otherwise it's Where to watch's again next time.
-		const picked = country;
-		const keep = { tab, sport, country: countryPicked ? picked : undefined };
-		if (!restored) return;
-		try {
-			sessionStorage.setItem(KEPT, JSON.stringify(keep));
-		} catch {}
-	});
-
-	async function load() {
-		if (stopped) return;
-		try {
-			const resp = await fetch('/api/live/guide', { signal: AbortSignal.timeout(20_000) });
-			if (!resp.ok) throw new Error();
-			const fresh = await resp.json();
-			if (stopped) return;
-			liveKept.guide = fresh;
-			guide = fresh;
-			if (!countryPicked && guide?.homeCountry) country = guide.homeCountry;
-			failed = false;
-			// No games at all is never the real schedule: asked again soon, not in ten minutes.
-			if (!fresh?.games?.length && emptyTries++ < 6) {
-				clearTimeout(retryTimer);
-				retryTimer = setTimeout(load, 20_000);
-			}
-		} catch {
-			if (!stopped && !guide) failed = true;
-		}
-	}
-	let emptyTries = 0;
-	let stopped = false;
-	let retryTimer: ReturnType<typeof setTimeout> | undefined;
-
-	let ticker: ReturnType<typeof setInterval> | undefined;
-	let reloader: ReturnType<typeof setInterval> | undefined;
-	onMount(() => {
-		try {
-			const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? '{}');
-			if (kept.tab) tab = kept.tab;
-			if (kept.sport) sport = kept.sport;
-			if (typeof kept.country === 'string') {
-				country = kept.country;
-				countryPicked = true;
-			}
-		} catch {}
-		restored = true;
-		load();
-		ticker = setInterval(() => (now = Date.now()), 30_000);
-		reloader = setInterval(load, 10 * 60_000);
-		scorer = setInterval(() => {
-			if (guide && !document.hidden) freshScores(guide.games);
-		}, 60_000);
-	});
-	let scorer: ReturnType<typeof setInterval> | undefined;
-	onDestroy(() => {
-		stopped = true;
-		clearTimeout(retryTimer);
-		clearInterval(ticker);
-		clearInterval(reloader);
-		clearInterval(scorer);
-	});
-
-	/** Favorite teams (by ESPN's name): their games come first, and under "Your teams". */
-	const favorites = $derived(new Set((guide?.teams ?? []).map((t) => t.name)));
-	const yourTeams = $derived(
-		(guide?.games ?? [])
-			.filter((g) => hasFavorite(g, favorites) && (!searched || matches(gameText(g), searched)))
-			.sort((a, b) => Number(isOnNow(b, now)) - Number(isOnNow(a, now)) || a.start - b.start)
-	);
-	function toggleTeam(team: TeamArt) {
-		if (!guide) return;
-		const saved = !favorites.has(team.name);
-		guide.teams = saved ? [...(guide.teams ?? []), team] : (guide.teams ?? []).filter((t) => t.name !== team.name);
-		sendTeam(team, saved);
-	}
-	const favoritesFirst = (list: LiveGame[]) => [...list].sort((a, b) => Number(hasFavorite(b, favorites)) - Number(hasFavorite(a, favorites)));
-
-	/** Replays are used to offer the Replays tab when the schedule has nothing on. */
-	let replays = $state<LiveReplay[] | null>(liveKept.replays);
-	onMount(() => {
-		fetchReplays().then((list) => (replays = list));
-		void loadPlutoGuide();
-		const refresh = setInterval(() => {
-			if (tab === 'pluto' && !document.hidden) void loadPlutoGuide();
-		}, 120_000);
-		return () => { clearInterval(refresh); plutoRequest?.abort(); };
-	});
-	const savedGameIds = $derived(new Set(guide?.savedGames.map((g) => g.id) ?? []));
-	const savedChannelIds = $derived(new Set(guide?.savedChannels ?? []));
-	const channelById = $derived(new Map((guide?.channels ?? []).map((c) => [c.id, c])));
-
-	/** What each channel is showing now, from the schedule. */
-	const showingNow = $derived.by(() => {
-		const map = new Map<number, LiveGame>();
-		for (const game of guide?.games ?? []) {
-			if (!isOnNow(game, now)) continue;
-			for (const channel of game.channels) if (!map.has(channel.id)) map.set(channel.id, game);
-		}
-		return map;
-	});
-
-	const searched = $derived(search.trim());
-	/**
-	 * Only the sports this profile picked (asked the first time Live TV opens; "+" changes them),
-	 * so the page isn't every sport there is. A search still looks through all of them.
-	 */
-	const mine = $derived(guide?.sports?.length ? new Set<string>(guide.sports) : null);
-	let replayCounts = $state<Record<string, number>>({});
-	let replayGames = $state<Record<string, number>>({});
-	let replayGame = $state('');
-	const replayCount = (key: Sport) => replayCounts[key] ?? 0;
-	const publisherFilters = $derived(new URLSearchParams({
-		sports: searched ? '' : [...(mine ?? [])].join(','),
-		sport,
-		game: sport === 'esports' ? replayGame : '',
-		q: searched
-	}).toString());
-	const isMine = (s: Sport) => !mine || mine.has(s) || Boolean(searched);
-	let picking = $state(false);
-	let choice = $state<Sport[]>([]);
-	const asking = $derived(Boolean(guide && (guide.sports === null || picking)));
-	$effect(() => {
-		if (asking) choice = [...(guide?.sports ?? [])];
-	});
-
-	async function saveSports(list: Sport[]) {
-		if (!guide) return;
-		guide.sports = list;
-		picking = false;
-		if (sport !== 'all' && list.length && !list.includes(sport)) sport = 'all';
-		await fetch('/api/live/sports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sports: list }) }).catch(() => {});
-	}
-
-	/** Other countries' games too (off: only those shown in Where to watch's country; a search finds all). */
-	let allCountries = $state(allCountriesKept());
-	const gamesFound = $derived(
-		(guide?.games ?? []).filter((g) => isMine(g.sport) && (g.local !== false || allCountries || Boolean(searched)) && (!searched || matches(gameText(g), searched)))
-	);
-	// Channels that didn't play when last tried go last (in their order otherwise).
-	const offAir = (c: LiveChannel) => (c.tried && !c.tried.ok ? 1 : 0);
-	const channelsFound = $derived(
-		(guide?.channels ?? []).filter((c) => !searched || matches(`${c.name} ${c.country}`, searched)).sort((a, b) => offAir(a) - offAir(b))
-	);
-	const savedFound = $derived({
-		games: (guide?.savedGames ?? []).filter((g) => !searched || matches(gameText(g), searched)),
-		channels: (guide?.savedChannels ?? [])
-			.map((id) => channelById.get(id) ?? { id, name: `Channel ${id}`, sports: [], country: '' })
-			.filter((c) => !searched || matches(c.name, searched)),
-		recent: (guide?.recent ?? []).filter((c) => !searched || matches(c.name, searched))
-	});
-
-	const counts = $derived.by(() => {
-		const list: Record<string, number> = {};
-		if (tab === 'channels') for (const c of channelsFound) for (const s of c.sports) list[s] = (list[s] ?? 0) + 1;
-		else for (const g of gamesFound) list[g.sport] = (list[g.sport] ?? 0) + 1;
-		return list;
-	});
-	const sportsShown = $derived(SPORTS.filter((s) => (counts[s.key] && isMine(s.key)) || sport === s.key));
-
-	const sportGames = $derived(sport === 'all' ? gamesFound : gamesFound.filter((g) => g.sport === sport));
-	const leagues = $derived.by(() => {
-		const tally = new Map<string, number>();
-		for (const g of sportGames) tally.set(g.league, (tally.get(g.league) ?? 0) + 1);
-		return [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-	});
-	const games = $derived(league ? sportGames.filter((g) => g.league === league) : sportGames);
-
-	/** Each sport's games, those on now first, for the every-sport view. */
-	const bySport = $derived(
-		SPORTS.map((s) => {
-			const list = gamesFound.filter((g) => g.sport === s.key);
-			const on = list.filter((g) => isOnNow(g, now));
-			const ordered = [...favoritesFirst(on), ...favoritesFirst(list.filter((g) => !isOnNow(g, now)))];
-			return { ...s, on: on.length, total: list.length, first: ordered.slice(0, PER_SPORT) };
-		}).filter((s) => s.total)
-	);
-
-	const sections = $derived.by(() => {
-		const groups = new Map<string, LiveGame[]>();
-		for (const g of games) {
-			const group = timeGroup(g, now);
-			if (!groups.has(group)) groups.set(group, []);
-			groups.get(group)!.push(g);
-		}
-		return ['On now', 'Later today', 'Tomorrow', 'Later'].filter((n) => groups.has(n)).map((name) => ({ name, games: groups.get(name)! }));
-	});
-
-	const countries = $derived.by(() => {
-		const all = new Set((guide?.channels ?? []).map((c) => c.country).filter(Boolean));
-		return [...all].sort((a, b) => countryRank(a, guide?.homeCountry) - countryRank(b, guide?.homeCountry) || a.localeCompare(b));
-	});
-
-	/** Showing a game now (of the sport picked, if one is). */
-	const onNowHere = (id: number) => {
-		const game = showingNow.get(id);
-		return !!game && (sport === 'all' || game.sport === sport);
-	};
-	// Channels found on come first, then the ones not looked at, then the ones found off.
-	const statusRank = (c: LiveChannel) => ({ on: 0, '': 1, off: 2 })[statusOf(c)];
-	const channels = $derived(
-		channelsFound
-			.filter((c) => (sport === 'all' || c.sports.includes(sport)) && (!country || searched || c.country === country))
-			.sort(
-				(a, b) =>
-					Number(onNowHere(b.id)) - Number(onNowHere(a.id)) ||
-					statusRank(a) - statusRank(b) ||
-					countryRank(a.country, guide?.homeCountry) - countryRank(b.country, guide?.homeCountry) ||
-					Number(b.sports.length > 0) - Number(a.sports.length > 0) ||
-					a.name.localeCompare(b.name)
-			)
-	);
-	const channelsOnNow = $derived(channels.filter((c) => onNowHere(c.id)));
-
-	/*
-	 * Which channels are on (owner, 2026-11-15: "a way to see which channels are online"): each one
-	 * asked for its playlist, two at a time, without fetching any of it ahead (?check=1). Each look
-	 * opens the channel's page out of sight, so it's a button, not done by itself. What's found is
-	 * kept on this computer an hour ("on") or half an hour ("off"), like channels played lately.
-	 */
-	type Shown = LiveChannel | { id: number; name: string; country?: string };
-	function statusOf(channel: Shown): 'on' | 'off' | '' {
-		const tried = 'tried' in channel ? channel.tried : null;
-		return tried ? (tried.ok ? 'on' : 'off') : '';
-	}
-
-	/* Nothing on the schedule: Replays instead of an empty page (owner, 2026-11-15), once a visit. */
-	let movedToReplays = false;
-	$effect(() => {
-		if (movedToReplays || !guide || tab !== 'games' || searched || gamesFound.length || !replays?.length) return;
-		movedToReplays = true;
-		tab = 'replays';
-	});
-	const channelsRest = $derived(channels.filter((c) => !onNowHere(c.id)));
-
-	const savedCount = $derived((guide?.savedGames.length ?? 0) + (guide?.savedChannels.length ?? 0));
-
-	function pickSport(next: Sport | 'all') {
-		sport = next;
-		replayGame = '';
-		league = '';
-		window.scrollTo({ top: 0 });
-	}
-
-	const toggle = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
-
-	function saveGame(game: LiveGame) {
-		if (!guide) return;
-		const saved = !savedGameIds.has(game.id);
-		guide.savedGames = saved ? [...guide.savedGames, game].sort((a, b) => a.start - b.start) : guide.savedGames.filter((g) => g.id !== game.id);
-		sendSaved({ kind: 'game', game }, saved);
-	}
-
-	/**
-	 * Right-click on a game or a channel: its channels to watch on, Save or Unsave, and for a game
-	 * the rest of its sport. Kept inside the window.
-	 */
-	let menu = $state<{ x: number; y: number; game?: LiveGame; channel?: { id: number; name: string }; replay?: RecentReplay } | null>(null);
-	function openMenu(event: MouseEvent, what: { game?: LiveGame; channel?: { id: number; name: string }; replay?: RecentReplay }) {
-		event.preventDefault();
-		const rows = what.game ? Math.min(what.game.channels.length, 6) + 3 : what.replay ? 3 : 4;
-		menu = {
-			x: Math.min(event.clientX, window.innerWidth - 240),
-			y: Math.min(event.clientY, window.innerHeight - rows * 36 - 20),
-			...what
-		};
-	}
-	const closeMenu = () => (menu = null);
-	function fromMenu(run: () => void) {
-		run();
-		menu = null;
-	}
-
-	function saveChannel(channel: { id: number; name: string }) {
-		if (!guide) return;
-		const saved = !savedChannelIds.has(channel.id);
-		guide.savedChannels = saved ? [channel.id, ...guide.savedChannels] : guide.savedChannels.filter((id) => id !== channel.id);
-		sendSaved({ kind: 'channel', id: channel.id, name: channel.name }, saved);
-	}
-
-	/** Off Recently watched: one channel, one replay, or all of them. */
-	function forgetChannel(id: number) {
-		if (!guide) return;
-		guide.recent = guide.recent.filter((c) => c.id !== id);
-		sendForget({ id });
-	}
-	function forgetReplay(replay: string) {
-		if (!guide) return;
-		guide.recentReplays = (guide.recentReplays ?? []).filter((r) => r.id !== replay);
-		sendForget({ replay });
-	}
-	function forgetAll() {
-		if (!guide) return;
-		guide.recent = [];
-		guide.recentReplays = [];
-		sendForget('all');
-	}
-	const recentIds = $derived(new Set(guide?.recent.map((c) => c.id) ?? []));
 </script>
 
 {#snippet removeButton(label: string, onclick: () => void)}
@@ -515,7 +368,8 @@
 	{@const on = isOnNow(game, now)}
 	{@const play = watchHref(bestChannel(game), game)}
 	{@const all = opened.includes(game.id)}
-	<li class="game" class:on oncontextmenu={(e) => openMenu(e, { game })}>
+	{@const menuFor = (e: MouseEvent) => openMenu(e, gameMenu(game))}
+	<li class="game has-more" class:on oncontextmenu={menuFor}>
 		<a class="thumb" href={play} tabindex="-1"><GameArt art={game.art} sport={game.sport} poster={game.poster} /></a>
 		<a class="when" href={play}>
 			{#if game.score && game.score.state !== 'pre'}
@@ -528,12 +382,12 @@
 			{/if}
 		</a>
 		<a class="what" href={play}>
-			<span class="title">{game.title}</span>
+			<span class="title" data-no-translate={game.sport === 'tv' ? '' : undefined}>{game.title}</span>
 			<span class="league">{joinParts([withSport && sportLabel(game.sport), game.league])}</span>
 		</a>
 		<div class="watch-on">
 			{#each all ? channelsBestFirst(game) : channelsBestFirst(game).slice(0, 3) as channel (channel.id)}
-				<a class="ch" href={watchHref(channel, game)}>{channel.name}</a>
+				<a class="ch" href={watchHref(channel, game)} data-no-translate>{channel.name}</a>
 			{/each}
 			{#if game.channels.length > 3}
 				<button type="button" class="ch more" onclick={() => (opened = toggle(opened, game.id))}>
@@ -541,14 +395,14 @@
 				</button>
 			{/if}
 		</div>
-		<LiveStar saved={savedGameIds.has(game.id)} label={game.title} onclick={() => saveGame(game)} />
+		<LiveStar saved={live.isSaved(game)} label={game.title} onclick={() => live.saveGame(game)} />
+		<MoreButton variant="inline" onopen={menuFor} />
 	</li>
 {/snippet}
 
-{#snippet channelCard(channel: LiveChannel | { id: number; name: string; country?: string }, recent = false)}
-	{@const showing = showingNow.get(channel.id)}
-	{@const st = statusOf(channel)}
-	<li class="channel" class:recent oncontextmenu={(e) => openMenu(e, { channel })}>
+{#snippet channelCard(channel: Shown, recent = false)}
+	{@const showing = live.showing.get(channel.id)}
+	<li class="channel" class:recent oncontextmenu={(e) => openMenu(e, channelMenu(channel))}>
 		<a href={watchHref(channel, showing)}>
 			{#if showing}
 				<span class="ch-game-thumb" aria-hidden="true">
@@ -560,24 +414,21 @@
 				</span>
 			{/if}
 			<span class="ch-body">
-				<span class="name">{channel.name}</span>
+				<span class="name" data-no-translate>{channel.name}</span>
 				<span class="ch-meta">
 					{#if showing}
-						<span class="now"><span class="dot"></span>{showing.title}</span>
-					{:else if st === 'on'}
+						<span class="now" data-no-translate={showing.sport === 'tv' ? '' : undefined}><span class="dot"></span>{showing.title}</span>
+					{:else if channel.tried?.ok}
 						<span class="status-pill online"><span class="dot"></span>Online</span>
-						{#if channel.country}<span class="country">{channel.country}</span>{/if}
-					{:else if st === 'off'}
+					{:else if channel.tried}
 						<span class="status-pill offline">Offline</span>
-						{#if channel.country}<span class="country">{channel.country}</span>{/if}
-					{:else if channel.country}
-						<span class="country">{channel.country}</span>
 					{/if}
+					{#if channel.country && !showing}<span class="country" data-no-translate>{countryByName(channel.country)}</span>{/if}
 				</span>
 			</span>
 		</a>
-		<LiveStar saved={savedChannelIds.has(channel.id)} label={channel.name} onclick={() => saveChannel(channel)} />
-		{#if recent}{@render removeButton(channel.name, () => forgetChannel(channel.id))}{/if}
+		<LiveStar saved={live.isSavedChannel(channel)} label={channel.name} onclick={() => live.saveChannel(channel)} />
+		{#if recent}{@render removeButton(channel.name, () => void live.forget({ id: channel.id }))}{/if}
 	</li>
 {/snippet}
 
@@ -587,41 +438,7 @@
 	{/if}
 {/snippet}
 
-{#if menu}
-	<div class="ctx-backdrop" onclick={closeMenu} oncontextmenu={(e) => { e.preventDefault(); closeMenu(); }} role="presentation"></div>
-	<div class="ctx-menu" use:fitOnScreen style:left="{menu.x}px" style:top="{menu.y}px" role="menu">
-		{#if menu.game}
-			{@const game = menu.game}
-			{#each channelsBestFirst(game).slice(0, 6) as channel (channel.id)}
-				<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, game)))}>Watch on {channel.name}</button>
-			{/each}
-			<hr />
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => saveGame(game))}>{savedGameIds.has(game.id) ? 'Unsave' : 'Save for later'}</button>
-			{#each game.art?.teams ?? [] as team (team.name)}
-				<button type="button" role="menuitemcheckbox" aria-checked={favorites.has(team.name)} onclick={() => fromMenu(() => toggleTeam(team))}>Favorite {team.name}<span class="ctx-box" aria-hidden="true"></span></button>
-			{/each}
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => { tab = 'games'; pickSport(game.sport); })}>More {sportLabel(game.sport).toLowerCase()}</button>
-		{:else if menu.replay}
-			{@const replay = menu.replay}
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(replayHref(replay)))}>Play</button>
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => forgetReplay(replay.id))}>Remove from Recently watched</button>
-			<button type="button" role="menuitem" onclick={() => fromMenu(forgetAll)}>Clear all</button>
-		{:else if menu.channel}
-			{@const channel = menu.channel}
-			{@const showing = showingNow.get(channel.id)}
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => goto(watchHref(channel, showing)))}>Watch</button>
-			<hr />
-			<button type="button" role="menuitem" onclick={() => fromMenu(() => saveChannel(channel))}>{savedChannelIds.has(channel.id) ? 'Unsave' : 'Save'}</button>
-			{#if recentIds.has(channel.id)}
-				<button type="button" role="menuitem" onclick={() => fromMenu(() => forgetChannel(channel.id))}>Remove from Recently watched</button>
-				<button type="button" role="menuitem" onclick={() => fromMenu(forgetAll)}>Clear all</button>
-			{/if}
-			{#if showing && !savedGameIds.has(showing.id)}
-				<button type="button" role="menuitem" onclick={() => fromMenu(() => saveGame(showing))}>Save {showing.title}</button>
-			{/if}
-		{/if}
-	</div>
-{/if}
+{#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 
 <BackBar />
 
@@ -633,7 +450,7 @@
 
 	{#if guide && !guide.playable}
 		<p class="note">Live TV plays through Catalog on the computer: open it there first.</p>
-	{:else if guide && !guide.games.length && !guide.channels.length}
+	{:else if guide && !guide.more && !guide.games.length && !guide.channels.length}
 		<!-- Nothing ever fetched on this computer (a copy is kept once it has been): the site's out of reach. -->
 		<p class="note">Live TV's listings can't be reached from this computer right now. Security software (Malwarebytes, a browser's shields) or the internet provider may be blocking the site.</p>
 	{/if}
@@ -662,15 +479,15 @@
 			<p class="pick-hint">Only those show here. Change them any time with +.</p>
 			<div class="pick-list">
 				{#each SPORTS as s (s.key)}
-					<button type="button" class="pick" class:on={choice.includes(s.key)} aria-pressed={choice.includes(s.key)} onclick={() => (choice = toggle(choice, s.key) as Sport[])}>
+					<button type="button" class="pick" class:on={choice.includes(s.key)} aria-pressed={choice.includes(s.key)} onclick={() => (choice = toggle(choice, s.key))}>
 						<span class="pick-art"><GameArt sport={s.key} /></span>
 						<span class="pick-name">{s.label}</span>
 					</button>
 				{/each}
 			</div>
 			<div class="pick-actions">
-				<button type="button" class="btn btn-primary" disabled={!choice.length} onclick={() => saveSports(choice)}>Done</button>
-				<button type="button" class="btn" onclick={() => saveSports([])}>Every sport</button>
+				<button type="button" class="btn btn-primary" disabled={!choice.length} onclick={() => pickSports(choice)}>Done</button>
+				<button type="button" class="btn" onclick={() => pickSports([])}>Every sport</button>
 				{#if guide.sports !== null}<button type="button" class="btn" onclick={() => (picking = false)}>Cancel</button>{/if}
 			</div>
 		</section>
@@ -684,12 +501,12 @@
 			{#if !plutoFailed}<p class="faint">Loading Pluto TV channels and what's airing now…</p>{/if}
 		{:else}
 			<div class="pluto-cats" role="group" aria-label="Pluto TV categories">
-				<button type="button" class="chip" class:on={plutoCategory === 'All'} onclick={() => { plutoCategory = 'All'; plutoShown = PLUTO_PAGE_SIZE; }}>
+				<button type="button" class="chip" class:on={plutoCategory === 'All'} onclick={() => (plutoCategory = 'All')}>
 					All<span class="count">{plutoGuide.channels.length}</span>
 				</button>
 				{#each plutoGuide.categories as cat (cat)}
 					{@const n = plutoGuide.channels.filter((c) => c.category === cat).length}
-					<button type="button" class="chip" class:on={plutoCategory === cat} onclick={() => { plutoCategory = cat; plutoShown = PLUTO_PAGE_SIZE; }}>
+					<button type="button" class="chip" class:on={plutoCategory === cat} onclick={() => (plutoCategory = cat)}>
 						{cat}<span class="count">{n}</span>
 					</button>
 				{/each}
@@ -733,7 +550,7 @@
 									<span class="pluto-ep">{ch.nowEpisode}</span>
 								{/if}
 								{#if ch.nextTitle}
-									<p class="pluto-next">Up next: <span>{ch.nextTitle}</span></p>
+									<p class="pluto-next">Up next: <span data-no-translate>{ch.nextTitle}</span></p>
 								{/if}
 							</div>
 						</a>
@@ -752,9 +569,9 @@
 	{:else if tab === 'replays'}
 		<div class="sports" role="group" aria-label="Sport">
 			<button type="button" class="chip" class:on={sport === 'all'} onclick={() => pickSport('all')}>All</button>
-			{#each SPORTS.filter((s) => (isMine(s.key) && replayCount(s.key)) || s.key === sport) as s (s.key)}
+			{#each SPORTS.filter((s) => (isMine(s.key) && replayCounts[s.key]) || s.key === sport) as s (s.key)}
 				<button type="button" class="chip" class:on={sport === s.key} onclick={() => pickSport(s.key)}>
-					{s.label}<span class="count">{replayCount(s.key)}</span>
+					{s.label}<span class="count">{replayCounts[s.key] ?? 0}</span>
 				</button>
 			{/each}
 			<button type="button" class="chip add" title="Change which sports show" onclick={() => (picking = true)}>
@@ -772,42 +589,42 @@
 				{/each}
 			</div>
 		{/if}
-		{#key publisherFilters}
+		{#key replayFilters}
 			<LiveReplays
-				filters={publisherFilters}
+				filters={replayFilters}
 				counts={(counts) => (replayCounts = counts)}
 				games={(games) => (replayGames = games)}
 				search={(query) => (search = query)}
 			/>
 		{/key}
 	{:else if !guide}
-		<p class="faint">{failed ? "Live TV can't be reached right now." : 'Loading the schedule…'}</p>
+		<p class="faint">{live.failed ? "Live TV can't be reached right now." : 'Loading the schedule…'}</p>
 	{:else if tab === 'saved'}
-		{#if savedFound.games.length}
+		{#if savedGames.length}
 			<section>
 				<h2 class="label">Games</h2>
 				<ul class="games">
-					{#each savedFound.games as game (game.id)}{@render gameRow(game, true)}{/each}
+					{#each savedGames as game (game.id)}{@render gameRow(game, true)}{/each}
 				</ul>
 			</section>
 		{/if}
-		{#if savedFound.channels.length}
+		{#if savedChannels.length}
 			<section>
 				<h2 class="label">Channels</h2>
 				<ul class="channels">
-					{#each savedFound.channels as channel (channel.id)}{@render channelCard(channel)}{/each}
+					{#each savedChannels as channel (channel.id)}{@render channelCard(channel)}{/each}
 				</ul>
 			</section>
 		{/if}
-		{#if savedFound.recent.length}
+		{#if recentChannels.length}
 			<section>
-				<h2 class="label">Watched lately</h2>
+				<h2 class="label">Recently watched</h2>
 				<ul class="channels">
-					{#each savedFound.recent as channel (channel.id)}{@render channelCard(channelById.get(channel.id) ?? channel, true)}{/each}
+					{#each recentChannels as channel (channel.id)}{@render channelCard(channel, true)}{/each}
 				</ul>
 			</section>
 		{/if}
-		{#if !savedFound.games.length && !savedFound.channels.length && !savedFound.recent.length}
+		{#if !savedGames.length && !savedChannels.length && !recentChannels.length}
 			<p class="faint">{searched ? 'Nothing saved called that.' : 'Nothing saved yet. The star on a game or channel saves it here.'}</p>
 		{/if}
 	{:else}
@@ -823,26 +640,26 @@
 				Sports
 			</button>
 			{#if tab === 'games' && guide.homeCountry}
-				<button type="button" class="country-switch" role="switch" aria-checked={allCountries} onclick={() => keepAllCountries((allCountries = !allCountries))}><span class="switch" aria-hidden="true"></span>Other countries</button>
+				<button type="button" class="country-switch" role="switch" aria-checked={live.allCountries} onclick={live.switchCountries}><span class="switch" aria-hidden="true"></span>Other countries</button>
 			{/if}
 		</div>
 
 		{#if tab === 'games'}
 			{#if sport === 'all'}
 				{#if !searched}
-					<LiveTonight games={gamesFound} {now} {favorites} onMenu={(e, game) => openMenu(e, { game })} />
+					<LiveTonight games={gamesFound} {now} favorites={live.favorites} onMenu={(e, game) => openMenu(e, gameMenu(game))} />
 				{/if}
-				{#if !searched && (guide.recentReplays?.length || guide.recent.length)}
+				{#if !searched && (guide.recentReplays.length || guide.recent.length)}
 					<section>
 						<div class="section-head">
 							<!-- No Clear here (owner, 2026-12-09): each one's x takes it off, and right-click has Clear all. -->
 							<h2>Recently watched</h2>
 						</div>
-						{#if guide.recentReplays?.length}
-								<ul class="replays recent">
-									{#each guide.recentReplays as replay (replay.id)}
-										<li class="recent" oncontextmenu={(e) => openMenu(e, { replay })}>
-										{@render removeButton(replay.title, () => forgetReplay(replay.id))}
+						{#if guide.recentReplays.length}
+							<ul class="replays recent">
+								{#each guide.recentReplays as replay (replay.id)}
+									<li class="recent" oncontextmenu={(e) => openMenu(e, replayMenu(replay))}>
+										{@render removeButton(replay.title, () => void live.forget({ replay: replay.id }))}
 										<a class="replay" href={replayHref(replay)}>
 											<span class="replay-art">
 												<GameArt sport={replay.sport} poster={replay.poster} />
@@ -851,7 +668,7 @@
 												{/if}
 											</span>
 											<span class="replay-text">
-												<span class="title">{replay.title}</span>
+												<span class="title" data-no-translate>{replay.title}</span>
 												<span class="league">{replay.duration > 0 && replay.currentTime / replay.duration < 0.95 ? `${Math.max(1, Math.round((replay.duration - replay.currentTime) / 60))} min left` : 'Watched'} · Replay</span>
 											</span>
 										</a>
@@ -861,7 +678,7 @@
 						{/if}
 						{#if guide.recent.length}
 							<ul class="channels recent-channels">
-								{#each guide.recent.slice(0, 6) as channel (channel.id)}{@render channelCard(channelById.get(channel.id) ?? channel, true)}{/each}
+								{#each recentChannels.slice(0, 6) as channel (channel.id)}{@render channelCard(channel, true)}{/each}
 							</ul>
 						{/if}
 					</section>
@@ -874,12 +691,11 @@
 						</ul>
 					</section>
 				{/if}
-				{@const saved = guide.savedGames.filter((g) => !searched || matches(gameText(g), searched))}
-				{#if saved.length}
+				{#if savedGames.length}
 					<section>
-						<div class="section-head"><h2>Saved</h2></div>
+						<div class="section-head"><h2>Saved for later</h2></div>
 						<ul class="games">
-							{#each saved as game (game.id)}{@render gameRow(game, true)}{/each}
+							{#each savedGames as game (game.id)}{@render gameRow(game, true)}{/each}
 						</ul>
 					</section>
 				{/if}
@@ -897,8 +713,8 @@
 						</ul>
 					</section>
 				{:else}
-					<p class="faint">{searched ? 'Nothing called that.' : 'Nothing on the schedule right now.'}</p>
-					{#if !searched && replays?.length}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See replays</button>{/if}
+					<p class="faint">{searched ? 'Nothing called that.' : waiting ? 'Loading the schedule…' : 'Nothing on the schedule right now.'}</p>
+					{#if !searched}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See replays</button>{/if}
 				{/each}
 			{:else}
 				{#if leagues.length > 1}
@@ -925,17 +741,17 @@
 						{@render more(key, section.games.length, shown.length)}
 					</section>
 				{:else}
-					<p class="faint">{searched ? 'Nothing called that.' : `No ${sportLabel(sport).toLowerCase()} on the schedule right now.`}</p>
-					{#if !searched && replays?.length}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See {sportLabel(sport).toLowerCase()} replays</button>{/if}
+					<p class="faint">{searched ? 'Nothing called that.' : waiting ? 'Loading the schedule…' : 'Nothing on the schedule right now.'}</p>
+					{#if !searched}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See {sportInSentence(sport)} replays</button>{/if}
 				{/each}
 			{/if}
 		{:else}
 			<div class="channel-filters">
 				<SelectMenu
 					ariaLabel="Country"
-					options={[{ value: '', label: 'Every country' }, ...countries.map((name) => ({ value: name, label: name }))]}
+					options={[{ value: '', label: 'Every country' }, ...countries.map((name) => ({ value: name, label: countryByName(name), plain: true }))]}
 					value={country}
-					onchange={(next) => { country = next; countryPicked = true; }}
+					onchange={(next) => (countryPicked = next)}
 				/>
 			</div>
 			{#if channelsOnNow.length}
@@ -989,6 +805,12 @@
 	header input {
 		flex: 0 1 340px;
 		min-width: 0;
+	}
+
+	@media (max-width: 640px) {
+		header input {
+			flex-basis: 100%;
+		}
 	}
 
 	.note {
@@ -1278,7 +1100,7 @@
 
 	.game {
 		display: grid;
-		grid-template-columns: 112px 110px minmax(240px, 1fr) minmax(0, auto) auto;
+		grid-template-columns: 112px 110px minmax(240px, 1fr) minmax(0, auto) auto auto;
 		align-items: center;
 		gap: 14px;
 		padding: 8px 8px 8px 14px;
@@ -1510,6 +1332,12 @@
 		.game :global(.star) {
 			grid-row: 2;
 			grid-column: 3;
+		}
+
+		.game > :global(.more) {
+			grid-row: 3;
+			grid-column: 3;
+			justify-self: center;
 		}
 	}
 

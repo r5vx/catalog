@@ -82,3 +82,51 @@ export function isSameFilm(special: { name?: string; airDate?: string | null }, 
 	const shared = words.filter((word) => has.has(word)).length / words.length;
 	return words.length >= 2 && ((apart <= 7 && shared >= 0.6) || (apart <= 1 && shared >= 0.5));
 }
+
+type AnyFilm = { id: number; title: string; date?: string; year: number | null };
+type AnyEpisode = { episode: number; airDate?: string | null; runtime?: number | null };
+export type Extra<Film, Episode> = { key: string; date: string; year: string } & (
+	| { kind: 'Movie'; film: Film }
+	| { kind: 'OVA'; ep: Episode }
+);
+
+/**
+ * A season's films and OVAs by the number of the episode they come after, from the days they came out.
+ * `nextSeason` is the day the next one started; without one they go up to three years after the last episode.
+ */
+export function extrasAfter<Film extends AnyFilm, Episode extends AnyEpisode>(
+	episodes: Episode[],
+	films: Film[],
+	specials: Episode[],
+	{ anime, nextSeason, nameOf }: { anime: boolean; nextSeason?: string | null; nameOf: (ep: Episode) => string | undefined }
+): Map<number, Extra<Film, Episode>[]> {
+	const after = new Map<number, Extra<Film, Episode>[]>();
+	const day = (date: string) => Date.parse(`${date}T00:00:00Z`);
+	const aired = episodes.flatMap(({ episode, airDate }) => (airDate ? [{ episode, on: day(airDate) }] : []));
+	if (!aired.length) return after;
+	const end = nextSeason ? day(nextSeason) : aired[aired.length - 1].on + 3 * 365 * DAY;
+	const last = episodes[episodes.length - 1].episode;
+
+	const place = (date: string, extra: { key: string } & ({ kind: 'Movie'; film: Film } | { kind: 'OVA'; ep: Episode })) => {
+		const on = day(date);
+		if (!(on >= aired[0].on && on < end)) return;
+		const before = aired.reduce((latest, one) => (one.on <= on ? one : latest));
+		// (TMDB has gaps in long shows' days, Doraemon's: within a season it has to be close to the episode before it.)
+		if (before.episode !== last && on - before.on > 120 * DAY) return;
+		after.set(before.episode, [...(after.get(before.episode) ?? []), { ...extra, date, year: date.slice(0, 4) }]);
+	};
+	for (const film of films) {
+		const date = inlineFilmDate(film);
+		if (date) place(date, { key: `film-${film.id}`, kind: 'Movie', film });
+	}
+	for (const ep of specials) {
+		const { airDate, runtime } = ep;
+		const name = nameOf(ep);
+		if (!airDate || !goesBetweenEpisodes({ name, runtime }, anime) || films.some((film) => isSameFilm({ name, airDate }, film))) continue;
+		// (Already there as an episode: the player has Attack on Titan's Final Chapters as S4E29 and 30.)
+		if (name && episodes.some((one) => nameOf(one) === name && one.airDate === airDate)) continue;
+		place(airDate, { key: `sp-${ep.episode}`, kind: 'OVA', ep });
+	}
+	for (const extras of after.values()) extras.sort((a, b) => a.date.localeCompare(b.date));
+	return after;
+}

@@ -1,8 +1,9 @@
 import { json, error, type RequestHandler } from '@sveltejs/kit';
 import { releaseParts, tmdbIdFromCopy } from '$lib/release';
-import { noteWatching, notePaused, freshenProgress } from '$lib/server/online';
+import { noteWatching, notePaused, freshenProgress, syncSoon } from '$lib/server/online';
 import { noteWatchedTime } from '$lib/server/watchDays';
 import { currentProfile } from '$lib/server/profile';
+import type { Place } from '$lib/progress';
 import { markEpisodes, saveWatchProgress, getWatchProgress, listAllWatchProgress, listAllWatchProgressFull, clearAllWatchProgress, deleteWatchProgress, deleteTitleProgress, hideFromContinueWatching, watchedEpisodesForTitle } from '$lib/server/db/queries';
 
 const safeTmdbId = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
@@ -25,8 +26,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!title) return error(400, 'Missing title');
 
 	if (url.searchParams.get('episodes') === '1') {
-		// (The player is choosing where the show was left: places from the other computers first.
-		// Title-page episode cards pass fresh=0: local progress is enough and they must not wait on sync.)
+		// (The ticks in the player's list, with what was watched on the person's other computers. A title's page passes
+		// fresh=0: what's known here is enough, and it mustn't wait.)
 		if (url.searchParams.get('fresh') !== '0') await freshenProgress(currentProfile());
 		return json(watchedEpisodesForTitle(title));
 	}
@@ -53,6 +54,15 @@ export const POST: RequestHandler = async ({ request }) => {
 	const identity = t === 'movie' || t === 'tv';
 	const tmdbId = identity ? safeTmdbId(body.tmdbId) || tmdbIdFromCopy(String(shareKey ?? ''), t) : 0;
 	const year = identity ? safeYear(String(title), body.year) : '';
+	// Watched on a phone with no connection, `at` that time (phoneKeep.svelte.ts): old news if it was watched here since. It
+	// knows nothing of subtitles, so the ones kept here stay, and friends don't see it as playing now.
+	if (Number(body.at) > 0) {
+		const here = getWatchProgress(title, t, s, e);
+		if (here?.updatedAt && Date.parse(`${here.updatedAt.replace(' ', 'T')}Z`) > Number(body.at)) return json({ ok: true, newer: true });
+		saveWatchProgress(title, t, s, e, ct, d, here?.subUrl, here?.subDelay, here?.subFileName, '', '', 0, here?.subRate, here?.subByHand, tmdbId, year);
+		syncSoon(currentProfile());
+		return json({ ok: true });
+	}
 	saveWatchProgress(title, t, s, e, ct, d, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, Number(subRate) || 1, body.subByHand === true, tmdbId, year);
 	// The minutes watched each day, for Wrapped.
 	if (d > 0) noteWatchedTime({ title: String(title), type: String(t), season: Number(s) || 0, episode: Number(e) || 0 }, Number(ct) || 0);
@@ -62,23 +72,22 @@ export const POST: RequestHandler = async ({ request }) => {
 	return json({ ok: true });
 };
 
-/** Mark episodes (or a movie) watched or not, by hand. */
+/** Mark episodes (or a movie) watched or not, by hand. `next`: the episode to go on with after them. */
 export const PATCH: RequestHandler = async ({ request }) => {
-	const { title, type, episodes, watched, tmdbId, year } = await request.json();
+	const { title, type, episodes, watched, next, tmdbId, year } = await request.json();
 	if (type === 'movie' && title) {
 		if (watched) {
 			saveWatchProgress(String(title), 'movie', 0, 0, 100, 100, undefined, 0, undefined, undefined, undefined, undefined, undefined, undefined, safeTmdbId(tmdbId), safeYear(String(title), year));
 		} else {
 			deleteWatchProgress(String(title), 'movie', 0, 0);
 		}
+		syncSoon(currentProfile());
 		return json({ ok: true });
 	}
-	const valid =
-		Array.isArray(episodes) &&
-		episodes.length <= 2000 &&
-		episodes.every((e) => Number.isInteger(e?.season) && Number.isInteger(e?.episode));
-	if (!title || !valid) return error(400, 'Missing title or episodes');
-	markEpisodes(String(title), episodes, Boolean(watched), safeTmdbId(tmdbId), safeYear(String(title), year));
+	const isEpisode = (one: unknown): one is Place => Number.isInteger((one as Place)?.season) && Number.isInteger((one as Place)?.episode);
+	if (!title || !Array.isArray(episodes) || episodes.length > 10_000 || !episodes.every(isEpisode)) return error(400, 'Missing title or episodes');
+	markEpisodes(String(title), episodes, Boolean(watched), safeTmdbId(tmdbId), safeYear(String(title), year), isEpisode(next) ? next : null);
+	syncSoon(currentProfile());
 	return json({ ok: true });
 };
 

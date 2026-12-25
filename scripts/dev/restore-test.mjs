@@ -27,7 +27,7 @@ const check = (name, ok, got) => {
 
 /** Our own look at the file, beside the server's. */
 const look = (work) => {
-	const db = new DatabaseSync(library);
+	const db = new DatabaseSync(library, { timeout: 10_000 });
 	try {
 		return work(db);
 	} finally {
@@ -44,13 +44,16 @@ look((db) => {
 		INSERT INTO profile_titles (profile, source, source_id, title, category, status) VALUES (7, 'tmdb', 'tv:1', 'A show', 'tv', 'watching');
 		UPDATE watch_progress SET share_key = 'here-only', fid = 5, sub_delay = 1.5;
 	`);
+	// Nothing for Catalog to look up by itself meanwhile (src/lib/server/backfill.ts): that would count as a change.
+	db.exec(`
+		UPDATE entries SET details_checked_at = COALESCE(details_checked_at, created_at), scores_checked_at = COALESCE(scores_checked_at, created_at);
+		DELETE FROM entry_cast WHERE ord = 0 AND person_id > (SELECT MIN(person_id) FROM entry_cast one WHERE one.entry_id = entry_cast.entry_id AND one.ord = 0);
+	`);
 });
 
 await offlineRun({
 	library,
 	work,
-	port: 5391,
-	edgePort: 9541,
 	async test(page, base) {
 		const backupNow = async () => (await fetch(`${base}/api/export?format=json`)).json();
 		/** A backup as text, without its time and which fixes ran: the same twice when nothing changed. */

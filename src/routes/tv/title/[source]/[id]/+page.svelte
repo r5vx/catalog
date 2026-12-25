@@ -1,10 +1,9 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
-	import { readableLogo } from '$lib/readableLogo';
+	import { brokenLogos, readableLogo } from '$lib/readableLogo';
 	import SourceChecks from '$lib/SourceChecks.svelte';
-	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
+	import { TitleCheck } from '$lib/titleCheck.svelte';
 	import { airsText } from '$lib/airs';
-	import { untrack } from 'svelte';
 	import { playHref, bigPicture } from '$lib/tv/tiles';
 	import { tvFocus } from '$lib/tvNav';
 	import TvRow from '$lib/tv/TvRow.svelte';
@@ -12,12 +11,13 @@
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
-	import { askOnce, A_WHILE } from '$lib/askOnce';
-	import { fillerIn } from '$lib/episodeMarks';
+	import { EpisodeList, type Film } from '$lib/episodeList.svelte';
+	import { numbered, type SeasonEpisode } from '$lib/seasonEpisodes';
+	import { tvMenu, type TvAction } from '$lib/tv/ownMenu';
 	import MovieOptions from '$lib/MovieOptions.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
-	import { filmsBeside, sameSeasons } from '$lib/inlineExtras';
 	import { page } from '$app/state';
+	import { addTitle } from '$lib/save.svelte';
 
 	// The highlight resting on Play (or an episode) for a moment starts the lookup and the video
 	// link, so OK opens it sooner. Longer than on a computer: Play is highlighted by itself when
@@ -33,25 +33,26 @@ const originalOverview = $derived(
 );
 	// The library's name for it plays (it's what Showbox was matched by); else this page's.
 	const playTitle = $derived(data.entry?.title ?? d.title ?? '');
-	let sources = $state<SourceCheck[]>([]);
-	let inCinemas = $state(false);
-	$effect(() => {
-		sources = [];
-		inCinemas = false;
-		if (playTitle && !d.unreleased) return checkWatchable(new URLSearchParams({ title: playTitle, type: data.type, year: String(d.year ?? ''), tmdb: data.source === 'tmdb' ? data.id : '' }), (available, checks, cinema) => {
-			inCinemas = cinema && available === true;
-			sources = checks.filter(c => c.state === 'yes' || c.state === 'listed');
-		});
-	});
+	const tmdb = $derived(data.source === 'tmdb' ? data.id : undefined);
+	const check = new TitleCheck(() => (d.unreleased ? null : { title: playTitle, type: data.type, year: d.year, tmdb }));
+	const sources = $derived(check.sources.filter((c) => c.state === 'yes' || c.state === 'listed'));
+	/** Where it goes on. (Seen to the end, with nothing noted after it: just Play, and the computer picks the next one.) */
+	const resumes = $derived(data.continuing?.done ? null : data.continuing);
 	const resumeLabel = $derived(
-		data.continuing
-			? data.type === 'tv' && data.continuing.season
-				? data.continuing.newEpisode
-					? `Play new episode S${data.continuing.season}E${data.continuing.episode}`
-					: `Resume S${data.continuing.season}E${data.continuing.episode}`
+		resumes
+			? data.type === 'tv' && resumes.season
+				? resumes.newEpisode
+					? `Play new episode S${resumes.season}E${resumes.episode}`
+					: `Resume S${resumes.season}E${resumes.episode}`
 				: 'Resume'
 			: 'Play'
 	);
+	/** This title from here, for the buttons: the link, and what's warmed up while the highlight rests on it. */
+	const from = (place: { season: number; episode: number } | null | undefined, over = false) => ({
+		href: playHref(playTitle, data.type, d.year, place?.season, place?.episode, over, tmdb),
+		onfocus: () => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: place?.season, episode: place?.episode, tmdb }),
+		onblur: watchWarm.stop
+	});
 	let inList = $state(false);
 	let adding = $state(false);
 	$effect(() => {
@@ -61,39 +62,27 @@ const originalOverview = $derived(
 	async function addToList() {
 		if (inList || adding) return;
 		adding = true;
-		try {
-			const response = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: data.source, sourceId: data.id, status: 'planned' })
-			});
-			if (response.ok) inList = true;
-		} catch {
-		} finally {
-			adding = false;
-		}
+		inList = (await addTitle(data.source, data.id, 'planned')) !== null;
+		adding = false;
 	}
 
 	/*
 	 * A show's episodes, under the buttons as on Netflix: down from the buttons goes to the
-	 * seasons, then the episodes (the page slides up to show them). OK on one plays it.
+	 * seasons, then the episodes (the page slides up to show them). OK on one plays it, ☰ ticks it off.
 	 */
-	type SeasonEpisode = {
-		episode: number;
-		name: string;
-		still: string | null;
-		airDate: string | null;
-		runtime: number | null;
-		overview: string | null;
-		progress: number;
-		/** In the player's list but no source has it (yet). */
-		missing?: boolean;
-	};
-	/** -1 until known (0 is Specials, which "!season" left unclickable). */
-	let season = $state(-1);
-	let seasonEps = $state<SeasonEpisode[]>([]);
-	let loadingEps = $state(false);
+	const list = new EpisodeList(() => data.episodes);
 	let down = $state(false);
+
+	function episodeMenu(ep: SeasonEpisode): TvAction[] {
+		const { season } = list;
+		return [
+			ep.progress >= 0.9
+				? { label: 'Mark as not watched', run: () => list.mark([{ season, episode: ep.episode }], false) }
+				: { label: 'Mark as watched', run: () => list.mark([{ season, episode: ep.episode }], true, data.entry?.id) },
+			{ label: 'Mark watched up to here', run: () => list.mark(list.upTo(ep.episode), true, data.entry?.id) }
+		];
+	}
+	const filmMenu = (film: Film): TvAction[] => [{ label: film.watched ? 'Mark as not watched' : 'Mark as watched', run: () => list.markFilm(film, !film.watched) }];
 
 	/*
 	 * More like this, under everything else (src/lib/server/recommendations.ts): asked for once
@@ -118,12 +107,12 @@ const originalOverview = $derived(
 	const moreShown = $derived(moreKept.slice(0, more.filter((s) => !s.more).length + moreExtra));
 	let moreEl: HTMLElement | undefined = $state();
 	let lift = $state<number | null>(null);
+	const alike = $derived(new URLSearchParams({ source: data.source, id: data.id, title: d.title ?? '' }).toString());
 	$effect(() => {
-		const params = new URLSearchParams({ source: data.source, id: data.id, title: d.title ?? '' });
 		let stale = false;
 		more = [];
 		moreExtra = 0;
-		fetch(`/api/recommendations?${params}`)
+		fetch(`/api/recommendations?${alike}`)
 			.then((r) => (r.ok ? r.json() : []))
 			.then((list: Suggestion[]) => {
 				if (!stale) more = list;
@@ -131,198 +120,16 @@ const originalOverview = $derived(
 			.catch(() => {});
 		return () => (stale = true);
 	});
-	$effect(() => {
-		season = data.show?.season ?? -1;
-	});
 
-	/*
-	 * When the player numbers the show its own way (Showbox's seasons: Bleach is 2 seasons on TMDB,
-	 * 18 in the player), the seasons and episodes here become the player's, so picking one opens
-	 * exactly that one. Asked a second after the page opens, so flicking through titles doesn't
-	 * ask Showbox about each one — and asked again while the answer says it's incomplete (Febbox
-	 * refusing for a moment: Bleach showed TMDB's 2 seasons until the player was opened).
-	 */
-	type PlayerList = NonNullable<typeof data.keptList>;
-	let playerList = $state<PlayerList | null>(null);
-	$effect(() => {
-		const show = data.show;
-		if (!show || data.type !== 'tv') return;
-		const params = new URLSearchParams({ title: playTitle, year: String(d.year ?? '') });
-		playerList = null;
-		playable = [];
-		let tries = 0;
-		let timer: ReturnType<typeof setTimeout>;
-		const use = (list: PlayerList | null) => {
-			if (!list?.seasons?.length) return;
-			playable = list.episodes.filter((e) => e.season === 0);
-			if (sameSeasons(list, show.seasons)) return;
-			playerList = list;
-			// (-1, not 0, when nothing's being watched: 0 is Specials, which stays a tab whatever the list has.)
-			const resumeSeason = data.continuing?.season ?? -1;
-			if (season !== 0 && !list.seasons.some((s) => s.number === season)) {
-				season = list.seasons.some((s) => s.number === resumeSeason) ? resumeSeason : list.seasons[0].number;
-			}
-		};
-		const ask = async () => {
-			const list: PlayerList | null = await fetch(`/api/tv/player-episodes?${params}`)
-				.then((r) => (r.ok ? r.json() : null))
-				.catch(() => null);
-			if (list?.retryIn && ++tries <= 4) timer = setTimeout(ask, Math.min(60, Math.max(5, list.retryIn)) * 1000);
-			use(list);
-		};
-		// Last time's list straight away; asked again a second later (new episodes).
-		untrack(() => use(data.keptList));
-		timer = setTimeout(ask, 1000);
-		return () => clearTimeout(timer);
-	});
-	/** The show's films, at the front of Specials (as on the computer's title page, EpisodePicker). */
-	type Film = { id: number; title: string; year: number | null; backdrop: string | null; poster: string | null };
-	let allFilms = $state<Film[]>([]);
-	let anime = $state(false);
-	/** The specials there are copies of, whichever list is shown. */
-	let playable = $state<PlayerList['episodes']>([]);
-	const films = $derived(filmsBeside(allFilms, playable));
-	$effect(() => {
-		const id = data.show?.showId;
-		allFilms = [];
-		if (!id) return;
-		let stale = false;
-		fetch(`/api/tv/films?show=${id}`)
-			.then((r) => (r.ok ? r.json() : null))
-			.then((found: { anime: boolean; films: Film[] } | null) => {
-				if (stale || !found) return;
-				allFilms = found.films;
-				anime = found.anime;
-			})
-			.catch(() => {});
-		return () => (stale = true);
-	});
-	/** TMDB's Specials when the player's own list has none: still there, marked Not available (as on the computer's title page, EpisodePicker). */
-	const tmdbSpecials = $derived(
-		playerList && !playerList.seasons.some((s) => s.number === 0) && (playerList.retryIn || !films.length) ? data.show?.seasons.find((s) => s.number === 0) : undefined
-	);
-	const noSpecialsToPlay = $derived(Boolean(tmdbSpecials && !playerList?.retryIn));
-	const listedSeasons = $derived(playerList ? [...playerList.seasons, ...(tmdbSpecials ? [tmdbSpecials] : [])] : (data.show?.seasons ?? []));
-	const seasonsShown = $derived(films.length && !listedSeasons.some((s) => s.number === 0) ? [...listedSeasons, { number: 0, count: 0 }] : listedSeasons);
-	const episodeTitle = $derived(playerList?.title ?? playTitle);
 	// The line under the name: "2001 · Anime · 18 seasons · ★ 8.0" (the seasons as the buttons show them).
 	const facts = $derived(
 		[
 			d.year,
 			d.kind,
-			seasonsWord(d.seasons, playerList?.seasons),
-			d.runtimeMinutes && data.type === 'movie' ? `${Math.floor(d.runtimeMinutes / 60)}h ${d.runtimeMinutes % 60}m`.replace(/^0h /, '') : null,
-			d.externalRating ? `★ ${d.externalRating.toFixed(1)}` : null
+			seasonsWord(d.seasons, list.playerList?.seasons),
+			d.runtimeMinutes && data.type === 'movie' ? `${Math.floor(d.runtimeMinutes / 60)}h ${d.runtimeMinutes % 60}m`.replace(/^0h /, '') : null
 		].filter(Boolean)
 	);
-
-	/** A season of the player's own list: its names as the player shows them, and how far through each. */
-	async function playerSeason(list: PlayerList, wanted: number): Promise<SeasonEpisode[]> {
-		const eps = list.episodes.filter((e) => e.season === wanted);
-		let before = 0;
-		// (Not the specials, season 0: every name was that many episodes out.)
-		for (const s of list.seasons) if (s.number > 0 && s.number < wanted) before += s.count;
-		const names: Record<number, string> = await askOnce(
-			`/api/watch/episode-names?${new URLSearchParams({ title: list.title, season: String(wanted), before: String(before), count: String(eps.length), tmdb: String(untrack(() => data.show?.showId) ?? '') })}`,
-			{ keepFor: A_WHILE }
-		)
-			.then((r) => (r.ok ? r.json() : {}))
-			.catch(() => ({}));
-		// How far through each episode. Kept only for a moment: loading two seasons one after the
-		// other asked for the very same thing twice, but what you've just watched must still show.
-		const watched: { season: number; episode: number; pct: number }[] = await askOnce(
-			`/api/watch/progress?${new URLSearchParams({ title: list.title, type: 'tv', episodes: '1' })}`)
-			.then((r) => (r.ok ? r.json() : []))
-			.catch(() => []);
-		// TMDB's pictures (as on the computer's EpisodePicker): from its season of the same number and
-		// near the same length, or, where TMDB has the whole show as one long season (Re:Zero's 85),
-		// counted on from the seasons before.
-		// (Specials have TMDB's numbers, with the sites' own after its last: each has its own name.)
-		const base = untrack(() => data.show);
-		const same = base?.seasons.find((s) => s.number === wanted && (!wanted || Math.abs(s.count - eps.length) <= 2));
-		// (Specials don't count: The Apothecary Diaries is TMDB's one season of 60 plus its specials.)
-		const regular = base?.seasons.filter((s) => s.number > 0) ?? [];
-		const whole = !same && wanted > 0 && regular.length === 1 && regular[0].count >= before + eps.length ? regular[0] : null;
-		const from = same ?? whole;
-		const tmdb: SeasonEpisode[] = from
-			? await askOnce(`/api/tv/season?${new URLSearchParams({ show: String(base!.showId), season: String(from.number) })}`, { keepFor: A_WHILE })
-					.then((r) => (r.ok ? r.json() : null))
-					.then((answer: { episodes?: SeasonEpisode[] } | null) => answer?.episodes ?? [])
-					.catch(() => [])
-			: [];
-		const offset = whole ? before : 0;
-		return eps.map((e) => {
-			const theirs = tmdb.find((t) => t.episode === e.episode + offset && (!e.name || t.name === e.name));
-			return {
-				episode: e.episode,
-				name: e.name ?? names[e.episode] ?? `Episode ${e.episode}`,
-				still: theirs?.still ?? e.still ?? null,
-				airDate: e.airDate,
-				runtime: theirs?.runtime ?? e.runtime ?? null,
-				overview: theirs?.overview ?? null,
-				progress: Math.min(1, watched.find((w) => w.season === wanted && w.episode === e.episode)?.pct ?? 0),
-				missing: !e.available
-			};
-		});
-	}
-
-	/* An anime's filler and recaps (as on the computer's title page, EpisodePicker). */
-	let marks = $state<Map<number, 'filler' | 'recap'>>(new Map());
-	$effect(() => {
-		const eps = seasonEps;
-		const wanted = season;
-		marks = new Map();
-		if (!anime || wanted < 1 || !eps.length || loadingEps) return;
-		let stale = false;
-		const before = untrack(() => listedSeasons.filter((s) => s.number > 0 && s.number < wanted).reduce((sum, s) => sum + s.count, 0));
-		fillerIn(untrack(() => playTitle), untrack(() => String(d.year ?? '')), before, eps.map(({ episode, airDate }) => ({ episode, airDate })))
-			.then((found) => {
-				if (!stale) marks = found;
-			})
-			.catch(() => {});
-		return () => (stale = true);
-	});
-
-	$effect(() => {
-		const show = data.show;
-		const wanted = season;
-		const list = wanted === 0 && tmdbSpecials ? null : playerList;
-		const missing = wanted === 0 && noSpecialsToPlay;
-		if (!show || wanted < 0) return;
-		// (Specials made only for the films: no episodes to ask for.)
-		if (wanted === 0 && !listedSeasons.some((s) => s.number === 0)) {
-			seasonEps = [];
-			loadingEps = false;
-			return;
-		}
-		loadingEps = true;
-		if (list) {
-			playerSeason(list, wanted)
-				.then((eps) => {
-					if (season === wanted) seasonEps = eps;
-				})
-				.finally(() => {
-					if (season === wanted) loadingEps = false;
-				});
-			return;
-		}
-		const params = new URLSearchParams({ show: String(show.showId), season: String(wanted), title: data.progressTitle });
-		askOnce(`/api/tv/season?${params}`, { keepFor: A_WHILE })
-			.then((response) => response.json())
-			.then((result) => {
-				if (season === wanted) seasonEps = ((result.episodes ?? []) as SeasonEpisode[]).map((ep) => (missing ? { ...ep, missing } : ep));
-			})
-			.catch(() => {
-				if (season === wanted) seasonEps = [];
-			})
-			.finally(() => {
-				if (season === wanted) loadingEps = false;
-			});
-	});
-
-	// Out from 06:00 UTC the day after its US air date (hasAired on the server): one airing
-	// tonight isn't offered yet.
-	const aired = (ep: SeasonEpisode) => !ep.airDate || Date.now() >= Date.parse(`${ep.airDate}T00:00:00Z`) + 30 * 60 * 60 * 1000;
 
 	let playButton: HTMLElement | undefined = $state();
 	$effect(() => {
@@ -340,21 +147,23 @@ const originalOverview = $derived(
 
 	<div class="slide" style:transform={lift !== null ? `translateY(-${lift}px)` : undefined}>
 	<div class="about" onfocusin={() => { down = false; lift = null; }}>
-		{#if page.data.homeLogos !== false && data.titleLogo}
-			<img class="title-logo" src={data.titleLogo} alt={d.title} data-logo-wait use:readableLogo={{ src: data.titleLogo }} />
+		{#if page.data.homeLogos !== false && data.titleLogo && !brokenLogos.has(data.titleLogo)}
+			<h1 class="as-logo" data-no-translate><img class="title-logo" src={data.titleLogo} alt={d.title} data-logo-wait use:readableLogo={{ src: data.titleLogo }} /></h1>
 		{:else}
 			<h1 data-no-translate>{d.title}</h1>
 		{/if}
-		{#if facts.length}<p class="facts">{facts.join(' · ')}</p>{/if}
+		{#if facts.length || d.externalRating}
+			<p class="facts">{facts.join(' · ')}{#if d.externalRating}{facts.length ? ' · ' : ''}<Icon name="star" size="1em" filled inline /> {d.externalRating.toFixed(1)}{/if}</p>
+		{/if}
 		<FriendsSeen source={data.source} sourceId={data.id} title={d.title ?? ''} year={d.year} tv />
-		{#if data.continuing?.progress}
+		{#if resumes?.progress}
 			<p class="progress">
-				<span class="bar"><span class="fill" style:width="{Math.max(3, data.continuing.progress * 100)}%"></span></span>
-				{#if data.continuing.left}<span>{data.continuing.left} min left</span>{/if}
+				<span class="bar"><span class="fill" style:width="{Math.max(3, resumes.progress * 100)}%"></span></span>
+				{#if resumes.left}<span>{resumes.left} min left</span>{/if}
 			</p>
 		{/if}
 		{#if data.type === 'movie' && playTitle && !d.unreleased}
-			<MovieOptions item={{ title: playTitle, type: data.type, year: d.year, tmdb: data.source === 'tmdb' ? data.id : undefined }} {sources} {inCinemas} delay={1500} />
+			<MovieOptions item={{ title: playTitle, type: data.type, year: d.year, tmdb }} {sources} inCinemas={check.inCinemas && check.available === true} delay={1500} />
 		{/if}
 		<SourceChecks {sources} series={data.type === 'tv'} />
 		{#if d.overview}
@@ -366,100 +175,93 @@ const originalOverview = $derived(
 			{#if d.unreleased}
 				<span class="soon">Not out yet</span>
 			{:else}
-				<a
-					bind:this={playButton}
-					class="button primary"
-					data-tv-item
-					data-tv-autofocus
-					href={playHref(playTitle, data.type, d.year, data.continuing?.season, data.continuing?.episode, false, data.source === 'tmdb' ? data.id : undefined)}
-					onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode, tmdb: data.source === 'tmdb' ? data.id : undefined })}
-					onblur={watchWarm.stop}
-				>
+				<a bind:this={playButton} class="button primary" data-tv-item data-tv-autofocus {...from(resumes?.guess ? null : resumes)}>
 					<Icon name="play" filled />
 					{resumeLabel}
 				</a>
 				<!-- Part-way through: this episode (or film) again from its start. Before, the only way was to drag the bar back once it had loaded. -->
-				{#if data.continuing && !data.continuing.newEpisode && data.continuing.progress > 0}
-					<a
-						class="button"
-						data-tv-item
-						href={playHref(playTitle, data.type, d.year, data.continuing.season, data.continuing.episode, true)}
-						onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: data.continuing?.season, episode: data.continuing?.episode })}
-						onblur={watchWarm.stop}>Start over</a
-					>
+				{#if resumes && !resumes.newEpisode && resumes.progress > 0}
+					<a class="button" data-tv-item {...from(resumes, true)}>Start over</a>
 				{/if}
 				{#if data.continuing && data.type === 'tv'}
-					<a
-						class="button"
-						data-tv-item
-						href={playHref(playTitle, data.type, d.year, 1, 1)}
-						onfocus={() => watchWarm.start({ title: playTitle, type: data.type, year: d.year, season: 1, episode: 1 })}
-						onblur={watchWarm.stop}>From S1E1</a
-					>
+					<a class="button" data-tv-item {...from({ season: 1, episode: 1 }, true)}>From S1E1</a>
 				{/if}
 			{/if}
 			<button type="button" class="button" data-tv-item onclick={addToList} disabled={adding}>
-				{inList ? '✓ My List' : adding ? 'Adding…' : '+ My List'}
+				{#if adding}Adding…{:else}<Icon name={inList ? 'check' : 'plus'} /> Want to watch{/if}
 			</button>
 		</div>
 	</div>
 
-	{#if data.show && !d.unreleased}
+	{#if list.show && !d.unreleased}
 		<section class="episodes" onfocusin={() => { down = true; lift = null; }}>
-			{#if seasonsShown.length > 1}
+			{#if list.seasons.length > 1}
 				<div class="seasons" data-tv-row data-tv-strip>
-					{#each seasonsShown as one (one.number)}
-						<button type="button" class="chip" class:on={season === one.number} data-tv-item onclick={() => (season = one.number)}>
-							{one.number === 0 ? (films.length ? 'Specials and Movies' : 'Specials') : `Season ${one.number}`}
+					{#each list.seasons as one (one.number)}
+						<button type="button" class="chip" class:on={list.season === one.number} data-tv-item onclick={() => list.pick(one.number)}>
+							{one.number === 0 ? (list.films.length ? 'Specials and Movies' : 'Specials') : `Season ${one.number}`}
 						</button>
 					{/each}
 				</div>
 			{:else}
 				<h2>Episodes</h2>
 			{/if}
-			{#if seasonEps.length || (season === 0 && films.length)}
+			{#if list.episodes.length || (list.season === 0 && list.films.length)}
 				<!-- Specials: the show's films first, then its own specials, in one row (a new one each tab). -->
-				{#key season}
+				{#key list.season}
 				<div class="eps" data-tv-row data-tv-strip>
-					{#each season === 0 ? films : [] as film (film.id)}
-						<a class="ep" data-tv-item href={playHref(film.title, 'movie', film.year)}>
-							<span class="still">{#if film.backdrop ?? film.poster}<img class:poster={!film.backdrop} src={film.backdrop ?? film.poster} alt="" loading="lazy" />{/if}</span>
+					{#each list.season === 0 ? list.films : [] as film (film.id)}
+						<a
+							class="ep"
+							data-tv-item
+							data-tv-menu={film.completed ? undefined : ''}
+							data-tv-title={film.title}
+							{@attach tvMenu(() => filmMenu(film))}
+							href={playHref(film.title, 'movie', film.year, undefined, undefined, false, `movie:${film.id}`)}
+						>
+							<span class="still">
+								{#if film.backdrop ?? film.poster}<img class:poster={!film.backdrop} src={film.backdrop ?? film.poster} alt="" loading="lazy" />{/if}
+								{#if film.watched}<span class="ep-bar"><span class="ep-fill" style:width="100%"></span></span>{/if}
+							</span>
 							<span class="ep-name" data-no-translate>{film.title}</span>
 							<span class="ep-meta">{film.year ? `Movie · ${film.year}` : 'Movie'}</span>
 						</a>
 					{/each}
-					{#each seasonEps as ep (ep.episode)}
-						{#if aired(ep) && !ep.missing}
+					{#each list.episodes as ep (ep.episode)}
+						{#if list.canPlay(ep)}
 							<a
 								class="ep"
 								data-tv-item
-								href={playHref(episodeTitle, 'tv', d.year, season, ep.episode)}
-								onfocus={() => watchWarm.start({ title: episodeTitle, type: 'tv', year: d.year, season, episode: ep.episode })}
+								data-tv-menu=""
+								data-tv-title={numbered(ep)}
+								{@attach tvMenu(() => episodeMenu(ep))}
+								href={playHref(list.title, 'tv', d.year, list.season, ep.episode, false, list.tmdb)}
+								onfocus={() => watchWarm.start({ title: list.title, type: 'tv', year: d.year, season: list.season, episode: ep.episode, tmdb: list.tmdb })}
 								onblur={watchWarm.stop}
 							>
 								<span class="still">
 									{#if ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
-									{#if marks.has(ep.episode)}<span class="mark">{marks.get(ep.episode) === 'filler' ? 'Filler' : 'Recap'}</span>{/if}
+									{#if list.marks.has(ep.episode)}<span class="mark">{list.marks.get(ep.episode) === 'filler' ? 'Filler' : 'Recap'}</span>{/if}
 									{#if ep.progress > 0}
 										<span class="ep-bar"><span class="ep-fill" style:width="{Math.max(4, ep.progress * 100)}%"></span></span>
 									{/if}
 								</span>
-								<span class="ep-name">{ep.episode}. {ep.name}</span>
+								<span class="ep-name">{numbered(ep)}</span>
 								{#if ep.runtime}<span class="ep-meta">{ep.runtime}m</span>{/if}
 							</a>
 						{:else}
 							<span class="ep later">
 								<span class="still">
 									{#if ep.missing && ep.still}<img src={ep.still} alt="" loading="lazy" />{/if}
-									<span class="airs">{ep.airDate && !aired(ep) ? airsText(ep.airDate) : 'Not available'}</span>
+									<span class="airs">{ep.airDate && !list.aired(ep) ? airsText(ep.airDate) : 'Not available'}</span>
 								</span>
-								<span class="ep-name">{ep.episode}. {ep.name}</span>
+								<span class="ep-name">{numbered(ep)}</span>
 							</span>
 						{/if}
 					{/each}
 				</div>
 				{/key}
-			{:else if loadingEps && !(season === 0 && films.length)}
+			{:else if list.loading && !(list.season === 0 && list.films.length)}
 				<p class="eps-note">Loading episodes…</p>
 			{/if}
 		</section>
@@ -478,7 +280,7 @@ const originalOverview = $derived(
 					<TvCard href="/tv/title/{item.source}/{item.sourceId}" title={item.title} poster={item.posterUrl} note={item.watched ? 'Watched' : item.watching ? 'Watching' : null} showTitle />
 				{/each}
 				{#if moreKept.length > moreShown.length}
-					<button type="button" class="more-tile" data-tv-item onclick={() => (moreExtra += 10)}><span class="tile-face">+</span><span>Show more</span></button>
+					<button type="button" class="more-tile" data-tv-item onclick={() => (moreExtra += 10)}><span class="tile-face"><Icon name="plus" size="1em" /></span><span>Show more</span></button>
 				{/if}
 				{#if more.length}
 					<button type="button" class="more-tile" data-tv-item onclick={toggleWatched}>
@@ -513,14 +315,22 @@ const originalOverview = $derived(
 		opacity: 0.5;
 	}
 
+	/* Whole until just past the picture's left edge (25%, a poster's 62%), or the edge shows as a line; dark enough under the words. */
 	.shade {
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(90deg, var(--paper) 22%, color-mix(in srgb, var(--paper) 60%, transparent) 46%, transparent 82%),
+			linear-gradient(90deg, var(--paper) var(--from, 26%), color-mix(in srgb, var(--paper) 78%, transparent) var(--middle, 52%), transparent 88%),
 			linear-gradient(0deg, var(--paper) 0%, color-mix(in srgb, var(--paper) 45%, transparent) 22%, transparent 50%);
 	}
+	.poster-art + .shade {
+		--from: 63%;
+		--middle: 68%;
+	}
 
+	.as-logo {
+		display: contents;
+	}
 	.title-logo {
 		display: block;
 		max-width: min(36vw, 520px);
@@ -645,7 +455,6 @@ const originalOverview = $derived(
 	.button :global(svg) {
 		width: 1.8vw;
 		height: 1.8vw;
-		fill: currentColor;
 	}
 
 	/* Highlighted: white with dark text, like Netflix's. */

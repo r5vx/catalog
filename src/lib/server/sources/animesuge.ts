@@ -7,6 +7,7 @@ import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
 import { noteNoAnswer } from '../noAnswer';
+import { decodeText } from '../pageText';
 import { looksLikeCheck, noteRefusal, REFUSING_STATUS, sourceFetch } from '../siteRefusals';
 
 const SITE = 'https://animesuge.cz';
@@ -47,8 +48,7 @@ const epCache = new Map<number, { until: number; listing: AnimesugeListing }>();
 const serverCache = new Map<string, { until: number; servers: { sub?: string; dub?: string } }>();
 const streamCache = new Map<string, { until: number; url: string }>();
 
-const unescape = (s: string) =>
-	s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&eacute;/g, 'é').replace(/&[a-z]+;/g, '');
+const readable = (s: string) => decodeText(s).replace(/&[a-z]+;/gi, '');
 
 /** When it last answered: a search it fails while answering others fails by itself ("KONOSUBA" with any second word, 2026-12-15). */
 let answeredAt = 0;
@@ -108,8 +108,8 @@ export async function searchAnimesuge(query: string): Promise<AnimesugeEntry[]> 
 		const typeMatch = meta.match(/\b(TV[ _-]SPECIAL|TV|MOVIE|OVA|OAD|ONA|SPECIALS?)\b/i);
 		items.push({
 			slug,
-			name: unescape(name.trim()),
-			jp: unescape(jp.trim()),
+			name: readable(name.trim()),
+			jp: readable(jp.trim()),
 			type: typeMatch ? typeMatch[1].toUpperCase() : '',
 			year: yearMatch ? Number(yearMatch[1]) : null
 		});
@@ -147,7 +147,7 @@ export async function findAnimesuge(query: string): Promise<AnimesugeEntry[]> {
 		const slug = chunk.match(/href="[^"]*\/anime\/([^"/?#]+)/)?.[1];
 		const [, jp, name] = chunk.match(/data-jp="([^"]*)"[^>]*>\s*([^<]+?)\s*</) ?? [];
 		if (!showId || !slug || !name) return [];
-		return [{ slug, showId, name: unescape(name), jp: unescape(jp.trim()), type: chunk.match(/class="type">\s*([^<]+?)\s*</)?.[1].toUpperCase() ?? '', year: null }];
+		return [{ slug, showId, name: readable(name), jp: readable(jp.trim()), type: chunk.match(/class="type">\s*([^<]+?)\s*</)?.[1].toUpperCase() ?? '', year: null }];
 	});
 	if (items.length) searchCache.set(key, { until: Date.now() + 6 * HOUR, items });
 	else if (looksLikeCheck(html)) noteRefusal('AnimeSuge');

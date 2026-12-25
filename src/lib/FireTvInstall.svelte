@@ -109,7 +109,7 @@
 		<div class="howto">
 			<p><strong>Let this computer in, once, on {label(chosen)}:</strong></p>
 			<ol>
-				<li>Settings → My Fire TV → <em>Developer options</em>. (No Developer options? Open <em>About</em> and press OK on the TV's name seven times.)</li>
+				<li>Open Settings → My Fire TV → <em>Developer options</em>. No Developer options? Press OK on the TV's name in <em>About</em> seven times.</li>
 				<li>Turn on <em>ADB debugging</em>.</li>
 				<li>Press Look again, then Install. The TV asks "Allow USB debugging?": tick <em>Always allow from this computer</em> and press Allow.</li>
 			</ol>

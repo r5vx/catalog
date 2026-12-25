@@ -7,16 +7,20 @@
  *   import { offlineRun, wait } from './offline-run.mjs';
  *   await offlineRun({ library: 'C:/…/copy/library.db', work: 'C:/…/scratch', test: async (page, base) => { … } });
  *
- * Two at once need their own `port` (leave a gap: the server takes the next one too) and `edgePort`.
- * `answers`: [part of an address, what it says][], for a site that's cut off (the first that fits).
- * `page`: eval (JavaScript, its value back), nav, key, click, drag, size, shot, cookie, headers.
+ * Two at once need their own `port` (leave a gap: the server takes the next one too) and `edgePort`; all-tests.mjs
+ * gives each test its own.
+ * `desktop`: the server believes it's inside the desktop app, which never answers; or a function, given each of its messages.
+ * `answers`: [part of an address, what it says][], for a site that's cut off (the first that fits). `first`: a file
+ * loaded in front of the server, for answers that need more than that (browse-fixture.mjs).
+ * `page`: eval (JavaScript, its value back), nav, key, click, drag, size, shot, cookie, headers, change (one of
+ * Catalog's own files on its way to the page).
  * wrapped-test.mjs uses it. Run `npm run build` first (with CATALOG_DB on a throwaway library).
  */
 import { spawn, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -49,10 +53,17 @@ async function drive(port, folder) {
 	let n = 0;
 	const send = (method, params = {}) => new Promise((done) => (waiting.set(++n, done), socket.send(JSON.stringify({ id: n, method, params }))));
 	const problems = [];
+	const changes = [];
 	let line = Promise.resolve();
 	async function picture({ requestId, request }) {
 		const url = new URL(request.url);
-		if (['127.0.0.1', 'localhost'].includes(url.hostname)) return send('Fetch.continueRequest', { requestId });
+		if (['127.0.0.1', 'localhost'].includes(url.hostname)) {
+			const change = changes.find(([part]) => request.url.includes(part))?.[1];
+			if (!change) return send('Fetch.continueRequest', { requestId });
+			const answer = await fetch(request.url);
+			const headers = [{ name: 'content-type', value: answer.headers.get('content-type') ?? '' }, { name: 'cache-control', value: 'no-store' }];
+			return send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: headers, body: Buffer.from(change(await answer.text())).toString('base64') });
+		}
 		// (Originals are several MB: the 1280-pixel copy stands in.)
 		const from = request.url.replace('/t/p/original/', /\.(png|svg)$/.test(url.pathname) ? '/t/p/w500/' : '/t/p/w1280/');
 		const file = join(folder, createHash('sha1').update(from).digest('hex'));
@@ -123,6 +134,8 @@ async function drive(port, folder) {
 		size: (width, height, phone = false) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone }),
 		cookie: (name, value, url) => send('Network.setCookie', { name, value, url }),
 		headers: (headers) => send('Network.setExtraHTTPHeaders', { headers }),
+		/** Files with `part` in their address reach the page as `how` changes their text. */
+		change: (part, how) => changes.push([part, how]),
 		async shot(file) {
 			const { result } = await send('Page.captureScreenshot', { format: 'png' });
 			writeFileSync(file, Buffer.from(result.data, 'base64'));
@@ -131,26 +144,30 @@ async function drive(port, folder) {
 }
 
 /** Starts the server and the hidden browser, runs `test`, and closes both whatever happens. */
-export async function offlineRun({ library, work, test, port = 5297, edgePort = 9444, desktop = false, answers = null }) {
+export async function offlineRun({ library, work, test, port = Number(process.env.CATALOG_TEST_PORT) || 5297, edgePort = Number(process.env.CATALOG_TEST_EDGE_PORT) || 9444, desktop = false, answers = null, first = null }) {
 	const base = `http://127.0.0.1:${port}`;
 	const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-	mkdirSync(join(work, 'pictures'), { recursive: true });
+	const pictures = process.env.CATALOG_TEST_PICTURES ?? join(work, 'pictures');
+	mkdirSync(pictures, { recursive: true });
 	if (answers) writeFileSync(join(work, 'answers.json'), JSON.stringify(answers));
-	const server = spawn(process.execPath, ['--import', import.meta.url, 'build/index.js'], {
+	const server = spawn(process.execPath, ['--import', import.meta.url, ...(first ? ['--import', pathToFileURL(first).href] : []), 'build/index.js'], {
 		cwd: repo,
 		// (`desktop`: it believes it's inside the desktop app, which never answers, on a computer without
 		// Tailscale: with the setting on, it would turn the real one on.)
 		stdio: desktop ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
 		env: { ...process.env, ...(desktop ? { CATALOG_DESKTOP: '1', CATALOG_TAILSCALE: join(work, 'no-tailscale.mjs') } : {}), CATALOG_CUT_OFF: '1', ...(answers ? { CATALOG_ANSWERS: join(work, 'answers.json') } : {}), CATALOG_DB: library, PORT: String(port), HOST: '127.0.0.1', ORIGIN: base, BODY_SIZE_LIMIT: '64M' }
 	});
+	if (typeof desktop === 'function') server.on('message', desktop);
 	const profile = mkdtempSync(join(work, 'edge-'));
 	const edge = spawn(EDGE.find(existsSync), ['--headless=new', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${edgePort}`, `--user-data-dir=${profile}`, '--no-first-run', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-extensions', 'about:blank'], { stdio: 'ignore' });
 	try {
-		for (let i = 0; i < 120; i++) {
-			if (await fetch(`${base}/api/diagnostics`).then((r) => r.ok).catch(() => false)) break;
+		// (Two seconds as a rule; the first start after a build, on a busy PC, has taken over 30.)
+		const up = () => fetch(`${base}/api/diagnostics`).then((r) => r.ok).catch(() => false);
+		for (let i = 0; !(await up()); i++) {
+			if (i > 360 || server.exitCode !== null) throw new Error(`Catalog didn't start on ${base}`);
 			await wait(250);
 		}
-		await test(await drive(edgePort, join(work, 'pictures')), base);
+		await test(await drive(edgePort, pictures), base);
 	} finally {
 		server.kill();
 		edge.kill();

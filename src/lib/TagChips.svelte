@@ -44,11 +44,11 @@
 			{#each sorted as tag, i (`${tag.name}:${tag.kind}:${i}`)}
 				<li>
 					{#if tag.id}
-						<a class="chip {tag.kind}" href="/?tag={tag.id}" title="Everything tagged {tag.name}">
-							{tag.name}
+						<a class="chip {tag.kind}" href="/?tag={tag.id}" title={tag.kind === 'genre' ? `Everything tagged ${tag.name}` : `Everything else with ${tag.name}`}>
+							<span data-no-translate={tag.kind === 'genre' ? undefined : ''}>{tag.name}</span>
 						</a>
 					{:else}
-						<span class="chip {tag.kind}">{tag.name}</span>
+						<span class="chip {tag.kind}" data-no-translate={tag.kind === 'genre' ? undefined : ''}>{tag.name}</span>
 					{/if}
 				</li>
 			{/each}

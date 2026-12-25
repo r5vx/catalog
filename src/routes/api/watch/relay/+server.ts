@@ -8,7 +8,7 @@ import { HIANIME_HEADERS } from '$lib/server/sources/hianime';
 import { VIDFAST_HEADERS } from '$lib/server/sources/vidfast';
 import { forgetRivePlaylist, RIVE_HEADERS } from '$lib/server/sources/rive';
 import { VIXSRC_HEADERS } from '$lib/server/sources/vixsrc';
-import { forgetHydrahdPlaylist, HYDRAHD_HEADERS, hydrahdHeadersFor, shareHydrahdHeaders } from '$lib/server/sources/hydrahd';
+import { forgetHydrahdPlaylist, hydrahdHeadersFor, shareHydrahdHeaders } from '$lib/server/sources/hydrahd';
 import { NFB_HEADERS } from '$lib/server/sources/nfb';
 import { ARTE_HEADERS } from '$lib/server/sources/arte';
 import { ANIPM_HEADERS, activeAnipmSite } from '$lib/server/sources/anipm';
@@ -263,7 +263,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 			}
 		}
 	} catch {
-		return error(502, 'The video server did not answer');
+		return error(502, "The video server didn't answer");
 	}
 	// Only invalidate a matching root playlist. A delayed error from an old
 	// player must not clear a newer link for the same episode.

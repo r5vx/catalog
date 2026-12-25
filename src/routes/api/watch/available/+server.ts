@@ -1,4 +1,4 @@
-import { appleMobile, catalogDesktop } from '$lib/youtubeDevice';
+import { catalogDesktop, opensYouTube } from '$lib/youtubeDevice';
 import { json, type RequestEvent } from '@sveltejs/kit';
 import { selectedTmdbId } from '$lib/watchType';
 import { sourceHasNot } from '$lib/server/sourceAnswers';
@@ -21,7 +21,7 @@ export async function GET({ url, request }: RequestEvent) {
 		const tmdb = id ? `${type}:${id}` : '';
 		const answer = availabilityNow(title, type, year, id, url.searchParams.get('opening') === '1');
 		const ua = request.headers.get('user-agent') ?? '';
-		const canOpen = catalogDesktop(ua) || appleMobile(ua) || url.searchParams.get('handoff') === '1';
+		const canOpen = catalogDesktop(ua) || opensYouTube(ua);
 		if (!answer.sources.length) return json(answer);
 		const sources = answer.sources.filter(s => (!s.tmdb || !tmdb || s.tmdb === tmdb) && (s.name !== 'YouTube' || canOpen)).map(s => {
 			if (id && s.state === 'yes' && (s.name === 'Movy' || s.name === '7Movies') && sourceHasNot(s.name, { type: type === 'tv' ? 'tv' : 'movie', id, season: 1, episode: 1 })) return { ...s, state: 'no' as const };

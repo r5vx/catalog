@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
-	import { readableLogo } from '$lib/readableLogo';
+	import { brokenLogos, readableLogo } from '$lib/readableLogo';
 	/**
 	 * Catalog Wrapped ($lib/wrapped.ts): the year as a show of full-screen slides, made of the posters
 	 * and wide pictures of what was watched. It moves on by itself: a click, tap or arrow goes on or
@@ -20,7 +20,8 @@
 	import { isTv, tvPlayer } from '$lib/tv';
 	import { drawCard, saveCard } from '$lib/wrapped/card';
 	import { appear, countUp, drift, grow, loop, rise, yearOpens } from '$lib/wrapped/motion';
-	import { hourName, monthName, shortDay, spread, weekdayAt, weekdayName, type WrappedArt, type WrappedTitle } from '$lib/wrapped';
+	import { shortDay, weekday } from '$lib/dates';
+	import { hourName, monthName, spread, weekdayAt, type WrappedArt, type WrappedTitle } from '$lib/wrapped';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -334,12 +335,13 @@
 					</div>
 				{:else if slide === 'show'}
 					{@const [first, ...others] = w.mostWatched}
+					{@const logo = art[first.key]?.logo}
 					{@render backdrop('show')}
 					<div class="veil side"></div>
 					<div class="words">
 						<p class="over" {@attach rise(150)}>Most watched</p>
-						{#if art[first.key]?.logo}
-							<img class="logo" src={art[first.key].logo} alt={first.title} draggable="false" data-logo-wait use:readableLogo={{ src: art[first.key].logo, over: 'dark' }} {@attach rise(300)} />
+						{#if logo && !brokenLogos.has(logo)}
+							<img class="logo" src={logo} alt={first.title} draggable="false" data-logo-wait use:readableLogo={{ src: logo, over: 'dark' }} {@attach rise(300)} />
 						{:else}
 							<h2 class="big-title" data-no-translate {@attach rise(300)}>{first.title}</h2>
 						{/if}
@@ -427,7 +429,7 @@
 					<div class="words">
 						<p class="over" {@attach rise(150)}>Biggest day</p>
 						<h2 class="big-title" {@attach rise(300)}>{shortDay(w.biggest.day)}</h2>
-						<p class="sub" {@attach rise(450)}><span class="strong">{runtime(w.biggest.minutes)}</span><span>{weekdayName(w.biggest.day)}</span></p>
+						<p class="sub" {@attach rise(450)}><span class="strong">{runtime(w.biggest.minutes)}</span><span>{weekday(w.biggest.day)}</span></p>
 						<ul class="day-titles">
 							{#each w.biggest.titles as title, i (title.key)}
 								<li {@attach rise(650 + i * 130)}>

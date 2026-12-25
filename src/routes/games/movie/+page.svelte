@@ -52,7 +52,7 @@
 			suggestions = (found ?? []).filter((film) => !guessed.has(film.id));
 			if (!found) searchStatus = 'Movie search unavailable. Check TMDB in Settings.';
 			else if (suggestions.length) searchStatus = '';
-			else searchStatus = found.length ? 'Already guessed.' : 'No matching films.';
+			else searchStatus = found.length ? 'Already guessed.' : 'No matching movies.';
 		},
 		200
 	);
@@ -148,7 +148,7 @@
 			if (next && 'waiting' in next) await new Promise((resolve) => setTimeout(resolve, 1000));
 		} while (!signal.aborted && request === roundRequest && next && 'waiting' in next);
 		if (request !== roundRequest) return;
-		if (signal.aborted) problem = 'Still looking for a film. Try again.';
+		if (signal.aborted) problem = 'Still looking for a movie. Try again.';
 		else {
 			take(next && !('waiting' in next) ? next : null);
 			showLeader = Boolean(next && !('waiting' in next) && !('empty' in next) && !next.play.done);
@@ -278,7 +278,7 @@
 	});
 
 	const pageOf = (id: number) => withBack(`/title/tmdb/movie:${id}`, endless ? '/games/movie' : '/games/movie?m=daily');
-	const verdictText = $derived(play.won ? (play.tries.length ? `Got it on frame ${play.tries.length + 1}` : 'First frame') : 'The film was');
+	const verdictText = $derived(play.won ? (play.tries.length ? `Got it on frame ${play.tries.length + 1}` : 'First frame') : 'The movie was');
 	const mostByFrame = $derived(Math.max(1, ...(round?.stats?.byFrame ?? [])));
 </script>
 
@@ -298,11 +298,11 @@
 
 		<div class="pickers">
 			<div class="seg" role="group" aria-label="Mode">
-				<button type="button" class:active={!endless} onclick={() => changeMode('daily')}>Today’s film</button>
+				<button type="button" class:active={!endless} onclick={() => changeMode('daily')}>Today’s movie</button>
 				<button type="button" class:active={endless} onclick={() => changeMode('endless')}>Endless</button>
 			</div>
 			{#if endless}
-				<div class="seg" role="group" aria-label="Films">
+				<div class="seg" role="group" aria-label="Movies">
 					{#each data.levels as option (option.value)}
 						<button type="button" class:active={level === option.value} onclick={() => changeLevel(option.value)}>{option.label}</button>
 					{/each}
@@ -329,7 +329,7 @@
 
 			{#if empty || (!round && problem && !loading)}
 				<div class="intro">
-					{#if !problem}<p class="note">No film ready right now.</p>{/if}
+					{#if !problem}<p class="note">No movie ready right now.</p>{/if}
 					<button type="button" class="start" disabled={loading} onclick={() => endless ? nextRound() : loadToday()}>Try again</button>
 				</div>
 			{:else if !round}
@@ -344,7 +344,7 @@
 				<div class="screen">
 					{#key frameSrc}
 						{#if frameSrc && !frameBroken}
-							<img class="frame" src={frameSrc} width="320" height="180" alt="Frame {shown + 1} of the film" onload={(event) => event.currentTarget.classList.add('projected')} onerror={frameError} />
+							<img class="frame" src={frameSrc} width="320" height="180" alt="Frame {shown + 1} of the movie" onload={(event) => event.currentTarget.classList.add('projected')} onerror={frameError} />
 							<div class="projector-light" aria-hidden="true"></div>
 							<div class="light-leak" aria-hidden="true"></div>
 							{#if showLeader}
@@ -375,14 +375,14 @@
 							onclick={() => (shown = i)}>{String(i + 1).padStart(2, '0')}</button>
 					{/each}
 				</div>
-				<p class="credit">Frames from {round.frameCredit ?? 'Film Grab'} · Films from TMDB</p>
+				<p class="credit">Frames from {round.frameCredit ?? 'Film Grab'} · Movies from TMDB</p>
 				</div>
 
 				<div class="arcade-panel arcade-console">
 				{#if !play.done}
 					<div class="guess-row">
 						<div class="guess">
-							<label class="arcade-field" for="film-guess">Film title</label>
+							<label class="arcade-field" for="film-guess">Movie title</label>
 							<input
 								id="film-guess"
 								bind:this={guessEl}
@@ -455,13 +455,13 @@
 							<p class="facts">{[round.answer.collection, round.answer.year, round.answer.director ? `Directed by ${round.answer.director}` : ''].filter(Boolean).join(' · ')}</p>
 							<div class="answer-actions">
 								{#if endless}
-									<button type="button" class="next" disabled={loading} onclick={() => nextRound(true)}>{loading ? 'Finding a film…' : 'Next'}</button>
+									<button type="button" class="next" disabled={loading} onclick={() => nextRound(true)}>{loading ? 'Finding a movie…' : 'Next'}</button>
 								{:else}
 									<button type="button" class="next" onclick={() => changeMode('endless')}>Play Endless</button>
 								{/if}
 								<a class="open-title" href={pageOf(round.answer.id)}>Open</a>
 							</div>
-							{#if !endless && nextAt}<p class="reset tabular">Next film in {nextText} <span>· midnight ET</span></p>{/if}
+							{#if !endless && nextAt}<p class="reset tabular">Next movie in {nextText} <span>· midnight ET</span></p>{/if}
 						</div>
 					</div>
 
@@ -806,8 +806,6 @@
 	}
 	.arcade-media .frame-btn { width: auto; border-radius: var(--arcade-slot); font-family: var(--arcade-mono); }
 	.arcade-media .frame-btn.current { background: var(--ff-hot); color: var(--arcade-tone-ink); border-color: var(--ff-hot); outline: none; }
-	.arcade-media .frame-count { right: 23px; bottom: 13px; color: var(--ff-hot); font: 700 .72rem var(--arcade-mono); letter-spacing: .12em; }
-
 	.frame-buttons {
 		padding-block: 6px;
 		border-block: 2px dotted var(--rule-firm);

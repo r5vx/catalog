@@ -12,6 +12,204 @@ without both.
 
 ## Unreleased
 
+## 4.19.1 — 2026-12-24 — A big round of fixes
+
+### New
+
+- **Theme:** Clown, a red and cream big top with a grinning clown in a ring of lights. His eyes follow your mouse.
+- **Undo:** For ten seconds after you remove a title or a manga from your library.
+- **Title pages:** Mark an episode, or everything up to it, as watched: right-click it, or use its menu on a phone or a TV.
+- **Home:** Every card has a ⋯ menu, on phones too, and titles that aren't in your library have Mark completed and View details in it.
+- **Player keys:** C turns subtitles on and off, J and L go back and forward 10 seconds.
+- **Manga:** Webtoons open as one long strip by themselves.
+- **Replays:** The ones from official channels play on TVs and the Roku, keep your place, and show in Recently watched and Continue watching.
+
+### Improved
+
+- **Player**
+  - The phone player keeps its top bar on one line, keeps the episode list closed by default on a narrow screen, and turns Android to landscape while a video plays.
+  - Every episode plays the sharpest copy in the language you picked for the show, until you pick another one. The Roku does the same.
+  - Picking a copy that isn't the sharpest keeps its source for the next episodes.
+  - Your speed stays on for the next episode, another copy and the mini player.
+  - Space and the arrow keys work right after you use a slider.
+  - You can jump anywhere in a YouTube video, also before that part has loaded.
+- **Subtitles**
+  - Your subtitle language is looked for by itself, so popular movies have it far more often. Anime starts with it when there is one, not always in English.
+  - The language you pick stays for the next episodes.
+  - MicroDVD files work, and a subtitle file of your own that can't be read says so.
+- **Continue watching:** Episodes you mark as watched by hand move the show on to the next one, on your other computers too.
+- **Profiles on phones:** Add and Import fill each person's own library, with their own counts, sorting, manga and watch list ticks.
+- **Live TV**
+  - Each game is listed once, with every site's channels in it, and many more channels say which country they're from.
+  - College football and basketball, pay-per-view fights and TheTVApp's big fights are listed, with scores and pictures for more games.
+  - Games say overtime and Just ended, and 24/7 channels have moved to Channels.
+  - Every game has a ⋯ menu, on phones too.
+  - Search works in your language and without accents.
+  - StreamFree and OnDemand can be turned off in Settings → Sources.
+  - The 18+ placeholder channels one site lists are left out of Channels, search and the TV and Roku lists.
+- **Replays**
+  - Soccer matches show their day, and the newest stand at the top.
+  - Search works without accents.
+  - One left halfway can still be continued after it has left the list.
+- **Watching together**
+  - The sleep timer shows for everyone who's online.
+  - A Join or Watch along that can't work says why.
+  - When a friend looks at another page, the others hear why it stopped, and they're back in step when they return.
+  - Join works in the mini player, and opening or closing it no longer pauses the others or ends the room.
+- **Messages:** Press Enter, or click a message, to answer whoever just wrote to you, also during a movie.
+- **Comments:** Delete asks first, and spoilers from other websites stay hidden until you click them.
+- **Friends' profiles**
+  - A friend's song plays on your phone, instead of out of the computer.
+  - Someone reading a manga is shown as reading it.
+  - Remove friend asks first.
+- **Manga**
+  - In the reader, full screen keeps the page arrows and progress bar, zoomed pages keep both page arrows, and arrow keys turn pages straight after a chapter link.
+  - Chapters from MangaDot can be downloaded, more than 25 at a time, and a download says when pages are missing.
+  - A long strip opens again on the page you left, and the last page marks the chapter as read.
+  - A chapter saved as one long picture stays sharp.
+  - A big manga library opens faster.
+- **Speed:** Pages open faster. The player is only loaded when you watch something.
+- **Look:** Real icons instead of typed arrows, ticks and stars.
+- **Languages**
+  - Every line is translated, and dates, countries and awards follow the language you picked.
+  - The right-click menu, Catalog's own questions, the YouTube window, messages from the friends server and the phone's offline page are in your language too.
+  - Words with the wrong meaning are corrected in all 12 languages, and messages call every button by the name on it.
+  - Names of titles and people stay as they are, even when they're also a word.
+  - Descriptions on your library's title pages are in your language too.
+- **Roku:** Its settings, buttons and messages are in your language, and subtitles start in the language you picked for them.
+- **TV**
+  - Back returns to the title you opened, on every page.
+  - A show opens on its latest season once the episodes are out, and "Watched" lists caught-up and rewatched shows too, on a Roku as well.
+  - The Live TV schedule renews itself.
+- **Messages from Catalog:** Clearer words when something won't play, and in Settings.
+- **Phones and tablets:** Tidier headers, tabs and cards, and every title page has the same top.
+- **Title pages:** Copy title is in the right-click menu at the top of every one.
+- **Search:** Going back keeps what you searched for, and "/" goes to the library's search box.
+- **Browse:** Random starts with the genre you're filtering by.
+- **Settings:** The last plain browser dropdowns match the rest of Catalog.
+- **Friends' files:** They open in the library's Friends tab, with more ways to sort them. A single one opens by itself.
+- **Manga on phones and tablets:** Chapters download to the device itself unless you pick the computer's folder. Chapters kept on a phone are listed in Downloads, where you can remove them.
+- **Downloads**
+  - Download on a title's page gets the language you watch the show in, with subtitles in yours. An anime's official subtitles come along too.
+  - Copies that can only be watched, like YouTube's, are no longer offered.
+  - Watched episodes say when they're deleted, and Delete on a phone asks first.
+- **Storage:** YouTube videos and torrents are listed, and count toward the limit.
+- **Want to watch** is called that in every menu, on the TV too. Some said watchlist, which is another page.
+
+### Fixed
+
+- **Safety**
+  - Other websites and devices can't change or read more of Catalog than they should. Setting a PIN is still a good idea on a shared Wi-Fi.
+  - A full backup with locked notes in it asks for your PIN, and other devices need the current PIN to change it.
+  - Notes stay with the owner's profile: family members' phones and TVs no longer show the Notes tab or can open or export Notes. Locked pages still ask for the PIN, PDF exports use your own list, and removing the PIN unlocks locked pages.
+- **Sources**
+  - Rive copies play again instead of failing with a demuxer error, and AniPM and AnimeSuge skip subtitle playlists and find their video.
+  - Live TV uses Chrome's user-agent and follows DaddyLive's moved player, so NFL Network and other channels play and seek again.
+  - OnDemand live channels whose pieces come as a tiny PNG cover over MPEG-TS packets play again (NFL Network).
+- **Player**
+  - A picture that freezes while it should be playing is nudged or rebuilt within a few seconds, even when the browser doesn't say it is waiting.
+  - YouTube copies start again: YouTube shows some computers another first page. One you've left stops downloading, and a resumed video opens at your place instead of starting from the beginning.
+  - Anime starts in Japanese again instead of the English dub, and each show remembers the language you pick for it.
+  - A show opens on the source you left it on, not always on Showbox.
+  - Default captions: "Always on" turns them on for everything, as it says.
+  - Subtitles no longer start by themselves in the English dub of an anime.
+  - Auto-play: the next episode starts by itself again after one plays to its very end. It stood still at 0:00.
+  - A show you haven't played in Catalog yet opens at the episode your library says you're on, not at the first.
+  - Watching a show again, Continue watching and Watch stay at the episode you're on.
+  - Watch starts a finished show at its first episode, not on a special.
+  - Picking an episode you've already seen plays that one, not the next, and the next one no longer shows as watched for a moment.
+  - After the next episode starts by itself, Back and Now playing go to that one.
+  - With 4K as the default quality, a weak movie gets a sharper copy again, also while you're online.
+  - Add to library puts a show down as Watching, at the episode you're on, not as Completed.
+  - A movie you finish while the connection is down is marked as watched later.
+  - Fast-forward stops when another episode starts.
+  - Changing a note's title on another device is kept in its version history.
+  - Downloads pick each show's language from the title itself, and a resume sent through another copy keeps its place.
+- **Library**
+  - Finishing a show again counts, however you end it, and one that's still coming out goes back to Caught up.
+  - Two titles with the same name each keep their own picture, status and new episodes.
+  - Escape closes every right-click menu.
+- **Watching together**
+  - A friend's pause stays a pause, and yours reaches them, also after a lost connection.
+  - Joining while your video still loads no longer throws everyone back to where you had left it.
+  - The video no longer jumps back every few seconds when someone plays it faster.
+  - A new room starts with an empty chat, and ends when everyone has gone.
+- **Messages:** Older ones stay when a new one comes in, and a slow server no longer reads as "No friends yet".
+- **Comments and Recommend**
+  - A comment that couldn't be posted says why and stays in the box, and what you were writing stays with its title.
+  - Votes and Delete always reach the right comment.
+  - "From the web" shows reviews of this title only.
+  - Recommend works for the next title too, and says why when it can't send.
+- **Friends' profiles**
+  - A friend's song no longer starts over when the page renews itself or you give them a nickname, and its volume stays at 0 when you put it there.
+  - Songs of friends stay ready for everyone in the house, not only for whoever looked last.
+  - Only Save saves your profile: Enter in a box no longer does, and Cancel stops a song you were trying.
+  - What you change on your profile on one computer stays changed on the others: a new page background shows there, and Edit profile no longer puts an older look back.
+  - A nickname begun for one friend no longer turns up on the next one's page.
+  - The page of someone who's no longer a friend closes.
+  - A friend's library says when the server couldn't be reached, instead of "Nothing shared yet".
+- **Home**
+  - What friends sent you stays there when their server doesn't answer.
+  - This week's anime is there right after midnight too.
+  - Continue watching stays hidden after you dismiss it, and comes back if the list brings it back.
+  - On a family profile, More like this no longer offers a View entry link that only reloads the title.
+- **Settings → Playback:** It shows what the player really does, and changing one setting no longer turns on another.
+- **Saving:** When a change can't be saved, Catalog says so and puts it back.
+- **Notes**
+  - A page open on two devices no longer loses what the other one wrote: it's in the version history.
+  - A picture that can't be added says so, and several can be dropped in at once.
+- **Browse:** Picking a genre after scrolling down shows only that genre, and Escape closes the heading style menu again.
+- **Messages:** A message box left open when a room ends no longer addresses the empty room or silently drops what you type.
+- **Adding titles**
+  - The Add page no longer comes up empty when the next search has nothing of the kind you picked.
+  - Another movie with the same name and year no longer counts as the one you have.
+  - Titles added from someone's page come with their description, and ones that aren't out yet go to Want to watch.
+- **Family profiles**
+  - Adding something you've finished to Want to watch no longer undoes it, and what you start watching moves to Watching.
+  - Choosing someone else on a phone or TV no longer leaves the last person's messages on the screen.
+- **Live TV**
+  - American games are no longer hidden from the USA list.
+  - Long games stay listed until they're over, and finished ones leave Recently watched.
+  - The sports you pick stay picked.
+  - The computer only listens to a game while captions are on.
+- **Replays**
+  - The newest ones no longer vanish for an hour when a site is slow.
+  - Two with the same name keep their own places, and one that won't start has Try again.
+- **Manga**
+  - Pages no longer come up empty after AniList was busy.
+  - Upcoming, and tags to leave out, work in Browse.
+  - Escape leaves full screen, and changing the status on Details no longer takes you back to Chapters.
+- **Pictures:** One that's too large or of the wrong kind says so, for posters, backgrounds and logos.
+- **Right-click menus:** Setting Home or Library as the start page and switching to the sidebar work.
+- **Showbox sign-in:** Removing it sticks, a friend's key you pasted stays, and a key is checked when you paste it.
+- **Online:** Turning off "Show friends my library" works even when the connection was down, and a switch that couldn't be saved says so.
+- **Closing Catalog:** Your place in a video and the last words of a note are kept when you close the window.
+- **Phones and tablets**
+  - Tapping the corner of a poster no longer removes, completes or adds the title.
+  - Copy buttons work.
+- **Roku**
+  - A replay keeps its own place even when two games share a title.
+  - The menu opens in every language.
+  - The Source menu lists every source right away.
+  - A replay that won't play says why, in your language.
+- **Watched offline on a phone:** It no longer replaces a newer place from another screen.
+- **YouTube:** The wall of pictures shows new videos again.
+- **Downloads:** One that's refused says why, and subtitles have real apostrophes instead of codes.
+- **Manga kept on a phone:** Chapters of a series with a long name no longer replace each other, and a page that didn't download is no longer left out without a word.
+- **Friends' files:** One that can't be added says so.
+- **Export:** On someone else's profile it holds their own list.
+- **Titles without a poster** show their name.
+- **Title pages**
+  - A movie opened from Browse shows its own reviews, not a TV show's.
+  - What you just watched or marked shows at once.
+  - The number of episodes left is right, and a show that has ended no longer says it's still running.
+  - Playing or marking a special does only that one.
+  - Source names have their spaces back.
+  - Watch and Download are always for the title you're looking at.
+- **People's pages:** Remakes and sequels no longer count as the movie you have, and only what you've watched is counted.
+- **Cast lists:** Shows that listed actors who aren't in them get the right cast back.
+- **Pictures that can't be loaded** no longer show a broken sign.
+
 ## 4.19.0 — 2026-12-22 — A new look, YouTube picture in picture and sources that play again
 
 ### New

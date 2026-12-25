@@ -289,14 +289,6 @@ export function electronSyncCookies(): Promise<CookieSyncResult> {
 }
 
 /**
- * Opens a page out of sight in the "sources" session (muted, pop-ups blocked), waits for the
- * page's own lookup whose address contains `answerFrom`, and hands back what it answered.
- * The page is closed as soon as it has. Desktop app only.
- *
- * `status` 403 means the site wants its human check first. With `visible`, its page is shown
- * so the owner can pass it, and this waits (up to three minutes) for the lookup to go through.
- */
-/**
  * movy.sx's video playlist for a page of its (electron/main.cjs opens it out of sight and notes
  * what its player asks for). `url` is empty when none came (it hasn't got it, or took too long).
  *
@@ -338,6 +330,14 @@ export function electronMovyFind(
 	});
 }
 
+/**
+ * Opens a page out of sight in the "sources" session (muted, pop-ups blocked), waits for the
+ * page's own lookup whose address contains `answerFrom`, and hands back what it answered.
+ * The page is closed as soon as it has. Desktop app only.
+ *
+ * `status` 403 means the site wants its human check first. With `visible`, its page is shown
+ * so the owner can pass it, and this waits (up to three minutes) for the lookup to go through.
+ */
 export function electronPageAnswer(
 	pageUrl: string,
 	answerFrom: string,

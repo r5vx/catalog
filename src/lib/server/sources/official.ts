@@ -10,13 +10,12 @@ import { cachedListing } from './videoListing';
 
 export interface OfficialWork {
 	videoId: string; title: string; type: string; channel: string; uploadTitle: string;
-	collectionOnly?: boolean; desktopVerified?: boolean;
+	collectionOnly?: boolean;
 	/** What it's spoken in, when not English: the player's Sources list says so. */
 	language?: string;
 	year?: number | null; season?: number | null; episode?: number | null; episodeTitle?: string | null; tmdbId?: number; tmdbEpisodeId?: number; playlistId?: string | null;
 }
 export const works: OfficialWork[] = [...inventory, ...filmRise, ...studio, ...world];
-const byId = new Map(works.map(w => [w.videoId, w]));
 const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 const releaseKey = (title: string, year: string | number, type: string) => JSON.stringify([clean(title), Number(year), type]);
 const releases = new Map<string, OfficialWork[]>();
@@ -145,27 +144,6 @@ export async function publisherMatches(title: string, year: string | number, typ
 	}
 	const matches = await job;
 	return expected ? matches.filter(w => w.tmdb === expected) : matches;
-}
-export async function scopedPublisher(id: string, params: URLSearchParams) {
-	const w = byId.get(id);
-	const scope = params.get('scope') || '';
-	if (!w?.year || !/^(movie|tv):[1-9]\d*$/.test(scope)) return;
-	return (await publisherMatches(w.title, w.year, scope.split(':')[0], scope)).find(m => m.videoId === id && String(m.season) === params.get('s') && String(m.episode) === params.get('e'));
-}
-// Decoder-checked at audit time, or confirmed by the native player's playing event on this host.
-const proofKey = 'official-native-playback-v1';
-let confirmed: Set<string> | null = null;
-function confirmations() {
-	if (!confirmed) {
-		const ids = getOrderCache(proofKey)?.value;
-		confirmed = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && byId.has(id)) : []);
-	}
-	return confirmed;
-}
-export const nativeConfirmed = (w: OfficialWork) => Boolean(w.desktopVerified) || confirmations().has(w.videoId);
-export const nativeRevision = () => confirmations().size;
-export function confirmNative(w: OfficialWork) {
-	if (!nativeConfirmed(w)) saveOrderCache(proofKey, [...confirmations().add(w.videoId)], Date.now());
 }
 // Stable across inventory edits; well outside the existing synthetic file-id range.
 export function officialFile(w: OfficialWork): FileOption {

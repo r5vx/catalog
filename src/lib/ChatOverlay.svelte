@@ -1,22 +1,25 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { askOnce } from '$lib/askOnce';
+	import { isHelperPage } from '$lib/helperPages';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '$lib/Avatar.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { chat, startChat, sendMessage, openChat, markRead, chatNoticeClick, setChatQuiet, inviteRoom, type Message } from '$lib/chat.svelte';
-	import { together, joinRoom, leaveRoom, rejoinKeptRoom, type RoomState } from '$lib/watchTogether.svelte';
-	import { watchHref, wantToWatch } from '$lib/friendLinks';
+	import { together, inCompany, leaveRoom, rejoinKeptRoom, type RoomState } from '$lib/watchTogether.svelte';
+	import { enterRoom, watchHref, wantToWatch } from '$lib/friendLinks';
 	import { noticeRead, notices, noticeSays, type Notice } from '$lib/notices.svelte';
 	import { isTv } from '$lib/tv';
+	import { save } from '$lib/save.svelte';
 
 	/**
 	 * The corner of the screen, bottom right, over every page and the player (moved into the
 	 * full-screen player when it's full screen): new messages for a few seconds on a see-through
-	 * background, the box to type one (Enter opens it, Escape or a click anywhere else closes it;
-	 * solid, not see-through, since 2026-11-15), and the room's "Ann
+	 * background, the box to type one (Enter or a click on a message opens it, Escape or a click anywhere
+	 * else closes it; solid, not see-through, since 2026-11-15), and the room's "Ann
 	 * started Inception" with Join (owner, 2026-11-15: "a popup when someone in the group starts a
 	 * movie").
 	 */
@@ -28,8 +31,6 @@
 	let friendsAskedAt = 0;
 	/** Each friend's conversation and unread count (asked as the box opens), for the row of people. */
 	let threads = $state<Thread[]>([]);
-	/** Earlier whispers with the friend the box is open to (from before this screen opened). */
-	let earlier = $state<{ id: string; messages: Message[] }>({ id: '', messages: [] });
 	let typed = $state('');
 	let sending = $state(false);
 	let problem = $state('');
@@ -43,17 +44,11 @@
 	let answered = $state('');
 
 	const onPlayer = $derived(page.url.pathname === '/watch');
-	const hidden = $derived(/^\/(tv|login|welcome|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname));
+	/** The mini player's window: it stays on the player. */
+	const mini = $derived(onPlayer && page.url.searchParams.get('mini') === '1');
+	const hidden = $derived(isHelperPage(page.url.pathname) || /^\/(tv|login|welcome)(\/|$)/.test(page.url.pathname));
 	const offerKey = (state: RoomState) => `${state.title}|${state.season}|${state.episode}|${state.at}`;
 	const offer = $derived(together.offer && offerKey(together.offer) !== answered ? together.offer : null);
-
-	/** What the box shows above where you type: the room's lines, or the whispers with that friend. */
-	const lines = $derived.by(() => {
-		if (chat.to === 'room') return chat.room.slice(-8);
-		const here = chat.whispers.filter((m) => m.from === chat.to || m.to === chat.to);
-		const before = earlier.id === chat.to ? earlier.messages.filter((m) => !here.some((one) => one.id === m.id)) : [];
-		return [...before, ...here].sort((a, b) => a.id - b.id).slice(-8);
-	});
 
 	/**
 	 * The people row at the top of the box (owner, 2026-11-18: pressing Tab through every friend to
@@ -66,8 +61,12 @@
 			.slice(0, 6)
 	);
 
+	/** What pops up: not what they're reading already, in the conversation on the Messages page. */
+	const reading = $derived(page.url.pathname === '/messages' ? page.url.searchParams.get('with') : null);
+	const popped = $derived(chat.shown.filter((one) => one.room || one.from !== reading));
+
 	/** No chat button with nobody to talk to (owner, 2026-11-18), inside the manga reader, or when turned off (default) in Settings → Online. */
-	const showButton = $derived(chat.button && !page.url.searchParams.has('chapter') && (chat.friends !== 0 || Boolean(together.code)));
+	const showButton = $derived(chat.button && !page.url.searchParams.has('chapter') && (chat.friends !== 0 || inCompany()));
 
 	onMount(() => {
 		tv = isTv();
@@ -108,13 +107,14 @@
 		void tick().then(() => inputEl?.focus());
 	});
 
-	// The box is open to a friend: their earlier whispers, and the new ones marked read.
+	// Another friend picked: what they said is read.
 	$effect(() => {
-		const id = chat.to;
-		if (!chat.open || !id || id === 'room') return;
-		// (Untracked: the loader reads and writes `earlier` before its first await, which made this
-		// effect run itself again and again.)
-		untrack(() => void loadEarlier(id));
+		if (chat.to) untrack(() => void readAll());
+	});
+
+	// A whisper while the box is open: read when it's from them, else counted beside who sent it.
+	$effect(() => {
+		if (chat.heard) untrack(() => chat.open && void loadThreads());
 	});
 
 	// A click anywhere but the box (or its button) closes it (owner, 2026-11-15). What was typed stays.
@@ -151,38 +151,41 @@
 		if (!answer) return;
 		threads = answer.threads ?? [];
 		if (typeof answer.unread === 'number') chat.unread = answer.unread;
+		await readAll();
 	}
 
-	async function loadEarlier(id: string) {
-		if (earlier.id !== id) earlier = { id, messages: [] };
-		const answer = await fetch(`/api/online/c/messages/with/${id}`)
-			.then((r) => (r.ok ? r.json() : null))
-			.catch(() => null);
-		if (!answer || chat.to !== id) return;
-		earlier = { id, messages: (answer.messages ?? []).slice(-8) };
-		const newest = [...earlier.messages, ...chat.whispers].filter((m) => m.from === id).reduce((top, m) => Math.max(top, m.id), 0);
-		if (newest && threads.find((one) => one.id === id)?.unread !== 0) {
-			await markRead(id, newest);
-			threads = threads.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
-		}
+	/** Everything the friend the box is open to said is read. */
+	async function readAll() {
+		const id = chat.to;
+		if (!chat.open || !threads.find((one) => one.id === id)?.unread) return;
+		threads = threads.map((one) => (one.id === id ? { ...one, unread: 0 } : one));
+		await markRead(id);
 	}
 
-	/** The box opens: to the room when in one, else to whoever whispered last, else the first friend. */
+	const sender = (message: Message): Friend | 'room' => (message.room ? 'room' : { id: message.from, name: message.name, avatar: message.avatar });
+
+	/**
+	 * The box opens: to who sent the message in the corner, else to who sent the newest unread one, else to whom
+	 * it was open last; the first time to the others in the room, whoever whispered last, or the first friend.
+	 */
 	async function open(to?: Friend | 'room') {
-		await loadFriends();
-		if (to) openChat(to);
-		else if (chat.unread && !together.code) {
-			// Something unread: the box opens to whoever sent the newest of it.
+		const said = popped.at(-1);
+		if (!to && said) to = sender(said);
+		if (!to && chat.unread && !inCompany()) {
 			await loadThreads();
-			const waiting = threads.filter((one) => one.unread).sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0))[0];
-			openChat(waiting ?? undefined);
-		} else if (!chat.to || (chat.to === 'room' && !together.code)) {
-			const lastFrom = [...chat.whispers].reverse().find((m) => !m.mine);
-			if (together.code) openChat('room');
-			else if (lastFrom) openChat({ id: lastFrom.from, name: lastFrom.name });
-			else if (friends[0]) openChat(friends[0]);
-			else openChat();
-		} else openChat();
+			to = threads.filter((one) => one.unread).sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0))[0];
+		}
+		if (!to && (!chat.to || (chat.to === 'room' && !inCompany()))) {
+			chat.to = '';
+			const last = [...chat.whispers].reverse().find((one) => !one.mine);
+			if (inCompany()) to = 'room';
+			else if (last) to = sender(last);
+			else {
+				await loadFriends();
+				to = friends[0];
+			}
+		}
+		openChat(to);
 		await tick();
 		inputEl?.focus();
 	}
@@ -196,6 +199,10 @@
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
 		if (!typed.trim() || sending) return;
+		if (chat.to === 'room' && !together.code) {
+			problem = "Couldn't send it";
+			return;
+		}
 		const to = chat.to === 'room' ? { room: together.code } : { friend: chat.to };
 		if (!to.room && !to.friend) return;
 		sending = true;
@@ -209,6 +216,7 @@
 
 	/** Where to send: the room (when in one), then each friend. */
 	function pickTo(value: string) {
+		problem = '';
 		if (value === 'room') openChat('room');
 		else {
 			const friend = friends.find((one) => one.id === value) ?? threads.find((one) => one.id === value);
@@ -217,15 +225,22 @@
 		inputEl?.focus();
 	}
 
+	const whoTo = $derived([
+		...(inCompany() ? [{ value: 'room', label: 'Group' }] : []),
+		...friends.map((one) => ({ value: one.id, label: one.name, plain: true })),
+		...(chat.to && chat.to !== 'room' && !friends.some((one) => one.id === chat.to) ? [{ value: chat.to, label: chat.toName, plain: true }] : []),
+		...(!inCompany() && !friends.length ? [{ value: '', label: 'Nobody yet' }] : [])
+	]);
+
 	/** Tab moves to the next one. */
 	function nextTo() {
-		const order = [...(together.code ? ['room'] : []), ...friends.map((one) => one.id)];
+		const order = [...(inCompany() ? ['room'] : []), ...friends.map((one) => one.id)];
 		if (!order.length) return;
 		pickTo(order[(order.indexOf(chat.to) + 1) % order.length]);
 	}
 
 	function onKey(event: KeyboardEvent) {
-		if (tv || hidden || !chat.online || (chat.friends === 0 && !together.code)) return;
+		if (tv || hidden || !chat.online || (chat.friends === 0 && !inCompany())) return;
 		if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || chat.open) return;
 		const focused = document.activeElement as HTMLElement | null;
 		// (Enter in a box, on a button or a link is theirs.)
@@ -255,7 +270,7 @@
 	async function join(state: RoomState) {
 		answered = offerKey(state);
 		together.offer = null;
-		await goto(watchHref(state));
+		await goto(`${watchHref(state)}${mini ? '&mini=1' : ''}`);
 	}
 
 	function notNow(state: RoomState) {
@@ -265,7 +280,7 @@
 
 	async function alwaysJoin(on: boolean) {
 		autoJoin = on;
-		await fetch('/api/online', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'switches', autoJoin: on }) }).catch(() => null);
+		if (!(await save('/api/online', { action: 'switches', autoJoin: on }))) autoJoin = !on;
 	}
 
 	function offerMenu(event: MouseEvent, state: RoomState) {
@@ -282,11 +297,7 @@
 	async function hideChatButton() {
 		chat.button = false;
 		if (chat.open) close();
-		await fetch('/api/online', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'switches', chatButton: false })
-		}).catch(() => null);
+		if (!(await save('/api/online', { action: 'switches', chatButton: false }))) chat.button = true;
 	}
 
 	function buttonMenu(event: MouseEvent) {
@@ -302,8 +313,8 @@
 
 	function messageMenu(event: MouseEvent, message: Message) {
 		const items: MenuItem[] = [
-			message.room ? { label: 'Reply in the group', run: () => open('room') } : { label: `Reply to ${message.name}`, run: () => open({ id: message.from, name: message.name, avatar: message.avatar }) },
-			...(!message.room ? [{ label: 'Open messages', run: () => goto(`/messages?with=${message.from}`) }] : []),
+			{ label: message.room ? 'Reply in the group' : `Reply to ${message.name}`, run: () => open(sender(message)) },
+			...(!message.room && !mini ? [{ label: 'Open messages', run: () => goto(`/messages?with=${message.from}`) }] : []),
 			{ label: 'Hide', run: () => (chat.shown = chat.shown.filter((one) => one.id !== message.id)) }
 		];
 		menu = { at: menuAt(event, items.length), items };
@@ -350,7 +361,7 @@
 		{#if offer && !together.following && !autoJoin}
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 			<div class="offer" role="dialog" tabindex="-1" aria-label="Someone in the room started something" oncontextmenu={(e) => offerMenu(e, offer)}>
-				<p><strong>{offer.by}</strong> started <strong>{label(offer)}</strong></p>
+				<p><strong data-no-translate>{offer.by}</strong> started <strong data-no-translate>{label(offer)}</strong></p>
 				<div class="row">
 					<button type="button" class="btn btn-primary" onclick={() => join(offer)}>Join</button>
 					<button type="button" class="btn" onclick={() => notNow(offer)}>Not now</button>
@@ -362,7 +373,7 @@
 			</div>
 		{/if}
 
-		{#if notices.shown.length}
+		{#if notices.shown.length && !mini}
 			<ul class="shown" aria-live="polite">
 				{#each notices.shown as notice (notice.id)}
 					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -381,18 +392,20 @@
 
 		{#if !chat.open}
 			<ul class="shown" aria-live="polite">
-				{#each chat.shown as message (message.id)}
+				{#each popped as message (message.id)}
 					{@const code = message.mine ? null : inviteRoom(message.text)}
 					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 					<li class="line" class:whisper={!message.room} oncontextmenu={(e) => messageMenu(e, message)}>
-						<span class="where">{message.room ? 'Group' : 'Whisper'}</span>
-						<strong>{message.name}:</strong>
-						<span class="text" data-plain>{message.text}</span>
-						{#if code && together.code !== code}<button type="button" class="join-invite" onclick={() => joinRoom(code)}>Join</button>{/if}
+						<button type="button" class="said" onclick={() => open(sender(message))}>
+							<span class="where">{message.room ? 'Group' : 'Whisper'}</span>
+							<strong data-no-translate>{message.name}:</strong>
+							<span class="text" data-plain>{message.text}</span>
+						</button>
+						{#if code && together.code !== code}<button type="button" class="join-invite" onclick={() => enterRoom(code)}>Join</button>{/if}
 					</li>
 				{/each}
 			</ul>
-			{#if chat.shown.length && !tv}<p class="hint">Enter to reply</p>{/if}
+			{#if popped.length && !tv}<p class="hint keys">Enter to reply</p>{/if}
 		{:else}
 			<div class="box" bind:this={boxEl}>
 				<div class="people">
@@ -403,15 +416,13 @@
 							{#if person.unread && chat.to !== person.id}<span class="count">{person.unread}</span>{/if}
 						</button>
 					{/each}
-					<a class="all" href={chat.to && chat.to !== 'room' ? `/messages?with=${chat.to}` : '/messages'} onclick={close}>All messages</a>
+					{#if !mini}<a class="all" href={chat.to && chat.to !== 'room' ? `/messages?with=${chat.to}` : '/messages'} onclick={close}>All messages</a>{/if}
 				</div>
 				<form onsubmit={send}>
-					<select value={chat.to} onchange={(e) => pickTo(e.currentTarget.value)} aria-label="Send to" onkeydown={boxKey}>
-						{#if together.code}<option value="room">Group</option>{/if}
-						{#each friends as friend (friend.id)}<option value={friend.id} data-no-translate>{friend.name}</option>{/each}
-						{#if chat.to && chat.to !== 'room' && !friends.some((one) => one.id === chat.to)}<option value={chat.to}>{chat.toName}</option>{/if}
-						{#if !together.code && !friends.length}<option value="">Nobody yet</option>{/if}
-					</select>
+					<!-- (Escape closes the box; the player's own keys aren't for it either.) -->
+					<div class="to" role="presentation" onkeydown={(e) => (e.key === 'Escape' ? boxKey(e) : e.stopPropagation())}>
+						<SelectMenu ariaLabel="Send to" value={chat.to} options={whoTo} onchange={pickTo} />
+					</div>
 					<input
 						bind:this={inputEl}
 						bind:value={typed}
@@ -423,7 +434,7 @@
 						onkeydown={boxKey}
 					/>
 				</form>
-				<p class="hint">{problem || 'Enter sends · Tab changes who · Esc closes'}</p>
+				<p class="hint" class:keys={!problem}>{problem || 'Enter sends · Tab changes who · Esc closes'}</p>
 			</div>
 		{/if}
 
@@ -487,6 +498,18 @@
 		text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 		overflow-wrap: anywhere;
 		animation: in 0.18s ease-out;
+	}
+
+	/* Pressed, it opens the box to answer. */
+	.said {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		text-shadow: inherit;
+		cursor: pointer;
 	}
 
 	/* Join, on a friend's invite to watch together. */
@@ -559,6 +582,12 @@
 		background: rgba(0, 0, 0, 0.45);
 		color: rgba(255, 255, 255, 0.8);
 		font-size: var(--text-2xs);
+	}
+
+	@media (hover: none) {
+		.keys {
+			display: none;
+		}
 	}
 
 	/* The box for typing: solid, in the page's own colors (the messages that pop up stay see-through). */
@@ -634,7 +663,7 @@
 		color: var(--accent);
 	}
 
-	.box select {
+	.to {
 		flex: none;
 		max-width: 9rem;
 	}

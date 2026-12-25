@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import { clock } from '$lib/dates';
 	/**
 	 * The top of Live TV's schedule (the "Tonight" look the owner picked, 2026-12-09): the best game
 	 * on now big on the left with its score, and down the right what else is on and what's coming up
@@ -48,14 +49,7 @@
 	const onRows = $derived(onNow.filter((g) => g !== top).slice(0, soon.length ? SIDE_ROWS - 2 : SIDE_ROWS));
 	const soonRows = $derived(soon.slice(0, SIDE_ROWS - onRows.length));
 
-	const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 	const playOf = (g: LiveGame) => watchHref(bestChannel(g), g);
-	/** The two sides' names, from the team logos when known, else from the title ("A vs B", "A at B"). */
-	function sides(g: LiveGame): [string, string] | null {
-		if (g.art?.teams.length === 2) return [g.art.teams[0].name, g.art.teams[1].name];
-		const m = g.title.match(/^(.+?)\s+(?:vs\.?|v|at|@|-)\s+(.+)$/i);
-		return m ? [m[1], m[2]] : null;
-	}
 	const scoring = (g: LiveGame) => Boolean(g.score && g.score.state !== 'pre');
 	const sameDay = (at: number) => new Date(at).toDateString() === new Date(now).toDateString();
 </script>
@@ -70,7 +64,7 @@
 				<span class="row-art" aria-hidden="true"><GameArt art={game.art} sport={game.sport} poster={game.poster} /></span>
 			{/if}
 			<span class="row-text">
-				<span class="row-title">{game.title}</span>
+				<span class="row-title" data-no-translate={game.sport === 'tv' ? '' : undefined}>{game.title}</span>
 				<span class="row-league">{game.league || sportLabel(game.sport)}{#if live && scoring(game) && game.score?.detail}{' · '}{game.score.detail}{/if}</span>
 			</span>
 			{#if live && scoring(game)}
@@ -78,7 +72,7 @@
 			{:else if live}
 				<span class="row-live"><i></i>Live</span>
 			{:else}
-				<span class="row-time">{sameDay(game.start) ? time(game.start) : whenText(game, now)}</span>
+				<span class="row-time">{sameDay(game.start) ? clock(game.start) : whenText(game, now)}</span>
 			{/if}
 		</a>
 	</li>
@@ -124,7 +118,7 @@
 						</span>
 					</span>
 				{:else}
-					<span class="hero-title">{top.title}</span>
+					<span class="hero-title" data-no-translate={top.sport === 'tv' ? '' : undefined}>{top.title}</span>
 				{/if}
 				<span class="hero-watch">
 					<span class="watch-btn">

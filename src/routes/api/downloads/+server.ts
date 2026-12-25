@@ -1,16 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { downloadProgress, freeSpace, listDownloads, startDownload, type DownloadAsk } from '$lib/server/downloads';
-import { parseAniwaveShareKey } from '$lib/server/sources/aniwave';
-import { parseHianimeShareKey } from '$lib/server/sources/hianime';
-import { parseVidriftShareKey } from '$lib/server/sources/vidrift';
-import { parseMovyShareKey } from '$lib/server/sources/movy';
-import { parseVidfastShareKey } from '$lib/server/sources/vidfast';
-import { parseDebridShareKey } from '$lib/server/sources/debrid';
-import { parseAddonShareKey } from '$lib/server/sources/addons';
-import { parseNyaaShareKey } from '$lib/server/sources/nyaa';
-import { parseChannelShareKey } from '$lib/server/sources/channels';
-import { parseAllanimeShareKey } from '$lib/server/sources/allanime';
 import { noteShowboxDownload, showboxDownloadRoom } from '$lib/server/showboxDownloadRoom';
+import { mayDownload } from '$lib/sourceFallback';
 import type { RequestHandler } from './$types';
 
 /** Every download, with how far the one under way has got, and the space left on the disk. */
@@ -29,12 +20,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!body || typeof body.title !== 'string' || !body.title.trim()) return error(400, 'What to download?');
 	const kind = body.kind === 'replay' ? 'replay' : body.kind === 'episode' ? 'episode' : 'film';
 	if (kind === 'replay' ? !body.replayId : !body.shareKey || !body.fid) return error(400, 'Which copy?');
-	// Showbox's copy: only while it can't use up Febbox's daily allowance (showboxDownloadRoom.ts).
-	const key = String(body.shareKey ?? '');
-	const showbox = kind !== 'replay' && Number.isInteger(Number(body.fid)) && Number(body.fid) > 0
-		&& !parseAniwaveShareKey(key) && !parseHianimeShareKey(key) && !parseVidriftShareKey(key) && !parseMovyShareKey(key) && !parseVidfastShareKey(key)
-		&& !parseDebridShareKey(key) && !parseAddonShareKey(key) && !parseNyaaShareKey(key) && !parseChannelShareKey(key) && !parseAllanimeShareKey(key);
-	if (showbox) {
+	if (!mayDownload({ shareKey: String(kind === 'replay' ? body.replayId : body.shareKey) })) return error(400, 'This copy can only be watched');
+	// Showbox's copy (only its files' numbers are above 0): only while it can't use up Febbox's daily allowance (showboxDownloadRoom.ts).
+	if (kind !== 'replay' && Number(body.fid) > 0) {
 		const size = Number(body.estimate) || 0;
 		const room = await showboxDownloadRoom();
 		if (!room.known) return error(400, "Febbox didn't say how much of today's allowance is left, so Showbox's copy isn't downloaded");

@@ -12,6 +12,7 @@
 	 * A row (or grid) of posters from a friend's profile or library: each opens the title's page,
 	 * and right-click offers Open, Watch and Add to Want to watch.
 	 */
+
 	/** `href`: where it opens instead of the title's page (its library page, on your own profile). */
 	type Item = { key: string; title: string; year?: string; type?: string; poster?: string; rating?: number | null; at?: number; status?: string; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; href?: string };
 
@@ -34,7 +35,7 @@
 		/** More can be asked for than `items` holds (a friend's list is asked for on Show more). */
 		hasMore?: boolean;
 		onmore?: () => void;
-		onadded?: (title: string, ok: boolean) => void;
+		onadded?: (title: string) => void;
 		/** Show when each was watched (Watched lately): Today, Yesterday, Nov 12. */
 		when?: boolean;
 	} = $props();
@@ -64,7 +65,7 @@
 			...(item.href ? [{ label: 'Open in library', run: () => goto(withBack(item.href!, here)) }] : []),
 			{ label: item.href ? 'Open title page' : 'Open', run: () => goto(withBack(itemHref(item), here)) },
 			...(item.type && item.type !== 'manga' ? [{ label: 'Watch', run: () => goto(watchHref({ title: item.title, type: item.type!, year: item.year, season: item.season, episode: item.episode })) }] : []),
-			{ label: item.type === 'manga' ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => onadded?.(item.title, ok)) },
+			{ label: item.type === 'manga' ? 'Add to Want to read' : 'Add to Want to watch', run: () => void wantToWatch(item).then((ok) => ok && onadded?.(item.title)) },
 			...addToListItem(item, { x: event.clientX, y: event.clientY })
 		];
 		menu = { at: menuAt(event, list.length), items: list };

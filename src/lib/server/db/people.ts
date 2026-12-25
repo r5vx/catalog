@@ -1,5 +1,7 @@
 import { db, plainAll, together } from './index';
 import { searchKey } from '../../searchKey';
+import { libraryTable } from './libraryTable';
+import { currentProfile, MAIN_PROFILE } from '../profile';
 
 export type CastMember = {
 	id: number;
@@ -68,17 +70,17 @@ export function entriesWithPerson(personId: number) {
 		title: string;
 		year: number | null;
 		posterUrl: string | null;
+		status: string;
 		character: string | null;
 		categoryName: string;
-		categoryEmoji: string;
 		categorySlug: string;
 	}>(
 		db
 			.prepare(
-				`SELECT e.id, e.title, e.year, e.poster_url AS posterUrl, ec.character,
-				        c.name AS categoryName, c.emoji AS categoryEmoji, c.slug AS categorySlug
+				`SELECT abs(e.id) AS id, e.title, e.year, e.poster_url AS posterUrl, e.status, ec.character,
+				        c.name AS categoryName, c.slug AS categorySlug
 				 FROM entry_cast ec
-				 JOIN entries e ON e.id = ec.entry_id
+				 JOIN ${libraryTable()} e ON e.id = ec.entry_id
 				 JOIN categories c ON c.id = e.category_id
 				 WHERE ec.person_id = ?
 				 ORDER BY e.year DESC, e.title`
@@ -87,22 +89,25 @@ export function entriesWithPerson(personId: number) {
 	);
 }
 
-/** All library entries with their basic display fields, for matching provider credits (e.g. AniList VA → TMDB library show). */
-export function allLibraryEntrySummaries() {
+/** Every title in the library, for finding someone's credits or a friend's titles in it (titleFinder.ts). */
+export function libraryTitles() {
 	return plainAll<{
 		id: number;
 		title: string;
 		year: number | null;
 		posterUrl: string | null;
+		source: string | null;
+		sourceId: string | null;
+		status: string;
+		rewatches: number;
 		categoryName: string;
-		categoryEmoji: string;
 		categorySlug: string;
 	}>(
 		db
 			.prepare(
-				`SELECT e.id, e.title, e.year, e.poster_url AS posterUrl,
-				        c.name AS categoryName, c.emoji AS categoryEmoji, c.slug AS categorySlug
-				 FROM entries e
+				`SELECT abs(e.id) AS id, e.title, e.year, e.poster_url AS posterUrl, e.source, e.source_id AS sourceId, e.status, e.rewatches,
+				        c.name AS categoryName, c.slug AS categorySlug
+				 FROM ${libraryTable()} e
 				 JOIN categories c ON c.id = e.category_id
 				 ORDER BY e.year DESC, e.title`
 			)
@@ -130,7 +135,8 @@ export function personWord(word: string): [string, string] {
  */
 export function searchPeople(query: string, limit = 40) {
 	const words = query.trim().split(/\s+/).filter((w) => w.length > 0);
-	if (words.length === 0) return [];
+	// (The casts kept are the library's: on someone else's own list there's nobody to count.)
+	if (words.length === 0 || currentProfile() !== MAIN_PROFILE) return [];
 
 	const conditions = words.map(() => PERSON_HAS).join(' AND ');
 	const params = words.flatMap(personWord);
@@ -158,28 +164,6 @@ export function searchPeople(query: string, limit = 40) {
 			)
 			.all(...params, limit)
 	);
-}
-
-/**
- * Every title in the library, normalised for comparison.
- *
- * "Also known for" has to exclude things you already have, and it can't rely on
- * the cast links: a cameo (Samuel L. Jackson in Iron Man) falls outside the
- * stored top-15 billing, so the entry exists but isn't linked to him.
- */
-export function allTitleKeys(): Set<string> {
-	const rows = db.prepare('SELECT title, year FROM entries').all() as {
-		title: string;
-		year: number | null;
-	}[];
-
-	const keys = new Set<string>();
-	for (const row of rows) {
-		const name = searchKey(row.title);
-		keys.add(name);
-		if (row.year) keys.add(`${name}|${row.year}`);
-	}
-	return keys;
 }
 
 /**

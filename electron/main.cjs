@@ -5,7 +5,7 @@
  * file starts the server quietly in the background, waits for it to answer,
  * and shows the window — so from your side it opens like any other program.
  */
-const { app, BrowserWindow, dialog, shell, Menu, session, components, nativeImage, ipcMain, webContents, nativeTheme } = require('electron');
+const { app, BrowserWindow, dialog, shell, Menu, session, components, ipcMain, webContents, nativeTheme, net } = require('electron');
 const { openMini, closeMini, isMiniContents } = require('./miniPlayer.cjs');
 const { DISCORD_CLIENT_ID, createPresence } = require('./discordPresence.cjs');
 const { openYouTube, prepareYouTube, youTubeOpen } = require('./youtubeWindow.cjs');
@@ -15,19 +15,21 @@ const { captureYouTube } = require('./youtubeHelper.cjs');
 const { signInWithBrowser, signOutOf, youtubePartition } = require('./youtubeSignIn.cjs');
 const { captureLive, captureDaddyNew } = require('./liveCapture.cjs');
 const { solveTurnstile, closeTurnstile } = require('./turnstileSolver.cjs');
-const { fork, spawn } = require('node:child_process');
+const { fork } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
 const dgram = require('node:dgram');
 const os = require('node:os');
 const { moveToThisAccount } = require('./moveInstall.cjs');
-const { destinationFor, moveData, readLocation } = require('./dataLocation.cjs');
+const { destinationFor, moveData, readLocation, whyNotMoved } = require('./dataLocation.cjs');
+const { LINES, keepWordsIn, learnWords, say, sayHtml } = require('./words.cjs');
 
 // Allow hidden profile-music & in-app media players to start unmuted without a separate gesture inside the hidden window.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const controlDir = app.getPath('userData');
+keepWordsIn(path.join(controlDir, 'words.json'));
 const movingOnStart = process.argv.includes('--catalog-move-data');
 // When relaunching to move data, the previous instance may still be finishing shutdown and
 // releasing Chromium's single-instance lock; wait briefly before giving up.
@@ -49,7 +51,7 @@ if (ownsInstance && canMoveData) {
 			throw new Error('The library could not be found.');
 		}
 	} catch {
-		dialog.showErrorBox('Catalog data is unavailable', 'Reconnect the drive containing your Catalog library and open Catalog again. No new library was created.');
+		dialog.showErrorBox(say("Catalog can't find its library"), say('Connect the drive your library is on, then open Catalog again. No new library was made.'));
 		app.exit(1);
 	}
 	if (movingOnStart) {
@@ -59,7 +61,7 @@ if (ownsInstance && canMoveData) {
 			fs.unlinkSync(pending);
 			dataFolder = moveData(controlDir, dataFolder, parent, path.dirname(process.execPath));
 		} catch (error) {
-			dialog.showErrorBox('Catalog data was not moved', error.message);
+			dialog.showErrorBox(say("Catalog's data wasn't moved"), say(whyNotMoved(error)));
 		}
 	}
 	app.setPath('userData', dataFolder);
@@ -78,7 +80,7 @@ process.on('uncaughtException', (error) => {
 	noteMainError(`${closing ? '(closing) ' : ''}${String(error?.stack || error?.message || error).split('\n').slice(0, 8).join(' | ')}`);
 	if (closing) return;
 	try {
-		dialog.showErrorBox('A JavaScript error occurred in the main process', String(error?.stack || error));
+		dialog.showErrorBox(say('Something went wrong in Catalog'), String(error?.stack || error));
 	} catch {}
 });
 
@@ -117,12 +119,13 @@ app.on('child-process-gone', (_event, details) => {
  * page was parked on about:blank), so which hidden window it was couldn't be told.
  */
 const lastAddress = new WeakMap();
+/** An address as short as the log wants it. A page made on the spot (data:) has its whole source for an address. */
+const shortPlace = (url) => (/^https?:$/.test(url.protocol) ? url.host + url.pathname : url.protocol === 'file:' ? url.pathname.split('/').pop() : `${url.protocol} page`);
 app.on('web-contents-created', (_event, contents) => {
 	const note = (_e, url) => {
 		try {
 			const u = new URL(url);
-			if (u.protocol === 'about:') return;
-			lastAddress.set(contents, u.protocol === 'file:' ? u.pathname.split('/').pop() : u.host + u.pathname);
+			if (u.protocol !== 'about:') lastAddress.set(contents, shortPlace(u));
 		} catch {}
 	};
 	contents.on('did-navigate', note);
@@ -136,7 +139,7 @@ function pagePlace(contents) {
 	try {
 		const url = new URL(contents.getURL());
 		if (url.protocol === 'about:') return `blank (last ${lastAddress.get(contents) ?? 'nothing'})`;
-		if (!/^(127\.0\.0\.1|localhost)$/.test(url.hostname)) return url.host + url.pathname;
+		if (!/^(127\.0\.0\.1|localhost)$/.test(url.hostname)) return shortPlace(url);
 		if (url.pathname !== '/watch') return url.pathname;
 		const what = ['title', 'name', 'live', 'channel', 'replay', 'season', 'episode', 'source']
 			.map((key) => (url.searchParams.get(key) ? `${key}=${url.searchParams.get(key).slice(0, 60)}` : ''))
@@ -299,6 +302,10 @@ ipcMain.handle('catalog-title-bar', (event, request) => {
 		window.setTitleBarOverlay({ color: drawnBar.color, symbolColor: drawnBar.symbol, height: BAR_HEIGHT });
 	}
 	return { drawn: Boolean(drawnBar), restart: on !== Boolean(drawnBar) };
+});
+ipcMain.handle('catalog-lines', (event) => (fromMainWindow(event) ? LINES : []));
+ipcMain.on('catalog-words', (event, words) => {
+	if (fromMainWindow(event)) learnWords(words);
 });
 ipcMain.on('catalog-relaunch', (event) => {
 	if (!fromMainWindow(event)) return;
@@ -1654,7 +1661,7 @@ function findOnVidfastNow(pageUrl, onStop) {
 			} catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 18000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			vidfastSession();
@@ -2082,6 +2089,7 @@ function findOnFlixcloudNow(pageUrl, onStop, onPlaylist) {
 let animeEmbedSessionReady = false;
 const animeEmbedWatchers = new Map();
 const animeEmbedReferers = new Map();
+const animeEmbedRequestHeaders = new Map();
 
 function animeEmbedSession() {
 	const s = session.fromPartition('persist:animeembed');
@@ -2089,6 +2097,14 @@ function animeEmbedSession() {
 	animeEmbedSessionReady = true;
 	s.setUserAgent(s.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*catalog\/\S+/i, ''));
 	s.webRequest.onBeforeSendHeaders((details, callback) => {
+		const tracked = animeEmbedRequestHeaders.get(details.webContentsId);
+		if (tracked) {
+			const keep = {};
+			for (const [k, v] of Object.entries(details.requestHeaders || {})) {
+				if (/^(referer|origin|user-agent|cookie)$/i.test(k)) keep[k] = v;
+			}
+			tracked.set(details.url, keep);
+		}
 		const ref = animeEmbedReferers.get(details.webContentsId);
 		if (ref && (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame')) {
 			const headers = { ...details.requestHeaders, Referer: ref };
@@ -2112,11 +2128,64 @@ function animeEmbedSession() {
 	return s;
 }
 
+/** Whether an m3u8 the embed page asked for is its video, not a WebVTT subtitle playlist (AniPM's sub copy did that). */
+async function videoPlaylist(url, fetchWith, headers) {
+	const grab = async (address) => {
+		// Try with the page's headers and without in parallel: AniPM's CDN needs none, AnimeSuge's asks for its Referer.
+		const tries = headers && Object.keys(headers).length ? [headers, {}] : [{}];
+		const answers = await Promise.any(tries.map(async (h) => {
+			const answer = await fetchWith(address, { headers: h, signal: AbortSignal.timeout(5000) });
+			if (!answer.ok) throw new Error(String(answer.status));
+			return answer;
+		})).catch(() => null);
+		return answers || null;
+	};
+	try {
+		let current = url;
+		for (let depth = 0; depth < 3; depth++) {
+			const answer = await grab(current);
+			if (!answer) return false;
+			const text = await answer.text();
+			if (!/^\s*#EXTM3U/.test(text)) return false;
+			const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+			if (text.includes('#EXT-X-STREAM-INF')) {
+				const at = lines.findIndex((line) => line.startsWith('#EXT-X-STREAM-INF'));
+				const variant = lines.slice(at + 1).find((line) => !line.startsWith('#'));
+				if (!variant) return false;
+				current = new URL(variant, current).href;
+				continue;
+			}
+			const segment = lines.find((line) => !line.startsWith('#'));
+			if (!segment) return false;
+			const media = await grab(new URL(segment, current).href);
+			if (!media) return false;
+			const reader = media.body?.getReader();
+			let bytes = Buffer.alloc(0);
+			if (reader) {
+				const { value } = await reader.read().catch(() => ({}));
+				if (value) bytes = Buffer.from(value);
+				try { await reader.cancel(); } catch {}
+			}
+			if (!bytes.length) return false;
+			const head = bytes.subarray(0, 16).toString('latin1').trimStart();
+			if (/^WEBVTT/i.test(head) || /^<!doctype|^<html/i.test(head)) return false;
+			// MPEG-TS starts with 0x47; fMP4/MP4 has its box name at byte 4.
+			if (bytes[0] === 0x47) return true;
+			if (/^(ftyp|styp|moof|moov|sidx|mdat)/.test(bytes.subarray(4, 8).toString('latin1'))) return true;
+			// Some servers send another binary container; plain text is a subtitle or an error page.
+			return !/^[\x20-\x7e\r\n\t]+$/.test(bytes.subarray(0, 64).toString('latin1'));
+		}
+	} catch {}
+	return false;
+}
+
 function findOnAnimeEmbedNow(pageUrl, onStop, referer) {
 	return new Promise((resolve) => {
 		let win = null;
 		let wcId = null;
 		let finished = false;
+		const checking = new Set();
+		const requestHeaders = new Map();
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
@@ -2124,16 +2193,17 @@ function findOnAnimeEmbedNow(pageUrl, onStop, referer) {
 			if (wcId !== null) {
 				animeEmbedWatchers.delete(wcId);
 				animeEmbedReferers.delete(wcId);
+				animeEmbedRequestHeaders.delete(wcId);
 			}
 			try {
 				if (win && !win.isDestroyed()) win.destroy();
 			} catch {}
 			resolve(result);
 		};
-		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 14000);
+		const timer = setTimeout(() => finish({ url: '', error: 'timeout' }), 18000);
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
-			animeEmbedSession();
+			const ses = animeEmbedSession();
 			win = new BrowserWindow({
 				show: false,
 				webPreferences: { partition: 'persist:animeembed', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
@@ -2141,15 +2211,20 @@ function findOnAnimeEmbedNow(pageUrl, onStop, referer) {
 			win.webContents.setAudioMuted(true);
 			win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 			wcId = win.webContents.id;
+			animeEmbedRequestHeaders.set(wcId, requestHeaders);
 			if (referer) animeEmbedReferers.set(wcId, referer);
+			const fetchWith = typeof fetch === 'function' ? fetch : net.fetch.bind(net);
 			animeEmbedWatchers.set(wcId, (details) => {
-				if (details.statusCode !== 200) return;
 				const ct = (
 					Object.entries(details.responseHeaders || {}).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] || ''
 				).toLowerCase();
-				if (ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8(\?|$|#)/i.test(details.url)) {
-					finish({ url: details.url });
-				}
+				if (finished || details.statusCode !== 200) return;
+				if (!(ct.includes('mpegurl') || ct.includes('m3u8') || /\.m3u8(\?|$|#)/i.test(details.url))) return;
+				if (checking.has(details.url)) return;
+				checking.add(details.url);
+				void videoPlaylist(details.url, fetchWith, requestHeaders.get(details.url)).then((good) => {
+					if (good) finish({ url: details.url });
+				}).catch(() => {}).finally(() => checking.delete(details.url));
 			});
 			win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
 				if (isMain && code !== -3) finish({ url: '', error: desc || `load failed (${code})` });
@@ -2472,7 +2547,6 @@ async function selectRivePlayback() {
 
 /* ------------------------------------------------- AllAnime (mkissa.to): its own page finds the video */
 
-const MKISSA_OWN = /(^|\.)mkissa\.to$/;
 let mkissaSessionReady = false;
 
 function mkissaSession() {
@@ -3059,25 +3133,26 @@ function startServer(restarted = false) {
 		if (message?.type === 'choose-data-folder' && canMoveData && window && !choosingData && !restartingForUpdate && !quitting) {
 			choosingData = true;
 			try {
-				const result = await dialog.showOpenDialog(window, { title: 'Choose a drive or folder for Catalog data', properties: ['openDirectory'] });
+				const result = await dialog.showOpenDialog(window, { title: say("Choose a drive or folder for Catalog's data"), properties: ['openDirectory'] });
 				if (result.canceled || !result.filePaths[0] || quitting) return;
 				const parent = result.filePaths[0];
 				const target = destinationFor(parent, fs.realpathSync(dataFolder), fs.realpathSync(controlDir), path.dirname(process.execPath));
-				if (fs.existsSync(target)) throw new Error('Choose a location that does not already contain a Catalog folder.');
+				if (fs.existsSync(target)) throw new Error('There is already a Catalog folder there. Choose another place.');
 				const confirm = await dialog.showMessageBox(window, {
-					type: 'question', buttons: ['Restart and copy', 'Cancel'], cancelId: 1, defaultId: 1,
-					message: 'Move Catalog data?', detail: `New folder: ${target}\nCatalog will close during the copy. The original files will be kept.`
+					type: 'question', buttons: [say('Restart and copy'), say('Cancel')], cancelId: 1, defaultId: 1,
+					message: say("Move Catalog's data?"),
+					detail: `${say('New folder: {x}', { x: target })}\n${say('Catalog closes while it copies. The original files stay where they are.')}`
 				});
 				if (confirm.response !== 0 || quitting || restartingForUpdate) return;
 				movingData = true;
-				if (!(await drainServer())) throw new Error('Catalog did not close its library. Nothing was moved.');
+				if (!(await drainServer())) throw new Error("Catalog couldn't close its library. Nothing was moved.");
 				fs.writeFileSync(path.join(controlDir, 'data-move.json'), JSON.stringify(parent), { flush: true });
 				if (updater) updater.autoInstallOnAppQuit = false;
 				app.relaunch({ args: [...process.argv.slice(1).filter((arg) => arg !== '--catalog-move-data'), '--catalog-move-data'] });
 				app.quit();
 			} catch (error) {
 				if (movingData && !quitting && server && (server.exitCode !== null || server.signalCode !== null)) startServer();
-				dialog.showErrorBox('Catalog data was not moved', error.message);
+				dialog.showErrorBox(say("Catalog's data wasn't moved"), say(whyNotMoved(error)));
 			} finally {
 				choosingData = false;
 				movingData = false;
@@ -3144,12 +3219,11 @@ function startServer(restarted = false) {
 				say: (state) => {
 					try { server?.send({ type: 'move-state', state }); } catch {}
 					if (state.status === 'closing' && window) {
-						window.loadURL(`data:text/html,
-							<html><body style="background:#111;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;flex-direction:column;gap:12px">
-							<h2 style="font-weight:600;font-size:1.4rem">Moving Catalog to your account…</h2>
-							<p style="opacity:0.6;font-size:0.9rem">Windows will ask for permission once. Catalog opens again by itself.</p>
-							</body></html>
-						`);
+						const html = `<!doctype html><meta charset="utf-8"><title>Catalog</title>
+							<body style="background:#111;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;flex-direction:column;gap:12px">
+							<h2 dir="auto" style="font-weight:600;font-size:1.4rem">${sayHtml('Moving Catalog to your account…')}</h2>
+							<p dir="auto" style="opacity:0.6;font-size:0.9rem">${sayHtml('Windows will ask for permission once. Catalog opens again by itself.')}</p>`;
+						window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
 					}
 				},
 				quit: () => app.quit()
@@ -3212,13 +3286,13 @@ function startServer(restarted = false) {
 			if (window && !message.auto && !quietly) {
 				const popup = new BrowserWindow({
 					parent: window, modal: true, width: 430, height: 235, resizable: false,
-					closable: false, autoHideMenuBar: true, title: 'Updating Catalog', icon: iconPath(),
+					closable: false, autoHideMenuBar: true, title: say('Updating Catalog'), icon: iconPath(),
 					webPreferences: { sandbox: true, contextIsolation: true }
 				});
-				const html = `<!doctype html><meta charset="utf-8"><title>Updating Catalog</title>
+				const html = `<!doctype html><meta charset="utf-8"><title>${sayHtml('Updating Catalog')}</title>
 					<body style="background:#18141c;color:white;font:15px system-ui;padding:20px 28px">
-					<h2>Restarting to update Catalog</h2><progress style="width:100%;accent-color:#ed83be"></progress>
-					<p>Catalog will reopen when the update is finished.</p>`;
+					<h2 dir="auto">${sayHtml('Updating Catalog')}</h2><progress style="width:100%;accent-color:#ed83be"></progress>
+					<p dir="auto">${sayHtml('Catalog opens again when the update is finished.')}</p>`;
 				void popup.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
 			}
 			// Remembered, so the next start can tell whether it took (see reportFailedUpdate).
@@ -3230,7 +3304,7 @@ function startServer(restarted = false) {
 				updateLog('installation canceled: the library server did not close');
 				restartingForUpdate = false;
 				try { fs.unlinkSync(attemptFile()); } catch {}
-				if (!message.auto && window && !window.isDestroyed()) dialog.showErrorBox('Catalog was not updated', 'The library did not close in time. Try again when nothing is playing.');
+				if (!message.auto && window && !window.isDestroyed()) dialog.showErrorBox(say("Catalog wasn't updated"), say("The library didn't close in time. Try again when nothing is playing."));
 				return;
 			}
 			// (No separate Updating window: the page shows its own notice before Catalog closes, see
@@ -3736,6 +3810,8 @@ function startServer(restarted = false) {
 let serverRestarts = 0;
 /** Set once Catalog starts closing, so a server stopping on purpose isn't restarted. */
 let quitting = false;
+/** Closing because its window was closed. (An update or a move opens Catalog again itself.) */
+let closedByHand = false;
 
 function drainServer() {
 	const child = server;
@@ -4042,12 +4118,6 @@ function warmHomePage() {
 }
 
 /**
- * The usual right-click menu for typing: the desktop app has none of its own, so a text box
- * couldn't be pasted into with the mouse (a key pasted from elsewhere had to be typed by hand
- * if Ctrl+V didn't work). Also Copy on selected text anywhere. Places that have their own
- * right-click menu (posters, tabs) keep theirs: they stop this one from opening.
- */
-/**
  * A request made by another site's own player inside a Catalog page (YouTube's for a title page's
  * trailer), or for one, or to the Library of Congress, which
  * lets any page play its films. The rules below give every outside XHR Febbox's Referer and Origin
@@ -4064,6 +4134,12 @@ function fromSitePlayer(details) {
 	return itsOwn(details.url) || itsOwn(details.referrer) || itsOwn(frameUrl);
 }
 
+/**
+ * The usual right-click menu for typing: the desktop app has none of its own, so a text box
+ * couldn't be pasted into with the mouse (a key pasted from elsewhere had to be typed by hand
+ * if Ctrl+V didn't work). Also Copy on selected text anywhere. Places that have their own
+ * right-click menu (posters, tabs) keep theirs: they stop this one from opening.
+ */
 function addTextMenu(contents) {
 	contents.on('context-menu', (_event, params) => {
 		const items = [];
@@ -4071,24 +4147,24 @@ function addTextMenu(contents) {
 		// out there, since only selected text counted, and nothing could be pasted into other apps).
 		const picture = params.mediaType === 'image' && params.hasImageContents;
 		if (picture && params.isEditable) {
-			items.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) }, { type: 'separator' });
+			items.push({ label: say('Copy image'), click: () => contents.copyImageAt(params.x, params.y) }, { type: 'separator' });
 		}
 		if (params.isEditable) {
 			const can = params.editFlags;
 			items.push(
-				{ role: 'undo', enabled: can.canUndo },
-				{ role: 'redo', enabled: can.canRedo },
+				{ role: 'undo', label: say('Undo'), enabled: can.canUndo },
+				{ role: 'redo', label: say('Redo'), enabled: can.canRedo },
 				{ type: 'separator' },
-				{ role: 'cut', enabled: can.canCut },
-				{ role: 'copy', enabled: can.canCopy },
-				{ role: 'paste', enabled: can.canPaste },
+				{ role: 'cut', label: say('Cut'), enabled: can.canCut },
+				{ role: 'copy', label: say('Copy'), enabled: can.canCopy },
+				{ role: 'paste', label: say('Paste'), enabled: can.canPaste },
 				{ type: 'separator' },
-				{ role: 'selectAll', enabled: can.canSelectAll }
+				{ role: 'selectAll', label: say('Select all'), enabled: can.canSelectAll }
 			);
 		} else {
-			if (params.selectionText.trim()) items.push({ role: 'copy' });
+			if (params.selectionText.trim()) items.push({ role: 'copy', label: say('Copy') });
 			if (picture) {
-				items.push({ label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) });
+				items.push({ label: say('Copy image'), click: () => contents.copyImageAt(params.x, params.y) });
 			}
 		}
 		if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) ?? undefined });
@@ -4132,7 +4208,9 @@ function createWindow() {
 	// ("Object has been destroyed"), until the hidden work finished hours later.
 	window.on('closed', () => {
 		window = null;
-		if (!quitting) app.quit();
+		if (quitting) return;
+		closedByHand = true;
+		app.quit();
 	});
 	addTextMenu(window.webContents);
 	escapeInFullscreen(window);
@@ -4431,6 +4509,12 @@ if (!ownsInstance) {
 	app.quit();
 } else {
 	app.on('second-instance', () => {
+		// Closed a moment ago and still finishing (closeDown): it starts again once it has.
+		if (quitting) {
+			if (closedByHand) app.relaunch();
+			closedByHand = false;
+			return;
+		}
 		// Its window was closed while hidden work went on: a new one rather than a crash.
 		if (!window || window.isDestroyed()) {
 			if (app.isReady()) createWindow();
@@ -4610,8 +4694,9 @@ if (!ownsInstance) {
 		// visit — the one Catalog opens with — is a warm one (warmHomePage above).
 		warmHomePage();
 
-		// The CDM, which has had the server's boot and all the setup above to arrive in.
-		await cdm;
+		// The CDM, which has had the server's boot and all the setup above to arrive in. Never longer than this:
+		// a computer that can't fetch it (the first start with no internet) still gets its window.
+		await withTimeout(cdm, 10_000, false);
 
 		// Before the window, so its first look at /api/update already knows.
 		if (!SOURCE_MODE && app.isPackaged) reportFailedUpdate();
@@ -4628,40 +4713,36 @@ if (!ownsInstance) {
 		setInterval(checkForUpdates, 4 * 60 * 60 * 1000).unref?.();
 
 		app.on('activate', () => {
-			if (BrowserWindow.getAllWindows().length === 0) createWindow();
+			if (!quitting && BrowserWindow.getAllWindows().length === 0) createWindow();
 		});
 	});
 
 	app.on('window-all-closed', () => app.quit());
 
 	/**
-	 * Stopping the server, properly.
-	 *
-	 * It's forked with Electron's own binary, so Windows lists it as a second
-	 * "Catalog.exe". If it outlives the window, anything waiting for Catalog to
-	 * close waits forever — which is exactly how the updater used to hang.
-	 *
-	 * So: ask it to stop as soon as we start quitting, and insist shortly
-	 * after if it hasn't. SQLite is in WAL mode and survives the process
-	 * ending; what it would not survive is being killed mid-write, hence the
-	 * grace period rather than an immediate kill.
+	 * Closing Catalog. Its windows go at once; behind them the server saves what their pages sent as they closed
+	 * (the place in the video, the last words of a note) and closes the library itself. Until 2026-12-23 it was
+	 * ended on the spot, and all of that was lost: on Windows kill() is immediate, whatever signal it names.
 	 */
-	let stopping = false;
+	const CLOSING_LIMIT = 5000;
+	let closedDown = false;
 
+	async function closeDown() {
+		const close = (win) => withTimeout(new Promise((closed) => win.once('closed', closed).close()), 1000);
+		// Catalog's window before the mini player, which brings it back to the front as it closes.
+		if (window && !window.isDestroyed()) await close(window);
+		const open = BrowserWindow.getAllWindows();
+		for (const win of open) if (win.isVisible()) win.hide();
+		await Promise.all(open.filter((win) => win.webContents.getURL().startsWith(ORIGIN)).map(close));
+		await withTimeout(Promise.allSettled([discordPresence.stop(), drainServer()]), CLOSING_LIMIT);
+	}
+
+	/**
+	 * The server ended on the spot, if it's still there. It's a second "Catalog.exe" to Windows, and anything
+	 * waiting for Catalog to close (the updater) would wait on it forever.
+	 */
 	function stopServer() {
-		if (!server || stopping) return;
-		stopping = true;
-
-		const child = server;
-		child.kill();
-
-		const insist = setTimeout(() => {
-			if (!child.killed || child.exitCode === null) child.kill('SIGKILL');
-		}, 2000);
-
-		// Don't hold the app open just for this timer.
-		insist.unref?.();
-		child.once('exit', () => clearTimeout(insist));
+		if (server && server.exitCode === null && server.signalCode === null) server.kill('SIGKILL');
 	}
 
 	/**
@@ -4853,17 +4934,19 @@ if (!ownsInstance) {
 		if (pending) startHelper(pending.staged);
 	}
 
-	let discordStopped = !DISCORD_CLIENT_ID;
 	app.on('before-quit', (event) => {
-		if (!discordStopped) {
+		if (!closedDown) {
 			event.preventDefault();
-			if (!quitting) {
-				quitting = true;
-				void discordPresence.stop().finally(() => { discordStopped = true; app.quit(); });
-			}
+			if (quitting) return;
+			quitting = true;
+			closeDown().catch(() => {}).then(() => {
+				closedDown = true;
+				app.quit();
+				// A hidden page of another site can refuse to close, and would keep Catalog running unseen.
+				setTimeout(() => app.exit(0), 3000);
+			});
 			return;
 		}
-		quitting = true;
 		// What pages remember (each show's audio and subtitles, volume): onto the disk now.
 		try { session.defaultSession.flushStorageData(); } catch {}
 		// Closing with an update waiting installs it: remembered, so the next start can check.
@@ -4874,12 +4957,8 @@ if (!ownsInstance) {
 		// On a Mac, a downloaded update is swapped in now, for next time (as on Windows).
 		if (macUpdater?.isReady() && macUpdater.install({ restart: false })) rememberUpdateAttempt();
 		stopTvDiscovery();
-		if (!movingData && !restartingForUpdate) stopServer();
 	});
-	app.on('quit', () => {
-		if (!movingData && !restartingForUpdate) stopServer();
-		applyPendingUpdate();
-	});
-	// A crash or a force-close of the main process would otherwise orphan it.
-	process.on('exit', () => server?.kill('SIGKILL'));
+	app.on('quit', applyPendingUpdate);
+	// Also when this process ends some other way, or it would be left behind.
+	process.on('exit', stopServer);
 }

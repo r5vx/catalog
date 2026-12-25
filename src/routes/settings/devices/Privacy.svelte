@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	/** PIN lock: one card with its state, and the PIN box (to set, change or remove it). */
 	let { data, form }: { data: PageData; form: ActionData } = $props();
-	let changing = $state(false);
+	/** Which box is open. */
+	let open = $state<'' | 'change' | 'remove'>(untrack(() => form?.open ?? ''));
+	const toggle = (which: 'change' | 'remove') => (open = open === which ? '' : which);
 </script>
 
 <section class="card">
@@ -26,15 +29,24 @@
 
 	{#if data.pinSet}
 		<div class="row">
-			<button type="button" class="ghost" aria-expanded={changing} onclick={() => (changing = !changing)}>Change PIN</button>
-			<form method="POST" action="?/removePin">
-				<button type="submit" class="danger">Remove PIN</button>
-			</form>
+			<button type="button" class="ghost" aria-expanded={open === 'change'} onclick={() => toggle('change')}>Change PIN</button>
+			{#if data.onComputer}
+				<form method="POST" action="?/removePin">
+					<button type="submit" class="danger">Remove PIN</button>
+				</form>
+			{:else}
+				<button type="button" class="danger" aria-expanded={open === 'remove'} onclick={() => toggle('remove')}>Remove PIN</button>
+			{/if}
 		</div>
-		{#if changing}
-			<form method="POST" action="?/savePin" class="pin-form">
-				<input type="password" name="pin" placeholder="New PIN" autocomplete="off" aria-label="New PIN" />
-				<button type="submit" class="primary">Save</button>
+		{#if open}
+			<form method="POST" action={open === 'change' ? '?/savePin' : '?/removePin'} class="pin-form">
+				{#if !data.onComputer}
+					<input type="password" name="current" placeholder="Current PIN" autocomplete="off" aria-label="Current PIN" />
+				{/if}
+				{#if open === 'change'}
+					<input type="password" name="pin" placeholder="New PIN" autocomplete="off" aria-label="New PIN" />
+				{/if}
+				<button type="submit" class="primary">{open === 'change' ? 'Save' : 'Remove'}</button>
 			</form>
 		{/if}
 	{:else}
@@ -128,12 +140,13 @@
 
 	.pin-form {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 10px;
 		max-width: 480px;
 	}
 
 	.pin-form input {
-		flex: 1;
+		flex: 1 1 150px;
 		min-width: 0;
 		height: 44px;
 		padding: 0 18px;

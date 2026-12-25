@@ -341,10 +341,10 @@ function timingWords() as String
 end function
 
 function handWords() as String
-    if m.capHand = 0 then return "as timed"
+    if m.capHand = 0 then return loc("as timed")
     words = Str(Abs(m.capHand)).Trim()
-    if m.capHand > 0 then return words + " s later"
-    return words + " s earlier"
+    if m.capHand > 0 then return words + loc(" s later")
+    return words + loc(" s earlier")
 end function
 
 ' ---------------------------------------------------------------- the menu
@@ -399,7 +399,7 @@ sub showMenu(level as String)
             lines.Push(loc("Next episode (S") + text(plan.next.season) + " E" + text(plan.next.episode) + ")")
             acts.Push("next")
         end if
-        if plan <> invalid and plan.source <> invalid then hint = loc("Playing from ") + text(plan.source) + ". Back closes the menu."
+        if plan <> invalid and plan.source <> invalid then hint = loc("Playing from ") + text(plan.source) + ". " + loc("Back closes the menu.")
         if plan <> invalid and text(plan.warning) <> "" then hint = text(plan.warning)
     else if level = "captions" then
         m.menuTitle.text = loc("Captions")
@@ -634,7 +634,7 @@ sub onReplay(event as Object)
     keepFallback(content, "", answer.data.qualities)
     replay = answer.data.replay
     m.played = false
-    m.replayPlan = { title: text(replay.title), type: "replay", season: 0, episode: 0, poster: text(replay.poster), shareKey: "", fid: 0 }
+    m.replayPlan = { title: text(replay.title), type: "replay", season: 0, episode: 0, poster: text(replay.poster), shareKey: text(replay.id), fid: 0 }
     api("/api/live/watched", {}, "ignore", "POST", { replay: text(m.replayParams.replay), title: text(replay.title), poster: text(replay.poster), sport: text(replay.sport) })
     m.video.content = content
     m.video.control = "play"
@@ -724,7 +724,7 @@ sub onState()
         if m.live <> invalid then
             showWaiting(loc("This channel can't be played right now. Press * for the game's other channels."))
         else if m.youtube <> invalid then
-            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). Press Back, and try again.")
+            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). " + loc("Press Back, and try again."))
         else if not m.retried and m.plan <> invalid then
             ' Stopped working: a fresh link, from where it was (once).
             plan = m.plan
@@ -733,14 +733,14 @@ sub onState()
             m.wantCopy = { fid: plan.fid, copy: plan.shareKey }
             load(plan.title, plan.type, text(plan.year), plan.season, plan.episode, false, true)
         else
-            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). Press Back, and try again.")
+            showWaiting(loc("The video stopped working (") + m.video.errorMsg + "). " + loc("Press Back, and try again."))
         end if
     else if state = "finished" then
         ' "Finished" without ever playing is a video the Roku couldn't play: it used to go on to the
         ' next episode, or back out of a film, without a word (2026-11-08).
         if m.played <> true then
             if fallBack() then return
-            showWaiting(loc("This video wouldn't play on the Roku (") + text(m.video.errorMsg) + "). Press Back, and try again.")
+            showWaiting(loc("This video wouldn't play on the Roku (") + text(m.video.errorMsg) + "). " + loc("Press Back, and try again."))
             return
         end if
         finished()

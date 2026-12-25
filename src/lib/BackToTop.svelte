@@ -1,5 +1,7 @@
-<!-- "↑ Back to top", once you've scrolled a fair way down. Same look as the one on Browse. -->
+<!-- "↑ Back to top", once you've scrolled a fair way down. -->
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+
 	let show = $state(false);
 </script>
 
@@ -7,7 +9,7 @@
 
 {#if show}
 	<button type="button" class="back-to-top" onclick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-		↑ Back to top
+		<Icon name="arrow-up" size="1em" /> Back to top
 	</button>
 {/if}
 

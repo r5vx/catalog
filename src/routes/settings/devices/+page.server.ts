@@ -1,8 +1,10 @@
 import { networkInterfaces, hostname } from 'node:os';
-import { fail } from '@sveltejs/kit';
+import { fail, type RequestEvent } from '@sveltejs/kit';
 import { readSettings, setPin, pinIsSet } from '$lib/server/settings';
 import { canRepairTvConnections, publicNetwork } from '$lib/server/networkType';
 import { onThisComputer } from '$lib/server/profile';
+import { unlockAllNotes } from '$lib/server/db/notes';
+import { pinWait, staySignedIn, tryPin } from '$lib/server/pinTries';
 import { canInstall, phoneAddress } from '$lib/server/tailscale';
 import type { PageServerLoad, Actions } from './$types';
 
@@ -15,10 +17,6 @@ import type { PageServerLoad, Actions } from './$types';
  * computer itself, also whether Windows has set its network to Public (TVs can't connect then).
  */
 export const load: PageServerLoad = async ({ request, getClientAddress }) => {
-	let client = '';
-	try {
-		client = getClientAddress();
-	} catch {}
 	const port = Number(process.env.PORT) || 4173;
 	const addresses: { address: string; tailscale: boolean }[] = [];
 	for (const [name, list] of Object.entries(networkInterfaces())) {
@@ -30,7 +28,7 @@ export const load: PageServerLoad = async ({ request, getClientAddress }) => {
 		}
 	}
 	addresses.sort((a, b) => Number(a.tailscale) - Number(b.tailscale));
-	const onComputer = onThisComputer(request.headers, client);
+	const onComputer = onThisComputer({ request, getClientAddress });
 	return {
 		port,
 		name: hostname(),
@@ -51,19 +49,39 @@ export const load: PageServerLoad = async ({ request, getClientAddress }) => {
 	};
 };
 
+/**
+ * What's wrong with the current PIN as typed, or ''. Another device has to know it: one that's only signed in
+ * could shut everyone else out, or set a new one and open the locked notes with it. The computer itself
+ * doesn't: that's the way back when the PIN is forgotten.
+ */
+function currentPinProblem(form: FormData, event: RequestEvent): string {
+	if (!pinIsSet() || onThisComputer(event)) return '';
+	if (tryPin(String(form.get('current') ?? '').trim(), event)) return '';
+	return pinWait(event) ? 'Too many wrong PINs.' : "The current PIN isn't right.";
+}
+
 /** Privacy's forms: the PIN. */
 export const actions: Actions = {
-	savePin: async ({ request }) => {
-		const pin = String((await request.formData()).get('pin') ?? '').trim();
+	savePin: async (event) => {
+		const form = await event.request.formData();
+		const pin = String(form.get('pin') ?? '').trim();
 
-		if (pin.length < 4) return fail(400, { pinError: 'Use at least 4 characters.' });
+		if (pin.length < 4) return fail(400, { pinError: 'Use at least 4 characters.', open: 'change' as const });
+		const pinError = currentPinProblem(form, event);
+		if (pinError) return fail(400, { pinError, open: 'change' as const });
 
 		setPin(pin);
+		staySignedIn(event.cookies);
 		return { pinOk: 'PIN set. You will be asked for it on other devices.' };
 	},
 
-	removePin: async ({ cookies }) => {
+	removePin: async (event) => {
+		const pinError = currentPinProblem(await event.request.formData(), event);
+		if (pinError) return fail(400, { pinError, open: 'remove' as const });
+
+		const { cookies } = event;
 		setPin(null);
+		unlockAllNotes();
 		// Attributes must match the ones the cookie was set with, or it won't clear.
 		cookies.delete('catalog_auth', { path: '/', secure: false });
 		return { pinOk: 'PIN removed.' };

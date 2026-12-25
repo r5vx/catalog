@@ -45,7 +45,7 @@ export async function verifyOmdbKey(key: string): Promise<{ ok: boolean; message
 
 		return { ok: true, message: 'Key saved. Extra scores are on.' };
 	} catch {
-		return { ok: false, message: 'Could not reach OMDb. Check your connection.' };
+		return { ok: false, message: "Couldn't reach OMDb. Check your connection." };
 	}
 }
 

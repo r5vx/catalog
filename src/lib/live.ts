@@ -1,8 +1,9 @@
 /**
- * Live TV's games and channels (sources/daddylive.ts), shared by the computer's page, the TV's,
+ * Live TV's games and channels (server/liveGames.ts), shared by the computer's page, the TV's,
  * and the player. A game is "on now" from a few minutes before it starts until about when that
- * sport's games end (the schedule only says when they start).
+ * sport's games end (the schedules only say when they start), or as long as its score says so.
  */
+import { clock, shortWeekday, weekdayAndDay } from './dates';
 
 export type Sport =
 	| 'soccer'
@@ -77,7 +78,14 @@ export type LiveGame = {
 	best?: number;
 	/** Shown in the viewer's country (server/liveLocal.ts); other countries' games are hidden unless asked for. */
 	local?: boolean;
+	/** What the other sites that have this game call it: it may have been saved under any of these. */
+	also?: string[];
+	/** Its site only says that it's on now, not since when: `start` is a guess. */
+	guessed?: true;
 };
+
+/** Whether this id is the game's, from whichever site it was taken. */
+export const goesBy = (game: Pick<LiveGame, 'id' | 'also'>, id: string) => game.id === id || Boolean(game.also?.includes(id));
 
 /** `state`: not started, on, or over; `detail`: ESPN's own words ("11:30 - 4th", "Final", "HT"). */
 export type GameScore = { a: string; b: string; state: 'pre' | 'in' | 'post'; detail: string };
@@ -88,6 +96,27 @@ export type TeamArt = { name: string; logo: string; color: string };
 
 /** `tried`: whether it played the last time it was tried lately (null: not tried lately). */
 export type LiveChannel = { id: number; name: string; sports: Sport[]; country: string; tried?: { ok: boolean; minutesAgo: number } | null };
+
+/** What Live TV's pages are given (/api/live/guide), for the profile watching. */
+export type LiveGuide = {
+	games: LiveGame[];
+	channels: LiveChannel[];
+	/** A site is still being asked: there's more in a moment. */
+	more: boolean;
+	savedGames: LiveGame[];
+	savedChannels: { id: number; name: string }[];
+	recent: { id: number; name: string }[];
+	/** Replays watched lately, with how far each got. */
+	recentReplays: RecentReplay[];
+	/** The sports this profile picked (null: not asked yet; empty: all of them). */
+	sports: Sport[] | null;
+	/** Favorite teams: their games come first, and under "Your teams". */
+	teams: TeamArt[];
+	/** Only the desktop app can play Live TV. */
+	playable: boolean;
+	/** Where to watch's country, when it has channels. */
+	homeCountry: string;
+};
 
 /** Sports in the order they're shown, with how long one of their games usually lasts. */
 export const SPORTS: { key: Sport; label: string; hours: number }[] = [
@@ -152,21 +181,6 @@ export const SPORT_COLORS: Record<Sport, string> = {
 	other: '#4b2a85'
 };
 
-/** Whether to list other countries' games too (Live TV's "Other countries"), on this device. */
-const ALL_COUNTRIES = 'catalog:liveAllCountries';
-export function allCountriesKept(): boolean {
-	try {
-		return localStorage.getItem(ALL_COUNTRIES) === '1';
-	} catch {
-		return false;
-	}
-}
-export function keepAllCountries(on: boolean) {
-	try {
-		localStorage.setItem(ALL_COUNTRIES, on ? '1' : '0');
-	} catch {}
-}
-
 /** A photo of the sport (static/sports/), for a game without team logos and the sports picker. */
 const SPORT_PICTURES = new Set<Sport>([
 	'football', 'basketball', 'soccer', 'baseball', 'hockey', 'tennis', 'fighting',
@@ -175,6 +189,9 @@ const SPORT_PICTURES = new Set<Sport>([
 export const sportPicture = (sport: Sport) => `/sports/${SPORT_PICTURES.has(sport) ? sport : 'other'}.jpg`;
 
 export const sportLabel = (sport: Sport) => SPORTS.find((s) => s.key === sport)?.label ?? 'Other';
+
+/** The same inside a sentence: "football", but "TV shows" and "Olympic sports". */
+export const sportInSentence = (sport: Sport) => sportLabel(sport).replace(/^(?!TV|Olympic)./, (first) => first.toLowerCase());
 
 /** What one of a sport's items is called: a show for TV shows, else a game. */
 export const itemWord = (sport: Sport | 'all', count = 1) => (sport === 'tv' ? (count === 1 ? 'show' : 'shows') : count === 1 ? 'game' : 'games');
@@ -201,20 +218,20 @@ export const scoreText = (score: GameScore) => (score.state === 'pre' ? '' : `${
 export function whenText(game: Pick<LiveGame, 'sport' | 'start'>, now = Date.now()): string {
 	if (isOnNow(game, now)) return 'On now';
 	const at = new Date(game.start);
-	const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	const time = clock(at);
 	const today = new Date(now);
 	const days = Math.round((new Date(at).setHours(0, 0, 0, 0) - today.setHours(0, 0, 0, 0)) / 86_400_000);
 	if (days === 0) return time;
 	if (days === 1) return `Tomorrow ${time}`;
-	return `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+	return `${shortWeekday(at)} ${time}`;
 }
 
 // What a league, game or channel name says about its sport. Checked in order: table tennis
 // and field hockey before tennis and hockey, American football before soccer's "football".
 const SPORT_TESTS: [Sport, RegExp][] = [
-	['other', /table tennis|horse racing|field hockey|floorball|🏓|🏇|🏑/i],
-	['football', /am\. football|american football|\bnfl\b|ncaaf|ncaa fbs|ncaa fcs|\bcfl\b|redzone|🏈/i],
-	['basketball', /basketball|\bnba\b|wnba|euroleague|\bncaab\b|🏀/i],
+	['other', /table tennis|horse racing|field hockey|floorball|handball|🏓|🏇|🏑|🤾/i],
+	['football', /am\. football|american football|college football|ncaa football|\bnfl\b|\bcfb\b|ncaaf|ncaa fbs|ncaa fcs|\bcfl\b|redzone|🏈/i],
+	['basketball', /basketball|\bnba\b|wnba|euroleague|\bncaa[bw]\b|🏀/i],
 	['baseball', /baseball|\bmlb\b|⚾/i],
 	['hockey', /hockey|\bnhl\b|\bkhl\b|\bahl\b|\bshl\b|🏒/i],
 	['tennis', /tennis|\batp\b|\bwta\b|🎾/i],
@@ -228,18 +245,18 @@ const SPORT_TESTS: [Sport, RegExp][] = [
 	['robots', /robot combat|battlebots|\bnhrl\b|robot fighting/i],
 	['pickleball', /pickleball/i],
 	['badminton', /badminton|\bbwf\b|🏸/i],
-		['netball', /netball/i],
-		['bowling', /pba on fox|pba tour|ten-?pin|\bbowlers? tour|\bpba (league|playoffs|championship|world)/i],
+	['netball', /netball/i],
+	['bowling', /pba on fox|pba tour|ten-?pin|\bbowlers? tour|\bpba (league|playoffs|championship|world)/i],
 	['olympics', /olympic|paralympic|athletics|swimming|judo|archery|badminton|gymnastics|volleyball|skating|track and field|🏅/i],
 	['esports', /esports?|e-sports?|counter[- ]?strike|cs2|league of legends|\blol\b|valorant|dota|rocket league|rainbow six|\br6\b|super smash|tetris|excel esports|sim racing/i],
 	['fighting', /boxing|\bmma\b|\bufc\b|wrestling|\baew\b|\bwwe\b|combat|kickboxing|🥊|🤼|🥋/i],
 	['motorsport', /motorsport|motogp|\bf1\b|formula|nascar|indycar|\brally\b|superbike|🏎|🏁|🏍/i],
 	['cricket', /cricket|willow|🏏/i],
 	['golf', /golf|⛳/i],
-	['rugby', /rugby|\bafl\b|aussie rules|🏉/i],
+	['rugby', /rugby|\bafl\b|aussie rules|australian football|🏉/i],
 	[
 		'soccer',
-		/⚽|soccer|football|futbol|fútbol|premiership|premier league|championship|league one|league two|national league|\bmls\b|a-league|nwsl|\busl\b|la ?liga|serie a|bundesliga|ligue 1|eredivisie|copa|uefa|fifa|futsal/i
+		/⚽|soccer|football|futbol|fútbol|premiership|premier league|championship|league one|league two|national league|\bmls\b|a-league|nwsl|\busl\b|la ?liga|serie a|bundesliga|ligue 1|eredivisie|copa|uefa|fifa|futsal|\be[fp]l\b|\bfa cup\b|(champions|europa|conference) league/i
 	]
 ];
 
@@ -247,15 +264,6 @@ export function sportOf(text: string): Sport | null {
 	for (const [sport, test] of SPORT_TESTS) if (test.test(text)) return sport;
 	return null;
 }
-
-/** Every word typed is somewhere in the text (so "lakers nba" finds "NBA: Lakers vs Suns"). */
-export function matches(text: string, search: string): boolean {
-	const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-	const lower = text.toLowerCase();
-	return words.every((word) => lower.includes(word));
-}
-
-export const gameText = (game: LiveGame) => `${game.title} ${game.league} ${sportLabel(game.sport)} ${game.channels.map((c) => c.name).join(' ')}`;
 
 /**
  * The player's address for a channel (Catalog's own player, /watch?live=), with the game it's
@@ -271,52 +279,33 @@ export function watchHref(channel: { id: number; name: string }, game?: LiveGame
 	return `/watch?${params}`;
 }
 
-/** A replay of a past game (sources/replays.ts), as Live TV lists it. */
-export type LiveReplay = {
+/** A replay of a past game on Live TV's Replays (api/live/replays). */
+export type ReplayCard = {
+	/** One of the sites', or an official channel's: "channel:<YouTube video>". */
 	id: string;
 	sport: Sport;
-	league: string;
+	/** What it is: a league, a channel, or the game in esports. */
+	kind: string;
 	title: string;
-	date: string;
+	/** Its event and day, and whether it's only condensed so far. */
+	line: string;
 	poster: string | null;
-	/** Only a condensed game so far: its minutes. */
-	condensed?: number | null;
+	/** Whose it is, to see more from it. */
+	channel: string;
 };
 
-/** A replay's line under its title: sport, league, day, and whether it's only condensed so far. */
-export const replayLine = (replay: LiveReplay) =>
-	[replay.condensed ? `Condensed, ${replay.condensed} min` : '', sportLabel(replay.sport), replay.league, replayDay(replay.date)].filter(Boolean).join(' · ');
+/** A replay's line where nothing else says what it is (the Roku): sport, league, day, and the minutes when it's only condensed. */
+export const replayLine = (replay: { sport: Sport; league: string; date: string }, condensed: number | null) =>
+	[condensed ? `Condensed, ${condensed} min` : '', sportLabel(replay.sport), replay.league, replayDay(replay.date)].filter(Boolean).join(' · ');
 
 /** A replay this profile watched lately, and how far it got (Live TV's Recently watched). */
 export type RecentReplay = { id: string; title: string; poster: string | null; sport: Sport; currentTime: number; duration: number };
 
 /** The player's address for a replay. */
-export const replayHref = (replay: Pick<LiveReplay, 'id' | 'title'>) => `/watch?${new URLSearchParams({ replay: replay.id, name: replay.title })}`;
+export const replayHref = (replay: { id: string; title: string }) => `/watch?${new URLSearchParams({ replay: replay.id, name: replay.title })}`;
 
 /** "2026-10-24" → "Sat, Oct 24". */
-export function replayDay(date: string): string {
-	if (!date) return '';
-	const at = new Date(`${date}T12:00:00`);
-	return Number.isNaN(at.getTime()) ? '' : at.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-}
-
-/** Saves a game or channel to Live TV's Saved (for the profile watching), or takes it off. */
-export function sendSaved(what: { kind: 'game'; game: LiveGame } | { kind: 'channel'; id: number; name: string }, saved: boolean) {
-	return fetch('/api/live/saved', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ ...what, saved })
-	}).catch(() => null);
-}
-
-/** Takes a channel, a replay, or everything off Recently watched. */
-export function sendForget(what: { id: number } | { replay: string } | 'all') {
-	return fetch('/api/live/watched', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(what === 'all' ? { remove: 'all' } : { ...what, remove: true })
-	}).catch(() => null);
-}
+export const replayDay = (date: string) => (date ? weekdayAndDay(date) : '');
 
 /**
  * Channels from the viewer's own country first (Where to watch, as the guide's `homeCountry`),
@@ -329,9 +318,12 @@ export const countryRank = (country: string, home = '') => {
 	return at < 0 ? COUNTRY_ORDER.length : at;
 };
 
-/** Which of "On now", "Later today", "Tomorrow" and "Later" a game is in. */
-export function timeGroup(game: LiveGame, now = Date.now()): 'On now' | 'Later today' | 'Tomorrow' | 'Later' {
+/** When a sport's games are, as its page lists them; one that ended early stays, last, until its usual end. */
+export const TIME_GROUPS = ['On now', 'Later today', 'Tomorrow', 'Later', 'Just ended'] as const;
+
+export function timeGroup(game: LiveGame, now = Date.now()): (typeof TIME_GROUPS)[number] {
 	if (isOnNow(game, now)) return 'On now';
+	if (game.score?.state === 'post') return 'Just ended';
 	const day = (at: number) => new Date(at).setHours(0, 0, 0, 0);
 	const days = Math.round((day(game.start) - day(now)) / 86_400_000);
 	return days <= 0 ? 'Later today' : days === 1 ? 'Tomorrow' : 'Later';
@@ -349,32 +341,17 @@ export const channelsBestFirst = (game: LiveGame) => {
 /** Whether one of the game's teams is a favorite (by ESPN's name, as the pictures have it). */
 export const hasFavorite = (game: LiveGame, favorites: Set<string>) => Boolean(game.art?.teams.some((t) => favorites.has(t.name)));
 
-/** Makes a team a favorite for the profile watching, or not (Live TV puts its games first). */
-export function sendTeam(team: TeamArt, saved: boolean) {
-	return fetch('/api/live/teams', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ team, saved })
-	}).catch(() => null);
-}
-
-/** Scores refreshed (every minute while Live TV is open): put into the games that have one. */
-export async function freshScores(games: LiveGame[]): Promise<void> {
-	const answer = await fetch('/api/live/scores')
-		.then((r) => (r.ok ? (r.json() as Promise<{ scores: Record<string, GameScore> }>) : null))
-		.catch(() => null);
-	if (!answer) return;
-	for (const game of games) {
-		const score = answer.scores[game.id];
-		if (score) game.score = score;
-	}
+/** On now first, then what's coming up by its time, then what just ended; in each, the favorite teams' first. */
+export function inOrder(games: LiveGame[], favorites: Set<string>, now = Date.now()): LiveGame[] {
+	const rank = (game: LiveGame) => (isOnNow(game, now) ? 0 : game.score?.state === 'post' ? 4 : 2) + Number(!hasFavorite(game, favorites));
+	return [...games].sort((a, b) => rank(a) - rank(b) || a.start - b.start);
 }
 
 /**
  * What Live TV last had in this window, shown at once when it opens again, then refreshed (it
  * showed "Loading" for seconds each time). Preloaded in the background shortly after Catalog starts.
  */
-export const liveKept: { guide: unknown; pluto: unknown; replays: LiveReplay[] | null } = { guide: null, pluto: null, replays: null };
+export const liveKept: { guide: LiveGuide | null; pluto: unknown } = { guide: null, pluto: null };
 
 let livePreloading: Promise<void> | null = null;
 /** When the last preload finished, so pointing at the Live TV tab again doesn't fetch it all over. */
@@ -394,8 +371,7 @@ export function preloadLive(): Promise<void> {
 		fetch('/api/live/pluto')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((fresh) => { if (fresh?.channels?.length) liveKept.pluto = fresh; })
-			.catch(() => {}),
-		fetchReplays().catch(() => {})
+			.catch(() => {})
 	])
 		.then(() => undefined)
 		.finally(() => {
@@ -403,26 +379,6 @@ export function preloadLive(): Promise<void> {
 			livePreloadedAt = Date.now();
 		});
 	return livePreloading;
-}
-
-/** A replay pointed at (hovered, highlighted on a TV): its video looked up ahead, so it starts sooner. */
-const warmed = new Set<string>();
-let warming: ReturnType<typeof setTimeout> | undefined;
-export function warmReplay(id: string) {
-	// Only one pointed at for a moment (passing over the grid doesn't look up every one).
-	clearTimeout(warming);
-	if (warmed.has(id)) return;
-	warming = setTimeout(() => {
-		warmed.add(id);
-		fetch(`/api/live/replay?${new URLSearchParams({ id })}`).catch(() => {});
-	}, 400);
-}
-
-export function fetchReplays(): Promise<LiveReplay[]> {
-	return fetch('/api/live/replays')
-		.then((r) => r.json())
-		.then((answer) => (liveKept.replays = (answer.replays ?? []) as LiveReplay[]))
-		.catch(() => liveKept.replays ?? []);
 }
 
 /** Parts joined with ' · ', each once: a golf event's league is often just "Golf" (cards said "Golf · Golf"). */

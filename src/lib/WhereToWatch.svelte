@@ -7,6 +7,8 @@
 	 * scrolled towards, because it's a slow network round trip and neither the
 	 * poster nor the episodes should wait behind it.
 	 */
+	import Icon from '$lib/Icon.svelte';
+	import { countryByCode } from '$lib/i18n/places';
 	import { whenNear } from '$lib/whenNear';
 
 	type Offer = { name: string; logo: string | null };
@@ -77,16 +79,6 @@
 			: []
 	);
 
-	/** The country the answer is for, written the way people say it. */
-	const country = $derived.by(() => {
-		if (!where) return '';
-		try {
-			return new Intl.DisplayNames(undefined, { type: 'region' }).of(where.region) ?? where.region;
-		} catch {
-			return where.region;
-		}
-	});
-
 	/**
 	 * Set by `whenNear` on the marker below, once this part of the page is nearly on screen.
 	 * Looking a title up with every streaming service took 1.3 s, and it was asked for as the
@@ -132,17 +124,21 @@
 	});
 </script>
 
+{#snippet heading()}
+	<h2 class="label">Where to watch {#if where}<span class="faint country" data-no-translate>· {countryByCode(where.region)}</span>{/if}</h2>
+{/snippet}
+
 {#if !near}
 	<!-- Nothing to show yet: a marker of no height, so the lookup starts as this is scrolled to. -->
 	<div class="watch-marker" use:whenNear={() => (near = true)} aria-hidden="true"></div>
 {:else if looking}
 	<section class="watch">
-		<h2 class="label">Where to watch</h2>
+		{@render heading()}
 		<p class="faint small">Checking…</p>
 	</section>
 {:else if rows.length > 0}
 	<section class="watch">
-		<h2 class="label">Where to watch <span class="faint where">in {country}</span></h2>
+		{@render heading()}
 
 		{#each rows as row (row.label)}
 			<div class="row">
@@ -168,7 +164,7 @@
 		{#if where?.link}
 			<p class="small">
 				<a href={where.link} target="_blank" rel="noreferrer">
-					Full listings &rarr;
+					Full listings <Icon name="arrow-right" size="1em" inline />
 				</a>
 				<span class="faint">· from JustWatch</span>
 			</p>
@@ -176,8 +172,8 @@
 	</section>
 {:else if asked && where}
 	<section class="watch">
-		<h2 class="label">Where to watch</h2>
-		<p class="faint small">Not streaming anywhere in {country} right now.</p>
+		{@render heading()}
+		<p class="faint small">Not streaming anywhere right now.</p>
 	</section>
 {/if}
 
@@ -196,7 +192,7 @@
 		margin: 0 0 10px;
 	}
 
-	.where {
+	.country {
 		text-transform: none;
 		letter-spacing: 0;
 		font-weight: 500;

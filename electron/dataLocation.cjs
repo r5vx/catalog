@@ -11,7 +11,7 @@ const inside = (parent, child) => {
 function destinationFor(parent, source, controlDir, installDir) {
 	const target = path.join(fs.realpathSync(parent), 'Catalog');
 	if ([source, controlDir, installDir].filter(Boolean).some((dir) => inside(dir, target) || inside(target, dir))) {
-		throw new Error('Choose a folder outside Catalog’s install and data folders.');
+		throw new Error("Choose a folder outside Catalog's own folders.");
 	}
 	return target;
 }
@@ -19,7 +19,7 @@ function destinationFor(parent, source, controlDir, installDir) {
 function readLocation(controlDir) {
 	try {
 		const location = JSON.parse(fs.readFileSync(path.join(controlDir, 'data-location.json'), 'utf8'));
-		if (typeof location !== 'string' || !path.isAbsolute(location)) throw new Error('Invalid Catalog data location.');
+		if (typeof location !== 'string' || !path.isAbsolute(location)) throw new Error('data-location.json names no folder');
 		return location;
 	} catch (error) {
 		if (error.code !== 'ENOENT') throw error;
@@ -74,19 +74,18 @@ function copyVerified(source, target) {
 			copyVerified(from, to);
 		} else if (stat.isFile()) {
 			fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
-			if (digest(from) !== digest(to)) throw new Error('A file did not copy correctly.');
+			if (digest(from) !== digest(to)) throw new Error("A file didn't copy correctly. Nothing was moved.");
 		} else {
-			throw new Error('Catalog data contains a link or unsupported file.');
+			throw new Error("Catalog's folder has a link or a file that can't be copied. Nothing was moved.");
 		}
 	}
 }
 
-function libraryCounts(dbFile) {
+/** What's in a library, to compare the copy with the original; `damaged` is said when it isn't whole. */
+function libraryCounts(dbFile, damaged) {
 	const db = new DatabaseSync(dbFile, { readOnly: true });
 	try {
-		if (db.prepare('PRAGMA quick_check').all().some((row) => row.quick_check !== 'ok')) {
-			throw new Error('The copied library did not pass verification.');
-		}
+		if (db.prepare('PRAGMA quick_check').all().some((row) => row.quick_check !== 'ok')) throw new Error(damaged);
 		const count = (table) => {
 			try {
 				return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0);
@@ -114,19 +113,18 @@ function moveData(controlDir, source, parent, installDir) {
 	const target = destinationFor(parent, fs.realpathSync(source), fs.realpathSync(controlDir), installDir);
 	const sourceDb = path.join(source, 'library.db');
 	if (!fs.existsSync(sourceDb)) {
-		throw new Error('Your Catalog library was not found in the current folder. Nothing was moved.');
+		throw new Error("Your library isn't in its folder. Nothing was moved.");
 	}
 	// Flush SQLite WAL into library.db (and inventory.db if present) before copying so no recent writes are lost.
 	checkpointDb(sourceDb);
 	try { checkpointDb(path.join(source, 'inventory', 'inventory.db')); } catch {}
-	const before = libraryCounts(sourceDb);
+	const before = libraryCounts(sourceDb, 'Part of your library is damaged. Nothing was moved.');
 	fs.mkdirSync(target);
 	try {
 		copyVerified(source, target);
-		const after = libraryCounts(path.join(target, 'library.db'));
-		if (after.entries !== before.entries || after.settings !== before.settings || after.categories !== before.categories) {
-			throw new Error('The copied library did not match the original library.');
-		}
+		const wrongCopy = "The copy of your library isn't right. Nothing was moved.";
+		const after = libraryCounts(path.join(target, 'library.db'), wrongCopy);
+		if (after.entries !== before.entries || after.settings !== before.settings || after.categories !== before.categories) throw new Error(wrongCopy);
 		const next = path.join(controlDir, 'data-location.next');
 		fs.writeFileSync(next, JSON.stringify(target), { flush: true });
 		fs.renameSync(next, path.join(controlDir, 'data-location.json'));
@@ -137,4 +135,13 @@ function moveData(controlDir, source, parent, installDir) {
 	}
 }
 
-module.exports = { destinationFor, moveData, readLocation };
+const REASONS = {
+	EEXIST: 'There is already a Catalog folder there. Choose another place.',
+	ENOSPC: "There isn't enough room there. Nothing was moved.",
+	EACCES: "Catalog isn't allowed to write there. Choose another place.",
+	EPERM: "Catalog isn't allowed to write there. Choose another place."
+};
+/** What to say when it didn't work: Windows' own errors in words. */
+const whyNotMoved = (error) => REASONS[error.code] ?? error.message;
+
+module.exports = { destinationFor, moveData, readLocation, whyNotMoved };

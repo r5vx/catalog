@@ -51,7 +51,7 @@
 <label class="toggle"><input type="checkbox" bind:checked={hideWatched} /> Hide watched</label>
 
 {#if shown.length}
-	<ListTitles items={shown} {numbers} onadded={(_item, ok) => (ok ? void invalidateAll() : (note = "That couldn't be saved. Try again in a moment."))} />
+	<ListTitles items={shown} {numbers} onadded={() => void invalidateAll()} />
 {:else}
 	<p class="muted">You've watched everything in this list.</p>
 {/if}

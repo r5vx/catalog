@@ -12,15 +12,23 @@
  * nobody else is in the room): the room's state carries the server's clock at the moment it was
  * set, so each house works out where "now" is. While news comes the moment it happens (the
  * meeting point rings this computer when the room changes: lib/server/onlinePush.ts), the room is
- * asked at once on news instead, and otherwise only every ten seconds (still there, who left).
+ * asked at once on news instead, and otherwise only every half minute (still there, who left).
  *
  * Watching along: with "Let friends watch along" on (the library's Friends), the player starts a
  * room by itself when something plays, and friends see a Watch along button beside what you're
- * watching, which puts them in that room.
+ * watching, which puts them in that room. That's on unless turned off, so most people watch in a room
+ * with nobody else in it: what only makes sense together asks `inCompany()`, never for the room's code.
+ *
+ * The mini player's window is in whatever room the big one is: whichever of the two plays is in step, and
+ * is offered what the others start.
  *
  * Paused by the player, not the person (changing to a sharper copy, a reload): the room is told
  * why (`waiting`), so the others see "Ann is switching to the sharpest copy", not "Ann paused"
- * (owner, 2026-11-15: it named the person).
+ * (owner, 2026-11-15: it named the person). The same for someone who has gone to another page: the
+ * others can play on without them, and they come back in step.
+ *
+ * The room plays, pauses and moves the video through the player's own ways (`RoomPlayer`), never the
+ * video itself: the player started one again that it hadn't paused.
  *
  * The room's chat and any whispers ride along with each look at the room (src/lib/chat.svelte.ts).
  */
@@ -39,7 +47,7 @@ export type RoomState = {
 	at: number;
 	/** Who said it. */
 	by: string;
-	/** Paused by their player (loading a copy, say), not by them: why, in a few words. '' otherwise. */
+	/** Paused by their player (loading a copy, say), not by them: why, in a few words (`pauseLine`). '' otherwise. */
 	waiting?: string;
 };
 
@@ -76,10 +84,13 @@ export const together = $state({
 	following: '',
 	/**
 	 * Someone else in the room started something this screen isn't playing: offered here ("Ann
-	 * started Inception: Join?", lib/RoomOffer.svelte) until it's answered or something else starts.
+	 * started Inception: Join?", lib/ChatOverlay.svelte) until it's answered or something else starts.
 	 */
 	offer: null as RoomState | null
 });
+
+/** Somebody else is in the room too. */
+export const inCompany = () => together.people.some((person) => !person.me);
 
 // (In a room, messages come with the room's looks: the chat's own looks wait.)
 chatRoomCheck(() => Boolean(together.code));
@@ -114,9 +125,36 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let leftByHand = false;
 /** The room is one the player started by itself (for watching along), not one started or joined by hand. */
 let startedByPlayer = false;
-let attached: { video: HTMLVideoElement; playing: () => Playing; note: (text: string) => void; follow?: (state: RoomState) => void } | null = null;
+/** That player has closed. */
+let playerGone = false;
+/** The video plays in the other window: the mini player's, or for that one, the big one. */
+let elsewhere = false;
+
+/** The player here, as the room uses it. */
+export type RoomPlayer = {
+	/** What the video is. */
+	playing: () => Playing;
+	/** Paused (or played) as if by hand. */
+	hold: (paused: boolean) => void;
+	/** To this moment. */
+	move: (to: number) => void;
+	/** Shows a line ("Ann pressed pause"). */
+	note: (text: string) => void;
+	/** The room went to another episode of the show playing here. */
+	follow: (state: RoomState) => void;
+};
+let attached: (RoomPlayer & { video: HTMLVideoElement }) | null = null;
+
 /** Until when the video's own play and pause events are the room's doing, not the person's. */
 let applyingUntil = 0;
+/**
+ * What was done here last: has the room heard it? Until it has, its word is from before that, and
+ * isn't put onto the video (a pause was undone while it was on its way, and while the server was away).
+ * What's lost is said again at the next look for drift.
+ */
+let word: 'heard' | 'sent' | 'lost' = 'heard';
+/** How many words this screen has said: only the newest one's answer counts. */
+let words = 0;
 /**
  * When the room last moved this video (0: it hasn't, or that move has landed). The "moved" event
  * that follows is the room's doing, however long the move took: told to the room as news, a slow
@@ -124,6 +162,11 @@ let applyingUntil = 0;
  * backwards in turn.
  */
 let roomSeekAt = 0;
+/**
+ * The video here was still loading when it had to go to the room's place: it goes there as soon as it has loaded, and
+ * until then no place of its own is told (the one it was left at threw everyone there).
+ */
+let late = false;
 /** How long a move takes to land here, in seconds: the next one aims that far ahead. */
 let seekTakes = 0;
 /** Moves made one after another to catch the room up (a first slow one lands behind it). */
@@ -166,10 +209,10 @@ const myName = () => together.people.find((person) => person.me)?.name ?? '';
 
 /**
  * The room's state changed to another film or episode: offered to this screen when someone else
- * started it and this screen isn't on it. `first`: the state as found on joining.
+ * started it and this screen isn't on it.
  */
-function offerIfNew(before: RoomState | null, state: RoomState, first: boolean): void {
-	if (!state?.title) return;
+function offerIfNew(before: RoomState | null, state: RoomState): void {
+	if (!state?.title || elsewhere) return;
 	const changed = !before || !before.title || before.title.toLowerCase() !== state.title.toLowerCase() || before.season !== state.season || before.episode !== state.episode;
 	if (!changed) return;
 	const here = attached?.playing();
@@ -189,7 +232,7 @@ function updatePeople(people: RoomPerson[], first = false): void {
 	if (!first) {
 		const joined = people.filter((person) => !person.me && !together.people.some((known) => known.id === person.id));
 		const left = together.people.filter((person) => !person.me && !people.some((known) => known.id === person.id));
-		const notice = [...joined.map((person) => `${person.name} joined`), ...left.map((person) => `${person.name} left`)].join(' · ');
+		const notice = [...joined.map((person) => `${person.name} joined`), ...left.map((person) => `${person.name} left the room`)].join(' · ');
 		if (notice) {
 			together.notice = notice;
 			attached?.note(notice);
@@ -201,33 +244,40 @@ function updatePeople(people: RoomPerson[], first = false): void {
 function took(answer: RoomAnswer): void {
 	rev = answer.rev;
 	clockAhead = answer.now - Date.now();
-	const first = together.code !== answer.code;
+	const first = !together.state || together.code !== answer.code;
 	together.code = answer.code;
 	together.host = answer.host;
 	updatePeople(answer.people, first);
 	const before = together.state;
 	together.state = answer.state;
 	if (answer.chat) takeChat(answer.chat, true);
-	offerIfNew(first ? null : before, answer.state, first);
+	offerIfNew(first ? null : before, answer.state);
 	try {
 		localStorage.setItem(KEPT, answer.code);
 	} catch {}
-	apply(before);
+	if (word !== 'sent') {
+		word = 'heard';
+		if (first) fallIn();
+		else apply(before);
+	}
 	if (!timer) lookLater();
+	if (early === answer.code) void lookOnce();
+	early = '';
 }
 
 /** The next look at the room: soon with company, seldom alone; seldom too while its news comes by itself. */
 function lookLater(): void {
 	clearTimeout(timer);
-	const alone = together.people.filter((person) => !person.me).length === 0;
 	timer = setTimeout(async () => {
 		await lookOnce();
 		if (together.code) lookLater();
-	}, chat.live ? ASK_EVERY_LIVE : alone ? ASK_EVERY_ALONE : ASK_EVERY);
+	}, chat.live ? ASK_EVERY_LIVE : inCompany() ? ASK_EVERY : ASK_EVERY_ALONE);
 }
 
 let looking = false;
 let lookAgain = false;
+/** News of this room came before the answer that let this screen into it: something may have changed since. */
+let early = '';
 
 /** One look at a time: news during one is looked at straight after it. */
 async function lookOnce(): Promise<void> {
@@ -249,6 +299,7 @@ async function lookOnce(): Promise<void> {
 // News: someone in the room played, paused, moved, came, went or said something (or a whisper came,
 // which rides along with the room's look). Looked at now, and the next look set again from here.
 chatRoomNews((code) => {
+	if (!together.code) early = code ?? '';
 	if (!together.code || (code && code !== together.code)) return;
 	clearTimeout(timer);
 	void lookOnce().then(() => together.code && lookLater());
@@ -291,11 +342,10 @@ export async function joinRoom(code: string, following = ''): Promise<boolean> {
 	return Boolean(answer);
 }
 
-export function leaveRoom(byHand = true): void {
+/** This screen knows of no room any more. */
+function forget(): void {
 	if (attached) stopNudging(attached.video);
 	roomChange++;
-	const code = together.code;
-	leftByHand = byHand;
 	startedByPlayer = false;
 	clearTimeout(timer);
 	timer = undefined;
@@ -306,7 +356,20 @@ export function leaveRoom(byHand = true): void {
 	together.problem = '';
 	together.following = '';
 	together.offer = null;
+	chat.room = [];
+	// The box is in the root layout, so it stays open across this: a room that no longer exists can't be its recipient.
+	if (chat.to === 'room') {
+		chat.to = '';
+		chat.toName = '';
+	}
 	rev = 0;
+	word = 'heard';
+}
+
+export function leaveRoom(byHand = true): void {
+	const code = together.code;
+	forget();
+	leftByHand = byHand;
 	try {
 		localStorage.removeItem(KEPT);
 		localStorage.removeItem(KEPT_FOLLOWING);
@@ -314,31 +377,64 @@ export function leaveRoom(byHand = true): void {
 	if (code) void ask(`rooms/${code}/leave`, 'POST', {});
 }
 
-/** Back in the room this screen was in before the page was loaded again. */
-export function rejoinKeptRoom(): void {
-	if (together.code || typeof localStorage === 'undefined') return;
-	let kept = '';
-	let following = '';
+/** The room this computer's in, and whom it's watching along with. */
+function keptRoom(): [string, string] {
 	try {
-		kept = localStorage.getItem(KEPT) ?? '';
-		following = localStorage.getItem(KEPT_FOLLOWING) ?? '';
-	} catch {}
+		return [localStorage.getItem(KEPT) ?? '', localStorage.getItem(KEPT_FOLLOWING) ?? ''];
+	} catch {
+		return ['', ''];
+	}
+}
+
+/** Back in the room this screen was in before the page was loaded again (once, by the root layout's ChatOverlay). */
+export function rejoinKeptRoom(): void {
+	if (new URLSearchParams(location.search).get('mini') === '1') {
+		sameRoomAsBig();
+		window.addEventListener('storage', (event) => event.key === KEPT && sameRoomAsBig());
+		return;
+	}
+	const [kept, following] = keptRoom();
 	// (A room nobody else is in is left again: it was this screen's own, from watching earlier.)
 	if (kept) {
 		const joining = joinRoom(kept, following);
 		const mine = roomChange;
-		void joining.then((ok) => mine === roomChange && (!ok || !together.people.some((person) => !person.me)) && leaveRoom(false));
+		void joining.then((ok) => mine === roomChange && !(ok && inCompany()) && leaveRoom(false));
 	}
 }
 
+/** The mini player's window: in the room the big one is in now, which has joined it for both. */
+function sameRoomAsBig(): void {
+	const [kept, following] = keptRoom();
+	if (kept === together.code) return;
+	forget();
+	together.code = kept;
+	together.following = following;
+	if (kept) void lookOnce().then(() => together.code && lookLater());
+}
+
 /**
- * The player closed (let go after it was left, or replaced). A room it started by itself, with
- * nobody else in it, ends with it: it stayed open after the person stopped watching, so reopening
- * Catalog later found them "in a group" by themselves (owner, 2026-11-15).
+ * The player closed (let go after it was left, or replaced). A room it started by itself ends with
+ * it, or once the last one watching along has gone: it stayed open after the person stopped watching,
+ * so reopening Catalog later found them "in a group" by themselves (owner, 2026-11-15).
  */
 export function playerClosed(): void {
-	if (!together.code || !startedByPlayer || together.people.some((person) => !person.me)) return;
-	leaveRoom(false);
+	playerGone = true;
+	elsewhere = false;
+	endIfOver();
+}
+function endIfOver(): void {
+	if (together.code && startedByPlayer && playerGone && !inCompany()) leaveRoom(false);
+}
+
+/** A friend was invited into this room: it doesn't end with the player any more. */
+export function keepRoom(): void {
+	startedByPlayer = false;
+}
+
+/** The video plays in the other window now (`on`: what this one's does isn't told to the room any more), or in this one. */
+export function playsElsewhere(on: boolean): void {
+	elsewhere = on;
+	if (on) attached = null;
 }
 
 async function look(): Promise<void> {
@@ -351,9 +447,10 @@ async function look(): Promise<void> {
 	// (`msg`: the room's chat and whispers after the newest one this screen has, ride along.)
 	const answer = await ask<RoomAnswer>(`rooms/${code}?rev=${rev}&people=${encodeURIComponent(known)}&msg=${chat.known ? chat.last : ''}`);
 	if (mine !== roomChange || code !== together.code) return;
-	// The room ended (nobody in it for half a day), or this screen was never let in.
+	// The room ended by itself (half a day with nothing new), or was left on another device of this person's.
 	if (!answer) {
-		if (/No such room|Join the room/.test(together.problem)) leaveRoom();
+		const ended = /No such room/.test(together.problem);
+		if (ended || /Join the room/.test(together.problem)) leaveRoom(!ended);
 		return;
 	}
 	if (answer.same) {
@@ -361,9 +458,9 @@ async function look(): Promise<void> {
 		if (answer.chat) takeChat(answer.chat, true);
 		// Someone came or went: only the list changes, nothing is moved on the video.
 		if (answer.people) updatePeople(answer.people);
-		return;
-	}
-	took(answer);
+	} else if (answer.rev >= rev) took(answer);
+	// (Lower: from before what was done here since asking.)
+	endIfOver();
 }
 
 /* ------------------------------------------------------------ watching along */
@@ -393,10 +490,10 @@ export function alongChanged(): void {
 /**
  * The player has a film or an episode open. Friends are told which year's it is (the saved place
  * doesn't know) and, when watching along is allowed, the room to join: one is started by itself
- * when there's none.
+ * when there's none (`start`: not by the mini player, which is in the big window's).
  */
-export async function nowPlaying(what: Playing): Promise<void> {
-	if (!together.code && !leftByHand && (await alongAllowed()) && !together.code && (await startRoom())) startedByPlayer = true;
+export async function nowPlaying(what: Playing, start = true): Promise<void> {
+	if (start && !together.code && !leftByHand && (await alongAllowed()) && !together.code && (await startRoom())) startedByPlayer = true;
 	try {
 		await fetch('/api/online', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'watching', title: what.title, year: what.year, room: together.code }) });
 	} catch {}
@@ -417,9 +514,33 @@ const sameTitle = (here: Playing, room: { title: string }) =>
 	[here.title, here.asked].some((name) => Boolean(name) && plainName(name!) === plainName(room.title));
 const sameThing = (a: Playing, b: Playing) => sameTitle(a, b) && a.type === b.type && a.season === b.season && a.episode === b.episode;
 
+/**
+ * What the room is told when someone's video stands still without them pressing pause. (In English
+ * whatever their language: an older Catalog shows the words as they come. `pauseLine` says them here.)
+ */
+const WAITS = {
+	loading: 'is loading the video',
+	copy: 'is switching copies',
+	sharpest: 'is switching to the sharpest copy',
+	page: 'is on another page'
+};
+/** Someone's video is loading: it goes on by itself. */
+export const stillLoading = (state: RoomState) => Boolean(state.waiting) && state.waiting !== WAITS.page;
+
+/** What stopped the room. */
+function pauseLine({ by, waiting }: RoomState): string {
+	if (!waiting) return `${by} pressed pause`;
+	if (waiting === WAITS.loading) return `${by} is loading the video…`;
+	if (waiting === WAITS.copy) return `${by} is switching copies…`;
+	if (waiting === WAITS.sharpest) return `${by} is switching to the sharpest copy…`;
+	if (waiting === WAITS.page) return `${by} is on another page…`;
+	return `${by} ${waiting}…`;
+}
+
+/** Whether a video that loads now stays paused, as everyone else's is. (Alone, the room's word is only this screen's own, from before.) */
 export function roomPaused(what: Playing): boolean {
 	const state = together.state;
-	return Boolean(together.code && state?.title && sameThing(what, state) && !state.playing && !state.waiting);
+	return Boolean(inCompany() && state?.title && sameThing(what, state) && !state.playing && !stillLoading(state));
 }
 
 /** Why the player itself has the video paused right now ('' when it hasn't): `holdRoom`. */
@@ -430,8 +551,8 @@ let holdTimer: ReturnType<typeof setTimeout> | undefined;
  * The player is about to pause the video itself (loading another copy, a reload): the room is told
  * why instead of "paused". Over when the video plays again, or after a minute at most.
  */
-export function holdRoom(reason: string): void {
-	holdReason = reason;
+export function holdRoom(why: keyof typeof WAITS): void {
+	holdReason = WAITS[why];
 	clearTimeout(holdTimer);
 	holdTimer = setTimeout(() => (holdReason = ''), 60_000);
 }
@@ -442,13 +563,16 @@ function stateNow() {
 	if (on) holdReason = '';
 	// (The name it was asked for stays here: the room is told the name its source gave.)
 	const { asked: _asked, ...what } = playing();
-	return { ...what, playing: on, position: video.currentTime, waiting: on ? '' : holdReason };
+	return { ...what, playing: on, position: placeNow(video.currentTime), waiting: on ? '' : holdReason };
 }
 
 /** Where the room is right now, in seconds into the video. */
 export function roomPosition(state: RoomState): number {
 	return state.playing ? state.position + (Date.now() + clockAhead - state.at) / 1000 : state.position;
 }
+
+/** The place told to the room: the video's, or the room's own while it isn't there yet. */
+const placeNow = (here: number) => (late && together.state ? roomPosition(together.state) : here);
 
 /**
  * The room's state, put onto the video playing here (when it's the same film or episode).
@@ -457,18 +581,16 @@ export function roomPosition(state: RoomState): number {
 function apply(before: RoomState | null, steady = false): void {
 	const state = together.state;
 	if (!attached || !state || !state.title) return;
-	const { video, playing, note, follow } = attached;
-	const here = playing();
-	if (!sameThing(here, state)) {
-		// The room went to another episode of the show playing here: this house goes too.
-		const moved = !steady && before !== null && (before.season !== state.season || before.episode !== state.episode);
-		if (moved && follow && state.type === 'tv' && here.type === 'tv' && sameTitle(here, state)) follow(state);
+	const { video, playing, hold, move, note } = attached;
+	if (!sameThing(playing(), state)) {
+		if (!steady && before && (before.season !== state.season || before.episode !== state.episode)) goAlong(state);
 		return;
 	}
 	// Nobody else in the room: nothing to keep in step with. The room's word is only this screen's
 	// own, often from before its last move (a resume or a skip not yet told), and following it threw
 	// the video back to load again (a Fire TV, Will Trent 0:21 → 0:04, report 174, 2026-12-10).
-	if (!together.people.some((person) => !person.me)) {
+	if (!inCompany()) {
+		late = false;
 		stopNudging(video);
 		if (!steady) tell();
 		return;
@@ -492,30 +614,54 @@ function apply(before: RoomState | null, steady = false): void {
 	} else if (nudgedRate && (apart <= IN_STEP || !state.playing || video.paused)) {
 		stopNudging(video);
 	}
+	const out = !nudging && apart > tolerance && Number.isFinite(where);
+	// (Just opened, a video that's moving is on its way to where it was left.)
+	late = out && (video.readyState === 0 || (video.seeking && (late || !before)));
 	// (A move still under way isn't started again: on a slow line that would never let it land.)
-	if (!nudging && apart > tolerance && Number.isFinite(where) && video.readyState > 0 && !video.seeking) {
+	if (out && !late && !video.seeking) {
 		stopNudging(video);
 		roomSeekAt = Date.now();
 		// While the room plays on, aim for where it will be once the move has landed.
-		const aim = where + (state.playing ? seekTakes : 0);
-		video.currentTime = Math.max(0, Math.min(aim, (video.duration || aim + 1) - 1));
+		move(Math.max(0, where + (state.playing ? seekTakes : 0)));
 	}
-	if (state.playing && video.paused) {
+	if (state.playing) {
+		if (!video.paused) return;
 		applyingUntil = Date.now() + 1500;
-		void video.play().catch(() => {});
+		hold(false);
 		// (After their player's own wait it just goes on: they never pressed anything.)
 		if (changedHands && before && !before.waiting) note(`${state.by} pressed play`);
-	} else if (!state.playing && !video.paused) {
-		applyingUntil = Date.now() + 1500;
-		video.pause();
-		if (changedHands && before) note(state.waiting ? `${state.by} ${state.waiting}…` : `${state.by} paused`);
-	} else if (!state.playing && changedHands && before && state.waiting && !before.waiting) {
-		note(`${state.by} ${state.waiting}…`);
+		return;
 	}
+	const played = !video.paused;
+	// Someone's pause also holds a video that's still loading here. (Their player's own wait doesn't: two of them would wait for each other.)
+	if (played || (changedHands && !stillLoading(state) && state.by !== myName())) {
+		applyingUntil = Date.now() + 1500;
+		hold(true);
+	}
+	if (changedHands && before && (played || before.playing || (state.waiting && !before.waiting))) note(pauseLine(state));
+}
+
+/** The room is at another episode of the show playing here: this house goes there too. */
+function goAlong(state: RoomState): void {
+	const here = attached!.playing();
+	if (state.type === 'tv' && here.type === 'tv' && sameTitle(here, state)) attached!.follow(state);
+}
+
+/** What plays here falls in step with a room that's on the same thing; else the room is told what this is. `back`: see `attachTogether`. */
+function fallIn(back = false): void {
+	const state = together.state;
+	if (!attached || !state) return;
+	if (state.title && sameThing(attached.playing(), state)) apply(null);
+	// (The others may have gone on meanwhile: they aren't fetched back.)
+	else if (back && state.title) goAlong(state);
+	else tell();
 }
 
 /** The video played, paused or moved: the room's own doing is left at that, the person's is told. */
 function heard(event: Event): void {
+	const loaded = event.type === 'loadeddata';
+	if (late && (loaded || event.type === 'seeked')) return apply(null);
+	if (loaded) return;
 	if (event.type === 'seeked' && roomSeekAt) {
 		const took = (Date.now() - roomSeekAt) / 1000;
 		roomSeekAt = 0;
@@ -534,57 +680,76 @@ function heard(event: Event): void {
 			return;
 		}
 	}
-	tell();
+	tell(event.type === 'seeked');
 }
 
-/** What happened on this screen, told to the room (never while watching along: the friend leads). */
-function tell(): void {
-	if (!attached || !together.code || together.following || Date.now() < applyingUntil) return;
-	const mine = stateNow();
+/** What happened on this screen, told to the room (never while watching along: the friend leads). `moved`: the video went somewhere else. */
+function tell(moved = false): void {
 	const state = together.state;
+	// (Not known yet what the room is on: `took` goes on from there.)
+	if (!attached || !state || together.following) return;
+	const mine = stateNow();
+	// The room's own doing a moment ago, heard back from the video. (A pause pressed right after a friend's play is the person's own.)
+	if (!moved && Date.now() < applyingUntil && mine.playing === state.playing) return;
 	// Something else than the room is watching: only the one who started the room moves it there.
-	if (state?.title && !sameThing(mine, state) && !together.host) return;
+	if (state.title && !sameThing(mine, state) && !together.host) return;
 	// Already what the room says (an echo of its own doing): nothing to tell.
-	if (state?.title && sameThing(mine, state) && mine.playing === state.playing && (state.waiting ?? '') === mine.waiting && Math.abs(mine.position - roomPosition(state)) < OUT_OF_STEP) return;
-	const change = roomChange;
-	const code = together.code;
-	void ask<RoomAnswer>(`rooms/${code}/state`, 'PUT', mine).then((answer) => {
-		if (answer && change === roomChange && code === together.code) {
-			rev = answer.rev;
-			clockAhead = answer.now - Date.now();
-			together.state = answer.state;
-			updatePeople(answer.people);
-		}
+	if (state.title && sameThing(mine, state) && mine.playing === state.playing && (state.waiting ?? '') === mine.waiting && Math.abs(mine.position - roomPosition(state)) < OUT_OF_STEP) word = 'heard';
+	else say(mine);
+}
+
+/** Told to the room, whose answer is how things stand there now. */
+function say(mine: ReturnType<typeof stateNow>): void {
+	const nth = ++words;
+	word = 'sent';
+	void ask<RoomAnswer>(`rooms/${together.code}/state`, 'PUT', mine).then((answer) => {
+		if (nth !== words) return;
+		word = answer ? 'heard' : 'lost';
+		if (!answer) return;
+		rev = answer.rev;
+		clockAhead = answer.now - Date.now();
+		together.state = answer.state;
+		updatePeople(answer.people);
 	});
+}
+
+/** The player is left for another page, its video paused there: the others are told why. */
+export function stepAside(here: Playing, position: number): void {
+	const state = together.state;
+	if (!together.code || together.following || !state?.playing || !sameThing(here, state)) return;
+	const { asked: _asked, ...what } = here;
+	say({ ...what, playing: false, position: placeNow(position), waiting: WAITS.page });
 }
 
 /**
  * The player's video joins the room this screen is in: its play, pause and skips are told to the
- * room, and the room's are done to it. `playing` says what the video is; `note` shows a line
- * ("Ann paused"); `follow` is asked to open another episode of the same show when the room goes
- * to it. Returns what undoes it.
+ * room, and the room's are done to it. `back`: it was there before, and is shown again after another
+ * page. Returns what undoes it.
  */
-export function attachTogether(video: HTMLVideoElement, playing: () => Playing, note: (text: string) => void, follow?: (state: RoomState) => void): () => void {
-	attached = { video, playing, note, follow };
+export function attachTogether(video: HTMLVideoElement, player: RoomPlayer, back = false): () => void {
+	attached = { video, ...player };
+	playerGone = false;
+	late = false;
 	roomSeekAt = 0;
 	// (How long a move took on the video before says nothing about this one: joining landed seconds ahead.)
 	seekTakes = 0;
 	chasing = 0;
-	if (together.offer && sameThing(playing(), together.offer)) together.offer = null;
+	if (together.offer && sameThing(player.playing(), together.offer)) together.offer = null;
 	// (What the room did to the video before this one is no reason to keep quiet about this one.)
 	applyingUntil = 0;
-	const events = ['play', 'pause', 'seeked'] as const;
+	const events = ['play', 'pause', 'seeked', 'loadeddata'] as const;
 	for (const event of events) video.addEventListener(event, heard);
-	// Just opened: in a room that's already on this, fall in step; otherwise (the room's starter, or an empty room) say what this is.
-	const state = together.state;
-	if (state?.title && sameThing(playing(), state)) apply(null);
-	else if (together.code) tell();
+	fallIn(back);
 	// Drifted apart (a stall here, say): looked at every few seconds.
-	const steady = setInterval(() => apply(together.state, true), 5000);
+	const steady = setInterval(() => {
+		if (word === 'heard') apply(together.state, true);
+		else if (word === 'lost' && inCompany()) tell();
+	}, 5000);
 	return () => {
 		clearInterval(steady);
 		stopNudging(video);
 		for (const event of events) video.removeEventListener(event, heard);
+		late = false;
 		if (attached?.video === video) attached = null;
 	};
 }

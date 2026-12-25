@@ -22,7 +22,7 @@ import type { FileOption } from '../showbox';
 import type { TmdbShow } from '../combinedEpisodes';
 import { tmdbGet } from '../metadata/tmdb';
 import { noAnswerSince, waitForListing } from '../noAnswer';
-import { inDesktopApp, isVideoId, keptSeconds, readIndex, settleCapture, startCapture } from '../youtube';
+import { isVideoId, openVideo } from '../youtube';
 
 /** The channels, by their handle. `name` is what the copy is called in the player. */
 export const CHANNELS = [{ handle: '@VintageCartooninHD-nn1vk', name: 'Vintage Cartoons' }];
@@ -347,27 +347,12 @@ export async function channelFiles(show: TmdbShow, wait: number): Promise<Map<st
 	return new Map(out);
 }
 
-/**
- * The stream for a channel copy: the hidden YouTube window starts keeping it, and the address is
- * given once both tracks have a continuous start; the capture continues as playback begins.
- */
-export async function channelStream(shareKey: string): Promise<{ url: string; why: string }> {
+/** The stream for a channel copy: the desktop app's hidden YouTube window keeps the video as it's watched (server/youtube.ts). */
+export async function channelStream(shareKey: string, at = 0, seconds?: number): Promise<{ url: string; why: string }> {
 	const id = parseChannelShareKey(shareKey);
 	if (!id) return { url: '', why: 'Not a channel copy' };
-	if (!inDesktopApp()) return { url: '', why: 'Plays only with Catalog open on the computer' };
 	const listing = await videoListing(id, true);
-	if (listing !== 'listed') return { url: '', why: listing === 'unavailable' ? 'This YouTube video is no longer public' : 'YouTube availability could not be confirmed' };
-	startCapture(id, 0);
-	await settleCapture();
-	const until = Date.now() + 45_000;
-	while (Date.now() < until) {
-		const index = readIndex(id);
-		if (index?.error) return { url: '', why: index.error };
-		if (index?.video && index.audio) {
-			const seconds = keptSeconds(index);
-			if (seconds >= 4 || (index.done && seconds > 0)) return { url: `/api/youtube/hls/${id}/main.m3u8`, why: '' };
-		}
-		await new Promise((r) => setTimeout(r, 400));
-	}
-	return { url: '', why: "The video didn't start in time" };
+	if (listing !== 'listed') return { url: '', why: listing === 'unavailable' ? 'This video is no longer public.' : "YouTube didn't answer. Try again later." };
+	const { url, why } = await openVideo(id, { at, seconds });
+	return { url, why };
 }

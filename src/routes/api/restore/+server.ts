@@ -14,7 +14,7 @@ import type { RequestHandler } from './$types';
 const MINUTES = 15;
 let waiting: { pass: string; at: number; backup: Backup } | null = null;
 
-const allowed = (event: RequestEvent) => onThisComputer(event.request.headers, event.getClientAddress()) && currentProfile() === MAIN_PROFILE;
+const allowed = (event: RequestEvent) => onThisComputer(event) && currentProfile() === MAIN_PROFILE;
 const refused = () => json({ error: 'Open Catalog on the computer it runs on to restore a backup.' }, { status: 403 });
 
 export const PUT: RequestHandler = async (event) => {

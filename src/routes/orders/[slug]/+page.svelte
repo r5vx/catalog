@@ -1,16 +1,19 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import BackLink from '$lib/BackLink.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { goto, beforeNavigate, afterNavigate, invalidateAll } from '$app/navigation';
 	import { p } from '$lib/altText';
+	import { addTitle, removeTitle, save } from '$lib/save.svelte';
 	import BackToTop from '$lib/BackToTop.svelte';
 	import { titleProgress } from '$lib/orderProgress';
 	import { pickLists } from '$lib/listBox.svelte';
 	import type { PageData } from './$types';
 	import type { ResolvedItem, OrderStatus } from '$lib/server/watchOrders';
+	import { shortDate } from '$lib/dates';
 
 	let { data }: { data: PageData } = $props();
 	const pm = $derived(page.data.altMode);
@@ -91,14 +94,13 @@
 		listed: 'Want to watch',
 		dropped: 'Dropped'
 	};
-	const KIND_LABEL = { film: 'Film', series: 'Series', short: 'Short', special: 'Special' };
+	const KIND_LABEL = { film: 'Movie', series: 'Series', short: 'Short', special: 'Special' };
 
 	const back = $derived(`?back=${encodeURIComponent(`/orders/${data.id}`)}`);
 	const hrefOf = (item: ResolvedItem) =>
 		item.entryId ? `/entry/${item.entryId}${back}` : `/title/tmdb/${item.sourceId}${back}`;
 
-	const when = (date: string | null) =>
-		date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'TBA';
+	const when = (date: string | null) => (date ? shortDate(date) : 'TBA');
 
 	/* ------------------------------------------------ coming back to the same spot */
 
@@ -119,16 +121,11 @@
 
 	/* ------------------------------------------------ actions */
 
-	let problem = $state('');
 
 	/** Skipping is saved, and takes it out of "up next" and the count. */
 	async function setSkipped(item: ResolvedItem, skipped: boolean) {
 		skipChanges = { ...skipChanges, [item.key]: skipped };
-		await fetch('/api/orders', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ skip: item.key, skipped })
-		});
+		if (!(await save('/api/orders', { skip: item.key, skipped }, 'PATCH'))) skipChanges = { ...skipChanges, [item.key]: !skipped };
 	}
 
 	/** Scrolls down to a title in the list and makes it flash, so you can see where you are. */
@@ -150,51 +147,32 @@
 		goto(`/watch?${params}`);
 	}
 
+	/** What it is now, shown before the page is asked for again. */
+	const mark = (item: ResolvedItem, now: (typeof changed)[string]) => (changed = { ...changed, [item.sourceId]: now });
+
 	async function add(item: ResolvedItem, status: 'completed' | 'watching' | 'planned') {
-		problem = '';
-		try {
-			const resp = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: 'tmdb', sourceId: item.sourceId, status })
-			});
-			if (!resp.ok) throw new Error();
-			const added = await resp.json();
-			const mapped: OrderStatus = status === 'completed' ? 'watched' : status === 'watching' ? 'watching' : 'listed';
-			changed = { ...changed, [item.sourceId]: { entryId: added.id, status: mapped } };
-		} catch {
-			problem = 'That could not be added. Try again in a moment.';
-		}
+		const id = await addTitle('tmdb', item.sourceId, status);
+		if (id !== null) mark(item, { entryId: id, status: status === 'completed' ? 'watched' : status === 'watching' ? 'watching' : 'listed' });
 	}
 
 	async function markWatched(item: ResolvedItem) {
-		if (!item.entryId) return add(item, 'completed');
-		changed = { ...changed, [item.sourceId]: { entryId: item.entryId, status: 'watched' } };
-		await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: item.entryId, action: 'complete' })
-		});
+		const { entryId, status } = item;
+		if (!entryId) return add(item, 'completed');
+		mark(item, { entryId, status: 'watched' });
+		if (!(await save('/api/entries', { id: entryId, action: 'complete' }, 'PATCH'))) mark(item, { entryId, status });
 	}
 
 	/** Extras are ticked off here only — they never go into the library. */
 	async function markExtra(item: ResolvedItem, seen: boolean) {
-		changed = { ...changed, [item.sourceId]: { entryId: null, status: seen ? 'watched' : 'none' } };
-		await fetch('/api/orders', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ extra: item.sourceId, watched: seen })
-		});
+		const now = (yes: boolean) => mark(item, { entryId: null, status: yes ? 'watched' : 'none' });
+		now(seen);
+		if (!(await save('/api/orders', { extra: item.sourceId, watched: seen }, 'PATCH'))) now(!seen);
 	}
 
 	async function removeFromLibrary(item: ResolvedItem) {
-		if (!item.entryId) return;
-		await fetch('/api/entries', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: item.entryId })
-		});
-		changed = { ...changed, [item.sourceId]: { entryId: null, status: 'none' } };
+		const { entryId, status } = item;
+		if (!entryId) return;
+		if (await removeTitle(entryId, item.title, () => mark(item, { entryId, status }))) mark(item, { entryId: null, status: 'none' });
 	}
 
 	// Flipped straight away when the button is pressed, rather than after the server answers.
@@ -202,13 +180,9 @@
 	async function toggleMine() {
 		const removing = added;
 		added = !added;
-		await fetch('/api/orders', {
-			method: removing ? 'DELETE' : 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: data.id, name: data.name })
-		});
+		if (!(await save('/api/orders', { id: data.id, name: data.name }, removing ? 'DELETE' : 'POST'))) added = removing;
 		// invalidateAll: the overview may already be loaded (hovering its link does that) with this order still in it.
-		if (removing) goto('/orders', { invalidateAll: true });
+		else if (removing) goto('/orders', { invalidateAll: true });
 		else invalidateAll();
 	}
 
@@ -226,7 +200,7 @@
 
 <BackToTop />
 
-<a href="/orders" class="back faint">&larr; Watch list</a>
+<BackLink href="/orders">Watch list</BackLink>
 
 <section class="hero" class:has-image={heroImage}>
 	{#if heroImage}
@@ -235,7 +209,7 @@
 	<div class="hero-body">
 		<div class="hero-text">
 			<p class="eyebrow">Watch list · {progress.total} titles</p>
-			<h1>{data.name}</h1>
+			<h1 data-no-translate>{data.name}</h1>
 			<p class="summary tabular"><strong>{progress.watched}</strong> of {progress.total} watched</p>
 		</div>
 		<div class="ring" style:--pct={percent} aria-label="{percent}% watched">
@@ -262,10 +236,10 @@
 			<p class="faint small">{KIND_LABEL[next.kind]} · {when(next.date)}</p>
 			{#if next.overview}<p class="overview" data-no-translate>{next.overview}</p>{/if}
 			<div class="un-actions">
-				<button type="button" class="btn btn-watch" onclick={() => watch(next)}>▶ Watch</button>
-				<button type="button" class="btn" onclick={() => markWatched(next)}>✓ Mark as watched</button>
+				<button type="button" class="btn btn-watch" onclick={() => watch(next)}><Icon name="play" size="1em" filled /> Watch</button>
+				<button type="button" class="btn" onclick={() => markWatched(next)}><Icon name="check" size="1em" /> Mark as watched</button>
 				<button type="button" class="btn" onclick={() => setSkipped(next, true)}>Skip</button>
-				<button type="button" class="btn btn-quiet" onclick={() => jumpTo(next)}>↓ Jump to it</button>
+				<button type="button" class="btn btn-quiet" onclick={() => jumpTo(next)}><Icon name="arrow-down" size="1em" /> Jump to it</button>
 			</div>
 		</div>
 	</section>
@@ -289,10 +263,9 @@
 		</label>
 	{/if}
 	<button type="button" class="btn action-chip mine" onclick={toggleMine}>
-		{added ? 'Remove watch list' : '+ Add to my watch lists'}
+		{#if added}Remove watch list{:else}<Icon name="plus" size={15} /> Add to my watch lists{/if}
 	</button>
 </div>
-{#if problem}<p class="msg bad">{problem}</p>{/if}
 
 {#snippet badge(item: ResolvedItem)}
 	{#if item.extra}
@@ -437,7 +410,7 @@
 				{pm ? p('Add as watching') : 'Add as watching'}
 			</button>
 			<button type="button" onclick={() => { add(item, 'planned'); menu = null; }}>
-				{pm ? p('Add as want to watch') : 'Add as want to watch'}
+				{pm ? p('Add to Want to watch') : 'Add to Want to watch'}
 			</button>
 		{/if}
 		{#if !item.extra && item.status !== 'watched'}
@@ -450,12 +423,6 @@
 {/if}
 
 <style>
-	.back {
-		font-size: var(--text-sm);
-		display: inline-block;
-		margin-bottom: 10px;
-	}
-
 	.small {
 		font-size: var(--text-sm);
 	}

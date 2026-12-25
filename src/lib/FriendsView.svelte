@@ -1,14 +1,21 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import CardRemove from '$lib/CardRemove.svelte';
+	import InLibraryTick from '$lib/InLibraryTick.svelte';
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { goto, invalidateAll, beforeNavigate } from '$app/navigation';
-	import { statusLabel, sortBadge } from '$lib/constants';
-	import { tick, untrack } from 'svelte';
+	import { isWatched, statusLabel, sortBadge } from '$lib/constants';
+	import { onMount, tick, untrack } from 'svelte';
 	import { p } from '$lib/altText';
+	import { addTitle, removeTitle, save } from '$lib/save.svelte';
+	import { confirmAction } from '$lib/confirm.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { nameMatches, searchKey } from '$lib/searchKey';
+	import { titleFinder } from '$lib/titleFinder';
+	import { shortDate } from '$lib/dates';
 
 	type SharedTitle = {
 		title: string;
@@ -23,6 +30,7 @@
 		metascore: number | null;
 		runtimeMinutes?: number | null;
 		boxOffice?: number | null;
+		/** What makes a title one to open or add (not in files from before 2026-09). */
 		source?: string;
 		sourceId?: string;
 		tags: string[];
@@ -33,15 +41,17 @@
 
 	type Friend = { id: number; name: string; titlesCount: number; importedAt: string };
 
+	type Mine = { id: number; title: string; year: number | null; source: string | null; sourceId: string | null; categorySlug: string; status: string };
+
 	type Props = {
-		owned: Set<string>;
-		ownedMap?: Record<string, number>;
+		/** Your own titles, to mark the ones you have too. */
+		mine?: Mine[];
 		altMode?: boolean;
 		/** Friends' files as the page loaded them, so they show at once (then asked for again). */
 		files?: Friend[] | null;
 	};
 
-	let { owned, ownedMap = {}, altMode = false, files = null }: Props = $props();
+	let { mine = [], altMode = false, files = null }: Props = $props();
 
 	let friends = $state<Friend[]>(untrack(() => files ?? []));
 	let activeFriend = $state<number | null>(null);
@@ -58,37 +68,31 @@
 
 	function saveFriendsState() {
 		try {
-			const el = document.querySelector('.grid');
-			sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
-				activeFriend, search, category, show, sort,
-				scrollY: el ? el.parentElement?.scrollTop ?? window.scrollY : window.scrollY
-			}));
+			sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ activeFriend, search, category, show, sort, scrollY: window.scrollY }));
 		} catch {}
 	}
 
-	function restoreFriendsState() {
+	async function restoreFriendsState() {
 		try {
-			const raw = sessionStorage.getItem(STORAGE_KEY);
-			if (!raw) return;
-			const s = JSON.parse(raw);
-			if (s.activeFriend != null) {
-				activeFriend = s.activeFriend;
-				loadFriend(s.activeFriend);
-			}
+			const s = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? 'null');
+			if (!s) return;
 			if (s.search) search = s.search;
 			if (s.category) category = s.category;
-			if (s.show) show = s.show;
+			if (s.show != null) show = s.show;
 			if (s.sort) sort = s.sort;
-			if (s.scrollY) {
-				tick().then(() => setTimeout(() => window.scrollTo(0, s.scrollY), 100));
-			}
+			if (!friends.some((friend) => friend.id === s.activeFriend)) return;
+			await loadFriend(s.activeFriend);
+			if (!s.scrollY) return;
+			await tick();
+			window.scrollTo(0, s.scrollY);
 		} catch {}
 	}
 
 	beforeNavigate(() => { saveFriendsState(); });
 
 	let ctxMenu = $state<{ x: number; y: number; row: SharedTitle } | null>(null);
-	let justAdded = $state<Record<string, number>>({});
+	/** Added from here during this visit, so the mark changes as you go. */
+	let justAdded = $state<Record<string, { id: number; status: string }>>({});
 	let justRemoved = $state<Set<string>>(new Set());
 	let busy = $state<string | null>(null);
 
@@ -101,6 +105,9 @@
 		{ value: 'imdb', label: 'IMDb rating' },
 		{ value: 'rt', label: 'Rotten Tomatoes' },
 		{ value: 'metacritic', label: 'Metacritic' },
+		{ value: 'votes', label: 'Most voted on' },
+		{ value: 'runtime', label: 'Longest' },
+		{ value: 'box', label: 'Box office' }
 	];
 
 	const SHOW = [
@@ -108,37 +115,28 @@
 		{ value: '', label: 'Everything' },
 		{ value: 'new', label: "Only what I haven't seen" },
 		{ value: 'both', label: "Only what we've both seen" },
-		{ value: 'watchlist', label: "Their watchlist" }
+		{ value: 'watchlist', label: 'What they want to watch' }
 	];
 
 	const keyOf = (row: SharedTitle) => row.source && row.sourceId ? `${row.source}:${row.sourceId}` : `title:${searchKey(row.title)}`;
 
-	function isMine(row: SharedTitle): boolean {
-		const k = keyOf(row);
-		if (justRemoved.has(k)) return false;
-		if (k in justAdded) return true;
-		if (row.source && row.sourceId && owned.has(`${row.source}:${row.sourceId}`)) return true;
-		return false;
+	const findMine = $derived(titleFinder(mine));
+
+	/** Your own entry of a title of theirs, if you have it. */
+	function mineOf(row: SharedTitle): { id: number; status: string } | null {
+		const key = keyOf(row);
+		if (justRemoved.has(key)) return null;
+		return justAdded[key] ?? findMine({ ...row, categorySlug: row.category?.toLowerCase() }) ?? null;
 	}
 
-	function entryIdOfRow(row: SharedTitle): number | null {
-		const k = keyOf(row);
-		if (justAdded[k]) return justAdded[k];
-		if (row.source && row.sourceId) return ownedMap[`${row.source}:${row.sourceId}`] ?? null;
-		return null;
-	}
+	const onTheirWatchlist = (row: SharedTitle) => row.status === 'planned' || row.status === 'want to watch';
 
 	async function removeFromLibrary(row: SharedTitle) {
-		const id = entryIdOfRow(row);
+		const id = mineOf(row)?.id;
 		if (!id) return;
-		try {
-			await fetch('/api/entries', {
-				method: 'DELETE',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id })
-			});
-			justRemoved = new Set([...justRemoved, keyOf(row)]);
-		} catch {}
+		const key = keyOf(row);
+		const back = () => (justRemoved = new Set([...justRemoved].filter((one) => one !== key)));
+		if (await removeTitle(id, row.title, back)) justRemoved = new Set([...justRemoved, key]);
 	}
 
 	function sortValue(row: SharedTitle, by: string): number | null {
@@ -149,6 +147,9 @@
 			case 'imdb': return row.imdbRating ?? null;
 			case 'rt': return row.rtScore ?? null;
 			case 'metacritic': return row.metascore ?? null;
+			case 'votes': return row.externalVotes ?? null;
+			case 'runtime': return row.runtimeMinutes ?? null;
+			case 'box': return row.boxOffice ?? null;
 			default: return null;
 		}
 	}
@@ -157,17 +158,21 @@
 
 	const rows = $derived.by(() => {
 		const kept = titles
-			.map((t) => ({ ...t, owned: isMine(t) }))
+			.map((title) => {
+				const entry = mineOf(title);
+				return { ...title, entry: entry?.id ?? null, seen: isWatched(entry?.status) };
+			})
 			.filter((row) =>
 				(!category || row.category === category) &&
-				(show !== 'new' || !row.owned) &&
-				(show !== 'both' || row.owned) &&
-				(show !== 'no_planned' || (row.status !== 'planned' && row.status !== 'want to watch')) &&
-			(show !== 'watchlist' || row.status === 'planned' || row.status === 'want to watch') &&
+				(show !== 'new' || !row.seen) &&
+				(show !== 'both' || (row.seen && !onTheirWatchlist(row))) &&
+				(show !== 'no_planned' || !onTheirWatchlist(row)) &&
+				(show !== 'watchlist' || onTheirWatchlist(row)) &&
 				nameMatches(row.title, search)
 			);
 
 		if (sort === 'title') return kept.sort((a, b) => a.title.localeCompare(b.title));
+		// (Titles without a value go last whichever way round it is.)
 		const ascending = sort === 'oldest';
 		return kept.sort((a, b) => {
 			const left = sortValue(a, sort);
@@ -180,7 +185,7 @@
 		});
 	});
 
-	const overlap = $derived(titles.filter((t) => isMine(t)).length);
+	const overlap = $derived(titles.filter((title) => !onTheirWatchlist(title) && isWatched(mineOf(title)?.status)).length);
 
 	async function loadFriends() {
 		try {
@@ -192,17 +197,17 @@
 	let friendAsked = 0;
 
 	async function loadFriend(id: number) {
-		const mine = ++friendAsked;
+		const asked = ++friendAsked;
 		loadingFriend = true;
 		activeFriend = id;
 		try {
 			const resp = await fetch(`/api/shared?id=${id}`);
 			if (resp.ok) {
 				const data = await resp.json();
-				if (mine !== friendAsked || activeFriend !== id) return;
+				if (asked !== friendAsked || activeFriend !== id) return;
 				titles = data.titles;
 			}
-		} catch {} finally { if (mine === friendAsked && activeFriend === id) loadingFriend = false; }
+		} catch {} finally { if (asked === friendAsked && activeFriend === id) loadingFriend = false; }
 	}
 
 	/** Renaming a friend: the box beside their chip, open while this is their id. */
@@ -220,16 +225,12 @@
 		const name = newName.trim();
 		renaming = null;
 		if (!id || !name) return;
-		const resp = await fetch('/api/shared', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id, name })
-		});
-		if (resp.ok) friends = friends.map((f) => (f.id === id ? { ...f, name } : f));
+		if (await save('/api/shared', { id, name }, 'PATCH')) friends = friends.map((f) => (f.id === id ? { ...f, name } : f));
 	}
 
 	async function removeFriend(id: number) {
-		await fetch(`/api/shared?id=${id}`, { method: 'DELETE' });
+		if (!(await confirmAction({ title: `Remove "${active?.name}"?`, confirmLabel: 'Remove' }))) return;
+		if (!(await save(`/api/shared?id=${id}`, {}, 'DELETE'))) return;
 		friends = friends.filter((f) => f.id !== id);
 		if (activeFriend === id) { activeFriend = null; titles = []; }
 		invalidateAll();
@@ -238,26 +239,30 @@
 	async function importFile(file: File) {
 		problem = '';
 		const text = await file.text();
+		let shared: { catalogShare?: unknown; titles?: unknown } | null = null;
 		try {
-			const parsed = JSON.parse(text);
-			if (!parsed?.catalogShare || !Array.isArray(parsed.titles)) {
-				problem = 'Not a shared library. Ask them for the file from Settings → Library → Share.';
-				return;
-			}
-			const resp = await fetch('/api/shared', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: text
-			});
-			if (resp.ok) {
-				const added = await resp.json();
-				await loadFriends();
-				loadFriend(added.id);
-				invalidateAll();
-				// Their file says what they call themselves; offer to call them something else.
-				startRename(added.id);
-			}
-		} catch { problem = 'That file is not readable JSON.'; }
+			shared = JSON.parse(text);
+		} catch {}
+		if (!shared?.catalogShare || !Array.isArray(shared.titles)) {
+			problem = 'Not a shared library. Ask them for the file from Settings → Library → Share.';
+			return;
+		}
+		const added = await fetch('/api/shared', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: text
+		})
+			.then((resp) => (resp.ok ? (resp.json() as Promise<{ id: number }>) : null))
+			.catch(() => null);
+		if (!added) {
+			problem = "Couldn't add it. Try again.";
+			return;
+		}
+		await loadFriends();
+		loadFriend(added.id);
+		invalidateAll();
+		// Their file says what they call themselves; offer to call them something else.
+		startRename(added.id);
 	}
 
 	const link = (row: SharedTitle) =>
@@ -276,23 +281,26 @@
 
 	async function add(row: SharedTitle, status: string) {
 		if (!row.source || !row.sourceId) return;
-		busy = keyOf(row);
-		try {
-			const resp = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: row.source, sourceId: row.sourceId, status })
-			});
-			if (resp.ok) {
-				const added = await resp.json();
-				justAdded = { ...justAdded, [keyOf(row)]: added.id };
-			}
-		} catch {} finally { busy = null; }
+		const key = keyOf(row);
+		busy = key;
+		const id = await addTitle(row.source, row.sourceId, status);
+		busy = null;
+		if (id === null) return;
+		justAdded = { ...justAdded, [key]: { id, status } };
+		justRemoved = new Set([...justRemoved].filter((one) => one !== key));
 	}
 
-	$effect(() => { loadFriends().then(() => restoreFriendsState()); });
+	onMount(async () => {
+		await loadFriends();
+		await restoreFriendsState();
+		// (With one friend's file there's nothing to pick.)
+		if (activeFriend === null && friends.length === 1) loadFriend(friends[0].id);
+	});
 
-	const activeName = $derived(friends.find((f) => f.id === activeFriend)?.name ?? '');
+	const active = $derived(friends.find((f) => f.id === activeFriend));
+	/** The day their file was opened here. */
+	const sharedOn = $derived(active ? shortDate(active.importedAt) : '');
+	const clickable = $derived(titles.some((title) => title.source && title.sourceId));
 </script>
 
 {#if friends.length === 0 && !activeFriend}
@@ -300,7 +308,7 @@
 	<div class="file-line">
 		<span class="faint">{altMode ? p("A friend's catalog file, from Settings → Library → Share:") : "A friend's catalog file, from Settings → Library → Share:"}</span>
 		<label class="file-button">
-			<input type="file" accept="application/json,.json" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) importFile(f); }} />
+			<input type="file" accept="application/json,.json" onchange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) importFile(f); }} />
 			{altMode ? p('Open a file') : 'Open a file'}
 		</label>
 		{#if problem}
@@ -317,14 +325,14 @@
 					class:active={activeFriend === friend.id}
 					onclick={() => loadFriend(friend.id)}
 				>
-					{friend.name}
+					<span data-no-translate>{friend.name}</span>
 					<span class="friend-count">{friend.titlesCount}</span>
 				</button>
 			{/each}
 
 			<label class="friend-chip add-chip">
 				<input type="file" accept="application/json,.json" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) importFile(f); e.currentTarget.value = ''; }} />
-				+ Add
+				<Icon name="plus" size={13} /> Add
 			</label>
 		</div>
 
@@ -338,7 +346,7 @@
 					</form>
 				{:else}
 					<button type="button" class="btn tiny" onclick={() => startRename(activeFriend!)}>Rename</button>
-					<button type="button" class="btn btn-danger tiny" onclick={() => removeFriend(activeFriend!)}>Remove {activeName}</button>
+					<button type="button" class="btn btn-danger tiny" onclick={() => removeFriend(activeFriend!)}>Remove {active?.name}</button>
 				{/if}
 			</span>
 		{/if}
@@ -349,14 +357,19 @@
 	{/if}
 
 	{#if loadingFriend}
-		<p class="muted">Loading...</p>
+		<p class="muted">Loading…</p>
 	{:else if activeFriend && titles.length > 0}
 		<p class="muted tabular friend-stats">
-			{titles.length} titles · {overlap} you've also seen
+			{titles.length} titles · {overlap} you've also seen · shared {sharedOn}
 		</p>
+		{#if !clickable}
+			<p class="msg" role="status">
+				This file came from an older Catalog, so its titles can't be opened or added. Ask them to share it again from a current version.
+			</p>
+		{/if}
 
-		<div class="toolbar">
-			<input type="search" placeholder="Search their titles..." bind:value={search} />
+		<div class="filter-bar">
+			<input type="search" placeholder="Search their titles…" bind:value={search} />
 			<SelectMenu
 				ariaLabel="Category"
 				value={category}
@@ -382,7 +395,7 @@
 		{:else}
 			<ul class="grid">
 				{#each rows as row, index (keyOf(row) + index)}
-					<li class="card has-more" class:mine={row.owned} oncontextmenu={(e) => onCardContext(e, row)}>
+					<li class="card has-more" class:mine={row.entry} oncontextmenu={(e) => onCardContext(e, row)}>
 						{#if link(row)}
 							<a href={link(row)} class="card-link" aria-label={row.title}></a>
 						{/if}
@@ -390,12 +403,12 @@
 							{#if row.posterUrl}
 								<img src={row.posterUrl} alt="" loading="lazy" />
 							{:else}
-								<span class="fallback" aria-hidden="true">?</span>
+								<PosterPlaceholder title={row.title} />
 							{/if}
-							{#if row.owned}<span class="tick" title="In your library">&check;</span>{/if}
-							<MoreButton onopen={(e) => onCardContext(e, row)} top={row.owned ? 36 : 6} />
-							{#if row.owned}
-								<button type="button" class="hover-remove" title="Remove from library" onclick={(e) => { e.preventDefault(); e.stopPropagation(); removeFromLibrary(row); }}>&times;</button>
+							{#if row.entry}<InLibraryTick />{/if}
+							<MoreButton onopen={(e) => onCardContext(e, row)} top={row.entry ? 36 : 6} />
+							{#if row.entry}
+								<CardRemove onremove={() => removeFromLibrary(row)} />
 							{/if}
 						</div>
 
@@ -406,29 +419,35 @@
 						</p>
 
 						<p class="scores tabular">
-							{#if sortBadge(row, sort)}
+							{#if sort !== 'rating' && sortBadge(row, sort)}
 								<span class="sorted">{sortBadge(row, sort)}</span>
 							{/if}
 							{#if row.rating != null}
-								<span class="theirs">{row.rating}/10</span>
+								<span class="theirs" title="Their rating">{row.rating}/10</span>
 							{/if}
-							{#if row.externalRating != null}
+							{#if row.imdbRating != null && sort !== 'imdb'}
+								<span class="faint">IMDb {row.imdbRating.toFixed(1)}</span>
+							{:else if row.externalRating != null && sort !== 'public' && sort !== 'imdb'}
 								<span class="faint">{row.externalRating.toFixed(1)}</span>
 							{/if}
-							{#if row.favorite}<span class="star"><Icon name="star" size="1em" filled /></span>{/if}
+							{#if row.favorite}<span class="star" title="A favorite of theirs"><Icon name="star" size="1em" filled /></span>{/if}
 						</p>
 
-						{#if justAdded[keyOf(row)]}
-							<a class="added" href="/entry/{justAdded[keyOf(row)]}">Added →</a>
-						{:else if row.owned}
+						{#if row.notes}
+							<p class="note" data-no-translate>{row.notes}</p>
+						{/if}
+
+						{#if justAdded[keyOf(row)] && row.entry}
+							<a class="added" href="/entry/{row.entry}">Added <Icon name="arrow-right" size="1em" inline /></a>
+						{:else if row.entry}
 							<span class="added faint">Already yours</span>
 						{:else if row.source && row.sourceId}
 							<div class="actions">
-								<button type="button" class="btn tiny" disabled={busy === keyOf(row)} onclick={() => add(row, 'completed')} style="position:relative;z-index:2">
-									✓ Seen it
+								<button type="button" class="btn tiny" disabled={busy === keyOf(row)} onclick={() => add(row, 'completed')}>
+									<Icon name="check" size="1em" /> Seen it
 								</button>
-								<button type="button" class="btn tiny" disabled={busy === keyOf(row)} onclick={() => add(row, 'planned')} style="position:relative;z-index:2">
-									Watchlist
+								<button type="button" class="btn tiny" disabled={busy === keyOf(row)} onclick={() => add(row, 'planned')}>
+									Want to watch
 								</button>
 							</div>
 						{/if}
@@ -444,6 +463,7 @@
 {/if}
 
 {#if ctxMenu}
+	{@const entry = mineOf(ctxMenu.row)?.id}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="ctx-backdrop" onclick={closeCtx} oncontextmenu={(e) => { e.preventDefault(); closeCtx(); }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {ctxMenu.x}px; top: {ctxMenu.y}px;">
@@ -457,16 +477,14 @@
 			<button type="button" onclick={() => { goto(link(ctxMenu!.row)!); closeCtx(); }}>View details</button>
 			<hr />
 		{/if}
-		{#if isMine(ctxMenu.row)}
-			{#if entryIdOfRow(ctxMenu.row)}
-				<button type="button" onclick={() => { goto(`/entry/${entryIdOfRow(ctxMenu!.row)}`); closeCtx(); }}>View entry</button>
-			{/if}
+		{#if entry}
+			<button type="button" onclick={() => { goto(`/entry/${entry}`); closeCtx(); }}>View entry</button>
 			<hr />
 			<button type="button" class="ctx-danger" onclick={() => { removeFromLibrary(ctxMenu!.row); closeCtx(); }}>Remove from library</button>
 		{:else if ctxMenu.row.source && ctxMenu.row.sourceId}
 			<button type="button" onclick={() => { add(ctxMenu!.row, 'completed'); closeCtx(); }}>Add as completed</button>
 			<button type="button" onclick={() => { add(ctxMenu!.row, 'watching'); closeCtx(); }}>Add as watching</button>
-			<button type="button" onclick={() => { add(ctxMenu!.row, 'planned'); closeCtx(); }}>Add to watchlist</button>
+			<button type="button" onclick={() => { add(ctxMenu!.row, 'planned'); closeCtx(); }}>Add to Want to watch</button>
 		{/if}
 	</div>
 {/if}
@@ -544,16 +562,6 @@
 
 	.friend-stats { margin: 0 0 12px; font-size: var(--text-sm); }
 
-	.toolbar {
-		display: flex;
-		gap: 10px;
-		flex-wrap: wrap;
-		align-items: center;
-		margin-bottom: 18px;
-	}
-
-	.toolbar input[type='search'] { flex: 1; min-width: 180px; }
-
 	.grid {
 		list-style: none;
 		margin: 0;
@@ -587,23 +595,6 @@
 	.card:hover .poster { border-color: var(--accent); }
 	.mine .poster img { opacity: 0.45; }
 
-	.fallback { font-size: 1.8rem; opacity: 0.4; }
-
-	.tick {
-		position: absolute;
-		top: 6px;
-		right: 6px;
-		background: var(--good);
-		color: var(--paper);
-		width: 22px;
-		height: 22px;
-		border-radius: 50%;
-		display: grid;
-		place-items: center;
-		font-size: var(--text-xs);
-		font-weight: 700;
-	}
-
 	.name {
 		font-size: var(--text-md);
 		font-weight: 600;
@@ -627,7 +618,19 @@
 	.theirs { color: var(--accent); font-weight: 600; }
 	.star { color: var(--accent); }
 
+	.note {
+		font-size: var(--text-xs);
+		line-height: 1.5;
+		color: var(--ink-soft);
+		margin: 5px 0 0;
+		padding-left: 8px;
+		border-left: 2px solid var(--rule-firm);
+		white-space: pre-wrap;
+	}
+
 	.actions {
+		position: relative;
+		z-index: 2;
 		display: flex;
 		gap: 6px;
 		margin-top: 6px;
@@ -648,26 +651,4 @@
 	.msg { border: 1px solid var(--rule-firm); border-radius: var(--radius-sm); padding: 9px 13px; margin: 0 0 16px; font-size: var(--text-sm); background: var(--surface); }
 	.bad { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 
-	.hover-remove {
-		position: absolute;
-		top: 6px;
-		left: 6px;
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		border: none;
-		background: rgba(0,0,0,0.65);
-		color: #fff;
-		font-size: var(--text-lg);
-		line-height: 1;
-		display: grid;
-		place-items: center;
-		cursor: pointer;
-		opacity: 0;
-		transition: opacity 0.12s ease;
-		z-index: 2;
-	}
-
-	.card:hover .hover-remove { opacity: 1; }
-	.hover-remove:hover { background: var(--danger); }
 </style>

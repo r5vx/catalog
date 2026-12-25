@@ -35,9 +35,9 @@ const CHART_GENRES: Record<string, { id: number; label: string }> = {
 	rnb: { id: 165, label: 'R&B' },
 	dance: { id: 113, label: 'Dance' },
 	electro: { id: 106, label: 'Electro' },
-	alternative: { id: 85, label: 'Alternative' },
+	alternative: { id: 85, label: 'Alternative Rock' },
 	metal: { id: 464, label: 'Metal' },
-	country: { id: 84, label: 'Country' },
+	country: { id: 84, label: 'Country Music' },
 	latin: { id: 197, label: 'Latin' },
 	reggaeton: { id: 122, label: 'Reggaeton' },
 	soul: { id: 169, label: 'Soul & Funk' },
@@ -46,12 +46,12 @@ const CHART_GENRES: Record<string, { id: number; label: string }> = {
 	folk: { id: 466, label: 'Folk' },
 	reggae: { id: 144, label: 'Reggae' },
 	classical: { id: 98, label: 'Classical' },
-	films: { id: 173, label: 'Films & Games' },
+	films: { id: 173, label: 'Movies & Games' },
 	african: { id: 2, label: 'African' },
 	asian: { id: 16, label: 'Asian' },
 	brazilian: { id: 75, label: 'Brazilian' },
 	indian: { id: 81, label: 'Indian' },
-	christian: { id: 186, label: 'Christian' }
+	christian: { id: 186, label: 'Christian Music' }
 };
 
 /** Genres found by playlist search, by key → what's searched. */
@@ -132,14 +132,6 @@ export function genreLabel(key: string): string {
 	const typed = typedGenre(key);
 	if (typed) return typed.replace(/\b\w/g, (letter) => letter.toUpperCase());
 	return allGenres().find((g) => g.key === key)?.label ?? key;
-}
-
-/** What a typed genre's key is (lower case, single spaces), or null when it can't be one. */
-export function keyForTyped(text: string): string | null {
-	const key = `q:${text.toLowerCase().replace(/\s+/g, ' ').trim()}`;
-	const known = genreList().find((g) => `q:${g.label.toLowerCase()}` === key);
-	if (known) return known.key;
-	return isGenre(key) ? key : null;
 }
 
 /* ------------------------------------------------------------------ songs */

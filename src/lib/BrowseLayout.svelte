@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import Icon from '$lib/Icon.svelte';
+	import { save } from '$lib/save.svelte';
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
 	let {
@@ -62,12 +63,9 @@
 	}
 
 	async function saveHeadingPref(patch: { style?: string; color?: string }) {
-		if (patch.style !== undefined) currentStyle = patch.style;
-		if (patch.color !== undefined) currentColor = patch.color;
-		const body = new FormData();
-		if (patch.style !== undefined) body.set('style', patch.style);
-		if (patch.color !== undefined) body.set('color', patch.color);
-		await fetch('/settings/personalization?/browseHeadingStyle', { method: 'POST', body }).catch(() => {});
+		const before = [currentStyle, currentColor];
+		[currentStyle, currentColor] = [patch.style ?? currentStyle, patch.color ?? currentColor];
+		if (!(await save('/settings/personalization?/browseHeadingStyle', patch))) [currentStyle, currentColor] = before;
 	}
 
 	const BADGES: Record<string, string> = {
@@ -87,7 +85,7 @@
 		actors: 'ACTORS'
 	};
 </script>
-<svelte:window onclick={closeMenu} onkeydown={(e) => { if (e.key === 'Escape') closeMenu(); }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape' && menu) { event.preventDefault(); closeMenu(); } }} />
 <div class="browse-layout">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header class="masthead style-{currentStyle} tab-{tabKey}" style:--neon={resolvedNeon} oncontextmenu={openHeadingMenu} title="Right-click to change heading style or color">
@@ -114,8 +112,7 @@
 	{#if menu}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="ctx-backdrop" onclick={closeMenu} oncontextmenu={(e) => { e.preventDefault(); closeMenu(); }}></div>
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="ctx-menu" use:fitOnScreen style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+		<div class="ctx-menu" use:fitOnScreen style="left:{menu.x}px;top:{menu.y}px" role="menu" tabindex="-1">
 			<div class="ctx-label">Heading style</div>
 			{#each STYLES as opt}
 				<button type="button" role="menuitemradio" aria-checked={currentStyle === opt.id} onclick={() => { saveHeadingPref({ style: opt.id }); closeMenu(); }}>
@@ -139,7 +136,7 @@
 				{/each}
 				<label class="ctx-custom" title="Custom color">
 					<input type="color" value={/^#[0-9a-f]{6}$/i.test(currentColor) ? currentColor : '#a855f7'} onchange={(e) => { saveHeadingPref({ color: (e.currentTarget as HTMLInputElement).value }); closeMenu(); }} />
-					<span>+</span>
+					<Icon name="plus" size={12} />
 				</label>
 			</div>
 		</div>
@@ -469,8 +466,6 @@
 		border: 1px dashed var(--rule-firm);
 		display: grid;
 		place-items: center;
-		font-size: var(--text-xs);
-		font-weight: 700;
 		color: var(--ink-soft);
 		cursor: pointer;
 		overflow: hidden;

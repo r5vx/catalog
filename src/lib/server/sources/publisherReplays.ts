@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Sport } from '../../live';
-import { works, type OfficialWork } from './official';
-import { videoListing } from './videoListing';
-import { prepareReplays, type FeedItem, type PreparedReplays } from './replayFeed.js';
+import { works } from './official';
+import { prepareReplays, type FeedItem, type PreparedReplays } from './replayFeed';
 import { isPublisherReplay, notAGame, sports, type SportsReplay } from './replayRules';
 import { newReplays } from './newReplays';
+import type { Replay } from './replays';
 
-export { isPublisherReplay, notAGame };
+/**
+ * What a channel's videos are, shown on each card: "Other" mixed esports, the Olympics and
+ * athletics under bare upload titles like "GX v VIT | 2025 LEC Summer | …", and the owner couldn't
+ * tell what half of them were (2026-11-26). Sports channels show their own name.
+ */
 const KINDS: Record<string, string> = {
 	'BLAST Premier': 'Counter-Strike 2',
 	'BLAST Premier CS2 Highlights': 'Counter-Strike 2',
@@ -47,8 +50,6 @@ const KINDS: Record<string, string> = {
 };
 const kindOf = (channel: string, game?: string) => game ?? KINDS[channel] ?? (sports[channel] === 'esports' ? 'Other esports' : channel);
 
-type ReplayRecord = SportsReplay & { work: OfficialWork };
-
 /**
  * The channels' full games: the big list (data/sports-replays.json: 28 MB, 124,000 games, made
  * once up to 2026-11-29) with the official ones and the new ones found since. Read the first time
@@ -57,11 +58,9 @@ type ReplayRecord = SportsReplay & { work: OfficialWork };
  * server's memory (2026-12-10, "the app sits around 1,050 MB").
  */
 type ReplayList = {
-	records: Map<string, ReplayRecord>;
+	records: Map<string, SportsReplay>;
 	languageCopies: Map<string, SportsReplay>;
-	replays: ReplayRecord[];
-	ids: Map<string, OfficialWork>;
-	/** Live TV's feed of them, made and sorted once (replayFeed.js). */
+	/** Live TV's feed of them, made and sorted once (replayFeed.ts). */
 	feed: PreparedReplays | null;
 	/** Which version of newReplays.ts's list was taken in. */
 	newSeen: number;
@@ -91,13 +90,11 @@ function readBigList(): SportsReplay[] {
 }
 
 function buildList(): ReplayList {
-	const list: ReplayList = { records: new Map(), languageCopies: new Map(), replays: [], ids: new Map(), feed: null, newSeen: -1 };
-	for (const w of works.filter(isPublisherReplay).sort((a,b) => Number(!!b.desktopVerified)-Number(!!a.desktopVerified) || b.title.slice(0,10).localeCompare(a.title.slice(0,10)) || a.videoId.localeCompare(b.videoId))) {
-		list.records.set(w.videoId, { videoId: w.videoId, channel: w.channel, uploadTitle: w.uploadTitle, date: w.title.slice(0, 10), sport: sports[w.channel], work: w });
+	const list: ReplayList = { records: new Map(), languageCopies: new Map(), feed: null, newSeen: -1 };
+	for (const w of works) {
+		if (isPublisherReplay(w)) list.records.set(w.videoId, { videoId: w.videoId, channel: w.channel, uploadTitle: w.uploadTitle, date: w.title.slice(0, 10), sport: sports[w.channel] });
 	}
 	for (const row of readBigList()) addRow(list, row, false);
-	list.replays = [...list.records.values()];
-	list.ids = new Map(list.replays.map((row) => [row.videoId, row.work]));
 	return list;
 }
 
@@ -107,15 +104,7 @@ function buildList(): ReplayList {
  */
 function addRow(list: ReplayList, row: SportsReplay, onlyNew = true): boolean {
 	if ((onlyNew && list.records.has(row.videoId)) || notAGame(row) || languageCopy(list, row)) return false;
-	const work: OfficialWork = {
-		videoId: row.videoId,
-		title: `${row.date} — ${row.uploadTitle}`,
-		year: Number(row.date.slice(0, 4)),
-		type: 'replay',
-		channel: row.channel,
-		uploadTitle: row.uploadTitle
-	};
-	list.records.set(row.videoId, { ...row, work });
+	list.records.set(row.videoId, row);
 	return true;
 }
 
@@ -156,21 +145,27 @@ function takeInNew(list: ReplayList): void {
 	const { version, rows } = newReplays();
 	if (version === list.newSeen) return;
 	list.newSeen = version;
-	let added = 0;
-	for (const row of rows) if (addRow(list, row)) added++;
-	if (!added) return;
-	list.replays = [...list.records.values()];
-	list.ids = new Map(list.replays.map((row) => [row.videoId, row.work]));
-	list.feed = null;
+	for (const row of rows) if (addRow(list, row)) list.feed = null;
 }
 
-export const publisherReplay = (id: string) => replayList().ids.get(id);
+export const videoPicture = (video: string) => `https://i.ytimg.com/vi/${video}/hqdefault.jpg`;
 
-/**
- * What a channel's videos are, shown on each card: "Other" mixed esports, the Olympics and
- * athletics under bare upload titles like "GX v VIT | 2025 LEC Summer | …", and the owner couldn't
- * tell what half of them were (2026-11-26). Sports channels show their own name.
- */
+/** A channel's replay by its video, as the sites' are (its id is "channel:<video>"), or null when it isn't one listed here. */
+export function channelReplay(video: string): Replay | null {
+	const row = replayList().records.get(video);
+	if (!row) return null;
+	return {
+		id: `channel:${video}`,
+		sport: row.sport,
+		league: row.channel,
+		title: cardTitle(row.uploadTitle).title,
+		date: row.dateApprox ? '' : row.date,
+		poster: videoPicture(video),
+		page: '',
+		upload: row.uploadTitle
+	};
+}
+
 /** Korean words in LCK titles, in English. */
 const KOREAN: [RegExp, string][] = [
 	[/그룹 스테이지/g, 'Group Stage'],
@@ -228,60 +223,30 @@ export function cardTitle(upload: string): { title: string; event: string } {
 	const title = longest.length > shortest.length * 1.6 ? longest : matches.join(' · ');
 	return { title, event: rest.join(' · ') };
 }
-/**
- * A page of channel replays, each one checked with YouTube before it's shown (owner, 2026-11-26:
- * "why cant we just make sure they all work ourselves"), so the cards are only ones that play.
- * A removed or private video is skipped and kept skipped for a day.
- */
-export async function publisherReplayPage(params: URLSearchParams) {
-	const { replays } = replayList();
-	const allowed = (params.get('sports') || '').split(',').filter(Boolean);
-	const sport = params.get('sport') || 'all';
-	const words = (params.get('q') || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
-	const candidates = replays.filter((row) =>
-		(!allowed.length || allowed.includes(row.sport)) &&
-		words.every((term) => `${row.channel} ${kindOf(row.channel, row.game)} ${row.work.title} ${row.sport}`.toLowerCase().includes(term))
-	);
-	const counts: Record<string,number> = {};
-	for (const row of candidates) counts[row.sport] = (counts[row.sport] || 0) + 1;
-	const filtered = candidates.filter((row) => sport === 'all' || row.sport === sport);
-	let offset = Math.min(filtered.length, Math.max(0, Math.trunc(Number(params.get('offset'))) || 0));
-	const items: { sport: Sport; id: string; title: string; event: string; kind: string; date: string; upload: string; channel: string; year: number | null | undefined; poster: string }[] = [];
-	// (At most four rounds of asking per page, so a run of removed videos can't hold the page up.)
-	for (let round = 0; round < 4 && offset < filtered.length && items.length < 12; round++) {
-		const batch = filtered.slice(offset, offset + 12 - items.length);
-		offset += batch.length;
-		const listed = await Promise.all(batch.map((row) => videoListing(row.videoId)));
-		batch.forEach((row, i) => {
-			if (listed[i] === 'unavailable') return;
-			const { title, event } = cardTitle(row.uploadTitle);
-			items.push({ sport:row.sport, id:row.videoId, title, event, kind:kindOf(row.channel, row.game), date:row.date, upload:row.uploadTitle, channel:row.channel, year:row.work.year, poster:`https://i.ytimg.com/vi/${row.videoId}/hqdefault.jpg` });
-		});
-	}
-	return { items, counts, next:offset < filtered.length ? offset : null };
-}
 
-/** The channels' replays as Live TV's feed lists them, made and sorted once (replayFeed.js). */
-export function publisherReplayFeed(): PreparedReplays {
+/** The channels' replays as Live TV's feed lists them, made and sorted once (replayFeed.ts). */
+export function channelReplayFeed(): PreparedReplays {
 	const list = replayList();
-	return (list.feed ??= prepareReplays(publisherReplayItems(list.replays)));
-}
-
-function publisherReplayItems(replays: ReplayRecord[]): FeedItem[] {
-	return replays.map((row) => {
-		const { title, event } = cardTitle(row.uploadTitle);
-		return {
-			from: 'channel',
-			id: row.videoId,
-			sport: row.sport,
-			...(row.sport === 'esports' ? { game: kindOf(row.channel, row.game) } : {}),
-			title,
-			line: [row.channel, event, row.dateApprox ? row.date.slice(0, 4) : replayDay(row.date)].filter(Boolean).join(' · '),
-			date: row.date,
-			poster: `https://i.ytimg.com/vi/${row.videoId}/hqdefault.jpg`,
-			channel: row.channel
-		};
-	});
+	return (list.feed ??= prepareReplays(
+		Array.from(list.records.values(), (row): FeedItem => {
+			const { title, event } = cardTitle(row.uploadTitle);
+			const kind = kindOf(row.channel, row.game);
+			const year = row.date.slice(0, 4);
+			const day = !row.dateApprox ? replayDay(row.date) : event.includes(year) ? '' : year;
+			return {
+				from: 'channel',
+				id: row.videoId,
+				sport: row.sport,
+				kind,
+				title,
+				line: [row.channel === kind ? '' : row.channel, event, day].filter(Boolean).join(' · '),
+				date: row.date,
+				// (Made from its video when it's shown: 124,000 addresses take up room.)
+				poster: null,
+				channel: row.channel
+			};
+		})
+	));
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

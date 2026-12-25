@@ -22,7 +22,7 @@ source.close();
 
 const NAME = 'the girl who cried pearls';
 const KEY = `available9|${NAME}|movie|2025`;
-const db = new DatabaseSync(library);
+const db = new DatabaseSync(library, { timeout: 10_000 });
 db.exec('PRAGMA busy_timeout = 5000');
 db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key IN ('theme', 'titleBackdropSize', 'homeLogos'); DELETE FROM watch_order_cache WHERE key LIKE 'language-prefs|%' OR key LIKE 'source-answer|%|movie:1142149'");
 const keep = (key, value) => db.prepare('INSERT INTO watch_order_cache (key, value, saved_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, saved_at = excluded.saved_at').run(key, JSON.stringify(value), Date.now());
@@ -100,6 +100,44 @@ await offlineRun({
 			const sent = await fetch(at, { redirect: 'manual' });
 			check(`${name} opens the title's page`, told.url === want && sent.headers.get('location') === want, told);
 		}
+
+		/* ---- the editor, further down the page */
+		const inSight = `(() => { const top = document.querySelector('.editor-card')?.getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; })()`;
+		const press = (selector, words) => until(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.textContent.trim() === ${JSON.stringify(words)}); b?.click(); return !!b; })()`);
+		await page.nav(`${base}/?library=1`);
+		await until(`document.querySelector('.grid .card')`);
+		// (Again until its menu is there: the cards show a moment before they answer.)
+		for (let i = 0; i < 40 && !(await menus()).length; i++) {
+			await right('.grid .card');
+			await wait(250);
+		}
+		await press('.ctx-menu button', 'Edit');
+		check("Edit in a card's menu opens the editor, in sight", await until(inSight), page.problems);
+		await wait(1500);
+		check('and it stays in sight as the rest of the page comes in', await page.eval(inSight));
+		await press('.editor-card button', 'Close');
+		await page.eval('scrollTo(0, 0)');
+		await press('.title-actions button', 'Edit entry');
+		check('Edit entry goes to the editor', await until(inSight));
+
+		/* ---- straight from one title to another: Watch and Download are the new one's, once it's known */
+		await page.nav(`${base}/title/tmdb/movie:1142149`);
+		const buttons = `[...document.querySelectorAll('.title-actions a, .title-actions button, .title-actions > span')].map((one) => one.textContent.trim()).filter((text) => /^(Watch|Download|Checking.*|Not available.*|In cinemas.*)$/.test(text)).join(' | ')`;
+		check('a title that can be watched has Watch and Download', await until(`${buttons} === 'Watch | Download'`), await page.eval(buttons));
+		db.prepare("DELETE FROM watch_order_cache WHERE key LIKE '%|fight club|movie|1999'").run();
+		await page.eval(`(() => {
+			window.seen = [];
+			const note = () => location.pathname.endsWith('550') && /Fight Club/.test(document.title) && window.seen.push(${buttons});
+			new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+			const link = document.createElement('a');
+			link.href = '/title/tmdb/movie:550';
+			document.body.append(link);
+			link.click();
+		})()`);
+		await until(`location.pathname.endsWith('550') && /Fight Club/.test(document.title)`);
+		await wait(1500);
+		const seen = await page.eval('window.seen');
+		check('the next one starts with neither', seen.length > 0 && /^(Checking|Not available)/.test(seen.at(-1)) && !seen.some((text) => text.includes('Download')), [...new Set(seen)]);
 		check('no errors on the pages', page.problems.length === 0, page.problems);
 
 		/* ---- how other titles' logos come out: a sheet of them, as shown */

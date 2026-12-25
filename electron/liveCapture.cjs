@@ -8,6 +8,9 @@
  */
 const { BrowserWindow, session } = require('electron');
 
+/** A plain Chrome user-agent: the live sites refuse Electron's (and Catalog's) own. */
+const LIVE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
 /** Advert and tracking hosts seen on the page (2026-10-24), refused outright. */
 const ADVERTS = /(^|\.)(ads?|pop|track|histats|profitable|scatter|aclib|doubleclick|googlesyndication|adsterra|monetag|rtmark|connatix|rapidadexchange|usrpubtrck|luugy|llvpn|jwpltx)/i;
 /** A playlist's address ends in .m3u8, or is TheTVApp's newer extensionless HLS endpoint. */
@@ -40,6 +43,7 @@ const newRunning = new Map();
 function hookNew(ses) {
 	if (newHooked) return;
 	newHooked = true;
+	ses.setUserAgent(LIVE_UA);
 	const isMedia = (url, type) => {
 		if (!['media', 'xhr', 'fetch'].includes(type)) return false;
 		try {
@@ -60,12 +64,14 @@ function hookNew(ses) {
 		if (!ad && look && !look.found && isMedia(details.url, details.resourceType)) look.found = details.url;
 		done({ cancel: ad });
 	});
+	ses.setUserAgent(LIVE_UA);
 	ses.webRequest.onBeforeSendHeaders((details, done) => {
 		const look = newReading.get(details.webContentsId);
+		const requestHeaders = { ...details.requestHeaders, 'User-Agent': LIVE_UA };
 		if (look && isMedia(details.url, details.resourceType)) {
-			look.headers.set(details.url, { ...details.requestHeaders });
+			look.headers.set(details.url, requestHeaders);
 		}
-		done({ requestHeaders: details.requestHeaders });
+		done({ requestHeaders });
 	});
 }
 
@@ -92,9 +98,14 @@ async function lookNew(name) {
 	newReading.set(id, found);
 	win.webContents.setAudioMuted(true);
 	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	const ownHost = (url) => {
+		const host = new URL(url).host;
+		// DaddyLive's stream pages redirect from thedaddy.li to dlstreams.pk (its player host), which isn't an advert.
+		return host === site || /(^|\.)(dlstreams\.pk|thedaddy\.(li|pk)|dlive\.sx)$/i.test(host);
+	};
 	const keepOnSite = (event, url) => {
 		try {
-			if (new URL(url).hostname !== 'daddylive.day') event.preventDefault();
+			if (!ownHost(url)) event.preventDefault();
 		} catch { event.preventDefault(); }
 	};
 	win.webContents.on('will-navigate', keepOnSite);
@@ -135,7 +146,7 @@ function hook(ses) {
 	hooked = true;
 	// Some live sites (OnDemand, 2026-12-20) refuse Electron's own user-agent with a 403.
 	// Present as the same ordinary Chrome the rest of Catalog's requests use.
-	ses.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36');
+	ses.setUserAgent(LIVE_UA);
 	ses.webRequest.onBeforeRequest((details, done) => {
 		let host = '';
 		try {
@@ -147,11 +158,12 @@ function hook(ses) {
 	});
 	ses.webRequest.onBeforeSendHeaders((details, done) => {
 		const look = reading.get(details.webContentsId);
+		const requestHeaders = { ...details.requestHeaders, 'User-Agent': LIVE_UA };
 		if (look && isPlaylist(details.url)) {
-			const h = details.requestHeaders;
+			const h = requestHeaders;
 			look.headers.set(details.url, { Referer: h.Referer ?? h.referer, Origin: h.Origin ?? h.origin, 'User-Agent': h['User-Agent'] });
 		}
-		done({ requestHeaders: details.requestHeaders });
+		done({ requestHeaders });
 	});
 }
 
@@ -165,10 +177,21 @@ async function look(page, referrer, waitMs) {
 	reading.set(id, found);
 	win.webContents.setAudioMuted(true);
 	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-	// The page itself stays put (adverts navigate it away).
+	// The page itself stays put (adverts navigate it away), but DaddyLive's own stream pages moved to dlstreams.pk.
+	const ownSite = (url) => {
+		const host = new URL(url).host;
+		return host === site || /(^|\.)(dlstreams\.pk|thedaddy\.(li|pk)|dlive\.sx)$/i.test(host);
+	};
 	win.webContents.on('will-navigate', (event, url) => {
 		try {
-			if (new URL(url).host !== site) event.preventDefault();
+			if (!ownSite(url)) event.preventDefault();
+		} catch {
+			event.preventDefault();
+		}
+	});
+	win.webContents.on('will-redirect', (event, url) => {
+		try {
+			if (!ownSite(url)) event.preventDefault();
 		} catch {
 			event.preventDefault();
 		}

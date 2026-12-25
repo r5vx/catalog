@@ -8,19 +8,11 @@
  * dash.js to substitute), then the web player plays it with dash.js. The same parsed facts give
  * the copy's length and Mbps without downloading any video.
  */
+import { decodeText } from './pageText';
 
 /** True for a relay URL marked DASH (`&dash=1`) or a direct `.mpd` address. */
 export function isDashUrl(url: string): boolean {
 	return /[?&]dash=1(?:&|$)/.test(url) || /\.mpd(?:$|[?#])/i.test(url);
-}
-
-function decodeEntity(text: string): string {
-	return text
-		.replace(/&amp;/g, '&')
-		.replace(/&quot;/g, '"')
-		.replace(/&#39;|&apos;/g, "'")
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>');
 }
 
 function encodeAttribute(text: string): string {
@@ -37,14 +29,14 @@ function keepTemplates(encoded: string): string {
  * upstream URL and returns the address the player should ask (normally /api/watch/relay?u=...).
  */
 export function rewriteDashManifest(xml: string, base: URL, wrap: (full: URL) => string): string {
-	const bases = [...xml.matchAll(/<BaseURL>([^<]*)<\/BaseURL>/g)].map((m) => decodeEntity(m[1]));
+	const bases = [...xml.matchAll(/<BaseURL>([^<]*)<\/BaseURL>/g)].map((m) => decodeText(m[1]));
 	// SegmentTemplate addresses resolve against an adaptation set's BaseURL, else the MPD's first
 	// BaseURL. Movy's manifest has two top-level BaseURLs that both answer; use the first for
 	// resolving the addresses, then rewrite every BaseURL as well.
 	const mediaBase = bases.length ? new URL(bases[0], base) : base;
-	const resolve = (address: string) => new URL(decodeEntity(address), mediaBase);
+	const resolve = (address: string) => new URL(decodeText(address), mediaBase);
 	let out = xml.replace(/<BaseURL>([^<]*)<\/BaseURL>/g, (_, value: string) => {
-		const full = new URL(decodeEntity(value), base);
+		const full = new URL(decodeText(value), base);
 		return `<BaseURL>${encodeAttribute(wrap(full))}</BaseURL>`;
 	});
 	out = out.replace(/(\b(?:initialization|media)=")([^"]*)(")/g, (_, before: string, value: string, after: string) => {
@@ -63,7 +55,7 @@ export function isoDurationSeconds(value: string): number {
 
 function attributes(text: string): Record<string, string> {
 	const out: Record<string, string> = {};
-	for (const m of text.matchAll(/([A-Za-z0-9_:-]+)="([^"]*)"/g)) out[m[1]] = decodeEntity(m[2]);
+	for (const m of text.matchAll(/([A-Za-z0-9_:-]+)="([^"]*)"/g)) out[m[1]] = decodeText(m[2]);
 	return out;
 }
 

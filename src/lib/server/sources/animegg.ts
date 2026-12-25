@@ -15,6 +15,7 @@ import type { AnimeCopies } from './index';
 import { normalizeTitle } from '../metadata/types';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { noAnswerSince, noteNoAnswer, waitForListing } from '../noAnswer';
+import { pageText } from '../pageText';
 import { ANIMEGG_ORIGIN, parseAnimeggShareKey, parseAnimeggSeriesKey } from '../../animegg';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -30,20 +31,6 @@ const KEEP_MS = 15 * 60_000;
 const CACHE_MS = 6 * 60 * 60_000;
 const kept = new Map<string, { at: number; url: string }>();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-function decodeEntities(text: string): string {
-	return text
-		.replace(/&#0?39;|&apos;/g, "'")
-		.replace(/&quot;/g, '"')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&nbsp;/g, ' ')
-		.replace(/&amp;/g, '&');
-}
-
-function plain(text: string): string {
-	return decodeEntities(text.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
-}
 
 function cached<T>(key: string): T | undefined {
 	const hit = getOrderCache(key);
@@ -74,11 +61,11 @@ async function searchAnimegg(query: string): Promise<SearchEntry[] | null> {
 		for (const match of html.matchAll(/<a href="\/series\/([a-z0-9-]+)"[^>]*class="mse"[^>]*>([\s\S]*?)<\/a>/gi)) {
 			const slug = match[1];
 			const block = match[2];
-			const title = plain(/<h2>([\s\S]*?)<\/h2>/i.exec(block)?.[1] ?? '');
+			const title = pageText(/<h2>([\s\S]*?)<\/h2>/i.exec(block)?.[1] ?? '');
 			if (!title || seen.has(slug)) continue;
 			const count = Number(/Episodes:\s*([\d,]+)/i.exec(block)?.[1]?.replace(/,/g, '') ?? 0) || 0;
 			const altRaw = /Alt Titles\s*:\s*([\s\S]*?)<\/div>/i.exec(block)?.[1] ?? '';
-			const alt = plain(altRaw).split(/\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
+			const alt = pageText(altRaw).split(/\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
 			entries.push({ slug, title, alt, count });
 			seen.add(slug);
 		}

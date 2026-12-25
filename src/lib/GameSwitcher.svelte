@@ -33,12 +33,13 @@
 		padding-inline-end: max(0px, (100% - var(--arcade-content-width)) / 2);
 	}
 	.game-navigation > :global(.bar) { margin: 0; }
-	nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: min(100%, 370px); }
+	nav { display: grid; grid-template-columns: repeat(3, auto); gap: 6px; width: min(100%, 370px); }
 	a, span { display: grid; place-items: center; text-align: center; padding: 8px 4px; border: 1px solid var(--rule-firm); border-radius: 8px; background: var(--surface); color: var(--ink); text-decoration: none; font-size: var(--text-sm); font-weight: 700; }
 	span { background: #222225; color: #b5afb6; border-color: #3d393f; }
 	a:hover { border-color: var(--arcade-tone); }
 	@media (max-width: 600px) {
-		nav { margin-left: auto; width: min(100%, 270px); }
+		/* Under the way back, the whole width: beside it, "Guess the Anime" broke over two lines. */
+		nav { width: 100%; }
 		.game-navigation > :global(.bar) { font-size: var(--text-sm); }
 	}
 </style>

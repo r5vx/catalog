@@ -74,7 +74,7 @@
 		const missed = picked.filter((id) => !reached.has(id));
 		// (The day's limit can stop it halfway: who's left stays picked.)
 		if (missed.length) problem = "That's enough for today";
-		else said = 'Sent ✓';
+		else said = 'Sent';
 		picked = missed;
 		note = '';
 	}
@@ -168,7 +168,7 @@
 		</form>
 	{/if}
 	{#if problem}<p class="send-note bad" role="alert">{problem}</p>{/if}
-	{#if said}<p class="send-note good" role="status">{said}</p>{/if}
+	{#if said}<p class="send-note good" role="status"><Icon name="check" size="1em" inline /> {said}</p>{/if}
 
 	{#if online}
 		<div class="send-all">

@@ -1,8 +1,8 @@
 import { error, redirect } from '@sveltejs/kit';
-import { withBack } from '$lib/back';
+import { safeBack, withBack } from '$lib/back';
 import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaChapter, type MangaSource } from '$lib/manga';
 import { isMangaSource, mangaCopyLookups, mangaCover, mangaPages, mangaSeries, pickBestSeries, type SeriesDetail } from '$lib/server/mangaCatalog';
-import { mangaChapterTitles, mangaHeroArt, mangaMetadata } from '$lib/server/mangaMetadata';
+import { mangaChapterTitles, mangaFranchise, mangaHeroArt, mangaMetadata } from '$lib/server/mangaMetadata';
 import { mangaLibraryStatus, mangaProgress } from '$lib/server/mangaProgress';
 import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
@@ -19,14 +19,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const chapterId = url.searchParams.get('chapter');
 	const resuming = url.searchParams.get('resume') === '1';
 	const reading = !chapterId && url.searchParams.get('read') === '1';
-	const returnTo = url.searchParams.get('back') ?? '';
-	const safeBack = returnTo.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\n') && !returnTo.includes('\r')
-		&& (returnTo === '/' || returnTo.startsWith('/?') || returnTo === '/new' || returnTo.startsWith('/new?')
-			|| returnTo === '/browse' || returnTo.startsWith('/browse?')
-			|| returnTo.startsWith('/manga/') || returnTo.startsWith('/manga?')
-			|| returnTo.startsWith('/title/') || returnTo.startsWith('/entry/')
-			|| returnTo.startsWith('/person/') || returnTo.startsWith('/friends/') || returnTo.startsWith('/tv/'));
-	const back = safeBack ? returnTo : '/browse?cat=comics';
+	const back = safeBack(url.searchParams.get('back')) ?? '/browse?cat=comics';
 	const directReturn = url.searchParams.get('direct') === '1';
 	const href = (source?: MangaSource, chapter?: string) => {
 		const baseUrl = withBack(mangaHref(title, year, source, chapter, edition, metaId), back);
@@ -34,7 +27,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	};
 	const metadata = mangaMetadata(title, year, metaId);
 	const heroArt = chapterId || resuming ? Promise.resolve(null) : metadata.then(mangaHeroArt).catch(() => null);
-	const logo = heroArt.then(art => art?.logo ?? null);
+	const franchise = chapterId || resuming ? Promise.resolve([]) : metadata.then((item) => (item ? mangaFranchise(item) : [])).catch(() => []);
 	const lookups = mangaCopyLookups(title, year, edition, metadata);
 	const history = mangaProgress(title, year, edition);
 	const latest = history[0];
@@ -59,7 +52,6 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		state: (result?.chapters.length ? 'yes' : 'no') as 'yes' | 'no',
 		chapters: result?.chapters.length ?? 0
 	})));
-	const sources = sourceChecks.then(items => items.filter(item => item.state === 'yes').map(item => item.source));
 
 	// Wait for the first working source. If it's already our top-priority source (Weeb Central),
 	// show chapters immediately; otherwise give fast peers up to 250ms to finish so we pick
@@ -89,7 +81,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const showHideButton = onlineSwitches().hideButton;
 	// The status picked in Add to library (null: none picked; reading it is enough to be in the library).
 	const libraryStatus = mangaLibraryStatus(title);
-	const base = { title, year, edition, metaId, back, directReturn, metadata, heroArt, logo, cover, sources, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton, libraryStatus };
+	const base = { title, year, edition, metaId, back, directReturn, metadata, franchise, heroArt, cover, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton, libraryStatus };
 	if (reading) {
 		if (latest) redirect(303, href(latest.source) + '&resume=1&direct=1');
 		const first = await available();
@@ -102,7 +94,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const source = isMangaSource(selectedSource) ? selectedSource : latest?.source;
 	if (!source) redirect(303, href());
 	const selected = await detail(source);
-	if (!selected) error(502, 'This manga source is unavailable');
+	if (!selected) error(502, "This manga source can't be reached right now.");
 	// Use the newest saved row that still belongs to this exact source + edition. A source can
 	// relist its chapters (or an edition can change), so the global newest row might not match.
 	const resumeAt = resuming
@@ -137,8 +129,14 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 			const altPages = await mangaPages((await copyFor(alt.source))!, match.id).catch(() => null);
 			if (altPages?.length) redirect(303, href(alt.source, match.id));
 		}
-		error(502, 'Chapter pages are unavailable');
+		error(502, "This chapter's pages can't be reached right now.");
 	}
+	// (Not waited for forever: AniList has usually answered by now, or the site's own word has to do.)
+	const about = await Promise.race([
+		metadata.catch(() => null),
+		new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500).unref?.())
+	]);
+	const longStrip = Boolean(selected.title.longStrip || about?.tags?.includes('Long Strip'));
 	const key = mangaChapterKey(chapter);
 	const saved = history.find(row => row.chapter === key && row.source === source && row.edition === selected.title.id);
 	const alternatives = Promise.all(lookups.filter(item => item.source !== source).map(async item => {
@@ -147,7 +145,7 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		return match ? [{ source: item.source, chapter: match.id }] : [];
 	})).then(items => items.flat());
 	return {
-		...base, chapters: Promise.resolve(selected), source, copyId: selected.title.id, longStrip: !!selected.title.longStrip,
+		...base, chapters: Promise.resolve(selected), source, copyId: selected.title.id, longStrip,
 		reader: {
 			chapter, key, pages, start: saved && !saved.finished ? Math.min(pages.length - 1, saved.page) : 0,
 			previous: list[index - 1]?.id, next: list[index + 1]?.id,

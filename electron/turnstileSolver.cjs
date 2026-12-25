@@ -22,6 +22,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { say, sayHtml } = require('./words.cjs');
 
 const SITEKEY = '0x4AAAAAADAXQmN7FOUbtiV8';
 const SITE = 'https://allmanga.to';
@@ -168,7 +169,7 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 		width: 420, height: 300,
 		show: true,
 		...(autoSolve ? { x: -9999, y: -9999, skipTaskbar: true } : { center: true, alwaysOnTop: true }),
-		title: 'AllAnime: tick the box',
+		title: say('AllAnime check'),
 		autoHideMenuBar: true,
 		resizable: false,
 		minimizable: false,
@@ -195,7 +196,8 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 
 		await wc.executeJavaScript(`
 			window.stop();
-			document.head.innerHTML = '<title>AllAnime: tick the box</title>';
+			document.head.innerHTML = '<title>AllAnime</title>';
+			document.title = ${JSON.stringify(say('AllAnime check'))};
 			document.body.innerHTML = '';
 			document.body.style.cssText = 'margin:0;background:#1a1a2e;color:#ddd;font:15px system-ui,sans-serif;display:flex;flex-direction:column;gap:16px;justify-content:center;align-items:center;height:100vh;';
 
@@ -204,7 +206,8 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 			window.__check = { token: null, error: null, turnedDown: 0, lastCode: '', stage: 'loading the check', interactive: false };
 
 			var note = document.createElement('div');
-			note.textContent = 'Tick the box to play this from AllAnime.';
+			note.dir = 'auto';
+			note.textContent = ${JSON.stringify(say('Tick the box to play this from AllAnime.'))};
 			document.body.appendChild(note);
 
 			var box = document.createElement('div');
@@ -223,7 +226,7 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 						window.__check.turnedDown++;
 						window.__check.lastCode = String(e);
 						window.__check.stage = 'turned down by Cloudflare (error ' + e + '), time ' + window.__check.turnedDown + '; the widget will ask again';
-						note.textContent = 'Cloudflare turned that down (error ' + e + '). It will ask again in a few seconds.';
+						note.textContent = ${JSON.stringify(say('Cloudflare turned that down (error {x}). It will ask again in a few seconds.'))}.replace('{x}', e);
 						return true;
 					},
 					'expired-callback': function() { window.__check.token = null; window.__check.stage = 'token expired'; },
@@ -392,7 +395,9 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 			'a{display:grid;place-items:center;width:26px;height:26px;border-radius:6px;color:#a1a1aa;' +
 			'text-decoration:none;font-size:16px;line-height:1}' +
 			'a:hover{background:#27272a;color:#fff}' +
-			'</style></head><body><span>AllAnime verification</span><a href="catalog-close://now" title="Close">✕</a></body></html>';
+			'svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}' +
+			'</style></head><body><span>' + sayHtml('AllAnime check') + '</span><a href="catalog-close://now" title="' + sayHtml('Close') +
+			'"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></a></body></html>';
 
 		headerView.webContents.on('will-navigate', (e, url) => {
 			if (url.startsWith('catalog-close://')) {
@@ -416,7 +421,7 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 			center: true,
 			minimizable: false,
 			maximizable: false,
-			title: 'AllAnime verification',
+			title: say('AllAnime check'),
 			autoHideMenuBar: true,
 			webPreferences
 		});

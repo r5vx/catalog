@@ -61,7 +61,16 @@
 		border-right: 1px solid var(--rule);
 		background: var(--paper);
 		overflow-y: auto;
+		/* Only while the mouse is over it, and only where the menu doesn't fit. */
+		scrollbar-width: thin;
+		scrollbar-color: transparent transparent;
 		z-index: 50;
+		/* Above and below each line: less on a low window (a laptop's), so the whole menu still fits. */
+		--nav-pad: clamp(4px, calc((100vh - 640px) / 35), 8px);
+	}
+
+	.side:hover {
+		scrollbar-color: var(--rule-firm) transparent;
 	}
 
 	/* With a background picture (Settings → Personalization), it shows through a little. */

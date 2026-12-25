@@ -1,4 +1,5 @@
-// Run with Electron under Xvfb and two URLs or paths to copies of the same video.
+// A sharper copy taking over from the one that's playing, without a stop. Hidden, with two copies of the same video:
+//   npx electron -r scripts/dev/hide-windows.cjs --user-data-dir=<scratch> scripts/dev/quality-promotion-test.cjs <low.mp4> <high.mp4>
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');

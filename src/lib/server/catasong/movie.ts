@@ -22,6 +22,7 @@ import { getOrderCache, libraryFilmIds, saveOrderCache } from '../db/queries';
 import { tmdbGet } from '../metadata/tmdb';
 import { bestOf, bestsUnder, currentStreaks, mine, noteBest, setMine } from '../gameScores';
 import { currentProfile } from '../profile';
+import { decodeText } from '../pageText';
 import { msToMidnight, seed, streakOn, today, yesterday } from './daily';
 import { filmSearch, movieSearchPages, revealTitle, type Candidate, type Collection } from './filmSearch';
 import { filmCredits, filmHints, type Credits, type FilmCredits } from './filmHints';
@@ -99,14 +100,6 @@ const matchName = (title: string) =>
 		.trim()
 		.replace(/^(the|a|an) /, '');
 
-/** Film Grab's titles come as HTML ("Ocean&#8217;s Eleven"). */
-const unescape = (html: string) =>
-	html
-		.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-		.replace(/&amp;/g, '&')
-		.replace(/&quot;/g, '"')
-		.replace(/&#039;|&apos;/g, "'");
-
 let indexWork: Promise<Record<string, number[]>> | null = null;
 
 /** Every Film Grab post's number by its title's match name (kept a week; ~43 small asks to make). */
@@ -127,7 +120,7 @@ function filmGrabIndex(): Promise<Record<string, number[]>> {
 		const all = [first];
 		// Four at a time.
 		for (let i = 0; i < rest.length; i += 4) all.push(...(await Promise.all(rest.slice(i, i + 4).map((n) => page(n).catch(() => ({ posts: [], pages: 0 }))))));
-		for (const { posts } of all) for (const post of posts) (index[matchName(unescape(post.title.rendered))] ??= []).push(post.id);
+		for (const { posts } of all) for (const post of posts) (index[matchName(decodeText(post.title.rendered))] ??= []).push(post.id);
 		// Kept only when it all came (a part missing would leave films out for a week).
 		if (first.pages && all.every(({ posts }) => posts.length)) saveOrderCache(key, index, Date.now());
 		return index;
@@ -181,7 +174,7 @@ async function filmGrabFrames(title: string, year: number | null, otherTitle?: s
 		);
 		if (frames.length) return [...new Set(frames)];
 	}
-	if (failed) throw new Error('Film Grab did not return a gallery');
+	if (failed) throw new Error("Film Grab didn't return a gallery");
 	return [];
 }
 

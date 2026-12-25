@@ -1,7 +1,12 @@
 /**
  * Links and small actions shared by the Friends page, friends' profiles and libraries, the room's
- * "started" box and the chat: where a title opens, and adding one to Want to watch.
+ * "started" box and the chat: where a title opens, watching along, adding one to Want to watch, and removing a friend.
  */
+import { goto } from '$app/navigation';
+import { confirmAction } from './confirm.svelte';
+import { shortDate, shortDay } from './dates';
+import { addManga, addNamed, addTitle, notice, save } from './save.svelte';
+import { joinRoom, leaveRoom, together } from './watchTogether.svelte';
 
 export type Watchable = { title: string; type: string; year?: string | number | null; season?: number; episode?: number };
 
@@ -19,6 +24,25 @@ export function watchHref(w: Watchable): string {
 		params.set('resume_e', String(w.episode ?? 1));
 	}
 	return `/watch?${params}`;
+}
+
+/** Into a friend's room by its code (`following`: watching along with them). What stopped it is said on screen. */
+export async function enterRoom(code: string, following = ''): Promise<boolean> {
+	const inside = together.code === code || (await joinRoom(code, following));
+	if (!inside && together.problem) notice.last = { problem: together.problem };
+	return inside;
+}
+
+/** Watching along with a friend: into their room, then what they're watching opens here at their place and follows their player. */
+export async function watchAlong(what: Watchable & { room?: string }, name: string): Promise<void> {
+	if (!what.room || (await enterRoom(what.room, name))) await goto(watchHref(what));
+}
+
+/** The same film, episode or manga on its own here: from your own place, not in step with them. */
+export async function watchMyself(what: Watchable & { room?: string }): Promise<void> {
+	// (Still in their room, the player would fall in step with them.)
+	if (together.code && together.code === what.room) leaveRoom();
+	await goto(watchHref(what));
 }
 
 /** A title's own page from its key: "tmdb:movie:550" opens /title/tmdb/movie:550. */
@@ -44,31 +68,21 @@ export function placeTag(item: { type?: string; season?: number; episode?: numbe
 	return `S${item.season}E${item.episode}`;
 }
 
-/**
- * Into the library as Want to watch: by its key when there is one ("tmdb:movie:550"), else by
- * name and year (a friend's "Watching now" only has those). True when it was added.
- */
+/** Into the library as Want to watch: by its key when there is one ("tmdb:movie:550"), else by name and year. True when it was added. */
 export async function wantToWatch(what: { key?: string; title: string; year?: string | number | null; type?: string; poster?: string }): Promise<boolean> {
 	if (what.type === 'manga') {
 		const metaId = Number(what.key?.match(/^manga:al:(\d+)$/)?.[1]) || undefined;
-		const response = await fetch('/api/manga/library', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title: what.title, year: Number(what.year) || undefined, metaId, cover: what.poster, status: 'planned' })
-		}).catch(() => null);
-		return response?.ok === true;
+		return addManga({ title: what.title, year: Number(what.year) || undefined, metaId, cover: what.poster }, 'planned');
 	}
-	const at = what.key ? what.key.indexOf(':') : -1;
-	const body =
-		what.key && at > 0
-			? { source: what.key.slice(0, at), sourceId: what.key.slice(at + 1), status: 'planned' }
-			: { title: what.title, year: String(what.year ?? ''), type: what.type ?? '', status: 'planned' };
-	try {
-		const response = await fetch('/api/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-		return response.ok;
-	} catch {
-		return false;
-	}
+	const [source, ...number] = what.key?.split(':') ?? [];
+	if (number.length) return (await addTitle(source, number.join(':'), 'planned')) !== null;
+	return addNamed({ title: what.title, year: String(what.year ?? ''), type: what.type ?? '' }, 'planned');
+}
+
+/** Not a friend any more, once they're sure. True when it's done. */
+export async function unfriend(friend: { id: string; name: string }): Promise<boolean> {
+	const sure = await confirmAction({ title: `Remove ${friend.name} from your friends?`, confirmLabel: 'Remove' });
+	return sure && (await save(`/api/online/c/friends/${friend.id}`, {}, 'DELETE')) !== null;
 }
 
 /**
@@ -82,9 +96,5 @@ export function watchedDay(at: number, say: (words: string) => string = (words) 
 	const days = Math.round((start(new Date()) - start(then)) / 86_400_000);
 	if (days <= 0) return say('Today');
 	if (days === 1) return say('Yesterday');
-	const sameYear = then.getFullYear() === new Date().getFullYear();
-	return then.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+	return then.getFullYear() === new Date().getFullYear() ? shortDay(then) : shortDate(then);
 }
-
-/** "Joined March 2026", "Friends since 3 days ago": a date as a month and year. */
-export const monthYear = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });

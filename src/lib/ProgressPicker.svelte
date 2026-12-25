@@ -1,4 +1,6 @@
 <script lang="ts">
+	import SelectMenu from '$lib/SelectMenu.svelte';
+
 	/**
 	 * Season and episode reached, as dropdowns that fit the show: as many seasons as it has, and
 	 * as many episodes as the chosen season has (src/lib/server/metadata/seasons.ts). A show with
@@ -17,13 +19,14 @@
 
 	let { seasons, season = $bindable(null), episode = $bindable(null), onchange, seasonName, episodeName }: Props = $props();
 
-	const range = (to: number) => Array.from({ length: Math.max(0, to) }, (_, i) => i + 1);
+	/** None yet, then 1 up to what there is. */
+	const upTo = (to: number) => [{ value: '', label: '—' }, ...Array.from({ length: Math.max(0, to) }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))];
 
 	// What's already saved stays choosable even past what's listed (a season TMDB lacks yet).
-	const seasonOptions = $derived(seasons ? range(Math.max(...seasons.map((s) => s.season), season ?? 0)) : []);
+	const seasonOptions = $derived(upTo(Math.max(...(seasons ?? []).map((s) => s.season), season ?? 0)));
 	const oneSeason = $derived(Boolean(seasons && seasons.length === 1 && (season ?? 1) === 1));
 	const episodeCount = $derived(seasons?.find((s) => s.season === (oneSeason ? 1 : season))?.episodes ?? 0);
-	const episodeOptions = $derived(range(Math.max(episodeCount, episode ?? 0)));
+	const episodeOptions = $derived(upTo(Math.max(episodeCount, episode ?? 0)));
 
 	function changeSeason(value: string) {
 		season = value ? Number(value) : null;
@@ -45,22 +48,16 @@
 <div class="progress">
 	{#if seasons}
 		{#if !oneSeason}
-			<label class="pick">
+			<div class="pick">
 				<span>Season</span>
-				<select value={season ?? ''} onchange={(e) => changeSeason(e.currentTarget.value)}>
-					<option value="">—</option>
-					{#each seasonOptions as n (n)}<option value={n}>{n}</option>{/each}
-				</select>
-			</label>
+				<SelectMenu ariaLabel="Season" value={String(season ?? '')} options={seasonOptions} onchange={changeSeason} />
+			</div>
 		{/if}
-		<label class="pick">
+		<div class="pick">
 			<span>Episode</span>
-			<select value={episode ?? ''} onchange={(e) => changeEpisode(e.currentTarget.value)} disabled={!oneSeason && !season}>
-				<option value="">—</option>
-				{#each episodeOptions as n (n)}<option value={n}>{n}</option>{/each}
-			</select>
+			<SelectMenu ariaLabel="Episode" value={String(episode ?? '')} options={episodeOptions} onchange={changeEpisode} disabled={!oneSeason && !season} />
 			{#if episodeCount}<span class="of faint">of {episodeCount}</span>{/if}
-		</label>
+		</div>
 	{:else}
 		<label class="pick">
 			<span>Season</span>
@@ -92,15 +89,14 @@
 		color: var(--ink-soft);
 	}
 
-	.pick select,
-	.pick input {
-		width: auto;
+	.pick :global(.select-trigger) {
 		min-width: 72px;
-		padding: 5px 8px;
+		padding: 5px 10px;
 	}
 
 	.pick input {
 		width: 84px;
+		padding: 5px 8px;
 	}
 
 	.of {

@@ -4,18 +4,14 @@ import { promisify } from 'node:util';
 import { chapterNumber, mangaChapterLabel, type MangaChapter, type MangaPage, type MangaSource, type MangaTitle } from '../manga';
 import { electronClearanceCookies, electronSitePageFetch } from './electron-fetch';
 import { atsuChapters, atsuPages, atsuTitles } from './mangaAtsumaru';
+import { decodeText } from './pageText';
 
 const weeb = 'https://weebcentral.com';
 const dot = 'https://mangadot.net';
 const toon = 'https://toonkotsu.com';
 const atsu = 'https://atsu.moe';
 const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' };
-const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (match, entity: string) => {
-	if (!entity.startsWith('#')) return entities[entity] ?? match;
-	const code = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
-	return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-}).trim();
+const plain = (html: string) => decodeText(html.replace(/<[^>]*>/g, '')).trim();
 
 function image(value: unknown, base: string, allowed: (url: URL) => boolean) {
 	if (typeof value !== 'string' || !value) return '';
@@ -199,13 +195,15 @@ export function toonkotsuAssetRequest(asset: string, id: string, file: string) {
 	return null;
 }
 
-export function toonkotsuImageType(bytes: Uint8Array) {
+/** What kind of picture it is, by its first bytes; null when it isn't one (a site's error page, say). */
+export function pictureType(bytes: Uint8Array) {
 	const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (data.length < 12) return null;
 	if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
 	if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
 	if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
 	if (['ftypavif', 'ftypavis'].includes(data.toString('ascii', 4, 12))) return 'image/avif';
+	if (data.toString('ascii', 0, 4) === 'GIF8') return 'image/gif';
 	return null;
 }
 

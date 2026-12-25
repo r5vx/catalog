@@ -7,6 +7,8 @@ import {
 	exportFilename,
 	rowsFor
 } from '$lib/server/export';
+import { mayBackUp } from '$lib/server/noteLock';
+import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import { renderPdf, desktopAvailable } from '$lib/server/pdf';
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
@@ -18,8 +20,12 @@ import type { RequestHandler } from './$types';
  *   /api/export?format=txt
  *   /api/export?format=json      ← the full backup, filters don't apply
  */
-export const GET: RequestHandler = async ({ url }) => {
+export const GET: RequestHandler = async ({ url, cookies }) => {
 	const format = url.searchParams.get('format') ?? 'csv';
+	// Notes aren't available on a family member's phone or a TV, in exports either.
+	if (currentProfile() !== MAIN_PROFILE && (format === 'json' || (format === 'share' && url.searchParams.get('notes') === '1'))) {
+		error(403, 'Notes are only available on the owner profile.');
+	}
 
 	const send = (body: string, type: string, extension: string) =>
 		new Response(body, {
@@ -34,6 +40,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	// A backup is the whole library by definition — restoring a filtered one
 	// would quietly delete everything it left out.
 	if (format === 'json') {
+		if (!mayBackUp(cookies)) error(403, 'Your locked pages are in the backup, so it needs your PIN.');
 		return send(JSON.stringify(fullExport(), null, 2) + '\n', 'application/json', 'json');
 	}
 
@@ -67,7 +74,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		filters.delete('format');
 
 		try {
-			const pdf = await renderPdf(`/export?${filters.toString()}`);
+			const pdf = await renderPdf(`/export?${filters.toString()}`, currentProfile());
 
 			return new Response(new Uint8Array(pdf), {
 				headers: {
@@ -77,7 +84,7 @@ export const GET: RequestHandler = async ({ url }) => {
 				}
 			});
 		} catch (problem) {
-			error(500, problem instanceof Error ? problem.message : 'Could not make the PDF.');
+			error(500, problem instanceof Error ? problem.message : "Couldn't make the PDF.");
 		}
 	}
 

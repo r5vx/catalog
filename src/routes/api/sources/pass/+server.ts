@@ -15,7 +15,7 @@ import { forgetAvailability } from '$lib/server/availability';
  * window opens on the computer, where nobody may be when a phone or TV asks.
  */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
-	if (!onThisComputer(request.headers, getClientAddress()) || !catalogDesktop(request.headers.get('user-agent') ?? '')) {
+	if (!onThisComputer({ request, getClientAddress }) || !catalogDesktop(request.headers.get('user-agent') ?? '')) {
 		error(403, 'Only on the computer.');
 	}
 	const body: unknown = await request.json().catch(() => null);

@@ -206,7 +206,7 @@
 {#snippet card(item: ListIdea, first = false)}
 	{@const on = inList.has(item.key)}
 	<li>
-		<button type="button" class="pick" class:on aria-pressed={on} title={item.title} onclick={() => ontoggle(item)}>
+		<button type="button" class="pick" class:on aria-pressed={on} onclick={() => ontoggle(item)}>
 			<span class="pick-cover">
 				{#if item.poster}
 					<img src={item.poster} alt="" loading="lazy" referrerpolicy={item.type === 'manga' ? 'no-referrer' : undefined} />
@@ -218,7 +218,7 @@
 				</span>
 				{#if first && !on}<kbd class="pick-enter">Enter</kbd>{/if}
 			</span>
-			<span class="pick-name" data-no-translate>{item.title}</span>
+			<span class="pick-name" title={item.title} data-no-translate>{item.title}</span>
 			<span class="faint">{[item.year, item.kind].filter(Boolean).join(' · ')}</span>
 		</button>
 	</li>
@@ -245,10 +245,9 @@
 					ondragstart={(e) => start(e, title)}
 					ondragover={(e) => over(e, title)}
 					ondragend={() => end(false)}
-					title={title.title}
 				>
 					{#if title.poster}
-						<img src={title.poster} alt={title.title} draggable="false" referrerpolicy={title.type === 'manga' ? 'no-referrer' : undefined} />
+						<img src={title.poster} alt={title.title} title={title.title} data-no-translate draggable="false" referrerpolicy={title.type === 'manga' ? 'no-referrer' : undefined} />
 					{:else}
 						<span class="so-far-none" data-no-translate>{title.title}</span>
 					{/if}
@@ -263,7 +262,7 @@
 
 		<input
 			type="search"
-			placeholder="Search films, shows, anime and manga…"
+			placeholder="Search movies, shows, anime and manga…"
 			aria-label="Search titles to add"
 			spellcheck="false"
 			bind:this={box}

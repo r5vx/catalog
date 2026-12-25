@@ -147,12 +147,6 @@ const laterColumns: Record<string, string> = {
 	// How far into a series you got: "(S1E23)" in an imported list.
 	last_season: 'INTEGER',
 	last_episode: 'INTEGER',
-	// Kept fresh by `npm run refresh`, so the app can tell you when a show you
-	// were watching has put out episodes you haven't seen.
-	show_status: 'TEXT',
-	season_counts: 'TEXT',
-	next_air_date: 'TEXT',
-	checked_at: 'TEXT',
 	// Scores from everywhere else, fetched from OMDb and kept so the page can
 	// show them instantly. `scores_checked_at` is what stops us asking again
 	// for something we looked up last week.
@@ -489,6 +483,10 @@ once('sound-heard-episodes-mixed', () => {
 	} catch {}
 });
 
+// 4.19.0 (2026-12-22) started anime in the English dub by itself, and after a minute kept that as the language picked
+// for the show. Those go, so the show starts in Japanese again (copyChoice.ts); a dub picked by hand is kept from now on.
+once('dub-kept-by-itself', () => db.exec("DELETE FROM watch_order_cache WHERE key LIKE 'show-audio|%' AND value = '\"English\"' AND saved_at >= 1797973641000"));
+
 // Which Showbox entry a title opened as, so the slow search is skipped after a restart.
 db.exec(`
 	CREATE TABLE IF NOT EXISTS showbox_matches (
@@ -599,6 +597,9 @@ try { db.exec('ALTER TABLE watch_progress ADD COLUMN sub_rate REAL NOT NULL DEFA
 try { db.exec('ALTER TABLE watch_progress ADD COLUMN sub_by_hand INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE watch_progress ADD COLUMN tmdb_id INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec("ALTER TABLE watch_progress ADD COLUMN release_year TEXT NOT NULL DEFAULT ''"); } catch {}
+// Being watched another time: 1 from when its turn comes until it's been seen to the end again. (Its old place stays
+// until it plays, so it stays ticked; Continue Watching took that for where it was, "100% · 0m left".)
+try { db.exec('ALTER TABLE watch_progress ADD COLUMN again INTEGER NOT NULL DEFAULT 0'); } catch {}
 
 db.exec(`CREATE TABLE IF NOT EXISTS sync_conflicts (
 	id INTEGER PRIMARY KEY,
@@ -741,6 +742,8 @@ db.exec(`
 		finished_at TEXT
 	)
 `);
+// What to ask for its captions with (JSON, downloads.ts CaptionsAsk), from a title's page.
+try { db.exec("ALTER TABLE downloads ADD COLUMN captions TEXT NOT NULL DEFAULT ''"); } catch {}
 
 /*
  * Titles taken off a library or a profile's list by hand (Remove), so library sync can take them
@@ -756,6 +759,27 @@ db.exec(`
 		year INTEGER,
 		removed_at INTEGER NOT NULL,
 		PRIMARY KEY (profile, source, source_id)
+	)
+`);
+
+// Comments written while this Catalog isn't online (api/comments): kept nowhere else.
+db.exec(`
+	CREATE TABLE IF NOT EXISTS local_comments (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tkey TEXT NOT NULL,
+		parent_id INTEGER,
+		profile INTEGER NOT NULL DEFAULT 0,
+		name TEXT NOT NULL,
+		body TEXT NOT NULL,
+		rating REAL,
+		spoiler INTEGER NOT NULL DEFAULT 0,
+		at INTEGER NOT NULL,
+		deleted INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE IF NOT EXISTS local_comment_votes (
+		comment_id INTEGER NOT NULL,
+		profile INTEGER NOT NULL,
+		PRIMARY KEY (comment_id, profile)
 	)
 `);
 

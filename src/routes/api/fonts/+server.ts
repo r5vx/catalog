@@ -28,7 +28,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const bytes = Buffer.from(await file.arrayBuffer());
 	const ext = fontKind(bytes);
-	if (!ext) error(415, 'That file is not a TTF, OTF, WOFF or WOFF2 font.');
+	if (!ext) error(415, "That file isn't a TTF, OTF, WOFF or WOFF2 font.");
 
 	const id = randomBytes(6).toString('hex');
 	const stored = id + ext;

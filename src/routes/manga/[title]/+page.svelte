@@ -5,6 +5,8 @@
 	import { page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { withBack } from '$lib/back';
+	import { MANGA_STATUSES, statusLabel } from '$lib/constants';
+	import { hideFromFriends, removeManga, save } from '$lib/save.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
@@ -15,8 +17,9 @@
 	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
 	import Synopsis from '$lib/Synopsis.svelte';
 	import MangaReader from '$lib/MangaReader.svelte';
-	import { mangaChapterKey, mangaHref, mangaSources, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
+	import { mangaChapterKey, mangaHref, mangaSources, mangaTagName, readToTheEnd, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
 	import type { PageProps } from './$types';
+	import { copyText } from '$lib/copyText.svelte';
 
 	const SOURCE_DOMAINS: Record<MangaSource, string> = {
 		weebcentral: 'https://weebcentral.com',
@@ -41,16 +44,7 @@
 		hiddenFromFriends = next;
 		hidingBusy = true;
 		try {
-			await fetch('/api/online', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'hideTitle',
-					title: data.title,
-					key: data.metaId ? `anilist:${data.metaId}` : undefined,
-					hidden: next
-				})
-			});
+			if (!(await hideFromFriends(data.title, data.metaId ? `anilist:${data.metaId}` : null, next))) hiddenFromFriends = !next;
 		} finally {
 			hidingBusy = false;
 		}
@@ -60,9 +54,9 @@
 		chapterTitles = {};
 		if (p) void p.then(t => { if (p === data.chapterTitles) chapterTitles = t ?? {}; });
 	});
-	let pickerOpen = $state(false);
+	/** The one open above the chapters. */
+	let panel = $state<'pick' | 'upTo' | null>(null);
 	let pickerQuery = $state('');
-	let pickerWrap = $state<HTMLDivElement>();
 	let pickerInput = $state<HTMLInputElement>();
 	let sourceMenuAt = $state<{ x: number; y: number } | null>(null);
 	let sourceMenuItems = $state<MenuItem[]>([]);
@@ -78,19 +72,7 @@
 		showAllSeriesTags = false;
 	});
 
-	/** The library's statuses in reading words (the library itself keeps its own values). */
-	const MANGA_STATUSES = [
-		{ value: 'watching', label: 'Reading' },
-		{ value: 'caught_up', label: 'Caught up' },
-		{ value: 'completed', label: 'Completed' },
-		{ value: 'planned', label: 'Want to read' },
-		{ value: 'paused', label: 'On hold' },
-		{ value: 'dropped', label: 'Dropped' }
-	] as const;
-	const shownStatus = $derived(
-		MANGA_STATUSES.find((s) => s.value === libraryStatus)?.label ??
-			(data.history[0]?.finished ? 'Completed' : 'Reading')
-	);
+	const shownStatus = (item: MangaMetadata | null) => libraryStatus ? statusLabel(libraryStatus, true) : readToTheEnd(data.history[0], item?.chapters) ? 'Completed' : 'Reading';
 
 	// Silently warm the first/resume chapter's page list + first 4 images while viewing the series page
 	// so clicking "Start reading" or "Continue reading" opens Page 1 immediately.
@@ -143,61 +125,20 @@
 		return { count, totalEntries: chapters.length };
 	}
 
-	async function setBackdropSize(size: string) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titleBackdropSize: size }) }).catch(() => {});
-		await invalidateAll();
-	}
-	async function setHomeLogos(show: boolean) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: show }) }).catch(() => {});
-		await invalidateAll();
-	}
-	function openArtMenu(event: MouseEvent, titleText: string) {
-		event.preventDefault();
-		const curSize = page.data.titleBackdropSize ?? 'medium';
-		const logosOn = page.data.homeLogos !== false;
-		const sizes: [string, string][] = [
-			['compact', 'Compact'],
-			['medium', 'Medium'],
-			['large', 'Large'],
-			['full', 'Full screen']
-		];
-		const items: MenuItem[] = [
-			{ label: 'Copy title', run: () => void navigator.clipboard?.writeText(titleText).catch(() => {}) },
-			'-',
-			{ heading: 'Backdrop' },
-			...sizes.map(([val, lbl]) => ({
-				label: lbl,
-				picked: curSize === val,
-				run: () => void setBackdropSize(val)
-			})),
-			'-',
-			{ label: logosOn ? 'Hide title logo' : 'Show title logo', run: () => void setHomeLogos(!logosOn) }
-		];
-		sourceMenuItems = items;
-		sourceMenuAt = menuAt(event, items.length);
-	}
-
 	/** Add to library with a status, or change it (owner, 2026-12-10: the same choices as shows and anime). */
 	async function setLibraryStatus(status: string, item: MangaMetadata | null, cover?: string) {
 		if (libraryBusy) return;
 		libraryBusy = true;
-		try {
-			const resp = await fetch('/api/manga/library', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: data.title, year: item?.year ?? data.year, scope: data.edition, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId, status, wait: true })
-			});
-			if (resp.ok) {
-				libraryStatus = status;
-				inLibrary = true;
-				libraryMenu = false;
-				await invalidateAll();
-				// Completed marks every chapter read; a slow site's are still on the way, so look again.
-				if ((await resp.json().catch(() => null))?.marked === null) setTimeout(() => void invalidateAll(), 8000);
-			}
-		} finally {
-			libraryBusy = false;
+		const saved = await save<{ marked?: number | null }>('/api/manga/library', { title: data.title, year: item?.year ?? data.year, scope: data.edition, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId, status, wait: true });
+		if (saved) {
+			libraryStatus = status;
+			inLibrary = true;
+			libraryMenu = false;
+			await invalidateAll();
+			// Completed marks every chapter read; a slow site's are still on the way, so look again.
+			if (saved.marked === null) setTimeout(() => void invalidateAll(), 8000);
 		}
+		libraryBusy = false;
 	}
 
 	/** Out of the library: its status and what was read here. */
@@ -205,12 +146,8 @@
 		if (libraryBusy) return;
 		libraryBusy = true;
 		try {
-			const response = await fetch('/api/manga', {
-				method: 'DELETE',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ title: data.title })
-			}).catch(() => null);
-			if (!response?.ok) return;
+			const before = libraryStatus;
+			if (!(await removeManga(data.title, undefined, () => ([inLibrary, libraryStatus] = [true, before])))) return;
 			inLibrary = false;
 			libraryStatus = null;
 			libraryMenu = false;
@@ -224,7 +161,6 @@
 	 * "Read up to chapter N": every numbered chapter up to N marked read, the ones after it that were
 	 * marked lose it (owner, 2026-12-10: "you should be able to change what chapter you have read up to").
 	 */
-	let upToOpen = $state(false);
 	let upToValue = $state('');
 	let upToBusy = $state(false);
 	let upToSaid = $state('');
@@ -240,23 +176,17 @@
 			const readKeys = new Set(read.map((r) => r.chapter));
 			// (Pieces read before, too: a whole chapter counts as read when all of them are.)
 			const unread = [...numbered, ...detail.pieces.filter((c) => (c.number ?? 0) > upTo)].map((c) => mangaChapterKey(c)).filter((key) => !readKeys.has(key) && readState.has(key));
-			const resp = await fetch('/api/manga/read-up-to', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					title: data.title, year: item?.year ?? data.year, scope: data.edition,
-					source: detail.title.source, edition: detail.title.id || data.edition || data.title,
-					read, unread, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId
-				})
+			const saved = await save('/api/manga/read-up-to', {
+				title: data.title, year: item?.year ?? data.year, scope: data.edition,
+				source: detail.title.source, edition: detail.title.id || data.edition || data.title,
+				read, unread, cover: cover ?? item?.cover, metaId: item?.id ?? data.metaId
 			});
-			if (!resp.ok) throw new Error();
+			if (!saved) return;
 			// In the library from now on, as Reading unless a status was picked.
 			if (!libraryStatus && read.length) await setLibraryStatus('watching', item, cover);
 			upToSaid = read.length ? `Read up to ${read[read.length - 1].label}` : 'Marks cleared';
-			upToOpen = false;
+			panel = null;
 			await invalidateAll();
-		} catch {
-			upToSaid = "Couldn't save";
 		} finally {
 			upToBusy = false;
 		}
@@ -304,12 +234,24 @@
 	const resume = $derived(data.history.length ? link(data.history[0].source) + (link(data.history[0].source).includes('?') ? '&' : '?') + 'resume=1' : null);
 	const here = $derived(page.url.pathname + page.url.search);
 
+	// Another manga, or another site's chapters. (A text of its own: the page's data is new after every change saved
+	// here, and a status picked under Details went back to Chapters.)
+	const shown = $derived(`${data.title}|${data.source}`);
 	$effect(() => {
-		void data.title;
-		void data.source;
+		void shown;
 		activeTab = 'chapters';
-		pickerOpen = false;
+		panel = null;
 		pickerQuery = '';
+		upToSaid = '';
+	});
+
+	const reading = $derived(Boolean(data.reader));
+	$effect(() => {
+		if (!reading) return;
+		// Out of the reader, not on to its next chapter: out of full screen too.
+		return () => {
+			if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+		};
 	});
 
 	function ordered(all: MangaChapter[]) {
@@ -351,8 +293,8 @@
 	}
 
 	async function togglePicker() {
-		pickerOpen = !pickerOpen;
-		if (pickerOpen) {
+		panel = panel === 'pick' ? null : 'pick';
+		if (panel) {
 			pickerQuery = '';
 			await tick();
 			pickerInput?.focus();
@@ -363,7 +305,7 @@
 		const href = SOURCE_DOMAINS[source];
 		sourceMenuItems = [
 			{ label: `Open ${mangaSources[source]}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
-			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+			{ label: 'Copy link', run: () => void copyText(href) }
 		];
 		sourceMenuAt = menuAt(event, sourceMenuItems.length);
 	}
@@ -381,7 +323,6 @@
 			item?.kind,
 			yearSpan(item),
 			item?.status,
-			item?.score ? '★ ' + (item.score / 10).toFixed(1) : null,
 			item?.chapters ? `${item.chapters} chapters` : null
 		].filter(Boolean).join(' · ');
 	}
@@ -400,9 +341,16 @@
 		return withBack(mangaHref(card.title, card.year, undefined, undefined, undefined, card.id), here);
 	}
 
-	function hasRelated(item: MangaMetadata | null) {
-		return Boolean(item?.related?.length || item?.recommendations?.length);
-	}
+	/** Its spin-offs, which come a moment later (AniList is asked for them by themselves). */
+	let franchise = $state<MangaRelatedCard[]>([]);
+	$effect(() => {
+		const waiting = data.franchise;
+		franchise = [];
+		void waiting.then((cards) => {
+			if (data.franchise === waiting) franchise = cards;
+		});
+	});
+	const relatedTo = (item: MangaMetadata | null) => [...(item?.related ?? []), ...franchise];
 
 	/**
 	 * The picture and logo at the top, once they've come. Kept here, not in an {#await} around the
@@ -420,8 +368,8 @@
 </script>
 
 <svelte:window
-	onmousedown={event => { if (pickerOpen && pickerWrap && !pickerWrap.contains(event.target as Node)) pickerOpen = false; }}
-	onkeydown={event => { if (event.key === 'Escape' && pickerOpen) pickerOpen = false; }}
+	onmousedown={event => { if (panel && !(event.target as Element).closest?.('.picker-wrap')) panel = null; }}
+	onkeydown={event => { if (event.key === 'Escape') panel = null; }}
 />
 <svelte:head><title>{data.reader ? data.reader.chapter.label + ' · ' : ''}{data.title} · Catalog</title></svelte:head>
 
@@ -453,7 +401,7 @@
 				href={mangaHref(data.title, data.year, undefined, undefined, data.edition, data.metaId)}
 				poster={item?.cover ?? null}
 				externalKind="manga"
-				externalMeta={data.metaId ?? 0}
+				externalId={data.metaId ? String(data.metaId) : ''}
 			/>
 		{/await}
 	</main>
@@ -465,6 +413,11 @@
 {#if sourceMenuAt}
 	<ContextMenu at={sourceMenuAt} items={sourceMenuItems} close={() => (sourceMenuAt = null)} />
 {/if}
+
+<!-- " · ★ 8.4" after the other facts (`before`: there are some). -->
+{#snippet score(value: number | null | undefined, before: unknown = true)}
+	{#if value}{before ? ' · ' : ''}<Icon name="star" size="1em" filled inline /> {(value / 10).toFixed(1)}{/if}
+{/snippet}
 
 {#snippet body(item: MangaMetadata | null)}
 	{#if item?.description}
@@ -482,7 +435,7 @@
 			{#await data.chapters then detail}
 				{#if detail?.chapters.length}
 					{@const chCount = displayChapterCount(detail.chapters)}
-					<span class="tab-count" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters (${chCount.totalEntries} total entries incl. extras)` : undefined}>{chCount.count}</span>
+					<span class="tab-count" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters, ${chCount.totalEntries} with extras` : undefined}>{chCount.count}</span>
 				{/if}
 			{/await}
 		</button>
@@ -491,7 +444,7 @@
 				onclick={() => (activeTab = 'details')}>
 				Details
 			</button>
-			{#if hasRelated(item)}
+			{#if relatedTo(item).length || item.recommendations?.length}
 				<button type="button" class="tab" class:on={activeTab === 'related'} aria-current={activeTab === 'related' ? 'page' : undefined}
 					onclick={() => (activeTab = 'related')}>
 					Related
@@ -526,15 +479,15 @@
 				{@const pickerResults = matchingPickerChapters(all, pickerQuery)}
 				{@const chCount = displayChapterCount(detail.chapters)}
 				<div class="chapter-heading">
-					<h2 id="chapters" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters (${chCount.totalEntries} total entries incl. extras)` : undefined}>Chapters <span>{chCount.count}</span></h2>
+					<h2 id="chapters" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters, ${chCount.totalEntries} with extras` : undefined}>Chapters <span>{chCount.count}</span></h2>
 					<div class="tools">
-						<div class="picker-wrap" bind:this={pickerWrap}>
-							<button type="button" class="btn action-chip picker-trigger" class:on={pickerOpen} aria-expanded={pickerOpen} onclick={togglePicker}>
+						<div class="picker-wrap">
+							<button type="button" class="btn action-chip picker-trigger" class:on={panel === 'pick'} aria-expanded={panel === 'pick'} onclick={togglePicker}>
 								<Icon name="search" size={14} />
 								<span>Pick chapter</span>
 								<span class="caret" aria-hidden="true"><Caret /></span>
 							</button>
-							{#if pickerOpen}
+							{#if panel === 'pick'}
 								<div class="picker-panel" role="dialog" aria-label="Pick a chapter">
 									<input
 										bind:this={pickerInput}
@@ -544,7 +497,7 @@
 										aria-label="Search chapters"
 										onkeydown={event => {
 											if (event.key === 'Enter' && pickerResults.length) {
-												pickerOpen = false;
+												panel = null;
 												void goto(link(source, pickerResults[0].id));
 											}
 										}}
@@ -554,7 +507,7 @@
 											{@const progress = marks.get(mangaChapterKey(chapter))}
 											{@const sub = chapterSubtitle(chapter)}
 											<li>
-												<a href={link(source, chapter.id)} onclick={() => (pickerOpen = false)}>
+												<a href={link(source, chapter.id)} onclick={() => (panel = null)}>
 													<span class="picker-ch-label">{sub && !chapter.label.includes(sub) ? `${chapter.label} — ${sub}` : chapter.label}</span>
 													{#if progress?.finished}
 														<span class="badge read">Read</span>
@@ -571,16 +524,16 @@
 							{/if}
 						</div>
 						<div class="picker-wrap">
-							<button type="button" class="dropdown-trigger" class:on={upToOpen} aria-expanded={upToOpen}
+							<button type="button" class="dropdown-trigger" class:on={panel === 'upTo'} aria-expanded={panel === 'upTo'}
 								onclick={() => {
-									upToOpen = !upToOpen;
+									panel = panel === 'upTo' ? null : 'upTo';
 									const last = [...data.history].filter((h) => h.finished && h.chapter.startsWith('number:')).map((h) => Number(h.chapter.slice(7))).filter(Number.isFinite);
 									upToValue = last.length ? String(Math.max(...last)) : '';
 								}}>
 								<Icon name="check" size={14} />
 								<span>Read up to</span>
 							</button>
-							{#if upToOpen}
+							{#if panel === 'upTo'}
 								<form class="picker-panel upto-panel" aria-label="Read up to a chapter"
 									onsubmit={(event) => { event.preventDefault(); void readUpTo(detail, Number(upToValue), null); }}>
 									<label>
@@ -622,7 +575,7 @@
 										<span class="ch-sub">{sub}</span>
 									{/if}
 								</a>
-								<a class="ch-dl" href={downloadUrl(source, chapter.id)} download title={`Download ${chapter.label} (.cbz)`} aria-label={`Download ${chapter.label}`}>
+								<a class="ch-dl" href={downloadUrl(source, chapter.id)} download title={`Download ${chapter.label} (.cbz)`} aria-label={`Download ${chapter.label} (.cbz)`}>
 									<Icon name="download" size={13} />
 								</a>
 							</li>
@@ -631,7 +584,7 @@
 				</div>
 			{:else}
 				<div class="chapter-heading"><h2 id="chapters">Chapters</h2></div>
-				<p class="faint">No chapters available{source ? ' from ' + mangaSources[source] : ''}.</p>
+				<p class="faint">{source ? `No chapters available from ${mangaSources[source]}.` : 'No chapters available.'}</p>
 			{/if}
 		</section>
 	{/await}
@@ -681,7 +634,7 @@
 						<span class="tag-heading">Themes &amp; Tags</span>
 						<div class="tag-pills">
 							{#each item.tags as tag (tag)}
-								<a class="tag-pill subtle" href={`/browse?cat=comics&tags=${encodeURIComponent(tag)}`}>{tag}</a>
+								<a class="tag-pill subtle" href={`/browse?cat=comics&tags=${encodeURIComponent(tag)}`}>{mangaTagName(tag)}</a>
 							{/each}
 						</div>
 					</div>
@@ -708,12 +661,13 @@
 {/snippet}
 
 {#snippet relatedTab(item: MangaMetadata)}
+	{@const related = relatedTo(item)}
 	<section class="related-section" aria-label="Related and recommended titles">
-		{#if item.related?.length}
+		{#if related.length}
 			<div class="related-block">
 				<h3>Related works</h3>
 				<ul class="poster-grid">
-					{#each item.related as card (card.id)}
+					{#each related as card (card.id)}
 						<li>
 							<a class="poster-card" href={relatedHref(card)}>
 								<div class="poster-frame">
@@ -726,7 +680,7 @@
 								</div>
 								<span class="poster-title" data-no-translate>{card.title}</span>
 								<span class="poster-meta">
-									{[card.kind, card.year, card.score ? `★ ${(card.score / 10).toFixed(1)}` : null].filter(Boolean).join(' · ')}
+									{[card.kind, card.year].filter(Boolean).join(' · ')}{@render score(card.score, card.kind || card.year)}
 								</span>
 							</a>
 						</li>
@@ -752,7 +706,7 @@
 								</div>
 								<span class="poster-title" data-no-translate>{card.title}</span>
 								<span class="poster-meta">
-									{[card.year, card.score ? `★ ${(card.score / 10).toFixed(1)}` : null, card.chapters ? `${card.chapters} ch.` : null].filter(Boolean).join(' · ')}
+									{[card.year, card.chapters ? `${card.chapters} ch.` : null].filter(Boolean).join(' · ')}{@render score(card.score, card.year || card.chapters)}
 								</span>
 							</a>
 						</li>
@@ -771,11 +725,8 @@
 
 {#snippet heading(item: MangaMetadata | null, cover?: string, logo?: string | null, tmdbBackdrop?: string | null)}
 	{@const credits = creditsLine(item)}
-	<TitleMasthead title={item?.title ?? data.title} logo={page.data.homeLogos !== false ? logo : null}
-		backdrop={tmdbBackdrop ?? item?.banner} backdropSize={page.data.titleBackdropSize ?? 'medium'} {cover}
-		fallback={item?.fallbackCover} year={item?.year ?? data.year} kind={item?.kind ?? 'Manga'}
-		onartmenu={(e) => openArtMenu(e, item?.title ?? data.title)}>
-		<span class="facts tabular">{summary(item) || 'Manga'}</span>
+	<TitleMasthead title={item?.title ?? data.title} {logo} backdrop={tmdbBackdrop ?? item?.banner} {cover} fallback={item?.fallbackCover}>
+		<span class="facts tabular">{summary(item) || 'Manga'}{@render score(item?.score)}</span>
 		{#if credits}<span class="facts">{credits}</span>{/if}
 		{#if item?.nativeTitle && item.nativeTitle !== item.title}
 			{@const latinAlt = item.names.find((n) => n && n !== item.nativeTitle && /[A-Za-z]/.test(n) && n.toLowerCase() !== item.title.toLowerCase()) ?? item.title}
@@ -796,7 +747,7 @@
 			{/if}
 			<details class="library-menu" bind:open={libraryMenu}>
 				<summary class="btn action-chip anime-link" class:is-hidden={inLibrary}>
-					<span>{inLibrary ? `✓ ${shownStatus}` : '+ Add to library'}</span>
+					{#if inLibrary}<Icon name="check" size="1em" /> <span>{shownStatus(item)}</span>{:else}<Icon name="plus" size={15} /> <span>Add to library</span>{/if}
 					<span class="caret" aria-hidden="true"><Caret /></span>
 				</summary>
 				<div class="choices" aria-label="Library status">
@@ -811,7 +762,7 @@
 			</details>
 			<AddToList title={{ key: mangaListKey(data.metaId ?? item?.id) ?? '', title: item?.title ?? data.title, year: data.year ?? item?.year, type: 'manga', poster: item?.cover ?? cover }} />
 			{#if item?.anime?.id}
-				<a class="btn action-chip anime-link" href={withBack(`/title/anilist/${item.anime.id}`, here)} title={`Open ${item.anime.title} anime page`}>
+				<a class="btn action-chip anime-link" href={withBack(`/title/anilist/${item.anime.id}`, here)}>
 					<Icon name="play" size={14} filled />
 					<span>Watch anime</span>
 				</a>
@@ -823,7 +774,7 @@
 					class:is-hidden={hiddenFromFriends}
 					onclick={toggleHiddenFromFriends}
 					disabled={hidingBusy}
-					title={hiddenFromFriends ? 'Friends cannot see this title in your library or reading activity. Click to show again.' : 'Hide this title from friends so they cannot see you read or are reading it.'}
+					title={hiddenFromFriends ? "Friends can't see this title in your library or reading activity. Click to show again." : "Hide this title from friends so they can't see you read or are reading it."}
 				>
 					<span>{hiddenFromFriends ? 'Hidden from friends' : 'Hide from friends'}</span>
 				</button>
@@ -853,9 +804,9 @@
 							{#if s.state === 'yes'}
 								<li class="yes" class:active={activeSource === s.source} oncontextmenu={e => openSourceMenu(e, s.source)}>
 									<button type="button" class="source-btn" aria-current={activeSource === s.source ? 'true' : undefined}
-										title={activeSource === s.source ? `${s.name} (active · ${s.chapters} chapters)` : `Switch to ${s.name} (${s.chapters} chapters)`}
+										title="{activeSource === s.source ? s.name : `Switch to ${s.name}`}{s.chapters ? ` · ${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}` : ''}"
 										onclick={() => { if (activeSource !== s.source) void goto(link(s.source), { noScroll: true, keepFocus: true }); }}>
-										<span aria-hidden="true"><Icon name="check" size="1em" inline /></span> {s.name}{#if s.chapters} <small class="ch-count">{s.chapters}</small>{/if}
+										<span aria-hidden="true"><Icon name="check" size="1em" inline /></span>{s.name}{#if s.chapters}<small class="ch-count">{s.chapters}</small>{/if}
 									</button>
 								</li>
 							{:else}
@@ -884,7 +835,7 @@
 					<li><a href={`/browse?cat=comics&genre=${encodeURIComponent(genre)}`}>{genre}</a></li>
 				{/each}
 				{#each shownTags as tag (tag)}
-					<li class="tag-chip"><a href={`/browse?cat=comics&tags=${encodeURIComponent(tag)}`}>{tag}</a></li>
+					<li class="tag-chip"><a href={`/browse?cat=comics&tags=${encodeURIComponent(tag)}`}>{mangaTagName(tag)}</a></li>
 				{/each}
 				{#if extraTags.length > 8}
 					<li>
@@ -1175,6 +1126,8 @@
 		transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 	}
 	.ch-item:hover .ch-dl, .ch-dl:focus-visible { opacity: 1; }
+	/* (A touch screen can't hover: it was there to be pressed, but not to be seen.) */
+	@media (hover: none) { .ch-dl { opacity: 1; } }
 	.ch-dl:hover { color: var(--accent); border-color: var(--accent); }
 	.ch-tile {
 		display: flex;
@@ -1380,7 +1333,6 @@
 	.poster-meta { font-size: var(--text-xs); color: var(--ink-faint); }
 
 	@media (max-width: 720px) {
-		.series { width: calc(100% - 1.5rem); }
 		.chapter-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 		.poster-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
 		.picker-panel { left: 0; right: auto; }

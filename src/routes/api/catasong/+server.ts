@@ -4,7 +4,6 @@ import {
 	guessEndless,
 	guessToday,
 	isGenre,
-	keyForTyped,
 	newEndless,
 	searchSongs,
 	setVolume,
@@ -16,7 +15,7 @@ const fresh = { headers: { 'Cache-Control': 'no-store' } };
 
 /**
  * ?do=today&genre=rap → where today's game stands; ?do=endless&genre=rap → a new Endless round;
- * ?do=search&q=… → songs for the guess box; ?do=genre&q=… → the key for a typed-in genre;
+ * ?do=search&q=… → songs for the guess box;
  * ?do=covers&genre= → album covers for the background.
  */
 export async function GET({ url }) {
@@ -26,7 +25,6 @@ export async function GET({ url }) {
 		if (!songs) error(503, 'Song search is unavailable.');
 		return json(songs, fresh);
 	}
-	if (what === 'genre') return json({ key: keyForTyped(url.searchParams.get('q') ?? '') }, fresh);
 	const genre = url.searchParams.get('genre');
 	if (!isGenre(genre)) error(400, 'Unknown genre.');
 	if (what === 'covers') return json(await coversFor(genre), fresh);

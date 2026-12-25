@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '$lib/arcade-game.css';
 	import GameSwitcher from '$lib/GameSwitcher.svelte';
+	import Icon from '$lib/Icon.svelte';
 	import TitleFire from '$lib/catasong/TitleFire.svelte';
 	import TitleNeon from '$lib/catasong/TitleNeon.svelte';
 	/*
@@ -431,7 +432,7 @@
 							autocomplete="off"
 							maxlength="30"
 						/>
-						<button type="submit" disabled={!typedGenre.trim() || filteredGenres.length === 0}>Play</button>
+						<button type="submit" disabled={!typedGenre.trim() || filteredGenres.length === 0}>Start</button>
 					</form>
 					{#if typedGenre.trim()}
 						{#if filteredGenres.length}
@@ -491,7 +492,7 @@
 			</div>
 
 			{#if empty && !loading}
-				<p class="note">No {data.label.toLowerCase()} songs could be found right now.</p>
+				<p class="note">No {data.label} songs could be found right now.</p>
 			{:else}
 				{#snippet attempts()}
 				<ol class="tries">
@@ -577,7 +578,7 @@
 						<button type="button" class="arcade-submit" disabled={!found[highlighted]} onclick={() => send(found[highlighted])}>Submit guess <span>↵</span></button>
 						<button type="button" class="skip" onclick={() => send(null)}>
 							{step + 1 < steps.length ? `Skip +${+(steps[step + 1] - steps[step]).toFixed(1)}s` : 'Give up'}
-							<span>→</span>
+							<Icon name="arrow-right" size="1em" />
 						</button>
 					</div>
 				{:else if done && game?.answer}

@@ -30,6 +30,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { releaseDownloads } from './release-downloads.mjs';
+import { lowTrust } from './folder-trust.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const packageFile = join(root, 'package.json');
@@ -82,6 +83,9 @@ const writeVersion = (value) => {
 	writeFileSync(packageFile, JSON.stringify(manifest, null, '\t') + '\n', 'utf8');
 };
 
+const problem = lowTrust(root);
+if (problem) stop(problem);
+
 console.log(`\n— Releasing ${previous} -> ${next} —\n`);
 writeVersion(next);
 
@@ -124,7 +128,8 @@ function takeNotes() {
 	const body = (match?.[2] ?? '').trim();
 	if (!body || !title) return { title, body: '' };
 
-	const today = new Date().toISOString().slice(0, 10);
+	// (This computer's day: the world's clock is already on tomorrow in the evening here.)
+	const today = new Date().toLocaleDateString('sv-SE');
 
 	writeFileSync(
 		notesFile,

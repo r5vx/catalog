@@ -1,8 +1,6 @@
-import { rememberAnime, anilistResting, anilistSaidWait } from './anilistNodes';
+import { askAniList, rememberAnime } from './anilistNodes';
 import { plainText, fameScore, type SearchResult } from './types';
-import { getOrderCache, saveOrderCache } from '../db/queries';
-
-const ENDPOINT = 'https://graphql.anilist.co';
+import { kept } from '../kept';
 
 const QUERY = `
 query ($search: String, $perPage: Int) {
@@ -36,6 +34,8 @@ export type AniListMedia = {
 	description: string | null;
 };
 
+type MediaPage = { Page?: { media?: AniListMedia[] } };
+
 /**
  * AniList popularity is how many users have the title on a list. Under a
  * thousand means almost nobody has heard of it — the "Black Widow" anime has
@@ -54,51 +54,28 @@ const FORMAT_LABELS: Record<string, string> = {
 	MUSIC: 'Music'
 };
 
+/** Recent searches, so typing "jojo", deleting and retyping it doesn't ask again. */
+const recentSearches = new Map<string, { results: SearchResult[]; at: number }>();
+const SEARCH_MEMORY = 10 * 60 * 1000;
+
 /**
  * AniList needs no API key and only contains anime, so every hit here is
  * confidently an anime — this is what makes "Darling in the Franxx" land in
  * the right category without you telling it.
  */
-/** Recent searches, so typing "jojo", deleting and retyping it doesn't ask again. */
-const recentSearches = new Map<string, { results: SearchResult[]; at: number }>();
-const SEARCH_MEMORY = 10 * 60 * 1000;
-
 export async function searchAniList(query: string, perPage = 20): Promise<SearchResult[]> {
 	const key = `${query.toLowerCase()}|${perPage}`;
 	const recent = recentSearches.get(key);
 	if (recent && Date.now() - recent.at < SEARCH_MEMORY) return recent.results;
-	// Told to slow down: skip it for now. TMDB's results still show.
-	if (anilistResting()) return [];
+	// (Nothing when AniList is busy or can't be reached: TMDB's results still show.)
+	const media = (await askAniList<MediaPage>(QUERY, { search: query, perPage }, { ms: 8000 }))?.Page?.media;
+	if (!media) return [];
+	rememberAnime(media);
 
-	try {
-		const response = await fetch(ENDPOINT, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: QUERY, variables: { search: query, perPage } }),
-			signal: AbortSignal.timeout(8000)
-		});
-
-		if (response.status === 429) {
-			anilistSaidWait(response);
-			return [];
-		}
-		if (!response.ok) return [];
-
-		const payload = (await response.json()) as {
-			data?: { Page?: { media?: AniListMedia[] } };
-		};
-
-		const media = payload.data?.Page?.media ?? [];
-		rememberAnime(media);
-
-		const results = media.map(toResult);
-		recentSearches.set(key, { results, at: Date.now() });
-		if (recentSearches.size > 200) recentSearches.delete(recentSearches.keys().next().value!);
-		return results;
-	} catch {
-		// Offline, or AniList is having a moment. Search still works via TMDB.
-		return [];
-	}
+	const results = media.map(toResult);
+	recentSearches.set(key, { results, at: Date.now() });
+	if (recentSearches.size > 200) recentSearches.delete(recentSearches.keys().next().value!);
+	return results;
 }
 
 /** One AniList record in the shape the rest of the app uses. */
@@ -178,105 +155,44 @@ export async function trendingAniList(
 	mode: 'trending' | 'popular' = 'trending',
 	filters?: { yearFrom?: number; yearTo?: number; sort?: BrowseSort; genre?: number }
 ): Promise<SearchResult[]> {
-	try {
-		const hasSort = filters?.sort && SORT_MAP[filters.sort];
-		const sort = hasSort
-			? SORT_MAP[filters!.sort!]
-			: mode === 'popular' ? ['POPULARITY_DESC'] : ['TRENDING_DESC', 'POPULARITY_DESC'];
-		const variables: Record<string, unknown> = { perPage, page, sort };
+	const hasSort = filters?.sort && SORT_MAP[filters.sort];
+	const sort = hasSort
+		? SORT_MAP[filters!.sort!]
+		: mode === 'popular' ? ['POPULARITY_DESC'] : ['TRENDING_DESC', 'POPULARITY_DESC'];
+	const variables: Record<string, unknown> = { perPage, page, sort };
 
-		if (filters?.yearFrom) variables.yearGreater = filters.yearFrom * 10000;
-		if (filters?.yearTo) {
-			variables.yearLesser = (filters.yearTo + 1) * 10000;
-		} else if (filters?.sort === 'release_date_desc') {
-			variables.yearLesser = (new Date().getFullYear() + 1) * 10000;
-		}
+	if (filters?.yearFrom) variables.yearGreater = filters.yearFrom * 10000;
+	if (filters?.yearTo) variables.yearLesser = (filters.yearTo + 1) * 10000;
+	else if (filters?.sort === 'release_date_desc') variables.yearLesser = (new Date().getFullYear() + 1) * 10000;
 
-		const aniGenre = filters?.genre ? TMDB_GENRE_TO_ANILIST[filters.genre] : undefined;
-		if (aniGenre) variables.genre = aniGenre;
+	const aniGenre = filters?.genre ? TMDB_GENRE_TO_ANILIST[filters.genre] : undefined;
+	if (aniGenre) variables.genre = aniGenre;
 
-		if (filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc') {
-			variables.statusNot = 'NOT_YET_RELEASED';
-		}
+	const isDateSort = filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc';
+	if (isDateSort) variables.statusNot = 'NOT_YET_RELEASED';
 
-		if (anilistResting()) return [];
-		const response = await fetch(ENDPOINT, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: TRENDING, variables }),
-			signal: AbortSignal.timeout(8000)
-		});
-
-		if (response.status === 429) {
-			anilistSaidWait(response);
-			return [];
-		}
-		if (!response.ok) return [];
-
-		const payload = (await response.json()) as {
-			data?: { Page?: { pageInfo?: { hasNextPage?: boolean }; media?: AniListMedia[] } };
-		};
-
-		const isDateSort = filters?.sort === 'release_date_desc' || filters?.sort === 'release_date_asc';
-		rememberAnime(payload.data?.Page?.media ?? []);
-		const results = (payload.data?.Page?.media ?? [])
-			.filter((m) => !isDateSort || m.startDate?.year != null)
-			.map(toResult);
-
-		if (results.length === 0 && mode === 'trending' && !hasSort) {
-			return trendingAniList(perPage, page, 'popular', filters);
-		}
-
-		return results;
-	} catch {
-		return [];
-	}
+	const media = (await askAniList<MediaPage>(TRENDING, variables, { ms: 8000 }))?.Page?.media;
+	if (!media) return [];
+	rememberAnime(media);
+	const results = media.filter((m) => !isDateSort || m.startDate?.year != null).map(toResult);
+	return results.length || mode === 'popular' || hasSort ? results : trendingAniList(perPage, page, 'popular', filters);
 }
 
-const romajiInFlight = new Map<string, Promise<string | null>>();
+const A_MONTH = 30 * 24;
 
 /**
  * AniList's other name for a title: the Japanese one in letters, or the English one.
  * Remembered for a month, and not asked while AniList wants Catalog to slow down (so title
  * pages and search, which need AniList most, aren't turned away because of this).
  */
-export async function fetchRomajiTitle(title: string): Promise<string | null> {
-	const key = `anilist-romaji|${title.toLowerCase()}`;
-	const known = getOrderCache(key);
-	if (known && Date.now() - known.at < 30 * 24 * 60 * 60 * 1000) return known.value as string | null;
-	const pending = romajiInFlight.get(key);
-	if (pending) return pending;
-	if (anilistResting()) return null;
-	const work = askRomajiTitle(title, key).finally(() => romajiInFlight.delete(key));
-	romajiInFlight.set(key, work);
-	return work;
-}
-
-async function askRomajiTitle(title: string, key: string): Promise<string | null> {
-	try {
-		const response = await fetch(ENDPOINT, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: QUERY, variables: { search: title, perPage: 1 } }),
-			signal: AbortSignal.timeout(8000)
-		});
-		if (response.status === 429) anilistSaidWait(response);
-		if (!response.ok) return null;
-		const payload = (await response.json()) as {
-			data?: { Page?: { media?: AniListMedia[] } };
-		};
-		const media = payload.data?.Page?.media?.[0];
-		let other: string | null = null;
-		const romaji = media?.title.romaji;
-		const english = media?.title.english;
-		if (romaji && romaji.toLowerCase() !== title.toLowerCase()) other = romaji;
-		else if (english && english.toLowerCase() !== title.toLowerCase()) other = english;
-		saveOrderCache(key, other, Date.now());
-		return other;
-	} catch {
-		return null;
-	}
-}
+export const fetchRomajiTitle = (title: string): Promise<string | null> =>
+	kept<string>(`anilist-romaji|${title.toLowerCase()}`, A_MONTH, async () => {
+		const answer = await askAniList<MediaPage>(QUERY, { search: title, perPage: 1 }, { ms: 8000 });
+		if (!answer) return null;
+		const { romaji, english } = answer.Page?.media?.[0]?.title ?? {};
+		// ('' is kept too: it has no other name.)
+		return [romaji, english].find((name) => name && name.toLowerCase() !== title.toLowerCase()) ?? '';
+	}).then((name) => name || null);
 
 const FILM_MAL_QUERY = `
 query ($search: String) {
@@ -289,50 +205,22 @@ query ($search: String) {
   }
 }`;
 
-const filmMalInFlight = new Map<string, Promise<number | null>>();
-
 /**
  * MyAnimeList id of an anime film (or one-off OVA/special) by title and optional year.
- * Cached for 30 days; skipped while AniList is rate-limiting.
+ * Kept for a month.
  */
-export async function fetchAnimeFilmMalId(title: string, year = ''): Promise<number | null> {
-	const key = `anilist-film-mal|${title.toLowerCase()}|${year}`;
-	const known = getOrderCache(key);
-	if (known && Date.now() - known.at < 30 * 24 * 60 * 60 * 1000) return (known.value as number | null) ?? null;
-	const pending = filmMalInFlight.get(key);
-	if (pending) return pending;
-	if (anilistResting()) return null;
-	const work = askAnimeFilmMalId(title, year, key).finally(() => filmMalInFlight.delete(key));
-	filmMalInFlight.set(key, work);
-	return work;
-}
-
-async function askAnimeFilmMalId(title: string, year: string, key: string): Promise<number | null> {
-	const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-	const want = norm(title);
-	const wantYear = year ? Number(year) : 0;
-	try {
-		const response = await fetch(ENDPOINT, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: FILM_MAL_QUERY, variables: { search: title } }),
-			signal: AbortSignal.timeout(8000)
-		});
-		if (response.status === 429) anilistSaidWait(response);
-		if (!response.ok) return null;
+export const fetchAnimeFilmMalId = (title: string, year = ''): Promise<number | null> =>
+	kept<number>(`anilist-film-mal|${title.toLowerCase()}|${year}`, A_MONTH, async () => {
 		type FilmRow = { idMal: number | null; title: { romaji: string | null; english: string | null }; startDate: { year: number | null } };
-		const rows = ((await response.json()) as { data?: { Page?: { media?: FilmRow[] } } }).data?.Page?.media ?? [];
-		const hit = rows.find((m) => {
-			if (!m.idMal) return false;
-			const names = [m.title.english, m.title.romaji].filter((n): n is string => Boolean(n)).map(norm);
-			if (!names.some((n) => n === want)) return false;
-			if (wantYear && m.startDate.year && Math.abs(m.startDate.year - wantYear) > 1) return false;
-			return true;
-		});
-		const mal = hit?.idMal ?? null;
-		saveOrderCache(key, mal, Date.now());
-		return mal;
-	} catch {
-		return null;
-	}
-}
+		const answer = await askAniList<{ Page?: { media?: FilmRow[] } }>(FILM_MAL_QUERY, { search: title }, { ms: 8000 });
+		if (!answer) return null;
+		const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+		const hit = answer.Page?.media?.find(
+			(m) =>
+				m.idMal &&
+				[m.title.english, m.title.romaji].some((name) => name && norm(name) === norm(title)) &&
+				!(Number(year) && m.startDate.year && Math.abs(m.startDate.year - Number(year)) > 1)
+		);
+		// (0 is kept too: it has none.)
+		return hit?.idMal ?? 0;
+	}).then((id) => id || null);

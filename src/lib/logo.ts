@@ -9,8 +9,10 @@ import { iconDesignFrom, type IconDesign } from './iconMaker';
  * `dot` recolors the pink circle in Catalog's own logo ('' keeps the theme's pink).
  */
 export type Logo = {
-	/** `cat`: Catalog's own with cat ears on the pink circle (the ears take the dot's color). */
-	/** `theme`: the Catalog theme's own logo (src/lib/themePacks.ts), Catalog's when the theme has none. */
+	/**
+	 * `cat`: Catalog's own with cat ears on the pink circle (the ears take the dot's color). `theme`: the Catalog
+	 * theme's own logo (src/lib/themePacks.ts), Catalog's when the theme has none.
+	 */
 	kind: 'catalog' | 'cat' | 'words' | 'picture' | 'theme';
 	words: string;
 	image: string;

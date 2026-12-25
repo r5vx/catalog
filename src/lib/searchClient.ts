@@ -23,10 +23,10 @@ export async function searchTitles(query: string): Promise<SearchOutcome> {
 
 		const payload = await response.json();
 		if (!response.ok || !Array.isArray(payload.results)) {
-			return { ok: false, problem: typeof payload.message === 'string' ? payload.message : 'Could not reach the search service.' };
+			return { ok: false, problem: typeof payload.message === 'string' ? payload.message : "Couldn't reach the search service." };
 		}
 		return { ok: true, results: payload.results };
 	} catch {
-		return { ok: false, problem: 'Could not reach the search service.' };
+		return { ok: false, problem: "Couldn't reach the search service." };
 	}
 }

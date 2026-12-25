@@ -10,19 +10,20 @@
 	import ConfirmDialog from '$lib/ConfirmDialog.svelte';
 	import ListPicker from '$lib/ListPicker.svelte';
 	import RatePrompt from '$lib/RatePrompt.svelte';
+	import Notice from '$lib/Notice.svelte';
 	import SideNav from '$lib/SideNav.svelte';
 	import TopNav from '$lib/TopNav.svelte';
-	import WatchPlayer from '$lib/WatchPlayer.svelte';
 	import NowPlaying from '$lib/NowPlaying.svelte';
 	import ChatOverlay from '$lib/ChatOverlay.svelte';
 	import { keptPlayer, followRoute } from '$lib/keptPlayer.svelte';
 	import { discordLocal, discordPlayback, gameActivity, reportDiscord } from '$lib/discordPresence.svelte';
 	import { navigating, page } from '$app/state';
-	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, preloadCode, replaceState } from '$app/navigation';
+	import { isHelperPage } from '$lib/helperPages';
+	import { brokenLogos } from '$lib/readableLogo';
 	import { rememberBeforeSettings } from '$lib/nav';
 	import { preloadSettings } from '$lib/settingsCache';
 	import { onMount, untrack } from 'svelte';
-	import { tellAllMySongs } from '$lib/mySong';
 	import { isTv, startTv } from '$lib/tv';
 	import { startGamepad } from '$lib/gamepad';
 	import { startPhoneApp } from '$lib/phoneApp';
@@ -47,7 +48,9 @@
 	import { sendKeptPlaces } from '$lib/phoneKeep.svelte';
 	import { peekSwaps, startSwaps, stopSwaps } from '$lib/altSwap';
 	import { startTranslating, switchLanguage, translatingTo } from '$lib/i18n/translate';
+	import { teachOutsidePages } from '$lib/i18n/outsidePages';
 	import { listenForPeek, peek } from '$lib/altPeek.svelte';
+	import { save } from '$lib/save.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -61,21 +64,18 @@
 		if (!preview || keepingLook) return;
 		keepingLook = true;
 		try {
-			await fetch('/api/personalization/apply-look', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					theme: preview.theme ?? '',
-					accent: preview.accent,
-					customTheme: preview.customTheme,
-					look: preview.look,
-					titleBar: preview.titleBar,
-					titleBarColor: preview.titleBarColor,
-					// Their background and logo, copied onto this computer (left out when their Catalog doesn't send them).
-					...(preview.ownerId && preview.background !== undefined ? { ownerId: preview.ownerId, background: preview.background } : {}),
-					...(preview.ownerId && preview.logo !== undefined ? { ownerId: preview.ownerId, logo: preview.logo } : {})
-				})
+			const kept = await save('/api/personalization/apply-look', {
+				theme: preview.theme ?? '',
+				accent: preview.accent,
+				customTheme: preview.customTheme,
+				look: preview.look,
+				titleBar: preview.titleBar,
+				titleBarColor: preview.titleBarColor,
+				// Their background and logo, copied onto this computer (left out when their Catalog doesn't send them).
+				...(preview.ownerId && preview.background !== undefined ? { ownerId: preview.ownerId, background: preview.background } : {}),
+				...(preview.ownerId && preview.logo !== undefined ? { ownerId: preview.ownerId, logo: preview.logo } : {})
 			});
+			if (!kept) return;
 			lookPreview.clear();
 			await invalidateAll();
 		} finally {
@@ -87,10 +87,14 @@
 	// page is open: src/lib/keptPlayer.svelte.ts. Before the first address is followed (the page
 	// drawn on the server, and its first moment in the browser) it's the first player, id 0.
 	const onWatch = $derived(page.url.pathname === '/watch');
+	// Its code comes with /watch (routes/watch/+page.ts) and stays once it's here.
+	let playerCode: typeof import('$lib/WatchPlayer.svelte').default | undefined;
+	const WatchPlayer = $derived((playerCode = page.data.WatchPlayer ?? playerCode));
 	$effect.pre(() => {
 		const url = page.url;
+		const { watching } = page.state;
 		const profile = data.playbackProfile;
-		untrack(() => followRoute(url, profile));
+		untrack(() => followRoute(url, watching, profile));
 	});
 	const hostedId = $derived(keptPlayer.current?.id ?? (onWatch ? 0 : null));
 	$effect(() => {
@@ -106,13 +110,16 @@
 		reportDiscord({ ...preference, profile, activity });
 	});
 
+	/** A page the computer opens for itself, seen by nobody. */
+	const helper = $derived(isHelperPage(page.url.pathname));
+
 	// The sidebar, when turned on: not over the player, the TV's own layout, or the pages before
 	// signing in.
 	const sideNav = $derived(
-		Boolean(data?.sideNav) && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker|login|welcome|profiles|phone)(\/|$)/.test(page.url.pathname)
+		Boolean(data?.sideNav) && !helper && !/^\/(watch|wrapped|tv|login|welcome|profiles|phone)(\/|$)/.test(page.url.pathname)
 	);
 	// The PIN lock, the first start, "Who's watching?" and Wrapped are whole screens of their own: no menus.
-	const bare = $derived(/^\/(login|welcome|profiles|wrapped|phone)(\/|$)/.test(page.url.pathname));
+	const bare = $derived(helper || /^\/(login|welcome|profiles|wrapped|phone)(\/|$)/.test(page.url.pathname));
 
 	// The picture behind the pages, if one is picked (Settings → Personalization): not behind the
 	// player or the TV's own layout, which have their own pictures.
@@ -122,7 +129,7 @@
 		profileBackdrop.current ?? (preview && preview.background !== undefined ? preview.background : data?.background)
 	);
 	const background = $derived(
-		ownOrPreviewed && !/^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
+		ownOrPreviewed && !helper && !/^\/(watch|wrapped|tv)(\/|$)/.test(page.url.pathname) ? ownOrPreviewed : null
 	);
 
 	// Your background or picture logo, made smaller and sent up once, for friends' "Try their look"
@@ -217,8 +224,8 @@
 		const t = shownTheme;
 		// Previewing a theme from Settings: its scene, even over your own background picture.
 		if (sceneReady && scenePreview.active && scenePreview.theme && hasScene(t)) return t;
-		if (!sceneReady || ownOrPreviewed || !hasScene(t)) return null;
-		return /^\/(watch|wrapped|tv|strip-maker|skip-maker|speech-maker)(\/|$)/.test(page.url.pathname) ? null : t;
+		if (!sceneReady || ownOrPreviewed || helper || !hasScene(t)) return null;
+		return /^\/(watch|wrapped|tv)(\/|$)/.test(page.url.pathname) ? null : t;
 	});
 	// Settings' Preview (src/lib/scenePreview.svelte.ts): the theme put on the page for a moment,
 	// everything but the background hidden, and the page's own theme back afterwards.
@@ -279,16 +286,12 @@
 		const dates = words.dates;
 		// Another language than the one on the page (a profile with its own): changed in place.
 		untrack(() => void (translatingTo() === app ? startTranslating(app, { dates }) : switchLanguage(app, { dates })));
+		teachOutsidePages(app).catch(() => {});
 	});
 
 	// On a TV (the Fire TV app), the remote's arrows move around the page.
 	onMount(startTv);
 	onMount(startGamepad);
-	// The owner's own profile song, kept on this computer ahead of time.
-	onMount(() => {
-		const t = setTimeout(tellAllMySongs, 8000);
-		return () => clearTimeout(t);
-	});
 	onMount(() => {
 		const update = () => {
 			const idle = document.hidden || !document.hasFocus();
@@ -343,6 +346,25 @@
 		}).catch(() => {});
 	});
 
+	// The player's code (870 KB) once the page has settled, so opening a film doesn't wait for it.
+	onMount(() => {
+		if (bare || onWatch) return;
+		const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 30));
+		const t = setTimeout(() => idle(() => void preloadCode('/watch').catch(() => {})), 2500);
+		return () => clearTimeout(t);
+	});
+
+	// A picture that can't be fetched leaves its place empty (app.css), instead of the browser's broken-picture sign.
+	onMount(() => {
+		const mark = (picture: HTMLImageElement, broken: boolean) => picture.toggleAttribute('data-broken', broken);
+		const heard = (event: Event) => { if (event.target instanceof HTMLImageElement) mark(event.target, event.type === 'error'); };
+		document.addEventListener('error', heard, true);
+		document.addEventListener('load', heard, true);
+		// Those that failed before this ran.
+		for (const picture of document.images) if (picture.complete && picture.src && !picture.naturalWidth) picture.decode().catch(() => mark(picture, true));
+		return () => { document.removeEventListener('error', heard, true); document.removeEventListener('load', heard, true); };
+	});
+
 	// Settings is small and opened often, so it's still fetched ahead for everyone. Live TV is not:
 	// its guide alone is 227 KB and over a second of the server's time, and fetching it on every
 	// page meant paying that while looking at the library, a title or Settings (2026-12-19). It's
@@ -355,16 +377,20 @@
 	// Opening Settings from anywhere: remember the page and scroll position to go back to.
 	// Pages slow to come up on a TV, reported with how long the computer itself took (problemReport.ts).
 	const slowPages = watchSlowPages();
+	/** The page being left, to go back to. The player's says what it had gone on to. */
+	let leaving = '';
 	beforeNavigate(({ from, to }) => {
+		if (from) leaving = from.url.pathname + (page.state.watching ?? from.url.search);
 		if (isTv() && to?.url.origin === location.origin) slowPages.before();
 		const into = to?.url.pathname.startsWith('/settings');
 		const outOf = from?.url.pathname.startsWith('/settings');
-		if (from && into && !outOf) rememberBeforeSettings(from.url.pathname + from.url.search, window.scrollY);
+		if (from && into && !outOf) rememberBeforeSettings(leaving, window.scrollY);
 	});
 	afterNavigate(({ from, to, type }) => {
 		if (isTv() && to) slowPages.after(to.url.pathname);
+		brokenLogos.clear();
 		if (type !== 'popstate' && from && to && from.url.href !== to.url.href) {
-			replaceState('', { ...page.state, returnTo: from.url.pathname + from.url.search + from.url.hash });
+			replaceState('', { ...page.state, returnTo: leaving + from.url.hash });
 		}
 	});
 
@@ -445,8 +471,8 @@
 	<link rel="icon" href="/icon.png" />
 
 	<!-- "Add to Home Screen" on your phone uses these. -->
-	<!-- The query asks Chrome to read the updated manifest (landscape allowed) on installed phones. -->
-	<link rel="manifest" href="/manifest.webmanifest?v=2" />
+	<!-- The query asks Chrome to read the updated manifest (orientation: any) on installed phones. -->
+	<link rel="manifest" href="/manifest.webmanifest?v=3" />
 	<link rel="apple-touch-icon" href="/icon-phone.png" />
 	<meta name="mobile-web-app-capable" content="yes" />
 	<meta name="apple-mobile-web-app-capable" content="yes" />
@@ -557,9 +583,10 @@
 	{/if}
 	<!-- "Rate it" after leaving the player (not over it, nor on a TV's screens). -->
 	{#if !/^\/(watch|tv)(\/|$)/.test(page.url.pathname)}<RatePrompt />{/if}
+	<Notice />
 	{#if preview}
 		<div class="look-preview-bar" role="status">
-			<span>Previewing <strong>{preview.ownerName}</strong>'s look{#if preview.note} <em class="lp-note">({preview.note})</em>{/if}</span>
+			<span>Previewing <strong>{preview.ownerName}</strong>'s look{#if preview.note}&nbsp;<em>({preview.note})</em>{/if}</span>
 			<button type="button" class="lp-keep" disabled={keepingLook} onclick={keepPreviewedLook}>
 				{keepingLook ? 'Saving…' : 'Keep this look'}
 			</button>

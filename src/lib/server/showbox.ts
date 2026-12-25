@@ -317,22 +317,6 @@ function sortByRelevance(results: ShowboxResult[], query: string): ShowboxResult
 	return results.sort((a, b) => searchRelevance(b.title, query) - searchRelevance(a.title, query));
 }
 
-/** JSON from a URL, or null on a non-OK reply. Throws only if both attempts fail to connect. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function getJson(url: string, init: RequestInit = {}, timeoutMs = 10000): Promise<any> {
-	const attempt = async () => {
-		const resp = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-		if (!resp.ok) return null;
-		return await resp.json();
-	};
-	try {
-		return await attempt();
-	} catch {
-		// A dead keep-alive connection hangs until restart without this second, fresh try.
-		return await attempt();
-	}
-}
-
 export async function getFebboxLink(id: number, type: 'movie' | 'tv'): Promise<string | null> {
 	const typeNum = type === 'movie' ? 1 : 2;
 	const kept = linkKept.get(`${type}/${id}`);

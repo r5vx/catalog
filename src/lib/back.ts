@@ -4,12 +4,10 @@
  * Carried as a `?back=` path rather than an id, because the chain is now
  * film -> actor -> film -> actor and each hop is a different kind of page.
  * Only our own paths are accepted: anything else, and a crafted link could
- * bounce someone off the app.
+ * bounce someone off the app. ("/\site.com" is "//site.com" to a browser.)
  */
 export function safeBack(raw: string | null): string | null {
-	if (!raw) return null;
-	if (!raw.startsWith('/') || raw.startsWith('//')) return null;
-	return raw;
+	return raw && /^\/(?![/\\])/.test(raw) ? raw : null;
 }
 
 /**

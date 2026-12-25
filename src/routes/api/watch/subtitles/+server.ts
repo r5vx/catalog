@@ -9,6 +9,8 @@ import { aniwaveStream, aniwaveSubIsClean, parseAniwaveShareKey } from '$lib/ser
 import { hianimeStream, parseHianimeShareKey } from '$lib/server/sources/hianime';
 import { toshoSubtitles, toshoFilmSubtitles, keepSeasonSubtitles, releaseHasEnglishDub, type ToshoSubtitle } from '$lib/server/sources/animetosho';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
+import { languagePrefs } from '$lib/server/audioLanguage';
+import { languageByCode, subtitleLanguage } from '$lib/i18n/languages';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { isCinemaRecording } from '$lib/watch';
 import { nyaaFileSubtitles, parseNyaaShareKey } from '$lib/server/sources/nyaa';
@@ -74,7 +76,9 @@ export const GET: RequestHandler = async ({ url }) => {
 		const series = await tmdbShow(title, '');
 		if (series?.anime) show = series;
 	}
-	const release = { year, showId: selectedId || show?.id, original: show?.original, name: show?.name };
+	// (A download's are asked for by this computer, for someone else maybe: the language comes along.)
+	const language = languageByCode(url.searchParams.get('language'))?.code ?? subtitleLanguage(languagePrefs());
+	const release = { year, showId: selectedId || show?.id, original: show?.original, name: show?.name, language };
 	// An anime film: it plays from Aniwave (Re:Zero's Memory Snow), or AniList knows it and TMDB
 	// agrees it's Japanese animation (AniList alone made The Odyssey, 2026, an anime). TMDB not
 	// answering leaves AniList's word.
@@ -111,7 +115,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	// Subtitle sites mostly number episodes the TMDB way (Bleach S6E13 is episode 122 there), so a
 	// show the player numbers its own way is asked for under both.
 	const othersSoon = extra?.film
-		? fetchSubtitlesForTitle(extra.name, 'movie')
+		? fetchSubtitlesForTitle(extra.name, 'movie', undefined, undefined, { language })
 		: Promise.all([
 				fetchSubtitlesForTitle(title, type, releaseSlot.season, releaseSlot.episode, release),
 				!reordered && tmdb && (tmdb.season !== season || tmdb.episode !== episode)
@@ -120,7 +124,7 @@ export const GET: RequestHandler = async ({ url }) => {
 				// Not a series anywhere (One Piece Heroines: a one-episode special to AniList, a film
 				// to everyone else): asked for as the film too.
 				type === 'tv' && !show && !selectedId && (episode ?? 1) === 1
-					? fetchSubtitlesForTitle(title, 'movie').catch(() => [])
+					? fetchSubtitlesForTitle(title, 'movie', undefined, undefined, { language }).catch(() => [])
 					: Promise.resolve([])
 			]).then(([ours, theirs, asFilm]) => {
 				const all = [...ours];
@@ -237,7 +241,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	// sign-in) gets its subtitles, offered first since they're the best there is then.
 	const askCheck: Option[] =
 		nexusAnswer === 'check'
-			? [{ id: 'nexus-check', url: '', lang: 'en', language: 'English', fileName: 'Get anime.nexus subtitles ↗', source: 'anime.nexus', check: true }]
+			? [{ id: 'nexus-check', url: '', lang: 'en', language: 'English', fileName: 'Get anime.nexus subtitles', source: 'anime.nexus', check: true }]
 			: [];
 
 	// English made for the Japanese release, by its name: "…S01E06.JAPANESE.WEBRip.NF.en[cc].srt" is

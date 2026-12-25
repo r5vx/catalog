@@ -13,8 +13,8 @@
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { invalidateAll } from '$app/navigation';
-	import type { Category } from '$lib/server/db/types';
+		import type { Category } from '$lib/server/db/types';
+	import { saveAndShow } from '$lib/save.svelte';
 
 	type Props = {
 		categories: Category[];
@@ -39,10 +39,7 @@
 	let menuAtPoint = $state<{ x: number; y: number } | null>(null);
 	let menuItems = $state<MenuItem[]>([]);
 	const tileName = (key: string) => (key === 'watched' ? 'Watched' : key === 'manga' ? 'Manga & Webtoons' : (categories.find((c) => c.slug === key)?.name ?? key));
-	async function saveTiles(hidden: string[]) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, tiles: true }) }).catch(() => {});
-		await invalidateAll();
-	}
+	const saveTiles = (hidden: string[]) => saveAndShow('/api/tabs', { hidden, tiles: true });
 	function tileMenu(event: MouseEvent, key: string) {
 		event.preventDefault();
 		menuItems = [
@@ -192,18 +189,20 @@
 		color: #fff;
 	}
 
-	/* On a phone the buttons get their own row rather than running off the right edge. Each
-	   keeps its own size: stretched to share the row, Add ended up alone on a line as wide as
-	   the screen next to the small section chips (owner, 2026-12-03). */
-	@media (max-width: 460px) {
+	/* No sidebar on a phone or a small window: your picture and Add beside the logo, the sections in
+	   their own row under them. (Add was alone on a line: owner, 2026-12-03.) */
+	@media (max-width: 900px) {
 		.header-actions {
-			width: 100%;
+			display: contents;
 		}
 
-		/* Add the same size as the section chips beside it (SectionNav). */
-		.header-actions > a.action-chip {
-			padding: 6px 9px;
-			font-size: var(--text-sm);
+		h1 {
+			margin-inline-end: auto;
+		}
+
+		.header-actions > :global(.sections) {
+			order: 1;
+			width: 100%;
 		}
 	}
 

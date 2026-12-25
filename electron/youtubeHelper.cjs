@@ -8,8 +8,10 @@
  * the Roku as an HLS stream (src/lib/server/youtube.ts). Proven 2026-11-04 on the PC: Despacito
  * (4:41) whole at 1080p in about 55 s of playing; jumping ahead instead dropped YouTube to 240p.
  *
- * One video at a time (a new one takes over). The Roku jumping past what's kept moves the hidden
- * player there. Asked for by the server: { type: 'youtube-capture', id, dir, from }.
+ * One video at a time (a new one takes over). Asked for by the server: { type: 'youtube-capture', id,
+ * dir, from }. `from` is where it's watched from: a place that isn't kept yet moves the hidden player
+ * there. Asked again (with resumeOnly) each time whoever is watching wants more of it: once nobody
+ * does, the player waits. What's kept stays, so a video left part way is gone on with.
  */
 const { BrowserWindow, app } = require('electron');
 const fs = require('node:fs');
@@ -20,10 +22,17 @@ const { collectCaptions } = require('./youtubeCaptions.cjs');
 // A 2023 Samsung TV (Tizen 8), as the Fire TV app: the 2021 one got "This device no longer fully supports YouTube".
 const AGENT = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) 108.0.5359.1/8.0 TV Safari/537.36';
 const RATE = 4;
+/** YouTube's TV app at a video, in English whatever the computer's language: its first screens are gone through by their words. */
+const videoPage = (id) => `https://www.youtube.com/tv?hl=en#/watch?v=${id}`;
 /** The picture asked of YouTube, and what it's lowered to when the line can't keep up with playing it. */
 const LEVELS = [['hd1080', 1080], ['hd720', 720], ['large', 480]];
 /** Videos kept at most (the oldest go first). */
 const KEEP = 8;
+/** Nobody has asked for more for this long: the hidden player waits (a video left after a minute used to be fetched whole). */
+const LEFT_AFTER = 90_000;
+/** Then its window closes: soon with nothing left to fetch, later when someone may still go on (paused on a Roku). */
+const CLOSE_AFTER = 5 * 60_000;
+const CLOSE_WAITING_AFTER = 2 * 3600_000;
 
 let win = null;
 let job = null;
@@ -45,7 +54,7 @@ async function keepCaptions(id, folder) {
 			spare.webContents.setAudioMuted(true);
 			spare.webContents.setUserAgent(AGENT);
 			spare.webContents.setWindowOpenHandler(() => ({action:'deny'}));
-			void spare.loadURL(`https://www.youtube.com/tv#/watch?v=${id}`).catch(() => {});
+			void spare.loadURL(videoPage(id)).catch(() => {});
 			welcomeTimer = setInterval(() => {
 				if (current() && !spare.isDestroyed()) enterGuestVideo(spare, id, current).catch(() => {});
 			}, 750);
@@ -145,7 +154,8 @@ function received(m) {
 		} else if (got.piece && track.current >= 0) {
 			// Each moment kept once: the first copy stays (a playlist already given out never changes).
 			const start = Math.round(got.start * 1000) / 1000;
-			if (track.pieces.some((p) => Math.abs(p[0] - start) < 0.05)) continue;
+			const middle = start + got.duration / 2;
+			if (track.pieces.some(([from, length]) => from <= middle && from + length > middle)) continue;
 			const file = `${r.kind}-${Math.round(start * 1000)}.m4s`;
 			fs.writeFileSync(path.join(job.folder, file), got.piece);
 			track.pieces.push([start, Math.round(got.duration * 1000) / 1000, file, track.current]);
@@ -160,6 +170,7 @@ function writeIndex() {
 	const index = {
 		id: job.id,
 		duration: job.duration,
+		end: job.end,
 		done: job.done,
 		error: job.error,
 		height: job.height,
@@ -192,71 +203,115 @@ async function pressEnter(page, current) {
 	if (current() && !page.isDestroyed()) page.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
 }
 
-/** YouTube's first screens: "Get started", then "Who's watching" (Guest, until an account is added). */
+/** What the hidden page says, on one line. */
+const wordsOn = (page) => page.webContents.executeJavaScript(`document.body ? document.body.innerText.replace(/\\s+/g, ' ').trim().slice(0, 400) : ''`);
+
+/**
+ * YouTube's first screens: "Get started", then who's watching: Guest, until an account is added. (Since
+ * about 2026-12-21 that one says only "Guest" until a tile is highlighted, and every video stopped there.)
+ */
 async function enterGuestVideo(page, id, current) {
 	if (!page || page.isDestroyed() || !current() || !page.webContents.getURL().startsWith('https://www.youtube.com/tv')) return false;
-	const text = await page.webContents.executeJavaScript(`document.body ? document.body.innerText.slice(0, 400) : ''`);
+	const text = await wordsOn(page);
 	if (!current() || page.isDestroyed()) return false;
-	if (/Get started/.test(text) && !/Watch as guest|Guest/.test(text)) {
+	if (/Get started/.test(text) && !/Guest/i.test(text)) {
 		await pressEnter(page, current);
 		return true;
 	}
-	if (/Watch as guest|Add account|Who.s watching/.test(text)) return clickText(page, current, '/^(Watch as guest|Guest)$/');
-	if (/Home|Recommended/.test(text)) await page.webContents.executeJavaScript(`if (!location.hash.includes('watch?v=')) location.hash = ${JSON.stringify('#/watch?v=' + id)}`);
-	return false;
+	if (/\bHome\b|Recommended/.test(text)) {
+		await page.webContents.executeJavaScript(`if (!location.hash.includes('watch?v=')) location.hash = ${JSON.stringify('#/watch?v=' + id)}`);
+		return false;
+	}
+	return /\bGuest\b|Watch as guest|Add account|Who.s watching/.test(text) && clickText(page, current, '/^(Watch as guest|Guest)$/');
 }
+
+/** Whether the hidden player has begun: it opened a picture and a sound. */
+const begun = (j) => ['video', 'audio'].every((kind) => Object.values(j.readers).some((reader) => reader.kind === kind));
 
 async function open(id) {
 	const page = await ensureWindow();
 	if (page !== win || job?.id !== id) return;
-	await page.loadURL(`https://www.youtube.com/tv#/watch?v=${id}`);
+	await page.loadURL(videoPage(id));
 }
 
 async function tick() {
-	if (!job || job.done || job.error) return;
+	if (!job) return;
 	const mine = job;
+	const quiet = Date.now() - job.asked;
+	const over = job.done || job.error || (job.resting && job.wanted == null);
+	if (quiet > (over ? CLOSE_AFTER : CLOSE_WAITING_AFTER)) {
+		job = null;
+		if (win && !win.isDestroyed()) win.destroy();
+		return;
+	}
+	if (over) return;
 	if (job.dirty) writeIndex();
-	if (!job.tracks.video || !job.tracks.audio) {
+	if (quiet > LEFT_AFTER) {
+		if (!job.waiting) note('nobody is watching: waiting');
+		job.waiting = true;
+		job.pace = null;
+		await js(`document.querySelector('video')?.pause()`);
+		return;
+	}
+	job.waiting = false;
+	if (!begun(job)) {
 		if (await enterGuestVideo(win, mine.id, () => job === mine) && job === mine) note('past the welcome screen');
 		if (job !== mine) return;
 		if (Date.now() - job.started > 45_000) {
-			job.error = 'YouTube didn\'t start this video.';
+			job.error = "YouTube didn't start this video in time.";
 			note(job.error);
-			writeIndex();
+			// (What was on its page: YouTube changes its first screens now and then.)
+			note(`its page: ${await wordsOn(win).catch(() => '')}`);
+			if (job === mine) writeIndex();
 		}
 		return;
 	}
-	const st = await js(`(() => { const v = document.querySelector('video'); if (!v || !v.duration) return null; v.muted = true; if (v.playbackRate !== ${RATE}) v.playbackRate = ${RATE}; if (v.paused) v.play().catch(() => {}); let end = v.currentTime; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1 && v.buffered.end(i) > end) end = v.buffered.end(i); return { t: v.currentTime, d: v.duration, end: end, h: v.videoHeight, best: window.__catalogCap && window.__catalogCap.best ? window.__catalogCap.best() : '' }; })()`);
-	if (!st || job !== mine) return;
-	job.duration = st.d;
+	// (Played in a loop: at a video's end YouTube goes on to another one by itself.)
+	const st = await js(`(() => { const v = document.querySelector('video'); if (!v || !v.duration) return null; v.muted = true; v.loop = true; if (v.playbackRate !== ${RATE}) v.playbackRate = ${RATE}; if (v.paused) v.play().catch(() => {}); let end = v.currentTime; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1 && v.buffered.end(i) > end) end = v.buffered.end(i); return { t: v.currentTime, d: v.duration, end: end, h: v.videoHeight, best: window.__catalogCap && window.__catalogCap.best ? window.__catalogCap.best() : '' }; })()`);
+	// (An advert, in front or in between: nothing is told by its length.)
+	if (!st || job !== mine || st.d < job.duration / 2) return;
+	if (Math.abs(st.d - job.duration) > 1) Object.assign(job, { duration: st.d, end: 0, last: 0 });
 	job.height = Math.max(job.height || 0, st.h || 0);
 	job.best = Math.max(job.best || 0, LEVELS.find(([level]) => level === st.best)?.[1] ?? 0);
+	// All of it has come in, and the sound or the picture stops a little before the other: that's where it ends. (Twice
+	// the same: the last pieces may still be on their way here.)
+	if (st.end >= st.d - 0.6) {
+		const last = Math.min(st.d, lastMoment(job.tracks.video), lastMoment(job.tracks.audio));
+		if (last === job.last) job.end = last;
+		job.last = last;
+	}
 	await keepUp(mine, st);
 	if (job !== mine) return;
-	// The Roku jumped past what's kept: the hidden player goes there.
-	if (job.wanted != null) {
-		const want = job.wanted;
-		job.wanted = null;
-		if (!covered(job, want)) {
-			note(`moving to ${want.toFixed(0)} s`);
-			await js(`document.querySelector('video').currentTime = ${want}`);
-			return;
-		}
-	}
-	const kept = keptUntil(job);
-	if (kept >= st.d - 0.6) {
-		job.done = true;
-		await js(`(() => { const v = document.querySelector('video'); if (v) v.pause(); })()`);
-		if (job !== mine) return;
-		note(`all kept (${st.d.toFixed(0)} s, up to ${job.height}p)`);
+	const opened = job.wanted != null;
+	if (opened) job.from = job.wanted;
+	job.wanted = null;
+	const missing = keptUntil(job.tracks, job.from);
+	const end = (job.end || st.d) - 0.6;
+	// Kept from where it's watched to the end: enough. (What's before that comes when someone goes back there.)
+	job.resting = missing >= end;
+	if (job.resting) {
+		job.done = keptUntil(job.tracks) >= end;
+		note(`${job.done ? 'all kept' : `kept from ${job.from.toFixed(0)} s to the end`} (${st.d.toFixed(0)} s, up to ${job.height}p)`);
 		writeIndex();
+		await js(`document.querySelector('video')?.pause()`);
 		return;
 	}
-	// Played to the end with holes left (from a jump): back to the first hole.
-	if (st.t >= st.d - 1 && kept < st.d - 0.6) {
-		note(`back to ${kept.toFixed(0)} s for what's missing`);
-		await js(`document.querySelector('video').currentTime = ${kept}`);
+	// Opened, or a jump: on to the first moment from there that's missing, unless it's coming already. Later the same:
+	// back to one that was lost on the way, or on over a long part that's kept.
+	const near = opened || st.t >= st.d - 1 ? 1 : 15;
+	if (missing >= st.t - near && missing <= st.end + near) return;
+	if (job.hole !== missing) Object.assign(job, { hole: missing, tries: 0 });
+	// (Gone past three times: YouTube's player has that moment and won't send it again. Opened afresh, it does.)
+	if (++job.tries > 3) {
+		job.error = "YouTube didn't send all of this video. Try again.";
+		note(`nothing came for ${missing.toFixed(0)} s`);
+		writeIndex();
+		await js(`document.querySelector('video')?.pause()`);
+		return;
 	}
+	job.pace = null;
+	note(`moving to ${missing.toFixed(0)} s`);
+	await js(`document.querySelector('video').currentTime = ${missing}`);
 }
 
 /** How long the line gets before a lower picture is asked for. */
@@ -288,24 +343,31 @@ async function keepUp(mine, st) {
 /** Kept at a far lower picture than YouTube has it in (before 1080p was asked for by name): kept afresh. */
 const tooLow = (index) => index.height > 0 && index.height < (index.best ? Math.min(index.best, 480) : 480);
 
-/** How far from the start both tracks are kept without a gap. */
-function keptUntil(j) {
+/** What's kept of a video already, whole or left part way (another one was opened, or Catalog closed): gone on from. */
+function keptBefore(folder) {
+	try {
+		const index = JSON.parse(fs.readFileSync(path.join(folder, 'index.json'), 'utf8'));
+		return index.video && index.audio && !tooLow(index) ? index : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Where the last piece of a track ends. */
+const lastMoment = (track) => (track?.pieces ?? []).reduce((last, [start, length]) => Math.max(last, start + length), 0);
+
+/** How far both tracks are kept without a gap, from the start or from a later place. */
+function keptUntil(tracks, from = 0) {
 	const until = (track) => {
-		if (!track) return 0;
-		const list = [...track.pieces].sort((a, b) => a[0] - b[0]);
-		let end = 0;
-		for (const [start, length] of list) {
+		let end = from;
+		for (const [start, length] of [...(track?.pieces ?? [])].sort((a, b) => a[0] - b[0])) {
+			if (start + length <= from) continue;
 			if (start > end + 0.3) break;
 			end = Math.max(end, start + length);
 		}
 		return end;
 	};
-	return Math.min(until(j.tracks.video), until(j.tracks.audio));
-}
-
-function covered(j, at) {
-	const has = (track) => track && track.pieces.some(([start, length]) => start <= at + 0.3 && start + length > at);
-	return has(j.tracks.video) && has(j.tracks.audio);
+	return Math.min(until(tracks.video), until(tracks.audio));
 }
 
 /** Older videos go, keeping the newest KEEP. */
@@ -317,7 +379,7 @@ function tidy(dir, keep) {
 	} catch {}
 }
 
-/** The server's ask: start keeping `id` (or, for the one already going, make sure `from` is kept). */
+/** The server's ask: keep `id` from `from` on, or (resumeOnly) someone is still watching it. */
 async function capture(message) {
 	const id = String(message.id ?? '');
 	const dir = String(message.dir ?? '');
@@ -327,28 +389,35 @@ async function capture(message) {
 	const folder = path.join(dir, id);
 	if (message.captionsOnly) return keepCaptions(id, folder);
 	if (!message.resumeOnly) selectedId = id;
-	// Kept whole before: nothing to do.
-	try {
-		const kept = JSON.parse(fs.readFileSync(path.join(folder, 'index.json'), 'utf8'));
-		if (kept.done && !tooLow(kept) && !(job && job.id === id && !job.done)) return;
-	} catch {}
-	if (job && job.id === id && !job.error) {
-		if (from > 0) job.wanted = from;
+	// (One that wouldn't start is tried again when it's opened again, not by a player still waiting for more.)
+	if (job && job.id === id && (!job.error || message.resumeOnly)) {
+		job.asked = Date.now();
+		if (!message.resumeOnly) job.wanted = from;
 		return;
 	}
-	fs.rmSync(folder, { recursive: true, force: true });
+	const kept = keptBefore(folder);
+	// (Kept from there to the end: nothing to fetch.)
+	if (kept && (kept.done || keptUntil(kept, from) >= (kept.end || kept.duration || Infinity) - 0.6)) return;
+	if (!kept) fs.rmSync(folder, { recursive: true, force: true });
 	fs.mkdirSync(folder, { recursive: true });
-	tidy(dir, id);
 	// Keep the previous document's late media events out of the next episode.
 	if (win && !win.isDestroyed()) win.destroy();
-	const mine = job = { id, folder, started: Date.now(), readers: {}, tracks: {}, done: false, error: null, duration: 0, height: 0, best: 0, level: 0, pace: null, wanted: from > 0 ? from : null, dirty: true, log: [] };
+	const mine = job = { id, folder, started: Date.now(), asked: Date.now(), waiting: false, resting: false, readers: {}, tracks: {}, done: false, error: null, duration: 0, end: 0, height: 0, best: 0, level: 0, pace: null, from, wanted: from, dirty: true, log: [] };
+	if (kept) {
+		const { video, audio, duration, end = 0, height, best } = kept;
+		// (Each piece belongs to a start part: the hidden player sends its own first.)
+		Object.assign(job, { tracks: { video: { ...video, current: -1 }, audio: { ...audio, current: -1 } }, duration, end, height, best });
+		note(`kept before up to ${keptUntil(job.tracks, from).toFixed(0)} s`);
+	}
+	// (First: until then an earlier try's error stands there as this one's.)
 	writeIndex();
+	tidy(dir, id);
 	if (!ticker) ticker = setInterval(() => tick().catch(() => {}), 700);
 	try {
 		await open(id);
 	} catch (e) {
 		if (job !== mine) return;
-		job.error = 'The YouTube window couldn\'t open.';
+		job.error = "YouTube didn't start this video in time.";
 		note(e.message);
 		writeIndex();
 	}

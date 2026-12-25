@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import TvKeyboard from '$lib/tv/TvKeyboard.svelte';
 	import { PROFILE_COLORS as COLORS } from '$lib/constants';
+	import { save as sendChange } from '$lib/save.svelte';
 	import type { PageData } from './$types';
 
 	/**
@@ -11,32 +12,30 @@
 	 */
 	let { data }: { data: PageData } = $props();
 
-	const editing = $derived(data.profiles.find((one) => String(one.id) === page.url.searchParams.get('id')) ?? null);
+	const id = $derived(page.url.searchParams.get('id'));
+	const editing = $derived(data.profiles.find((one) => String(one.id) === id) ?? null);
 
 	let typed = $state('');
 	let color = $state('');
 	let confirmDelete = $state(false);
 	let saving = $state(false);
+	// (Only as it opens: the profiles renew themselves, which took back what was being typed.)
 	$effect(() => {
-		typed = editing?.name ?? '';
-		color = editing?.color ?? '';
+		void id;
+		untrack(() => {
+			typed = editing?.name ?? '';
+			color = editing?.color ?? '';
+		});
 	});
 
 	// Names start with capitals: "ann" is shown and saved as "Ann".
 	const name = $derived(typed.replace(/(^|\s)\S/g, (letter) => letter.toUpperCase()).slice(0, 20));
 
-	async function send(body: Record<string, unknown>) {
+	async function send(change: object) {
 		saving = true;
-		try {
-			const response = await fetch('/api/profiles', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(body)
-			});
-			if (response.ok) await goto('/tv/profiles', { invalidateAll: true, replaceState: true });
-		} finally {
-			saving = false;
-		}
+		// (Opened afresh: what this page keeps may be from the one that's deleted.)
+		if (await sendChange('/api/profiles', change)) location.replace('/tv/profiles');
+		saving = false;
 	}
 
 	function save() {
@@ -95,7 +94,7 @@
 			{/if}
 		</div>
 		{#if confirmDelete}
-			<p class="warning">{editing?.name}'s Continue Watching and list go too.</p>
+			<p class="warning">{editing?.name}'s Continue watching and Want to watch lists are deleted too.</p>
 		{/if}
 	</div>
 </div>

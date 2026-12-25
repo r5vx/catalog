@@ -2,14 +2,18 @@ import { digitsAsWords, hasNumberToSwap, numbersAsDigits } from '../../numberWor
 import { db, plain, plainAll, toInt } from './index';
 import { rewatchDays } from './rewatches';
 import type { Category, Entry, EntryCard } from './types';
-import { releaseParts } from '../../release';
+import { progressMatches, releaseParts } from '../../release';
 import { normalizeTitle } from '../metadata/types';
-import { titleKey } from '../../titleKey';
+import { copyKey, titleKey } from '../../titleKey';
 import { searchKey } from '../../searchKey';
 import { watchTypeOf } from '../../watchType';
 import { PERSON_HAS, personWord } from './people';
 import { currentProfile, MAIN_PROFILE } from '../profile';
-import { PROFILE_COLORS, WATCHED_SQL } from '../../constants';
+import { libraryTable } from './libraryTable';
+import { isWatched, PROFILE_COLORS, WATCHED_SQL } from '../../constants';
+import { isAfter, type Place } from '../../progress';
+import type { RecentReplay, Sport } from '../../live';
+import type { Replay } from '../sources/replays';
 
 /**
  * Every database query in the app lives here, as plain SQL. If you want to
@@ -39,15 +43,10 @@ const ENTRY_COLUMNS = `
 	source_id        AS sourceId,
 	runtime_minutes  AS runtimeMinutes,
 	episodes_total   AS episodesTotal,
-	episodes_watched AS episodesWatched,
 	external_rating  AS externalRating,
 	external_votes   AS externalVotes,
 	last_season      AS lastSeason,
 	last_episode     AS lastEpisode,
-	show_status      AS showStatus,
-	season_counts    AS seasonCounts,
-	next_air_date    AS nextAirDate,
-	checked_at       AS checkedAt,
 	imdb_id          AS imdbId,
 	imdb_rating      AS imdbRating,
 	imdb_votes       AS imdbVotes,
@@ -197,7 +196,7 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 
 	const sql = `
 		SELECT
-			e.id,
+			abs(e.id) AS id,
 			e.title,
 			e.year,
 			e.status,
@@ -210,9 +209,6 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 			e.last_season AS lastSeason,
 			e.last_episode AS lastEpisode,
 			e.episodes_total AS episodesTotal,
-			e.show_status AS showStatus,
-			e.season_counts AS seasonCounts,
-			e.next_air_date AS nextAirDate,
 			e.runtime_minutes AS runtimeMinutes,
 			e.box_office      AS boxOffice,
 			e.imdb_rating     AS imdbRating,
@@ -224,9 +220,8 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 			e.source,
 			e.source_id   AS sourceId,
 			e.category_id AS categoryId,
-			c.name  AS categoryName,
-			c.emoji AS categoryEmoji
-		FROM entries e
+			c.name AS categoryName
+		FROM ${libraryTable()} e
 		JOIN categories c ON c.id = e.category_id
 		${where.length ? `WHERE ${where.join(' AND ')}` : ''}
 		ORDER BY ${ordering}
@@ -242,20 +237,20 @@ export function listEntries(options: ListOptions = {}): EntryCard[] {
 
 export function countsByCategory(): Record<number, number> {
 	const rows = db
-		.prepare('SELECT category_id AS categoryId, COUNT(*) AS n FROM entries GROUP BY category_id')
+		.prepare(`SELECT category_id AS categoryId, COUNT(*) AS n FROM ${libraryTable()} GROUP BY category_id`)
 		.all() as { categoryId: number; n: number }[];
 
 	return Object.fromEntries(rows.map((row) => [row.categoryId, row.n]));
 }
 
 export function completedCount(): number {
-	const row = db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE status IN ${WATCHED_SQL}`).get() as { n: number };
+	const row = db.prepare(`SELECT COUNT(*) AS n FROM ${libraryTable()} WHERE status IN ${WATCHED_SQL}`).get() as { n: number };
 	return row.n;
 }
 
 export function completedByCategory(): Record<number, number> {
 	const rows = db
-		.prepare(`SELECT category_id AS categoryId, COUNT(*) AS n FROM entries WHERE status IN ${WATCHED_SQL} GROUP BY category_id`)
+		.prepare(`SELECT category_id AS categoryId, COUNT(*) AS n FROM ${libraryTable()} WHERE status IN ${WATCHED_SQL} GROUP BY category_id`)
 		.all() as { categoryId: number; n: number }[];
 	return Object.fromEntries(rows.map((row) => [row.categoryId, row.n]));
 }
@@ -268,12 +263,12 @@ export function completedByCategory(): Record<number, number> {
 export function recentlyWatchedPosters(): { all: string[]; byCategory: Record<number, string[]> } {
 	const order = `COALESCE(finished_on, '') DESC, updated_at DESC`;
 	const watched = `status IN ${WATCHED_SQL} AND poster_url IS NOT NULL AND poster_url != ''`;
-	const all = db.prepare(`SELECT poster_url AS poster FROM entries WHERE ${watched} ORDER BY ${order} LIMIT 3`).all() as { poster: string }[];
+	const all = db.prepare(`SELECT poster_url AS poster FROM ${libraryTable()} WHERE ${watched} ORDER BY ${order} LIMIT 3`).all() as { poster: string }[];
 	const rows = db
 		.prepare(
 			`SELECT categoryId, poster FROM (
 				SELECT category_id AS categoryId, poster_url AS poster, ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY ${order}) AS n
-				FROM entries WHERE ${watched}
+				FROM ${libraryTable()} WHERE ${watched}
 			) WHERE n <= 3 ORDER BY categoryId, n`
 		)
 		.all() as { categoryId: number; poster: string }[];
@@ -285,9 +280,9 @@ export function recentlyWatchedPosters(): { all: string[]; byCategory: Record<nu
 /**
  * The library's best rated titles, for your own profile's "Highest rated" (read here, so a new
  * rating shows at once; the meeting point's copy is up to a few seconds behind). Same order as the
- * meeting point's: rating, then title.
+ * meeting point's: rating, then title. `kind`: just films, shows or anime, by the library's categories
+ * (a profile's chips beside Highest rated).
  */
-/** `kind`: just films, shows or anime, by the library's categories (a profile's chips beside Highest rated). */
 export function topRatedEntries(limit = 12, kind: 'movie' | 'tv' | 'anime' | null = null): { id: number; key: string; title: string; year: string; type: string; poster: string; rating: number }[] {
 	const rows = db
 		.prepare(
@@ -359,18 +354,15 @@ export function getEntry(id: number): Entry | null {
 /** Used by the importer to avoid adding the same thing twice. */
 export function existingSourceKeys(): Set<string> {
 	const rows = db
-		.prepare('SELECT source, source_id AS sourceId FROM entries WHERE source_id IS NOT NULL')
+		.prepare(`SELECT source, source_id AS sourceId FROM ${libraryTable()} WHERE source_id IS NOT NULL`)
 		.all() as { source: string; sourceId: string }[];
 
 	return new Set(rows.map((row) => `${row.source}:${row.sourceId}`));
 }
 
 export function existingSourceKeysWithIds(): Record<string, number> {
-	// Someone else's profile (a family phone): the library's titles aren't theirs. Browse marked
-	// the owner's as "In your library", linking to the owner's entry pages (2026-11-09).
-	if (currentProfile() !== MAIN_PROFILE) return {};
 	const rows = db
-		.prepare('SELECT id, source, source_id AS sourceId FROM entries WHERE source_id IS NOT NULL')
+		.prepare(`SELECT abs(id) AS id, source, source_id AS sourceId FROM ${libraryTable()} WHERE source_id IS NOT NULL`)
 		.all() as { id: number; source: string; sourceId: string }[];
 
 	const map: Record<string, number> = {};
@@ -379,43 +371,37 @@ export function existingSourceKeysWithIds(): Record<string, number> {
 	// Browse and search show one card per show (its first season), so owning any season counts.
 	const roots = db
 		.prepare(`
-			SELECT e.id, r.root FROM entries e
+			SELECT abs(e.id) AS id, r.root FROM ${libraryTable()} e
 			JOIN anime_roots r ON r.id = CAST(e.source_id AS INTEGER)
 			WHERE e.source = 'anilist' AND r.root != r.id
-			ORDER BY e.id
+			ORDER BY abs(e.id)
 		`)
 		.all() as { id: number; root: number }[];
 	for (const row of roots) map[`anilist:${row.root}`] ??= row.id;
 
-	// The same title and year from the other site (an AniList result for a TMDB entry).
-	const titled = db.prepare('SELECT id, title, year FROM entries WHERE year IS NOT NULL').all() as { id: number; title: string; year: number }[];
-	for (const row of titled) map[titleKey(row.title, row.year)] ??= row.id;
+	// The same title and year from the other site (an AniList result for a TMDB entry): ownedId() in titleKey.ts.
+	const titled = db.prepare(`SELECT abs(id) AS id, source, title, year FROM ${libraryTable()} WHERE year IS NOT NULL`).all() as { id: number; source: string; title: string; year: number }[];
+	for (const row of titled) for (const site of ['tmdb', 'anilist']) if (site !== row.source) map[copyKey(site, row.title, row.year)] ??= row.id;
 	return map;
 }
 
 /** Each library entry's poster, by its id: what a search result shows when it's in the library. */
 export function libraryPosters(): Record<number, string> {
-	const rows = db.prepare("SELECT id, poster_url AS poster FROM entries WHERE poster_url IS NOT NULL AND poster_url != ''").all() as {
+	const rows = db.prepare(`SELECT abs(id) AS id, poster_url AS poster FROM ${libraryTable()} WHERE poster_url IS NOT NULL AND poster_url != ''`).all() as {
 		id: number;
 		poster: string;
 	}[];
 	return Object.fromEntries(rows.map((r) => [r.id, r.poster]));
 }
 
-/** A library entry with exactly this title and year, from either site. */
-export function entryIdByTitle(title: string, year: number | string | null | undefined): number | null {
-	if (!title || !year) return null;
-	return existingSourceKeysWithIds()[titleKey(title, year)] ?? null;
-}
-
-/** Owned entry for any season of the same show, if there is one. */
+/** The library's entry for any season of the same show, if there is one. */
 export function entryIdForShow(rootId: number): number | null {
 	const row = db
 		.prepare(`
-			SELECT e.id FROM entries e
+			SELECT abs(e.id) AS id FROM ${libraryTable()} e
 			LEFT JOIN anime_roots r ON r.id = CAST(e.source_id AS INTEGER)
 			WHERE e.source = 'anilist' AND (e.source_id = ? OR r.root = ?)
-			ORDER BY (e.source_id = ?) DESC, e.id
+			ORDER BY (e.source_id = ?) DESC, abs(e.id)
 			LIMIT 1
 		`)
 		.get(String(rootId), rootId, String(rootId)) as { id: number } | undefined;
@@ -439,6 +425,14 @@ export function getOrderCache(key: string): { value: unknown; at: number } | und
 		| { value: string; at: number }
 		| undefined;
 	return row ? { value: JSON.parse(row.value), at: row.at } : undefined;
+}
+
+/** The kept answers whose key starts with this, saved since then. */
+export function orderCacheSince(start: string, since: number): { key: string; value: unknown; at: number }[] {
+	const rows = db
+		.prepare('SELECT key, value, saved_at AS at FROM watch_order_cache WHERE key >= ? AND key < ? AND saved_at > ?')
+		.all(start, `${start}\uffff`, since) as { key: string; value: string; at: number }[];
+	return rows.map((row) => ({ ...row, value: JSON.parse(row.value) }));
 }
 
 export function forgetOrderCache(key: string): void {
@@ -507,24 +501,29 @@ export function forgetFinishedSubtitles(): void {
 	}
 }
 
+/** The watch lists' ticks and skips are each person's own: the owner's as they always were, anyone else's with their number in front. */
+const ownKey = (key = '') => (currentProfile() === MAIN_PROFILE ? key : `${currentProfile()}|${key}`);
+function ownKeys(rows: { key: string }[]): Set<string> {
+	const mine = ownKey();
+	return new Set(rows.filter(({ key }) => (mine ? key.startsWith(mine) : !key.includes('|'))).map(({ key }) => key.slice(mine.length)));
+}
+
 export function skippedTitles(): Set<string> {
-	const rows = db.prepare('SELECT item_key AS itemKey FROM skipped_titles').all() as { itemKey: string }[];
-	return new Set(rows.map((r) => r.itemKey));
+	return ownKeys(db.prepare('SELECT item_key AS key FROM skipped_titles').all() as { key: string }[]);
 }
 
 export function setTitleSkipped(itemKey: string, skipped: boolean): void {
-	if (skipped) db.prepare('INSERT INTO skipped_titles (item_key) VALUES (?) ON CONFLICT DO NOTHING').run(itemKey);
-	else db.prepare('DELETE FROM skipped_titles WHERE item_key = ?').run(itemKey);
+	if (skipped) db.prepare('INSERT INTO skipped_titles (item_key) VALUES (?) ON CONFLICT DO NOTHING').run(ownKey(itemKey));
+	else db.prepare('DELETE FROM skipped_titles WHERE item_key = ?').run(ownKey(itemKey));
 }
 
 export function watchedExtras(): Set<string> {
-	const rows = db.prepare('SELECT source_id AS sourceId FROM watched_extras').all() as { sourceId: string }[];
-	return new Set(rows.map((r) => r.sourceId));
+	return ownKeys(db.prepare('SELECT source_id AS key FROM watched_extras').all() as { key: string }[]);
 }
 
 export function setExtraWatched(sourceId: string, watched: boolean): void {
-	if (watched) db.prepare('INSERT INTO watched_extras (source_id) VALUES (?) ON CONFLICT DO NOTHING').run(sourceId);
-	else db.prepare('DELETE FROM watched_extras WHERE source_id = ?').run(sourceId);
+	if (watched) db.prepare('INSERT INTO watched_extras (source_id) VALUES (?) ON CONFLICT DO NOTHING').run(ownKey(sourceId));
+	else db.prepare('DELETE FROM watched_extras WHERE source_id = ?').run(ownKey(sourceId));
 }
 
 export function savedAnimeRoots(ids: number[]): Map<number, number> {
@@ -629,28 +628,27 @@ export type QuickFields = {
 	lastEpisode?: number | null;
 };
 
-/** Use the same movie classification as the entry page, including films filed under Anime. */
-function movieHistory(id: number) {
-	const row = db.prepare(`SELECT e.status, e.rewatches, e.rewatch_dates AS history,
+/** What a title says now, and whether it's a movie (films filed under Anime too), as on its page. */
+export function entryNow(id: number) {
+	const row = db.prepare(`SELECT e.title, e.year, e.status, e.rewatches, e.rewatch_dates AS history,
 		e.source_id AS sourceId, e.episodes_total AS episodesTotal, c.slug AS categorySlug
 		FROM entries e JOIN categories c ON c.id = e.category_id WHERE e.id = ?`).get(id) as {
-		status: string; rewatches: number; history: string | null;
+		title: string; year: number | null; status: string; rewatches: number; history: string | null;
 		sourceId: string | null; episodesTotal: number | null; categorySlug: string;
 	} | undefined;
-	return row && watchTypeOf(row) === 'movie' ? row : null;
+	return row && { ...row, movie: watchTypeOf(row) === 'movie' };
 }
 
+const seenToTheEnd = (status?: string) => status === 'completed' || status === 'caught_up';
+
+/**
+ * What's changed with a click on a title's page, or by the player. Rewatching that becomes Completed or Caught up is
+ * one more rewatch, with its day; the day it was first finished stays.
+ */
 export function setEntryFields(id: number, fields: QuickFields) {
-	const movie = fields.rewatches !== undefined || fields.status ? movieHistory(id) : null;
-	return saveEntryFields(id, fields, movie);
-}
-
-/** Save a completed rewatch and its count in the same update, including manual status changes. */
-function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<typeof movieHistory>) {
-	const finishingRewatch = movie?.status === 'rewatching' && fields.status === 'completed';
-	if (finishingRewatch && fields.rewatches === undefined) {
-		fields = { ...fields, rewatches: movie.rewatches + 1 };
-	}
+	const was = fields.rewatches !== undefined || fields.status ? entryNow(id) : undefined;
+	const again = was?.status === 'rewatching' && seenToTheEnd(fields.status);
+	if (again && fields.rewatches === undefined) fields = { ...fields, rewatches: was.rewatches + 1 };
 	const columns: Record<keyof QuickFields, string> = {
 		rating: 'rating',
 		status: 'status',
@@ -667,10 +665,10 @@ function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<type
 		sets.push(`${column} = ?`);
 		values.push(typeof value === 'boolean' ? toInt(value) : (value ?? null));
 	}
-	if (movie && fields.rewatches !== undefined) {
+	if (was && fields.rewatches !== undefined) {
 		// Minus undoes the latest watch. A bulk count correction can't date past watches.
-		const days = rewatchDays(movie.history, Math.min(movie.rewatches, fields.rewatches));
-		if (fields.rewatches === movie.rewatches + 1) days[fields.rewatches] = localToday();
+		const days = rewatchDays(was.history, Math.min(was.rewatches, fields.rewatches));
+		if (fields.rewatches === was.rewatches + 1) days[fields.rewatches] = localToday();
 		sets.push('rewatch_dates = ?');
 		values.push(JSON.stringify(days));
 	}
@@ -680,16 +678,16 @@ function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<type
 		values.push(localToday());
 	}
 	// Finishing it dates it, as "Mark as completed" does (a date already there is kept).
-	if (fields.status === 'completed' || fields.status === 'caught_up') {
+	if (seenToTheEnd(fields.status)) {
 		// An undated first watch stays unknown when a rewatch finishes.
-		if (!finishingRewatch && !(movie && movie.rewatches > 0)) {
+		if (!again && !(was?.movie && was.rewatches > 0)) {
 			sets.push('finished_on = COALESCE(finished_on, ?)');
 			values.push(localToday());
 		}
 	}
 	// Completed picked by mistake and taken back the same day: its date goes too. It stayed, and was still
 	// there as the finished date when the title really was finished, weeks later.
-	else if (fields.status && fields.status !== 'rewatching' && !movie?.rewatches) {
+	else if (fields.status && fields.status !== 'rewatching' && !(was?.movie && was.rewatches)) {
 		sets.push('finished_on = NULLIF(finished_on, ?)');
 		values.push(localToday());
 		if (fields.status === 'planned') {
@@ -698,11 +696,12 @@ function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<type
 		}
 	}
 	if (sets.length) db.prepare(`UPDATE entries SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...values, new Date().toISOString(), id);
-	const row = db.prepare(`SELECT started_on AS startedOn, finished_on AS finishedOn, rewatches,
+	const row = db.prepare(`SELECT status, started_on AS startedOn, finished_on AS finishedOn, rewatches,
 		rewatch_dates AS history FROM entries WHERE id = ?`).get(id) as
-		| { startedOn: string | null; finishedOn: string | null; rewatches: number; history: string | null }
+		| { status: string; startedOn: string | null; finishedOn: string | null; rewatches: number; history: string | null }
 		| undefined;
 	return {
+		status: row?.status,
 		startedOn: row?.startedOn ?? null,
 		finishedOn: row?.finishedOn ?? null,
 		rewatches: row?.rewatches ?? 0,
@@ -710,15 +709,45 @@ function saveEntryFields(id: number, fields: QuickFields, movie: ReturnType<type
 	};
 }
 
-/** An entry's name, year and status (for the player's end-of-show step). */
-export function entryBasics(id: number): { title: string; year: number | null; status: string } | null {
-	const row = db.prepare('SELECT title, year, status FROM entries WHERE id = ?').get(id);
+/*
+ * What the player and a title's buttons change, for whoever is watching: `id` is the library's own, or one on their own list,
+ * which keeps no dates and counts no rewatches.
+ */
+const theirs = () =>
+	currentProfile() === MAIN_PROFILE
+		? { table: 'entries', only: '', now: "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')" }
+		: { table: 'profile_titles', only: `AND profile = ${Number(currentProfile())}`, now: "datetime('now')" };
+
+/** A title's name, year, number and status (for the end of a show). */
+export function titleBasics(id: number): { title: string; year: number | null; sourceId: string | null; status: string } | null {
+	const { table, only } = theirs();
+	const row = db.prepare(`SELECT title, year, source_id AS sourceId, status FROM ${table} WHERE id = ? ${only}`).get(id);
 	return row ? plain(row) : null;
 }
 
-/** Just its status (no date): Rewatching, Caught up, back to Watching. */
-export function setEntryStatus(id: number, status: string): void {
-	db.prepare('UPDATE entries SET status = ?, updated_at = ? WHERE id = ?').run(status, new Date().toISOString(), id);
+/**
+ * Its status. In the library a show that's Completed or Caught up was finished today, whatever day an earlier season
+ * was, and one played to the end again counts as a rewatch: a Completed movie (`fromPlayback`), anything Rewatching.
+ */
+export function setTitleStatus(id: number, status: string, fromPlayback = false): void {
+	const { table, only, now } = theirs();
+	const was = table === 'entries' && seenToTheEnd(status) ? entryNow(id) : undefined;
+	if (was?.movie && was.status === 'completed' && fromPlayback) incrementRewatches(id);
+	else if (was?.movie || was?.status === 'rewatching') setEntryFields(id, { status });
+	else {
+		const day = was ? { set: ', finished_on = ?', on: [localToday()] } : { set: '', on: [] };
+		db.prepare(`UPDATE ${table} SET status = ?, updated_at = ${now}${day.set} WHERE id = ? ${only}`).run(status, ...day.on, id);
+	}
+}
+
+/** Only when that's further than it says already (episodes ticked by hand). */
+const FURTHER = 'AND (IFNULL(last_season, 0), IFNULL(last_episode, 0)) < (?, ?)';
+
+/** The episode reached: Want to watch becomes Watching. False when `onlyFurther` left it as it was. */
+export function titleReached(id: number, season: number, episode: number, onlyFurther = false): boolean {
+	const { table, only, now } = theirs();
+	const change = `UPDATE ${table} SET last_season = ?, last_episode = ?, status = CASE WHEN status = 'planned' THEN 'watching' ELSE status END, updated_at = ${now}`;
+	return Boolean(db.prepare(`${change} WHERE id = ? ${only} ${onlyFurther ? FURTHER : ''}`).run(season, episode, id, ...(onlyFurther ? [season, episode] : [])).changes);
 }
 
 /** The "More details" part of an entry's page: what the quick controls above it don't cover. */
@@ -742,26 +771,17 @@ export function updateEntryDetails(
 	);
 }
 
-export function markEntryCompleted(id: number, fromPlayback = false): void {
-	const movie = movieHistory(id);
-	if (movie) {
-		if (fromPlayback && movie.status === 'completed') {
-			saveEntryFields(id, { rewatches: movie.rewatches + 1 }, movie);
-		} else {
-			saveEntryFields(id, { status: 'completed' }, movie);
-		}
-		return;
-	}
-	db.prepare('UPDATE entries SET status = ?, finished_on = ?, updated_at = ? WHERE id = ?')
-		.run('completed', localToday(), new Date().toISOString(), id);
-}
-
 /**
- * Started watching it (a minute played): today as the Started date when there's none yet, and
- * Want to watch becomes Watching. Says the status and date it has now. (Not dated once it's
- * finished: watching a Completed one again would have started it after it was finished.)
+ * A minute of it played: Want to watch becomes Watching, and in the library it's dated today when there's no Started date
+ * yet. (Not once it's finished: watching a Completed one again would have started it after it was finished.)
+ * The status it has now.
  */
-export function markEntryStarted(id: number): { status: string | null; startedOn: string | null } {
+export function titleStarted(id: number): string | null {
+	const { status } = titleBasics(id) ?? {};
+	if (currentProfile() !== MAIN_PROFILE) {
+		if (status === 'planned') setTitleStatus(id, 'watching');
+		return status === 'planned' ? 'watching' : (status ?? null);
+	}
 	db.prepare(
 		`UPDATE entries SET
 			started_on = CASE WHEN started_on IS NULL AND (finished_on IS NULL OR status = 'planned') THEN ? ELSE started_on END,
@@ -769,26 +789,13 @@ export function markEntryStarted(id: number): { status: string | null; startedOn
 			updated_at = ?
 		 WHERE id = ? AND ((started_on IS NULL AND (finished_on IS NULL OR status = 'planned')) OR status = 'planned')`
 	).run(localToday(), new Date().toISOString(), id);
-	const row = db.prepare('SELECT status, started_on AS startedOn FROM entries WHERE id = ?').get(id) as { status: string | null; startedOn: string | null } | undefined;
-	return { status: row?.status ?? null, startedOn: row?.startedOn ?? null };
+	return titleBasics(id)?.status ?? null;
 }
 
-/** Every episode out so far watched: dated today, so it's the most recently finished. */
-export function markEntryCaughtUp(id: number): void {
-	db.prepare('UPDATE entries SET status = ?, finished_on = ?, updated_at = ? WHERE id = ?')
-		.run('caught_up', localToday(), new Date().toISOString(), id);
-}
-
-export function incrementRewatches(id: number): void {
-	const movie = movieHistory(id);
-	if (movie) {
-		const fields: QuickFields = { rewatches: movie.rewatches + 1 };
-		if (movie.status === 'rewatching') fields.status = 'completed';
-		saveEntryFields(id, fields, movie);
-		return;
-	}
-	db.prepare('UPDATE entries SET rewatches = rewatches + 1, updated_at = ? WHERE id = ?')
-		.run(new Date().toISOString(), id);
+/** Seen once more. One marked Rewatching is done with that: it's `ended` from then on. */
+export function incrementRewatches(id: number, ended = 'completed') {
+	const was = entryNow(id);
+	return was && setEntryFields(id, { rewatches: was.rewatches + 1, ...(was.status === 'rewatching' ? { status: ended } : {}) });
 }
 
 export function updateEntrySource(id: number, source: string, sourceId: string): void {
@@ -928,7 +935,7 @@ export function listForExport(
 			e.runtime_minutes AS runtimeMinutes,
 			e.box_office      AS boxOffice,
 			e.external_votes  AS externalVotes
-		FROM entries e
+		FROM ${libraryTable()} e
 		JOIN categories c ON c.id = e.category_id
 		${where.length ? `WHERE ${where.join(' AND ')}` : ''}
 		ORDER BY ${ordering}
@@ -1029,22 +1036,31 @@ export function clearScoreStamp(id: number): void {
 	db.prepare('UPDATE entries SET scores_checked_at = NULL WHERE id = ?').run(id);
 }
 
-/** Whether something is already in the library, and which entry it is. */
+/** Whether something is in the library already (or on their own list, for someone else in the house), and which one it is. */
 export function entryIdForSource(source: string, sourceId: string): number | null {
-	const row = db
-		.prepare('SELECT id FROM entries WHERE source = ? AND source_id = ?')
-		.get(source, sourceId) as { id: number } | undefined;
-
+	const row = db.prepare(`SELECT abs(id) AS id FROM ${libraryTable()} WHERE source = ? AND source_id = ?`).get(source, sourceId) as { id: number } | undefined;
 	return row?.id ?? null;
 }
 
-/** The library entry by that name; for someone else's profile, the title on their own list. */
-type FoundEntry = { id: number; status: string; posterUrl: string; lastSeason: number; lastEpisode: number; rating: number | null; rateable: boolean };
+/**
+ * Added again, with this status: it stays as it is, unless that takes it further (Want to watch to anything else, or
+ * anything not seen yet to Completed).
+ */
+export function pickedAgain(id: number, status: string): void {
+	const now = titleBasics(id)?.status;
+	if (!now || isWatched(now) || (status !== 'completed' && (now !== 'planned' || status === 'planned'))) return;
+	// (By hand: Watching is dated as well.)
+	if (currentProfile() === MAIN_PROFILE && status !== 'completed') setEntryFields(id, { status });
+	else setTitleStatus(id, status);
+}
+
+/** A library entry, or for someone else's profile the title on their own list. */
+type FoundEntry = { id: number; status: string; source: string; posterUrl: string; lastSeason: number | null; lastEpisode: number | null; rating: number | null; rateable: boolean };
 
 /** `rateable`: the library's own entry (another profile's list has no ratings). */
-function findEntry(which: string, args: (string | null)[]): FoundEntry | null {
+function findEntry(which: string, args: (string | number | null)[]): FoundEntry | null {
 	const profile = currentProfile();
-	const fields = 'id, status, poster_url AS posterUrl, last_season AS lastSeason, last_episode AS lastEpisode';
+	const fields = 'id, status, source, poster_url AS posterUrl, last_season AS lastSeason, last_episode AS lastEpisode';
 	const row = (
 		profile === MAIN_PROFILE
 			? db.prepare(`SELECT ${fields}, rating, 1 AS rateable FROM entries WHERE ${which} LIMIT 1`).get(...args)
@@ -1058,8 +1074,22 @@ export const findEntryByTitle = (title: string, year = '', type = '', tmdbId?: n
 		AND (? IS NULL OR source != 'tmdb' OR source_id LIKE ?)`,
 		[title, year || null, year || null, type || null, `${type}:${tmdbId || '%'}`]);
 
+export const findEntryById = (id: number) => findEntry('id = ?', [id]);
+
 /** The same by its TMDB number: one renamed in the library is still the one playing. */
 export const findEntryByTmdb = (type: 'movie' | 'tv', id: number | null | undefined) => (id ? findEntry("source = 'tmdb' AND source_id = ?", [`${type}:${id}`]) : null);
+export const findShow = (tmdbId: number | null | undefined, title: string, year = '') => findEntryByTmdb('tv', tmdbId) ?? findEntryByTitle(title, year, 'tv', tmdbId);
+
+/**
+ * How far the library says you are in a show ("Up to S9E2"): where one that was never played here goes on. From an imported
+ * list, or from before ticking an episode was the same as watching it. `done`: seen, as the show is completed or caught up with.
+ */
+export function libraryPlace(entry: FoundEntry | null): (Place & { done: boolean }) | null {
+	const at = { season: entry?.lastSeason || 1, episode: entry?.lastEpisode ?? 0 };
+	// (An AniList season's own entry doesn't say which season of the show it is.)
+	if (!entry || entry.source === 'anilist' || !isAfter(at, { season: 1, episode: 1 })) return null;
+	return { ...at, done: entry.status === 'completed' || entry.status === 'caught_up' };
+}
 
 interface WatchProgress {
 	title: string;
@@ -1079,10 +1109,23 @@ interface WatchProgress {
 	fid?: number;
 	shareKey?: string;
 	tmdbId?: number;
+	/** When it was saved, UTC: "2026-12-23 18:21:26". */
+	updatedAt?: string;
 }
 
 /** How far into a film counts as having watched it. */
 const FILM_FINISHED = 0.93;
+
+/*
+ * How far a saved place is, in SQL (0.9 and 0.95 of its length are the player's own measures).
+ * SEEN: ticked as watched. DONE: nothing left to go on with (a last few minutes may still be story).
+ * LEFT_BEHIND: the show has gone on to another episode since ("up next" is saved in the same second).
+ */
+const SEEN = '(duration > 0 AND "current_time" >= duration * 0.9)';
+const DONE = '(duration > 0 AND "current_time" >= duration * 0.95 AND NOT again)';
+const LEFT_BEHIND = `EXISTS (SELECT 1 FROM watch_progress later WHERE later.profile = watch_progress.profile AND later.title = watch_progress.title
+	AND later.type = watch_progress.type AND later.updated_at >= watch_progress.updated_at
+	AND (later.season != watch_progress.season OR later.episode != watch_progress.episode))`;
 
 export function saveWatchProgress(
 	title: string,
@@ -1106,8 +1149,8 @@ export function saveWatchProgress(
 	// starts over when it's played again, and stays marked watched. (Its place used to be deleted
 	// whenever Home opened, and the tick on an anime's films in Specials went with it, 2026-12-12.)
 	if (type === 'movie' && duration > 0 && currentTime / duration >= FILM_FINISHED) currentTime = duration;
-	// No length yet (duration 0) is "started this episode": it moves to the front of Continue
-	// Watching, but a place already saved in it is kept.
+	// No length yet (duration 0) is "started this episode", or "up next": it moves to the front of
+	// Continue Watching, but a place already saved in it is kept, with the copy its subtitles were timed for.
 	db.prepare(`
 		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, sub_rate, sub_by_hand, tmdb_id, release_year, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
@@ -1121,14 +1164,17 @@ export function saveWatchProgress(
 			sub_by_hand = CASE WHEN excluded.duration > 0 THEN excluded.sub_by_hand ELSE watch_progress.sub_by_hand END,
 			sub_file_name = CASE WHEN excluded.duration > 0 THEN excluded.sub_file_name ELSE watch_progress.sub_file_name END,
 			poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE watch_progress.poster_url END,
-			share_key = CASE WHEN excluded.share_key != '' THEN excluded.share_key ELSE watch_progress.share_key END,
-			fid = CASE WHEN excluded.fid != 0 THEN excluded.fid ELSE watch_progress.fid END,
+			share_key = CASE WHEN excluded.share_key != '' AND (excluded.duration > 0 OR watch_progress.duration = 0) THEN excluded.share_key ELSE watch_progress.share_key END,
+			fid = CASE WHEN excluded.fid != 0 AND (excluded.duration > 0 OR watch_progress.duration = 0) THEN excluded.fid ELSE watch_progress.fid END,
 			tmdb_id = COALESCE(NULLIF(excluded.tmdb_id, 0), watch_progress.tmdb_id),
 			release_year = COALESCE(NULLIF(excluded.release_year, ''), watch_progress.release_year),
+			again = CASE WHEN excluded.duration > 0 THEN excluded.current_time < excluded.duration * 0.9 AND (again OR ${SEEN})
+				ELSE again OR (${SEEN} AND ${LEFT_BEHIND}) END,
 			updated_at = excluded.updated_at
 	`).run(currentProfile(), title, type, season, episode, currentTime, duration, subUrl ?? '', subDelay ?? 0, subFileName ?? '', posterUrl ?? '', shareKey ?? '', fid ?? 0, subRate && subRate > 0.5 && subRate < 2 ? subRate : 1, subByHand ? 1 : 0, tmdbId, releaseYear);
 }
 
+/** The place saved in an episode or film: its start when it's been seen and the show went on from it, or it's its turn again. */
 export function getWatchProgress(
 	title: string,
 	type: string,
@@ -1136,7 +1182,12 @@ export function getWatchProgress(
 	episode: number
 ): WatchProgress | null {
 	const row = db
-		.prepare('SELECT title, type, season, episode, "current_time" AS currentTime, duration, sub_url AS subUrl, sub_delay AS subDelay, sub_file_name AS subFileName, sub_rate AS subRate, sub_by_hand AS subByHand, fid, share_key AS shareKey, tmdb_id AS tmdbId FROM watch_progress WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ?')
+		.prepare(`
+			SELECT title, type, season, episode, CASE WHEN ${SEEN} AND (again OR ${LEFT_BEHIND}) THEN 0 ELSE "current_time" END AS currentTime,
+				duration, sub_url AS subUrl, sub_delay AS subDelay, sub_file_name AS subFileName, sub_rate AS subRate, sub_by_hand AS subByHand,
+				fid, share_key AS shareKey, tmdb_id AS tmdbId, updated_at AS updatedAt
+			FROM watch_progress WHERE profile = ? AND title = ? AND type = ? AND season = ? AND episode = ?
+		`)
 		.get(currentProfile(), title, type, season, episode) as (Omit<WatchProgress, 'subByHand'> & { subByHand: number }) | undefined;
 	return row ? { ...row, subByHand: row.subByHand === 1 } : null;
 }
@@ -1213,6 +1264,8 @@ export type ContinueItem = WatchProgress & {
 	entryStatus: string | null;
 	/** A new episode came out after the show was caught up: season/episode are that one's. */
 	newEpisode: boolean;
+	/** This episode was seen to the end, and nothing after it is known here: it opens on the next one there is. */
+	done?: boolean;
 	/** Where it opens, when not the usual player address (a sports replay). */
 	href?: string;
 	tmdbId?: number;
@@ -1251,15 +1304,28 @@ export function savedEpisodeCopy(title: string, year: string, season: number, ep
 		LIMIT 1`).get(currentProfile(), title, year, title.endsWith(` (${year})`) ? title : '', season, episode) as { shareKey: string; fid: number } | undefined;
 }
 
-export function upNextEpisodeShare(title: string, year: string, season: number, episode: number, tmdbId: number, dated: boolean) {
-	if (!year && unassignedRelease(title, 'tv')) return undefined;
-	return db.prepare(`WITH history AS (
-		SELECT title, season, episode, "current_time", duration, share_key, fid, updated_at
+/** A show's saved places in this profile, by its name and its year or TMDB number where those are known. */
+const SHOW_HISTORY = `WITH history AS (
+		SELECT title, season, episode, "current_time", duration, share_key, fid, updated_at, again
 		FROM watch_progress WHERE profile = :profile AND type = 'tv'
 			AND title COLLATE NOCASE IN (:title, :label)
 			AND (release_year = :year OR (:year != '' AND title = :label COLLATE NOCASE) OR (:undated AND release_year = ''))
 			AND (:tmdbId = 0 OR tmdb_id IN (0, :tmdbId))
-	), target AS (
+	)`;
+const showHistory = (title: string, year: string, tmdbId: number, dated: boolean) =>
+	({ profile: currentProfile(), title, year, label: year ? `${title} (${year})` : title, tmdbId, undated: dated ? 0 : 1 });
+
+/** The copy a show was last watched on, or goes on on (the player notes the next episode's), from any source. `finished`: that episode was watched to the end. */
+export function lastEpisodeCopy(title: string, year: string, tmdbId: number, dated: boolean) {
+	if (!year && unassignedRelease(title, 'tv')) return undefined;
+	return db.prepare(`${SHOW_HISTORY} SELECT share_key AS shareKey, fid, season, episode, ${DONE} AS finished FROM history
+		WHERE share_key != '' AND fid != 0 ORDER BY updated_at DESC, season DESC, episode DESC LIMIT 1`)
+		.get(showHistory(title, year, tmdbId, dated)) as { shareKey: string; fid: number; season: number; episode: number; finished: 0 | 1 } | undefined;
+}
+
+export function upNextEpisodeShare(title: string, year: string, season: number, episode: number, tmdbId: number, dated: boolean) {
+	if (!year && unassignedRelease(title, 'tv')) return undefined;
+	return db.prepare(`${SHOW_HISTORY}, target AS (
 		SELECT * FROM history WHERE season = :season AND episode = :episode
 		ORDER BY title = :label COLLATE NOCASE DESC, updated_at DESC LIMIT 1
 	)
@@ -1268,8 +1334,7 @@ export function upNextEpisodeShare(title: string, year: string, season: number, 
 			AND (h.season != target.season OR h.episode != target.episode)
 		ORDER BY h.updated_at DESC, h.season DESC, h.episode DESC LIMIT 1
 	)) AS shareKey, 0 AS fid FROM target WHERE target.duration = 0 AND target."current_time" = 0 AND target.fid = 0`)
-		.get({ profile: currentProfile(), title, year, label: year ? `${title} (${year})` : title, season, episode, tmdbId, undated: dated ? 0 : 1 }) as
-		{ shareKey: string | null; fid: 0 } | undefined;
+		.get({ ...showHistory(title, year, tmdbId, dated), season, episode }) as { shareKey: string | null; fid: 0 } | undefined;
 }
 
 /**
@@ -1317,12 +1382,15 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 	try {
 		const rows = db
 			.prepare(`
-				SELECT w.title, w.type, w.season, w.episode, w.currentTime, w.duration,
+				SELECT w.title, w.type, w.season, w.episode, w.currentTime, w.duration, w.done,
 						w.tmdbId, w.releaseYear, w.savedCopy, w.savedPoster, w.updatedAt, w.newSeason, w.newEpisodeNumber, w.dismissed
 				-- Each title's newest place is found in one pass: looking it up again for every episode
-				-- watched took 100 ms of every page, for the sidebar's count, with 12,000 of them.
+				-- watched took 100 ms with 12,000 of them.
 				FROM (
-					SELECT w.title, w.type, w.season, w.episode, w."current_time" AS currentTime, w.duration,
+					SELECT w.title, w.type, w.season, w.episode, w.type = 'tv' AND ${DONE} AS done,
+						-- (Its turn again: up next, like one that hasn't been played.)
+						CASE WHEN again AND ${SEEN} THEN 0 ELSE "current_time" END AS currentTime,
+						CASE WHEN again AND ${SEEN} THEN 0 ELSE duration END AS duration,
 						w.tmdb_id AS tmdbId, w.release_year AS releaseYear, w.share_key AS savedCopy, w.poster_url AS savedPoster,
 						MAX(w.updated_at, COALESCE(c.found_at, '')) AS updatedAt,
 						c.new_season AS newSeason, c.new_episode AS newEpisodeNumber, c.dismissed AS dismissed
@@ -1345,14 +1413,13 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 						WHERE h.profile = w.profile AND h.title = w.title AND h.type = w.type
 							AND h.hidden_at >= MAX(w.updated_at, COALESCE(c.found_at, ''))
 					)
-					AND NOT (c.title IS NOT NULL AND c.new_season IS NULL
-						AND w.duration > 0 AND CAST(w."current_time" AS REAL) / w.duration >= 0.9)
+					AND NOT (c.title IS NOT NULL AND c.new_season IS NULL AND NOT again AND ${SEEN})
 					ORDER BY updatedAt DESC
 					LIMIT 20
 				) w
 				ORDER BY w.updatedAt DESC
 			`)
-				.all({ profile }) as unknown as (Omit<ContinueItem, 'posterUrl' | 'entryId' | 'entryStatus'> & { newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
+				.all({ profile }) as unknown as (Omit<ContinueItem, 'posterUrl' | 'entryId' | 'entryStatus' | 'done'> & { done: number; newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
 		if (!rows.length) return [];
 		const mine = ownedTitles(profile);
 		// (Posters come from the library, whoever is watching.)
@@ -1361,17 +1428,17 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 		const replays = new Map(recentReplays().map((r) => [r.title, r]));
 		return rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, savedCopy, savedPoster, ...row }) => {
 			const owned = ownedAs(row, mine);
-			const found = { ...row, posterUrl: savedPoster || ownedAs(row, library)?.poster || null, entryId: owned?.id ?? null, entryStatus: owned?.status ?? null };
+			const found = { ...row, done: row.done === 1, posterUrl: savedPoster || ownedAs(row, library)?.poster || null, entryId: owned?.id ?? null, entryStatus: owned?.status ?? null };
 			const item = includeEvidence ? { ...found, savedCopy, savedPoster } : found;
 			if (item.type === 'replay') {
 				const replay = replays.get(item.title);
 				if (!replay) return [];
 				return [{ ...item, posterUrl: replay.poster, newEpisode: false, href: `/watch?${new URLSearchParams({ replay: replay.id, name: item.title })}` }];
 			}
-			if (unassignedRelease(item.title, item.type)) return [{ ...item, needsRelease: true, href: `/browse?q=${encodeURIComponent(item.title)}`, posterUrl: null, entryId: null, entryStatus: null, newEpisode: false }];
+			if (!item.tmdbId && !item.releaseYear && unassignedRelease(item.title, item.type)) return [{ ...item, needsRelease: true, href: `/browse?q=${encodeURIComponent(item.title)}`, posterUrl: null, entryId: null, entryStatus: null, newEpisode: false }];
 			return [
 				newSeason !== null && newEpisodeNumber !== null
-					? { ...item, season: newSeason, episode: newEpisodeNumber, currentTime: 0, duration: 0, newEpisode: !dismissed }
+					? { ...item, season: newSeason, episode: newEpisodeNumber, currentTime: 0, duration: 0, done: false, newEpisode: !dismissed }
 					: { ...item, newEpisode: false }
 			];
 		});
@@ -1389,16 +1456,18 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
  */
 export function hideCompletedFromContinueWatching(entryId: number): void {
 	try {
-		const table = currentProfile() === MAIN_PROFILE ? 'entries' : 'profile_titles';
-		const named = db.prepare(`SELECT title, year, source_id AS sourceId FROM ${table} WHERE id = ?`).get(entryId) as { title?: string; year?: number; sourceId?: string } | undefined;
+		const named = db.prepare(`SELECT title, year, source_id AS sourceId FROM ${theirs().table} WHERE id = ?`).get(entryId) as { title?: string; year?: number; sourceId?: string } | undefined;
 		if (!named?.title) return;
 		const watched = db
-			.prepare('SELECT DISTINCT title, type FROM watch_progress WHERE profile = ? AND (lower(title) = lower(?) OR lower(title) = lower(?))')
-			.all(currentProfile(), named.title, named.year ? `${named.title} (${named.year})` : named.title) as { title: string; type: string }[];
-		for (const row of watched) {
-			if (named.sourceId?.match(/^(tv|movie):/) && !named.sourceId.startsWith(row.type + ':')) continue;
-			if (!releaseParts(row.title).year && unassignedRelease(row.title, row.type)) continue;
-			hideFromContinueWatching(row.title, row.type);
+			.prepare(`SELECT title, type, MAX(tmdb_id) AS tmdbId, MAX(release_year) AS year FROM watch_progress
+				WHERE profile = ? AND (lower(title) = lower(?) OR lower(title) = lower(?)) GROUP BY title, type`)
+			.all(currentProfile(), named.title, named.year ? `${named.title} (${named.year})` : named.title) as { title: string; type: string; tmdbId: number; year: string }[];
+		const [, kind, number] = /^(tv|movie):(\d+)$/.exec(named.sourceId ?? '') ?? [];
+		for (const { title, type, tmdbId, year } of watched) {
+			if (kind && kind !== type) continue;
+			// Not another title of that name, or one nobody knows which it is.
+			if (number && tmdbId ? tmdbId !== Number(number) : !year && unassignedRelease(title, type)) continue;
+			hideFromContinueWatching(title, type);
 		}
 	} catch (e) {
 		console.error('[hideCompletedFromContinueWatching]', e);
@@ -1504,31 +1573,55 @@ export function deleteTitleProgress(title: string, type: string): void {
 	db.prepare('DELETE FROM watch_progress WHERE profile = ? AND title = ? AND type = ?').run(currentProfile(), title, type);
 }
 
+/** A show in one of these isn't being watched: ticking its episodes doesn't put it on Continue Watching. */
+const AT_REST = ['completed', 'caught_up', 'paused', 'dropped'];
+
 /**
  * Ticks episodes off (or back on) by hand, from the player's episode list. Only the position
  * changes — subtitles and delay saved for an episode stay. "Not watched" keeps the row at the
  * start rather than deleting it, so nothing else saved for it is lost. One that was never played has no
  * row, and gets none: made now, it was the show's newest place, and Continue Watching jumped from
  * season 2 to the end of the season 1 just marked not watched.
+ *
+ * Continue Watching goes on at `next` (the one after the last ticked), or where it was when that's further on:
+ * ticking an old episode took the show back to it, at "100% · 0m left". A show that wasn't there isn't put there
+ * when it's at rest, or when there's nothing to go on with.
  */
-export function markEpisodes(title: string, episodes: { season: number; episode: number }[], watched: boolean, tmdbId = 0, year = ''): void {
+export function markEpisodes(title: string, episodes: Place[], watched: boolean, tmdbId = 0, year = '', next: Place | null = null): void {
 	const upsert = db.prepare(`
 		INSERT INTO watch_progress (profile, title, type, season, episode, current_time, duration, sub_url, sub_delay, sub_file_name, poster_url, share_key, fid, tmdb_id, release_year, updated_at)
 		VALUES (?, ?, 'tv', ?, ?, ?, 1, '', 0, '', '', '', 0, ?, ?, datetime('now'))
 		ON CONFLICT (profile, title, type, season, episode)
 		DO UPDATE SET current_time = CASE WHEN ? THEN MAX(watch_progress.duration, 1) ELSE 0 END,
 			duration = MAX(watch_progress.duration, 1),
+			again = 0,
 			tmdb_id = COALESCE(NULLIF(watch_progress.tmdb_id, 0), excluded.tmdb_id),
 			release_year = COALESCE(NULLIF(watch_progress.release_year, ''), excluded.release_year),
 			updated_at = CASE WHEN ? THEN datetime('now') ELSE watch_progress.updated_at END
 	`);
 	const played = db.prepare("SELECT 1 FROM watch_progress WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?");
 	const profile = currentProfile();
+	const place = db
+		.prepare("SELECT season, episode FROM watch_progress WHERE profile = ? AND title = ? AND type = 'tv' ORDER BY updated_at DESC, season DESC, episode DESC LIMIT 1")
+		.get(profile, title) as Place | undefined;
+	const last = episodes.filter((one) => one.season > 0).reduce<Place | null>((best, one) => (best && isAfter(best, one) ? best : one), null);
+	const stays = !last || (place && isAfter(place, last)) ? place : undefined;
+	const wasThere = watched && continueWatchingList().some((item) => item.type === 'tv' && item.title === title);
 	db.exec('BEGIN');
 	try {
 		for (const { season, episode } of episodes) {
 			if (!watched && !played.get(profile, title, season, episode)) continue;
 			upsert.run(profile, title, season, episode, watched ? 1 : 0, tmdbId, year, watched ? 1 : 0, watched ? 1 : 0);
+		}
+		if (watched) {
+			if (stays) {
+				db.prepare("UPDATE watch_progress SET updated_at = datetime('now') WHERE profile = ? AND title = ? AND type = 'tv' AND season = ? AND episode = ?")
+					.run(profile, title, stays.season, stays.episode);
+			}
+			// (No length: up next.)
+			else if (next) saveWatchProgress(title, 'tv', next.season, next.episode, 0, 0, '', 0, '', '', '', 0, 1, false, tmdbId, year);
+			const status = findShow(tmdbId, title, year)?.status ?? '';
+			if (!wasThere && (!(stays ?? next) || AT_REST.includes(status))) hideFromContinueWatching(title, 'tv');
 		}
 		db.exec('COMMIT');
 	} catch (error) {
@@ -1537,16 +1630,45 @@ export function markEpisodes(title: string, episodes: { season: number; episode:
 	}
 }
 
+/**
+ * Where this profile left a show: its newest place, as Continue Watching has it. `done`: seen to the end, so it goes on
+ * after that one. (A special that's been seen isn't where a show was left.)
+ */
+export function whereLeft(title: string): (Place & { done: boolean }) | null {
+	const row = db
+		.prepare(`SELECT season, episode, ${DONE} AS done FROM watch_progress
+			WHERE profile = ? AND title = ? AND type = 'tv' AND NOT (season = 0 AND ${DONE})
+			ORDER BY updated_at DESC, season DESC, episode DESC LIMIT 1`)
+		.get(currentProfile(), title) as (Place & { done: number }) | undefined;
+	return row ? { ...row, done: Boolean(row.done) } : null;
+}
+
+type LeftAt = Pick<ContinueItem, 'season' | 'episode' | 'currentTime' | 'duration' | 'newEpisode' | 'done'> & {
+	/** Not from Continue watching: the computer works out the episode once more as it opens, so a link names none. */
+	guess?: boolean;
+};
+
+/**
+ * Where a title was left, for its page: as Continue watching has it, under any of its names. A show that isn't there (taken off
+ * it, or never played here) is where the player will open it, unless that one was seen to the end: then its page starts at the top.
+ */
+export function leftAt(type: string, names: (string | null | undefined)[], year: number | null | undefined, dated: boolean, tmdbId = 0): LeftAt | null {
+	const known = names.filter((name) => name) as string[];
+	const lower = known.map((name) => name.toLowerCase());
+	const item = continueWatchingList().find((one) => one.type === type && progressMatches(one.title, lower, year, dated, one.releaseYear));
+	if (item || type !== 'tv') return item ?? null;
+	const release = String(year ?? '');
+	let at: ReturnType<typeof whereLeft> = null;
+	for (const name of known) at ??= whereLeft(progressIdentityForRelease(name, 'tv', release)?.title ?? (dated ? `${name} (${release})` : name));
+	at ??= libraryPlace(findShow(tmdbId, known[0] ?? '', release));
+	return at && !at.done ? { season: at.season, episode: at.episode, currentTime: 0, duration: 0, newEpisode: false, guess: true } : null;
+}
+
 export function watchedEpisodesForTitle(title: string): { season: number; episode: number; pct: number }[] {
 	return db
 		.prepare(`SELECT season, episode, CAST("current_time" AS REAL) / duration AS pct
 			FROM watch_progress WHERE profile = ? AND title = ? AND type = 'tv' AND duration > 0`)
 		.all(currentProfile(), title) as { season: number; episode: number; pct: number }[];
-}
-
-export function updateSeasonEpisodeReached(id: number, season: number, episode: number): void {
-	db.prepare('UPDATE entries SET last_season = ?, last_episode = ?, updated_at = ? WHERE id = ?')
-		.run(season, episode, new Date().toISOString(), id);
 }
 
 export function listAllWatchProgressFull(): (WatchProgress & { updatedAt: string })[] {
@@ -1600,27 +1722,12 @@ export function olderLibraryFilmKeys(before: number): Set<string> {
 
 /** The whole library, most recently touched first; for someone else's profile, their own list. */
 export function tvLibrary(): TvItem[] {
-	const profile = currentProfile();
-	if (profile !== MAIN_PROFILE) {
-		return db
-			.prepare(`
-				SELECT p.id, p.title, p.year, p.status, p.poster_url AS posterUrl, p.overview, p.source,
-					p.source_id AS sourceId, p.category, COALESCE(c.name, p.category) AS categoryName,
-					p.last_season AS lastSeason, p.last_episode AS lastEpisode
-				FROM profile_titles p
-				LEFT JOIN categories c ON c.slug = p.category
-				WHERE p.profile = ?
-				ORDER BY p.updated_at DESC
-			`)
-			.all(profile)
-			.map((row) => ({ ...(row as TvItem) }));
-	}
 	return db
 		.prepare(`
-			SELECT e.id, e.title, e.year, e.status, e.poster_url AS posterUrl, e.overview, e.source,
+			SELECT abs(e.id) AS id, e.title, e.year, e.status, e.poster_url AS posterUrl, e.overview, e.source,
 				e.source_id AS sourceId, c.slug AS category, c.name AS categoryName,
 				e.last_season AS lastSeason, e.last_episode AS lastEpisode
-			FROM entries e
+			FROM ${libraryTable()} e
 			JOIN categories c ON c.id = e.category_id
 			ORDER BY e.updated_at DESC
 		`)
@@ -1731,45 +1838,17 @@ export function saveProfileTitle(input: ProfileTitleInput): number {
 	return (db.prepare('SELECT id FROM profile_titles WHERE profile = ? AND source = ? AND source_id = ?').get(profile, input.source, input.sourceId) as { id: number }).id;
 }
 
-/** A title on the current profile's own list, by where it's from or by name and year. */
-export function profileTitleFor(source: string, sourceId: string, title?: string | null, year?: number | null): { id: number; title: string; status: string } | null {
-	const profile = currentProfile();
-	const row =
-		db.prepare('SELECT id, title, status FROM profile_titles WHERE profile = ? AND source = ? AND source_id = ?').get(profile, source, sourceId) ??
-		(title
-			? db
-					.prepare('SELECT id, title, status FROM profile_titles WHERE profile = ? AND lower(title) = lower(?) AND (? IS NULL OR year IS NULL OR year = ?) LIMIT 1')
-					.get(profile, title, year ?? null, year ?? null)
-			: undefined);
-	return row ? plain<{ id: number; title: string; status: string }>(row) : null;
-}
-
-export function completeProfileTitle(id: number): void {
-	db.prepare("UPDATE profile_titles SET status = 'completed', updated_at = datetime('now') WHERE id = ? AND profile = ?").run(id, currentProfile());
-}
-
-/** The episode reached; something on their list they've now started is Watching. */
-export function profileTitleReached(id: number, season: number, episode: number): void {
-	db.prepare(`
-		UPDATE profile_titles
-		SET last_season = ?, last_episode = ?, status = CASE WHEN status = 'planned' THEN 'watching' ELSE status END, updated_at = datetime('now')
-		WHERE id = ? AND profile = ?
-	`)
-		.run(season, episode, id, currentProfile());
+/** Which title one on the current profile's own list is, by its number there. */
+export function profileTitle(id: number): { source: string; sourceId: string } | null {
+	const row = db.prepare('SELECT source, source_id AS sourceId FROM profile_titles WHERE id = ? AND profile = ?').get(id, currentProfile());
+	return row ? plain<{ source: string; sourceId: string }>(row) : null;
 }
 
 /** Where a title in the library (or someone's own list) is from, by its name: for linking to its page. */
 export function titleSourceByName(title: string): { source: string; sourceId: string } | null {
-	const profile = currentProfile();
-	const row = (
-		profile === MAIN_PROFILE
-			? db
-					.prepare("SELECT source, source_id AS sourceId FROM entries WHERE title = ? COLLATE NOCASE AND source != 'manual' AND source_id IS NOT NULL LIMIT 1")
-					.get(title)
-			: db
-					.prepare('SELECT source, source_id AS sourceId FROM profile_titles WHERE profile = ? AND title = ? COLLATE NOCASE LIMIT 1')
-					.get(profile, title)
-	) as { source: string; sourceId: string } | undefined;
+	const row = db
+		.prepare(`SELECT source, source_id AS sourceId FROM ${libraryTable()} WHERE title = ? COLLATE NOCASE AND source != 'manual' AND source_id IS NOT NULL LIMIT 1`)
+		.get(title) as { source: string; sourceId: string } | undefined;
 	return row ? { ...row } : null;
 }
 
@@ -1815,27 +1894,27 @@ export function unsaveLive(kind: LiveSavedKind, key: string): void {
  * The sports this profile picked to see on Live TV (asked the first time it opens), or null when
  * it hasn't been asked yet. Kept as one row (kind 'sports').
  */
-export function liveSports(): string[] | null {
+export function liveSports(): Sport[] | null {
 	const row = db.prepare("SELECT data FROM live_saved WHERE profile = ? AND kind = 'sports' AND key = 'picked'").get(currentProfile()) as { data: string | null } | undefined;
 	if (!row) return null;
 	try {
 		const list = JSON.parse(row.data ?? '[]');
-		return Array.isArray(list) ? list.filter((s) => typeof s === 'string') : null;
+		return Array.isArray(list) ? list : null;
 	} catch {
 		return null;
 	}
 }
 
-export function setLiveSports(sports: string[]): void {
+export function setLiveSports(sports: Sport[]): void {
 	saveLive('sports', 'picked', 'Sports', JSON.stringify(sports));
 }
 
 /**
  * A replay was played: first among those watched lately (the last 12 kept), with what Continue
  * Watching and Live TV's Recently watched need to show it and open it again (its place is kept
- * in watch_progress, as type "replay", under its title).
+ * in watch_progress, as type "replay", under its title), and all that's known of it (`watchedReplay`).
  */
-export function noteReplayWatched(id: string, title: string, details: { poster: string | null; sport: string }): void {
+export function noteReplayWatched(id: string, title: string, details: Partial<Replay>): void {
 	saveLive('replay', id, title, JSON.stringify(details));
 	db.prepare(`
 		DELETE FROM live_saved WHERE profile = ? AND kind = 'replay' AND key NOT IN (
@@ -1844,10 +1923,20 @@ export function noteReplayWatched(id: string, title: string, details: { poster: 
 	`).run(currentProfile(), currentProfile());
 }
 
-export type RecentReplay = { id: string; title: string; poster: string | null; sport: string; currentTime: number; duration: number; watchedAt: string };
+/** A replay somebody here watched lately, as it was listed then. (Noted before 2026-12-24: only its picture and sport.) */
+export function watchedReplay(id: string): Replay | null {
+	const rows = plainAll<{ data: string | null }>(db.prepare("SELECT data FROM live_saved WHERE kind = 'replay' AND key = ?").all(id));
+	for (const { data } of rows) {
+		try {
+			const replay = JSON.parse(data ?? '{}') as Replay;
+			if (replay.title) return { ...replay, id };
+		} catch {}
+	}
+	return null;
+}
 
 /** Replays watched lately by this profile, newest first, with how far each got. */
-export function recentReplays(): RecentReplay[] {
+export function recentReplays(): (RecentReplay & { watchedAt: string })[] {
 	const rows = plainAll<{ key: string; name: string; data: string | null; savedAt: string; currentTime: number | null; duration: number | null }>(
 		db
 			.prepare(`
@@ -1860,7 +1949,7 @@ export function recentReplays(): RecentReplay[] {
 			.all(currentProfile())
 	);
 	return rows.map((r) => {
-		let details: { poster?: string | null; sport?: string } = {};
+		let details: { poster?: string | null; sport?: Sport } = {};
 		try {
 			details = JSON.parse(r.data ?? '{}');
 		} catch {}
@@ -1907,6 +1996,7 @@ export type DownloadRow = {
 	height: number;
 	audio: string;
 	hasSubtitles: boolean;
+	captions: string;
 	state: 'waiting' | 'downloading' | 'finishing' | 'done' | 'failed';
 	donePieces: number;
 	totalPieces: number;
@@ -1921,7 +2011,7 @@ export type DownloadRow = {
 
 const DOWNLOAD_COLUMNS = `id, kind, title, year, season, episode, episode_name AS episodeName, poster, source,
 	share_key AS shareKey, fid, replay_id AS replayId, replay_version AS replayVersion, height, audio,
-	has_subtitles AS hasSubtitles, state, done_pieces AS donePieces, total_pieces AS totalPieces, bytes,
+	has_subtitles AS hasSubtitles, captions, state, done_pieces AS donePieces, total_pieces AS totalPieces, bytes,
 	estimate, error, place, duration, added_at AS addedAt, finished_at AS finishedAt`;
 
 const downloadRow = (row: unknown) => {
@@ -1949,13 +2039,13 @@ export function findDownload(kind: string, title: string, year: string, season: 
 	return row ? downloadRow(row) : null;
 }
 
-export function addDownload(d: Pick<DownloadRow, 'kind' | 'title' | 'year' | 'season' | 'episode' | 'episodeName' | 'poster' | 'source' | 'shareKey' | 'fid' | 'replayId' | 'replayVersion' | 'height' | 'audio' | 'hasSubtitles' | 'estimate'>): number {
+export function addDownload(d: Pick<DownloadRow, 'kind' | 'title' | 'year' | 'season' | 'episode' | 'episodeName' | 'poster' | 'source' | 'shareKey' | 'fid' | 'replayId' | 'replayVersion' | 'height' | 'audio' | 'hasSubtitles' | 'captions' | 'estimate'>): number {
 	const result = db
 		.prepare(
-			`INSERT INTO downloads (kind, title, year, season, episode, episode_name, poster, source, share_key, fid, replay_id, replay_version, height, audio, has_subtitles, estimate)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			`INSERT INTO downloads (kind, title, year, season, episode, episode_name, poster, source, share_key, fid, replay_id, replay_version, height, audio, has_subtitles, captions, estimate)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		)
-		.run(d.kind, d.title, d.year, d.season, d.episode, d.episodeName, d.poster, d.source, d.shareKey, d.fid, d.replayId, d.replayVersion, d.height, d.audio, toInt(d.hasSubtitles), d.estimate);
+		.run(d.kind, d.title, d.year, d.season, d.episode, d.episodeName, d.poster, d.source, d.shareKey, d.fid, d.replayId, d.replayVersion, d.height, d.audio, toInt(d.hasSubtitles), d.captions, d.estimate);
 	return Number(result.lastInsertRowid);
 }
 
@@ -2006,7 +2096,7 @@ export function followedShows(): { id: number; title: string; tmdb: number }[] {
 	return (
 		db
 			.prepare(`
-				SELECT id, title, CAST(substr(source_id, 4) AS INTEGER) AS tmdb FROM entries
+				SELECT abs(id) AS id, title, CAST(substr(source_id, 4) AS INTEGER) AS tmdb FROM ${libraryTable()}
 				WHERE source = 'tmdb' AND source_id LIKE 'tv:%' AND status != 'dropped'
 				ORDER BY CASE status WHEN 'watching' THEN 0 WHEN 'caught_up' THEN 0 WHEN 'rewatching' THEN 1
 					WHEN 'paused' THEN 2 WHEN 'planned' THEN 3 ELSE 4 END, updated_at DESC
@@ -2022,38 +2112,11 @@ export function libraryFilmIds(): number[] {
 	return rows.map((row) => Number(row.source_id.slice('movie:'.length))).filter((id) => Number.isInteger(id) && id > 0);
 }
 
-export type InLibrary = { id: number; status: string; rewatches: number };
-
-/**
- * Which search results are in the library already (the Add page shows them as such, with "+1
- * rewatch", instead of Add): by their TMDB or AniList id, else by the same name and year in the
- * same category (an anime added from AniList found again on TMDB).
- */
-export function libraryMatches(
-	results: { key: string; source: string; sourceId: string; title: string; year: number | null; categorySlug: string }[]
-): Record<string, InLibrary> {
-	const bySource = db.prepare('SELECT id, status, rewatches FROM entries WHERE source = ? AND source_id = ? LIMIT 1');
-	const byName = db.prepare(
-		`SELECT e.id, e.status, e.rewatches FROM entries e JOIN categories c ON c.id = e.category_id
-		 WHERE e.title = ? COLLATE NOCASE AND (? IS NULL OR e.year IS NULL OR e.year = ?) AND c.slug = ? LIMIT 1`
-	);
-	const found: Record<string, InLibrary> = {};
-	for (const result of results) {
-		const row = (result.sourceId ? bySource.get(result.source, result.sourceId) : undefined) ?? byName.get(result.title, result.year, result.year, result.categorySlug);
-		if (row) found[result.key] = row as InLibrary;
-	}
-	return found;
-}
-
 /** Titles marked Want to watch (this profile's), newest first: suggestions on an empty Downloads page. */
 export function plannedTitles(limit = 12): { title: string; year: number | null; poster: string | null; type: 'movie' | 'tv' }[] {
-	const profile = currentProfile();
-	const rows = (profile === MAIN_PROFILE
-		? db.prepare(`SELECT e.title, e.year, e.poster_url AS poster, e.source_id AS sourceId, c.slug AS category
-			FROM entries e JOIN categories c ON c.id = e.category_id
-			WHERE e.status = 'planned' ORDER BY e.updated_at DESC LIMIT ?`).all(limit)
-		: db.prepare(`SELECT title, year, poster_url AS poster, source_id AS sourceId, category
-			FROM profile_titles WHERE profile = ? AND status = 'planned' ORDER BY updated_at DESC LIMIT ?`).all(profile, limit)) as {
+	const rows = db.prepare(`SELECT e.title, e.year, e.poster_url AS poster, e.source_id AS sourceId, c.slug AS category
+		FROM ${libraryTable()} e JOIN categories c ON c.id = e.category_id
+		WHERE e.status = 'planned' ORDER BY e.updated_at DESC LIMIT ?`).all(limit) as {
 		title: string; year: number | null; poster: string | null; sourceId: string | null; category: string;
 	}[];
 	return rows.map((r) => ({

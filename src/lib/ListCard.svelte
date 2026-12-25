@@ -37,7 +37,7 @@
 				<p class="from"><Avatar id={list.owner.id} name={list.owner.name} rev={list.owner.avatar} size={20} /><span data-no-translate>{list.owner.name}</span>{#if list.sent}<span class="to-you">Sent to you</span>{/if}</p>
 			{/if}
 			<p class="size tabular">
-				{#if list.watched !== undefined && list.count > 0}<strong>{watched}</strong> of {list.count} watched{:else}{list.count === 1 ? '1 title' : `${list.count} titles`}{/if}
+				{#if list.watched !== undefined && list.count > 0}<span><strong>{watched}</strong> of {list.count} watched</span>{:else}{list.count === 1 ? '1 title' : `${list.count} titles`}{/if}
 				{#if list.shared}
 					<span class="seen-by" title="Friends can see it">
 						<Icon name="users" />

@@ -8,7 +8,7 @@ import type { PageServerLoad, Actions } from './$types';
 export const load: PageServerLoad = async (event) => {
 	const { params, cookies } = event;
 	const note = getNote(Number(params.id));
-	if (!note) error(404, 'That page does not exist.');
+	if (!note) error(404, "That page doesn't exist.");
 
 	// A locked page hands over its title and nothing else. The body never
 	// leaves the server until the PIN has been entered.
@@ -38,7 +38,7 @@ export const actions: Actions = {
 	unlock: async (event) => {
 		const pin = String((await event.request.formData()).get('pin') ?? '').trim();
 
-		if (!tryPin(pin, event)) return fail(400, { pinError: 'That PIN is not right.' });
+		if (!tryPin(pin, event)) return fail(400, { pinError: "That PIN isn't right." });
 
 		openAllNotes(event.cookies);
 		return { unlocked: true };
@@ -50,7 +50,7 @@ export const actions: Actions = {
 		}
 
 		const note = getNote(Number(params.id));
-		if (!note) error(404, 'That page does not exist.');
+		if (!note) error(404, "That page doesn't exist.");
 		// (Locked already, and not opened here: asking to lock it again doesn't open it.)
 		if (!mayOpenNote(note, cookies)) return fail(403, { lockError: 'Enter the PIN first.' });
 
@@ -65,7 +65,7 @@ export const actions: Actions = {
 
 	unlockPermanently: async ({ params, cookies }) => {
 		const note = getNote(Number(params.id));
-		if (!note) error(404, 'That page does not exist.');
+		if (!note) error(404, "That page doesn't exist.");
 
 		// Only someone who has already proved the PIN can take the lock off.
 		if (!mayOpenNote(note, cookies)) {

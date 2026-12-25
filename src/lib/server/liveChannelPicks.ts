@@ -7,7 +7,7 @@
  * same channels), in the library.
  */
 import { getOrderCache, saveOrderCache } from './db/queries';
-import type { LiveChannel, LiveGame } from '$lib/live';
+import type { LiveGame } from '$lib/live';
 
 const KEY = 'live-channel-picks';
 type Tally = { ok: number; bad: number };
@@ -24,56 +24,43 @@ const ENGLISH = new Set(['USA', 'UK', 'Canada', 'Ireland', 'Australia', 'New Zea
  */
 const GAME_FEED = /sunday ticket|league pass|nhl gamecenter/i;
 
+/** A channel as the tally knows it: by its number, or by its name on the sites that give every game channels of its own. */
+const known = (channel: { id: number; name: string }) => (channel.id < 100_000 ? String(channel.id) : channel.name);
+
 function picks(): Picks {
 	return (getOrderCache(KEY)?.value as Picks | undefined) ?? {};
 }
 
-/** A channel played well (`ok`) or didn't, for a game of `league` in `sport`. */
-export function noteChannelPlayed(league: string, sport: string, channel: number, ok: boolean): void {
+/** A channel played for a minute (`ok`) or didn't, for a game of `league` in `sport`. */
+export function noteChannelPlayed(league: string, sport: string, channel: { id: number; name: string }, ok: boolean): void {
 	const all = picks();
 	for (const key of [league ? `league:${league}` : '', sport ? `sport:${sport}` : ''].filter(Boolean)) {
-		const tally = ((all[key] ??= {})[String(channel)] ??= { ok: 0, bad: 0 });
+		const tally = ((all[key] ??= {})[known(channel)] ??= { ok: 0, bad: 0 });
 		if (ok) tally.ok++;
 		else tally.bad++;
 	}
 	saveOrderCache(KEY, all, Date.now());
 }
 
-/** The channel to play each game on (`best`), given the channels' countries and Where to watch's. */
-export function withBestChannels(games: LiveGame[], channels: LiveChannel[], home: string): LiveGame[] {
+/** The channel to play each game on (`best`); `from`: the country a channel is from, `home`: Where to watch's. */
+export function withBestChannels(games: LiveGame[], from: (channel: { id: number; name: string }) => string, home: string): LiveGame[] {
 	const all = picks();
-	const country = new Map(channels.map((c) => [c.id, c.country]));
 	return games.map((game) => {
 		if (!game.channels.length) return game;
 		const league = all[`league:${game.league}`] ?? {};
 		const sport = all[`sport:${game.sport}`] ?? {};
-		const score = (id: number) => {
-			const here = league[String(id)];
-			const anyGame = sport[String(id)];
-			let s = 0;
-			if (here) s += here.ok * 3 - here.bad * 4;
-			if (anyGame) s += (anyGame.ok - anyGame.bad) * 0.5;
-			const from = country.get(id) ?? '';
-			if (from && from === home) s += 2;
-			else if (ENGLISH.has(from)) s += 1;
-			else if (from) s -= 1;
-			return s;
+		const score = (channel: { id: number; name: string }) => {
+			const here = league[known(channel)] ?? { ok: 0, bad: 0 };
+			const anyGame = sport[known(channel)] ?? { ok: 0, bad: 0 };
+			const country = from(channel);
+			return here.ok * 3 - here.bad * 4 + (anyGame.ok - anyGame.bad) * 0.5 + (!country ? 0 : country === home ? 2 : ENGLISH.has(country) ? 1 : -1);
 		};
 		// The game's own feeds come first, unless they've failed here more often than they've played.
 		const feeds = game.channels.filter((c) => {
-			const here = league[String(c.id)];
+			const here = league[known(c)];
 			return GAME_FEED.test(c.name) && (!here || here.ok >= here.bad);
 		});
-		const choices = feeds.length ? feeds : game.channels;
-		let best = choices[0].id;
-		let bestScore = score(best);
-		for (const channel of choices.slice(1)) {
-			const s = score(channel.id);
-			if (s > bestScore) {
-				best = channel.id;
-				bestScore = s;
-			}
-		}
-		return { ...game, best };
+		const [best] = (feeds.length ? feeds : game.channels).map((c) => ({ id: c.id, score: score(c) })).sort((a, b) => b.score - a.score);
+		return { ...game, best: best.id };
 	});
 }

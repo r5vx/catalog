@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { filmsOfShow, isAnimeShow } from '$lib/server/showFilms';
 import { tmdbShow } from '$lib/server/combinedEpisodes';
-import { findEntryByTitle, getWatchProgress } from '$lib/server/db/queries';
+import { isWatched } from '$lib/constants';
+import { findEntryByTitle, findEntryByTmdb, getWatchProgress } from '$lib/server/db/queries';
 import type { RequestHandler } from './$types';
 
 /**
@@ -20,11 +21,11 @@ export const GET: RequestHandler = async ({ url }) => {
 	}
 	const [list, anime] = await Promise.all([filmsOfShow(show).catch(() => []), isAnimeShow(show).catch(() => false)]);
 	const films = list.map((film) => {
-		const prog = getWatchProgress(film.title, 'movie', 0, 0);
-		const pct = prog && prog.duration > 0 ? prog.currentTime / prog.duration : 0;
-		const entry = findEntryByTitle(film.title, film.year ? String(film.year) : '', 'movie');
-		const watched = pct >= 0.9 || entry?.status === 'completed';
-		return { ...film, watched };
+		const left = getWatchProgress(film.title, 'movie', 0, 0);
+		const seen = Boolean(left?.duration && left.currentTime >= left.duration * 0.9 && (!left.tmdbId || left.tmdbId === film.id));
+		const entry = findEntryByTmdb('movie', film.id) ?? findEntryByTitle(film.title, String(film.year ?? ''), 'movie', film.id);
+		const completed = isWatched(entry?.status);
+		return { ...film, watched: seen || completed, completed };
 	});
 	return json({ anime, films });
 };

@@ -5,7 +5,7 @@ sub init()
         meta: { color: "soft", font: "Small" }
         about: { color: "ink", font: "Small" }
         status: { color: "faint", font: "Medium" }
-        rows: { rowLabelColor: "soft", rowLabelFont: loc("SmallBold") }
+        rows: { rowLabelColor: "soft", rowLabelFont: "SmallBold" }
     })
     m.art = m.top.findNode("art")
     m.name = m.top.findNode("name")

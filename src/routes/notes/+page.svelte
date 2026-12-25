@@ -4,7 +4,6 @@
 	import { p } from '$lib/altText';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
 	import CategoryTabs from '$lib/CategoryTabs.svelte';
 	import LibraryHeader from '$lib/LibraryHeader.svelte';
 	import NotesTabs from '$lib/NotesTabs.svelte';
@@ -14,6 +13,8 @@
 	import { onMount } from 'svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import type { PageData } from './$types';
+	import { shortDate } from '$lib/dates';
+	import { save, saveAndShow } from '$lib/save.svelte';
 
 	let { data }: { data: PageData } = $props();
 	const pm = $derived(page.data.altMode);
@@ -74,9 +75,6 @@
 		return null;
 	}
 
-	const when = (iso: string) =>
-		new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-
 	/* ------------------------------------------------ sorting (remembered) */
 
 	async function setSort(sort: string) {
@@ -84,19 +82,13 @@
 		manualOrder = null;
 		drag = null;
 		if (sort === data.sort) return;
-		await fetch('/api/notes/tags', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ sort })
-		});
-		invalidateAll();
+		await saveAndShow('/api/notes/tags', { sort });
 	}
 
 	/* ------------------------------------------------ right-click menu */
 
 	type Note = (typeof data.notes)[number];
 	let menu = $state<{ x: number; y: number; note: Note } | null>(null);
-	let problem = $state('');
 
 	function moveNote(id: number, target: number) {
 		const source = shown.find(note => note.id === id);
@@ -110,11 +102,7 @@
 		let next = 0;
 		manualOrder = ordered.map(note => set.has(note.id) ? visible[next++] : note.id);
 		// Kept (it was only while the page stayed open): Notes opens in this order next time.
-		void fetch('/api/notes/tags', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ sort: 'manual', order: manualOrder })
-		}).catch(() => {});
+		void save('/api/notes/tags', { sort: 'manual', order: manualOrder });
 	}
 
 	function startDrag(event: PointerEvent, note: Note) {
@@ -155,14 +143,7 @@
 
 	async function patch(body: Record<string, unknown>) {
 		menu = null;
-		problem = '';
-		const response = await fetch('/api/notes', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(body)
-		});
-		if (!response.ok) problem = "That didn't work. Try again.";
-		await invalidateAll();
+		await saveAndShow('/api/notes', body, 'PATCH');
 	}
 
 	const pin = (note: Note) => patch({ id: note.id, action: 'pin', pinned: !note.pinned });
@@ -177,14 +158,7 @@
 
 	async function remove(note: Note) {
 		menu = null;
-		problem = '';
-		const response = await fetch('/api/notes', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: note.id })
-		});
-		if (response.status === 403) problem = `"${note.title}" is locked. Open it and enter your PIN to delete it.`;
-		await invalidateAll();
+		await saveAndShow('/api/notes', { id: note.id }, 'DELETE', note.locked ? `"${note.title}" is locked. Open it and enter your PIN to delete it.` : undefined);
 	}
 </script>
 
@@ -204,7 +178,6 @@
 	countByCategory={data.countByCategory}
 	total={data.total}
 	noteCount={data.noteCount}
-	watchingCount={data.watchingCount}
 	friendCount={data.friendCount}
 	active="notes"
 	altMode={pm}
@@ -258,10 +231,8 @@
 		{@render newPage()}
 	</div>
 	<p class="muted count tabular">
-		{words.length ? `${shown.length} of ` : ''}{inTag.length}
-		{inTag.length === 1 ? 'page' : 'pages'}{activeTag ? ` tagged ${tagName(activeTag)}` : ''}
+		{words.length ? `${shown.length} of ` : ''}{inTag.length} {inTag.length === 1 ? 'page' : 'pages'}{#if activeTag}{' · '}<span data-no-translate>{tagName(activeTag)}</span>{/if}
 	</p>
-	{#if problem}<p class="msg bad" role="alert">{problem}</p>{/if}
 
 	{#if shown.length === 0}
 		<p class="muted empty">
@@ -282,11 +253,11 @@
 						{#if note.tagIds.length}
 							<span class="tags">
 								{#each note.tagIds as tagId (tagId)}
-									<span class="tag-chip">{tagName(tagId)}</span>
+									<span class="tag-chip" data-no-translate>{tagName(tagId)}</span>
 								{/each}
 							</span>
 						{/if}
-						<span class="preview">
+						<span class="preview" data-no-translate={note.text && !note.locked ? '' : undefined}>
 							{#if note.locked}
 								Locked
 							{:else if hit}
@@ -296,7 +267,7 @@
 							{/if}
 						</span>
 						<span class="when muted tabular">
-							{data.sort === 'created' ? `Created ${when(note.createdAt)}` : `Edited ${when(note.updatedAt)}`}
+							{data.sort === 'created' ? `Created ${shortDate(note.createdAt)}` : `Edited ${shortDate(note.updatedAt)}`}
 						</span>
 					</a>
 					<button type="button" class="drag-note" aria-label="Move {note.title}" title="Drag to move, or use arrow keys"
@@ -325,7 +296,7 @@
 		<span class="ctx-label">Tags</span>
 		{#each data.tags as tag (tag.id)}
 			<button type="button" role="menuitemcheckbox" aria-checked={note.tagIds.includes(tag.id)} onclick={() => toggleTag(note, tag.id)}>
-				{tag.name}<span class="ctx-box" aria-hidden="true"></span>
+				<span data-no-translate>{tag.name}</span><span class="ctx-box" aria-hidden="true"></span>
 			</button>
 		{/each}
 		<button type="button" onclick={() => newTag(note)}>New tag…</button>

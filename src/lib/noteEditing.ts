@@ -73,36 +73,39 @@ export function linkAll(root: HTMLElement): boolean {
 
 /* ------------------------------------------------ as you type */
 
-/** What's put right when a space follows it, as in a document. */
+/** What's put right when a space follows it, as in a document: what has to come before it, and then itself. */
 const TYPED: [RegExp, string][] = [
-	[/(?<=[\p{L}\p{N}"”')\s])--$/u, '—'],
-	[/(?<=^|\s)<->$/, '↔'],
-	[/(?<=^|\s)->$/, '→'],
-	[/(?<=^|\s)<-$/, '←'],
-	[/(?<=^|\s)=>$/, '⇒'],
-	[/(?<!\.)\.\.\.$/, '…'],
-	[/\(c\)$/i, '©'],
-	[/\(r\)$/i, '®'],
-	[/\(tm\)$/i, '™']
+	[/([\p{L}\p{N}"”')\s])(--)$/u, '—'],
+	[/(^|\s)(<->)$/, '↔'],
+	[/(^|\s)(->)$/, '→'],
+	[/(^|\s)(<-)$/, '←'],
+	[/(^|\s)(=>)$/, '⇒'],
+	[/(^|[^.])(\.\.\.)$/, '…'],
+	[/()(\(c\))$/i, '©'],
+	[/()(\(r\))$/i, '®'],
+	[/()(\(tm\))$/i, '™']
 ];
 
 /** "...", "->" and the like at the end of `text`: how much of it goes, and what comes instead. */
 export function putRight(text: string): { length: number; instead: string } | null {
 	for (const [pattern, instead] of TYPED) {
 		const match = text.match(pattern);
-		if (match) return { length: match[0].length, instead };
+		if (match) return { length: match[2].length, instead };
 	}
 	return null;
 }
 
 /** **bold**, ~~struck~~ or `code` just finished at the end of `text`. */
 export function markedUp(text: string): { length: number; words: string; tag: 'b' | 's' | 'code' } | null {
-	const bold = text.match(/(?<!\*)\*\*([^\s*](?:[^*]*[^\s*])?)\*\*$/);
-	if (bold) return { length: bold[0].length, words: bold[1], tag: 'b' };
-	const struck = text.match(/(?<!~)~~([^\s~](?:[^~]*[^\s~])?)~~$/);
-	if (struck) return { length: struck[0].length, words: struck[1], tag: 's' };
-	const code = text.match(/(?<!`)`([^`]+)`$/);
-	if (code) return { length: code[0].length, words: code[1], tag: 'code' };
+	const kinds = [
+		['b', /(?:^|[^*])(\*\*([^\s*](?:[^*]*[^\s*])?)\*\*)$/],
+		['s', /(?:^|[^~])(~~([^\s~](?:[^~]*[^\s~])?)~~)$/],
+		['code', /(?:^|[^`])(`([^`]+)`)$/]
+	] as const;
+	for (const [tag, pattern] of kinds) {
+		const found = text.match(pattern);
+		if (found) return { length: found[1].length, words: found[2], tag };
+	}
 	return null;
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fitOnScreen } from '$lib/fitOnScreen';
 	import { watchTypeOf } from '$lib/watchType';
+	import { isWatched } from '$lib/constants';
 	import { onReachBottom } from '$lib/infiniteScroll';
 	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
 	import { initialsOf, letterColor } from '$lib/avatarColor';
@@ -9,6 +10,9 @@
 	import { goto } from '$app/navigation';
 	import BackBar from '$lib/BackBar.svelte';
 	import type { PageData } from './$types';
+	import { shortDate } from '$lib/dates';
+	import { addTitle } from '$lib/save.svelte';
+	import Icon from '$lib/Icon.svelte';
 
 	let { data }: { data: PageData } = $props();
 
@@ -66,43 +70,12 @@
 		job?: string | null;
 	};
 
-	async function addToWatchlist(credit: Credit, status: 'planned' | 'watching' | 'completed' = 'planned') {
+	async function add(credit: Credit, status: 'planned' | 'watching' | 'completed' = 'planned') {
 		const key = `${credit.source}:${credit.sourceId}`;
 		adding = key;
-
-		try {
-			const response = await fetch('/api/entries', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					result: {
-						key,
-						source: credit.source,
-						sourceId: credit.sourceId,
-						title: credit.title,
-						altTitle: null,
-						year: Number(credit.year) || null,
-						posterUrl: credit.poster,
-						overview: null,
-						categorySlug: credit.categorySlug,
-						confident: true,
-						kind: credit.kind,
-						episodesTotal: null,
-						runtimeMinutes: null,
-						externalRating: credit.rating,
-						externalVotes: credit.votes,
-						popularity: 0
-					},
-					// From the + button, something you haven't seen goes on the list, not into history.
-					status,
-					markWatchedToday: status === 'completed'
-				})
-			});
-
-			if (response.ok) justAdded[key] = (await response.json()).id;
-		} finally {
-			adding = null;
-		}
+		const id = await addTitle(credit.source, credit.sourceId, status);
+		adding = null;
+		if (id !== null) justAdded[key] = id;
 	}
 
 	/* ------------------------------------------------ right-click menu */
@@ -145,7 +118,7 @@
 
 	function addAs(credit: Credit, status: 'planned' | 'watching' | 'completed') {
 		menu = null;
-		addToWatchlist(credit, status);
+		add(credit, status);
 	}
 
 	const PAGE = 20;
@@ -174,12 +147,7 @@
 		return age >= 0 && age < 140 ? age : null;
 	}
 
-	function fmtDate(iso: string | null): string {
-		if (!iso) return '';
-		const d = new Date(iso + 'T00:00:00');
-		if (Number.isNaN(d.getTime())) return iso;
-		return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-	}
+	const fmtDate = (iso: string | null) => (iso ? shortDate(iso) || iso : '');
 
 	const age = $derived(calcAge(data.person.birthday, data.person.deathday));
 	const lifeLine = $derived.by(() => {
@@ -194,6 +162,9 @@
 		if (data.person.placeOfBirth) parts.push(data.person.placeOfBirth);
 		return parts.join(' · ');
 	});
+
+	/** Of theirs, not counting what's only wanted. */
+	const watched = $derived(data.entries.filter((entry) => isWatched(entry.status)).length);
 
 	const knownForList = $derived(data.knownFor as Credit[]);
 
@@ -241,12 +212,12 @@
 		{#if lifeLine}
 			<p class="muted life-line">{lifeLine}</p>
 		{/if}
-		{#if data.entries.length > 0}
+		{#if watched > 0}
 			<p class="muted tabular">
-				In {data.entries.length}
-				{data.entries.length === 1 ? 'title' : 'titles'} you've watched
+				In {watched}
+				{watched === 1 ? 'title' : 'titles'} you've watched
 			</p>
-		{:else}
+		{:else if data.entries.length === 0}
 			<p class="muted">Nothing of theirs in your library yet.</p>
 		{/if}
 	</div>
@@ -272,13 +243,15 @@
 					{#if item.posterUrl}
 						<img src={item.posterUrl} alt="" loading="lazy" />
 					{:else}
-						<span class="fallback" aria-hidden="true">{item.categoryEmoji}</span>
+						<PosterPlaceholder title={item.title} />
 					{/if}
 				</div>
 				<h2 class="name" data-no-translate>{item.title}</h2>
 				<p class="sub faint tabular">{item.year ?? '—'}</p>
 				{#if item.character}
 					<p class="role faint">as {item.character}</p>
+				{:else if item.job}
+					<p class="role faint">{item.job}</p>
 				{/if}
 			</a>
 		</li>
@@ -331,10 +304,10 @@
 							{#if credit.poster}
 								<img src={credit.poster} alt="" loading="lazy" />
 							{:else}
-								<PosterPlaceholder title={credit.title} year={credit.year} kind={credit.kind} />
+								<PosterPlaceholder title={credit.title} />
 							{/if}
 						</div>
-						<h3 class="name">{credit.title}</h3>
+						<h3 class="name" data-no-translate>{credit.title}</h3>
 						<p class="sub faint tabular">{credit.year || '—'}</p>
 						{#if credit.character}
 							<p class="role faint">as {credit.character}</p>
@@ -352,11 +325,11 @@
 							type="button"
 							class="add"
 							disabled={adding === key}
-							title="Add to your watchlist"
-							aria-label="Add {credit.title} to your watchlist"
-							onclick={() => addToWatchlist(credit)}
+							title="Add to Want to watch"
+							aria-label="Add {credit.title} to Want to watch"
+							onclick={() => add(credit)}
 						>
-							{adding === key ? '…' : '+'}
+							{#if adding === key}…{:else}<Icon name="plus" size={16} />{/if}
 						</button>
 					{/if}
 				</li>
@@ -422,7 +395,7 @@
 		{:else}
 			<button type="button" onclick={() => addAs(credit, 'completed')}>Add as completed</button>
 			<button type="button" onclick={() => addAs(credit, 'watching')}>Add as watching</button>
-			<button type="button" onclick={() => addAs(credit, 'planned')}>Add as want to watch</button>
+			<button type="button" onclick={() => addAs(credit, 'planned')}>Add to Want to watch</button>
 		{/if}
 	</div>
 {/if}
@@ -618,11 +591,6 @@
 		display: block;
 	}
 
-	.fallback {
-		font-size: 1.8rem;
-		opacity: 0.4;
-	}
-
 	.name {
 		font-family: var(--body);
 		font-size: var(--text-md);
@@ -724,6 +692,11 @@
 	.known li:hover .add,
 	.add:focus-visible {
 		opacity: 1;
+	}
+
+	/* A touch screen can't hover, and a tap on the poster's corner added it unseen. The ⋯ menu has it. */
+	@media (hover: none) {
+		.add { display: none; }
 	}
 
 	.added-badge {

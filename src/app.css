@@ -101,7 +101,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']):not([data-theme='tactical']):not([data-theme='synthwave']):not([data-theme='pixel']):not([data-theme='noir']):not([data-theme='blueprint']):not([data-theme='ember']):not([data-theme='sakura']) {
+	:root:not([data-theme='light']):not([data-theme='black']):not([data-theme='midnight']):not([data-theme='forest']):not([data-theme='sepia']):not([data-theme='grape']):not([data-theme='tactical']):not([data-theme='synthwave']):not([data-theme='pixel']):not([data-theme='noir']):not([data-theme='blueprint']):not([data-theme='ember']):not([data-theme='sakura']):not([data-theme='clown']) {
 		--paper: #111614;
 		--surface: #181f1c;
 		--surface-2: #1f2724;
@@ -621,6 +621,94 @@
 	color: #2a0f1c;
 }
 
+/* Clown: under the big top at night. Red and cream cloth, gold lamps, circus poster letters. */
+:root[data-theme='clown'] {
+	--paper: #1c070b;
+	--surface: #2a0d12;
+	--surface-2: #3a141a;
+	--sunk: #130407;
+	--ink: #fff1d8;
+	--ink-soft: #e2c3a4;
+	--ink-faint: #bf9a80;
+	--rule: #4a1a20;
+	--rule-firm: #6e2a30;
+	--good: #4fd3c4;
+	--good-bg: #0f2f2e;
+	--warn: #ff9d3c;
+	--warn-bg: #3a1f0a;
+	--logo-dot: #e3142b;
+	--display: 'Rye', Georgia, serif;
+	--body: 'Bricolage Grotesque', system-ui, sans-serif;
+	--radius: 12px;
+	--radius-sm: 8px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 45%), 0 14px 32px -16px rgb(0 0 0 / 80%);
+	/* Over the moving scene behind pages: the sign up high stays bright, the cloth behind the posters goes dark. */
+	--scene-veil: linear-gradient(to bottom, rgb(24 5 9 / 24%) 0%, rgb(24 5 9 / 34%) 13%, rgb(24 5 9 / 72%) 27%, rgb(24 5 9 / 82%) 42%, rgb(24 5 9 / 82%) 100%);
+	color-scheme: dark;
+}
+/* On a phone the menu and the tabs lie right over the sign. */
+@media (max-width: 760px) {
+	:root[data-theme='clown'] {
+		--scene-veil: linear-gradient(to bottom, rgb(24 5 9 / 66%) 0%, rgb(24 5 9 / 76%) 20%, rgb(24 5 9 / 84%) 45%, rgb(24 5 9 / 84%) 100%);
+	}
+}
+/* The same cloth without the moving scene (the TV, the player, before it has loaded). */
+:root[data-theme='clown'] body {
+	background-image:
+		radial-gradient(circle at 73% 26%, rgb(28 7 11 / 45%) 0%, rgb(28 7 11 / 80%) 40%, rgb(20 4 8 / 94%) 100%),
+		repeating-conic-gradient(from 0deg at 73% 26%, #b0182a 0deg 11.25deg, #e6c492 11.25deg 22.5deg);
+	background-attachment: fixed;
+}
+:root.has-scene[data-theme='clown'] body {
+	background-image: none;
+}
+/* Striped like the tent's wall, with a gold edge. */
+:root[data-theme='clown'] .side {
+	background:
+		linear-gradient(to bottom, rgb(28 7 11 / 0%) 0%, rgb(28 7 11 / 45%) 50%, rgb(28 7 11 / 75%) 100%),
+		repeating-linear-gradient(to right, #4d0c17 0 24px, #350910 24px 48px);
+	border-color: rgb(255 197 61 / 45%);
+}
+:root[data-theme='clown'] :is(h1, h2, h3) {
+	font-weight: 400;
+	letter-spacing: 0.01em;
+}
+:root[data-theme='clown'] h1 {
+	color: #ffe3a3;
+	text-shadow: 0 2px 0 #7d0d1c, 0 4px 14px rgb(0 0 0 / 45%);
+}
+:root[data-theme='clown'] .btn-primary {
+	background: linear-gradient(180deg, #ffd968, #f5a91f);
+	border-color: #ffe08a;
+	color: #2a0d12;
+}
+:root[data-theme='clown'] .btn-primary:hover {
+	background: linear-gradient(180deg, #ffe48e, #ffbb3a);
+}
+:root[data-theme='clown'] ::selection {
+	background: #ffc53d;
+	color: #2a0d12;
+}
+.pack-logo[data-pack='clown'] {
+	position: relative;
+	font-family: 'Rye', Georgia, serif;
+	font-size: calc(var(--logo-h) * 0.98);
+	color: #ffe3a3;
+	text-shadow: 0 0.05em 0 #a51222, 0 0.09em 0 #5e0814;
+}
+/* A red nose for the o. Only on the word Catalog: it's placed for that word. */
+.pack-logo[data-pack='clown'][role='img']::after {
+	content: '';
+	position: absolute;
+	left: 2.716em;
+	top: calc(50% - 0.235em);
+	width: 0.62em;
+	height: 0.62em;
+	border-radius: 50%;
+	background: radial-gradient(circle at 34% 30%, #ffd9cf 0 6%, #ff5a50 24%, #e3142b 62%, #8a0718 100%);
+	box-shadow: 0 0 0.35em rgb(255 60 50 / 55%);
+}
+
 /* Each theme's Catalog logo, set in its own letters (src/lib/Wordmark.svelte). */
 .pack-logo {
 	display: inline-flex;
@@ -811,7 +899,6 @@ a {
 /* --------------------------------------------------------------- controls */
 
 input,
-select,
 textarea,
 button {
 	font: inherit;
@@ -837,7 +924,6 @@ input[type='text'],
 input[type='number'],
 input[type='date'],
 input[type='search'],
-select,
 textarea {
 	background: var(--surface);
 	border: 1px solid var(--rule-firm);
@@ -848,33 +934,10 @@ textarea {
 }
 
 input:focus,
-select:focus,
 textarea:focus {
 	outline: none;
 	border-color: var(--accent);
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-select {
-	appearance: none;
-	-webkit-appearance: none;
-	padding-right: 32px;
-	cursor: pointer;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23999' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
-	background-repeat: no-repeat;
-	background-position: right 10px center;
-	background-size: 12px 12px;
-	transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-select:hover {
-	border-color: var(--ink-faint);
-	background-color: var(--surface-2);
-}
-
-select option {
-	background: var(--surface);
-	color: var(--ink);
 }
 
 textarea {
@@ -940,12 +1003,6 @@ textarea {
 	color: var(--ink);
 }
 
-.btn-icon {
-	width: 36px;
-	min-width: 36px;
-	padding: 0;
-}
-
 /* Settings, one row each (src/lib/SettingRow.svelte, SettingToggle.svelte), with a line between them. */
 .setting-list {
 	display: flex;
@@ -994,12 +1051,65 @@ textarea {
 	transform: rotate(180deg);
 }
 
-/* On a phone the shared trigger size made the third library filter wrap onto its own row. */
 @media (max-width: 480px) {
 	.dropdown-trigger {
 		gap: 8px;
 		padding: 9px 10px;
 		font-size: var(--text-sm);
+	}
+}
+
+/* A list's search box with its dropdowns: the library, a friend's titles. */
+.filter-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 24px;
+}
+
+.filter-bar > input {
+	flex: 1 1 220px;
+	min-width: 0;
+}
+
+/* (The filters that are on, each with its x.) */
+.filter-bar > .chips {
+	order: 1;
+	margin-bottom: 0;
+}
+
+/* On a phone the dropdowns share one row under the search, each as wide as its words; one there's no room for
+   ends in "…" and never starts a second row. */
+@media (max-width: 560px) {
+	.filter-bar {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, auto));
+		gap: 10px 8px;
+	}
+
+	.filter-bar.two {
+		grid-template-columns: repeat(2, minmax(0, auto));
+	}
+
+	.filter-bar > input,
+	.filter-bar > .chips {
+		grid-column: 1 / -1;
+	}
+
+	.filter-bar .dropdown-trigger {
+		width: 100%;
+	}
+}
+
+@media (max-width: 380px) {
+	.filter-bar {
+		column-gap: 6px;
+	}
+
+	.filter-bar .dropdown-trigger {
+		gap: 5px;
+		padding-inline: 8px;
 	}
 }
 
@@ -1422,6 +1532,12 @@ html.window-away {
 	--ink: #eee;
 	--menu-hover: rgb(255 255 255 / 10%);
 	--menu-danger: #f87171;
+}
+
+/* A picture that couldn't be fetched (src/routes/+layout.svelte marks it): its place stays empty. One
+   with words to say instead still says them. */
+img[data-broken][alt=''] {
+	visibility: hidden;
 }
 
 /* A title's logo the page would swallow (src/lib/readableLogo.ts): one plain dark color is shown in

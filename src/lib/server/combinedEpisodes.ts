@@ -50,7 +50,6 @@ import { addonCopies, savedAddons } from './sources/addons';
 import { sourceHasNot } from './sourceAnswers';
 import { tmdbSeasonEpisodes } from './tvEpisodes';
 import { nyaaCopy, nyaaOn } from './sources/nyaa';
-import { nativeRevision } from './sources/official';
 import { channelFiles, handLinksChanged } from './sources/channels';
 import { xumoFiles, withXumo } from './sources/xumo';
 import { plexFiles, withPlex } from './sources/plex';
@@ -85,7 +84,7 @@ export function unasked(what: { type: 'tv' | 'movie'; id: number; season: number
  * Which debrid service and addons the copies above come from: a film or show's list kept from
  * before one was added or removed in Settings → Services is made again (routes/api/watch/resolve).
  */
-export const unaskedSetup = () => `publisher-v11:${nativeRevision()}|${debridSetting()?.service ?? ''}|${savedAddons().map((a) => a.key).join(',')}|${nyaaOn() ? 'nyaa' : ''}|${handLinksChanged()}`;
+export const unaskedSetup = () => `publisher-v12|${debridSetting()?.service ?? ''}|${savedAddons().map((a) => a.key).join(',')}|${nyaaOn() ? 'nyaa' : ''}|${handLinksChanged()}`;
 
 export type ListedEpisode = EpisodeInfo & {
 	/** A stable release identity when a later lookup changes the display order. */
@@ -177,7 +176,6 @@ export async function tmdbShow(title: string, year: string, selectedId = 0): Pro
 	return show;
 }
 
-/** When each episode of a season airs, for the greyed-out ones. */
 /**
  * Whether an episode with TMDB air date `date` (YYYY-MM-DD, the US date) is out to watch: from
  * 06:00 UTC the day after, 2 AM in New York. Counting from the start of the air date in UTC put
@@ -189,6 +187,7 @@ export function hasAired(date: string): boolean {
 	return Number.isFinite(start) && Date.now() >= start + 30 * 60 * 60 * 1000;
 }
 
+/** When each episode of a season airs, for the greyed-out ones. */
 async function airDates(showId: number, season: number): Promise<Map<number, string | null>> {
 	const key = `tmdb-airdates2|${showId}|${season}`;
 	let list = saved<{ episode: number; airDate: string | null }[]>(key, DAY);

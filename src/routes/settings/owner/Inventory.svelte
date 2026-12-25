@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { settingsCache } from '$lib/settingsCache';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { clock } from '$lib/dates';
 
 	/*
 	 * Inventory (src/lib/server/inventory.ts): every TMDB film and show, most popular first, checked
@@ -29,7 +31,6 @@
 	const today = () => new Date().toLocaleDateString('en-CA');
 	const nf = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
 	const pct = (part: number, whole: number | null | undefined) => (whole ? `${((100 * part) / whole).toFixed(part / whole < 0.1 ? 1 : 0)}%` : '');
-	const time = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
 	const initialStatus = settingsCache.inventoryStatus as Status | null;
 	const initialDay = today();
@@ -129,7 +130,7 @@
 		const l = lane(source.source);
 		if (status?.running && l) {
 			if (l.makingList) return 'Getting its list ready';
-			if (l.restingUntil) return `Not answering, trying again at ${time(l.restingUntil)}`;
+			if (l.restingUntil) return `Not answering, trying again at ${clock(l.restingUntil)}`;
 			if (l.done) return 'Up to date';
 			return l.perHour ? `${nf(l.perHour)} an hour` : l.asked > 0 ? `Checking (${nf(l.asked)})` : 'Checking';
 		}
@@ -147,6 +148,7 @@
 
 	let listSource = $state('any');
 	let listKind = $state('');
+	const KINDS = [{ value: '', label: 'Movies and shows' }, { value: 'movie', label: 'Movies' }, { value: 'tv', label: 'Shows' }];
 	let listSearch = $state('');
 	let offset = $state(0);
 	let rows = $state<Row[]>([]);
@@ -235,14 +237,14 @@
 <section class="inventory">
 	<h2>Inventory</h2>
 	<p class="faint small">
-		Each film and show on TMDB is looked for on every source, most popular first. "Found" is what's been found so far: it grows as the check goes further down the list.
+		Each movie and show on TMDB is looked for on every source, most popular first. "Found" is what's been found so far: it grows as the check goes further down the list.
 	</p>
 
 	<div class="tiles">
 		<div class="tile">
 			<span class="tile-name">Catalog has</span>
 			<strong class="tile-number">{report ? nf(catalog?.has) : '—'}</strong>
-			<span class="faint small">{report ? `${nf(catalog?.films)} films · ${nf(catalog?.shows)} shows${isToday ? '' : ` on ${day}`}` : 'Loading…'}</span>
+			<span class="faint small">{report ? `${nf(catalog?.films)} movies · ${nf(catalog?.shows)} shows${isToday ? '' : ` on ${day}`}` : 'Loading…'}</span>
 		</div>
 		<div class="tile">
 			<span class="tile-name">TMDB titles checked</span>
@@ -254,10 +256,13 @@
 			<span class="tile-name">The check</span>
 			<strong class="tile-state" class:on={status?.running}>{status?.running ? 'Running' : 'Stopped'}</strong>
 			<div class="controls">
-				<select bind:value={scope} disabled={status?.running} aria-label="Which titles">
-					<option value="top">200,000 most popular</option>
-					<option value="all">Every TMDB title</option>
-				</select>
+				<SelectMenu
+					ariaLabel="Which titles"
+					value={scope}
+					disabled={status?.running}
+					options={[{ value: 'top', label: '200,000 most popular' }, { value: 'all', label: 'Every TMDB title' }]}
+					onchange={(next) => (scope = next as typeof scope)}
+				/>
 				{#if status?.running}
 					<button type="button" class="btn" onclick={() => act('stop')} disabled={status.stopping}>Stop</button>
 				{:else}
@@ -300,7 +305,7 @@
 						<td><button type="button" class="link" onclick={() => showTitles(s.source)}>{s.source}</button></td>
 						<td class="num">
 							<strong>{nf(s.has)}</strong>
-							<span class="faint small sub">{nf(s.films)} films · {nf(s.shows)} shows</span>
+							<span class="faint small sub">{nf(s.films)} movies · {nf(s.shows)} shows</span>
 							{#if s.listed}<span class="faint small sub" title="On {s.source}, but only copy-protected, which Catalog can't play">+{nf(s.listed)} protected</span>{/if}
 						</td>
 						<td class="num">
@@ -352,25 +357,34 @@
 			<h3>Live TV, replays &amp; Manga &amp; Webtoons</h3>
 			<ul class="plain">
 				{#if mangaTotal}
-					<li>Manga &amp; Webtoons: <strong>{nf(mangaTotal)}</strong> ({nf(mangaOnly)} manga · {nf(webtoonOnly)} webtoons &amp; manhua · via Weeb Central, Atsumaru, MangaDot, Toonkotsu{#if atsuTitles} · Atsumaru index: {nf(atsuTitles)}{/if})</li>
+					<li>Manga &amp; Webtoons: <strong>{nf(mangaTotal)}</strong> ({nf(mangaOnly)} manga · {nf(webtoonOnly)} webtoons &amp; manhua · via Weeb Central, Atsumaru, MangaDot, Toonkotsu{#if atsuTitles}&nbsp;· Atsumaru index: {nf(atsuTitles)}{/if})</li>
 				{/if}
 				{#each report?.extras ?? [] as extra (extra.source)}<li>{extra.source}s: <strong>{nf(extra.count)}</strong></li>{/each}
 			</ul>
 		{/if}
 		{#if report}
-			<p class="faint small">TMDB list of {report.exportDay ?? '—'}: {nf(report.titles.films)} films and {nf(report.titles.shows)} shows in all.</p>
+			<p class="faint small">TMDB list of {report.exportDay ?? '—'}: {nf(report.titles.films)} movies and {nf(report.titles.shows)} shows in all.</p>
 		{/if}
 	{:else if view === 'titles'}
 		<div class="filters">
-			<select bind:value={listSource} onchange={() => (offset = 0)} aria-label="Source">
-				<option value="any">Everything Catalog has</option>
-				{#each sources as s (s.source)}<option value={s.source}>{s.source}</option>{/each}
-			</select>
-			<select bind:value={listKind} onchange={() => (offset = 0)} aria-label="Films or shows">
-				<option value="">Films and shows</option>
-				<option value="movie">Films</option>
-				<option value="tv">Shows</option>
-			</select>
+			<SelectMenu
+				ariaLabel="Source"
+				value={listSource}
+				options={[{ value: 'any', label: 'Everything Catalog has' }, ...sources.map((s) => ({ value: s.source, label: s.source, plain: true }))]}
+				onchange={(next) => {
+					listSource = next;
+					offset = 0;
+				}}
+			/>
+			<SelectMenu
+				ariaLabel="Movies or shows"
+				value={listKind}
+				options={KINDS}
+				onchange={(next) => {
+					listKind = next;
+					offset = 0;
+				}}
+			/>
 			<input type="search" placeholder="Title" bind:value={listSearch} oninput={() => (offset = 0)} aria-label="Search titles" />
 			<a class="btn" href={csvHref} download>Download CSV</a>
 		</div>
@@ -399,24 +413,33 @@
 		{/if}
 	{:else}
 		<div class="filters">
-			<select bind:value={missingRank} onchange={() => (missingOffset = 0)} aria-label="Popularity range">
-				<option value={300}>Top 300</option>
-				<option value={500}>Top 500</option>
-				<option value={1000}>Top 1,000</option>
-				<option value={5000}>Top 5,000</option>
-				<option value={10000}>Top 10,000</option>
-				<option value={50000}>Top 50,000</option>
-				<option value={200000}>Top 200,000</option>
-			</select>
-			<select bind:value={missingChecked} onchange={() => (missingOffset = 0)} aria-label="How thoroughly checked">
-				<option value="major">Checked by all 5 major sources</option>
-				<option value="any">Checked by any source</option>
-			</select>
-			<select bind:value={missingKind} onchange={() => (missingOffset = 0)} aria-label="Films or shows">
-				<option value="">Films and shows</option>
-				<option value="movie">Films</option>
-				<option value="tv">Shows</option>
-			</select>
+			<SelectMenu
+				ariaLabel="Popularity range"
+				value={String(missingRank)}
+				options={[300, 500, 1000, 5000, 10_000, 50_000, 200_000].map((top) => ({ value: String(top), label: `Top ${nf(top)}` }))}
+				onchange={(next) => {
+					missingRank = Number(next);
+					missingOffset = 0;
+				}}
+			/>
+			<SelectMenu
+				ariaLabel="How thoroughly checked"
+				value={missingChecked}
+				options={[{ value: 'major', label: 'Checked by all 5 major sources' }, { value: 'any', label: 'Checked by any source' }]}
+				onchange={(next) => {
+					missingChecked = next as typeof missingChecked;
+					missingOffset = 0;
+				}}
+			/>
+			<SelectMenu
+				ariaLabel="Movies or shows"
+				value={missingKind}
+				options={KINDS}
+				onchange={(next) => {
+					missingKind = next;
+					missingOffset = 0;
+				}}
+			/>
 			<input type="search" placeholder="Title" bind:value={missingSearch} oninput={() => (missingOffset = 0)} aria-label="Search missing titles" />
 			<a class="btn" href={missingCsvHref} download>Download CSV</a>
 		</div>
@@ -555,9 +578,7 @@
 		align-items: center;
 	}
 
-	.filters select,
-	.filters input,
-	.controls select {
+	.filters input {
 		width: auto;
 		flex: 0 1 210px;
 		min-width: 0;

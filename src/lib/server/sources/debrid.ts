@@ -32,6 +32,7 @@ import { tmdbGet } from '../metadata/tmdb';
 import { imdbEpisodeOf } from '../episodeOrder';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { isImaxCopy } from '../../watch';
+import { shortDate } from '../../dates';
 
 export type DebridService = 'realdebrid' | 'torbox' | 'alldebrid' | 'premiumize';
 
@@ -229,6 +230,9 @@ function pickFileOf<T>(files: T[], release: Release, name: (f: T) => string, siz
 
 class DebridProblem extends Error {}
 
+/** Whose account a key is and how long it's paid: "Ann · paid until Jan 4, 2027". */
+const paidUntil = (who: string | undefined, until?: string | number) => [who, until ? `paid until ${shortDate(until)}` : 'paid'].filter(Boolean).join(' · ');
+
 async function ask<T>(url: string, init: RequestInit & { timeout?: number } = {}): Promise<T> {
 	const response = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeout ?? 15_000) });
 	const text = await response.text();
@@ -264,7 +268,7 @@ function realDebrid(key: string): Service {
 		async check() {
 			const me = await ask<{ username?: string; type?: string; expiration?: string }>(`${base}/user`, { headers: auth });
 			if (me?.type !== 'premium') throw new DebridProblem(`${me?.username ?? 'This account'} isn't premium on Real-Debrid`);
-			return `${me.username}, premium until ${me.expiration?.slice(0, 10) ?? '?'}`;
+			return paidUntil(me.username, me.expiration);
 		},
 		// (No way to ask without adding since late 2024: the torrent is added, and deleted again unless it's ready.)
 		async link(release) {
@@ -309,7 +313,7 @@ function torBox(key: string): Service {
 		async check() {
 			const me = await ask<Answer<{ email?: string; plan?: number; premium_expires_at?: string }>>(`${base}/user/me`, { headers: auth });
 			const plan = me.data?.plan ?? 0;
-			return `${me.data?.email ?? 'Signed in'}, ${plan > 0 ? `paid plan until ${me.data?.premium_expires_at?.slice(0, 10) ?? '?'}` : 'free plan'}`;
+			return plan > 0 ? paidUntil(me.data?.email, me.data?.premium_expires_at) : [me.data?.email, 'free plan'].filter(Boolean).join(' · ');
 		},
 		async cachedOf(hashes) {
 			const answer = await ask<Answer<{ hash: string }[] | Record<string, unknown> | null>>(`${base}/torrents/checkcached?format=list&list_files=false&hash=${hashes.join(',')}`, { headers: auth });
@@ -351,7 +355,7 @@ function allDebrid(key: string): Service {
 		async check() {
 			const me = sure(await ask<Answer<{ user?: { username?: string; isPremium?: boolean; premiumUntil?: number } }>>(`${base}/v4/user?agent=${AGENT}`, { headers: auth }));
 			if (!me.user?.isPremium) throw new DebridProblem(`${me.user?.username ?? 'This account'} isn't premium on AllDebrid`);
-			return `${me.user.username}, premium until ${me.user.premiumUntil ? new Date(me.user.premiumUntil * 1000).toISOString().slice(0, 10) : '?'}`;
+			return paidUntil(me.user.username, me.user.premiumUntil && me.user.premiumUntil * 1000);
 		},
 		async link(release) {
 			const up = sure(await ask<Answer<{ magnets: { id: number; ready?: boolean; error?: unknown }[] }>>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) }));
@@ -384,7 +388,7 @@ function premiumize(key: string): Service {
 		async check() {
 			const me = sure(await ask<Answer & { customer_id?: string | number; premium_until?: number | false }>(withKey('/account/info')));
 			if (!me.premium_until) throw new DebridProblem("This account isn't premium on Premiumize");
-			return `Account ${me.customer_id}, premium until ${new Date(me.premium_until * 1000).toISOString().slice(0, 10)}`;
+			return paidUntil(`Account ${me.customer_id}`, me.premium_until * 1000);
 		},
 		async cachedOf(hashes) {
 			const answer = sure(await ask<Answer & { response?: boolean[] }>(withKey(`/cache/check?${hashes.map((h) => `items[]=${h}`).join('&')}`)));

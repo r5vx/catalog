@@ -83,9 +83,8 @@ async function search(text: string): Promise<Release[]> {
 	}
 }
 
-/** A copy's subtitle tracks, from its page: [download path, "English (SDH) [eng, SRT]"]. */
 /**
- * A release page's subtitle tracks; null when the page couldn't be had. A refused or timed-out
+ * A release page's subtitle tracks, [download path, "English (SDH) [eng, SRT]"]; null when the page couldn't be had. A refused or timed-out
  * page used to be kept as "no tracks" for a week: Re:Zero S3E8's dub captions went missing that
  * way after AnimeTosho refused a burst of asks (owner, 2026-11-19), while E2-E7 had them. ("2":
  * the ones kept wrongly then are looked at again.)
@@ -188,7 +187,6 @@ async function episodeInPack(release: Release, season: number, episode: number):
 	return page ? { page, title: `${release.title} — S${pad(season)}E${pad(episode)}` } : null;
 }
 
-/** Crunchyroll copies with every track (the dub captions are only in those) come first. */
 /** Which streaming service a release was taken from, by its name ("CR", "AMZN"…); '' when it doesn't say. */
 function serviceOf(title: string): string {
 	return title.match(/\b(CR|AMZN|NF|BILI|HIDIVE|DSNP|ADN|ABEMA|B-Global|Baha)\b/i)?.[1].toUpperCase() ?? '';
@@ -196,6 +194,7 @@ function serviceOf(title: string): string {
 
 export const releaseHasEnglishDub = (title: string) => /\b(?:dual[\s._-]*audio|(?:english|eng)[\s._-]+dub(?:bed)?)\b/i.test(title);
 
+/** Crunchyroll copies with every track (the dub captions are only in those) come first. */
 function rank(title: string): number {
 	let score = releaseHasEnglishDub(title) ? 3 : 0;
 	if (/multi|dual/i.test(title)) score += 2;

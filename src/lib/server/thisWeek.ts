@@ -11,15 +11,14 @@
  *   - New shows and seasons: the same for series, with well-known ones back for a new season;
  * Every list is kept a few hours, so opening the page again is instant.
  */
-import { getOrderCache, followedShows, tvLibrary } from './db/queries';
+import { followedShows, tvLibrary } from './db/queries';
 import { kept } from './kept';
 import { lastAndNext } from './releaseDates';
 import { keptPlayerList } from './tvEpisodes';
 import { freshness, mostKnown, type Rank } from './wellKnown';
 import { tmdbGet } from './metadata/tmdb';
-import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
+import { askAniList } from './metadata/anilistNodes';
 import { watchRegion } from './metadata/providers';
-import { currentProfile, MAIN_PROFILE } from './profile';
 import { normalizeTitle } from './metadata/types';
 import { pickHomeBackdrop, pickHomeLogo, type TmdbBackdrop, type TmdbLogo } from '$lib/homeBackdrop';
 
@@ -288,9 +287,9 @@ const POPULAR = 3.6;
 
 /* ------------------------------------------------------------ anime by day */
 
-const AIRING = `
-query ($from: Int, $to: Int, $page: Int) {
-  Page(page: $page, perPage: 50) {
+/** Four pages of fifty in one question: a week is about 110 episodes, and AniList allows only a few questions a minute. */
+const airing = (first: number) => `query ($from: Int, $to: Int) {${[0, 1, 2, 3].map((n) => `
+  p${n}: Page(page: ${first + n}, perPage: 50) {
     pageInfo { hasNextPage }
     airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
       episode
@@ -308,7 +307,7 @@ query ($from: Int, $to: Int, $page: Int) {
         description(asHtml: false)
       }
     }
-  }
+  }`).join('')}
 }`;
 
 type Airing = {
@@ -329,39 +328,20 @@ type Airing = {
 };
 
 /** Every anime episode that aired in the last 7 days, popular ones only (not shorts or adult). */
-export function animeThisWeek(): Promise<WeekList | null> {
-	const w = weekWindow();
-	// Kept 3 hours (AniList allows only a few asks a minute).
-	return kept<WeekList>(`week-anime-complete|${w.today}`, 3, async () => {
-		if (anilistResting()) return null;
+export async function animeThisWeek(): Promise<WeekList | null> {
+	const { start, startMs } = weekWindow();
+	const list = await kept<WeekList>('week-anime3', 3, async () => {
 		const all: Airing[] = [];
 		let failed = true;
-		const to = Math.floor(Date.now() / 1000);
-		for (let page = 1; page <= 20; page++) {
-			try {
-				const resp = await fetch('https://graphql.anilist.co', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-					body: JSON.stringify({ query: AIRING, variables: { from: Math.floor(w.startMs / 1000), to, page } }),
-					signal: AbortSignal.timeout(10000)
-				});
-				if (resp.status === 429) {
-					anilistSaidWait(resp);
-					break;
-				}
-				if (!resp.ok) break;
-				const data = (await resp.json()) as { errors?: unknown[]; data?: { Page?: { pageInfo: { hasNextPage: boolean }; airingSchedules: Airing[] } } };
-				const got = data.data?.Page;
-				if (data.errors?.length || !got?.pageInfo || !Array.isArray(got.airingSchedules)) break;
-				all.push(...got.airingSchedules);
-				if (!got.pageInfo.hasNextPage) {
-					failed = false;
-					break;
-				}
-			} catch {
-				break;
-			}
+		const when = { from: Math.floor(startMs / 1000), to: Math.floor(Date.now() / 1000) };
+		for (let first = 1; first <= 17 && failed; first += 4) {
+			const pages = Object.values((await askAniList<Record<string, { pageInfo: { hasNextPage: boolean }; airingSchedules: Airing[] } | null>>(airing(first), when)) ?? {});
+			if (!pages.length || pages.some((page) => !Array.isArray(page?.airingSchedules))) break;
+			all.push(...pages.flatMap((page) => page!.airingSchedules));
+			failed = pages.at(-1)!.pageInfo.hasNextPage;
 		}
+		// (Nothing at all: the last list stays.)
+		if (!all.length) return null;
 		const items = all
 			.filter((a) => !a.media.isAdult && a.media.countryOfOrigin === 'JP' && a.media.popularity >= 3000 && a.media.format !== 'TV_SHORT')
 			.map((a) => {
@@ -381,7 +361,9 @@ export function animeThisWeek(): Promise<WeekList | null> {
 			})
 			.sort((a, b) => b.popularity - a.popularity);
 		return { items, failed };
-	}, (result) => !result.failed);
+	}, (result) => !result.failed, { behind: 24 });
+	// (An older list still has the day that's just gone.)
+	return list && { ...list, items: list.items.filter((one) => one.date >= start) };
 }
 
 /* ------------------------------------------------------------ your shows */
@@ -415,35 +397,17 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 		const mapSeasonEp = (seasonNum: number, epNum: number): { season: number; episode: number } => {
 			if (seasonNum !== 1 || epNum <= 26) return { season: seasonNum, episode: epNum };
 			// TMDB numbers some anime as one long Season 1 (e.g. Apothecary Diaries S1E58 = S3E10).
-			// Translate using the player's own list as it was last kept, or the anime sources' placements.
+			// Translate using the player's own list as it was last kept.
 			const year = d.first_air_date?.slice(0, 4) ?? '';
 			for (const when of [year, '']) {
 				const ordered = (keptPlayerList(show.title, when)?.list.seasons ?? [])
 					.filter((s) => s.number > 0 && s.count > 0)
 					.sort((a, b) => a.number - b.number);
-				if (ordered.length >= 2) {
-					let rem = epNum;
-					for (let i = 0; i < ordered.length; i++) {
-						const s = ordered[i];
-						if (rem <= s.count || i === ordered.length - 1) return { season: s.number, episode: rem };
-						rem -= s.count;
-					}
-				}
-			}
-			for (const prefix of ['kaa-placed-v3', 'anipm-placed-v5', 'animesuge-placed-v4']) {
-				const cached = getOrderCache(`${prefix}|${show.tmdb}`)?.value as { season: number; count: number }[] | undefined;
-				if (!Array.isArray(cached) || !cached.length) continue;
-				const bySeason = new Map<number, number>();
-				for (const p of cached) {
-					if (p.season > 0) bySeason.set(p.season, Math.max(bySeason.get(p.season) ?? 0, p.count ?? 0));
-				}
-				const ordered = [...bySeason.entries()].sort((a, b) => a[0] - b[0]);
 				if (ordered.length < 2) continue;
-				let rem = epNum;
-				for (let i = 0; i < ordered.length; i++) {
-					const [sNum, cnt] = ordered[i];
-					if (rem <= cnt || i === ordered.length - 1) return { season: sNum, episode: rem };
-					rem -= cnt;
+				let left = epNum;
+				for (const s of ordered) {
+					if (left <= s.count || s === ordered.at(-1)) return { season: s.number, episode: left };
+					left -= s.count;
 				}
 			}
 			return { season: seasonNum, episode: epNum };
@@ -475,7 +439,7 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 
 export async function fromWatchList(): Promise<WeekList> {
 	const w = weekWindow();
-	const followed = new Set(currentProfile() === MAIN_PROFILE ? followedShows().map((show) => `tv:${show.tmdb}`) : []);
+	const followed = new Set(followedShows().map((show) => `tv:${show.tmdb}`));
 	const planned = tvLibrary().filter((item) => item.status === 'planned' && item.source === 'tmdb'
 		&& /^(movie|tv):\d+$/.test(item.sourceId ?? '') && !followed.has(item.sourceId!)).slice(0, 80);
 	const shows = await yourShows(planned.filter((item) => item.sourceId!.startsWith('tv:'))

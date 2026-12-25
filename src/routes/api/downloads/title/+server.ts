@@ -1,29 +1,28 @@
 import { error, json } from '@sveltejs/kit';
-import { downloadTitle, titleDownloads } from '$lib/server/titleDownloads';
+import { downloadTitle, titleDownloads, type AskedTitle } from '$lib/server/titleDownloads';
 import type { RequestHandler } from './$types';
 
-const typeOf = (v: unknown): 'tv' | 'movie' => (v === 'tv' ? 'tv' : 'movie');
+function askedTitle(from: Record<string, unknown>): AskedTitle {
+	const title = String(from.title ?? '').trim();
+	if (!title) error(400, 'Which title?');
+	return { title, type: from.type === 'tv' ? 'tv' : 'movie', year: String(from.year ?? ''), tmdb: String(from.tmdb ?? ''), dub: from.dub === '1' };
+}
 
 /** What a title's page can download (titleDownloads.ts): the film, or each episode. */
 export const GET: RequestHandler = async ({ url }) => {
-	const title = url.searchParams.get('title')?.trim();
-	if (!title) return error(400, 'Which title?');
-	return json(await titleDownloads(title, typeOf(url.searchParams.get('type')), url.searchParams.get('year') ?? ''));
+	return json(await titleDownloads(askedTitle(Object.fromEntries(url.searchParams))));
 };
 
 /** A film, or the episodes picked, put into Downloads. */
 export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
-	if (!body || typeof body.title !== 'string' || !body.title.trim()) return error(400, 'Which title?');
-	const type = typeOf(body.type);
+	const asked = askedTitle(body ?? {});
 	const episodes = Array.isArray(body.episodes) ? body.episodes.filter((e: unknown) => typeof e === 'string' && /^\d+:\d+$/.test(e)) : null;
-	if (type === 'tv' && !episodes?.length) return error(400, 'Which episodes?');
+	if (asked.type === 'tv' && !episodes?.length) return error(400, 'Which episodes?');
 	const answer = await downloadTitle({
-		title: body.title.trim(),
-		type,
-		year: String(body.year ?? ''),
+		...asked,
 		poster: typeof body.poster === 'string' && body.poster ? body.poster : null,
-		episodes: type === 'tv' ? episodes : null,
+		episodes: asked.type === 'tv' ? episodes : null,
 		height: Number(body.height) || 0,
 		captions: body.captions === true
 	});

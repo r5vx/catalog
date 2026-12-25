@@ -29,36 +29,36 @@ const pending = new Map<string, Pending>();
  * straight to the login page and we'd render a PDF of that. A token in the URL
  * lets exactly one request through, once, within the minute.
  */
-const tokens = new Map<string, number>();
+const tokens = new Map<string, { expires: number; profile: number }>();
 
 const TOKEN_LIFE = 60_000;
 
-function mintToken(): string {
+function mintToken(profile: number): string {
 	const token = randomBytes(18).toString('hex');
-	tokens.set(token, Date.now() + TOKEN_LIFE);
+	tokens.set(token, { expires: Date.now() + TOKEN_LIFE, profile });
 	return token;
 }
 
-/** True once per token, and never after it expires. */
-export function consumePdfToken(token: string | null): boolean {
-	if (!token) return false;
+/** The profile to render as once per token, and never after it expires. */
+export function consumePdfToken(token: string | null): number | null {
+	if (!token) return null;
 
-	const expires = tokens.get(token);
-	if (!expires) return false;
+	const entry = tokens.get(token);
+	if (!entry) return null;
 
 	tokens.delete(token);
-	return Date.now() < expires;
+	return Date.now() < entry.expires ? entry.profile : null;
 }
 
 /** Ask the desktop app to render one of our own pages, and wait for the bytes. */
-export function renderPdf(path: string, timeoutMs = 45_000): Promise<Buffer> {
+export function renderPdf(path: string, profile = 0, timeoutMs = 45_000): Promise<Buffer> {
 	if (!desktopAvailable()) {
 		return Promise.reject(new Error('PDF rendering needs the desktop app.'));
 	}
 
 	const id = randomBytes(9).toString('hex');
 	const separator = path.includes('?') ? '&' : '?';
-	const url = `${path}${separator}pdfToken=${mintToken()}`;
+	const url = `${path}${separator}pdfToken=${mintToken(profile)}`;
 
 	return new Promise<Buffer>((resolve, reject) => {
 		const timer = setTimeout(() => {

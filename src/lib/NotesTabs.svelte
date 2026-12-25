@@ -7,6 +7,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { confirmAction, askText } from '$lib/confirm.svelte';
 	import NoteIcon from '$lib/NoteIcon.svelte';
+	import { save, saveAndShow } from '$lib/save.svelte';
 
 	type Tag = { id: number; name: string; count: number };
 
@@ -28,15 +29,7 @@
 		menu = null;
 		const name = await askText({ title: 'Rename tag', value: tag.name, confirmLabel: 'Rename' });
 		if (!name || name === tag.name) return;
-		const response = await fetch('/api/notes/tags', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: tag.id, name })
-		});
-		if (response.status === 409) {
-			await confirmAction({ title: `There's already a tag called "${name}".`, confirmLabel: 'OK', cancelLabel: 'Close' });
-		}
-		invalidateAll();
+		await saveAndShow('/api/notes/tags', { id: tag.id, name }, 'PATCH', `There's already a tag called "${name}".`);
 	}
 
 	async function remove(tag: Tag) {
@@ -47,11 +40,7 @@
 			confirmLabel: 'Delete tag'
 		});
 		if (!yes) return;
-		await fetch('/api/notes/tags', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: tag.id })
-		});
+		if (!(await save('/api/notes/tags', { id: tag.id }, 'DELETE'))) return;
 		if (active === tag.id) goto('/notes', { invalidateAll: true });
 		else invalidateAll();
 	}

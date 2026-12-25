@@ -30,7 +30,6 @@ export type Entry = {
 	sourceId: string | null;
 	runtimeMinutes: number | null;
 	episodesTotal: number | null;
-	episodesWatched: number | null;
 
 	/** The public score out of 10, and how many people voted. */
 	externalRating: number | null;
@@ -39,13 +38,6 @@ export type Entry = {
 	/** How far you got: season 1, episode 23. Blank when you didn't say. */
 	lastSeason: number | null;
 	lastEpisode: number | null;
-
-	/** Refreshed from the databases so we can spot new episodes. */
-	showStatus: string | null;
-	/** JSON like {"1":7,"2":13} — episodes per season. */
-	seasonCounts: string | null;
-	nextAirDate: string | null;
-	checkedAt: string | null;
 
 	/** Scores from everywhere else, via OMDb. Null until they're looked up. */
 	imdbId: string | null;
@@ -89,13 +81,12 @@ export type EntryCard = Pick<
 	Entry,
 	| 'id' | 'title' | 'year' | 'status' | 'rating' | 'rewatches' | 'favorite' | 'posterUrl'
 	| 'externalRating' | 'externalVotes' | 'lastSeason' | 'lastEpisode'
-	| 'episodesTotal' | 'showStatus' | 'seasonCounts' | 'nextAirDate'
+	| 'episodesTotal'
 	| 'runtimeMinutes' | 'boxOffice' | 'imdbRating' | 'rtScore' | 'metascore'
 	| 'createdAt' | 'updatedAt' | 'finishedOn' | 'source' | 'sourceId'
 > & {
 	categoryId: number;
 	categoryName: string;
-	categoryEmoji: string;
 	/** A caught-up show's next episode, when announced (nextAirs.ts): its card counts down to it. */
 	nextAir?: { date: string; season: number; episode: number } | null;
 };

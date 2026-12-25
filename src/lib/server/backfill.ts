@@ -25,7 +25,7 @@ import { fetchScores, omdbConfigured } from './metadata/omdb';
  */
 
 export type BackfillState = {
-	status: 'idle' | 'working' | 'done' | 'failed';
+	status: 'idle' | 'working' | 'done';
 	done: number;
 	total: number;
 	label: string;
@@ -50,13 +50,21 @@ const OUTSTANDING = `
 	AND (
 		(details_checked_at IS NULL
 			AND (runtime_minutes IS NULL OR overview IS NULL OR overview = ''))
+		OR id IN (%MIXED%)
 		%SCORES%
 	)
 `;
 
+/**
+ * Casts with actors of other titles among them, told by several people billed first. Rebuilding the damaged
+ * library in September 2026 left 18 shows so (Samuel L. Jackson in Squid Game); asked for again, they come right.
+ */
+const MIXED_CASTS = 'SELECT entry_id FROM entry_cast WHERE ord = 0 GROUP BY entry_id HAVING COUNT(*) > 1';
+const castIsMixed = (id: number) => Boolean(db.prepare(`SELECT 1 WHERE ? IN (${MIXED_CASTS})`).get(id));
+
 /** The same condition, with the scores half included only when OMDb can answer. */
 const outstanding = () =>
-	OUTSTANDING.replace('%SCORES%', omdbConfigured() ? 'OR scores_checked_at IS NULL' : '');
+	OUTSTANDING.replace('%MIXED%', MIXED_CASTS).replace('%SCORES%', omdbConfigured() ? 'OR scores_checked_at IS NULL' : '');
 
 /** How many entries are still missing something worth having. */
 export function missingCount(): number {
@@ -116,7 +124,8 @@ async function run(ids: number[]) {
 		let reached = true;
 
 		try {
-			if (entry.detailsCheckedAt == null && (entry.runtimeMinutes == null || !entry.overview)) {
+			const mixed = castIsMixed(id);
+			if (mixed || (entry.detailsCheckedAt == null && (entry.runtimeMinutes == null || !entry.overview))) {
 				const details = await fetchDetails(entry.source, entry.sourceId);
 
 				if (details.title) {
@@ -126,6 +135,7 @@ async function run(ids: number[]) {
 					}
 					if (details.tags.length > 0) setTags(id, details.tags);
 					if (details.cast.length > 0) setCast(id, details.cast);
+					if (mixed && details.cast.length > 0) better = true;
 
 					saveFacts(id, {
 						runtimeMinutes: details.runtimeMinutes,

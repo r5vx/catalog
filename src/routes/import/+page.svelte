@@ -2,6 +2,8 @@
 	import type { SearchResult } from '$lib/server/metadata/types';
 	import { parseList } from '$lib/parseTitle';
 	import SelectMenu from '$lib/SelectMenu.svelte';
+	import BackLink from '$lib/BackLink.svelte';
+	import Icon from '$lib/Icon.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -175,7 +177,7 @@
 <svelte:head><title>Import a list · Catalog</title></svelte:head>
 
 <header>
-	<a href="/?library=1" class="back faint">&larr; Library</a>
+	<BackLink href="/?library=1" flush>Library</BackLink>
 	<h1>Import a list</h1>
 </header>
 
@@ -186,8 +188,7 @@
 
 	{#if !data.tmdbEnabled}
 		<p class="notice">
-			<strong>Only anime will match right now.</strong> Movies and TV need a free TMDB key —
-			see <code>README.md</code>.
+			<strong>Only anime will match right now.</strong> Movies and shows need a free TMDB key: <a href="/settings/services">Settings → Services</a>.
 		</p>
 	{/if}
 
@@ -221,17 +222,16 @@
 			<div class="fill" style:width="{(progress.done / progress.total) * 100}%"></div>
 		</div>
 		<p class="faint small">
-			Paced deliberately so the free databases don't cut us off. A few hundred titles takes
-			a couple of minutes.
+			This goes slowly on purpose, so the free databases keep answering. A few hundred titles
+			take a couple of minutes.
 		</p>
 	</div>
 {:else if stage === 'review'}
 	<div class="summary">
 		<p class="muted">
-			<strong>{chosenCount}</strong> ready to import{#if unmatchedCount > 0}, <strong
-				>{unmatchedCount}</strong
-			> with no match{/if}. Change anything that looks wrong, then import.
+			<strong>{chosenCount} ready to import{unmatchedCount ? ` · ${unmatchedCount} with no match` : ''}</strong>
 		</p>
+		<p class="muted">Change anything that looks wrong, then import.</p>
 		<div class="actions">
 			<button type="button" class="btn btn-primary" disabled={importing || chosenCount === 0} onclick={runImport}>
 				{importing ? 'Importing…' : `Import ${chosenCount}`}
@@ -257,7 +257,7 @@
 					<p class="original">{row.line}</p>
 					{#if option}
 						<p class="faint small tabular">
-							&rarr; {option.title}{option.year ? ` (${option.year})` : ''} · {option.kind}
+							<Icon name="arrow-right" size="1em" inline /> {option.title}{option.year ? ` (${option.year})` : ''} · {option.kind}
 							{#if row.season !== null || row.episode !== null}
 								· <span class="progress"
 									>up to {row.season !== null ? `S${row.season}` : ''}{row.episode !== null
@@ -301,34 +301,22 @@
 				</div>
 
 				<div class="pick">
-					<select aria-label="Match for {row.line}" bind:value={row.selected}>
-						{#each row.options as opt (opt.key)}
-							<option value={opt.key}>
-								{opt.title}{opt.year ? ` (${opt.year})` : ''}
-							</option>
-						{/each}
-						<option value="skip">— Skip this one —</option>
-					</select>
+					<SelectMenu
+						ariaLabel="Match for {row.line}"
+						value={row.selected}
+						options={[...row.options.map((opt) => ({ value: opt.key, label: `${opt.title}${opt.year ? ` (${opt.year})` : ''}`, plain: true })), { value: 'skip', label: 'Skip this one' }]}
+						onchange={(next) => (row.selected = next)}
+					/>
 
 					{#if option}
-						<span class="cat-wrap">
-							<select
-								aria-label="Category for {row.line}{option.confident
-									? ''
-									: ' — close call, worth checking'}"
-								class:unsure={!option.confident}
+						<span class="cat-wrap" class:unsure={!option.confident}>
+							<SelectMenu
+								ariaLabel="Category for {row.line}{option.confident ? '' : ' — close call, worth checking'}"
 								value={String(categoryFor(row))}
-								onchange={(e) => (row.categoryId = Number(e.currentTarget.value))}
-							>
-								{#each data.categories as category (category.id)}
-									<option value={String(category.id)}>{category.emoji} {category.name}</option>
-								{/each}
-							</select>
-							{#if !option.confident}
-								<!-- A visible label, because a title tooltip on a <select> is
-								     unreliable and simply never appeared. -->
-								<span class="flag">close call</span>
-							{/if}
+								options={data.categories.map((category) => ({ value: String(category.id), label: category.name }))}
+								onchange={(next) => (row.categoryId = Number(next))}
+							/>
+							{#if !option.confident}<span class="flag">close call</span>{/if}
 						</span>
 						{#if isSeries(option)}
 							<SelectMenu ariaLabel="How far you got" value={row.status ?? 'completed'} options={HOW_FAR} onchange={(next) => (row.status = next)} />
@@ -346,7 +334,7 @@
 				already there{/if}.
 		</p>
 		<p class="faint small">
-			Ratings and dates are left empty. You watched these at some point, and a made-up date is worse than none.
+			Ratings and dates are left empty, as a plain list has none.
 		</p>
 		<p class="faint small">A finished show with movies or specials asks on its own page if you've seen them.</p>
 		<div class="actions">
@@ -362,14 +350,6 @@
 		flex-direction: column;
 		gap: 4px;
 		margin-bottom: 18px;
-	}
-
-	.back {
-		font-size: var(--text-sm);
-		width: fit-content;
-	}
-	.back:hover {
-		color: var(--accent);
 	}
 
 	h1 {
@@ -394,11 +374,6 @@
 		padding: 10px 14px;
 		margin: 0 0 18px;
 		font-size: var(--text-sm);
-	}
-
-	.notice code {
-		font-family: var(--mono);
-		font-size: 0.85em;
 	}
 
 	.paste {
@@ -553,6 +528,11 @@
 		opacity: 1;
 	}
 
+	/* (A touch screen can't point at a row.) */
+	@media (hover: none) {
+		.on-hover { opacity: 1; }
+	}
+
 	.cat-wrap {
 		display: inline-flex;
 		flex-direction: column;
@@ -586,14 +566,13 @@
 		gap: 8px;
 	}
 
-	.pick select {
-		width: auto;
+	.pick :global(.select-trigger) {
 		max-width: 230px;
 		font-size: var(--text-sm);
 		padding: 6px 8px;
 	}
 
-	.pick select.unsure {
+	.cat-wrap.unsure :global(.select-trigger) {
 		border-color: var(--warn);
 	}
 
@@ -606,10 +585,8 @@
 			grid-column: 2 / 3;
 			flex-wrap: wrap;
 		}
-		.pick select {
-			flex: 1;
-			min-width: 0;
-			max-width: none;
+		.pick :global(.select-trigger) {
+			max-width: 100%;
 		}
 	}
 </style>

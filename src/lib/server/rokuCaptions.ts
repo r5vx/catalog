@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { keptLines, srtBlocks } from '$lib/subtitleAds';
+import { withoutCodes } from '$lib/subtitleFormats';
 import { cueTiming, fitDelays, speechOf, spoken, type DelayPlan, type TimedCue } from '$lib/subtitleAlign';
+import { languageByCode, languageNameOf, subtitleLanguages } from '$lib/i18n/languages';
+import { languagePrefs } from './audioLanguage';
 import { readSpeech, speechIsPartial, type SpeechKey } from './heardSpeech';
 
 /**
@@ -12,6 +15,22 @@ import { readSpeech, speechIsPartial, type SpeechKey } from './heardSpeech';
  */
 
 export type Cue = { s: number; e: number; t: string };
+
+/** One of /api/watch/subtitles' answers. */
+export type SubtitleOption = { url: string; language: string; lang?: string; fileName: string; default?: boolean; check?: boolean; source?: string };
+
+/**
+ * The subtitles to try for a video, in turn, as Catalog's player goes through them on a TV: the profile's own language, then
+ * English unless Settings → Language says not to. In each, the ones marked to start on first (an anime's official ones),
+ * then captions: they cover sounds too. (A download's captions are picked by it as well: downloads.ts.)
+ */
+export function subtitlesToTry(options: SubtitleOption[], languages = subtitleLanguages(languagePrefs())): SubtitleOption[] {
+	const tries = languages.flatMap((code) => {
+		const all = options.filter((s) => (languageNameOf(s.lang) || languageNameOf(s.language)) === languageByCode(code)?.name);
+		return [...all.filter((s) => s.default), ...all.filter((s) => /\bCC\b|SDH/i.test(s.fileName)), ...all];
+	});
+	return [...new Set(tries)].slice(0, 4);
+}
 
 /** SRT, WebVTT or ASS subtitles as WebVTT, without the sites' adverts; empty when it's none of those. */
 export function toVtt(text: string): string {
@@ -65,8 +84,6 @@ function assToVtt(text: string): string {
 	return cues.length ? `WEBVTT\n\n${cues.map((c) => `${c.start} --> ${c.end}\n${c.text}`).join('\n\n')}\n` : '';
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
-
 /** WebVTT as cues: times in seconds, plain words (no tags), in order. */
 export function cuesOf(vtt: string): Cue[] {
 	const seconds = (t: string) => {
@@ -80,12 +97,7 @@ export function cuesOf(vtt: string): Cue[] {
 		if (at < 0) continue;
 		const m = /([\d:.]+)\s*-->\s*([\d:.]+)/.exec(lines[at]);
 		if (!m) continue;
-		const t = lines
-			.slice(at + 1)
-			.join('\n')
-			.replace(/<[^>]*>|\{\\[^}]*\}/g, '')
-			.replace(/&(#39|[a-z]+);/gi, (all, name: string) => ENTITIES[name.toLowerCase()] ?? all)
-			.trim();
+		const t = withoutCodes(lines.slice(at + 1).join('\n').replace(/<[^>]*>|\{\\[^}]*\}/g, '')).trim();
 		const s = seconds(m[1].replace(',', '.'));
 		const e = seconds(m[2].replace(',', '.'));
 		if (t && Number.isFinite(s) && Number.isFinite(e) && e > s) cues.push({ s, e, t });

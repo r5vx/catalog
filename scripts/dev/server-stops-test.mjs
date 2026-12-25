@@ -9,13 +9,12 @@
  * (hide-windows.cjs). Takes a minute and a half: only a server up for a minute counts as in use.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, openSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { repo, testElectron, testLibrary } from './test-electron.mjs';
 
-const [library, work] = process.argv.slice(2).map((path) => path && resolve(path));
-if (!library || !work || /AppData[\\/]Roaming[\\/]Catalog/i.test(library)) throw new Error('A library copy and a scratch folder, please');
-const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const [from, work] = process.argv.slice(2).map((path) => path && resolve(path));
+if (!from || !work) throw new Error('A library copy and a scratch folder, please');
 const base = 'http://127.0.0.1:5299';
 const tools = 'http://127.0.0.1:9333';
 const folder = join(work, 'desktop');
@@ -47,12 +46,12 @@ async function ask(address, method, params = {}) {
 }
 const windowPage = async () => (await json(`${tools}/json`))?.find((one) => one.type === 'page' && one.url.startsWith(base));
 
-rmSync(folder, { recursive: true, force: true });
-mkdirSync(folder, { recursive: true });
+const library = testLibrary(from, folder);
+const said = openSync(join(folder, 'said.log'), 'w');
 const app = spawn(
-	join(repo, 'node_modules', 'electron', 'dist', 'electron.exe'),
+	testElectron(),
 	['-r', join(repo, 'scripts', 'dev', 'hide-windows.cjs'), repo, `--user-data-dir=${folder}`, '--remote-debugging-port=9333'],
-	{ cwd: repo, stdio: 'ignore', env: { ...process.env, CATALOG_PORT: '5299', CATALOG_DB: library } }
+	{ cwd: repo, stdio: ['ignore', said, said], env: { ...process.env, CATALOG_PORT: '5299', CATALOG_DB: library } }
 );
 let closed = false;
 app.on('exit', () => (closed = true));
@@ -69,6 +68,8 @@ try {
 	check('the app opens', (await until(answers, 40_000)) && (await until(async () => Boolean(await windowPage()), 20_000)));
 	await wait(Math.max(0, 65_000 - (Date.now() - started)));
 	const before = serverProcess();
+	// (Ending process 0 would end this test itself.)
+	if (!before) throw new Error(`no server to stop: see ${join(folder, 'said.log')}`);
 	process.kill(before);
 	const stopped = Date.now();
 	await wait(300);
@@ -78,6 +79,8 @@ try {
 	check('the window is on the page that was asked for', await until(async () => (await windowPage())?.url === `${base}/orders`, 10_000));
 	const log = join(folder, 'main-errors.log');
 	check('written down', existsSync(log) && /server stopped after \d+ min/.test(readFileSync(log, 'utf8')), existsSync(log) ? readFileSync(log, 'utf8').trim().slice(0, 160) : 'no log');
+} catch (error) {
+	check('the test ran', false, error.message);
 } finally {
 	const whole = await json(`${tools}/json/version`);
 	if (whole) await ask(whole.webSocketDebuggerUrl, 'Browser.close').catch(() => {});

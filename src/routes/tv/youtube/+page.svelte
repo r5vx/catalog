@@ -27,8 +27,8 @@
 {#if needsUpdate}
 	<section class="need">
 		<h1>YouTube needs the newer Catalog TV app</h1>
-		<p>Open Downloader on this TV, type <strong>{FIRE_TV_CODE}</strong> and choose Install. It updates the app and keeps everything as it is.</p>
-		<p class="alt">Or type this address in Downloader: <strong>{origin}/catalog-tv.apk</strong></p>
+		<p>Open Downloader on this TV, type <strong data-no-translate>{FIRE_TV_CODE}</strong> and choose Install. It updates the app and keeps everything as it is.</p>
+		<p class="alt">Or type this address in Downloader: <strong data-no-translate>{origin}/catalog-tv.apk</strong></p>
 	</section>
 {/if}
 

@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
-import { cloud, isHiddenFromFriends, keepMe, keepProfileAnswer, keptProfileAnswer, lastWatchedLately, myAccount, onlineConnected } from '$lib/server/online';
+import { cloud, forgetProfileAnswers, isHiddenFromFriends, keepMe, keepProfileAnswer, keptProfileAnswer, lastWatchedLately, myAccount, onlineConnected } from '$lib/server/online';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import { withNicknames } from '$lib/server/friendNicknames';
 import { tmdbGet } from '$lib/server/metadata/tmdb';
@@ -9,8 +9,9 @@ import { readProfileStats, type ProfileStats } from '$lib/profileStats';
 import { libraryCounts, libraryStats } from '$lib/server/profileStats';
 import { wrappedYears } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
+import { noteSongs } from '$lib/server/profileSongs';
 
-/** A friend's profile, or your own (src/routes/friends/[id]/+page.svelte), from the meeting point. */
+/** A friend's profile, or your own (./Profile.svelte), from the meeting point. */
 export type Titled = { key: string; title: string; year: string; type: string; poster: string; rating?: number | null; at?: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; /** Where it opens instead of the title's page: its library page, on your own profile. */ href?: string };
 export type Profile = {
 	id: string;
@@ -32,7 +33,7 @@ export type Profile = {
 	stats?: ProfileStats | null;
 	top: Titled[];
 	recent: Titled[];
-	watching: { title: string; type: 'tv' | 'movie'; year: string; season: number; episode: number; poster: string; room?: string } | null;
+	watching: { title: string; type: 'tv' | 'movie' | 'manga'; year: string; season: number; episode: number; poster: string; room?: string } | null;
 	mutual: number;
 	/** Their own name, when this profile has a nickname for them. */
 	realName?: string;
@@ -81,7 +82,10 @@ async function someWatched(id: string, profile: number): Promise<Titled[]> {
 async function freshProfile(id: string): Promise<Profile> {
 	const answer = await cloud<Profile>(`/v1/people/${id}/profile?manga=1`, { profile: currentProfile() });
 	if (!answer.ok || !answer.data) error(answer.status === 403 ? 403 : answer.status === 404 ? 404 : 502, answer.error || "Couldn't open that profile");
-	if (answer.data.me) keepMe(currentProfile(), answer.data);
+	if (answer.data.me) {
+		keepMe(currentProfile(), answer.data);
+		noteSongs(currentProfile(), { mine: answer.data });
+	}
 	const profile = withNicknames(currentProfile(), answer.data);
 	profile.stats = readProfileStats(profile.stats);
 	// Your own profile, as the library's owner: Highest rated from the library itself (a new rating
@@ -114,6 +118,13 @@ async function freshProfile(id: string): Promise<Profile> {
 	return profile;
 }
 
+/** No answer this time (null: what was kept stays), or no friend any more (false: what was kept goes, and the page with it). */
+function notHere(problem: { status?: number }, id: string): null | false {
+	if (problem?.status !== 403 && problem?.status !== 404) return null;
+	forgetProfileAnswers(currentProfile(), id);
+	return false;
+}
+
 export const load: PageServerLoad = async ({ params, url }) => {
 	if (!onlineConnected()) error(404, "This Catalog isn't online");
 	// /friends/me: your own (the My profile buttons link here, as they may not know your id yet).
@@ -128,6 +139,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const kept = keptProfileAnswer<Profile>(currentProfile(), params.id);
 	// Your own: the years there's a Wrapped for.
 	const years = wrappedYears().slice(0, 3);
-	if (kept) return { years, profile: kept, fresh: freshProfile(params.id).catch(() => null) };
+	if (kept) return { years, profile: kept, fresh: freshProfile(params.id).catch((problem) => notHere(problem, params.id)) };
 	return { years, profile: await freshProfile(params.id), fresh: null };
 };

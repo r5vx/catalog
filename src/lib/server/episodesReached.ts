@@ -29,6 +29,6 @@ export async function markEpisodesUpTo(entryId: number, season: number, episode:
 	const todo = wanted.filter((w) => !done.has(`${w.season}:${w.episode}`)).slice(-2000);
 	if (!todo.length) return 0;
 	const tmdbId = entry.source === 'tmdb' ? Number(/^tv:(\d+)$/.exec(entry.sourceId ?? '')?.[1] ?? 0) : 0;
-	markEpisodes(entry.title, todo, true, tmdbId, entry.year ? String(entry.year) : '');
+	markEpisodes(entry.title, todo, true, tmdbId, entry.year ? String(entry.year) : '', { season, episode });
 	return todo.length;
 }

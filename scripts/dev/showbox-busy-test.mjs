@@ -175,7 +175,7 @@ async function main() {
 	const data = mkdtempSync(join(work, 'busy-'));
 	const library = join(data, 'library.db');
 	copyFileSync(from, library);
-	const db = new DatabaseSync(library);
+	const db = new DatabaseSync(library, { timeout: 10_000 });
 	db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key LIKE 'febboxMore%' OR key IN ('ownerSessionHash', 'inventoryOn')");
 	db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('febboxToken', 'ui=test')").run();
 	// (Not started anywhere but where the test starts it.)

@@ -21,7 +21,7 @@
 		notes: 'file-text',
 		all: 'layout-grid',
 		browse: 'compass',
-		new: 'calendar',
+		new: 'home',
 		live: 'tv',
 		twitch: 'video',
 		youtube: 'square-play',

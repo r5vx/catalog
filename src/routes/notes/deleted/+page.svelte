@@ -8,46 +8,35 @@
 	import NoteIcon from '$lib/NoteIcon.svelte';
 	import { confirmAction } from '$lib/confirm.svelte';
 	import type { PageData } from './$types';
+	import { shortDate } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
 
 	let { data }: { data: PageData } = $props();
 	const pm = $derived(page.data.altMode);
 
-	/** Gone from this list straight away, before the page reloads. */
-	let done = $state<number[]>([]);
-	const notes = $derived(data.deleted.filter((n) => !done.includes(n.id)));
-	let problem = $state('');
-
-	const when = (iso: string) =>
-		new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	type Deleted = (typeof data.deleted)[number];
+	const notes = $derived(data.deleted);
 
 	function daysLeft(deletedAt: string) {
 		const left = Math.ceil((Date.parse(deletedAt) + data.keepDays * 86_400_000 - Date.now()) / 86_400_000);
 		return left <= 1 ? 'Deleted for good tomorrow' : `${left} days left`;
 	}
 
-	async function act(id: number, action: 'restore' | 'erase') {
-		problem = '';
-		const response = await fetch('/api/notes', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id, action })
-		});
-		if (!response.ok) {
-			problem = response.status === 403 ? 'That page is locked. Open it and enter your PIN first.' : "That didn't work. Try again.";
-			return;
-		}
-		done = [...done, id];
-		invalidateAll();
+	const act = (note: Deleted, action: 'restore' | 'erase') =>
+		save('/api/notes', { id: note.id, action }, 'PATCH', note.locked ? 'That page is locked. Open it and enter your PIN first.' : undefined);
+
+	async function restore(note: Deleted) {
+		if (await act(note, 'restore')) await invalidateAll();
 	}
 
-	async function eraseOne(note: { id: number; title: string }) {
+	async function eraseOne(note: Deleted) {
 		const yes = await confirmAction({ title: `Delete "${note.title}" for good?`, message: "This can't be undone.", confirmLabel: 'Delete forever' });
-		if (yes) act(note.id, 'erase');
+		if (yes && (await act(note, 'erase'))) await invalidateAll();
 	}
 
-	let menu = $state<{ x: number; y: number; note: (typeof data.deleted)[number] } | null>(null);
+	let menu = $state<{ x: number; y: number; note: Deleted } | null>(null);
 
-	function openMenu(e: MouseEvent, note: (typeof data.deleted)[number]) {
+	function openMenu(e: MouseEvent, note: Deleted) {
 		e.preventDefault();
 		menu = { x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 140), note };
 	}
@@ -60,7 +49,10 @@
 			confirmLabel: 'Delete forever'
 		});
 		if (!yes) return;
-		for (const note of notes) await act(note.id, 'erase');
+		let gone = false;
+		// (Locked ones last: why they're still there stays on screen.)
+		for (const note of [...notes].sort((a, b) => Number(a.locked) - Number(b.locked))) if (await act(note, 'erase')) gone = true;
+		if (gone) await invalidateAll();
 	}
 </script>
 
@@ -80,15 +72,12 @@
 	countByCategory={data.countByCategory}
 	total={data.total}
 	noteCount={data.noteCount}
-	watchingCount={data.watchingCount}
 	friendCount={data.friendCount}
 	active="notes"
 	altMode={pm}
 />
 
 <NotesTabs pageCount={data.pageCount} deletedCount={notes.length} tags={data.tags} active="deleted" />
-
-{#if problem}<p class="msg bad" role="alert">{problem}</p>{/if}
 
 {#if notes.length === 0}
 	<div class="empty">
@@ -110,11 +99,11 @@
 						{#if note.locked}<span class="padlock" aria-label="Locked"><NoteIcon name="lock" size={13} /></span>{/if}
 						<span data-no-translate={note.title === 'Untitled' ? undefined : ''}>{note.title}</span>
 					</span>
-					<span class="when faint tabular">Deleted {when(note.deletedAt)} · {daysLeft(note.deletedAt)}</span>
+					<span class="when faint tabular">Deleted {shortDate(note.deletedAt)} · {daysLeft(note.deletedAt)}</span>
 					<span class="preview faint">{note.locked ? 'Locked' : note.text.slice(0, 300) || 'Empty'}</span>
 				</a>
 				<div class="actions">
-					<button type="button" class="btn" onclick={() => act(note.id, 'restore')}>Restore</button>
+					<button type="button" class="btn" onclick={() => restore(note)}>Restore</button>
 					<button type="button" class="btn btn-danger" onclick={() => eraseOne(note)}>Delete forever</button>
 				</div>
 			</li>
@@ -128,7 +117,7 @@
 	<div class="ctx-backdrop" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
 	<div class="ctx-menu" use:fitOnScreen style="left: {menu.x}px; top: {menu.y}px;">
 		<a href="/notes/{note.id}" onclick={() => (menu = null)}>Open</a>
-		<button type="button" onclick={() => { menu = null; act(note.id, 'restore'); }}>Restore</button>
+		<button type="button" onclick={() => { menu = null; restore(note); }}>Restore</button>
 		<hr />
 		<button type="button" class="ctx-danger" onclick={() => { menu = null; eraseOne(note); }}>Delete forever</button>
 	</div>

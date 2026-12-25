@@ -99,7 +99,7 @@ sub onHello(event as Object)
         if answer.data.updating then
             dialog = CreateObject("roSGNode", "StandardMessageDialog")
             dialog.title = loc("Updating Catalog")
-            dialog.message = ["A newer version of this app is being installed from the computer. Catalog reopens by itself in a moment."]
+            dialog.message = [loc("A newer version of this app is being installed from the computer. Catalog reopens by itself in a moment.")]
             m.top.dialog = dialog
             return
         end if
@@ -113,7 +113,7 @@ sub onHello(event as Object)
     m.global.rokuAppHow = how
     dialog = CreateObject("roSGNode", "StandardMessageDialog")
     dialog.title = loc("A new Catalog app for this Roku")
-    dialog.message = ["The computer Catalog runs on has a newer version of this app.", how]
+    dialog.message = [loc("The computer Catalog runs on has a newer version of this app."), how]
     dialog.buttons = ["OK"]
     dialog.observeField("buttonSelected", "onHelloClosed")
     m.helloDialog = dialog

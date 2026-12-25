@@ -1,12 +1,13 @@
 import { json } from '@sveltejs/kit';
-import { cuesOf, planFor, timedBy, toVtt, type Cue, type Timing } from '$lib/server/rokuCaptions';
+import { askAs } from '$lib/server/askAs';
+import { cuesOf, planFor, subtitlesToTry, timedBy, toVtt, type Cue, type SubtitleOption, type Timing } from '$lib/server/rokuCaptions';
+import { rokuSay } from '$lib/server/rokuWords';
 import type { RequestHandler } from './$types';
 
 /**
  * The Roku player's captions (roku/components/PlayerScreen.brs draws them itself), as the Fire TV
  * player has them: every subtitle there is for what's playing to choose from, the one it starts on
- * picked the same way (anime's official English, else English CC, else English), and auto-timing
- * from what the computer heard of this copy.
+ * picked the same way (subtitlesToTry), and auto-timing from what the computer heard of this copy.
  *
  * ?title=&type=&year=&season=&episode=&share= (another source's copy) &fid= (Showbox file)
  *  &copy= (the copy heard: a Showbox file's number or another copy's share key) &lang= (its sound)
@@ -14,18 +15,8 @@ import type { RequestHandler } from './$types';
  * Answers { options: [{ label }], picked, cues: [{ s, e, t }], timing }. While the computer is still
  * hearing it (timing "waiting"), the Roku asks again now and then.
  */
-type Option = { url: string; language: string; fileName: string; default?: boolean; check?: boolean; source?: string };
-
 export const GET: RequestHandler = async ({ url, request }) => {
-	const forward: Record<string, string> = {};
-	for (const name of ['cookie', 'user-agent']) {
-		const value = request.headers.get(name);
-		if (value) forward[name] = value;
-	}
-	const ask = <T>(path: string, init: RequestInit = {}): Promise<T | null> =>
-		fetch(new URL(path, url.origin), { ...init, headers: { ...forward, ...(init.headers as Record<string, string>) }, signal: AbortSignal.timeout(60_000) })
-			.then((r) => (r.ok ? (r.json() as Promise<T>) : null))
-			.catch(() => null);
+	const { ask } = askAs({ request, url });
 	const get = (name: string) => url.searchParams.get(name) ?? '';
 
 	const params = new URLSearchParams();
@@ -33,15 +24,12 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		const value = get(name);
 		if (value && value !== '0') params.set(name, value);
 	}
-	const options = ((await ask<Option[]>(`/api/watch/subtitles?${params}`)) ?? []).filter((s) => !s.check);
-	const english = options.filter((s) => s.language === 'English');
-	// An in-file default can be another language; Roku starts English captions like the web
-	// player does (default English first, then English CC, then any English).
-	const usual = options.indexOf(english.find((s) => s.default) ?? english.find((s) => /\bCC\b|SDH/i.test(s.fileName)) ?? english[0] ?? options.find((s) => s.default) ?? options[0]);
+	const options = ((await ask<SubtitleOption[]>(`/api/watch/subtitles?${params}`)) ?? []).filter((s) => !s.check);
 	const asked = url.searchParams.has('pick') ? Number(get('pick')) : -1;
 	const chosenByHand = asked >= 0 && asked < options.length;
 
-	const labels = options.map((s) => ({ label: `${s.language}${s.source && s.source !== 'OpenSubtitles' ? ` (${s.source})` : ''} · ${s.fileName.replace(/\.(srt|vtt|ass|ssa|sub|txt)$/i, '').slice(0, 60)}` }));
+	const say = await rokuSay();
+	const labels = options.map((s) => ({ label: `${say(s.language)}${s.source && s.source !== 'OpenSubtitles' ? ` (${s.source})` : ''} · ${s.fileName.replace(/\.(srt|vtt|ass|ssa|sub|txt)$/i, '').slice(0, 60)}` }));
 	const answer = (picked: number, cues: Cue[], timing: Timing) => json({ options: labels, picked, cues, timing });
 	if (!options.length) return answer(-1, [], { state: 'off' });
 
@@ -54,9 +42,8 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		return text ? cuesOf(toVtt(text)) : [];
 	};
 
-	// The ones to try, in order: the one asked for (only that), else the usual one, then the next
-	// English ones when auto-timing hears they don't fit (as the Fire TV tries them).
-	const order = chosenByHand ? [asked] : [usual, ...english.map((s) => options.indexOf(s)).filter((i) => i !== usual)].slice(0, 4);
+	// The one asked for (only that), else the ones it starts on, the next when auto-timing hears one doesn't fit.
+	const order = chosenByHand ? [asked] : subtitlesToTry(options).map((s) => options.indexOf(s));
 	const auto = get('auto') !== '0';
 	const copy = get('copy');
 	const fid = Number(get('fid'));
@@ -77,14 +64,12 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		if (!heard && !(fid > 0)) break;
 		// Not heard enough yet to say: these, as they are, until it has.
 		// Heard and complete with no fit is a real "these don't match" answer: try the next
-		// English caption, then report nomatch. Only a missing or partial hearing is "waiting".
+		// one, then report nomatch. Only a missing or partial hearing is "waiting".
 		if (!heard || partial) {
 			waiting = true;
 			if (!heard && fid > 0) {
 				await ask('/api/watch/speech/prepare', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ title: get('title'), type: get('type'), year: get('year'), season: get('season'), episode: get('episode'), fid, lang: language, from: Number(get('from')) || 0 })
+					body: { title: get('title'), type: get('type'), year: get('year'), season: get('season'), episode: get('episode'), fid, lang: language, from: Number(get('from')) || 0 }
 				});
 			}
 			break;

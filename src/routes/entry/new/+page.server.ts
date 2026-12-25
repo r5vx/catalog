@@ -1,8 +1,11 @@
 import { listCategories } from '$lib/server/db/queries';
 import { hasTmdbKey } from '$lib/server/metadata';
+import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => ({
 	categories: listCategories(),
-	tmdbEnabled: hasTmdbKey()
+	tmdbEnabled: hasTmdbKey(),
+	// Someone else's own list: no rewatches kept, and nothing typed in by hand (libraryTable.ts).
+	ownList: currentProfile() !== MAIN_PROFILE
 });

@@ -233,7 +233,7 @@ function whyUnreachable(error: unknown): string {
 	const code = String((error as { code?: string })?.code ?? (error as { cause?: { code?: string } })?.cause?.code ?? (error as { name?: string })?.name ?? '');
 	if (code === 'ECONNREFUSED') return "The Roku turned the connection down. Developer mode may have switched off: turn it on again with the remote, then try.";
 	if (/TIMEOUT|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|TimeoutError/i.test(code)) return "Couldn't reach the Roku. Is it on, and on the same Wi-Fi as this computer?";
-	return `The Roku stopped answering partway (${code || 'no reason given'}). Try again.`;
+	return `The Roku stopped answering partway${code && ` (${code})`}. Try again.`;
 }
 
 /**

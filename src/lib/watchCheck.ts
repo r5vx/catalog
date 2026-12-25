@@ -1,12 +1,3 @@
-import { appleMobile } from './youtubeDevice';
-
-/**
- * The Watch button's check, as it goes: asks the computer every second where each source's
- * check is at (/api/watch/available?now=1), until every source has answered (the button can
- * turn to Watch before that; the row shows which sources have it). `onChange` gets the
- * answer so far (null while checking) and each source's progress. Returns a function that stops
- * asking (for when the page changes).
- */
 /** `skipped`: not asked, or called off, because another source had it. */
 export type SourceCheck = {
 	alfaMaintenance?: boolean;
@@ -21,6 +12,13 @@ export function watchableSource(source: SourceCheck) {
 	return source.state === 'yes' || (source.state === 'listed' && source.name === 'YouTube');
 }
 
+/**
+ * The Watch button's check, as it goes: asks the computer every second where each source's
+ * check is at (/api/watch/available?now=1), until every source has answered (the button can
+ * turn to Watch before that; the row shows which sources have it). `onChange` gets the
+ * answer so far (null while checking) and each source's progress. Returns a function that stops
+ * asking (for when the page changes).
+ */
 export function checkWatchable(
 	params: URLSearchParams,
 	onChange: (available: boolean | null, sources: SourceCheck[], inCinemas: boolean) => void
@@ -32,7 +30,6 @@ export function checkWatchable(
 	const query = new URLSearchParams(params);
 	query.set('now', '1');
 	query.set('opening', '1');
-	if (typeof navigator !== 'undefined' && appleMobile(navigator.userAgent, navigator.maxTouchPoints)) query.set('handoff', '1');
 	const ask = async () => {
 		try {
 			const answer: { available: boolean | null; sources?: SourceCheck[]; inCinemas?: boolean } = await fetch(`/api/watch/available?${query}`).then((r) => r.json());

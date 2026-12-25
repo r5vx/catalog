@@ -27,8 +27,6 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && close()} />
-
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="ctx-backdrop" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }}></div>
 <div class="ctx-menu" use:fitOnScreen role="menu" style="left: {at.x}px; top: {at.y}px;">

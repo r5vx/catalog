@@ -1,24 +1,25 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import { playerPrefs } from '$lib/playerPrefs';
+	import type { TitleDownloads } from '$lib/server/titleDownloads';
 	/**
 	 * Download from a title's page, without opening the player (owner, 2026-11-06): a film, or any
 	 * of a show's seasons, the whole show at once. The computer picks each copy and downloads them
 	 * one after another (src/lib/server/titleDownloads.ts); they're listed in Downloads.
+	 * (Its page shows it once the title is known to be playable, so another title's page starts a new one.)
 	 */
-	let { title, type, year = null, poster = null }: { title: string; type: 'tv' | 'movie'; year?: number | string | null; poster?: string | null } = $props();
+	let { title, type, year = null, tmdb = '', poster = null }: { title: string; type: 'tv' | 'movie'; year?: number | string | null; tmdb?: string; poster?: string | null } = $props();
 
-	type Episode = { season: number; episode: number; name: string | null; can: boolean; already: boolean };
-	type Answer =
-		| { found: false }
-		| { found: true; type: 'movie'; title: string; can: boolean; already: boolean }
-		| { found: true; type: 'tv'; title: string; episodes: Episode[] };
+	type Episode = Extract<TitleDownloads, { type: 'tv' }>['episodes'][number];
+
+	const asked = () => ({ title, type, year: String(year ?? ''), tmdb, dub: playerPrefs.animeAudio === 'English' ? '1' : '' });
 
 	let open = $state(false);
-	let answer = $state<Answer | null>(null);
+	let answer = $state<TitleDownloads | null>(null);
 	let failed = $state(false);
 	let picked = $state<number[]>([]);
 	let height = $state(0);
-	let captions = $state(true);
+	let captions = $state(playerPrefs.captions !== 'off');
 	let busy = $state(false);
 	let done = $state<string | null>(null);
 
@@ -27,15 +28,13 @@
 		done = null;
 		if (answer) return;
 		failed = false;
-		const params = new URLSearchParams({ title, type });
-		if (year) params.set('year', String(year));
-		const got = await fetch(`/api/downloads/title?${params}`)
+		const got: TitleDownloads | null = await fetch(`/api/downloads/title?${new URLSearchParams(asked())}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
 		if (!got) failed = true;
 		answer = got;
 		// A show of one season starts with it picked; with more, nothing is (a whole show by accident is a lot).
-		if (got?.type === 'tv') {
+		if (got?.found && got.type === 'tv') {
 			const ready = seasonsOf(got.episodes).filter((s) => s.fresh > 0);
 			picked = ready.length === 1 ? [ready[0].season] : [];
 		}
@@ -70,7 +69,7 @@
 			count: eps.length,
 			fresh: eps.filter((e) => e.can && !e.already).length,
 			already: eps.filter((e) => e.already).length,
-			showboxOnly: eps.filter((e) => !e.can).length
+			none: eps.filter((e) => !e.can && !e.already).length
 		}));
 	}
 
@@ -94,9 +93,7 @@
 		if (!answer?.found || busy) return;
 		busy = true;
 		const body = {
-			title: answer.title,
-			type,
-			year: year ? String(year) : '',
+			...asked(),
 			poster,
 			height,
 			captions,
@@ -110,8 +107,7 @@
 			done = "Couldn't start the download. Try again in a moment.";
 			return;
 		}
-		const what = answer.type === 'tv' ? (result.added === 1 ? '1 episode' : `${result.added} episodes`) : 'It';
-		done = result.added ? `${what} added to Downloads.` : 'Already in Downloads.';
+		done = !result.added ? 'Already in Downloads.' : answer.type === 'tv' ? `${plural(result.added, 'episode')} added to Downloads.` : 'Added to Downloads.';
 		// Marked as in Downloads now, for the next look.
 		if (answer.type === 'tv') {
 			const added = new Set(body.episodes ?? []);
@@ -141,7 +137,7 @@
 		{:else if failed || !answer?.found}
 			<p class="muted">Nothing to download right now.</p>
 		{:else if answer.type === 'movie' && !answer.can}
-			<p class="muted">Only Showbox has it, and Showbox's copies aren't downloaded (they'd use up Febbox's daily allowance).</p>
+			<p class="muted">No copy to download. Showbox's would use up Febbox's daily allowance.</p>
 		{:else if answer.type === 'movie' && answer.already && !done}
 			<p class="muted">Already in Downloads.</p>
 		{:else if answer.type === 'tv'}
@@ -158,7 +154,7 @@
 						<span>
 							<strong>Season {s.season}</strong>
 							<span class="faint">
-								{plural(s.count, 'episode')}{s.already ? ` · ${s.already} in Downloads` : ''}{s.showboxOnly ? ` · ${s.showboxOnly} only on Showbox` : ''}
+								{plural(s.count, 'episode')}{s.already ? ` · ${s.already} in Downloads` : ''}{s.none ? ` · ${s.none} can't be downloaded` : ''}
 							</span>
 						</span>
 					</label>
@@ -172,7 +168,7 @@
 					<button type="button" role="radio" aria-checked={height === 0} class:on={height === 0} onclick={() => (height = 0)}>Best quality</button>
 					<button type="button" role="radio" aria-checked={height === 720} class:on={height === 720} title="720p where the copy has it" onclick={() => (height = 720)}>Smaller</button>
 				</div>
-				<label class="captions"><input type="checkbox" bind:checked={captions} /> English captions</label>
+				<label class="captions"><input type="checkbox" bind:checked={captions} /> {answer.captions} captions</label>
 			</div>
 		{/if}
 

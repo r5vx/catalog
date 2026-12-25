@@ -8,6 +8,7 @@
 	import { confirmAction } from '$lib/confirm.svelte';
 	import { titleBarBridge } from '$lib/titleBar.svelte';
 	import type { Contents } from '$lib/server/restoreBackup';
+	import { dateAndTime } from '$lib/dates';
 
 	type Found = { pass: string; madeAt: string; inside: Contents; now: Contents };
 
@@ -26,13 +27,13 @@
 			['Notes', inside.notes, now.notes],
 			['Lists', inside.lists, now.lists],
 			['Other profiles', inside.profiles, now.profiles],
-			['Films and episodes with progress', inside.progress, now.progress],
+			['Movies and episodes with progress', inside.progress, now.progress],
 			['Manga being read', inside.manga, now.manga]
 		];
 		return all.filter(([label, there, here]) => label === 'Titles' || there || here);
 	});
 
-	const madeOn = $derived(found?.madeAt ? new Date(found.madeAt).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' }) : '');
+	const madeOn = $derived(found?.madeAt ? dateAndTime(found.madeAt) : '');
 
 	async function ask(method: 'PUT' | 'POST', body: string | File) {
 		const response = await fetch('/api/restore', { method, headers: { 'Content-Type': 'application/json' }, body }).catch(() => null);

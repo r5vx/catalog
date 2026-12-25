@@ -4,22 +4,25 @@
 	import HomeNotifications from '$lib/HomeNotifications.svelte';
 	import WrappedCard from '$lib/WrappedCard.svelte';
 	import BackBar from '$lib/BackBar.svelte';
+	import MyProfileButton from '$lib/MyProfileButton.svelte';
+	import SectionNav from '$lib/SectionNav.svelte';
 	import ContinueCard from '$lib/ContinueCard.svelte';
-	import { playHref } from '$lib/tv/tiles';
+	import MoreButton from '$lib/MoreButton.svelte';
+	import { ContinueCards } from '$lib/continueCards.svelte';
+	import { KeptFromFriends } from '$lib/keptFromFriends.svelte';
+	import { resumeHref } from '$lib/tv/tiles';
 	import { withBack } from '$lib/back';
-	import { hiddenMarks } from '$lib/hiddenTitles';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { fitOnScreen } from '$lib/fitOnScreen';
 	import TabIcon from '$lib/TabIcon.svelte';
 	import MangaCard from '$lib/MangaCard.svelte';
 	import { wording } from '$lib/altText';
-	import type { ContinueItem } from '$lib/server/db/queries';
-	import { onMount, type ComponentProps } from 'svelte';
+	import { onMount, type ComponentProps, untrack } from 'svelte';
 	import type { PageData } from './$types';
-	import { relativeDay } from '$lib/relativeDay';
+	import { daysBetween, relativeDay, shortDay, weekday } from '$lib/dates';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, homeSectionName, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
+	import { saveAndShow } from '$lib/save.svelte';
 
 	let { data }: { data: PageData } = $props();
 
@@ -30,22 +33,10 @@
 	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	let sectionAt = $state<{ x: number; y: number } | null>(null);
 	let sectionItems = $state<MenuItem[]>([]);
-	async function saveHidden(hidden: string[]) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden, home: true }) }).catch(() => {});
-		await invalidateAll();
-	}
-	async function saveHeroMode(mode: HomeHeroMode) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHero: mode }) }).catch(() => {});
-		await invalidateAll();
-	}
-	async function saveHeroSize(size: HomeHeroSize) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeHeroSize: size }) }).catch(() => {});
-		await invalidateAll();
-	}
-	async function saveHomeLogos(show: boolean) {
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: show }) }).catch(() => {});
-		await invalidateAll();
-	}
+	const saveHidden = (hidden: string[]) => saveAndShow('/api/tabs', { hidden, home: true });
+	const saveHeroMode = (homeHero: HomeHeroMode) => saveAndShow('/api/tabs', { homeHero });
+	const saveHeroSize = (homeHeroSize: HomeHeroSize) => saveAndShow('/api/tabs', { homeHeroSize });
+	const saveHomeLogos = (homeLogos: boolean) => saveAndShow('/api/tabs', { homeLogos });
 	function heroMenu(event: MouseEvent, featured?: { key: string; title: string }) {
 		event.preventDefault();
 		sectionItems = [
@@ -82,50 +73,42 @@
 	}
 	const t = (text: string) => wording(page.data.altMode, text);
 
-	let dismissedCw = $state<Set<string>>(new Set());
-	let cwCtx = $state<{ x: number; y: number; item: ContinueItem; href: string } | null>(null);
-	function openCwCtx(e: MouseEvent, item: ContinueItem, href: string) {
-		e.preventDefault();
+	const friends = new KeptFromFriends(() => data.hiddenTokens ?? []);
+	const watching = new ContinueCards(friends);
+	/** A card's own menu, not the one of its row. */
+	function cardMenu(e: MouseEvent, items: MenuItem[]) {
 		e.stopPropagation();
-		cwCtx = { x: e.clientX, y: e.clientY, item, href };
+		sectionItems = items;
+		sectionAt = menuAt(e, items.length);
 	}
-	function closeCwCtx() { cwCtx = null; }
-	async function removeContinue(item: ContinueItem) {
-		dismissedCw = new Set([...dismissedCw, `${item.title}:${item.type}`]);
-		await fetch(`/api/watch/progress?title=${encodeURIComponent(item.title)}&type=${item.type}&hide=1`, { method: 'DELETE' });
-		invalidateAll();
-	}
+	const readingMenu = (e: MouseEvent, { key, title }: { key: string; title: string }, href: string) =>
+		cardMenu(e, [
+			{ label: 'Continue reading', run: () => void goto(href) },
+			friends.line(title),
+			'-',
+			// (Off this row only: it stays in the library with its status and read chapters.)
+			{ label: 'Remove from Continue reading', danger: true, run: () => void saveAndShow('/api/manga/reading', { series: key }, 'DELETE') }
+		]);
 
 	/* ------------------------------------------------------------ dates */
 
-	const asDate = (d: string) => {
-		const [y, m, day] = d.split('-').map(Number);
-		return new Date(y, m - 1, day);
-	};
-	const short = (d: string) => asDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-	const daysFrom = (d: string) => Math.round((asDate(d).getTime() - asDate((data.week?.today ?? '')).getTime()) / 86_400_000);
-	/** On a poster or a list: "Today", "Yesterday", "3 days ago", "In 3 days", "Dec 4" (src/lib/relativeDay.ts). */
+	/** On a poster or a list: "Today", "Yesterday", "3 days ago", "In 3 days", "Dec 4" (src/lib/dates.ts). */
 	const dayName = (d: string) => relativeDay(d, (data.week?.today ?? ''));
 	/** A day of the anime week strip, which shows its date beside it: "Today", "Yesterday", else the weekday. */
 	function stripDay(d: string): string {
-		const n = daysFrom(d);
-		if (n === 0) return 'Today';
-		if (n === -1) return 'Yesterday';
-		return asDate(d).toLocaleDateString('en-US', { weekday: 'long' });
+		const n = daysBetween(data.week?.today ?? '', d);
+		return n === 0 ? 'Today' : n === -1 ? 'Yesterday' : weekday(d);
 	}
 
 	/** The seven days of the week strip, oldest first, ending today. */
 	const days = $derived.by(() => {
-		const out: string[] = [];
-		const startText = data.week?.start ?? data.week?.today ?? '';
-		if (!startText) return out;
-		const start = asDate(startText);
-		for (let i = 0; i < 7; i++) {
-			const d = new Date(start);
-			d.setDate(start.getDate() + i);
-			out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
-		}
-		return out;
+		const start = data.week?.start ?? data.week?.today;
+		if (!start) return [];
+		return Array.from({ length: 7 }, (_, i) => {
+			const day = new Date(`${start}T12:00:00`);
+			day.setDate(day.getDate() + i);
+			return day.toLocaleDateString('en-CA');
+		});
 	});
 
 	/* ------------------------------------------------------------ the hero */
@@ -145,8 +128,8 @@
 	/** The best known of what's new, with a wide picture, taken in turn from each list. */
 	type Slide = ComponentProps<typeof HomeHero>['hero'][number];
 	let hero = $state<Slide[]>([]);
-	let heroBackdrops = $state<Record<string, string | undefined>>(data.initialHeroBackdrops ?? {});
-	let heroLogos = $state<Record<string, string | undefined>>(data.initialHeroLogos ?? {});
+	let heroBackdrops = $state<Record<string, string | undefined>>(untrack(() => data.initialHeroBackdrops ?? {}));
+	let heroLogos = $state<Record<string, string | undefined>>(untrack(() => data.initialHeroLogos ?? {}));
 	let pending = $state(4);
 	onMount(() => {
 		try {
@@ -196,39 +179,6 @@
 		return () => (gone = true);
 	});
 
-	let hiddenTokens = $state<string[]>([]);
-	$effect(() => {
-		hiddenTokens = data.hiddenTokens ?? [];
-	});
-	const isTitleHidden = (title: string) => hiddenMarks(title).some((mark) => hiddenTokens.includes(mark));
-	async function toggleHideFromFriends(title: string) {
-		const hidden = !isTitleHidden(title);
-		const marks = hiddenMarks(title);
-		hiddenTokens = [...hiddenTokens.filter((mark) => !marks.includes(mark)), ...(hidden ? marks : [])];
-		await fetch('/api/online', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'hideTitle', title, hidden })
-		}).catch(() => {});
-	}
-	let readingCtx = $state<{ x: number; y: number; key: string; title: string; href: string } | null>(null);
-	/** Off this row only: it stays in the library with its status and read chapters. */
-	async function removeReading(series: string) {
-		const response = await fetch('/api/manga/reading', {
-			method: 'DELETE',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ series })
-		}).catch(() => null);
-		if (response?.ok) await invalidateAll();
-	}
-	function openReadingCtx(e: MouseEvent, key: string, title: string, href: string) {
-		e.preventDefault();
-		readingCtx = { x: e.clientX, y: e.clientY, key, title, href };
-	}
-	function closeReadingCtx() {
-		readingCtx = null;
-	}
-
 	/** Days opened past their first six. */
 	let openDays = $state<string[]>([]);
 	export const snapshot = {
@@ -262,16 +212,16 @@
 <div class="home-top" oncontextmenu={(e) => { if (e.defaultPrevented) return; heroMenu(e); }}>
 <div class="home-back"><BackBar /></div>
 
-<nav class="home-shortcuts" aria-label="Home shortcuts">
-	<a href="/browse" class="btn action-chip btn-primary" title={t('Browse')}><TabIcon name="browse" /><span>{t('Browse')}</span></a>
-	<a href="/settings" class="btn action-chip" title={t('Settings')}><TabIcon name="settings" /><span>{t('Settings')}</span></a>
-	<a href="/entry/new" class="btn action-chip" title={t('alt:+ Add')}><TabIcon name="add" /><span>{t('alt:Add')}</span></a>
-	<a href={page.data.onlineMe ? '/friends/me' : '/settings/online'} class="btn action-chip" title="My profile"><TabIcon name="profile" /><span>My profile</span></a>
-</nav>
+<!-- As at the top of the library (LibraryHeader): your picture, Add, and every section in a row. -->
+<div class="home-shortcuts">
+	<MyProfileButton />
+	<a href="/entry/new" class="btn action-chip"><TabIcon name="add" />{t('alt:Add')}</a>
+</div>
+<div class="home-sections"><SectionNav /></div>
 
 {#key homeHero + ':' + hiddenHeroKeys.join(',')}
 	<HomeHero {hero} {heroBackdrops} {heroLogos} {homeHeroSize} {homeLogos}
-		pending={pending > 0} action={homeHero === 'comics' ? 'Read' : 'Watch'}
+		pending={pending > 0} action={homeHero === 'comics' ? 'Start reading' : 'Watch'}
 		context={homeHero === 'comics' ? 'Trending now' : ''} onmenu={heroMenu} />
 {/key}
 </div>
@@ -281,13 +231,14 @@
 <HomeNotifications />
 
 {#await data.continueWatching then items}
-	{@const visibleCw = items.filter((item) => !dismissedCw.has(`${item.title}:${item.type}`))}
-	{#if visibleCw.length && !hiddenHome.includes('continue')}
+	{@const cards = watching.left(items)}
+	{#if cards.length && !hiddenHome.includes('continue')}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<section class="block" oncontextmenu={(e) => sectionMenu(e, 'continue')}><h2>Continue watching</h2><div class="continue-list">
-			{#each visibleCw as item (`${item.title}:${item.type}`)}
-				{@const href = withBack(item.href ?? playHref(item.title, item.type, item.releaseYear, item.season, item.episode), '/new')}
-				<ContinueCard {item} {href} oncontextmenu={(e) => openCwCtx(e, item, href)} />
+			{#each cards as item (`${item.title}:${item.type}`)}
+				{@const href = withBack(resumeHref(item), '/new')}
+				{@const menuFor = (e: MouseEvent) => cardMenu(e, watching.menu(item, href))}
+				<div class="has-more" oncontextmenu={menuFor}><ContinueCard {item} {href} /><MoreButton onopen={menuFor} /></div>
 			{/each}
 		</div></section>
 	{/if}
@@ -299,52 +250,18 @@
 	<section class="block" oncontextmenu={(e) => sectionMenu(e, 'reading')}><h2>Continue reading</h2><div class="continue-list">
 		{#each reading as item (item.key)}
 			{@const href = withBack(item.href, '/new')}
+			{@const menuFor = (e: MouseEvent) => readingMenu(e, item, href)}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div oncontextmenu={(e) => openReadingCtx(e, item.key, item.title, href)}>
+			<div class="has-more" oncontextmenu={menuFor}>
 				<MangaCard title={item.title} cover={item.cover} fallbackCover={item.fallbackCover} {href} subtitle={item.subtitle} progress={item.progress} />
+				<MoreButton onopen={menuFor} />
 			</div>
 		{/each}
 	</div></section>
 {/if}
 {/await}
 
-{#if cwCtx}
-	{@const cwHidden = isTitleHidden(cwCtx.item.title)}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="ctx-backdrop" onclick={closeCwCtx} oncontextmenu={(e) => { e.preventDefault(); closeCwCtx(); }}></div>
-	<div class="ctx-menu" use:fitOnScreen style="left: {cwCtx.x}px; top: {cwCtx.y}px;">
-		<button type="button" onclick={() => { goto(cwCtx!.href); closeCwCtx(); }}>Resume</button>
-		{#if cwCtx.item.entryId}
-			<button type="button" onclick={() => { goto(`/entry/${cwCtx!.item.entryId}`); closeCwCtx(); }}>View details</button>
-		{:else}
-			<button type="button" onclick={() => { goto(`/browse?q=${encodeURIComponent(cwCtx!.item.title)}`); closeCwCtx(); }}>View details</button>
-		{/if}
-		<button type="button" onclick={() => { goto(`/browse?q=${encodeURIComponent(cwCtx!.item.title)}`); closeCwCtx(); }}>Search in Browse</button>
-		<button type="button" onclick={() => { toggleHideFromFriends(cwCtx!.item.title); closeCwCtx(); }}>
-			{cwHidden ? 'Show to friends' : 'Hide from friends'}
-		</button>
-		<hr />
-		<button type="button" class="ctx-danger" onclick={() => { removeContinue(cwCtx!.item); closeCwCtx(); }}>Remove from Continue watching</button>
-	</div>
-{/if}
-
-{#if readingCtx}
-	{@const rHidden = isTitleHidden(readingCtx.title)}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="ctx-backdrop" onclick={closeReadingCtx} oncontextmenu={(e) => { e.preventDefault(); closeReadingCtx(); }}></div>
-	<div class="ctx-menu" use:fitOnScreen style="left: {readingCtx.x}px; top: {readingCtx.y}px;">
-		<button type="button" onclick={() => { goto(readingCtx!.href); closeReadingCtx(); }}>Continue reading</button>
-		<button type="button" onclick={() => { toggleHideFromFriends(readingCtx!.title); closeReadingCtx(); }}>
-			{rHidden ? 'Show to friends' : 'Hide from friends'}
-		</button>
-		<hr />
-		<button type="button" class="ctx-danger" onclick={() => { void removeReading(readingCtx!.key); closeReadingCtx(); }}>
-			Remove from Continue reading
-		</button>
-	</div>
-{/if}
-
-{#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your watch list', data.watchList, { what: true, exact: true })}{/if}
+{#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your Want to watch list', data.watchList, { what: true, exact: true })}{/if}
 
 {#snippet failure()}
 	<p class="failure" role="status">Couldn't load. <button type="button" onclick={() => invalidateAll()}>Try again</button></p>
@@ -412,7 +329,7 @@
 				{#each days as d (d)}
 					{@const that = anime.filter((a) => a.date === d)}
 					<div class="day" class:today={d === (data.week?.today ?? '')}>
-						<p class="day-name">{stripDay(d)}<span>{short(d)}</span></p>
+						<p class="day-name">{stripDay(d)}<span>{shortDay(d)}</span></p>
 						{#each openDays.includes(d) ? that : that.slice(0, 6) as item (item.key)}
 							<a class="ep" href={item.href} title={item.title}>
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" />{/if}
@@ -457,7 +374,7 @@
 								{#if item.poster}<img src={item.poster} alt="" loading="lazy" onerror={(event) => {
 									if (item.fallback && event.currentTarget.getAttribute('src') !== item.fallback) event.currentTarget.setAttribute('src', item.fallback);
 								}} />{/if}
-								{#if item.date}<span class="when">{show.exact ? short(item.date) : dayName(item.date)}</span>{/if}
+								{#if item.date}<span class="when">{show.exact ? shortDay(item.date) : dayName(item.date)}</span>{/if}
 								{#if item.owned}<span class="owned">In your library</span>{/if}
 							</span>
 							<strong data-no-translate>{item.title}</strong>
@@ -473,16 +390,20 @@
 
 
 <style>
-	:global(.has-top-nav) .home-back,
-	:global(.has-top-nav) .home-shortcuts {
+	/* The sidebar is only there from 901px; below that (phones, small windows) Home needs its own
+	   way to everywhere else. */
+	.home-back,
+	.home-shortcuts,
+	.home-sections {
 		display: none;
 	}
-	/* The sidebar is only there from 901px; below that (phones, small windows) Home needs its own
-	   shortcuts, or it had no way to anywhere else. */
-	@media (min-width: 901px) {
-		:global(.app.beside-nav) .home-back,
-		:global(.app.beside-nav) .home-shortcuts {
-			display: none;
+	@media (max-width: 900px) {
+		:global(.app:not(.has-top-nav)) .home-back,
+		:global(.app:not(.has-top-nav)) .home-sections {
+			display: block;
+		}
+		:global(.app:not(.has-top-nav)) .home-shortcuts {
+			display: flex;
 		}
 	}
 	.home-top {
@@ -516,22 +437,30 @@
 	@media (max-width: 520px) {
 		:global(.app.beside-nav.wide) .home-top { margin-inline: -14px; }
 	}
-	.home-back { grid-area: 1 / 1 / 2 / -1; }
+	/* (The banner under them goes from edge to edge; these keep the page's own margin.) */
+	.home-back {
+		align-self: center;
+		padding-inline-start: 14px;
+	}
+	.home-back :global(.bar) {
+		margin: 0;
+	}
 	.home-shortcuts {
+		align-items: center;
+		gap: 8px;
+		padding: 10px 14px 10px 0;
+	}
+	.home-shortcuts .btn {
+		height: 38px;
+		box-sizing: border-box;
+		padding: 0 14px;
+		gap: 7px;
+	}
+	.home-sections {
 		grid-area: 2 / 1 / 3 / -1;
-		position: absolute;
-		inset: 12px 12px auto auto;
-		z-index: 1;
-		display: flex;
-		gap: 5px;
+		padding: 0 14px 12px;
 	}
-	.home-shortcuts .btn { min-height: 36px; padding: 5px 10px; font-size: 0.85rem; }
-	@media (max-width: 900px) {
-		.home-back { grid-column: 1; }
-		.home-shortcuts { grid-area: 1 / 2; position: relative; inset: auto; align-self: center; margin-block: 4px 0; }
-		.home-shortcuts .btn { width: 38px; min-height: 38px; padding: 0; }
-		.home-shortcuts .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-	}
+	.continue-list .has-more { position: relative; min-width: 0; }
 	.continue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 20px 16px; }
 	@media (max-width: 560px) { .continue-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; } }
 	.failure { color: var(--ink-soft); }
@@ -816,13 +745,4 @@
 		font-size: 0.7rem;
 		font-weight: 600;
 	}
-
-	@media (max-width: 640px) {
-
-		.update {
-			grid-template-columns: 1fr;
-		}
-	}
-
-
 </style>

@@ -1,5 +1,7 @@
 type Copy = { source?: string; shareKey?: string; burnedIn?: boolean };
 export const youtubeCopy = (f: Copy) => f.shareKey?.startsWith('channel:') === true || /^YouTube(?: ·|$)/.test(f.source ?? '');
+/** Whether a copy may be kept as a file: YouTube, NFB and ARTE only allow watching theirs. */
+export const mayDownload = (f: Copy) => !youtubeCopy(f) && !/^(?:nfb|arte):/.test(f.shareKey ?? '');
 /** Legacy listings and resume records can still contain site-only keys. */
 export function nativeCopy(file: Copy) {
 	return !/^(?:anipm-beta|hydrahd-alfa|hydrahd-hydra1):/.test(file.shareKey ?? '');
@@ -74,9 +76,9 @@ export const UNCONFIRMED_WAIT = 30_000;
 
 export function episodeFailure(ep: { season: number; episode: number }, tried: string[], timedOut: boolean, canOpenYouTube: boolean) {
 	const slot = `S${ep.season}E${ep.episode}`;
-	const reason = timedOut ? `No source answered in time for ${slot}.` : `No playable stream for ${slot}.`;
-	const attempts = tried.length ? ` Tried: ${tried.join(', ')}.` : ' No eligible source on this device.';
-	const action = canOpenYouTube ? ' Open this episode in YouTube from Sources.' : timedOut ? ' Select the episode to retry.' : '';
+	const reason = timedOut ? `No source answered in time for ${slot}.` : `${slot} can't be played right now.`;
+	const attempts = tried.length ? ` Tried: ${tried.join(', ')}.` : ' No source has it for this device.';
+	const action = canOpenYouTube ? ' Open it in YouTube, under Sources.' : timedOut ? ' Pick the episode again to retry.' : '';
 	return reason + attempts + action;
 }
 

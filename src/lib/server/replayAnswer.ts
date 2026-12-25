@@ -1,14 +1,59 @@
 /**
- * What the player gets for a replay (/api/live/replay): its versions that play, named for what
+ * What the player gets for one of the sites' replays (/api/live/replay): its versions that play, named for what
  * they are, and the address of one. Every version is tried at once, and the answer kept 20
  * minutes. A replay none of whose versions play yet is left out of Live TV's lists for an hour
  * (`notReady`): the owner opened Bengals–Ravens hours after it ended and was told it couldn't
  * be played yet, among versions called "Server #1 OK", "Server #3 FM", "Game" and "OK" (2026-10-25).
  * The newest replays are tried ahead, a few at a time, so most never show before they play.
  */
+import { shortDate } from '../dates';
+import { videoFromShare } from '../youtubeDevice';
+import { getWatchProgress, recentReplays, watchedReplay } from './db/queries';
 import { replayById, replayList, replayStream, replayVersions, type Replay } from './sources/replays';
 import { liveHeadersFor } from './relayHosts';
 import { electronFetch } from './electron-fetch';
+
+/**
+ * The official channels' replays: over 124,000, a 28 MB list, read only when Replays or one of them is
+ * asked for. Read together with Live TV's first page, it held that up by about a second (2026-11-29).
+ */
+export const channelReplays = () => import('./sources/publisherReplays');
+
+let warmed = false;
+/** Read a moment after Live TV opens, so Replays opens at once (making the list takes the server half a second). */
+export function warmChannelReplays(): void {
+	if (warmed) return;
+	warmed = true;
+	setTimeout(() => {
+		channelReplays()
+			.then((list) => list.channelReplayFeed())
+			.catch(() => (warmed = false));
+	}, 1500).unref?.();
+}
+
+/**
+ * A replay by its id: one of the sites', or an official channel's ("channel:<video>"). One watched here is still
+ * found when it has left their lists: a game left halfway couldn't be gone on with a week later.
+ */
+export async function findReplay(id: string): Promise<Replay | null> {
+	const video = videoFromShare(id);
+	return (video ? (await channelReplays()).channelReplay(video) : await replayById(id)) ?? watchedReplay(id);
+}
+
+/**
+ * The name a replay goes by here, which its place is kept under: its title. Two games can have the same one (the same
+ * teams twice in a season, "NCAA College Basketball"), and the second then started where the first was left: the one
+ * watched first keeps it, the next has its day or its upload's whole name.
+ */
+export function replayName(replay: Replay): string {
+	const watched = recentReplays();
+	const own = watched.find((r) => r.id === replay.id);
+	if (own) return own.title;
+	// (A place from before this was kept has no id: it's taken for this one's.)
+	const place = getWatchProgress(replay.title, 'replay', 0, 0);
+	const taken = watched.some((r) => r.title === replay.title) || (place?.shareKey && place.shareKey !== replay.id);
+	return taken ? (replay.upload ?? (replay.date ? `${replay.title} (${shortDate(replay.date)})` : replay.title)) : replay.title;
+}
 
 /**
  * Under this many minutes, a version is a condensed game, not the whole one, by sport: the NFL's
@@ -21,7 +66,6 @@ const KEEP_MS = 20 * 60 * 1000;
 const NOT_READY_MS = 60 * 60 * 1000;
 
 export type ReplayAnswer = {
-	replay: Omit<Replay, 'page'>;
 	/** Each version's name, '' for one that doesn't play (the player asks by position). */
 	versions: string[];
 	v?: number;
@@ -31,7 +75,7 @@ export type ReplayAnswer = {
 	error?: string;
 };
 
-const answers = new Map<string, { at: number; body: Promise<ReplayAnswer | null> }>();
+const answers = new Map<string, { at: number; body: Promise<ReplayAnswer> }>();
 const notReady = new Map<string, number>();
 /** Replays found to have only a condensed game so far: its minutes (Live TV's cards say so). */
 const condensedOnly = new Map<string, number>();
@@ -41,30 +85,30 @@ export const replayCondensedOnly = (id: string) => condensedOnly.get(id) ?? null
 /** Whether a replay is known not to play yet (left out of the lists for now). */
 export const replayNotReady = (id: string) => (notReady.get(id) ?? 0) > Date.now();
 
-export function replayAnswer(id: string, asked: number | null): Promise<ReplayAnswer | null> {
-	const key = `${id}|${asked}`;
+/** One version's address (`asked`: which; null: the full game). `fresh`: the one given before has stopped working. */
+export function replayAnswer(replay: Replay, asked: number | null, fresh = false): Promise<ReplayAnswer> {
+	const key = `${replay.id}|${asked}`;
 	const kept = answers.get(key);
-	if (kept && Date.now() - kept.at < KEEP_MS) return kept.body;
-	const body = lookUp(id, asked).catch(() => null);
+	if (kept && !fresh && Date.now() - kept.at < KEEP_MS) return kept.body;
+	const body = lookUp(replay, asked, fresh).catch((): ReplayAnswer => ({ versions: [], error: "This replay can't be found right now." }));
 	answers.set(key, { at: Date.now(), body });
 	// Not playable: asked afresh next time.
-	body.then((answer) => {
-		if (!answer || answer.error) answers.delete(key);
+	void body.then((answer) => {
+		if (answer.error && answers.get(key)?.body === body) answers.delete(key);
 	});
 	return body;
 }
 
-async function lookUp(id: string, asked: number | null): Promise<ReplayAnswer | null> {
-	const replay = await replayById(id);
-	if (!replay) return null;
-	const { page: _page, ...shown } = replay;
+async function lookUp(replay: Replay, asked: number | null, fresh: boolean): Promise<ReplayAnswer> {
+	const { id } = replay;
 	const versions = await replayVersions(replay);
 	// Every version at once: which play, how long, from where.
 	const tried = await Promise.all(
 		versions.map(async (version, at) => {
-			const url = await replayStream(replay, version).catch(() => null);
+			let answered = true;
+			const url = await replayStream(replay, version, fresh).catch(() => ((answered = false), null));
 			const minutes = url ? await lengthOf(url) : null;
-			return { at, url, minutes };
+			return { at, url, minutes, answered };
 		})
 	);
 	const seen = new Set<string>();
@@ -83,9 +127,10 @@ async function lookUp(id: string, asked: number | null): Promise<ReplayAnswer | 
 		return `${what} · ${siteOf(t.url!)}`;
 	});
 	if (!playable.length) {
+		// (A site that didn't answer just now says nothing about the video: that hid the newest games for an hour.)
+		if (!tried.every((t) => t.answered)) return { versions: names, error: "This replay can't be played right now." };
 		notReady.set(id, Date.now() + NOT_READY_MS);
 		return {
-			replay: shown,
 			versions: names,
 			error: versions.length ? "This replay can't be played yet. A game only hours old is often still being prepared: try again later." : 'This replay has no video on its page.'
 		};
@@ -98,7 +143,7 @@ async function lookUp(id: string, asked: number | null): Promise<ReplayAnswer | 
 		if (condensed !== null) condensedOnly.set(id, condensed);
 		else condensedOnly.delete(id);
 	}
-	return { replay: shown, versions: names, v: pick.at, url: pick.url!, condensed };
+	return { versions: names, v: pick.at, url: pick.url!, condensed };
 }
 
 /** The video a relay address is for, without what changes between asks (signatures). */
@@ -144,11 +189,20 @@ async function textOf(url: URL, headers = liveHeadersFor(url)): Promise<string> 
 
 /**
  * The newest replays (under a day old, the ones that may not play yet) tried ahead, three at a
- * time and at most twelve a round, so Live TV only lists the ones that play.
+ * time and at most twelve a round, so Live TV only lists the ones that play: ones never tried first, so
+ * a dozen that aren't up yet don't hold the others back. One that had only a condensed game is looked at
+ * again after an hour: its card said "Condensed" until Catalog closed.
  */
 export async function checkNewReplays(): Promise<void> {
 	const list = await replayList().catch(() => []);
 	const yesterday = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString().slice(0, 10);
-	const fresh = list.filter((r) => r.date && r.date >= yesterday && !answers.has(`${r.id}|null`)).slice(0, 12);
-	for (let i = 0; i < fresh.length; i += 3) await Promise.all(fresh.slice(i, i + 3).map((r) => replayAnswer(r.id, null)));
+	const due = (id: string) => {
+		const tried = answers.get(`${id}|null`)?.at;
+		return !tried || (condensedOnly.has(id) && Date.now() - tried > NOT_READY_MS);
+	};
+	const newest = list
+		.filter((r) => r.date >= yesterday && due(r.id))
+		.sort((a, b) => Number(replayNotReady(a.id)) - Number(replayNotReady(b.id)))
+		.slice(0, 12);
+	for (let i = 0; i < newest.length; i += 3) await Promise.all(newest.slice(i, i + 3).map((r) => replayAnswer(r, null)));
 }

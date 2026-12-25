@@ -82,7 +82,8 @@ async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending
 			href: `/person/${p.id}`,
 			name: p.name,
 			photo: p.photo,
-			subtitle: `${p.count} ${p.count === 1 ? 'title' : 'titles'} in library${p.sample ? ` · ${p.sample}` : ''}`,
+			subtitle: `${p.count} ${p.count === 1 ? 'title' : 'titles'} in library`,
+			known: p.sample,
 			inLibrary: true
 		})),
 		...tmdbPeople
@@ -92,7 +93,8 @@ async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending
 				href: `/person/${p.sourceId}?name=${encodeURIComponent(p.name)}${p.photo ? `&photo=${encodeURIComponent(p.photo)}` : ''}`,
 				name: p.name,
 				photo: p.photo,
-				subtitle: [p.department, p.knownFor].filter(Boolean).join(' · '),
+				subtitle: p.department,
+				known: p.knownFor,
 				inLibrary: false
 			}))
 	];

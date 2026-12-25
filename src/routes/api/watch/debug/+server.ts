@@ -1,10 +1,18 @@
-import { json } from '@sveltejs/kit';
+import { error, json } from '@sveltejs/kit';
 import { electronFetch, electronSyncCookies, electronDebugCookies } from '$lib/server/electron-fetch';
 import { readSettings } from '$lib/server/settings';
 import { getStreamUrl, invalidateStreamCache } from '$lib/server/showbox';
+import { onThisComputer } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async ({ url }) => {
+/**
+ * How Febbox answers this Catalog, for finding out why it doesn't play. It works without the PIN, so only on the
+ * computer Catalog runs on, and it never says any of the sign-in itself: until 2026-12-23 anyone on the Wi-Fi
+ * could read the first 120 characters of it here, and what Febbox says about the account.
+ */
+export const GET: RequestHandler = async ({ url, request, getClientAddress }) => {
+	if (!onThisComputer({ request, getClientAddress })) error(403, 'Only from the computer Catalog runs on');
+
 	const { febboxToken } = readSettings();
 	const fid = Number(url.searchParams.get('fid')) || 0;
 	const shareKey = url.searchParams.get('share_key') || '';
@@ -12,7 +20,6 @@ export const GET: RequestHandler = async ({ url }) => {
 	const info: Record<string, unknown> = {
 		hasToken: Boolean(febboxToken),
 		tokenLength: febboxToken?.length ?? 0,
-		tokenPreview: febboxToken ? febboxToken.slice(0, 120) + '...' : '(none)',
 		inElectron: typeof process.send === 'function'
 	};
 
@@ -26,8 +33,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const cookieSync = await electronSyncCookies();
 	info.syncToken = {
 		error: cookieSync.error || null,
-		length: cookieSync.token?.length ?? 0,
-		preview: cookieSync.token ? cookieSync.token.slice(0, 120) + '...' : '(none)'
+		length: cookieSync.token?.length ?? 0
 	};
 
 	const testFid = fid || 2605967;

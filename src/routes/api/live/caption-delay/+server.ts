@@ -9,7 +9,7 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = ({ url, request, getClientAddress }) => {
 	if (url.searchParams.has('work')) {
-		if (!computer(request, getClientAddress)) return error(403, 'Only the computer Catalog runs on');
+		if (!onThisComputer({ request, getClientAddress })) return error(403, 'Only the computer Catalog runs on');
 		return json({ channels: captionChannels() });
 	}
 	const channel = Number(url.searchParams.get('ch'));
@@ -19,17 +19,9 @@ export const GET: RequestHandler = ({ url, request, getClientAddress }) => {
 
 /** The hidden page's answer for a channel: { ch, lag, matches }. */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
-	if (!computer(request, getClientAddress)) return error(403, 'Only the computer Catalog runs on');
+	if (!onThisComputer({ request, getClientAddress })) return error(403, 'Only the computer Catalog runs on');
 	const { ch, lag, matches } = (await request.json().catch(() => ({}))) as { ch?: number; lag?: number; matches?: number };
 	if (!Number.isInteger(ch) || typeof lag !== 'number') return error(400, 'What was found?');
 	noteCaptionLag(ch!, lag, Number(matches) || 0);
 	return json({ ok: true });
 };
-
-function computer(request: Request, getClientAddress: () => string) {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	return onThisComputer(request.headers, address);
-}

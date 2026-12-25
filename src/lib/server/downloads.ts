@@ -22,7 +22,9 @@ import muxjs from 'mux.js';
 import { dataDir } from './db';
 import { addDownload, deleteDownloadRow, findDownload, getDownload, listDownloads, updateDownload, type DownloadRow } from './db/queries';
 import { streamLink } from './streamLink';
-import { replayAnswer } from './replayAnswer';
+import { findReplay, replayAnswer } from './replayAnswer';
+import { languageNameOf } from '$lib/i18n/languages';
+import { fetchCaptions, type CaptionsAsk } from './downloadCaptions';
 import { ownFetch } from './ownFetch';
 import { flattenToMp4, type Series } from './mp4Flatten';
 import { readOpening } from './readOpening';
@@ -49,12 +51,12 @@ export type DownloadAsk = {
 	replayVersion: number | null;
 	/** The picture's height wanted (0: the best there is). */
 	height: number;
-	/** The sound track: its language and name, "ja|Japanese" ('' for the default). */
+	/** The sound track: its language and name, "ja|Japanese", or only the language, "Japanese|" ('' for the default). */
 	audio: string;
 	/** The subtitles showing, as SRT, timed to the video. */
 	subtitles: string | null;
-	/** From a title's page (titleDownloads.ts): English captions fetched when its turn comes. */
-	wantsCaptions?: boolean;
+	/** From a title's page (titleDownloads.ts): captions fetched when its turn comes. */
+	captions?: CaptionsAsk | null;
 	/** Its size, as the player worked it out (bytes; 0 if not known). */
 	estimate: number;
 };
@@ -67,7 +69,7 @@ export const subtitlesOf = (id: number) => join(folderOf(id), 'subtitles.srt');
 export function startDownload(ask: DownloadAsk): { id: number; already: boolean } {
 	const known = findDownload(ask.kind, ask.title, ask.year, ask.season, ask.episode, ask.replayId);
 	if (known) return { id: known.id, already: true };
-	const id = addDownload({ ...ask, hasSubtitles: Boolean(ask.subtitles || ask.wantsCaptions) });
+	const id = addDownload({ ...ask, hasSubtitles: Boolean(ask.subtitles || ask.captions), captions: ask.captions ? JSON.stringify(ask.captions) : '' });
 	mkdirSync(folderOf(id), { recursive: true });
 	if (ask.subtitles) writeFileSync(subtitlesOf(id), ask.subtitles);
 	queue();
@@ -213,8 +215,8 @@ async function playlistText(resp: Response): Promise<string | null> {
 async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): Promise<Plan> {
 	let address = '';
 	if (row.kind === 'replay') {
-		const answer = await replayAnswer(row.replayId ?? '', row.replayVersion);
-		address = answer?.url ?? '';
+		const replay = await findReplay(row.replayId ?? '');
+		address = (replay && (await replayAnswer(replay, row.replayVersion, fresh)).url) || '';
 	} else address = (await streamLink(row.shareKey ?? '', Number(row.fid), fresh)).url;
 	if (!address) throw new Error("The video can't be found right now");
 
@@ -262,7 +264,9 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 	const group = audios.filter((a) => a.group === variant.audio);
 	if (variant.audio && group.length) {
 		const [lang, name] = row.audio.split('|');
-		const pick = group.find((a) => a.lang === lang && a.name === name) ?? group.find((a) => lang && a.lang === lang) ?? group.find((a) => a.isDefault) ?? group[0];
+		const spoken = (a: (typeof group)[number]) => languageNameOf(a.lang) || languageNameOf(a.name);
+		const pick = group.find((a) => a.lang === lang && a.name === name) ?? group.find((a) => lang && a.lang === lang) ??
+			group.find((a) => lang && spoken(a) === languageNameOf(lang)) ?? group.find((a) => a.isDefault) ?? group[0];
 		audio = mediaPlaylist(await (await get(pick.url, signal)).text(), pick.url);
 	}
 	return { plain: null, video, audio, duration: video.duration };
@@ -308,8 +312,8 @@ async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
 	}
 	updateDownload(row.id, { state: 'downloading', error: null });
 	const progress = running!.progress;
-	// Asked from a title's page with captions: English ones fetched now (one per download, as each
-	// one's turn comes; not all at once). None found: it goes without.
+	// Asked from a title's page with captions: fetched now (one per download, as each one's turn
+	// comes; not all at once). None found: it goes without.
 	if (row.hasSubtitles && !existsSync(subtitlesOf(row.id))) {
 		const text = await fetchCaptions(row).catch(() => null);
 		if (text) writeFileSync(subtitlesOf(row.id), text);
@@ -480,38 +484,5 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 	updateDownload(row.id, { state: 'done', bytes: total, finished: true });
 }
 
-/** Re-exported for the API, so it has one place to read downloads from. */
-/**
- * English captions for a download asked from a title's page, as the player finds them (its
- * subtitle list, then the file): the first English one that isn't signs-only. Not timed yet;
- * playing the download times them to its sound.
- */
-async function fetchCaptions(row: DownloadRow): Promise<string | null> {
-	const params = new URLSearchParams({ title: row.title, type: row.kind === 'episode' ? 'tv' : 'movie' });
-	if (row.kind === 'episode') {
-		params.set('season', String(row.season));
-		params.set('episode', String(row.episode));
-	}
-	if (row.year) params.set('year', row.year);
-	if (row.shareKey) params.set('share', row.shareKey);
-	const list = (await ownFetch(`/api/watch/subtitles?${params}`)
-		.then((r) => (r.ok ? r.json() : []))
-		.catch(() => [])) as { url: string; lang: string; language: string; fileName: string }[];
-	const english = list.filter((s) => (/^en/i.test(s.lang) || /^english/i.test(s.language)) && !/\b(signs?|forced)\b/i.test(`${s.language} ${s.fileName}`));
-	// A couple tried at most (an empty or broken file goes to the next).
-	for (const sub of english.slice(0, 2)) {
-		const ask = new URLSearchParams({ url: sub.url, show: row.title, lang: sub.lang });
-		if (row.kind === 'episode') {
-			ask.set('season', String(row.season));
-			ask.set('episode', String(row.episode));
-		}
-		const answer = await ownFetch(`/api/watch/subtitle-content?${ask}`)
-			.then((r) => (r.ok ? r.json() : null))
-			.catch(() => null);
-		const content = typeof answer?.content === 'string' ? answer.content : '';
-		if (/-->/.test(content)) return content;
-	}
-	return null;
-}
-
+/** For the API, so it has one place to read downloads from. */
 export { getDownload, listDownloads };

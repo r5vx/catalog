@@ -23,7 +23,9 @@
 import { caughtUpChecked, caughtUpWaiting, newEpisodesFound, type CaughtUp } from './db/queries';
 import { downloadCopyAhead } from './downloadAheadAsk';
 import { downloadKindOf, piecesHeld } from './episodeDownloads';
-import { pickFile, PREFERRED_QUALITY } from '$lib/watch';
+import { bestCopy } from '$lib/copyChoice';
+import { choosingFor, lastCopyOf } from './likelyCopy';
+import type { FileOption } from './showbox';
 import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet } from './metadata/tmdb';
 import { noAnswerSince } from './noAnswer';
@@ -42,10 +44,8 @@ const SPACING_MS = 20_000;
 /** TMDB not answering (a laptop opened before its Wi-Fi is up): the round stops there, and starts again after this. */
 const NO_ANSWER_WAIT = 15 * 60 * 1000;
 
-
-type ListedFile = { fid: number; quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; shareKey?: string };
-type Listed = { season: number; episode: number; available?: boolean; files?: ListedFile[] };
-type Spot = { season: number; episode: number; files?: ListedFile[] };
+type Listed = { season: number; episode: number; available?: boolean; files?: FileOption[] };
+type Spot = { season: number; episode: number; files?: FileOption[] };
 
 /** A new episode stays on this computer this long if nobody plays it (then it plays the usual way). */
 const KEEP_NEW = 8 * DAY;
@@ -89,9 +89,10 @@ async function getReady(title: string, year: string, spot: Spot): Promise<void> 
 	const key = keyOf(title, year, spot);
 	if (!wantsFetching(key)) return;
 	const files = spot.files ?? [];
-	const file = pickFile(files, PREFERRED_QUALITY);
+	const how = await choosingFor(title, 'tv', year, { last: lastCopyOf(title, year, 0, false) });
+	const file = bestCopy(files, how(files));
 	// Showbox's copy is the one that will play, or a source's that sends its video fast: nothing to fetch.
-	const slow = (f: ListedFile) => Boolean(f.shareKey && ['vidrift', 'movy'].includes(downloadKindOf(f.shareKey) ?? ''));
+	const slow = (f: FileOption) => Boolean(f.shareKey && ['vidrift', 'movy'].includes(downloadKindOf(f.shareKey) ?? ''));
 	if (!file || !slow(file)) return;
 	pending.set(key, { title, year, spot });
 	readyTries.set(key, (readyTries.get(key) ?? 0) + 1);

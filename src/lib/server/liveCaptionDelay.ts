@@ -63,8 +63,9 @@ export function noteCaptionLag(channel: number, lag: number, matches: number) {
 	// Kept once it rests on enough words (a rough first answer isn't).
 	if (matches >= 15) {
 		const lags = keptLags();
-		if (lags[String(channel)] !== lag) {
-			lags[String(channel)] = Math.round(lag * 100) / 100;
+		const rounded = Math.round(lag * 100) / 100;
+		if (lags[String(channel)] !== rounded) {
+			lags[String(channel)] = rounded;
 			try {
 				saveOrderCache(KEPT, lags, Date.now());
 			} catch {}

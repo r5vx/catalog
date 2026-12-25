@@ -3,6 +3,7 @@ import { appLookFor, cloud, disconnectOnline, forgetOnlineAccount, forgetProfile
 import { libraryProfiles, setLibraryProfile, syncLibrary } from '$lib/server/librarySync';
 import { currentProfile } from '$lib/server/profile';
 import { withNicknames } from '$lib/server/friendNicknames';
+import { noteSongs } from '$lib/server/profileSongs';
 import type { RequestHandler } from './$types';
 
 /**
@@ -77,7 +78,11 @@ const pass: RequestHandler = async ({ request, params, url }) => {
 	// Kept, so the Friends page can show them at once next time it opens.
 	if (request.method === 'GET' && (path === 'friends' || path === 'activity')) keepFriendsAnswer(profile, path, data);
 	// Who this profile is online, for the My profile button (a new name or picture shows there at once).
-	if (path === 'friends' && request.method === 'GET') keepMe(profile, (answer.data as { me?: unknown })?.me);
+	if (path === 'friends' && request.method === 'GET') {
+		keepMe(profile, (answer.data as { me?: unknown })?.me);
+		noteSongs(profile, { friends: (answer.data as { friends?: [] })?.friends ?? [] });
+	}
+	if (path === 'profile') noteSongs(profile, { mine: body });
 	if (path === 'me') keepMe(profile, (answer.data as { account?: unknown })?.account);
 	// A change (profile, privacy, friends): profile pages are asked afresh, not shown from what was kept.
 	if (request.method !== 'GET') forgetProfileAnswers(profile);

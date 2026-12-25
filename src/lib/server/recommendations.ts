@@ -28,10 +28,11 @@ import { isWatched } from '$lib/constants';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmdbGet, ADULT_TOPICS, browseShowsAdult } from './metadata/tmdb';
-import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
-import { entryIdForSource, findEntryByTitle, findEntryByTmdb, getEntry, getOrderCache, saveOrderCache, savedAnimeRoots } from './db/queries';
-import { sameShowByName } from './metadata/franchise';
+import { askAniList } from './metadata/anilistNodes';
+import { getOrderCache, saveOrderCache } from './db/queries';
+import { libraryFinder } from './ownTitle';
 import { currentProfile, MAIN_PROFILE } from './profile';
+import { sameShowByName } from './metadata/franchise';
 
 export type Suggestion = {
 	source: 'tmdb' | 'anilist';
@@ -360,8 +361,6 @@ async function forTmdb(type: 'movie' | 'tv', id: number): Promise<Suggestion[]> 
 
 /* ------------------------------------------------ AniList */
 
-const ANILIST = 'https://graphql.anilist.co';
-
 type AniNode = {
 	id: number;
 	title: { romaji: string | null; english: string | null };
@@ -371,26 +370,6 @@ type AniNode = {
 	isAdult?: boolean;
 	genres?: string[];
 };
-
-async function anilist<T>(query: string, variables: Record<string, unknown>): Promise<T | null> {
-	if (anilistResting()) return null;
-	try {
-		const resp = await fetch(ANILIST, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query, variables }),
-			signal: AbortSignal.timeout(10000)
-		});
-		if (resp.status === 429) {
-			anilistSaidWait(resp);
-			return null;
-		}
-		if (!resp.ok) return null;
-		return ((await resp.json()) as { data?: T }).data ?? null;
-	} catch {
-		return null;
-	}
-}
 
 const RECOMMENDED = `query ($id: Int, $search: String) {
   Media(id: $id, search: $search, type: ANIME) {
@@ -408,7 +387,7 @@ async function forAnime(by: { id?: number; search?: string }): Promise<Suggestio
 	type Answer = {
 		Media: { title: AniNode['title']; recommendations: { nodes: { rating: number; mediaRecommendation: AniNode | null }[] } } | null;
 	};
-	const data = await anilist<Answer>(RECOMMENDED, by);
+	const data = await askAniList<Answer>(RECOMMENDED, by);
 	if (!data?.Media) return null;
 	const namesOf = (m: { title: AniNode['title'] }) => [m.title.english, m.title.romaji].filter((t): t is string => Boolean(t));
 	const sameShow = (a: { title: AniNode['title'] }, b: { title: AniNode['title'] }) =>
@@ -438,48 +417,11 @@ async function forAnime(by: { id?: number; search?: string }): Promise<Suggestio
 
 /* ------------------------------------------------ altogether */
 
-/** A show's name without its season ("Frieren … Season 2" → "Frieren …"), to find it in the library by name. */
-const showName = (title: string) =>
-	title.replace(/[\s:,-]*(?:season\s*\d+|\d+(?:st|nd|rd|th)\s+season|part\s*\d+|cour\s*\d+|\b(?:ii|iii|iv|v))\s*$/i, '').trim();
-
-/**
- * It in the library: by its own id, by the show an anime season belongs to (the library keeps
- * one card per show, under its first season's id), else by name — the only way for a family
- * member's profile, and for an anime the library has under TMDB.
- */
-function inLibrary(s: Suggestion): { status: string; entryId?: number } | null {
-	if (currentProfile() === MAIN_PROFILE) {
-		const ids = [s.sourceId];
-		if (s.source === 'anilist') {
-			const root = savedAnimeRoots([Number(s.sourceId)]).get(Number(s.sourceId));
-			if (root) ids.push(String(root));
-		}
-		for (const id of ids) {
-			const entryId = entryIdForSource(s.source, id);
-			const entry = entryId !== null ? getEntry(entryId) : null;
-			if (entry && entryId !== null) return { status: entry.status, entryId };
-		}
-	}
-	const named = s.source === 'tmdb' ? sameOnTmdb(s) : (findEntryByTitle(s.title) ?? (showName(s.title) !== s.title ? findEntryByTitle(showName(s.title)) : null));
-	if (!named) return null;
-	return currentProfile() === MAIN_PROFILE ? { status: named.status, entryId: named.id } : { status: named.status };
-}
-
-/** A TMDB title by its number, or its name and year: the 2019 Lion King isn't the 1994 one you've seen. */
-function sameOnTmdb({ title, sourceId, year }: Suggestion) {
-	const [kind, id] = sourceId.split(':');
-	const type = kind === 'movie' ? 'movie' : 'tv';
-	return findEntryByTmdb(type, Number(id)) ?? (year ? findEntryByTitle(title, String(year), type) : null);
-}
-
-function marked(s: Suggestion): Suggestion {
-	const mine = inLibrary(s);
-	if (!mine) return s;
-	return {
-		...s,
-		...(mine.entryId ? { entryId: mine.entryId } : {}),
-		...(isWatched(mine.status) ? { watched: true } : mine.status === 'watching' ? { watching: true } : {})
-	};
+/** With whether it's in the library of whoever is watching, and seen. */
+function marked(s: Suggestion, find: ReturnType<typeof libraryFinder>): Suggestion {
+	const mine = find(s);
+	// On a family profile, /entry/<id> redirects back to the title page: only the owner has real library entries.
+	return mine ? { ...s, ...(currentProfile() === MAIN_PROFILE ? { entryId: mine.id } : {}), ...(isWatched(mine.status) ? { watched: true } : mine.status === 'watching' ? { watching: true } : {}) } : s;
 }
 
 const working = new Map<string, Promise<Suggestion[] | null>>();
@@ -545,6 +487,7 @@ export async function moreLikeThis(source: string, sourceId: string, title = '')
 	}
 
 	const seen = new Set<string>();
+	const find = libraryFinder();
 	return (list ?? [])
 		.filter((s) => {
 			const id = `${s.source}|${s.sourceId}`;
@@ -553,5 +496,5 @@ export async function moreLikeThis(source: string, sourceId: string, title = '')
 			return true;
 		})
 		.slice(0, SHOWN + EXTRA)
-		.map((s, i) => marked({ ...s, ...(i >= SHOWN ? { more: true } : {}) }));
+		.map((s, i) => marked({ ...s, ...(i >= SHOWN ? { more: true } : {}) }, find));
 }

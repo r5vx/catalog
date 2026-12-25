@@ -4,7 +4,9 @@
  */
 import { runtime } from '$lib/constants';
 import { translateLine } from '$lib/i18n/translate';
-import { monthName, shortDay, spread, type Wrapped, type WrappedTitle } from '$lib/wrapped';
+import { shortDay } from '$lib/dates';
+import { saveFile } from '$lib/saveFile';
+import { monthName, spread, type Wrapped, type WrappedTitle } from '$lib/wrapped';
 
 const WIDTH = 1080;
 const HEIGHT = 1350;
@@ -193,9 +195,5 @@ export async function saveCard(canvas: HTMLCanvasElement, name: string): Promise
 		await navigator.share({ files: [file] }).catch(() => {});
 		return;
 	}
-	const link = document.createElement('a');
-	link.href = URL.createObjectURL(blob);
-	link.download = name;
-	link.click();
-	setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+	saveFile(file, name);
 }

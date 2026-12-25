@@ -1,19 +1,16 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
-	import { readableLogo } from '$lib/readableLogo';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
 	import AddToList from '$lib/AddToList.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
-	import PosterPlaceholder from '$lib/PosterPlaceholder.svelte';
-	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
+	import TitleMasthead from '$lib/TitleMasthead.svelte';
+	import { TitleCheck } from '$lib/titleCheck.svelte';
 	import { watchTypeOf } from '$lib/watchType';
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
-	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { TITLE_BACKDROP_SIZES } from '$lib/homeSections';
 	import BackBar from '$lib/BackBar.svelte';
 	import EntryForm from '$lib/EntryForm.svelte';
 	import QuickEdit from '$lib/QuickEdit.svelte';
@@ -27,11 +24,10 @@
 	import EpisodePicker from '$lib/EpisodePicker.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
 	import EpisodeRatings from '$lib/EpisodeRatings.svelte';
-	import Fold from '$lib/Fold.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
-	import { progressSummary } from '$lib/progress';
+	import { whenText } from '$lib/airs';
 	import { money } from '$lib/format';
-	import { fullDate } from '$lib/airs';
+	import { fullDate, shortDate } from '$lib/dates';
 	import { p } from '$lib/altText';
 	import { mangaHref } from '$lib/manga';
 	import { withBack } from '$lib/back';
@@ -40,6 +36,8 @@
 	import type { PageData, ActionData } from './$types';
 	import { warmUpTitle, warmWhenResting } from '$lib/watch';
 	import MovieOptions from '$lib/MovieOptions.svelte';
+	import { awardsLine } from '$lib/awards';
+	import { hideFromFriends, save } from '$lib/save.svelte';
 
 	// The lookup and the video link start half a second after the check says it can be
 	// watched (flicking straight past a page starts nothing), or when the pointer rests on Watch.
@@ -53,15 +51,6 @@
 
 	let busyKey = $state<string | null>(null);
 
-	onMount(() => {
-		if (page.url.searchParams.get('edit') === '1') {
-			const el = document.querySelector<HTMLElement>('.editor-card');
-			if (el) {
-				requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth' }));
-			}
-		}
-	});
-
 	// The saved details show first; when the check meanwhile finds the entry pointed at the wrong
 	// title and fixes it, the page reloads its details once (the check isn't repeated).
 	$effect(() => {
@@ -73,28 +62,41 @@
 
 	/** What's been changed at the top of the page since it loaded (QuickEdit saves it at once). */
 	let changed = $state<Partial<typeof data.entry>>({});
+	/** The editor, further down the page: Edit entry opens it, and Edit in a card's menu (?edit=1). */
+	let editingEntry = $state(false);
+	let editor = $state<HTMLElement>();
 	let changedFor = 0;
 	$effect.pre(() => {
 		// Another title's page: nothing changed on it yet.
 		if (data.entry.id !== changedFor) {
 			changedFor = data.entry.id;
 			changed = {};
+			editingEntry = untrack(() => page.url.searchParams.get('edit') === '1');
 		}
 	});
+	$effect(() => {
+		const card = editor;
+		if (!card) return;
+		// (A frame later: a page just opened is put back at its top first. And in one step there, as what's
+		// above it is still coming in.)
+		requestAnimationFrame(() => card.scrollIntoView({ behavior: page.url.searchParams.get('edit') === '1' ? 'instant' : 'smooth' }));
+	});
 	const entry = $derived({ ...data.entry, ...changed });
+	/** Its page on anyone's Catalog: there, this entry's own number is another title's. One typed in by hand is looked for by name. */
+	const forFriends = $derived(entry.source && entry.sourceId ? `/title/${entry.source}/${entry.sourceId}` : `/browse?q=${encodeURIComponent(entry.title)}`);
 
 	/** "Not finished", said beside the episodes: the status at the top is drawn again as Watching. */
 	let quickAgain = $state(0);
 	async function notFinished() {
-		const saved = await fetch('/api/entries', {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ id: data.entry.id, action: 'set', fields: { status: 'watching' } })
-		})
-			.then((r) => (r.ok ? r.json() : null))
-			.catch(() => null);
+		const saved = await save<{ startedOn?: string | null; finishedOn?: string | null }>('/api/entries', { id: data.entry.id, action: 'set', fields: { status: 'watching' } }, 'PATCH');
 		if (!saved) return;
 		changed = { ...changed, status: 'watching', startedOn: saved.startedOn ?? null, finishedOn: saved.finishedOn ?? null };
+		quickAgain++;
+	}
+
+	/** An episode further on than "reached" was ticked in the episode list. */
+	function reached(lastSeason: number, lastEpisode: number) {
+		changed = { ...changed, lastSeason, lastEpisode };
 		quickAgain++;
 	}
 
@@ -103,8 +105,6 @@
 	);
 
 	const watchType = $derived(watchTypeOf({ categorySlug: category?.slug, sourceId: entry.sourceId, episodesTotal: entry.episodesTotal }));
-	// (Its own copy of the title, so a click below doesn't ask again whether it can be watched.)
-	const checkKey = $derived(`${data.entry.title}|${watchType}|${data.entry.year ?? ''}`);
 	const watchTmdb = $derived(entry.source === 'tmdb' && entry.sourceId ? entry.sourceId : undefined);
 	const watchHref = $derived(
 		`/watch?title=${encodeURIComponent(entry.title)}&type=${watchType}${entry.year ? `&year=${entry.year}` : ''}${watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1`
@@ -112,64 +112,26 @@
 	// What the checks below need, as plain values: `entry` is made again by every click in
 	// QuickEdit, and an effect reading it would run again each time (the Watch and Download
 	// buttons flashed back to "Checking availability…"). A value that's the same wakes nothing.
-	const tmdbId = $derived(entry.source === 'tmdb' && entry.sourceId ? entry.sourceId : '');
 	const entryTitle = $derived(entry.title);
 	const entryYear = $derived(entry.year);
 
-	// Asked once the page shows, as on a title's page from Browse, so Watch only shows when
-	// there's something to play.
-	// Every source asked at once; each one's progress shows under the button while it waits.
-	let watchAvailable = $state<boolean | null>(null);
-	let watchSources = $state<SourceCheck[]>([]);
-	/** Still only in cinemas: a copy online is likely recorded in one (said by the Watch button). */
-	let inCinemas = $state(false);
-	let recheck = $state(0);
+	const check = new TitleCheck(() => ({ title: entryTitle, type: watchType, year: entryYear, tmdb: watchTmdb }));
 	$effect(() => {
-		// (Asked again after a site's security check was passed: SourceChecks.)
-		void recheck;
-		const [title, type, year] = checkKey.split('|');
-		const params = new URLSearchParams({ title, type });
-		if (tmdbId) params.set('tmdb', tmdbId);
-		if (year) params.set('year', year);
-		watchAvailable = null;
-		watchSources = [];
-		inCinemas = false;
-		return checkWatchable(params, (available, sources, cinema) => {
-			watchAvailable = available;
-			watchSources = sources;
-			inCinemas = cinema;
-		});
-	});
-	$effect(() => {
-		if (watchAvailable !== true) return;
+		if (check.available !== true) return;
 		const item = { title: entryTitle, type: watchType, year: entryYear, tmdb: watchTmdb };
 		if (item.type === 'movie') return;
 		const timer = setTimeout(() => warmUpTitle(item), 100);
 		return () => clearTimeout(timer);
 	});
 
-	const added = $derived(
-		new Date(entry.createdAt).toLocaleDateString(undefined, {
-			day: 'numeric',
-			month: 'long',
-			year: 'numeric'
-		})
-	);
+	const added = $derived(fullDate(entry.createdAt));
+	const formatDay = (iso: string) => shortDate(iso.slice(0, 10));
 
-	function formatDay(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-		if (!m) return null;
-		const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-		if (Number.isNaN(d.getTime())) return null;
-		return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-	}
-
-	const rewatches = $derived(watchType === 'movie' ? entry.rewatchDates ?? [] : []);
+	const rewatches = $derived(entry.rewatchDates ?? []);
 	const watchDates = $derived(
 		[
 			entry.startedOn ? `Started ${formatDay(entry.startedOn)}` : null,
-			entry.finishedOn ? `${rewatches.length ? 'First watched' : 'Finished'} ${formatDay(entry.finishedOn)}` : null,
+			entry.finishedOn ? `${rewatches.length && watchType === 'movie' ? 'First watched' : 'Finished'} ${formatDay(entry.finishedOn)}` : null,
 			...rewatches.slice(-1).map((day) => `Rewatched ${formatDay(day)}`)
 		]
 			.filter(Boolean)
@@ -187,6 +149,13 @@
 	 * so it only happens once per title.
 	 */
 	let overview = $state<string | null>(null);
+	/** The description in the profile's language, when it came after the page. */
+	let lateOverview = $state<string | null>(null);
+	$effect(() => {
+		const page = data;
+		lateOverview = null;
+		page.lateOverview?.then((text) => { if (data === page) lateOverview = text; }).catch(() => {});
+	});
 	let tags = $state<{ id?: number; name: string; kind: string }[]>([]);
 	let cast = $state<{ id: number | null; sourceId?: string | null; name: string; photo: string | null; character: string | null }[]>(
 		[]
@@ -197,10 +166,10 @@
 	 * player's Cast shows it, so it's on the page without opening an episode (owner, 2026-11-15).
 	 * Shown only; nothing is saved from here (Refresh keeps a cast).
 	 */
-	async function castFromTmdb({ id, title, source, sourceId }: typeof data.entry) {
+	async function castFromTmdb({ id, title, year, source, sourceId }: typeof data.entry) {
 		const tmdb = source === 'tmdb' ? (sourceId?.split(':')[1] ?? '') : '';
 		const found: { id: number; name: string; character: string; photo: string | null }[] | null = await fetch(
-			`/api/watch/cast?${new URLSearchParams({ title, type: watchType, tmdb })}`
+			`/api/watch/cast?${new URLSearchParams({ title, type: watchType, year: String(year ?? ''), tmdb })}`
 		)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
@@ -221,6 +190,7 @@
 	/** Entries with no TMDB number that were looked for once this visit (linkEntry.ts). */
 	const linkTried = new Set<number>();
 	/** Scores are as complete as they'll get (looked up, or nothing to look up): "why none" may show. */
+	const awards = $derived(awardsLine(scores?.awards));
 	let scoresSettled = $state(false);
 
 	/** A film's release day (owner, 2026-11-16: "the exact date a movie was released"). */
@@ -246,7 +216,7 @@
 			released?.id === entry.id && released.day ? fullDate(released.day) : entry.year ? String(entry.year) : null,
 			category?.name ?? null,
 			playerSeasons?.id === entry.id ? seasonsWord(null, playerSeasons.list) : null,
-			entry.episodesTotal ? `${entry.episodesTotal} episodes` : null,
+			(entry.episodesTotal ?? 0) > 1 ? `${entry.episodesTotal} episodes` : null,
 			entry.runtimeMinutes ? `${entry.runtimeMinutes} min` : null,
 			money(scores?.boxOffice)
 		].filter(Boolean)
@@ -274,7 +244,7 @@
 		const wantScores = data.scoresAvailable && !current.scoresCheckedAt;
 		const wantDetails = !current.overview;
 
-		scoresSettled = false;
+		looking = scoresSettled = false;
 		if (!wantScores && !wantDetails) {
 			scoresSettled = true;
 			return;
@@ -304,6 +274,8 @@
 			if (!response.ok) return;
 
 			const payload = await response.json();
+			// (Another title's page by now.)
+			if (data.entry.id !== id) return;
 			// Just found on TMDB: its name, year and poster changed (the form holds its own copies).
 			if (payload.linked) {
 				location.reload();
@@ -316,30 +288,19 @@
 		} catch {
 			// Offline. What's stored is already on screen.
 		} finally {
-			looking = false;
-			scoresSettled = true;
+			if (data.entry.id === id) {
+				looking = false;
+				scoresSettled = true;
+			}
 		}
 	}
-
-	/** What's inside "More about it", said on its closed line. */
-	const aboutSub = $derived(
-		[entry.sourceId ? 'where to watch' : null, scores?.awards ? 'awards' : null, tags.length ? 'tags' : null]
-			.filter(Boolean)
-			.join(', ')
-	);
 
 	/* --------------------------------------------------------- the wrong match */
 
 	async function useInstead(result: SearchResult) {
 		busyKey = result.key;
 		try {
-			const response = await fetch('/api/rematch', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id: entry.id, result })
-			});
-
-			if (!response.ok) return;
+			if (!(await save('/api/rematch', { id: entry.id, result }))) return;
 
 			// A full reload, not invalidateAll(): the form holds its own copies of
 			// every field, so it has to be rebuilt from the new data. Without this
@@ -349,7 +310,6 @@
 			busyKey = null;
 		}
 	}
-	let editingEntry = $state(false);
 	let hiddenFromFriends = $state(false);
 	let hidingBusy = $state(false);
 	$effect(() => {
@@ -361,58 +321,13 @@
 		hiddenFromFriends = next;
 		hidingBusy = true;
 		try {
-			await fetch('/api/online', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'hideTitle',
-					title: data.entry.title,
-					key: data.entry.sourceId ? `${data.entry.source}:${data.entry.sourceId}` : undefined,
-					hidden: next
-				})
-			});
+			if (!(await hideFromFriends(data.entry.title, data.entry.sourceId ? `${data.entry.source}:${data.entry.sourceId}` : null, next))) hiddenFromFriends = !next;
 		} finally {
 			hidingBusy = false;
 		}
 	}
-	let copiedTitle = $state(false);
-	function copyTitle() {
-		navigator.clipboard?.writeText(entry.title).then(() => {
-			copiedTitle = true;
-			setTimeout(() => (copiedTitle = false), 1500);
-		}).catch(() => {});
-	}
-	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
 	/** Goes up each time "up to S2E3" marks episodes watched (redraws the episode list). */
 	let episodesMarked = $state(0);
-	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
-	let backdropAt = $state<{ x: number; y: number } | null>(null);
-	let backdropItems = $state<MenuItem[]>([]);
-	async function saveBackdropSize(size: string) {
-		backdropSize = size;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titleBackdropSize: size }) });
-		await invalidateAll();
-	}
-	async function saveHomeLogos(on: boolean) {
-		homeLogos = on;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: on }) });
-		await invalidateAll();
-	}
-	function openBackdropMenu(event: MouseEvent) {
-		// Something on the header (a source, an open menu) already took this right-click.
-		if (event.defaultPrevented) return;
-		backdropItems = [
-			{ heading: 'Backdrop' },
-			...TITLE_BACKDROP_SIZES.map((s) => ({
-				label: s.label,
-				picked: backdropSize === s.key,
-				run: () => void saveBackdropSize(s.key)
-			})),
-			'-' as const,
-			{ label: 'Custom title logos', checked: homeLogos, run: () => void saveHomeLogos(!homeLogos) }
-		];
-		backdropAt = menuAt(event, backdropItems.length);
-	}
 	let streamedArt = $state<{ url: string | null; logo: string | null } | null>(null);
 	$effect(() => {
 		streamedArt = null;
@@ -441,34 +356,8 @@
 	</p>
 {/if}
 
-<article class:has-backdrop={Boolean(heroBackdrop)} data-backdrop-size={backdropSize}>
-	{#if heroBackdrop}
-		<div class="hero-backdrop" aria-hidden="true" oncontextmenu={openBackdropMenu}>
-			<img src={heroBackdrop} alt="" />
-		</div>
-	{/if}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<header oncontextmenu={openBackdropMenu}>
-		<div class="poster">
-			{#if entry.posterUrl}
-				<img src={entry.posterUrl} alt="" />
-			{:else}
-				<PosterPlaceholder title={entry.title} year={entry.year} kind={category?.name ?? null} />
-			{/if}
-		</div>
-
-		<div class="meta">
-			{#if page.data.homeLogos !== false && heroLogo}
-				<div class="logo-title-row">
-					<img class="title-logo" src={heroLogo} alt={entry.title} data-logo-wait use:readableLogo={{ src: heroLogo }} />
-					<button type="button" class="copy-title-btn" onclick={() => navigator.clipboard?.writeText(entry.title).catch(() => {})} title="Copy title: {entry.title}" aria-label="Copy title">
-						<span data-no-translate>{entry.title}</span>
-						<Icon name="copy" size={12} />
-					</button>
-				</div>
-			{:else}
-				<h1 data-no-translate>{entry.title}</h1>
-			{/if}
+<article>
+	<TitleMasthead title={entry.title} logo={heroLogo} backdrop={heroBackdrop} cover={entry.posterUrl}>
 			<p class="facts-line tabular">{facts.join(' · ')}</p>
 
 			<ScoreStrip
@@ -486,7 +375,7 @@
 
 			<!-- Where a title's page from Browse has them, so they're in the same place everywhere. -->
 			<div class="title-actions">
-				{#if watchAvailable === true}
+				{#if check.available === true}
 					<a
 						href={watchHref}
 						class="btn-hero-watch"
@@ -498,13 +387,13 @@
 						<Icon name="play" size={16} filled />
 						<span>{pm ? p('Watch') : 'Watch'}</span>
 					</a>
-				{:else if watchAvailable === false}
+				{:else if check.available === false}
 					<span class="btn action-chip btn-watch unavailable">Not available</span>
 				{:else}
 					<span class="btn action-chip btn-watch checking">Checking availability…</span>
 				{/if}
-				{#if watchAvailable === true}
-					<DownloadTitle title={entry.title} type={watchType} year={entry.year} poster={entry.posterUrl} />
+				{#if check.available === true}
+					<DownloadTitle title={entry.title} type={watchType} year={entry.year} tmdb={watchTmdb} poster={entry.posterUrl} />
 				{/if}
 				<AddToList title={{ key: `${entry.source}:${entry.sourceId ?? ''}`, title: entry.title, year: entry.year, type: watchType, poster: entry.posterUrl }} />
 				{#if data.mangaSource}
@@ -533,7 +422,7 @@
 						class:active={hiddenFromFriends}
 						onclick={toggleHiddenFromFriends}
 						disabled={hidingBusy}
-						title={hiddenFromFriends ? 'Friends cannot see this title in your library or activity. Click to show again.' : 'Hide this title from friends so they cannot see you watched or are watching it.'}
+						title={hiddenFromFriends ? "Friends can't see this title in your library or activity. Click to show again." : "Hide this title from friends so they can't see you watched or are watching it."}
 					>
 						{hiddenFromFriends ? 'Hidden from friends' : 'Hide from friends'}
 					</button>
@@ -541,7 +430,7 @@
 				<RecommendButton
 					tkey={entry.source && entry.sourceId ? `${entry.source}:${entry.sourceId}` : `title:${entry.title.toLowerCase()}`}
 					title={entry.title}
-					href={entry.source && entry.sourceId ? `/title/${entry.source}/${entry.sourceId}` : `/entry/${entry.id}`}
+					href={forFriends}
 					poster={entry.posterUrl ?? null}
 				/>
 			</div>
@@ -562,10 +451,10 @@
 
 			<!-- Below your rating, not above it: these come in a moment after the page opens, and above it they
 			     pushed the rating down while you went to click it (owner, 2026-11-16). -->
-			{#if watchType === 'movie' && watchAvailable === true}
-				<MovieOptions item={{ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb }} sources={watchSources} inCinemas={inCinemas && watchAvailable === true} delay={watchAvailable === true ? 100 : 250} />
+			{#if watchType === 'movie' && check.available === true}
+				<MovieOptions item={{ title: entry.title, type: watchType, year: entry.year, tmdb: watchTmdb }} sources={check.sources} inCinemas={check.inCinemas} />
 			{/if}
-			<SourceChecks sources={watchSources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} season={sourcePosition?.season} episode={sourcePosition?.episode ?? (entry.episodesWatched ?? 0) + 1} tmdb={entry.source === 'tmdb' ? (entry.sourceId ?? '') : ''} onretry={() => recheck++} />
+			<SourceChecks sources={check.sources} series={watchType === 'tv'} anime={category?.slug === 'anime'} title={entry.title} type={watchType} year={entry.year ? String(entry.year) : ''} season={sourcePosition?.season} episode={sourcePosition?.episode} tmdb={entry.source === 'tmdb' ? (entry.sourceId ?? '') : ''} onretry={check.again} />
 			{#if scoresSettled && !looking && !entry.sourceId}
 				<p class="faint hint why-none">Not matched to a title on TMDB, so there are no ratings or details. Pick it under More details → Wrong match?</p>
 			{:else if scoresSettled && !looking && entry.externalRating == null && entry.rating == null && scores?.imdbRating == null && scores?.rtScore == null && scores?.metascore == null}
@@ -575,8 +464,8 @@
 				<FriendsSeen source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} />
 			{/if}
 
-			{#if progressSummary(entry)}
-				<p class="airing muted">{progressSummary(entry)}</p>
+			{#if data.nextAir && entry.status === 'caught_up'}
+				<p class="airing muted">You're caught up. Next episode {whenText(data.nextAir)}.</p>
 			{/if}
 
 			{#if watchDates}
@@ -594,23 +483,23 @@
 			{#if entry.notes}
 				<blockquote class="yours">{entry.notes}</blockquote>
 			{/if}
-		</div>
-	</header>
+	</TitleMasthead>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<!-- Drawn again when "up to S2E3" marked episodes watched, so their ticks show. -->
 		{#key episodesMarked}
 			<EpisodePicker source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = { id: entry.id, list })}
+				entryId={entry.id} onreached={reached}
 				finishedEntry={!data.extrasAnswered && (entry.status === 'completed' || entry.status === 'caught_up') ? entry.id : null} onnotfinished={notFinished} />
 		{/key}
 	{/if}
 
-	<Synopsis trailer={released?.id === entry.id ? released.trailers : null} title={entry.title} text={overview} pending={looking} />
+	<Synopsis trailer={released?.id === entry.id ? released.trailers : null} title={entry.title} text={data.localOverview ?? lateOverview ?? overview} pending={looking} />
 
 	<CastRow
 		{cast}
 		back={page.url.pathname + page.url.search}
-		animeTitle={category?.slug === 'anime' ? entry.title : null}
+		anime={category?.slug === 'anime' ? { title: entry.title, anilist: entry.source === 'anilist' ? (entry.sourceId ?? '') : '' } : null}
 	/>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
@@ -618,7 +507,7 @@
 	{/if}
 
 	{#if editingEntry}
-		<section class="editor-card">
+		<section class="editor-card" bind:this={editor}>
 			<div class="editor-head">
 				<div>
 					<h2 class="editor-title">{pm ? p('Edit entry') : 'Edit entry'}</h2>
@@ -681,16 +570,16 @@
 		</section>
 	{/if}
 
-	{#if entry.sourceId || scores?.awards || tags.length}
+	{#if entry.sourceId || awards || tags.length}
 		<section class="about-card">
 			<h2 class="label">Details &amp; streaming</h2>
 			{#if entry.sourceId}
 				<WhereToWatch entryId={entry.id} title={entry.title} />
 			{/if}
-			{#if scores?.awards}
+			{#if awards}
 				<div>
 					<h3 class="label">Awards</h3>
-					<p class="awards muted">{scores.awards}</p>
+					<p class="awards muted">{awards}</p>
 				</div>
 			{/if}
 			<TagChips {tags} />
@@ -699,18 +588,17 @@
 	<CommentsSection
 		tkey={entry.source && entry.sourceId ? `${entry.source}:${entry.sourceId}` : `title:${entry.title.toLowerCase()}`}
 		title={entry.title}
-		href={entry.source && entry.sourceId ? `/title/${entry.source}/${entry.sourceId}` : `/entry/${entry.id}`}
+		href={forFriends}
 		poster={entry.posterUrl ?? null}
 		externalKind={entry.source === 'tmdb' ? (watchType === 'tv' ? 'tv' : 'movie') : entry.source === 'anilist' ? 'anime' : ''}
 		externalId={entry.source === 'tmdb' || entry.source === 'anilist' ? String(entry.sourceId ?? '').replace(/^(?:movie|tv):/, '') : ''}
-		promptRating={entry.rating ?? null}
+		userRating={entry.rating ?? null}
 	/>
 	{#if entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
 		<MoreLikeThis source={entry.source} sourceId={entry.sourceId} title={entry.title} />
 	{/if}
 </article>
 
-{#if backdropAt}<ContextMenu at={backdropAt} items={backdropItems} close={() => (backdropAt = null)} />{/if}
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
@@ -737,39 +625,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 30px;
-	}
-
-	@media (min-width:621px) and (max-width:800px) { header { flex-wrap:wrap; } }
-	header {
-		display: flex;
-		gap: 24px;
-		align-items: flex-start;
-	}
-
-	.poster {
-		flex: 0 0 190px;
-		aspect-ratio: 2 / 3;
-		background: var(--surface-2);
-		border: 1px solid var(--rule);
-		border-radius: var(--radius);
-		overflow: hidden;
-		display: grid;
-		place-items: center;
-	}
-
-	.poster img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-
-	.meta {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
 	}
 
 	/* Watch and Download side by side: Download comes in once Watch is known, and stacked under it, it
@@ -819,11 +674,6 @@
 	.btn-watch.unavailable:hover,
 	.btn-watch.checking:hover {
 		filter: none;
-	}
-
-	h1 {
-		font-size: clamp(1.6rem, 4.5vw, 2.3rem);
-		margin: -4px 0 0;
 	}
 
 	.earlier-watches summary {
@@ -920,6 +770,11 @@
 		-webkit-backdrop-filter: blur(8px);
 	}
 
+	/* (Clear of the bar at the top when it's scrolled to.) */
+	.editor-card {
+		scroll-margin-top: calc(var(--titlebar-h, 0px) + 76px);
+	}
+
 	.editor-head {
 		display: flex;
 		align-items: flex-start;
@@ -985,126 +840,8 @@
 	}
 
 	@media (max-width: 620px) {
-		header {
-			flex-direction: column;
-			gap: 18px;
-		}
-
-		.poster {
-			flex: none;
-			width: 150px;
-		}
-
 		.editor-body {
 			padding-inline: 14px;
 		}
-	}
-
-	article.has-backdrop {
-		position: relative;
-	}
-
-	.hero-backdrop {
-		position: relative;
-		width: 100vw;
-		margin: 0 0 -170px calc(50% - 50vw);
-		height: clamp(320px, 52vh, 540px);
-		overflow: hidden;
-		z-index: 0;
-	}
-	/* With the sidebar, the picture starts at the sidebar's edge instead of under it (it showed
-	   through the sidebar when a background picture makes the sidebar see-through). The page's
-	   left edge here is worked out the same way as .app.beside-nav in src/routes/+layout.svelte. */
-	/* The picture runs to the window's edge, under the scrollbar: no sideways scrolling for it (as on Home). */
-	:global(body:has(article.has-backdrop)) {
-		overflow-x: clip;
-	}
-	@media (min-width: 901px) {
-		:global(.app.beside-nav) .hero-backdrop {
-			width: calc(100vw - 236px);
-			margin-left: calc(216px - max(256px, (100vw - 944px) / 2));
-		}
-		:global(.app.beside-nav.wide) .hero-backdrop {
-			margin-left: calc(-1 * clamp(14px, 2.5vw, 40px));
-		}
-	}
-	article[data-backdrop-size='compact'] .hero-backdrop {
-		height: clamp(220px, 34vh, 360px);
-		margin-bottom: -120px;
-	}
-	article[data-backdrop-size='large'] .hero-backdrop {
-		height: clamp(460px, 70vh, 740px);
-		margin-bottom: -210px;
-	}
-	article[data-backdrop-size='full'] .hero-backdrop {
-		height: clamp(600px, 90vh, 960px);
-		margin-bottom: -240px;
-	}
-
-	.hero-backdrop img {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		object-position: center 20%;
-		opacity: 1;
-	}
-
-	.hero-backdrop::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background:
-			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 55%, transparent) 16%, transparent 42%);
-	}
-
-	/* Over a theme's moving background or your own picture: melts into it, no hard edge. */
-	:global(html:is(.has-scene, .has-background)) .hero-backdrop {
-		-webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
-		mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
-	}
-
-	.title-logo {
-		display: block;
-		max-width: min(460px, 90%);
-		max-height: clamp(100px, 16vw, 190px);
-		width: auto;
-		height: auto;
-		object-fit: contain;
-		object-position: left center;
-		filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.7));
-		margin: 0 0 4px;
-	}
-	.logo-title-row {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 4px;
-	}
-	.copy-title-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 2px 7px;
-		border-radius: var(--radius-sm);
-		border: 1px solid transparent;
-		background: transparent;
-		color: var(--ink-faint);
-		font: inherit;
-		font-size: var(--text-xs);
-		cursor: pointer;
-	}
-	.copy-title-btn:hover {
-		color: var(--ink);
-		border-color: var(--rule);
-		background: color-mix(in srgb, var(--surface) 75%, transparent);
-	}
-
-	article.has-backdrop > header {
-		position: relative;
-		z-index: 1;
-	}
-
-	article.has-backdrop .poster {
-		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 	}
 </style>

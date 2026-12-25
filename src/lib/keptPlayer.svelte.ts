@@ -18,7 +18,7 @@ export type Kept = {
 	/** Changes when a new player replaces the old one. */
 	id: number;
 	profile: number;
-	/** The address (`?…`) the player was opened with. */
+	/** The address (`?…`) of what's playing: the player keeps it up to date as it goes on (playingAt in WatchPlayer.svelte). */
 	search: string;
 	/** Set by the player: whether it may be kept while another page is open. */
 	keepable: boolean;
@@ -40,10 +40,8 @@ let letGoTimer: ReturnType<typeof setTimeout> | undefined;
 const lower = (value: string | null) => (value ?? '').trim().toLowerCase();
 
 /** What a /watch address plays: the same title, replay or download is the same thing. */
-function mediaOf(params: URLSearchParams): string {
+export function mediaOf(params: URLSearchParams): string {
 	if (params.get('live')) return '';
-	if (params.get('publisherReplay')) return `publisherReplay:${params.get('publisherReplay')}`;
-	if (params.get('publisher')) return `publisher:${params.get('tmdb')}:${params.get('publisher')}`;
 	if (params.get('replay')) return `replay:${params.get('replay')}`;
 	if (params.get('download')) return `download:${params.get('download')}`;
 	const title = lower(params.get('title'));
@@ -68,19 +66,27 @@ function isKept(kept: Kept, url: URL): boolean {
 	const newYear = url.searchParams.get('year') || '';
 	if (oldYear && newYear && oldYear !== newYear) return false;
 	if ((!oldId || oldId !== newId) && (oldYear !== newYear || (!oldYear && oldId !== newId))) return false;
-	if (previous.has('publisher') && (previous.get('s') !== url.searchParams.get('s') || previous.get('e') !== url.searchParams.get('e'))) return false;
 	return true;
 }
 
-/** Called by the root layout whenever the address changes, before the page draws. */
-export function followRoute(url: URL, profile: number) {
+/** The page followed last: a page that's the same as then only had its data asked for again. */
+let followed = '';
+
+/**
+ * Called by the root layout whenever the address changes, before the page draws. `watching`: what the player had gone on
+ * to when this page was left (Back).
+ */
+export function followRoute(url: URL, watching: string | undefined, profile: number) {
 	const kept = keptPlayer.current;
 	if (kept && kept.profile !== profile) letGo();
+	const again = url.href === followed;
+	followed = url.href;
 	if (url.pathname === '/watch') {
 		clearTimeout(letGoTimer);
 		letGoTimer = undefined;
-		if (kept?.profile === profile && isKept(kept, url)) return;
-		keptPlayer.current = { id: nextId++, profile, search: url.search, keepable: false, title: '', poster: '', season: 0, episode: 0 };
+		const address = watching ? new URL(watching, url) : url;
+		if (kept?.profile === profile && (again || isKept(kept, address))) return;
+		keptPlayer.current = { id: nextId++, profile, search: address.search, keepable: false, title: '', poster: '', season: 0, episode: 0 };
 		return;
 	}
 	if (!kept || kept.profile !== profile) return;

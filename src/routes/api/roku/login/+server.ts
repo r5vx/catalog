@@ -11,6 +11,6 @@ export const POST: RequestHandler = async (event) => {
 	const body = await event.request.json().catch(() => null);
 	if (!pinIsSet()) return json({ token: '' });
 	if (pinWait(event)) return error(429, 'Too many wrong PINs.');
-	if (!tryPin(String(body?.pin ?? ''), event)) return error(403, 'That PIN is not right.');
+	if (!tryPin(String(body?.pin ?? ''), event)) return error(403, "That PIN isn't right.");
 	return json({ token: sessionToken() });
 };

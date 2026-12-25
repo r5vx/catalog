@@ -155,8 +155,16 @@ export function getNote(id: number): Note | null {
 	return { ...note, locked: Boolean(note.locked) };
 }
 
+/** Every locked page's id, the deleted ones' too. */
+export const lockedNotes = () => plainAll<{ id: number }>(db.prepare('SELECT id FROM notes WHERE locked = 1').all()).map(({ id }) => ({ id, locked: true }));
+
 export function setNoteLocked(id: number, locked: boolean): void {
 	db.prepare('UPDATE notes SET locked = ? WHERE id = ?').run(locked ? 1 : 0, id);
+}
+
+/** Removing the PIN takes every page's lock off with it (a lock that can't be opened would hide pages forever). */
+export function unlockAllNotes(): void {
+	db.prepare('UPDATE notes SET locked = 0 WHERE locked = 1').run();
 }
 
 export function createNote(title = 'Untitled'): number {
@@ -168,16 +176,23 @@ export function createNote(title = 'Untitled'): number {
 	return Number(result.lastInsertRowid);
 }
 
-export function updateNote(id: number, title: string, body: string): void {
-	const before = db.prepare('SELECT title, body FROM notes WHERE id = ?').get(id) as { title: string; body: string } | undefined;
-	if (before && (before.title !== title || before.body !== body)) keepVersion(id, before, body);
+/**
+ * Saves a page; gives when it last changed. `since` is that same moment as the device saving it knows it: another
+ * one has saved the page in between when it differs, and then what that one wrote always stays in the history
+ * (`clash`), since this device never saw it.
+ */
+export function updateNote(id: number, title: string, body: string, since?: string): { savedAt: string; clash: boolean } {
+	const before = db.prepare('SELECT title, body, updated_at AS updatedAt FROM notes WHERE id = ?').get(id) as { title: string; body: string; updatedAt: string };
+	if (before.title === title && before.body === body) return { savedAt: before.updatedAt, clash: false };
+	const hasWords = Boolean(plainText(before.body) || before.body.includes('<img'));
+	const hasTitle = Boolean(before.title.trim() && before.title !== 'Untitled');
+	const clash = Boolean(since) && since !== before.updatedAt && (hasWords || hasTitle);
+	if (clash) saveVersion(id, before.title, before.body);
+	else keepVersion(id, before, body);
 
-	db.prepare('UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?').run(
-		title,
-		body,
-		new Date().toISOString(),
-		id
-	);
+	const savedAt = new Date().toISOString();
+	db.prepare('UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?').run(title, body, savedAt, id);
+	return { savedAt, clash };
 }
 
 /**
@@ -233,7 +248,8 @@ const VERSION_EVERY_MS = 10 * 60 * 1000;
  */
 function keepVersion(id: number, before: { title: string; body: string }, nextBody: string): void {
 	const oldText = plainText(before.body);
-	if (!oldText && !before.body.includes('<img')) return; // nothing worth keeping
+	const oldTitle = Boolean(before.title.trim() && before.title !== 'Untitled');
+	if (!oldText && !before.body.includes('<img') && !oldTitle) return; // nothing worth keeping
 
 	const last = db
 		.prepare('SELECT saved_at AS savedAt FROM note_versions WHERE note_id = ? ORDER BY saved_at DESC LIMIT 1')

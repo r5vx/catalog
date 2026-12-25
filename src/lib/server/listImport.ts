@@ -13,6 +13,7 @@
  * that says the most, and the average score.
  */
 import { searchAll } from './metadata';
+import { anilistSaidWait } from './metadata/anilistNodes';
 import { tmdbGet, toResult } from './metadata/tmdb';
 import type { SearchResult } from './metadata';
 
@@ -89,7 +90,10 @@ async function fromAnilist(user: string): Promise<ListItem[]> {
 	if (!resp) throw new ListProblem("AniList couldn't be reached.");
 	type Entry = { status: string; score: number; progress: number; media: { id: number; title: { english: string | null; romaji: string | null }; startDate: { year: number | null }; format: string | null } };
 	const data = (await resp.json().catch(() => null)) as { data?: { MediaListCollection?: { lists: { entries: Entry[] }[] } }; errors?: { message: string }[] } | null;
-	if (resp.status === 429) throw new ListProblem('AniList is busy. Try again in a minute.');
+	if (resp.status === 429) {
+		anilistSaidWait(resp);
+		throw new ListProblem('AniList is busy. Try again in a minute.');
+	}
 	if (data?.errors?.some((e) => /private/i.test(e.message))) throw new ListProblem("That AniList list is private. It can be made public in AniList's settings.");
 	if (!data?.data?.MediaListCollection) throw new ListProblem("No list for that name on AniList. Check the name.");
 	// (Once each: someone's own lists there, like "Favorites", have the same titles again. A title listed

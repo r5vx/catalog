@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import { shortDate } from '$lib/dates';
+	import { keepPicture } from '$lib/keepPicture';
 	/**
 	 * A title's details, as a form.
 	 *
@@ -77,37 +79,29 @@
 	let dragging = $state(false);
 	let uploading = $state(false);
 	let posterProblem = $state('');
-	async function keepPicture(file: File | null | undefined) {
+	async function usePicture(file: File | null | undefined) {
 		if (!file || !file.type.startsWith('image/')) return;
 		uploading = true;
-		posterProblem = '';
-		try {
-			const body = new FormData();
-			body.append('file', file);
-			const answer = await fetch('/api/media', { method: 'POST', body });
-			if (!answer.ok) throw new Error((await answer.text()) || 'That picture could not be kept.');
-			posterUrl = (await answer.json()).url;
-		} catch (e) {
-			posterProblem = e instanceof Error ? e.message.slice(0, 120) : 'That picture could not be kept.';
-		} finally {
-			uploading = false;
-		}
+		const { url, problem } = await keepPicture(file);
+		uploading = false;
+		posterProblem = problem;
+		if (url) posterUrl = url;
 	}
 	function onDrop(event: DragEvent) {
 		event.preventDefault();
 		dragging = false;
-		void keepPicture(event.dataTransfer?.files?.[0]);
+		void usePicture(event.dataTransfer?.files?.[0]);
 	}
 	function onPaste(event: ClipboardEvent) {
 		const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
 		if (file) {
 			event.preventDefault();
-			void keepPicture(file);
+			void usePicture(file);
 		}
 	}
 	let fileBox: HTMLInputElement | undefined = $state();
 
-	/* Dates as chips: "+ Started" until one is picked, then "Started Dec 4, 2026 ×". */
+	/* Dates as chips: a plus and "Started" until one is picked, then "Started Dec 4, 2026 ×". */
 	function openDate(event: MouseEvent) {
 		const box = (event.currentTarget as HTMLElement).parentElement?.querySelector('input');
 		if (!box) return;
@@ -117,11 +111,7 @@
 			box.focus();
 		}
 	}
-	const shownDate = (value: string) => {
-		if (!value) return '';
-		const at = new Date(`${value}T12:00:00`);
-		return Number.isNaN(at.getTime()) ? value : at.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-	};
+	const shownDate = (value: string) => value && (shortDate(value) || value);
 </script>
 
 <div class="layout">
@@ -147,7 +137,7 @@
 				<span class="drop-sub">or paste a picture</span>
 			{/if}
 		</button>
-		<input bind:this={fileBox} type="file" accept="image/*" hidden onchange={(e) => keepPicture(e.currentTarget.files?.[0])} />
+		<input bind:this={fileBox} type="file" accept="image/*" hidden onchange={(e) => usePicture(e.currentTarget.files?.[0])} />
 		<input class="pill-input" type="text" name="posterUrl" bind:value={posterUrl} placeholder="Or paste an image link" aria-label="Poster link" />
 		{#if posterProblem}<p class="problem">{posterProblem}</p>{/if}
 	</aside>
@@ -229,7 +219,7 @@
 				<Icon name="x" size={10} />
 			</button>
 		{:else}
-			<button type="button" class="date-open" onclick={openDate}>+ {label}</button>
+			<button type="button" class="date-open" onclick={openDate}><Icon name="plus" size={13} /> {label}</button>
 		{/if}
 	</span>
 {/snippet}
@@ -319,6 +309,10 @@
 	.poster.has:hover .change,
 	.poster.has:focus-visible .change {
 		opacity: 1;
+	}
+
+	@media (hover: none) {
+		.poster.has .change { opacity: 1; }
 	}
 
 	.drop-title {
@@ -538,7 +532,8 @@
 	}
 
 	.date-chip.empty .date-open {
-		padding: 0 14px;
+		gap: 6px;
+		padding: 0 14px 0 11px;
 		color: var(--ink-soft);
 		font-weight: 600;
 	}

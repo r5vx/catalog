@@ -124,8 +124,6 @@ export type Settings = {
 	friendSongsAhead?: string;
 	/** When '1', the alternate wording is on (src/lib/altText.ts; Settings → Personalization → Code). */
 	altMode?: string;
-	/** '1' once the Code has ever been put in: Tactical stays offered (src/lib/themePacks.ts). */
-	themeUnlocked?: string;
 	/** A picture behind the pages (Settings → Personalization): its "/media/…" address. */
 	backgroundImage?: string;
 	/** How far the picture fades toward the theme's background, 0–90 (%). 55 when unset. */
@@ -193,9 +191,9 @@ export type Settings = {
 	 * 2026-11-15 (owner: friends' "Watch it too" should be watching along); before that '1' was on.
 	 */
 	onlineAlong?: string;
-	/** '1': when someone in this screen's room starts something, it opens here by itself (no "Join?" first). */
+	/** '0': when someone in this screen's room starts something, "Join?" is asked first. Otherwise it opens here by itself. */
 	onlineAutoJoin?: string;
-	/** '0': no round chat button in the corner (owner, 2026-11-18). Messages still pop up. */
+	/** '1': the round chat button in the corner. Messages pop up either way. */
 	onlineChatButton?: string;
 	onlineHideButton?: string;
 	onlineHiddenTitles?: string;

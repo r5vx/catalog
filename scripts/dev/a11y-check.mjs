@@ -33,7 +33,7 @@ const meetingPort = port + 3490;
 const run = (script, ...rest) => spawn(process.execPath, [join(repo, 'scripts/dev', script), ...rest], { stdio: 'ignore' });
 const meeting = run('meeting-local.mjs', repo, join(folder, 'meeting.db'), String(meetingPort));
 await new Promise((done) => run('meeting-local-prep.mjs', library, `http://127.0.0.1:${meetingPort}`).on('exit', done));
-const db = new DatabaseSync(library);
+const db = new DatabaseSync(library, { timeout: 10_000 });
 db.prepare("DELETE FROM settings WHERE key IN ('febboxToken','febboxMore','tailscaleWithCatalog','publicNetworkOk')").run();
 const theme = option('theme', '');
 if (theme) db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('theme', ?)").run(theme);

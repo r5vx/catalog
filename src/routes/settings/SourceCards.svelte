@@ -2,6 +2,7 @@
 	import Caret from '$lib/Caret.svelte';
 	import { SOURCE_GROUPS, ALL_SOURCES, type SourceInfo } from '$lib/sourceList';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { copyText } from '$lib/copyText.svelte';
 
 	/** name → how its site is (server/reachable.ts); missing while the first check runs. */
 	let sites = $state<Record<string, 'up' | 'down' | 'away'>>({});
@@ -14,7 +15,7 @@
 		const href = `https://${source.domain}`;
 		menuItems = [
 			{ label: `Open ${source.name}`, run: () => window.open(href, '_blank', 'noopener,noreferrer') },
-			{ label: 'Copy link', run: () => void navigator.clipboard.writeText(href).catch(() => {}) }
+			{ label: 'Copy link', run: () => void copyText(href) }
 		];
 		at = menuAt(event, menuItems.length);
 	}

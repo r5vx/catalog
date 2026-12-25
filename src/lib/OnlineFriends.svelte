@@ -10,10 +10,14 @@
 	import { nameIsDark, readNameStyle, type NameStyle } from '$lib/nameStyle';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { wording } from '$lib/altText';
-	import { together, startRoom, joinRoom, leaveRoom, rejoinKeptRoom, alongChanged } from '$lib/watchTogether.svelte';
+	import { together, startRoom, joinRoom, keepRoom, leaveRoom, alongChanged, stillLoading } from '$lib/watchTogether.svelte';
 	import { chat, sendMessage, openChat, roomInviteText, inviteWaitLeft } from '$lib/chat.svelte';
-	import { watchHref, wantToWatch } from '$lib/friendLinks';
+	import { unfriend, watchAlong, watchHref, watchMyself, wantToWatch } from '$lib/friendLinks';
 	import { lookForNotices, notices } from '$lib/notices.svelte';
+	import { clock } from '$lib/dates';
+	import { save } from '$lib/save.svelte';
+	import { copyText } from '$lib/copyText.svelte';
+	import WatchingNow from '$lib/WatchingNow.svelte';
 
 	/**
 	 * Friends online (src/lib/server/online.ts), at the top of the library's Friends: each friend as
@@ -43,6 +47,8 @@
 	const kept = untrack(() => (initial?.friends ?? null) as FriendsAnswer | null);
 
 	let connected = $state<boolean | null>(untrack(() => (initial ? (initial.online ? true : false) : null)));
+	/** The friends server didn't answer the last time: what's here is from before. */
+	let away = $state(false);
 	let me = $state(kept?.me ?? null);
 	let friends = $state<Friend[]>(kept?.friends ?? []);
 	let requests = $state<Known[]>(kept?.requests ?? []);
@@ -98,35 +104,15 @@
 		lastLoad = Date.now();
 		const answer = await cloud('friends');
 		// (Not online: this Catalog hasn't joined, which the server side answers as "not yet".)
-		connected = answer.ok ? true : answer.status === 0 || /isn't online/.test(answer.data?.error ?? '') ? false : connected;
+		const off = /isn't online/.test(answer.data?.error ?? '');
+		away = !answer.ok && !off;
+		if (answer.ok || off) connected = answer.ok;
 		if (!answer.ok) return;
 		me = answer.data.me ?? null;
 		friends = answer.data.friends ?? [];
 		requests = answer.data.requests ?? [];
 		sent = answer.data.sent ?? [];
 		suggestions = ((answer.data.suggestions ?? []) as Known[]).filter((s) => (s.mutual ?? 0) >= 2);
-		fetchSongsAhead();
-	}
-
-	/**
-	 * Every friend's profile song to the computer, which fetches the missing ones while Catalog is
-	 * quiet and deletes ones nobody uses any more (src/lib/server/profileSongs.ts), so opening a
-	 * friend's profile plays their song at once. Sent again only when someone's song changes.
-	 */
-	let songsSent = '';
-	function fetchSongsAhead() {
-		const songs = friends
-			.map((f) => ({ owner: f.id, videoId: f.nameStyle?.profileSong?.youtubeId ?? '' }))
-			.filter((s) => s.videoId);
-		let mine: string | null = null;
-		try {
-			const raw = me?.id ? localStorage.getItem(`catalog:profile-extras:${me.id}`) : null;
-			if (raw) mine = (JSON.parse(raw)?.profileSong?.youtubeId as string | undefined) ?? '';
-		} catch {}
-		const key = JSON.stringify([songs, mine]);
-		if (key === songsSent) return;
-		songsSent = key;
-		void fetch('/api/profile-song/prefetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ songs, mine }) }).catch(() => {});
 	}
 
 	/** Asks someone a friend knows to be friends (friends at once when they'd asked you already). */
@@ -139,7 +125,8 @@
 	}
 
 	async function unask(person: Known) {
-		await cloud('friends/unrequest', 'POST', { to: person.id });
+		const answer = await cloud('friends/unrequest', 'POST', { to: person.id });
+		problem = answer.ok ? '' : (answer.data?.error ?? "That didn't work. Try again.");
 		await load();
 	}
 
@@ -157,7 +144,6 @@
 
 	onMount(() => {
 		load();
-		rejoinKeptRoom();
 		// The chat overlay opens with the same question at the same moment: one of them asks.
 		askOnce('/api/online?light=1')
 			.then((r) => (r.ok ? r.json() : null))
@@ -169,7 +155,7 @@
 		timer = setInterval(() => {
 			inviteTick++;
 			const due = document.hasFocus() ? 30_000 : 120_000;
-			if (!document.hidden && connected && Date.now() - lastLoad >= due - 1000) load();
+			if (!document.hidden && connected !== false && Date.now() - lastLoad >= due - 1000) load();
 		}, 5000);
 		document.addEventListener('visibilitychange', lookAgain);
 		window.addEventListener('focus', lookAgain);
@@ -185,7 +171,7 @@
 	/** Back on the page (another tab or window was in front): asked again now. */
 	function lookAgain() {
 		// (Not again within 10 s: clicking back and forth between windows asked every time.)
-		if (!document.hidden && connected && Date.now() - lastLoad > 10_000) void load();
+		if (!document.hidden && connected !== false && Date.now() - lastLoad > 10_000) void load();
 	}
 
 	// Someone asked to be friends while this page is open: they show up here at once.
@@ -220,18 +206,12 @@
 	}
 
 	async function copyCode() {
-		try {
-			await navigator.clipboard.writeText(myCode);
-			copied = true;
-		} catch {}
+		copied = await copyText(myCode);
 	}
 
 	/** A friend's code onto the clipboard, to send to someone else who wants to add them. */
 	async function copyTheirCode(friend: Friend) {
-		try {
-			await navigator.clipboard.writeText(friend.code ?? '');
-			note = `${friend.name}${t("'s friend code copied")}: ${friend.code}`;
-		} catch {}
+		if (await copyText(friend.code ?? '')) note = `${friend.name}${t("'s friend code copied")}: ${friend.code}`;
 	}
 
 	async function addFriend(event: SubmitEvent) {
@@ -271,32 +251,12 @@
 		await load();
 	}
 
-	async function removeFriend(friend: Friend) {
-		await cloud(`friends/${friend.id}`, 'DELETE');
-		await load();
-	}
-
 	/** Friends may watch along with what plays here (or not, from now on). */
 	async function setAlong(on: boolean) {
 		if (!switches) return;
 		switches.along = on;
-		await fetch('/api/online', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'switches', ...switches }) }).catch(() => null);
-		alongChanged();
-	}
-
-	/** Watching along with a friend: into their room, then their film or episode opens here at their place and follows their player. */
-	async function watchAlong(watching: Watching, name: string) {
-		busy = true;
-		if (watching.room && together.code !== watching.room) await joinRoom(watching.room, name);
-		busy = false;
-		await goto(watchHref(watching));
-	}
-
-	/** The same film or episode, on its own here: from your own place, not in step with them. */
-	async function startMyself(watching: Watching) {
-		// (Still in their room, the player would fall in step with them.)
-		if (together.code && together.code === watching.room) leaveRoom();
-		await goto(watchHref(watching));
+		if (await save('/api/online', { action: 'switches', along: on })) alongChanged();
+		else switches.along = !on;
 	}
 
 	/** A click on a friend's card, not on one of its buttons or links: their profile. */
@@ -325,6 +285,7 @@
 			}
 			const sent = await sendMessage(roomInviteText(together.code), { friend: friend.id });
 			if (sent) {
+				keepRoom();
 				inviteTick++;
 				note = `${t('Invited')} ${friend.name} · ${t('room')} ${together.code}`;
 			}
@@ -336,7 +297,6 @@
 
 	async function addWanted(watching: Watching) {
 		note = (await wantToWatch(watching)) ? `${watching.title}: ${t('added to Want to watch')}` : '';
-		problem = note ? '' : t("Couldn't add it");
 	}
 
 	function friendMenu(event: MouseEvent, friend: Friend) {
@@ -352,20 +312,9 @@
 		if (w) {
 			items.push('-');
 			if (w.room) items.push({ label: t('Watch along'), run: () => watchAlong(w, friend.name) });
-			items.push({ label: t('Start it myself'), run: () => startMyself(w) }, { label: t('Add to Want to watch'), run: () => addWanted(w) });
+			items.push({ label: t('Start it myself'), run: () => watchMyself(w) }, { label: t('Add to Want to watch'), run: () => addWanted(w) });
 		}
-		items.push('-', { label: t('Remove friend'), run: () => removeFriend(friend), danger: true });
-		menu = { at: menuAt(event, items.length), items };
-	}
-
-	/** The ⋯ button beside Watch along: the other ways to watch it. */
-	function watchMenu(event: MouseEvent, friend: Friend) {
-		const w = friend.watching!;
-		const items: MenuItem[] = [
-			...(w.room ? [{ label: t('Watch along'), run: () => watchAlong(w, friend.name) }] : []),
-			{ label: t('Start it myself'), run: () => startMyself(w) },
-			{ label: t('Add to Want to watch'), run: () => addWanted(w) }
-		];
+		items.push('-', { label: t('Remove friend'), run: async () => { if (await unfriend(friend)) await load(); }, danger: true });
 		menu = { at: menuAt(event, items.length), items };
 	}
 
@@ -400,14 +349,12 @@
 		w.type === 'manga'
 			? (w.episode ? `${w.title} · Ch. ${w.episode}` : w.title)
 			: (w.type === 'tv' && w.season ? `${w.title} S${w.season}E${w.episode}` : w.title);
-	/** The same in two parts: a card shortens a long title but always shows the chapter or episode. */
-	const place = (w: { type: string; season: number; episode: number }) =>
-		w.type === 'manga' ? (w.episode ? `Ch. ${w.episode}` : '') : w.type === 'tv' && w.season ? `S${w.season}E${w.episode}` : '';
-	const clock = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 </script>
 
 {#if connected === false}
 	<p class="off faint">{t('Friends online, watching together and synced progress:')} <a href="/settings/online">{t('Settings')} → Online</a>.</p>
+{:else if connected === null && away}
+	<p class="off faint">{t("The server couldn't be reached")}</p>
 {:else if connected}
 	<section class="friends">
 		<div class="head">
@@ -492,7 +439,7 @@
 				{/each}
 			</ul>
 		{/if}
-		{#if problem}<p class="msg bad">{problem}</p>{/if}
+		{#if problem || away}<p class="msg bad">{problem || t("The server couldn't be reached")}</p>{/if}
 		{#if note}<p class="msg">{note}</p>{/if}
 		{#if ownerSaved}<p class="msg">{t('Problem reports are in')} <a href="/settings/owner">{t('Settings')} → Owner</a>.</p>{/if}
 
@@ -531,11 +478,11 @@
 									{#if around(friend)}
 										{#if watching}
 											{#if watching.type === 'manga'}
-												<button type="button" class="friend-btn main" onclick={() => startMyself(watching)}>{t('Read it too')}</button>
+												<button type="button" class="friend-btn main" onclick={() => watchMyself(watching)}>{t('Read it too')}</button>
 											{:else if watching.room}
-												<button type="button" class="friend-btn main" onclick={() => watchAlong(watching, friend.name)} disabled={busy}>{t('Watch along')}</button>
+												<button type="button" class="friend-btn main" onclick={() => watchAlong(watching, friend.name)}>{t('Watch along')}</button>
 											{:else}
-												<button type="button" class="friend-btn main" onclick={() => startMyself(watching)}>{t('Watch it too')}</button>
+												<button type="button" class="friend-btn main" onclick={() => watchMyself(watching)}>{t('Watch it too')}</button>
 											{/if}
 										{:else}
 											<button type="button" class="friend-btn quiet" onclick={() => openChat(friend)}>{t('Messages')}</button>
@@ -545,11 +492,9 @@
 								</div>
 							</div>
 							{#if around(friend) && watching}
-								<div class="now" title={label(watching)}>
+								<div class="now">
 									<span class="dot" aria-hidden="true"></span>
-									<span class="doing">{watching.type === 'manga' ? t('Reading') : t('Watching')}</span>
-									<strong class="now-title">{watching.title}</strong>
-									{#if place(watching)}<strong class="now-place">{place(watching)}</strong>{/if}
+									<WatchingNow what={watching} />
 								</div>
 							{/if}
 						</div>
@@ -595,22 +540,22 @@
 			<div class="room">
 				<div class="room-side">
 					{#if together.following}
-						<p>{t('Watching along with')} <strong>{together.following}</strong>. {t('Their player leads; yours follows.')}</p>
+						<p>{t('Watching along with')} <strong data-no-translate>{together.following}</strong>. {t('Their player leads; yours follows.')}</p>
 					{:else}
-						<p>{t('Room')} <strong class="code tabular">{together.code}</strong></p>
+						<p>{t('Room')} <strong class="code tabular" data-no-translate>{together.code}</strong></p>
 						<p class="faint small">{t("Everyone in the room controls it: anyone's play, pause and skips happen for all.")}</p>
 					{/if}
 					<p class="people">
 						{#each together.people as person (person.id)}
-							<span class="person"><Avatar id={person.id} name={person.name} rev={person.avatar} size={26} />{person.me ? `${person.name} ${t('(you)')}` : person.name}</span>
+							<span class="person"><Avatar id={person.id} name={person.name} rev={person.avatar} size={26} /><span data-no-translate>{person.name}</span>{#if person.me}<span class="faint">{t('(you)')}</span>{/if}</span>
 						{:else}
-							<span class="faint">{me?.name ?? ''}</span>
+							<span class="faint" data-no-translate>{me?.name ?? ''}</span>
 						{/each}
 					</p>
 					{#if together.notice}<p class="faint small" role="status">{together.notice}</p>{/if}
 					{#if together.state?.title}
 						<p class="what">
-							{together.state.playing ? t('Playing') : together.state.waiting ? t('Loading') : t('Paused')}: {label(together.state)}
+							{together.state.playing ? t('Playing') : stillLoading(together.state) ? t('Loading') : t('Paused')}: <span data-no-translate>{label(together.state)}</span>
 							<a class="friend-btn main" href={watchHref(together.state)}>{t('Join in')}</a>
 						</p>
 					{:else}
@@ -624,7 +569,7 @@
 						{#each chat.room as message (message.id)}
 							<li class:mine={message.mine}>
 								<span class="faint small">{clock(message.at)}</span>
-								<strong>{message.mine ? t('You') : message.name}</strong>
+								<strong data-no-translate={message.mine ? undefined : ''}>{message.mine ? t('You') : message.name}</strong>
 								<span data-plain>{message.text}</span>
 							</li>
 						{:else}
@@ -711,16 +656,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-	}
-
-	.count {
-		display: inline-flex;
-		align-items: center;
-		padding: 3px 10px;
-		border-radius: 999px;
-		background: var(--sunk);
-		color: var(--ink-soft);
-		font: 600 0.78rem/1.3 var(--body);
 	}
 
 	/* The small heading over a group of people. */
@@ -1033,16 +968,15 @@
 		font-size: var(--text-md);
 		white-space: nowrap;
 	}
-	.now > * {
-		flex: none;
-	}
-	.now .now-title {
-		flex: 0 1 auto;
+	.now :global(.what) {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.now .now-place::before {
+	.now :global(.place) {
+		flex: none;
+	}
+	.now :global(.place)::before {
 		content: '· ';
 	}
 
@@ -1333,9 +1267,9 @@
 	.card .friend-btn { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 0.75rem; }
 	.card .now { margin-top: 10px; gap: 6px; color: var(--ink-soft); font-size: 0.76rem; line-height: 1.35; }
 	.card .now .dot { display: none; }
-	.now .doing { color: var(--ink-faint); }
-	.now .now-title { color: var(--ink); font-weight: 600; }
-	.now .now-place { color: var(--ink-soft); }
+	.now :global(.what) { color: var(--ink-faint); }
+	.now :global(.what strong) { color: var(--ink); font-weight: 600; }
+	.now :global(.place) { color: var(--ink-soft); }
 
 	/* Every friend's banner fills the whole card again (offline too), with a dark reading
 	   gradient behind the picture, name and actions. */
@@ -1371,10 +1305,10 @@
 	.card .name { font-size: 1.05rem; }
 	.card.has-banner .name,
 	.card.has-banner .now,
-	.card.has-banner .now .now-title { color: #fff; }
+	.card.has-banner .now :global(.what strong) { color: #fff; }
 	.card.has-banner .state { color: rgb(255 255 255 / 82%); }
-	.card.has-banner .now .doing,
-	.card.has-banner .now .now-place { color: rgb(255 255 255 / 84%); }
+	.card.has-banner .now :global(.what),
+	.card.has-banner .now :global(.place) { color: rgb(255 255 255 / 84%); }
 	.card.has-banner .name {
 		filter: drop-shadow(0 1px 1px rgb(0 0 0 / 95%)) drop-shadow(0 0 5px rgb(0 0 0 / 80%));
 	}

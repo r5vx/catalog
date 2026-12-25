@@ -12,6 +12,8 @@
  *  - Things you can pick are [data-tv-item] links and buttons; OK presses them.
  *  - Rows inside a sliding track ([data-tv-track]) slide up so the highlighted row sits at the
  *    top of the track (the banner above stays put); anything else scrolls into view.
+ *  - Back to a screen lands on what was highlighted there (TvSpot; routes/tv/+layout.svelte keeps
+ *    one for each step back).
  *
  * The rest of the app keeps its own simpler remote handling (src/lib/tv.ts), which stands
  * aside while a TV screen ([data-tv-app]) is showing.
@@ -31,6 +33,8 @@ let lastInMain: HTMLElement | null = null;
  * the first thing on the screen, which jumped a held arrow back to the top.
  */
 let lastSpot: { x: number; y: number } | null = null;
+/** The last thing highlighted on the screen itself, not in a box over it ([data-tv-sheet]). */
+let lastOnScreen: HTMLElement | null = null;
 
 /** A disabled button can't take the highlight: it looked highlighted while OK pressed the one before. */
 const disabled = (el: HTMLElement) => (el as HTMLButtonElement).disabled === true;
@@ -154,6 +158,7 @@ export function tvFocus(el: HTMLElement | null) {
 	} else {
 		app?.classList.remove('nav-open');
 		lastInMain = el;
+		if (!el.closest('[data-tv-sheet]')) lastOnScreen = el;
 		const { x, y } = center(el);
 		lastSpot = { x, y };
 		const row = el.closest<HTMLElement>('[data-tv-row]');
@@ -303,6 +308,39 @@ function firstItem(app: Element): HTMLElement | null {
 		app.querySelector<HTMLElement>('[data-tv-nav] [data-tv-item]');
 }
 
+/** Something on a screen, to find it again later: what it opens, its name, and its place (its row's heading and number). */
+export type TvSpot = { opens: string; title: string; heading: string; row: number; at: number };
+
+const rowsIn = (app: Element) => [...app.querySelectorAll<HTMLElement>('[data-tv-main] [data-tv-row]')];
+const headingOf = (row: Element | null | undefined) => row?.querySelector('h2')?.textContent?.trim() ?? '';
+const opens = (el: HTMLElement) => el.getAttribute('href') ?? el.dataset.game ?? el.dataset.view ?? el.textContent?.trim() ?? '';
+
+/** Where the highlight is (the last thing highlighted, with the menu or a box open), or null. */
+export function tvSpot(el: HTMLElement | null = lastOnScreen): TvSpot | null {
+	const app = el?.closest('[data-tv-app]');
+	const row = el?.closest<HTMLElement>('[data-tv-row]');
+	if (!el?.isConnected || !app || !row) return null;
+	return {
+		opens: opens(el),
+		title: el.dataset.tvTitle ?? '',
+		heading: headingOf(row),
+		row: rowsIn(app).indexOf(row),
+		at: items(row).indexOf(el)
+	};
+}
+
+/** The same thing in the same row; when that row no longer has it, what's in its place there. Null while the row isn't there. */
+function atSpot(app: Element, spot: TvSpot): HTMLElement | null {
+	const all = rowsIn(app);
+	const alike = all.filter((row) => headingOf(row) === spot.heading);
+	const list = alike.flatMap((row) => items(row));
+	const same = list.find((el) => opens(el) === spot.opens) ?? (spot.title ? list.find((el) => el.dataset.tvTitle === spot.title) : null);
+	if (same) return same;
+	const row = spot.heading ? alike[0] : alike.find((one) => one === all[spot.row]);
+	const there = row ? items(row) : [];
+	return there[Math.min(Math.max(0, spot.at), there.length - 1)] ?? null;
+}
+
 /**
  * An arrow held down repeats many times a second; each smooth scroll would cancel the one before,
  * so the row stood still until the arrow was let go. While it repeats, rows move straight there.
@@ -314,6 +352,9 @@ function onKey(event: KeyboardEvent) {
 	// A card over the screen handles the remote itself (What's new, the TV app's update offer and steps).
 	if (document.querySelector('.whats-new, .tv-app-offer, .tv-steps')) return;
 	holding = event.repeat;
+	// (Whoever has the remote in hand already isn't moved to where they were.)
+	starting++;
+	sought = null;
 	const app = document.querySelector<HTMLElement>('[data-tv-app]');
 	if (!app || event.altKey || event.ctrlKey || event.metaKey) return;
 	const direction = DIRECTIONS[event.key];
@@ -349,12 +390,40 @@ function onKey(event: KeyboardEvent) {
 }
 
 let started = false;
+/** Goes up with each screen started and each key pressed: a search for an earlier spot ends there. */
+let starting = 0;
+/** The spot being looked for. */
+let sought: TvSpot | null = null;
 
-/** Turns the TV remote handling on (once), and highlights where a screen starts. */
-export function startTvNav(app: HTMLElement | null) {
+/**
+ * Turns the TV remote handling on (once), and highlights where a screen starts: on `spot` when it's one that
+ * was here before. A row that takes a moment to come (what's popular, search results) is waited for up to
+ * five seconds, with the screen's first thing highlighted meanwhile.
+ */
+export function startTvNav(app: HTMLElement | null, spot: TvSpot | null = sought) {
 	if (!started) {
 		started = true;
 		window.addEventListener('keydown', onKey, true);
 	}
-	if (app) requestAnimationFrame(() => tvFocus(firstItem(app)));
+	if (!app) return;
+	sought = spot;
+	const mine = ++starting;
+	const began = performance.now();
+	const look = () => {
+		if (mine !== starting) return;
+		const there = spot && atSpot(app, spot);
+		if (there) {
+			// (Straight there, however far down.)
+			holding = true;
+			tvFocus(there);
+			holding = false;
+			sought = null;
+			return;
+		}
+		const waited = performance.now() - began;
+		if (!spot || (waited > 300 && !app.contains(document.activeElement))) tvFocus(firstItem(app));
+		if (spot && waited < 5000) setTimeout(look, 100);
+		else sought = null;
+	};
+	requestAnimationFrame(look);
 }

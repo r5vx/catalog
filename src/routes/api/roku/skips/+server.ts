@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { askAs } from '$lib/server/askAs';
 import { getOrderCache } from '$lib/server/db/queries';
 import { withFound, type SkipSegment } from '$lib/skipMerge';
 import type { RequestHandler } from './$types';
@@ -10,24 +11,16 @@ import type { RequestHandler } from './$types';
  * ?title=&year=&season=&episode=&overall=<counted from the show's first>&duration=&fid=&copy=
  */
 export const GET: RequestHandler = async ({ url, request }) => {
-	const forward: Record<string, string> = {};
-	for (const name of ['cookie', 'user-agent']) {
-		const value = request.headers.get(name);
-		if (value) forward[name] = value;
-	}
+	const { ask } = askAs({ request, url });
 	const get = (name: string) => url.searchParams.get(name) ?? '';
 	const copy = get('copy');
 	const params = new URLSearchParams({ title: get('title'), year: get('year'), episode: get('overall'), duration: get('duration'), season: get('season'), number: get('episode') });
-	const fromDatabases = await fetch(new URL(`/api/watch/skip-times?${params}`, url.origin), { headers: forward, signal: AbortSignal.timeout(30_000) })
-		.then((r) => (r.ok ? (r.json() as Promise<SkipSegment[]>) : []))
-		.catch(() => [] as SkipSegment[]);
+	const fromDatabases = (await ask<SkipSegment[]>(`/api/watch/skip-times?${params}`, { ms: 30_000 })) ?? [];
 	const found = copy ? ((getOrderCache(`skip-found|${copy}`)?.value as SkipSegment[] | undefined) ?? null) : null;
 	if (found === null && copy) {
-		fetch(new URL('/api/watch/skip-found/prepare', url.origin), {
-			method: 'POST',
-			headers: { ...forward, 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title: get('title'), year: get('year'), season: Number(get('season')), episode: Number(get('episode')), fid: Number(get('fid')), key: copy })
-		}).catch(() => {});
+		void ask('/api/watch/skip-found/prepare', {
+			body: { title: get('title'), year: get('year'), season: Number(get('season')), episode: Number(get('episode')), fid: Number(get('fid')), key: copy }
+		});
 	}
 	return json({ segments: withFound(fromDatabases, found ?? []) });
 };

@@ -27,9 +27,13 @@ export function withProfile<T>(profile: number, run: () => T): T {
  * watching on it. A phone on the secure address (Settings → TV and phones) comes through Tailscale on
  * this computer too, but Tailscale says who it is for (Tailscale-User-Login, X-Forwarded-For).
  */
-export function onThisComputer(headers: Headers, clientAddress: string): boolean {
+export function onThisComputer({ request, getClientAddress }: { request: Request; getClientAddress: () => string }): boolean {
 	// By the address only. Being Electron (its user agent) counted too until 2026-11-16, but any
 	// phone or computer on the network can say it's Electron; Catalog's window asks 127.0.0.1 anyway.
-	if (headers.has('tailscale-user-login') || headers.has('x-forwarded-for')) return false;
-	return /^(127\.|::1$|::ffff:127\.)/.test(clientAddress);
+	if (request.headers.has('tailscale-user-login') || request.headers.has('x-forwarded-for')) return false;
+	try {
+		return /^(127\.|::1$|::ffff:127\.)/.test(getClientAddress());
+	} catch {
+		return false; // (it can't be told)
+	}
 }

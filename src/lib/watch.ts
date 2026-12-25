@@ -35,7 +35,8 @@ export function matchesAudio(file: Pick<Pickable, 'audio' | 'name'>, audio: stri
 }
 
 export type MovieCopy = Pickable & { fid: number; shareKey?: string };
-export const movieCopyKey = (f: MovieCopy) => f.shareKey ?? `fid:${f.fid}`;
+/** What's kept about a copy (how sharp it is, its sound) is under this: Showbox's file number, or another source's share key. (A Showbox file's own share key is its folder's, the same for a whole show.) */
+export const movieCopyKey = (f: { fid: number; shareKey?: string; source?: string }) => ((f.source || f.fid < 0) && f.shareKey) || `fid:${f.fid}`;
 
 // On equal measurements prefer a clean Showbox file, then a known resolution and a stable source order.
 function movieTieRank(file: MovieCopy, height: number): number {
@@ -45,7 +46,7 @@ function movieTieRank(file: MovieCopy, height: number): number {
 	return (height ? 1 : 2 + order.length) + (index < 0 ? order.length : index);
 }
 
-/** Rank already measured copies at startup. Never wait for a probe or compare opening credits. */
+/** Rank already measured copies at startup, all in the language it's wanted in (copyChoice.ts). Never wait for a probe or compare opening credits. */
 export function bestMeasuredMovie<T extends MovieCopy>(
 	first: T, files: T[], samples: Record<string, { mbps: number; height: number; from: string }>
 ): T {
@@ -56,7 +57,7 @@ export function bestMeasuredMovie<T extends MovieCopy>(
 	// Apply the same checks to the starting file. Even a high-bitrate CAM is still a CAM.
 	for (const file of [first, ...files]) {
 		if (file.pendingLink || file.unverifiedAudio || file.burnedIn || !playableHere(file)) continue;
-		if ((file.audio ?? '') !== (first.audio ?? '') || isFourK(file) || isCinemaRecording(file.name)) continue;
+		if (isFourK(file) || isCinemaRecording(file.name)) continue;
 		const sample = samples[movieCopyKey(file)];
 		if (!sample || sample.from === 'opening' || !sample.mbps) continue;
 		// Allow a cropped widescreen 1080p encode, but never promote a 720p stream on bitrate alone.
@@ -285,6 +286,16 @@ export function bytesOf(size: string): number {
 export const inCatalogsWindow = () =>
 	typeof location !== 'undefined' && /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && !/CatalogTV\//.test(navigator.userAgent);
 
+/** Japanese or the English dub: the one last picked for an anime on this device (also Settings → Playback). */
+export const ANIME_AUDIO = 'catalog:animeAudio';
+export function animeInEnglish(): boolean {
+	try {
+		return localStorage.getItem(ANIME_AUDIO) === 'English';
+	} catch {
+		return false;
+	}
+}
+
 /** When each title was last warmed up: again after 10 minutes, as links last 15 (a TV stays open for days). */
 const warmed = new Map<string, number>();
 const WARM_AGAIN_MS = 10 * 60 * 1000;
@@ -320,6 +331,7 @@ async function previewFiles(item: WarmTitle): Promise<MovieCopy[]> {
 	if (item.year) params.set('year', String(item.year));
 	if (item.tmdb) params.set('tmdb', item.tmdb);
 	if (inCatalogsWindow()) params.set('ahead', '1');
+	if (animeInEnglish()) params.set('dub', '1');
 	if (item.type === 'tv' && item.season !== undefined && item.season >= 0 && item.episode) {
 		params.set('resume_s', String(item.season));
 		params.set('resume_e', String(item.episode));

@@ -1,10 +1,8 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
 	import TvKeyboard from '$lib/tv/TvKeyboard.svelte';
 	import { letterColor } from '$lib/avatarColor';
-	import { joinRoom, leaveRoom, together } from '$lib/watchTogether.svelte';
-	import { watchHref } from '$lib/friendLinks';
+	import { watchAlong, watchMyself } from '$lib/friendLinks';
 	import { startTvNav } from '$lib/tvNav';
 
 	/**
@@ -14,7 +12,7 @@
 	 * out, asking a friend by their code with the TV's keyboard (they say yes or no), and people friends know.
 	 * The same meeting point as the computer's Friends (src/lib/OnlineFriends.svelte).
 	 */
-	type Watching = { title: string; type: 'tv' | 'movie'; year: string; season: number; episode: number; poster: string; room?: string };
+	type Watching = { title: string; type: 'tv' | 'movie' | 'manga'; year: string; season: number; episode: number; poster: string; room?: string };
 	type Friend = { id: string; name: string; watching: Watching | null };
 	type Known = { id: string; name: string; via?: string; requested?: boolean };
 
@@ -22,6 +20,8 @@
 	const CODE_KEYS = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 	let online = $state<boolean | null>(null);
+	/** The friends server didn't answer the last time: what's here is from before. */
+	let away = $state(false);
 	let friends = $state<Friend[]>([]);
 	let requests = $state<Known[]>([]);
 	let suggestions = $state<Known[]>([]);
@@ -51,7 +51,9 @@
 
 	async function load() {
 		const answer = await cloud('friends');
-		online = answer.ok;
+		const off = /isn't online/.test(answer.data?.error ?? '');
+		away = !answer.ok && !off;
+		if (answer.ok || off) online = answer.ok;
 		if (!answer.ok) return;
 		friends = answer.data?.friends ?? [];
 		requests = answer.data?.requests ?? [];
@@ -60,35 +62,29 @@
 	}
 
 	onMount(() => {
-		void load().then(highlight);
+		void load();
 		// Who's watching what moves: asked again every 30 s while this screen is up.
-		const timer = setInterval(() => void load(), 30_000);
+		const timer = setInterval(() => !document.hidden && void load(), 30_000);
 		return () => clearInterval(timer);
+	});
+	$effect(() => {
+		if (online !== null) void highlight();
+	});
+	// Back closes the box for a friend's code.
+	$effect(() => {
+		if (!adding) return;
+		const close = () => setAdding(false);
+		window.addEventListener('catalog:tv-menu-close', close);
+		return () => window.removeEventListener('catalog:tv-menu-close', close);
 	});
 
 	const label = (w: Watching) => (w.type === 'tv' && w.season ? `${w.title} S${w.season}E${w.episode}` : w.title);
 
-	/** Into their room, then their film or episode opens here and follows their player. */
-	async function watchAlong(friend: Friend) {
-		const w = friend.watching!;
-		busy = true;
-		if (w.room && together.code !== w.room) await joinRoom(w.room, friend.name);
-		busy = false;
-		await goto(watchHref(w));
-	}
-
-	/** The same film or episode, on its own here, from this profile's own place. */
-	async function watchToo(friend: Friend) {
-		const w = friend.watching!;
-		if (together.code && together.code === w.room) leaveRoom();
-		await goto(watchHref(w));
-	}
-
 	async function answerRequest(person: Known, yes: boolean) {
 		busy = true;
-		await cloud('friends/answer', 'POST', { from: person.id, yes });
+		const answer = await cloud('friends/answer', 'POST', { from: person.id, yes });
 		busy = false;
-		note = yes ? `${person.name} is your friend now` : '';
+		note = !answer.ok ? (answer.data?.error ?? "That didn't work. Try again.") : yes ? `${person.name} is your friend now` : '';
 		await load();
 		void highlight();
 	}
@@ -97,7 +93,7 @@
 		busy = true;
 		const answer = await cloud('friends/request', 'POST', { to: person.id });
 		busy = false;
-		note = answer.ok ? `Asked ${person.name}` : (answer.data?.error ?? "Couldn't ask");
+		note = answer.ok ? `Request sent to ${person.name}` : (answer.data?.error ?? "That didn't work. Try again.");
 		await load();
 		void highlight();
 	}
@@ -128,10 +124,10 @@
 	{#if online === false}
 		<p class="hint">This computer isn't online yet. Turn it on from the computer: Settings → Online.</p>
 	{:else if online === null}
-		<p class="hint">…</p>
+		<p class="hint">{away ? "The server couldn't be reached" : '…'}</p>
 	{:else if adding}
 		<!-- Adding a friend: their code typed with the TV's keyboard. -->
-		<div class="adding">
+		<div class="adding" data-tv-sheet>
 			<div class="left">
 				<p class="typed" class:placeholder={!typed}>{typed.toUpperCase() || 'Their code'}<span class="caret"></span></p>
 				<TvKeyboard bind:value={typed} keys={CODE_KEYS} columns={8} />
@@ -153,7 +149,7 @@
 			</div>
 		</div>
 	{:else}
-		{#if note}<p class="note">{note}</p>{/if}
+		{#if note || away}<p class="note">{note || "The server couldn't be reached"}</p>{/if}
 
 		{#if watchingNow.length}
 			<h2>Watching now</h2>
@@ -161,12 +157,16 @@
 				{#each watchingNow as friend (friend.id)}
 					<div class="now">
 						{#if friend.watching?.poster}<img src={friend.watching.poster} alt="" />{/if}
-						<p><strong>{friend.name}</strong> is watching {label(friend.watching!)}</p>
+						{#if friend.watching?.type === 'manga'}
+							<p><strong data-no-translate>{friend.name}</strong> is reading <span data-no-translate>{label(friend.watching)}</span></p>
+						{:else}
+							<p><strong data-no-translate>{friend.name}</strong> is watching <span data-no-translate>{label(friend.watching!)}</span></p>
+						{/if}
 						<div class="buttons">
 							{#if friend.watching?.room}
-								<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => watchAlong(friend)}>Watch along</button>
+								<button type="button" class="chip" data-tv-item onclick={() => watchAlong(friend.watching!, friend.name)}>Watch along</button>
 							{/if}
-							<button type="button" class="chip" data-tv-item onclick={() => watchToo(friend)}>Watch it myself</button>
+							<button type="button" class="chip" data-tv-item onclick={() => watchMyself(friend.watching!)}>{friend.watching?.room ? 'Start it myself' : 'Watch it too'}</button>
 						</div>
 					</div>
 				{/each}
@@ -174,13 +174,13 @@
 		{/if}
 
 		{#if requests.length}
-			<h2>Want to be friends</h2>
+			<h2>Friend requests</h2>
 			{#each requests as person (person.id)}
 				<div class="row line" data-tv-row>
 					<span class="avatar" style:background={letterColor(person.name)}>{person.name.slice(0, 1).toUpperCase()}</span>
 					<span class="name" data-no-translate>{person.name}</span>
 					<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => answerRequest(person, true)}>Accept</button>
-					<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => answerRequest(person, false)}>No</button>
+					<button type="button" class="chip" data-tv-item disabled={busy} onclick={() => answerRequest(person, false)}>Decline</button>
 				</div>
 			{/each}
 		{/if}
@@ -219,7 +219,7 @@
 			{#each suggestions.slice(0, 6) as person (person.id)}
 				<div class="row line" data-tv-row>
 					<span class="avatar" style:background={letterColor(person.name)}>{person.name.slice(0, 1).toUpperCase()}</span>
-					<span class="name" data-no-translate>{person.name}{#if person.via}<span class="faint"> · knows {person.via}</span>{/if}</span>
+					<span class="name"><span data-no-translate>{person.name}</span>{#if person.via}<span class="faint">{` · knows ${person.via}`}</span>{/if}</span>
 					{#if person.requested}
 						<span class="faint">Asked</span>
 					{:else}

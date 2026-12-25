@@ -4,26 +4,20 @@ import { fetchCast } from '$lib/server/metadata/tmdb';
 import { anilistResting } from '$lib/server/metadata/anilistNodes';
 import { isAvailable } from '$lib/server/availability';
 import { quickScores, omdbConfigured } from '$lib/server/metadata/omdb';
-import { entryIdForSource, entryIdForShow, entryIdByTitle, profileTitleFor } from '$lib/server/db/queries';
+import { ownTitle } from '$lib/server/ownTitle';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
-import { showRoots } from '$lib/server/metadata/franchise';
 import { knownPeople } from '$lib/server/db/people';
-import { addFromSource } from '$lib/server/entries';
 import { safeBack } from '$lib/back';
 import { mangaForAnime } from '$lib/server/mangaMetadata';
 import { playsAsFilm, selectedTmdbId } from '$lib/watchType';
 import { startMoreLikeThis } from '$lib/server/recommendations';
 import { localizedTitle } from '$lib/server/metadata/localized';
-import { error, redirect } from '@sveltejs/kit';
-import type { PageServerLoad, Actions } from './$types';
+import { error } from '@sveltejs/kit';
+import type { PageServerLoad } from './$types';
 
 /**
- * A title you don't own yet.
- *
- * Reached from an actor's "also known for" list, so you can read what something
- * is about before deciding to add it. Anything already in the library is sent
- * to its own entry page instead — there's no reason to look at a preview of
- * something you've already got.
+ * A title's page, from Browse, someone's credits or a list. One that's in the library says so and leads to its own page
+ * there (/entry/…); on someone else's profile this is its page.
  */
 export const load: PageServerLoad = async ({ params, url }) => {
 	const { source, id } = params;
@@ -32,25 +26,15 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	// "More like this" starts now, while the page's own details load.
 	startMoreLikeThis(source, id);
 
-	let ownedEntryId = entryIdForSource(source, id);
-	// Owning any season of the show counts as owning this one.
-	if (!ownedEntryId && source === 'anilist') {
-		const root = (await showRoots([Number(id)])).get(Number(id));
-		if (root) ownedEntryId = entryIdForShow(root);
-	}
-
 	let details = await fetchDetails(source, id);
 	// A hiccup gets one more try; AniList asking Catalog to slow down isn't "nothing found".
 	if (!details.title && !anilistResting()) details = await fetchDetails(source, id);
 	if (!details.title && source === 'anilist' && anilistResting()) error(503, 'AniList is busy. Try again in a few seconds.');
 	if (!details.title) error(404, 'Nothing found for that.');
-	// The same show added from the other site (AniList's Re:Zero, TMDB's in the library).
-	ownedEntryId ??= entryIdByTitle(details.title, details.year) ?? (details.altTitle ? entryIdByTitle(details.altTitle, details.year) : null);
-	// Someone else's profile (a family phone): their own list, not the library. The library's
+	const own = await ownTitle(source, id, details);
+	// Someone else's profile (a family phone): their own list, which has no entry pages. The library's
 	// "In your library" and its entry page showed under every profile (2026-11-09).
 	const ownList = currentProfile() !== MAIN_PROFILE;
-	const onList = ownList ? profileTitleFor(source, id, details.title, details.year) : null;
-	if (ownList) ownedEntryId = null;
 
 	// A film plays as a film, wherever it's listed: an anime film is under Anime (Re:Zero's
 	// Memory Snow), and played as a series it opened the show instead.
@@ -69,7 +53,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	if (!details.cast.length && !details.unreleased) {
 		const names = [details.title, details.altTitle].filter((n): n is string => Boolean(n));
 		for (const name of names) {
-			const found = await fetchCast(name, watchType, undefined, false).catch(() => []);
+			const found = await fetchCast(name, watchType, undefined, false, String(details.year ?? '')).catch(() => []);
 			if (found.length) {
 				details = {
 					...details,
@@ -133,27 +117,13 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		/** The name and description in the profile's language (Settings → Language), when they came too late to be in `details`. */
 		lateLocal: localNow === undefined ? localWork : null,
 		mangaSource,
-		ownedEntryId: ownedEntryId ?? null,
+		ownedEntryId: ownList ? null : (own?.id ?? null),
 		/** Someone else's profile: whether it's on their own list, and as what. */
 		ownList,
-		listStatus: onList?.status ?? null,
+		listStatus: ownList ? (own?.status ?? null) : null,
+		listId: ownList ? (own?.id ?? null) : null,
 		watchType,
 		// Set when you arrived from somewhere in the app, so "back" returns there.
 		back: safeBack(url.searchParams.get('back'))
 	};
-};
-
-export const actions: Actions = {
-	add: async ({ params, request, url }) => {
-		const { source, id } = params;
-
-		const form = await request.formData();
-		const added = await addFromSource(source, id, String(form.get('status') ?? 'planned'));
-
-		if (!added) error(404, 'Nothing found for that.');
-
-		// Keep the way back (to a watch order, say) after adding.
-		const back = safeBack(url.searchParams.get('back'));
-		redirect(303, back ? `/entry/${added.id}?back=${encodeURIComponent(back)}` : `/entry/${added.id}`);
-	}
 };

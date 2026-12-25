@@ -13,7 +13,7 @@ export function GET({ url }) {
 	if (what === 'daily') return json(dailyRound(url.searchParams.get('mode') === 'typed' ? 'typed' : 'choice'), fresh);
 	if (what === 'names') {
 		const names = guessNames();
-		if (!names.length) error(503, 'The anime search index is not ready.');
+		if (!names.length) error(503, "The anime search index isn't ready.");
 		return json(names, fresh);
 	}
 	const level = url.searchParams.get('level');
@@ -57,7 +57,7 @@ export async function POST({ request }) {
 		if (isDailyRound(body.token)) {
 			if (!isMode(body.mode)) error(400, 'Unknown answer mode.');
 			const play = await guessDaily(body.token, id, body.mode);
-			if (!play) error(409, 'That guess is not available.');
+			if (!play) error(409, "That guess isn't available.");
 			return json(play, fresh);
 		}
 		const answer = await guess(body.token, id);

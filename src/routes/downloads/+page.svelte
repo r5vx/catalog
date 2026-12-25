@@ -14,10 +14,11 @@
 	import { confirmAction } from '$lib/confirm.svelte';
 	import { downloadName } from '$lib/downloadName';
 	import { tmdbIdFromCopy } from '$lib/release';
-	import { canKeep, kept, keepOnPhone, refreshKept, removeFromPhone, stopKeeping } from '$lib/phoneKeep.svelte';
+	import { kept, keepOnPhone, onPhoneApp, refreshKept, removeFromPhone, stopKeeping, type KeptItem } from '$lib/phoneKeep.svelte';
 	import { inPhoneApp } from '$lib/phoneApp';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import DownloadTitle from '$lib/DownloadTitle.svelte';
+	import { save } from '$lib/save.svelte';
 
 	type Download = {
 		id: number;
@@ -106,7 +107,7 @@
 		if (answer) ahead = answer.ahead;
 	}
 
-	const aheadName = (a: Ahead) => (a.type === 'tv' ? `${a.title || 'A show'} S${a.season}E${a.episode}` : a.title || 'A film');
+	const aheadName = (a: Ahead) => (a.type === 'tv' ? `${a.title || 'A show'} S${a.season}E${a.episode}` : a.title || 'A movie');
 	const aheadAll = (a: Ahead) => a.total > 0 && a.here >= a.total;
 	const aheadHref = (a: Ahead) => {
 		const params = new URLSearchParams({ title: a.title, type: a.type, year: a.year, auto: '1' });
@@ -116,28 +117,28 @@
 		}
 		return `/watch?${params}`;
 	};
-	/** "until tonight", "for 6 more days". */
-	function goesIn(a: Ahead): string {
-		const hours = Math.max(0, (a.until - Date.now()) / 3_600_000);
-		if (hours < 1) return 'goes within the hour';
-		if (hours < 36) return `goes in about ${Math.round(hours)} hours`;
-		return `goes in ${Math.round(hours / 24)} days`;
+	/** When Catalog clears it by itself. */
+	function clearedWhen(a: Ahead): string {
+		const hours = Math.round((a.until - Date.now()) / 3_600_000);
+		if (hours < 1) return 'deleted within the hour';
+		if (hours === 1) return 'deleted in about an hour';
+		return hours < 36 ? `deleted in about ${hours} hours` : `deleted in ${Math.round(hours / 24)} days`;
 	}
 	function aheadStatus(a: Ahead): string {
 		const part = aheadAll(a) ? 'All of it' : a.total ? `${Math.floor((a.here / a.total) * 100)}% of it` : 'Part of it';
-		return [part, size(a.bytes), a.source, a.busy ? 'in use' : goesIn(a)].join(' · ');
+		return [part, size(a.bytes), a.source, a.busy ? 'in use' : clearedWhen(a)].join(' · ');
 	}
 
 	async function keepAhead(a: Ahead) {
 		keeping = [...keeping, a.share];
-		await fetch('/api/downloads/ahead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share: a.share }) }).catch(() => null);
+		if (!(await save('/api/downloads/ahead', { share: a.share }))) keeping = keeping.filter((share) => share !== a.share);
 		await load();
 	}
 
 	async function removeAhead(a: Ahead) {
 		const yes = await confirmAction({ title: `Remove "${aheadName(a)}"?`, message: "It's fetched again if it's played.", confirmLabel: 'Remove' });
 		if (!yes) return;
-		await fetch(`/api/downloads/ahead?share=${encodeURIComponent(a.share)}`, { method: 'DELETE' }).catch(() => null);
+		await save(`/api/downloads/ahead?share=${encodeURIComponent(a.share)}`, {}, 'DELETE');
 		await loadAhead();
 	}
 
@@ -187,9 +188,16 @@
 		if (yes) removeFromPhone(d.id);
 	}
 
+	/** Manga chapters, and downloads deleted on the computer since: listed here, or they'd fill the phone unseen. */
+	const onlyHere = $derived(downloads ? kept.items.filter((item) => !downloads!.some((d) => String(d.id) === item.key)) : []);
+
+	async function forget(item: KeptItem) {
+		if (await confirmAction({ title: `Remove "${item.name}" from this phone?`, confirmLabel: 'Remove' })) removeFromPhone(item.key);
+	}
+
 	let timer: ReturnType<typeof setInterval> | undefined;
 	onMount(() => {
-		phoneApp = canKeep() && location.protocol === 'https:';
+		phoneApp = onPhoneApp();
 		inApp = inPhoneApp();
 		if (phoneApp) refreshKept();
 		plainPhone =
@@ -227,20 +235,21 @@
 	const pct = (d: Download) => (d.totalPieces ? Math.floor((d.donePieces / d.totalPieces) * 100) : 0);
 
 	async function remove(d: Download) {
-		if (kept.ids.includes(d.id)) await removeFromPhone(d.id);
+		const onPhone = kept.ids.includes(d.id);
 		const yes = await confirmAction({
 			title: `Delete "${downloadName(d)}"?`,
-			message: d.state === 'done' ? 'Its file goes from this computer.' : 'Its download stops.',
+			message: d.state !== 'done' ? 'Its download stops.' : onPhone ? 'Its file is deleted from the computer and from this phone.' : 'Its file is deleted from the computer.',
 			confirmLabel: 'Delete'
 		});
 		if (!yes) return;
+		if (!(await save(`/api/downloads/${d.id}`, {}, 'DELETE'))) return;
 		downloads = (downloads ?? []).filter((x) => x.id !== d.id);
-		await fetch(`/api/downloads/${d.id}`, { method: 'DELETE' }).catch(() => {});
+		if (onPhone) await removeFromPhone(d.id);
 		load();
 	}
 
 	async function retry(d: Download) {
-		await fetch(`/api/downloads/${d.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ retry: true }) }).catch(() => {});
+		await save(`/api/downloads/${d.id}`, { retry: true });
 		load();
 	}
 
@@ -297,7 +306,7 @@
 	<header>
 		<h1>Downloads</h1>
 		{#if downloads?.length}
-			<p class="faint">{size(used)} on this computer{free !== null ? ` · ${size(free)} free` : ''}</p>
+			<p class="faint">{size(used)} on the computer{free !== null ? ` · ${size(free)} free` : ''}</p>
 		{/if}
 	</header>
 
@@ -306,15 +315,15 @@
 			<strong>Watching with no connection</strong>
 			{#if secureAddress && inApp}
 				<p>
-					Connect the app to {secureAddress.replace('https://', '')} (Settings → TV and phones → Connect to another computer). While connected, press Keep on this phone on a download. Kept downloads play in airplane mode.
+					Connect the app to {secureAddress.replace('https://', '')} (Settings → TV and phones → Connect to another computer). While connected, press “Keep on this phone” under a download. Kept downloads play in airplane mode.
 				</p>
 			{:else if secureAddress}
 				<p>
-					Open Catalog at <a href={`${secureAddress}/downloads`}>{secureAddress.replace('https://', '')}</a> and add it to the Home Screen. While connected, press Keep on this phone on a download. Kept downloads play in airplane mode from the Home Screen icon.
+					Open Catalog at <a href={`${secureAddress}/downloads`} data-no-translate>{secureAddress.replace('https://', '')}</a> and add it to the Home Screen. While connected, press “Keep on this phone” under a download. Kept downloads play in airplane mode from the Home Screen icon.
 				</p>
 			{:else}
 				<p>
-					On the computer, turn on Settings → TV and phones. On this phone, open Catalog from the address it shows, then press Keep on this phone on a download. That address only works while the phone can reach the computer.
+					On the computer, turn on the phone address in Settings → TV and phones. On this phone, open Catalog from the address it shows, then press “Keep on this phone” under a download. That address only works while the phone can reach the computer.
 				</p>
 			{/if}
 		</div>
@@ -323,7 +332,7 @@
 	{#if !downloads}
 		<p class="faint">{failed ? "Downloads can't be reached right now." : 'Loading…'}</p>
 	{:else if !downloads.length}
-		<p class="faint">Nothing downloaded yet. Use Download on a title's page (a film, a season or a whole show) or in the player to keep it here for watching offline.</p>
+		<p class="faint">Nothing downloaded yet. Use Download on a title's page (a movie, a season or a whole show) or in the player to keep it here for watching offline.</p>
 		{#if suggestions.length}
 			<section class="suggested">
 				<h2>Suggested</h2>
@@ -353,8 +362,8 @@
 						<span class="poster">{#if d.poster}<img src={d.poster} alt="" loading="lazy" />{/if}</span>
 					{/if}
 					<div class="about">
-						<span class="name">{downloadName(d)}</span>
-						{#if d.episodeName}<span class="episode-name">{d.episodeName}</span>{/if}
+						<span class="name" data-no-translate>{downloadName(d)}</span>
+						{#if d.episodeName}<span class="episode-name" data-no-translate>{d.episodeName}</span>{/if}
 						<span class="status">{status(d)}</span>
 						{#if d.state === 'downloading' || (d.state === 'waiting' && d.donePieces)}
 							<span class="bar"><span style:width="{pct(d)}%"></span></span>
@@ -413,6 +422,29 @@
 		{/if}
 	{/if}
 
+	{#if onlyHere.length}
+		<section class="ahead">
+			<h2>Only on this phone</h2>
+			<ul>
+				{#each onlyHere as item (item.key)}
+					<li>
+						<a class="poster" href="/offline.html?open={encodeURIComponent(item.key)}" aria-label={item.name} data-no-translate>
+							{#if item.picture}<img src={item.picture} alt="" loading="lazy" />{/if}
+						</a>
+						<div class="about">
+							<span class="name" data-no-translate>{item.name}</span>
+							<span class="status">{item.pages === 1 ? '1 page' : item.pages ? `${item.pages} pages` : 'No longer on the computer'}</span>
+						</div>
+						<div class="actions">
+							<a class="btn action-chip btn-primary" href="/offline.html?open={encodeURIComponent(item.key)}">{item.pages ? 'Open' : 'Play'}</a>
+							<button type="button" class="btn action-chip" onclick={() => forget(item)}>Remove from phone</button>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
 	{#if ahead.length}
 		<section class="ahead">
 			<h2>Temporary downloads</h2>
@@ -424,7 +456,7 @@
 							{#if a.poster}<img src={a.poster} alt="" loading="lazy" />{/if}
 						</a>
 						<div class="about">
-							<span class="name">{aheadName(a)}</span>
+							<span class="name" data-no-translate>{aheadName(a)}</span>
 							<span class="status">{aheadStatus(a)}</span>
 							{#if !aheadAll(a) && a.total}
 								<span class="bar"><span style:width="{Math.floor((a.here / a.total) * 100)}%"></span></span>
@@ -667,6 +699,15 @@
 		.actions {
 			width: 100%;
 			justify-content: flex-start;
+		}
+
+		/* (One button: beside the name, not on a line of its own.) */
+		.suggested li {
+			flex-wrap: nowrap;
+		}
+
+		.suggested .actions {
+			width: auto;
 		}
 	}
 </style>

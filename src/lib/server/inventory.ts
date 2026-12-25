@@ -815,15 +815,15 @@ export function stopInventory() {
 }
 
 /**
- * Cleanly flushes and closes `inventory.db` on Catalog shutdown (without clearing `inventoryOn`,
- * so an active Inventory scan automatically resumes when Catalog reopens).
+ * Catalog is closing: `inventory.db` closed with it. (No `snapshotToday`: it reads the whole inventory, which
+ * held closing up for five seconds and more, and a scan writes it every 10 minutes. Nor is a count going on in
+ * its thread waited for.)
  */
 export function closeInventory() {
 	status.stopping = true;
 	stopChild();
 	if (!opened) return;
-	try { snapshotToday(); } catch {}
-	try { opened.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+	try { opened.exec('PRAGMA busy_timeout = 0; PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
 	try { opened.close(); } catch {}
 	opened = null;
 }

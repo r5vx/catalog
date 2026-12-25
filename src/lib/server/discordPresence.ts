@@ -5,12 +5,7 @@ import { catalogDesktop } from '../youtubeDevice';
 type Preference = { enabled: boolean; hideTitle: boolean; hideGames?: boolean };
 
 export function discordAvailable(request: Request, getClientAddress: () => string): boolean {
-	if (process.env.CATALOG_DISCORD_PRESENCE !== '1' || !catalogDesktop(request.headers.get('user-agent') ?? '')) return false;
-	try {
-		return onThisComputer(request.headers, getClientAddress());
-	} catch {
-		return false;
-	}
+	return process.env.CATALOG_DISCORD_PRESENCE === '1' && catalogDesktop(request.headers.get('user-agent') ?? '') && onThisComputer({ request, getClientAddress });
 }
 
 function preferences(): Record<string, Preference> {

@@ -20,21 +20,30 @@
  * need a click in their player (Filemoon, Byse).
  */
 import { createHash } from 'node:crypto';
+import { decodeText } from '../pageText';
 import { trustLiveHost } from '../relayHosts';
 import { getOrderCache, saveOrderCache } from '../db/queries';
+import { findSoccerDays } from '../soccerDays';
 import type { Sport } from '$lib/live';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 export type Replay = {
+	/** From its page's address; "channel:<video>" for an official channel's (publisherReplays.ts). */
 	id: string;
 	sport: Sport;
+	/** Or the channel. */
 	league: string;
 	title: string;
-	/** "2026-10-24", when the title says. */
+	/** "2026-10-24", when it's known. */
 	date: string;
+	/** Its day isn't known: about when, for its place in the list. */
+	about?: string;
 	poster: string | null;
+	/** Its page on the site ('' for a channel's). */
 	page: string;
+	/** A channel's: all of what it was uploaded as. */
+	upload?: string;
 };
 
 type Site = { origin: string; sport: Sport; pages: string[] };
@@ -45,13 +54,16 @@ const SITES: Site[] = [
 const SOCCER = 'https://soccerfull.net';
 const SOCCER_PAGES = ['/', '/cate/premier-league', '/cate/champions-league', '/cate/laliga', '/cate/serie-a', '/cate/bundesliga', '/cate/ligue-1', '/cate/europa-league'];
 
-const get = (url: string, referer?: string) =>
-	fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(20_000) })
-		.then((r) => (r.ok ? r.text() : ''))
-		.catch(() => '');
+/** A page's text, '' when its site says there's none. Throws when the site doesn't answer, which says nothing about the page. */
+async function pageAt(url: string, referer?: string): Promise<string> {
+	const answer = await fetch(url, { headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(20_000) });
+	if (answer.ok) return answer.text();
+	if (answer.status === 401 || answer.status === 403 || answer.status === 429 || answer.status >= 500) throw new Error(`answered ${answer.status}`);
+	return '';
+}
 
-const decode = (text: string) =>
-	text.replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ');
+/** (Some of their titles have their signs written out twice: "&amp;#39;".) */
+const nameIn = (html: string) => decodeText(decodeText(html)).trim();
 
 const idOf = (page: string) => createHash('sha1').update(page).digest('hex').slice(0, 12);
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -70,6 +82,9 @@ const tidyTitle = (title: string) =>
 		.replace(/\s*-\s*(Full (Game|Match|Show|Race) Replays?|Full Game).*$/i, '')
 		.replace(/\s*-\s*(NBA|WNBA|NFL|NCAA[^-]*|College[^-]*)\s*$/i, '')
 		.trim();
+
+/** The day a replay is listed under. */
+export const listedDay = (replay: Replay) => replay.date || replay.about || '';
 
 const known = new Map<string, Replay>();
 let listed: { at: number; replays: Replay[] } | null = null;
@@ -108,28 +123,41 @@ export async function replayList(): Promise<Replay[]> {
 let refreshing: Promise<Replay[]> | null = null;
 async function fetchReplays(): Promise<Replay[]> {
 	const found: Replay[] = [];
+	const list = (url: string) => pageAt(url).catch(() => '');
 	const lists = await Promise.all([
-		...SITES.flatMap((site) => site.pages.map((path) => get(site.origin + path).then((html) => ({ site, html })))),
-		...SOCCER_PAGES.map((path) => get(SOCCER + path).then((html) => ({ site: null, html })))
+		...SITES.flatMap((site) => site.pages.map((path) => list(site.origin + path).then((html) => ({ site, html })))),
+		...SOCCER_PAGES.map((path) => list(SOCCER + path).then((html) => ({ site: null, html })))
 	]);
 	for (const { site, html } of lists) {
 		if (site) {
 			for (const m of html.matchAll(/<div class="short_item[\s\S]*?<img src="([^"]+)"[\s\S]*?<h3><a href="([^"]+)">([^<]+)<\/a><\/h3>[\s\S]*?short_cat">\s*<a href="[^"]+">([^<]+)<\/a>/g)) {
 				const page = new URL(m[2], site.origin).href;
-				const title = decode(m[3]).trim();
-				found.push({ id: idOf(page), sport: site.sport, league: decode(m[4]).trim(), title: tidyTitle(title), date: dateIn(title), poster: new URL(m[1], site.origin).href, page });
+				const title = nameIn(m[3]);
+				// ("NBA 2026-27 Full Game Replays" → "NBA".)
+				const league = nameIn(m[4]).replace(/\s+\d{4}\b.*$/, '');
+				found.push({ id: idOf(page), sport: site.sport, league, title: tidyTitle(title), date: dateIn(title), poster: new URL(m[1], site.origin).href, page });
 			}
 		} else {
 			for (const m of html.matchAll(/<a href="(\/[^"]+-\d+\.html)"\s+title="([^"]+)"\s*>[\s\S]*?<img[^>]*src="([^"]+)"[\s\S]*?<span class="code[^"]*">([^<]*)<\/span>/g)) {
 				const page = SOCCER + m[1];
-				found.push({ id: idOf(page), sport: 'soccer', league: decode(m[4]).trim(), title: decode(m[2]).trim(), date: '', poster: new URL(m[3], SOCCER).href, page });
+				found.push({ id: idOf(page), sport: 'soccer', league: nameIn(m[4]), title: nameIn(m[2]), date: '', poster: new URL(m[3], SOCCER).href, page });
 			}
 		}
 	}
 	const seen = new Set<string>();
 	const replays = found.filter((r) => !seen.has(r.id) && seen.add(r.id));
-	// Newest first: by the date in the title (soccer has none: in the site's own order, after).
-	replays.sort((a, b) => (b.date || '0').localeCompare(a.date || '0'));
+	// Soccer's page doesn't say when a match was: known from before, or from ESPN (soccerDays.ts).
+	const soccer = replays.filter((r) => r.sport === 'soccer');
+	for (const r of soccer) r.date = known.get(r.id)?.date ?? '';
+	await findSoccerDays(soccer);
+	// One ESPN doesn't have (a Super Cup) has its place after the match the site added just before it.
+	const added = (r: Replay) => Number(/-(\d+)\.html$/.exec(r.page)?.[1] ?? 0);
+	let last = '';
+	for (const r of soccer.toSorted((a, b) => added(a) - added(b))) {
+		if (r.date) last = r.date;
+		else r.about = last;
+	}
+	replays.sort((a, b) => listedDay(b).localeCompare(listedDay(a)));
 	for (const r of replays) known.set(r.id, r);
 	if (replays.length) {
 		listed = { at: Date.now(), replays };
@@ -147,11 +175,11 @@ export async function replayById(id: string): Promise<Replay | null> {
 
 export type ReplayVersion = { label: string; kind: 'ok' | 'dm' | 'soccer' | 'link'; ref: string };
 
-/** A replay's versions, from its page: the servers ("Server #1 (OK)") or SoccerFull's ("Full Match in En"). */
+/** A replay's versions, from its page: the servers ("Server #1 (OK)") or SoccerFull's ("Full Match in En"). Throws when the site doesn't answer. */
 export async function replayVersions(replay: Replay): Promise<ReplayVersion[]> {
-	const html = await get(replay.page);
+	const html = await pageAt(replay.page);
 	if (replay.sport === 'soccer') {
-		const versions = [...html.matchAll(/href="[^"]*\?sid=(\d+)" class="video-server[^"]*">([^<]+)</g)].map((m) => ({ label: decode(m[2]).trim(), kind: 'soccer' as const, ref: m[1] }));
+		const versions = [...html.matchAll(/href="[^"]*\?sid=(\d+)" class="video-server[^"]*">([^<]+)</g)].map((m) => ({ label: nameIn(m[2]), kind: 'soccer' as const, ref: m[1] }));
 		if (versions.length) return versions;
 		const only = /\/play\/(\d+)/.exec(html)?.[1];
 		return only ? [{ label: 'Full Match', kind: 'soccer', ref: only }] : [];
@@ -163,7 +191,7 @@ export async function replayVersions(replay: Replay): Promise<ReplayVersion[]> {
 		const link = m[1] ?? m[2];
 		// (The words up to this link's own tag, without tags, dashes or the site's separators.)
 		const raw = body.slice(Math.max(0, (m.index ?? 0) - 400), m.index);
-		const before = decode(
+		const before = decodeText(
 			raw
 				.slice(0, raw.lastIndexOf('<a') >= 0 ? raw.lastIndexOf('<a') : undefined)
 				.replace(/^[^<]*>/, '')
@@ -185,18 +213,19 @@ const streams = new Map<string, Stream>();
 const STREAM_KEEP = 20 * 60 * 1000;
 
 /**
- * A playable address for a replay's version (`at`: which), through Catalog's relay; null if it
- * can't be played (taken down, still being made). Kept 20 minutes.
+ * A playable address for a replay's version, through Catalog's relay; null if it can't be played
+ * (taken down, still being made). Kept 20 minutes, unless a new one is asked for (`fresh`). Throws when its site
+ * doesn't answer.
  */
-export async function replayStream(replay: Replay, version: ReplayVersion): Promise<string | null> {
+export async function replayStream(replay: Replay, version: ReplayVersion, fresh = false): Promise<string | null> {
 	const key = `${replay.id}|${version.ref}`;
 	const kept = streams.get(key);
-	if (kept && Date.now() - kept.at < STREAM_KEEP) return kept.url;
+	if (kept && !fresh && Date.now() - kept.at < STREAM_KEEP) return kept.url;
 	let kind = version.kind;
 	let ref = version.ref;
 	if (kind === 'link') {
 		// The advert page holds the real player.
-		const landing = await get(ref, new URL(replay.page).origin + '/');
+		const landing = await pageAt(ref, new URL(replay.page).origin + '/');
 		const ok = /ok\.ru\/videoembed\/(\d+)/.exec(landing)?.[1];
 		const dm = /dailymotion\.com\/(?:embed\/video\/|player\.html\?video=|video\/)([a-z0-9]+)/i.exec(landing)?.[1];
 		if (ok) [kind, ref] = ['ok', ok];
@@ -206,20 +235,18 @@ export async function replayStream(replay: Replay, version: ReplayVersion): Prom
 	let playlist: string | null = null;
 	let referer = '';
 	if (kind === 'ok') {
-		const embed = await get(`https://ok.ru/videoembed/${ref}`);
+		const embed = await pageAt(`https://ok.ru/videoembed/${ref}`);
 		const options = /data-options="([^"]+)"/.exec(embed)?.[1];
 		if (!options) return null;
 		try {
-			const parsed = JSON.parse(decode(options));
+			const parsed = JSON.parse(decodeText(options));
 			let meta = parsed.flashvars?.metadata;
 			if (typeof meta === 'string') meta = JSON.parse(meta);
 			playlist = meta?.hlsManifestUrl ?? null;
 		} catch {}
 		referer = 'https://ok.ru/';
 	} else if (kind === 'dm') {
-		const meta = await fetch(`https://www.dailymotion.com/player/metadata/video/${ref}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) })
-			.then((r) => r.json())
-			.catch(() => null);
+		const meta = JSON.parse((await pageAt(`https://www.dailymotion.com/player/metadata/video/${ref}`)) || 'null');
 		playlist = meta?.qualities?.auto?.[0]?.url ?? null;
 		referer = 'https://www.dailymotion.com/';
 	} else if (kind === 'soccer') {

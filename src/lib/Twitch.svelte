@@ -6,6 +6,7 @@
 	import NoAdsMark from './NoAdsMark.svelte';
 	import { tellPhoneApp } from './phoneApp';
 	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
+	import { copyText } from '$lib/copyText.svelte';
 
 	/**
 	 * Twitch from the sidebar, laid out like the YouTube page (src/routes/youtube/+page.svelte): a
@@ -14,7 +15,7 @@
 	 * (persist:twitch-<profile>). On desktop vaft (android/assets/twitch-vaft.js) blocks
 	 * in-video ads; android/assets/twitch.js hides display-ad slots.
 	 */
-	let { profile, thumbs: first = [] }: { profile: number; thumbs?: string[] } = $props();
+	let { profile, thumbs: first = [], tv = false }: { profile: number; thumbs?: string[]; tv?: boolean } = $props();
 	let desktop = $state(false), ready = $state(false), detached = $state(false), problem = $state('');
 	let inside = $state(true);
 	const preference = () => `catalog:twitch-inside:${profile}`;
@@ -47,7 +48,7 @@
 			{ label:'New Twitch tab', run:() => add() },
 			{ label:'Duplicate tab', run:() => add(url()) },
 			{ label:'Reload tab', run:() => views.get(id)?.reload() },
-			{ label:'Copy page link', run:() => navigator.clipboard?.writeText(url()) },
+			{ label:'Copy page link', run:() => void copyText(url()) },
 			{ label:'Close other tabs', run:() => { tabs = tabs.filter(t => t.id === id); active = id; } },
 			{ label:'Close tab', run:() => close(id) }
 		];
@@ -116,7 +117,7 @@
 </script>
 <svelte:head><title>Twitch · Catalog</title></svelte:head>
 {#if !tabs.length}
-	<BackBar />
+	{#if !tv}<BackBar />{/if}
 	<section class="stage">
 		<div class="wall" aria-hidden="true">
 			{#each columns as column, c (c)}
@@ -144,7 +145,7 @@
 			<ul class="perks">
 				<li><strong>Chat, follows & menus</strong><span>Twitch's full website, not a cut-down player</span></li>
 				<li><strong>This profile's sign-in</strong><span>Each Catalog profile keeps its own Twitch account</span></li>
-				<li><strong>Several streams</strong><span>Open more in tabs, or right-click a tab</span></li>
+				{#if desktop}<li><strong>Several streams</strong><span>Open more in tabs, or right-click a tab</span></li>{/if}
 			</ul>
 			{#if problem}<p class="problem" role="status">{problem}</p>{/if}
 		</div>
@@ -209,7 +210,7 @@
 	.window input:checked + .track { background:var(--accent); }
 	.window input:checked + .track::after { transform:translateX(18px); }
 	.window input:focus-visible + .track { outline:2px solid var(--accent); outline-offset:2px; }
-	.perks { display:grid; grid-template-columns:repeat(3,minmax(0,13rem)); gap:10px; margin:8px 0 0; padding:0; list-style:none; }
+	.perks { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,13rem); gap:10px; margin:8px 0 0; padding:0; list-style:none; }
 	.perks li { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border-radius:14px; border:1px solid color-mix(in srgb,var(--ink) 10%,transparent); background:color-mix(in srgb,var(--surface) 72%,transparent); backdrop-filter:blur(12px); text-align:left; }
 	.perks strong { font-size:var(--text-md); } .perks span { color:var(--ink-soft); font-size:var(--text-xs); line-height:1.35; }
 	.problem { max-width:28rem; color:var(--ink-soft); }
@@ -234,6 +235,6 @@
 	.tools button { width:30px; height:30px; border-radius:8px; border:0; background:transparent; color:#efeff1; font-size:var(--text-lg); cursor:pointer; }
 	.badge { margin-left:6px; background:rgb(145 70 255 / 22%); color:#bf94ff; font-size:var(--text-xs); }
 	.guest { display:flex; flex:1; min-height:0; } .guest[hidden] { display:none; }
-	@media (max-width:760px) { .perks { grid-template-columns:1fr; width:min(100%,22rem); } .open { padding:28px 34px 22px; } .mark { width:88px; } .open-words { font-size:1.5rem; } }
+	@media (max-width:760px) { .perks { grid-auto-flow:row; grid-auto-columns:auto; width:min(100%,22rem); } .open { padding:28px 34px 22px; } .mark { width:88px; } .open-words { font-size:1.5rem; } }
 	@media (prefers-reduced-motion: reduce) { .column, .dot.busy { animation:none; } }
 </style>

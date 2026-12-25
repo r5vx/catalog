@@ -7,7 +7,8 @@
  * computer Catalog runs on counts by itself, so nobody on the Wi-Fi can keep its owner out. A device that's
  * signed in already isn't asked for the PIN, so a wait never stops it.
  */
-import { checkPin } from './settings';
+import type { Cookies } from '@sveltejs/kit';
+import { checkPin, sessionToken } from './settings';
 import { onThisComputer } from './profile';
 
 const TRIES = 5;
@@ -24,18 +25,26 @@ const counts: Record<'here' | 'elsewhere', Count> = {
 
 type Asking = { request: Request; getClientAddress: () => string };
 
-function countFor({ request, getClientAddress }: Asking): Count {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	return counts[onThisComputer(request.headers, address) ? 'here' : 'elsewhere'];
-}
+const countFor = (asking: Asking): Count => counts[onThisComputer(asking) ? 'here' : 'elsewhere'];
 
 const secondsLeft = (count: Count) => Math.max(0, Math.ceil((count.until - Date.now()) / 1000));
 
 /** How many seconds until a PIN can be tried again (0: now). */
 export const pinWait = (asking: Asking): number => secondsLeft(countFor(asking));
+
+/** This device knows the PIN: it isn't asked again. */
+export const staySignedIn = (cookies: Cookies): void =>
+	cookies.set('catalog_auth', sessionToken(), {
+		path: '/',
+		httpOnly: true,
+		sameSite: 'lax',
+		// Catalog runs over plain http on your own network, so a "Secure"
+		// cookie would be thrown away by the browser the moment it arrived —
+		// which looks exactly like the PIN being wrong, over and over.
+		secure: false,
+		// A year: this is your own device, you should not have to keep doing this.
+		maxAge: 60 * 60 * 24 * 365
+	});
 
 /** Whether it's the PIN. While there's a wait, even the right one is refused, and not counted. */
 export function tryPin(pin: string, asking: Asking): boolean {

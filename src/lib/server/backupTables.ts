@@ -44,7 +44,7 @@ export const BACKUP_TABLES: BackupTable[] = [
 			sub_url TEXT NOT NULL DEFAULT '', sub_delay REAL NOT NULL DEFAULT 0, sub_file_name TEXT NOT NULL DEFAULT '',
 			poster_url TEXT NOT NULL DEFAULT '', share_key TEXT NOT NULL DEFAULT '', fid INTEGER NOT NULL DEFAULT 0,
 			sub_rate REAL NOT NULL DEFAULT 1, sub_by_hand INTEGER NOT NULL DEFAULT 0,
-			tmdb_id INTEGER NOT NULL DEFAULT 0, release_year TEXT NOT NULL DEFAULT '',
+			tmdb_id INTEGER NOT NULL DEFAULT 0, release_year TEXT NOT NULL DEFAULT '', again INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (profile, title, type, season, episode)
 		)`
 	},
@@ -149,7 +149,7 @@ export const BACKUP_TABLES: BackupTable[] = [
 		create: `CREATE TABLE manga_reading_off (profile INTEGER NOT NULL, name TEXT NOT NULL, off_at INTEGER NOT NULL, PRIMARY KEY (profile, name))`
 	},
 	{
-		// Comments written while Catalog Online was off or out of reach (api/comments): kept nowhere else.
+		// Comments written while this Catalog wasn't online (api/comments): kept nowhere else.
 		key: 'localComments',
 		table: 'local_comments',
 		create: `CREATE TABLE local_comments (

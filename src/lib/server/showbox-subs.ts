@@ -5,6 +5,8 @@ import { slimSubtitle } from './subtitleFonts';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 import xz from 'xz-decompress';
 import { subtitleText } from '$lib/subtitleText';
+import { toSrt, type TimedLine } from '$lib/subtitleFormats';
+import { languageNameOf, type LanguageCode } from '$lib/i18n/languages';
 import { trustedVideoHost } from './relayHosts';
 import { HIANIME_HEADERS } from './sources/hianime';
 import { fetchSubtitle } from './subtitleFetch';
@@ -13,24 +15,18 @@ const OS_REST = 'https://rest.opensubtitles.org/search';
 const GESTDOWN_API = 'https://api.gestdown.info';
 const UA = 'Catalog v1.0';
 
-const LANG_NAMES: Record<string, string> = {
-	eng: 'English', spa: 'Spanish', fre: 'French', ger: 'German',
-	ita: 'Italian', por: 'Portuguese', jpn: 'Japanese', kor: 'Korean',
-	chi: 'Chinese', ara: 'Arabic', rus: 'Russian', hin: 'Hindi',
-	dut: 'Dutch', pol: 'Polish', tur: 'Turkish', swe: 'Swedish',
-	nor: 'Norwegian', dan: 'Danish', fin: 'Finnish', gre: 'Greek',
-	heb: 'Hebrew', hun: 'Hungarian', cze: 'Czech', rum: 'Romanian',
-	ind: 'Indonesian', tha: 'Thai', vie: 'Vietnamese', may: 'Malay',
-	hrv: 'Croatian', slv: 'Slovenian', bul: 'Bulgarian', ukr: 'Ukrainian',
-	scc: 'Serbian', per: 'Persian', ben: 'Bengali', tam: 'Tamil',
-	tel: 'Telugu', pob: 'Portuguese (BR)', zht: 'Chinese (Traditional)',
-	nld: 'Dutch', ell: 'Greek', slo: 'Slovak', mac: 'Macedonian',
-	srp: 'Serbian', slk: 'Slovak', alb: 'Albanian', bos: 'Bosnian',
+/** OpenSubtitles' own codes; every other one is a language's usual one ("ger"). */
+const OS_NAMES: Record<string, string> = {
+	pob: 'Portuguese (BR)', pom: 'Portuguese (MZ)', spl: 'Spanish (LA)', spn: 'Spanish (EU)',
+	zht: 'Chinese (Traditional)', zhe: 'Chinese (Bilingual)', zhc: 'Chinese (Cantonese)', mne: 'Montenegrin'
 };
+const langName = (code: string) => OS_NAMES[code] ?? (languageNameOf(code) || code);
 
-function langName(code: string): string {
-	return LANG_NAMES[code] ?? code;
-}
+/** What OpenSubtitles calls each of Catalog's languages: Brazil's and Latin America's before Portugal's and Spain's, as in the app's own words. */
+const OS_CODES: Record<LanguageCode, string[]> = {
+	en: [], es: ['spl', 'spa'], fr: ['fre'], de: ['ger'], pt: ['pob', 'por'], it: ['ita'], hi: ['hin'],
+	ja: ['jpn'], ko: ['kor'], zh: ['chi', 'zht'], ar: ['ara'], ru: ['rus'], tl: ['tgl']
+};
 
 export interface SubtitleOption {
 	id: string;
@@ -46,7 +42,8 @@ export interface SubtitleOption {
 	lastAt?: number;
 }
 
-type SubtitleRelease = { year?: string; showId?: number; name?: string; original?: string };
+/** `language`: the profile's subtitle language (Settings → Language), asked for by itself beside English. */
+type SubtitleRelease = { year?: string; showId?: number; name?: string; original?: string; language?: LanguageCode };
 
 interface OSResult {
 	SeriesIMDBParent?: string;
@@ -237,17 +234,18 @@ async function fromOpenSubtitles(
 	const ep = one ? `episode-${episode}/` : '';
 	const se = one ? `/season-${season}` : '';
 
-	if (imdbId) {
-		const numericId = imdbId.replace(/^tt/, '');
-		const [engResults, allResults] = await Promise.all([
-			queryOS(`${ep}imdbid-${numericId}${se}/sublanguageid-eng`),
-			queryOS(`${ep}imdbid-${numericId}${se}`)
-		]);
-		for (const s of collectResults(engResults, true)) addResult(s);
-		addJoined();
-		for (const s of collectResults(allResults, true)) addResult(s);
-		addJoined();
-	}
+	// English, then the profile's own subtitle language, then any: a list in every language stops at a hundred files,
+	// and Inception's had no French, German or Chinese one among them (2026-12-23).
+	const ask = async (what: string, byId = false) => {
+		const path = `${ep}${what}${se}`;
+		const lists = await Promise.all([...['eng', ...OS_CODES[release.language ?? 'en']].map((code) => queryOS(`${path}/sublanguageid-${code}`)), queryOS(path)]);
+		for (const list of lists) {
+			for (const s of collectResults(list, byId)) addResult(s);
+			addJoined();
+		}
+	};
+
+	if (imdbId) await ask(`imdbid-${imdbId.replace(/^tt/, '')}`, true);
 
 	if (subs.length === 0) {
 		const titlesToTry = [title];
@@ -261,24 +259,16 @@ async function fromOpenSubtitles(
 			if (spaced) variants.push(spaced);
 			if (spaceless && spaced.includes('+')) variants.push(spaceless);
 
-			for (const terms of variants) {
-				const [engText, allText] = await Promise.all([
-					queryOS(`${ep}query-${terms}${se}/sublanguageid-eng`),
-					queryOS(`${ep}query-${terms}${se}`)
-				]);
-				for (const s of collectResults(engText)) addResult(s);
-				addJoined();
-				for (const s of collectResults(allText)) addResult(s);
-				addJoined();
-			}
+			for (const terms of variants) await ask(`query-${terms}`);
 			if (subs.length > 0) break;
 		}
 	}
 	return subs;
 }
 
-/** OpenSubtitles first, then Addic7ed; no repeats, and only so many per language. */
-function mergeSubtitles(lists: SubtitleOption[][]): SubtitleOption[] {
+/** OpenSubtitles first, then Addic7ed; no repeats, and only so many per language (more in English and the profile's own). */
+function mergeSubtitles(lists: SubtitleOption[][], language: LanguageCode = 'en'): SubtitleOption[] {
+	const many = ['eng', ...OS_CODES[language]];
 	const seen = new Set<string>();
 	const subs: SubtitleOption[] = [];
 	for (const s of lists.flat()) {
@@ -292,7 +282,7 @@ function mergeSubtitles(lists: SubtitleOption[][]): SubtitleOption[] {
 	return subs.filter((s) => {
 		const count = (langCount.get(s.lang) ?? 0) + 1;
 		langCount.set(s.lang, count);
-		return s.lang === 'eng' ? count <= 25 : count <= 5;
+		return count <= (many.includes(s.lang) ? 25 : 5);
 	});
 }
 
@@ -311,7 +301,7 @@ export async function fetchSubtitlesForTitle(
 	episode?: number,
 	release: SubtitleRelease = {}
 ): Promise<SubtitleOption[]> {
-	const key = `${title.toLowerCase()}|${type}|${release.year ?? ''}|${release.showId ?? ''}|${season ?? 0}|${episode ?? 0}`;
+	const key = `${title.toLowerCase()}|${type}|${release.year ?? ''}|${release.showId ?? ''}|${season ?? 0}|${episode ?? 0}|${release.language ?? 'en'}`;
 	const known = complete.get(key);
 	if (known && Date.now() - known.at < 60 * 60 * 1000) return known.list;
 
@@ -328,7 +318,7 @@ export async function fetchSubtitlesForTitle(
 		].map((p, i) => p.catch(() => []).then((list) => (answered[i] = list)));
 
 		const all = Promise.all(asking).then((lists) => {
-			const list = mergeSubtitles(lists);
+			const list = mergeSubtitles(lists, release.language);
 			complete.set(key, { list, at: Date.now() });
 			return list;
 		});
@@ -339,7 +329,7 @@ export async function fetchSubtitlesForTitle(
 			afterOpenSubtitles,
 			new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
 		]);
-		return inTime ?? mergeSubtitles(answered.map((list) => list ?? []));
+		return inTime ?? mergeSubtitles(answered.map((list) => list ?? []), release.language);
 	} catch {
 		return [];
 	}
@@ -477,14 +467,12 @@ async function throughStremio(url: string, season?: number, episode?: number, la
 /** A joined subtitle's address: `joined:` and its parts' addresses, in order, between `|`. */
 const JOINED = 'joined:';
 
-type SrtLine = { start: number; end: number; text: string };
-
 /** OpenSubtitles' own adverts, put into its files (a line at the start, a minute-long one at the end). */
 const OPENSUBTITLES_AD = /opensubtitles|osdb\.link|advertise your product|become vip member|subtitles for any video|watch online movies and series/i;
 
-function srtLines(text: string): SrtLine[] {
+function srtLines(text: string): TimedLine[] {
 	const time = (h: string, m: string, s: string, ms: string) => +h * 3600 + +m * 60 + +s + +ms.padEnd(3, '0') / 1000;
-	const lines: SrtLine[] = [];
+	const lines: TimedLine[] = [];
 	for (const block of text.replace(/\r/g, '').split(/\n\s*\n/)) {
 		const m = /(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)/.exec(block);
 		if (!m) continue;
@@ -493,12 +481,6 @@ function srtLines(text: string): SrtLine[] {
 		lines.push({ start: time(m[1], m[2], m[3], m[4]), end: time(m[5], m[6], m[7], m[8]), text: words });
 	}
 	return lines;
-}
-
-function srtTime(seconds: number): string {
-	const ms = Math.max(0, Math.round(seconds * 1000));
-	const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-	return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${pad(ms % 1000, 3)}`;
 }
 
 /** Where each joined set's later parts begin, in its own time (seconds): `joinsOf`. */
@@ -521,7 +503,7 @@ export const joinsOf = (url: string): number[] => joinedAt.get(url) ?? [];
 async function joinedSubtitle(url: string, lang?: string): Promise<string> {
 	const texts = await Promise.all(url.slice(JOINED.length).split('|').map((part) => downloadSubtitleText(part, undefined, undefined, lang)));
 	if (texts.some((t) => !t)) return '';
-	const all: SrtLine[] = [];
+	const all: TimedLine[] = [];
 	const joins: number[] = [];
 	let offset = 0;
 	for (const text of texts) {
@@ -532,7 +514,7 @@ async function joinedSubtitle(url: string, lang?: string): Promise<string> {
 		offset += lines[lines.length - 1].end + 0.5;
 	}
 	joinedAt.set(url, joins);
-	return all.map((line, i) => `${i + 1}\n${srtTime(line.start)} --> ${srtTime(line.end)}\n${line.text}\n`).join('\n');
+	return toSrt(all);
 }
 
 async function downloadSubtitleText(url: string, season?: number, episode?: number, lang?: string): Promise<string> {

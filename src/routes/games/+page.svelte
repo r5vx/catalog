@@ -5,6 +5,7 @@
 	 * part of the sidebar with the others.
 	 */
 	import type { PageData } from './$types';
+	import BackBar from '$lib/BackBar.svelte';
 	import GamesLeaderboard from '$lib/GamesLeaderboard.svelte';
 	import { ANIME_GAME_NAME } from '$lib/gameNames';
 	import { framePreviews, rememberFramePreviews } from '$lib/framePreviews.svelte';
@@ -59,7 +60,7 @@
 		{
 			href: '/games/movie',
 			name: 'Freeze Frame',
-			line: 'Six frames from one film. Each miss shows another.',
+			line: 'Six frames from one movie. Each miss shows another.',
 			pictures: cachedFrames,
 			shape: 'wide',
 			hot: '#ffb547',
@@ -72,6 +73,7 @@
 	<title>Games · Catalog</title>
 </svelte:head>
 
+{#if !tv}<BackBar />{/if}
 <h1>Games</h1>
 {#if tv}<a class="btn action-chip tv-home" href="/tv">Back to TV Home</a>{/if}
 

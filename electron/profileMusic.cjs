@@ -8,11 +8,11 @@
  * with real beat bars.
  *
  * Fetching ahead (owner, 2026-12-09: "it can predownload all the videos their friends use if
- * catalog is doing nothing else"): the Friends page hands over every friend's song
+ * catalog is doing nothing else"): src/lib/server/profileSongs.ts hands over every friend's song
  * (`prefetch`). While nothing else in Catalog is making sound, each missing song is played here
  * muted at 16x with the picture at its smallest; a 4:41 song with two ads took 29 s. Anything
  * the owner starts (a profile song, a video) comes first; the queue waits and carries on later.
- * Songs nobody uses any more are deleted by /api/profile-song/prefetch.
+ * It also deletes the ones nobody needs any more.
  */
 const { app, BrowserWindow, webContents } = require('electron');
 const fs = require('node:fs');
@@ -24,7 +24,7 @@ const AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
 const YOUTUBE_SCRIPT = path.join(__dirname, '..', 'android', 'assets', 'youtube-tv.js');
 const CAPTURE_SCRIPT = path.join(__dirname, 'profileSongCapture.js');
 const VALID_ID = /^[\w-]{6,20}$/;
-/** Only a safety net: songs nobody uses are deleted by /api/profile-song/prefetch. */
+/** Only a safety net: songs nobody needs are deleted by src/lib/server/profileSongs.ts. */
 const MAX_CACHED_SONGS = 80;
 /** One song fetched ahead may take this long before it's given up (tried again in an hour). */
 const FETCH_LIMIT_MS = 150_000;
@@ -79,14 +79,6 @@ function findCachedFile(videoId) {
 		} catch {}
 	}
 	return null;
-}
-
-function deleteCachedFile(videoId) {
-	if (!videoId || !VALID_ID.test(videoId)) return;
-	const dir = resolveCacheDir();
-	for (const ext of ['m4a', 'webm', 'm4a.tmp', 'webm.tmp']) {
-		try { fs.unlinkSync(path.join(dir, `${videoId}.${ext}`)); } catch {}
-	}
 }
 
 function pruneCache(keepId) {
@@ -187,7 +179,7 @@ function scheduleFetch(ms) {
 	}, ms);
 }
 
-/** Songs handed over by the Friends page: the missing ones join the queue. */
+/** Songs handed over by src/lib/server/profileSongs.ts: the missing ones join the queue. */
 function prefetch(ids) {
 	for (const id of ids) {
 		if (!VALID_ID.test(id) || tooLong.has(id) || findCachedFile(id) || queue.includes(id) || fetching === id) continue;
@@ -400,23 +392,6 @@ function handleProfileMusic(msg, onState) {
 	const action = String(msg.action || '');
 	if (typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
 		currentVolume = Math.max(0, Math.min(100, Math.round(msg.volume)));
-	}
-	if (action === 'delete') {
-		const videoId = typeof msg.videoId === 'string' && VALID_ID.test(msg.videoId) ? msg.videoId : '';
-		if (videoId) {
-			deleteCachedFile(videoId);
-			const i = queue.indexOf(videoId);
-			if (i >= 0) queue.splice(i, 1);
-			urgent.delete(videoId);
-			// Being fetched right now (a song just picked, then changed): stopped, and the next one goes.
-			if (fetching === videoId) {
-				stopFetching(false);
-				currentId = '';
-				if (win && !win.isDestroyed()) win.loadURL('about:blank').catch(() => {});
-				scheduleFetch(800);
-			}
-		}
-		return;
 	}
 	if (action === 'seek') {
 		// Dragged along the progress bar while it plays here.

@@ -11,6 +11,7 @@
  */
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { toSrt } from '$lib/subtitleFormats';
 import type { MkvTrack, SubLine } from './mkv';
 
 /* ------------------------------------------------------------------ the .idx */
@@ -247,14 +248,10 @@ const tidy = (text: string) =>
 		.filter(Boolean)
 		.join('\n');
 
+/** A line read from its picture (in milliseconds). */
 export type Cue = { start: number; end: number; text: string };
 
-const srtTime = (ms: number) => {
-	const t = Math.max(0, Math.round(ms));
-	const p = (n: number, w = 2) => String(n).padStart(w, '0');
-	return `${p(Math.floor(t / 3600000))}:${p(Math.floor(t / 60000) % 60)}:${p(Math.floor(t / 1000) % 60)},${p(t % 1000, 3)}`;
-};
-export const toSrt = (cues: Cue[]) => cues.map((c, i) => `${i + 1}\n${srtTime(c.start)} --> ${srtTime(c.end)}\n${c.text}\n`).join('\n');
+export const cuesToSrt = (cues: Cue[]) => toSrt(cues.map(({ start, end, text }) => ({ start: start / 1000, end: end / 1000, text })));
 
 /**
  * Reads every line of a set of pictures: `lines` gives each one's time and packet. `onProgress`
@@ -293,5 +290,5 @@ export async function readMkvPictures(track: MkvTrack, lines: SubLine[], count?:
 export async function readVobSub(idx: string, sub: Buffer, onProgress?: (done: number, of: number) => void): Promise<string> {
 	const index = parseIdx(idx);
 	const lines = index.entries.map((e) => ({ ms: e.ms, spu: spuAt(sub, e.pos) })).filter((l): l is { ms: number; spu: Buffer } => Boolean(l.spu));
-	return toSrt(await readPictures(lines, index.palette, onProgress));
+	return cuesToSrt(await readPictures(lines, index.palette, onProgress));
 }

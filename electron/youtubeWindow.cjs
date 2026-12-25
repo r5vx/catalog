@@ -5,8 +5,8 @@
  *
  * Two ways to show it (the switch on Catalog's YouTube page):
  *   - its own window (the default);
- *   - inside Catalog: YouTube covers the whole of Catalog's window, and a pink circle beside
- *     YouTube's logo goes back to Catalog (so do Alt+Left and the mouse's back button once there's
+ *   - inside Catalog: YouTube covers the whole of Catalog's window, and the pink arrow at the start of
+ *     the tabs goes back to Catalog (so do Alt+Left and the mouse's back button once there's
  *     nothing left to go back to in YouTube).
  *
  * Ads: the same script as the Fire TV app (android/assets/youtube-tv.js) asks YouTube for videos
@@ -37,6 +37,7 @@ const { app, BrowserWindow, WebContentsView, Menu, clipboard, session, shell, sc
 const fs = require('node:fs');
 const path = require('node:path');
 const { signInWithBrowser } = require('./youtubeSignIn.cjs');
+const { say, sayHtml } = require('./words.cjs');
 
 const WEBSITE = 'https://www.youtube.com/';
 const CHROME = (process.versions.chrome || '140.0.0.0').split('.')[0];
@@ -47,7 +48,7 @@ const SCRIPT = path.join(__dirname, '..', 'android', 'assets', 'youtube-tv.js');
 const OWN = /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|google\.com|google\.[a-z.]+|gstatic\.com|googleusercontent\.com)(\/|$)/i;
 // Google's sign-in pages (the website's Sign in, and YouTube sending someone there to subscribe, like…).
 const SIGN_IN = /^https:\/\/accounts\.google\.com\/(ServiceLogin|AddSession|signin|v3\/signin|InteractiveLogin)/i;
-// What the pink circle asks for (it opens this "page", which is caught and never opened).
+// What a notice's "Back to Catalog" asks for (it opens this "page", which is caught and never opened).
 const BACK_TO_CATALOG = 'about:blank#catalog-back';
 
 const WEB_PREFERENCES = {
@@ -108,14 +109,14 @@ const REMOVE_PIP_CSS = `(() => {
 	if (style) style.remove();
 })()`;
 
-const HOST_PIP_COVER = `(() => {
+const hostPipCover = () => `(() => {
 	document.documentElement.style.background = '#0f0f0f';
 	let el = document.getElementById('catalog-yt-host-pip');
 	if (!el) {
 		el = document.createElement('div');
 		el.id = 'catalog-yt-host-pip';
 		el.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0f0f0f;color:#9a9a9a;font:500 15px system-ui,"Segoe UI",sans-serif;';
-		el.textContent = 'Playing in picture-in-picture';
+		el.textContent = ${JSON.stringify(say('Playing in picture-in-picture'))};
 		document.documentElement.appendChild(el);
 	}
 })()`;
@@ -171,60 +172,9 @@ function notice(text, withCatalog) {
 <style>html,body{height:100%;margin:0;background:#0f0f0f;color:#f1f1f1;font:16px system-ui,sans-serif}
 body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;padding:0 24px}
 a{color:#3ea6ff;text-decoration:none}</style>
-<p>${text}</p><a href="${WEBSITE}">Back to YouTube</a>${withCatalog ? `<a href="${BACK_TO_CATALOG}" target="_blank">Back to Catalog</a>` : ''}`;
+<p dir="auto">${sayHtml(text)}</p><a href="${WEBSITE}">${sayHtml('Back to YouTube')}</a>${withCatalog ? `<a href="${BACK_TO_CATALOG}" target="_blank">${sayHtml('Back to Catalog')}</a>` : ''}`;
 	return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
-
-/*
- * The pink circle beside YouTube's logo (inside Catalog only), put back whenever YouTube redraws
- * its top bar. Built element by element: YouTube's pages refuse HTML written as text (Trusted Types).
- */
-const BACK_BUTTON = `(() => {
-	if (window.__catalogBackButton) return;
-	window.__catalogBackButton = true;
-	const style = document.createElement('style');
-	style.textContent = \`
-		#catalog-back { flex: none; width: 30px; height: 30px; margin: 0 6px 0 14px; padding: 0; border: 0;
-			border-radius: 50%; background: #e994c2; color: #141414; cursor: pointer; display: grid; place-items: center;
-			box-shadow: 0 0 0 0 rgb(217 122 131 / 45%); transition: transform 0.15s ease, box-shadow 0.15s ease; }
-		#catalog-back:hover { transform: scale(1.08); box-shadow: 0 0 0 5px rgb(217 122 131 / 22%); }
-		#catalog-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-		#catalog-back svg { width: 16px; height: 16px; display: block; }\`;
-	(document.head || document.documentElement).appendChild(style);
-	const NS = 'http://www.w3.org/2000/svg';
-	const make = () => {
-		const button = document.createElement('button');
-		button.id = 'catalog-back';
-		button.type = 'button';
-		button.title = 'Back to Catalog';
-		button.setAttribute('aria-label', 'Back to Catalog');
-		const svg = document.createElementNS(NS, 'svg');
-		svg.setAttribute('viewBox', '0 0 24 24');
-		const arrow = document.createElementNS(NS, 'path');
-		arrow.setAttribute('d', 'M15 5l-7 7 7 7');
-		arrow.setAttribute('fill', 'none');
-		arrow.setAttribute('stroke', 'currentColor');
-		arrow.setAttribute('stroke-width', '3');
-		arrow.setAttribute('stroke-linecap', 'round');
-		arrow.setAttribute('stroke-linejoin', 'round');
-		svg.appendChild(arrow);
-		button.appendChild(svg);
-		button.addEventListener('click', (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			window.open('${BACK_TO_CATALOG}');
-		}, true);
-		return button;
-	};
-	const place = () => {
-		const logo = document.querySelector('ytd-masthead #start ytd-topbar-logo-renderer');
-		if (!logo) return;
-		const button = document.getElementById('catalog-back') || make();
-		if (logo.nextElementSibling !== button) logo.after(button);
-	};
-	place();
-	setInterval(place, 500);
-})()`;
 
 /**
  * Everything YouTube's page does the same in its own window and inside Catalog: its links, the
@@ -294,8 +244,8 @@ function setUpPage(page, owner, goBackToCatalog, tabs = null) {
 		if (!tabs || !params.linkURL || !OWN.test(params.linkURL)) return;
 		const link = params.linkURL;
 		Menu.buildFromTemplate([
-			{ label: 'Open link in new tab', click: () => tabs.open(link, false) },
-			{ label: 'Copy link address', click: () => clipboard.writeText(link) }
+			{ label: say('Open link in new tab'), click: () => tabs.open(link, false) },
+			{ label: say('Copy link address'), click: () => clipboard.writeText(link) }
 		]).popup({ window: owner() ?? undefined });
 	});
 
@@ -335,7 +285,7 @@ const STRIP = 36;
 
 /*
  * The tab strip: a small page drawn from what's sent to it (render), asking for things by opening
- * "about:blank#tabs:<what>:<tab>", which is caught and never opened (like the pink circle).
+ * "about:blank#tabs:<what>:<tab>", which is caught and never opened (like a notice's "Back to Catalog").
  */
 const STRIP_PAGE =
 	'data:text/html;charset=utf-8,' +
@@ -369,10 +319,10 @@ const STRIP_PAGE =
 	svg path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
 <div id="bar">
-	<button id="back" title="Back to Catalog" hidden><svg viewBox="0 0 24 24" width="14" height="14"><path d="M15 5l-7 7 7 7" stroke-width="3"/></svg></button>
-	<button id="pip" title="Picture in picture (Ctrl+Shift+P)" aria-label="Picture in picture"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><rect x="12" y="12" width="7" height="4.5" rx="1"/></svg></button>
+	<button id="back" hidden><svg viewBox="0 0 24 24" width="14" height="14"><path d="M15 5l-7 7 7 7" stroke-width="3"/></svg></button>
+	<button id="pip"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><rect x="12" y="12" width="7" height="4.5" rx="1"/></svg></button>
 	<div id="tabs"></div>
-	<button id="add" title="New tab (Ctrl+T)"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14"/></svg></button>
+	<button id="add"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14"/></svg></button>
 	<div id="rest"></div>
 </div>
 <script>
@@ -393,6 +343,7 @@ const STRIP_PAGE =
 	document.getElementById('pip').onclick = () => ask('pip');
 	document.getElementById('rest').ondblclick = () => ask('new');
 	function render(state) {
+		for (const id of ['back', 'pip', 'add']) document.getElementById(id).title = state.words[id];
 		document.getElementById('back').hidden = !state.back;
 		document.getElementById('pip').hidden = state.pip === false;
 		const list = document.getElementById('tabs');
@@ -422,7 +373,7 @@ const STRIP_PAGE =
 			}
 			const close = document.createElement('button');
 			close.className = 'x';
-			close.title = 'Close tab (Ctrl+W)';
+			close.title = state.words.close;
 			close.appendChild(icon('M7 7l10 10M17 7L7 17', 12));
 			// Act on press, not click: a redraw while the video starts/stops can replace this node
 			// between mousedown and mouseup, which swallowed the click.
@@ -464,6 +415,10 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 			back: insideCatalog,
 			pip: true,
 			active: group.active?.id ?? 0,
+			words: {
+				back: say('Back to Catalog'), pip: say('Picture in picture (Ctrl+Shift+P)'),
+				add: say('New tab (Ctrl+T)'), close: say('Close tab (Ctrl+W)')
+			},
 			tabs: group.tabs.map(({ id, title, icon, audible, loading }) => ({ id, title, icon, audible, loading }))
 		};
 		strip.webContents.executeJavaScript(`render(${JSON.stringify(state)})`).catch(() => {});
@@ -679,7 +634,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 		if (insideCatalog) {
 			setYoutubeInside(false);
 		} else if (!host.isDestroyed()) {
-			host.webContents.executeJavaScript(HOST_PIP_COVER, true).catch(() => {});
+			host.webContents.executeJavaScript(hostPipCover(), true).catch(() => {});
 		}
 
 		const applyCss = () => {

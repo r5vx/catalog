@@ -56,7 +56,7 @@
 
 	<div class="right">
 		{#if query.trim().length < 2}
-			<p class="hint">Type a film, show or anime with the letters on the left.</p>
+			<p class="hint">Type a movie, show or anime with the letters on the left.</p>
 		{:else if searching && !results.length}
 			<p class="hint">Searching…</p>
 		{:else if !results.length}

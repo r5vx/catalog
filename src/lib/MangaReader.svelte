@@ -3,12 +3,13 @@
 	import Chevron from '$lib/Chevron.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { browser } from '$app/environment';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { withBack } from '$lib/back';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
-	import { canKeep, keepMangaChapter } from '$lib/phoneKeep.svelte';
+	import { ChapterDownload } from '$lib/chapterDownload.svelte';
+	import { keepMangaChapter, onPhoneApp } from '$lib/phoneKeep.svelte';
 	import { mangaHref, mangaSources, type MangaChapter, type MangaPage, type MangaSource } from '$lib/manga';
 
 	let { title, year, scope, metaId, back, directReturn = false, cover, copyId, source, longStrip, chapterTitles = {}, reader }: {
@@ -19,6 +20,8 @@
 			alternatives: Promise<{ source: MangaSource; chapter: string }[]> };
 	} = $props();
 
+	/** A webtoon is one strip cut into pieces, not pages: it starts as one, and the layout picked for webtoons is kept apart. */
+	const layoutKey = $derived(longStrip ? 'catalog-webtoon-mode' : 'catalog-manga-mode');
 	let mode = $state<'strip' | 'paged' | 'double'>('paged');
 	let rtl = $state(false);
 	let fit = $state<'height' | 'width' | 'original'>('height');
@@ -37,16 +40,12 @@
 	/** Where the side arrows go: beside the page, or nowhere when the page leaves no room (the bottom ones stay). */
 	let arrows = $state<{ left: number | null; right: number | null }>({ left: null, right: null });
 	let isFullscreen = $state(false);
+	/** (An iPhone has no full screen for a page.) */
+	let canFullscreen = $state(false);
 	let panel = $state<'none' | 'settings' | 'controls' | 'chapters' | 'comments' | 'download' | 'report'>('none');
-	let dlFormat = $state<'cbz' | 'zip' | 'longpng'>('cbz');
-	let dlScope = $state<'current' | 'next5' | 'pick'>('current');
-	let dlSelected = $state<string[]>([]);
-	let dlMode = $state<'folder' | 'browser'>('folder');
+	const download = new ChapterDownload(() => ({ title, year, edition: scope, metaId, source, chapter: reader.chapter, chapters: reader.chapters, pages: reader.pages }));
 	/** Phones: the tool rail folded away until asked for. */
 	let railOpen = $state(false);
-	let dlDir = $state('');
-	let dlBusy = $state(false);
-	let dlStatus = $state('');
 	let dragging = $state(false);
 	let dragMoved = false;
 	let dragStart = { x: 0, y: 0, left: 0, top: 0 };
@@ -58,9 +57,13 @@
 	let retries = $state<Record<number, number>>({});
 	let scroller = $state<HTMLElement>();
 	let content = $state<HTMLElement>();
+	let readerEl = $state<HTMLElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	/** Its last page has been on screen: read, however it's left from there. */
 	let done = false;
 	let observing = false;
+	/** Nothing scrolled by hand yet: a strip stays on the page it opened on while the ones above it get their height. */
+	let opening = true;
 	let touch: { x: number; y: number } | undefined;
 	let swiped = 0;
 	let savedCover = $state<string>();
@@ -69,150 +72,12 @@
 	const href = (s?: MangaSource, chapter?: string) => withBack(mangaHref(title, year, s, chapter, scope, metaId), back);
 	const exitHref = $derived(directReturn ? back : href(source));
 	const autoScrollLabel = $derived(mode === 'strip' ? `One screen every ${stripSeconds} s` : `Next page every ${pageSeconds} s`);
-	async function openDownloadPanel() {
-		if (panel === 'download') { panel = 'none'; return; }
-		panel = 'download';
-		dlStatus = '';
-		if (!dlSelected.length) dlSelected = [reader.chapter.id];
-		if (!dlDir) {
-			try {
-				const r = await fetch('/api/manga/download?defaultDir=1');
-				if (r.ok) dlDir = ((await r.json()) as { dir?: string }).dir ?? '';
-			} catch {}
-		}
-	}
-	function resolvedDownloadChapters(): string[] {
-		if (dlScope === 'current') return [reader.chapter.id];
-		if (dlScope === 'next5') {
-			const idx = reader.chapters.findIndex((c) => c.id === reader.chapter.id);
-			if (idx < 0) return [reader.chapter.id];
-			return reader.chapters.slice(idx, idx + 5).map((c) => c.id);
-		}
-		return dlSelected.length ? dlSelected : [reader.chapter.id];
-	}
-	async function stitchChapterToPng(): Promise<Blob | null> {
-		const imgs: HTMLImageElement[] = [];
-		for (const p of reader.pages) {
-			const im = await new Promise<HTMLImageElement | null>((resolve) => {
-				const el = new Image();
-				el.crossOrigin = 'anonymous';
-				el.onload = () => resolve(el);
-				el.onerror = () => resolve(null);
-				el.src = p.url;
-			});
-			if (im && im.naturalWidth > 0 && im.naturalHeight > 0) imgs.push(im);
-		}
-		if (!imgs.length) return null;
-		const maxW = Math.min(1200, Math.max(...imgs.map((i) => i.naturalWidth)));
-		const heights = imgs.map((i) => Math.round((i.naturalHeight * maxW) / i.naturalWidth));
-		const totalH = heights.reduce((a, b) => a + b, 0);
-		// Canvas max height safety (~32000px in Chromium)
-		const scale = totalH > 30000 ? 30000 / totalH : 1;
-		const cw = Math.max(1, Math.round(maxW * scale));
-		const ch = Math.max(1, Math.round(totalH * scale));
-		const canvas = document.createElement('canvas');
-		canvas.width = cw;
-		canvas.height = ch;
-		const ctx = canvas.getContext('2d');
-		if (!ctx) return null;
-		let y = 0;
-		for (let i = 0; i < imgs.length; i++) {
-			const h = Math.round(heights[i] * scale);
-			ctx.drawImage(imgs[i], 0, y, cw, h);
-			y += h;
-		}
-		return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
-	}
-	async function runDownload() {
-		if (dlBusy) return;
-		const chapters = resolvedDownloadChapters();
-		dlBusy = true;
-		dlStatus = dlFormat === 'longpng'
-			? `Stitching ${reader.pages.length} pages into one image…`
-			: `Preparing ${chapters.length === 1 ? 'chapter' : `${chapters.length} chapters`}…`;
-		try {
-			if (dlFormat === 'longpng') {
-				const blob = await stitchChapterToPng();
-				if (!blob) { dlStatus = 'Could not stitch chapter images.'; return; }
-				const safeName = `${title} - ${reader.chapter.label}`.replace(/[<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim() + '.png';
-				if (dlMode === 'folder') {
-					const buf = await blob.arrayBuffer();
-					const bytes = new Uint8Array(buf);
-					let bin = '';
-					for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-					const res = await fetch('/api/manga/download', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({ rawFilename: safeName, rawBase64: btoa(bin), saveDir: dlDir })
-					});
-					if (!res.ok) { dlStatus = 'Could not save image to folder.'; return; }
-					const out = (await res.json()) as { savedPath?: string };
-					dlStatus = `Saved long image to ${out.savedPath ?? dlDir}`;
-				} else {
-					const url = URL.createObjectURL(blob);
-					const a = document.createElement('a');
-					a.href = url;
-					a.download = safeName;
-					document.body.appendChild(a);
-					a.click();
-					a.remove();
-					setTimeout(() => URL.revokeObjectURL(url), 10_000);
-					dlStatus = `Downloaded ${safeName}`;
-				}
-				return;
-			}
-			if (dlMode === 'folder') {
-				const res = await fetch('/api/manga/download', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ title, source, chapters, format: dlFormat, saveDir: dlDir, year, edition: scope, metaId })
-				});
-				if (!res.ok) { dlStatus = 'Download failed — pages unavailable.'; return; }
-				const out = (await res.json()) as { savedPath?: string; pageCount?: number };
-				dlStatus = `Saved ${out.pageCount ?? 0} pages to ${out.savedPath ?? dlDir}`;
-			} else {
-				const qs = new URLSearchParams({
-					title,
-					source,
-					chapters: chapters.join(','),
-					format: dlFormat,
-					...(year ? { year: String(year) } : {}),
-					...(scope ? { edition: scope } : {}),
-					...(metaId ? { meta: String(metaId) } : {})
-				});
-				const res = await fetch(`/api/manga/download?${qs}`);
-				if (!res.ok) { dlStatus = 'Download failed — pages unavailable.'; return; }
-				const blob = await res.blob();
-				const cd = res.headers.get('content-disposition') || '';
-				const m = cd.match(/filename="([^"]+)"/i);
-				const filename = m?.[1] || `${title} - ${reader.chapter.label}.${dlFormat}`;
-				const url = URL.createObjectURL(blob);
-				const a = document.createElement('a');
-				a.href = url;
-				a.download = filename;
-				document.body.appendChild(a);
-				a.click();
-				a.remove();
-				setTimeout(() => URL.revokeObjectURL(url), 10_000);
-				dlStatus = `Downloaded ${filename}`;
-			}
-		} catch {
-			dlStatus = 'Download failed.';
-		} finally {
-			dlBusy = false;
-		}
-	}
 	function toggleFullscreen() {
-		if (typeof document === 'undefined') return;
-		if (document.fullscreenElement) {
-			void document.exitFullscreen().catch(() => {});
-			isFullscreen = false;
-		} else {
-			void document.documentElement.requestFullscreen().catch(() => {});
-			isFullscreen = true;
-		}
+		if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+		else if (canFullscreen && readerEl) void readerEl.requestFullscreen().catch(() => {});
 	}
 	function onWheelStage(event: WheelEvent) {
+		opening = false;
 		if (panel !== 'none') return;
 		// Plain scroll wheel always scrolls cleanly; Ctrl + scroll zooms smoothly at the cursor up to 500%.
 		if (!event.ctrlKey) return;
@@ -243,6 +108,7 @@
 		return () => el.removeEventListener('wheel', onWheelStage);
 	});
 	function onStagePointerDown(event: PointerEvent) {
+		opening = false;
 		if (zoom <= 100 || event.button !== 0 || !scroller) return;
 		event.preventDefault();
 		dragging = true;
@@ -273,9 +139,7 @@
 
 	const filteredChapters = $derived.by(() => {
 		const q = chapterFilter.trim().toLowerCase();
-		const list = [...reader.chapters].reverse();
-		if (!q) return list.slice(0, 200);
-		return list.filter(c => c.label.toLowerCase().includes(q)).slice(0, 200);
+		return reader.chapters.filter(c => c.label.toLowerCase().includes(q)).reverse().slice(0, 200);
 	});
 
 	function save() {
@@ -285,7 +149,7 @@
 			method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ title, year, scope, metaId, cover: savedCover, label: reader.chapter.label, pageCount: reader.pages.length,
 				chapter: reader.key, source, edition: copyId, page: current, finished: done })
-		}).then(r => { if (r.ok) savedNote = true; }).catch(() => {});
+		}).then(r => r.ok, () => false).then(ok => (savedNote = ok));
 	}
 
 	function update(index: number) {
@@ -307,7 +171,7 @@
 		if (mode === next) return;
 		observing = false;
 		mode = next;
-		try { localStorage.setItem('catalog-manga-mode', mode); } catch {}
+		try { localStorage.setItem(layoutKey, mode); } catch {}
 		await tick();
 		if (mode === 'strip') stripPosition(current);
 		else scroller?.scrollTo({ top: 0, behavior: 'instant' });
@@ -341,7 +205,6 @@
 
 	function setZoom(value: number) {
 		zoom = Math.max(100, Math.min(500, Math.round(value / 5) * 5));
-		try { localStorage.setItem('catalog-manga-zoom', String(zoom)); } catch {}
 	}
 
 	function setWarmTint(value: number) {
@@ -360,7 +223,7 @@
 	const nudgeSeconds = (way: 1 | -1) => setAutoSeconds(autoSeconds + way * (autoSeconds + way > 20 ? 5 : 1));
 
 	function resetReaderSettings() {
-		void switchMode('paged');
+		void switchMode(longStrip ? 'strip' : 'paged');
 		setDirection('ltr');
 		setFit('height');
 		setBg('ink');
@@ -399,13 +262,24 @@
 				})
 			});
 			const data = await res.json().catch(() => null);
-			reportStatus = res.ok && data?.ok ? 'Report sent — thank you.' : (data?.error || 'Could not send report right now.');
+			reportStatus = res.ok && data?.ok ? 'Report sent.' : (data?.error || "Couldn't send the report right now.");
 		} catch {
-			reportStatus = 'Could not send report right now.';
+			reportStatus = "Couldn't send the report right now.";
 		}
 	}
 
+	function finish() {
+		if (done) return;
+		done = true;
+		save();
+	}
+	// (A strip's end is looked for in visiblePage().)
+	$effect(() => {
+		if (ready && mode !== 'strip' && current + (mode === 'double' ? 2 : 1) >= reader.pages.length) untrack(finish);
+	});
+
 	function jump(index: number) {
+		opening = false;
 		const clamped = Math.max(0, Math.min(reader.pages.length - 1, index));
 		update(clamped);
 		if (mode === 'strip') stripPosition(clamped);
@@ -431,6 +305,7 @@
 	}
 
 	function keyboard(event: KeyboardEvent) {
+		opening = false;
 		if (event.key === 'F11') {
 			event.preventDefault();
 			toggleFullscreen();
@@ -443,9 +318,12 @@
 			void goto(exitHref);
 			return;
 		}
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
-			(event.target instanceof HTMLElement && event.target.closest('input,select,textarea,button:not(.sheet),a,[contenteditable]'))) return;
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || target?.closest('input,select,textarea,[contenteditable]')) return;
 		const k = event.key;
+		const navKey = k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown';
+		// A focused button or chapter link still lets the arrow keys turn pages.
+		if ((!navKey && target?.closest('button,a,[role="menu"],[role="dialog"],.drawer')) || (panel !== 'none' && navKey)) return;
 		// A TV remote has no wheel: up and down scroll a long strip most of a screen at a time.
 		if (mode === 'strip' && scroller && (k === 'ArrowDown' || k === 'ArrowUp') && document.documentElement.classList.contains('tv')) {
 			event.preventDefault();
@@ -514,11 +392,24 @@
 		const line = window.innerHeight * 0.35;
 		for (const element of content.querySelectorAll<HTMLElement>('[data-page]')) {
 			const box = element.getBoundingClientRect();
+			// (Not loaded yet, so without its height: the page on screen isn't known.)
+			if (element.querySelector('.unmeasured')) return;
 			if (box.bottom >= line) {
 				update(Number(element.dataset.page));
 				break;
 			}
 		}
+		// A short last piece never gets to that line: seeing where the strip ends is reading it to the end.
+		const end = content.querySelector('.strip-end');
+		if (end && end.getBoundingClientRect().top <= window.innerHeight && !content.querySelector('.unmeasured')) finish();
+	}
+
+	/** A page's picture came. */
+	function measured(event: Event) {
+		(event.currentTarget as HTMLElement).classList.remove('unmeasured');
+		if (mode !== 'strip') return;
+		if (opening && current) stripPosition(current);
+		visiblePage();
 	}
 
 	function lost(index: number) {
@@ -532,9 +423,11 @@
 
 	onMount(() => {
 		current = reader.start;
-		mode = 'paged';
+		mode = longStrip ? 'strip' : 'paged';
+		canFullscreen = Boolean(document.fullscreenEnabled);
+		isFullscreen = Boolean(document.fullscreenElement);
 		try {
-			const saved = localStorage.getItem('catalog-manga-mode');
+			const saved = localStorage.getItem(layoutKey);
 			if (saved === 'strip' || saved === 'paged' || saved === 'double') mode = saved;
 			rtl = localStorage.getItem('catalog-manga-rtl') === '1';
 			const savedFit = localStorage.getItem('catalog-manga-fit');
@@ -554,8 +447,12 @@
 			pageSeconds = savedSeconds('catalog-manga-page-seconds');
 			stripSeconds = savedSeconds('catalog-manga-strip-seconds');
 		} catch {}
-		void longStrip;
 		ready = true;
+		// A chapter link keeps keyboard focus across SvelteKit's client navigation: put it back on
+		// the page so arrows and Space turn pages straight away.
+		try {
+			if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+		} catch {}
 		void tick().then(() => {
 			if (mode === 'strip' && current) stripPosition(current);
 			observing = true;
@@ -681,11 +578,16 @@
 
 	/** The side arrows stand beside the page, never on it (a wide spread had them over its panels). */
 	$effect(() => {
-		if (!ready || !content || clickNav !== 'sides' || zoom > 100) {
+		if (!ready || !content || clickNav !== 'sides') {
 			arrows = { left: null, right: null };
 			return;
 		}
-		void [mode, fit, zoom];
+		void [mode, fit, zoom, current];
+		if (zoom > 100) {
+			// Zoomed pages pan; keep the arrows at the edges of the window instead of hiding them.
+			arrows = { left: 12, right: 74 };
+			return;
+		}
 		const page = content.querySelector(mode === 'strip' ? `[data-page="${current}"]` : '.sheet');
 		const WIDE = 46;
 		const GAP = 14;
@@ -709,6 +611,7 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
+<svelte:document onfullscreenchange={() => (isFullscreen = Boolean(document.fullscreenElement))} />
 
 {#snippet art(page: MangaPage, index: number, loading: 'eager' | 'lazy')}
 	{#if failed.includes(index)}
@@ -723,12 +626,12 @@
 			decoding={index <= current + 3 ? 'sync' : 'async'}
 			fetchpriority={index === current ? 'high' : index <= current + 2 ? 'auto' : 'low'}
 			referrerpolicy="no-referrer"
-			onload={(event) => event.currentTarget.classList.remove('unmeasured')} onerror={() => lost(index)} />
+			onload={measured} onerror={() => lost(index)} />
 	{/if}
 {/snippet}
 
 <!-- data-tv-reader: on a TV the remote's left/right turn pages, up/down scroll a long strip (src/lib/tv.ts). -->
-<div data-tv-reader={panel === 'none' ? (mode === 'strip' ? 'strip' : 'pages') : 'panel'} class="immersive bg-{bg}" class:fullscreen={isFullscreen} class:paged-lock={mode !== 'strip' && fit === 'height' && zoom <= 100} class:fit-width={fit === 'width'} class:fit-original={fit === 'original'} class:zoomed={zoom > 100} class:dragging={dragging} style:--page-gap="{pageGap}px" style:--reader-zoom="{zoom}%" style:--reader-zoom-scale={zoom / 100}>
+<div bind:this={readerEl} data-tv-reader={panel === 'none' ? (mode === 'strip' ? 'strip' : 'pages') : 'panel'} class="immersive bg-{bg}" class:fullscreen={isFullscreen} class:paged-lock={mode !== 'strip' && fit === 'height' && zoom <= 100} class:fit-width={fit === 'width'} class:fit-original={fit === 'original'} class:zoomed={zoom > 100} class:dragging={dragging} style:--page-gap="{pageGap}px" style:--reader-zoom="{zoom}%" style:--reader-zoom-scale={zoom / 100}>
 	<!-- Floating minimal top bar (OniSaga-inspired) -->
 	<header class="top-bar">
 		<a class="back-link" href={exitHref} title={directReturn ? 'Back' : 'Back to series'}>
@@ -793,16 +696,14 @@
 				<Icon name="play" size={18} />
 			{/if}
 		</button>
-		<button type="button" class="rail-btn" class:active={isFullscreen} title={isFullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'} aria-label="Toggle fullscreen"
-			onclick={toggleFullscreen}>
-			{#if isFullscreen}
-				<Icon name="shrink" size={18} />
-			{:else}
-				<Icon name="expand" size={18} />
-			{/if}
-		</button>
+		{#if canFullscreen}
+			<button type="button" class="rail-btn" class:active={isFullscreen} title={isFullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'} aria-label="Toggle fullscreen"
+				onclick={toggleFullscreen}>
+				<Icon name={isFullscreen ? 'shrink' : 'expand'} size={18} />
+			</button>
+		{/if}
 		<button type="button" class="rail-btn" class:active={panel === 'download'} title="Download chapters" aria-label="Download chapters"
-			onclick={openDownloadPanel}>
+			onclick={() => { panel = panel === 'download' ? 'none' : 'download'; if (panel === 'download') void download.open(); }}>
 			<Icon name="download" size={18} />
 		</button>
 		<button type="button" class="rail-btn" class:active={panel === 'comments'} title="Chapter comments" aria-label="Chapter comments"
@@ -839,7 +740,8 @@
 			<ul class="drawer-list">
 				{#each filteredChapters as ch (ch.id)}
 					<li>
-						<a href={href(source, ch.id)} class:current={ch.id === reader.chapter.id} onclick={() => (panel = 'none')}>
+						<a href={href(source, ch.id)} class:current={ch.id === reader.chapter.id} onclick={() => (panel = 'none')}
+							{@attach ch.id === reader.chapter.id && !chapterFilter && ((row) => row.scrollIntoView({ block: 'center' }))}>
 							<span>{ch.label}</span>
 							{#if ch.id === reader.chapter.id}
 								<small class="ch-progress">page {current + 1} of {reader.pages.length}</small>
@@ -964,27 +866,25 @@
 			<div class="setting-row">
 				<span>Format</span>
 				<div class="seg-btns dl-format-btns">
-					<button type="button" class:on={dlFormat === 'cbz'} onclick={() => (dlFormat = 'cbz')}>.cbz Comic</button>
-					<button type="button" class:on={dlFormat === 'zip'} onclick={() => (dlFormat = 'zip')}>.zip Images</button>
-					<button type="button" class:on={dlFormat === 'longpng'} onclick={() => { dlFormat = 'longpng'; dlScope = 'current'; }}>1 Long Image</button>
+					<button type="button" class:on={download.format === 'cbz'} onclick={() => (download.format = 'cbz')}>Comic (.cbz)</button>
+					<button type="button" class:on={download.format === 'zip'} onclick={() => (download.format = 'zip')}>Pictures (.zip)</button>
+					<button type="button" class:on={download.format === 'picture'} onclick={() => (download.format = 'picture')}>One long picture</button>
 				</div>
 			</div>
-			{#if dlFormat !== 'longpng'}
+			{#if download.format !== 'picture'}
 				<div class="setting-row">
 					<span>Chapters</span>
 					<div class="dl-scope-btns">
-						<button type="button" class:on={dlScope === 'current'} onclick={() => (dlScope = 'current')}>Current chapter</button>
-						<button type="button" class:on={dlScope === 'next5'} onclick={() => (dlScope = 'next5')}>Next 5 chapters</button>
-						<button type="button" class:on={dlScope === 'pick'} onclick={() => (dlScope = 'pick')}>Choose chapters</button>
+						<button type="button" class:on={download.which === 'current'} onclick={() => (download.which = 'current')}>Current chapter</button>
+						<button type="button" class:on={download.which === 'next5'} onclick={() => (download.which = 'next5')}>Next 5 chapters</button>
+						<button type="button" class:on={download.which === 'pick'} onclick={() => (download.which = 'pick')}>Choose chapters</button>
 					</div>
-					{#if dlScope === 'pick'}
+					{#if download.which === 'pick'}
+						<input type="search" class="drawer-search" bind:value={chapterFilter} placeholder="Search chapters…" aria-label="Search chapters" />
 						<div class="dl-chapter-list">
-							{#each [...reader.chapters].reverse().slice(0, 60) as c (c.id)}
+							{#each filteredChapters as c (c.id)}
 								<label class="dl-ch-item">
-									<input type="checkbox" checked={dlSelected.includes(c.id)} onchange={(e) => {
-										if (e.currentTarget.checked) dlSelected = [...dlSelected, c.id];
-										else dlSelected = dlSelected.filter((id) => id !== c.id);
-									}} />
+									<input type="checkbox" checked={download.picked.includes(c.id)} onchange={(e) => download.pick(c.id, e.currentTarget.checked)} />
 									<span>{c.label}</span>
 								</label>
 							{/each}
@@ -995,35 +895,37 @@
 			<div class="setting-row">
 				<span>Save to</span>
 				<div class="seg-btns two">
-					<button type="button" class:on={dlMode === 'folder'} onclick={() => (dlMode = 'folder')}>PC folder</button>
-					<button type="button" class:on={dlMode === 'browser'} onclick={() => (dlMode = 'browser')}>Browser</button>
+					<button type="button" class:on={download.to === 'folder'} onclick={() => (download.to = 'folder')}>PC folder</button>
+					<button type="button" class:on={download.to === 'browser'} onclick={() => (download.to = 'browser')}>Browser</button>
 				</div>
-				{#if dlMode === 'folder'}
-					<input type="text" class="dl-path-input" bind:value={dlDir} placeholder="Folder path on PC…" aria-label="Save folder" />
+				{#if download.to === 'folder'}
+					<input type="text" class="dl-path-input" bind:value={download.folder} readonly={!download.here} placeholder="Folder path on PC…" aria-label="Save folder" />
 				{/if}
 			</div>
-			<button type="button" class="report-btn dl-go-btn" disabled={dlBusy} onclick={runDownload}>
-				{dlBusy ? 'Downloading…' : dlFormat === 'longpng' ? 'Download 1 Long Image (.png)' : `Download (${dlFormat.toUpperCase()})`}
+			<button type="button" class="report-btn dl-go-btn" disabled={download.busy || !download.chosen.length} onclick={download.get}>
+				{download.busy ? 'Downloading…' : download.format === 'picture' ? 'Download one long picture (.jpg)' : `Download (${download.format.toUpperCase()})`}
 			</button>
-			{#if canKeep()}
-				<button type="button" class="report-btn" disabled={dlBusy} onclick={async () => {
-					dlBusy = true;
-					dlStatus = 'Saving chapter to this device for offline reading…';
+			{#if onPhoneApp()}
+				<button type="button" class="report-btn" disabled={download.busy} onclick={async () => {
+					download.busy = true;
+					download.missing = 0;
+					download.said = 'Saving this chapter…';
 					const ok = await keepMangaChapter({
 						key: `${title}-${reader.chapter.id}`,
 						title,
-						chapterLabel: reader.chapter.label,
+						label: reader.chapter.label,
 						cover: savedCover,
-						pages: reader.pages,
-						onProgress: (done, total) => { dlStatus = `Saving offline… ${done}/${total} pages`; }
-					}).catch(() => false);
-					dlStatus = ok ? 'Saved on this device for offline reading ✓' : 'Could not save offline on this device.';
-					dlBusy = false;
+						pages: reader.pages.map(download.address),
+						onProgress: (done) => (download.said = `Saving page ${done} of ${reader.pages.length}…`)
+					});
+					download.said = ok ? "Kept on this phone. It's in Downloads." : "Couldn't keep it on this phone";
+					download.busy = false;
 				}}>
-					Keep on this phone (offline)
+					Keep on this phone
 				</button>
 			{/if}
-			{#if dlStatus}<p class="report-status">{dlStatus}</p>{/if}
+			{#if download.said}<p class="report-status" role="status">{download.said}</p>{/if}
+			{#if download.missing}<p class="report-status">{download.missing === 1 ? "1 page couldn't be loaded." : `${download.missing} pages couldn't be loaded.`}</p>{/if}
 		</div>
 	{:else if panel === 'comments'}
 		<div class="drawer comments-drawer" role="dialog" aria-label="Chapter comments">
@@ -1037,7 +939,7 @@
 				href={href(source, reader.chapter.id)}
 				poster={savedCover ?? null}
 				externalKind="manga"
-				externalMeta={metaId ?? 0}
+				externalId={metaId ? String(metaId) : ''}
 				compact={true}
 			/>
 		</div>
@@ -1066,7 +968,7 @@
 		</div>
 	{/if}
 
-{#if clickNav === 'sides' && ready && zoom === 100}
+{#if clickNav === 'sides' && ready}
 		{#if arrows.left !== null}<button type="button" class="side-arrow" style:left="{arrows.left}px" aria-label={rtl ? 'Next page' : 'Previous page'} title={rtl ? 'Next page' : 'Previous page'}
 			onclick={() => move(rtl ? 1 : -1)}><Chevron dir="left" size={28} /></button>{/if}
 		{#if arrows.right !== null}<button type="button" class="side-arrow" style:right="{arrows.right}px" aria-label={rtl ? 'Previous page' : 'Next page'} title={rtl ? 'Previous page' : 'Next page'}
@@ -1089,8 +991,8 @@
 					{/each}
 					<div class="strip-end">
 						<p class="strip-end-note">End of chapter</p>
-						{#if reader.previous}<a href={href(source, reader.previous)} class="end-btn">← Previous chapter</a>{/if}
-						<button type="button" class="end-btn primary" onclick={nextChapter}>{reader.next ? 'Next chapter →' : 'Finish chapter'}</button>
+						{#if reader.previous}<a href={href(source, reader.previous)} class="end-btn"><Icon name="arrow-left" size="1em" inline /> Previous chapter</a>{/if}
+						<button type="button" class="end-btn primary" onclick={nextChapter}>{#if reader.next}Next chapter <Icon name="arrow-right" size="1em" inline />{:else}Finish chapter{/if}</button>
 					</div>
 				{:else if mode === 'double'}
 					{#key current}
@@ -1125,8 +1027,8 @@
 			</div>
 		</div>
 		<div class="nav-corners">
-			<button type="button" class="corner-btn" aria-label="Previous page" onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}><Chevron dir="left" size={18} /></button>
-			<button type="button" class="corner-btn" aria-label="Next page" onclick={() => move(rtl ? -1 : 1)}><Chevron dir="right" size={18} /></button>
+			<button type="button" class="corner-btn" aria-label={rtl ? 'Next page' : 'Previous page'} onclick={() => move(rtl ? 1 : -1)} disabled={!rtl && !current && !reader.previous}><Chevron dir="left" size={18} /></button>
+			<button type="button" class="corner-btn" aria-label={rtl ? 'Previous page' : 'Next page'} onclick={() => move(rtl ? -1 : 1)} disabled={rtl && !current && !reader.previous}><Chevron dir="right" size={18} /></button>
 		</div>
 
 		<!-- Full-width segmented bottom scrubber bar (OniSaga-style) -->
@@ -1156,6 +1058,11 @@
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
+	}
+	.immersive:fullscreen {
+		inset: 0;
+		width: 100vw;
+		height: 100dvh;
 	}
 
 	/* Floating minimal top bar */
@@ -1421,6 +1328,8 @@
 	.zoom-corner .zoom-pct { min-width: 42px; font-variant-numeric: tabular-nums; }
 	.fullscreen .bottom-left { opacity: 0; pointer-events: auto; }
 	.fullscreen .bottom-left:hover { opacity: 1; pointer-events: auto; }
+	/* A touch screen can't hover: a tap there turns the page, not an unseen zoom button. */
+	@media (hover: none) { .fullscreen .bottom-left { pointer-events: none; } }
 
 	.zoomed .stage { overflow: auto; align-items: flex-start; justify-content: flex-start; }
 	.zoomed .content, .zoomed .content.strip {
@@ -1556,12 +1465,16 @@
 	.dragging .stage { cursor: grabbing; user-select: none; }
 	.immersive.fullscreen .top-bar,
 	.immersive.fullscreen .side-rail,
-	.immersive.fullscreen .page-badge,
-	.immersive.fullscreen .nav-corners,
-	.immersive.fullscreen .seg-bar {
+	.immersive.fullscreen .page-badge {
 		opacity: 0;
 		pointer-events: none;
 		transition: opacity 0.2s ease;
+	}
+	/* Keep the page arrows and progress bar reachable in fullscreen. */
+	.immersive.fullscreen .nav-corners,
+	.immersive.fullscreen .seg-bar {
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.immersive.fullscreen .top-bar:hover,
 	.immersive.fullscreen .side-rail:hover {

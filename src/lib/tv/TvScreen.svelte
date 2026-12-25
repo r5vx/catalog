@@ -49,7 +49,7 @@
 		<div class="shade"></div>
 		{#if shown}
 			<div class="about">
-				<h1>{shown.title}</h1>
+				<h1 data-no-translate>{shown.title}</h1>
 				{#if shown.meta}<p class="meta">{shown.meta}</p>{/if}
 				{#if shown.overview}<p class="overview" data-no-translate>{shown.overview}</p>{/if}
 			</div>
@@ -137,7 +137,8 @@
 		position: absolute;
 		inset: 0;
 		background:
-			linear-gradient(90deg, var(--paper) 42%, transparent 75%),
+			/* (Whole until just past the picture's left edge, at 45%: any sooner and the edge shows as a line.) */
+			linear-gradient(90deg, var(--paper) 46%, transparent 78%),
 			linear-gradient(0deg, var(--paper) 2%, transparent 45%);
 	}
 

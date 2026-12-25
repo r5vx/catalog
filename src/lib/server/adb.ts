@@ -216,7 +216,7 @@ export class AdbConnection {
 			let keySent = false;
 			for (;;) {
 				const p = await reader.next(keySent ? allowFor : 10_000).catch((error) => {
-					throw keySent && error instanceof AdbError && error.message === 'timeout' ? new AdbError('Allow was not pressed on the TV', 'not-allowed') : error;
+					throw keySent && error instanceof AdbError && error.message === 'timeout' ? new AdbError("Allow wasn't pressed on the TV", 'not-allowed') : error;
 				});
 				if (p.command === A_CNXN) {
 					connection.maxData = Math.min(p.arg1 || 4096, MAX_DATA);

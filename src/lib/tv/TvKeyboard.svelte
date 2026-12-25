@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Icon from '$lib/Icon.svelte';
+
 	/**
 	 * The TV's own keyboard: the TV app can't count on the TV's keyboard popping up, and a
 	 * grid of letters is quicker with a remote anyway (Netflix's works the same way). The
@@ -15,7 +17,7 @@
 <div class="keyboard" data-tv-row data-tv-grid style:--columns={columns}>
 	<button type="button" class="key wide" data-tv-item onclick={() => (value += ' ')}>Space</button>
 	<button type="button" class="key wide" data-tv-item onclick={() => (value = value.slice(0, -1))} aria-label="Delete">
-		⌫ Delete
+		<Icon name="backspace" size="1.15em" inline /> Delete
 	</button>
 	<!-- It starts on A, like Netflix's. -->
 	{#each keys.split('') as key, i (key)}

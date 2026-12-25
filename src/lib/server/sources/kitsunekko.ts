@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { dataDir } from '../db';
 import { getOrderCache, saveOrderCache } from '../db/queries';
-import { parseIdx, readPictures, spuAt, toSrt, type Cue } from '../pictureSubs';
+import { decodeText } from '../pageText';
+import { cuesToSrt, parseIdx, readPictures, spuAt, type Cue } from '../pictureSubs';
 import { fetchSubtitle } from '../subtitleFetch';
 
 const SITE = 'https://kitsunekko.net';
@@ -30,7 +31,6 @@ async function page(url: string): Promise<string> {
 	return resp.text();
 }
 
-const unescape = (s: string) => s.replace(/&amp;/g, '&').replace(/&#039;|&#39;/g, "'").replace(/&quot;/g, '"');
 /** A name squashed for comparing: letters and numbers only. */
 const squash = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
 
@@ -89,7 +89,7 @@ async function filesIn(folder: string): Promise<Listed[]> {
 	const kept = getOrderCache(key);
 	if (kept && Date.now() - kept.at < DAY && Array.isArray(kept.value)) return kept.value as Listed[];
 	const html = await page(`${SITE}/dirlist.php?dir=${encodeURIComponent(`subtitles/${folder}/`).replace(/%20/g, '+')}`);
-	const files = [...html.matchAll(/<a href="(subtitles\/[^"]+)"[^>]*><strong>([^<]+)<\/strong>/g)].map((m) => ({ name: unescape(m[2]).trim(), url: `${SITE}/${encodeURI(unescape(m[1]))}` }));
+	const files = [...html.matchAll(/<a href="(subtitles\/[^"]+)"[^>]*><strong>([^<]+)<\/strong>/g)].map((m) => ({ name: decodeText(m[2]).trim(), url: `${SITE}/${encodeURI(decodeText(m[1]))}` }));
 	saveOrderCache(key, files, Date.now());
 	return files;
 }
@@ -252,7 +252,7 @@ export async function kitsunekkoText(address: string): Promise<{ text: string; c
 					job.cues.push(...cues.filter((c) => c.start < (lines[i + 25]?.ms ?? Infinity)));
 				}
 				job.done = true;
-				saveOrderCache(keptKey, toSrt(job.cues), Date.now());
+				saveOrderCache(keptKey, cuesToSrt(job.cues), Date.now());
 				readings.delete(address);
 			} catch (e) {
 				console.warn('[kitsunekko] reading pictures failed:', e);
@@ -262,5 +262,5 @@ export async function kitsunekkoText(address: string): Promise<{ text: string; c
 		})();
 	}
 	if (reading.failed) return null;
-	return { text: toSrt(reading.cues), complete: reading.done };
+	return { text: cuesToSrt(reading.cues), complete: reading.done };
 }

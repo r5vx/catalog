@@ -2,6 +2,7 @@ import { isOwner } from '$lib/server/ownerSession';
 import { updateMode, appVersion, updateState, sourceIsStale } from '$lib/server/updater';
 import { readSettings } from '$lib/server/settings';
 import { omdbConfigured } from '$lib/server/metadata/omdb';
+import { showboxSignin } from '$lib/server/showboxSignin';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ cookies }) => {
@@ -16,7 +17,7 @@ export const load: LayoutServerLoad = async ({ cookies }) => {
 	const settings = readSettings();
 	const needs = {
 		// Optional ones too (OMDb's scores, Showbox as an extra source): the dot says there's more to add.
-		services: !settings.tmdbApiKey || !omdbConfigured() || !settings.febboxToken,
+		services: !settings.tmdbApiKey || !omdbConfigured() || showboxSignin().state !== 'ok',
 		updates:
 			(mode === 'release' && updateState().status === 'ready') ||
 			(mode === 'source' && sourceIsStale())

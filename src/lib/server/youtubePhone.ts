@@ -34,6 +34,8 @@ import { listProfiles, profileExists } from './db/queries';
 import { pinIsSet, sessionToken } from './settings';
 import pageScript from './youtubePhonePage.js?raw';
 import adsScript from '../../../android/assets/youtube-tv.js?raw';
+import { languagePrefs } from './audioLanguage';
+import { dictionaryFor } from '$lib/i18n/translate';
 
 
 const YOUTUBE = 'm.youtube.com';
@@ -238,16 +240,26 @@ function readBody(req: http.IncomingMessage): Promise<Buffer> {
 
 const escapeHtml = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function note(res: http.ServerResponse, title: string, words: string, back: string, signInButton = '') {
+/** A line in the person's language, `{x}` filled with `who` (these pages never see the translator, translate.ts). */
+async function wordsFor(profile: number) {
+	const dict = await dictionaryFor(languagePrefs(profile).app);
+	return (line: string, who = '') => (dict[line] ?? line).replace('{x}', who);
+}
+
+/** A page of Catalog's own among YouTube's: a heading, some words (`{x}` is the person's name) and maybe a button. */
+async function note(res: http.ServerResponse, profile: number, title: string, words: string, signInButton = '') {
+	const name = listProfiles().find((p) => p.id === profile)?.name ?? '';
+	const inWords = await wordsFor(profile);
+	const say = (line: string) => escapeHtml(inWords(line, name));
 	res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-	res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f0f;color:#f1f1f1;
+	res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${say(title)}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f0f0f;color:#f1f1f1;
 font:16px/1.5 -apple-system,system-ui,sans-serif}main{max-width:22rem;padding:24px;text-align:center}h1{font-size:20px;margin:0 0 8px}
 p{margin:0 0 20px;color:#aaa}a{display:inline-block;padding:10px 18px;border-radius:99px;background:#e994c2;color:#141414;
 text-decoration:none;font-weight:600}button{display:block;margin:0 auto 14px;padding:10px 18px;border:0;border-radius:99px;
-background:#f1f1f1;color:#141414;font:600 16px -apple-system,system-ui,sans-serif}</style></head><body><main><h1>${title}</h1><p>${words}</p>${
-	signInButton ? `<form method="post" action="/__catalog/signin"><button>${escapeHtml(signInButton)}</button></form>` : ''
-}<a href="${back}">Back to YouTube</a></main></body></html>`);
+background:#f1f1f1;color:#141414;font:600 16px -apple-system,system-ui,sans-serif}</style></head><body dir="auto"><main><h1>${say(title)}</h1><p>${say(words)}</p>${
+	signInButton ? `<form method="post" action="/__catalog/signin"><button>${say(signInButton)}</button></form>` : ''
+}<a href="/">${say('Back to YouTube')}</a></main></body></html>`);
 }
 
 const SIGN_IN = /^\/(signin|logout)\b|^\/__h\/accounts\.google\.com\/(ServiceLogin|signin|AccountChooser|AddSession|Logout|SignOutOptions|v3\/signin)/i;
@@ -287,23 +299,17 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
 		return res.end();
 	}
 	if (path === '/__catalog/signing-in') {
-		return note(res, 'Finish on the computer', "Google's sign-in has opened on the computer Catalog runs on. Sign in there and close that window; this phone is then signed in too.", '/');
+		return note(res, profile, 'Finish on the computer', "Google's sign-in has opened on the computer Catalog runs on. Sign in there and close that window; this phone is then signed in too.");
 	}
 	// Any page of Google's sign-in host opened as a page (Add account, Switch account's sign-in):
 	// it never works through here, and it showed as a black screen (2026-11-09).
 	const navigating = req.headers['sec-fetch-mode'] === 'navigate' || /text\/html/.test(String(req.headers.accept ?? ''));
 	if (SIGN_IN.test(path) || (navigating && /^\/__h\/accounts\.google\.com\//i.test(path))) {
 		const out = signedIn(profile) || /logout|Logout|SignOut/.test(path);
-		const who = listProfiles().find((p) => p.id === profile)?.name ?? '';
-		const beside = who ? ` beside ${escapeHtml(who)}` : '';
+		if (out) return note(res, profile, 'Change account on the computer', 'On the computer, open YouTube in Catalog and press Sign out beside {x} under Phones, then Sign in.');
 		return note(
-			res,
-			out ? 'Change account on the computer' : 'Sign in on the computer',
-			out
-				? `On the computer, open YouTube in Catalog and press Sign out${beside} under Phones, then Sign in.`
-				: `Google only lets you sign in on the computer Catalog runs on. This opens the sign-in there${beside ? ` for ${escapeHtml(who)}` : ''}.`,
-			'/',
-			out ? '' : 'Open sign-in on the computer'
+			res, profile, 'Sign in on the computer',
+			'Google only lets you sign in on the computer Catalog runs on. This opens the sign-in there for {x}.', 'Open sign-in on the computer'
 		);
 	}
 
@@ -459,7 +465,7 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
 
 		const chunks: Buffer[] = [];
 		up.on('data', (c: Buffer) => chunks.push(c));
-		up.on('end', () => {
+		up.on('end', async () => {
 			let text: string;
 			try {
 				text = decode(Buffer.concat(chunks), String(up.headers['content-encoding'] ?? '')).toString('utf8');
@@ -481,7 +487,7 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
 			}
 			if (/text\/html/i.test(type)) {
 				stats.pages++;
-				const setup = `window.__catalogPhone=${JSON.stringify({ catalog: `${catalog}/` })};`;
+				const setup = `window.__catalogPhone=${JSON.stringify({ catalog: `${catalog}/`, back: (await wordsFor(profile))('Back to Catalog') })};`;
 				text = text.replace(/<head[^>]*>/i, (head) =>
 					`${head}<script>${setup}${pageScript}</script><script>${adsScript}</script>`
 				);

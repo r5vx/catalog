@@ -26,12 +26,12 @@ const look = (file) => new DatabaseSync(file, { readOnly: true });
 const entry = (file, title) => look(file).prepare('SELECT * FROM entries WHERE title = ?').get(title);
 const count = (file, sql, ...args) => look(file).prepare(sql).get(...args).n;
 
-// Online, and one person on both computers (and Dad on both, by his own code).
+// Online, and one person on both computers (and Robin on both, by his own code).
 for (const [base, name] of [[A, 'Library fixture A'], [B, 'Library fixture B']]) check(`${base} joins`, (await ask(base, '/api/online', 'POST', { action: 'connect', join: 'TESTJOIN', name })).status === 200);
 let code = (await ask(A, '/api/online/c/link/code', 'POST', {})).data?.code;
 check('B joins A with a link code', (await ask(B, '/api/online/c/link/join', 'POST', { code })).status === 200);
 code = (await ask(A, '/api/online/c/link/code', 'POST', {}, TV)).data?.code;
-check("Dad's B joins Dad's A", (await ask(B, '/api/online/c/link/join', 'POST', { code }, TV)).status === 200);
+check("Robin's B joins Robin's A", (await ask(B, '/api/online/c/link/join', 'POST', { code }, TV)).status === 200);
 const idA = (await ask(A, '/api/online')).data?.account?.id, idB = (await ask(B, '/api/online')).data?.account?.id;
 check('the same person on both', idA && idA === idB, `${idA} / ${idB}`);
 
@@ -90,16 +90,16 @@ await online(A, { action: 'libraryNow' });
 check('removed on A → still on B', Boolean(entry(fileB, 'Dune')));
 check('and stays removed on A', !entry(fileA, 'Dune'));
 
-// Dad's own list on both.
+// Robin's own list on both.
 for (const base of [A, B]) {
 	await online(base, { action: 'library', on: true }, TV);
 	await online(base, { action: 'libraryNow' }, TV);
 }
 r = await online(A, { action: 'libraryNow' }, TV);
-const dadA = look(fileA).prepare("SELECT title, status FROM profile_titles WHERE profile = 1 ORDER BY title").all().map((t) => `${t.title}:${t.status}`).join(',');
-const dadB = look(fileB).prepare("SELECT title, status FROM profile_titles WHERE profile = 1 ORDER BY title").all().map((t) => `${t.title}:${t.status}`).join(',');
-check("Dad's lists in step (not the library's)", dadA === 'Dune:planned,Fight Club:completed' && dadB === dadA, `${dadA} / ${dadB}`);
-check("Dad's titles didn't go into the owner's library", !entry(fileA, 'Dune'));
+const robinA = look(fileA).prepare("SELECT title, status FROM profile_titles WHERE profile = 1 ORDER BY title").all().map((t) => `${t.title}:${t.status}`).join(',');
+const robinB = look(fileB).prepare("SELECT title, status FROM profile_titles WHERE profile = 1 ORDER BY title").all().map((t) => `${t.title}:${t.status}`).join(',');
+check("Robin's lists in step (not the library's)", robinA === 'Dune:planned,Fight Club:completed' && robinB === robinA, `${robinA} / ${robinB}`);
+check("Robin's titles didn't go into the owner's library", !entry(fileA, 'Dune'));
 
 // 1,000 titles in one go.
 {

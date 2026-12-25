@@ -43,7 +43,7 @@
 
 {#if offer}
 	<div class="rate-prompt" role="dialog" aria-label="Rate {offer.title}">
-		<span class="title">{rated === null ? `Rate ${offer.title}` : 'Rated'}</span>
+		<span class="title">{rated === null ? `Rate ${offer.title}` : 'Rating saved'}</span>
 		<StarRating large value={rated} label="Rate {offer.title}" onchange={rate} />
 		<button type="button" class="close" onclick={close} aria-label="Not now">
 			<Icon name="x" size={16} />

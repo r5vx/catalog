@@ -8,8 +8,8 @@
 	 * captions: the channel's pieces (the shared copies, so no extra downloads from the site), their
 	 * sound heard by Whisper and their caption words, matched (src/lib/liveCaptionTiming.ts). An answer
 	 * after the first 5 s heard, firmer after each next part: 5 s, 10 s, then the newest sound as it
-	 * comes; once it rests on 40 runs, 10 s once a minute to follow any change. Closes a minute after
-	 * the last screen stops asking.
+	 * comes; once it rests on 40 runs, or after five minutes (captions in another language never match),
+	 * 10 s once a minute to follow any change. Closes a minute after the last screen stops asking.
 	 */
 
 	let status = $state('Starting…');
@@ -124,7 +124,7 @@
 	 * What to hear next. First, from the sound already there (about 36 s): the 5 s ending 10 s before
 	 * the newest (its captions, about 5 s late, are in), the 5 s before that, then 10 s before that,
 	 * then the newest 10. After that the newest sound as it comes, 10 s at a time; once 40 runs agree,
-	 * 10 s once a minute.
+	 * or five minutes were heard, 10 s once a minute.
 	 */
 	function nextPart(c: Channel): [number, number] | null {
 		const end = soundEnd(c);
@@ -140,7 +140,7 @@
 			if (!heardAll(c, part[0], part[1])) return part;
 		}
 		const heardTo = c.heard.reduce((to, [, b]) => Math.max(to, b), 0);
-		if (c.matches >= 40) {
+		if (c.matches >= 40 || c.heard.reduce((sum, [a, b]) => sum + b - a, 0) >= 300) {
 			if (Date.now() - c.lastCheck < 60_000 || end - heardTo < 10) return null;
 			return [end - 10, end];
 		}

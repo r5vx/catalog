@@ -191,7 +191,7 @@ async function probe(spec: ProbeSpec): Promise<HealthResult> {
 			} catch {
 				// Body may have been sliced at 6 KB — only flag if it doesn't even start like JSON.
 				if (!/^\s*[\[{]/.test(body)) {
-					return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: 'Response is not valid JSON', code, ms };
+					return { id: spec.id, name: spec.name, status: 'Parked / broken', level: 'bad', detail: "Response isn't valid JSON", code, ms };
 				}
 			}
 		} else if (expect === 'text' && ct.includes('html') && /<title>.*(redirect|park|sale|error)/i.test(body)) {

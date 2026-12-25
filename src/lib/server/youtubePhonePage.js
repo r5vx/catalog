@@ -12,7 +12,7 @@
  *    browsers only send streamed bodies over HTTP/2, and Catalog's address is HTTP/1.1.
  * 3. The pink circle beside YouTube's logo goes back to Catalog, as on the computer.
  *
- * window.__catalogPhone = { catalog: "<Catalog's address>" } is set just before this.
+ * window.__catalogPhone = { catalog: "<Catalog's address>", back: "Back to Catalog" } is set just before this.
  */
 (function () {
 	if (window.__catalogPhoneReady) return;
@@ -173,7 +173,7 @@
 		var a = document.createElement('a');
 		a.id = 'catalog-back';
 		a.href = CATALOG;
-		a.setAttribute('aria-label', 'Back to Catalog');
+		a.setAttribute('aria-label', window.__catalogPhone.back);
 		var svg = document.createElementNS(NS, 'svg');
 		svg.setAttribute('viewBox', '0 0 24 24');
 		var arrow = document.createElementNS(NS, 'path');

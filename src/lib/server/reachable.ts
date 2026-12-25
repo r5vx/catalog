@@ -25,6 +25,8 @@ export const SITES: Record<string, string> = {
 	Kitsunekko: 'https://kitsunekko.net/robots.txt',
 	cdnlivetv: 'https://cdnlivetv.tv/robots.txt',
 	TheTVApp: 'https://thetvapp.plus/robots.txt',
+	StreamFree: 'https://streamfree.top/robots.txt',
+	OnDemand: 'https://ondemand.st/robots.txt',
 	'Xumo Play': 'https://valencia-app-mds.xumo.com/v2/proxy/channels/list/10006.json',
 	Plex: 'https://plex.tv/api/v2/ping',
 	'Pluto TV': 'https://boot.pluto.tv/v4/start?appName=web&appVersion=9',

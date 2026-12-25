@@ -454,7 +454,7 @@ function copiesOf(id: number, e: AniwaveEpisode, name: string, picture: AniwaveP
 		list.push({
 			fid: -1,
 			quality: '1080p',
-			name: `${name} · Japanese audio${burnedIn ? ', subtitles in the picture' : ''}`,
+			name: `${name} · Japanese audio${burnedIn ? ' · Subtitles in the picture' : ''}`,
 			size: '',
 			source: 'Aniwave',
 			audio: 'Japanese',

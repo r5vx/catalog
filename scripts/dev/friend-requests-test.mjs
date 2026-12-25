@@ -3,39 +3,23 @@
 //   npm run build                                                   (with CATALOG_DB on a throwaway library)
 //   node scripts/dev/friend-requests-test.mjs <a library copy> <scratch folder>
 // Leaves pictures of the Friends page in <scratch>/friends.
-import { spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
+import { friendsServer } from './friends-server.mjs';
 import { offlineRun, wait } from './offline-run.mjs';
 
 const [from, work] = process.argv.slice(2).map((path) => path && resolve(path));
 if (!from || !work || /AppData[\\/]Roaming[\\/]Catalog/i.test(from)) throw new Error('A library copy and a scratch folder, please');
-const here = dirname(fileURLToPath(import.meta.url));
 const folder = join(work, 'friends');
 rmSync(folder, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 const library = join(folder, 'library.db');
 copyFileSync(from, library);
-const server = 'http://127.0.0.1:8787';
-const run = (script, ...args) => spawn(process.execPath, [join(here, script), ...args], { stdio: 'inherit' });
-const meetingDb = join(folder, 'meeting.db');
-const meeting = run('meeting-local.mjs', join(here, '..', '..'), meetingDb, '8787');
-await new Promise((done) => run('meeting-local-prep.mjs', library, server).on('exit', done));
+const friends = await friendsServer({ library, folder });
+const { person } = friends;
 
 let failed = 0;
 const check = (name, ok, more = '') => (ok || failed++, console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` · ${JSON.stringify(more)}`}`));
-
-/** Someone else, with their own Catalog: only its requests. */
-async function person(name) {
-	const { house, key } = await fetch(`${server}/v1/houses`, { method: 'POST', body: JSON.stringify({ join: 'LOCALTEST', name }) }).then((r) => r.json());
-	const ask = (path, body, method = body ? 'POST' : 'GET') =>
-		fetch(`${server}/v1/${path}`, { method, headers: { Authorization: `Bearer ${house}.${key}`, 'X-Catalog-Profile': '0', 'X-Catalog-Name': encodeURIComponent(name) }, body: body && JSON.stringify(body) })
-			.then(async (r) => ({ status: r.status, ...(await r.json()) }));
-	const me = (await ask('friends')).me;
-	return { name, ask, id: me.id, code: (await ask('friends/code', {})).code };
-}
 
 try {
 	await offlineRun({
@@ -63,7 +47,7 @@ try {
 			check('a card about each, once', cards.filter((c) => c.kind === 'friend').length === 2, cards);
 			await ann.ask('friends/add', { code: mine.code });
 			check('asking twice is one card', (await api('/api/notifications')).items.filter((c) => c.from.name === 'Ann').length === 1);
-			check("an older Catalog isn't sent a card it can't read", !(await fetch(`${server}/v1/info`).then(() => ann.ask('notifications?lists=1'))).items.some((c) => c.kind === 'friend'));
+			check("an older Catalog isn't sent a card it can't read", !(await ann.ask('notifications?lists=1')).items.some((c) => c.kind === 'friend'));
 
 			await page.nav(`${base}/new`);
 			await wait(3000);
@@ -100,13 +84,12 @@ try {
 				await one.ask('friends/add', { code: mine.code });
 				await api('/api/online/c/friends/answer', { from: one.id, yes: true });
 			}
-			const db = new DatabaseSync(meetingDb);
-			db.exec('PRAGMA busy_timeout = 5000');
-			const status = db.prepare('INSERT OR REPLACE INTO status (account, status, seen) VALUES (?, ?, ?)');
-			status.run(ann.id, 'online', Date.now());
-			status.run(cleo.id, 'away', Date.now());
-			db.prepare('INSERT OR REPLACE INTO presence (account, what, at) VALUES (?, ?, ?)').run(ann.id, JSON.stringify({ title: 'A show with a rather long name to fit', type: 'tv', year: '2020', season: 2, episode: 5, poster: '', room: '' }), Date.now());
-			db.close();
+			friends.db((db) => {
+				const status = db.prepare('INSERT OR REPLACE INTO status (account, status, seen) VALUES (?, ?, ?)');
+				status.run(ann.id, 'online', Date.now());
+				status.run(cleo.id, 'away', Date.now());
+				db.prepare('INSERT OR REPLACE INTO presence (account, what, at) VALUES (?, ?, ?)').run(ann.id, JSON.stringify({ title: 'A show with a rather long name to fit', type: 'tv', year: '2020', season: 2, episode: 5, poster: '', room: '' }), Date.now());
+			});
 			// (Whichever of the two was declined asks again; Ann is let in, so someone is watching something.)
 			await ann.ask('friends/add', { code: mine.code });
 			await api('/api/online/c/friends/answer', { from: ann.id, yes: true });
@@ -124,10 +107,44 @@ try {
 			check('no sideways scroll on a phone', await page.eval('document.documentElement.scrollWidth <= innerWidth + 1'));
 			await page.shot(join(folder, 'phone.png'));
 			check('no errors on the pages', page.problems.length === 0, page.problems);
+
+			// What friends sent stays on Home while their server doesn't answer.
+			const until = async (ok) => {
+				for (let i = 0; i < 60 && !(await ok()); i++) await wait(250);
+				return ok();
+			};
+			await (await person('Gus')).ask('friends/add', { code: mine.code });
+			await page.nav(`${base}/new`);
+			const asksOnHome = async () => /Gus\s+wants to be friends/.test(await text());
+			check('a new request is on Home', await until(asksOnHome));
+			await friends.stop();
+			check("with the friends server away Catalog says so, not that there's nothing", (await page.eval("fetch('/api/notifications').then((r) => r.status)")) === 503);
+			const goTo = async (path) => {
+				await page.eval(`(() => { const a = document.createElement('a'); a.href = ${JSON.stringify(path)}; document.querySelector('.app').append(a); a.click(); a.remove(); })()`);
+				await until(() => page.eval(`location.pathname === ${JSON.stringify(path)}`));
+				await wait(1500);
+			};
+			await goTo('/downloads');
+			await goTo('/new');
+			check('and the request is still on Home', await asksOnHome(), await text());
+			await friends.start();
+
+			// "Show friends my library" turned off while the friends server can't be reached: taken back as soon as it can.
+			const robin = (await api('/api/online/c/friends')).me.id;
+			const shared = () => friends.db((db) => db.prepare('SELECT count(*) AS n FROM seen WHERE account = ?').get(robin).n);
+			await api('/api/online', { action: 'switches', share: true });
+			check('turned on: friends have the library at once', await until(() => shared() > 0));
+			await friends.stop();
+			await api('/api/online', { action: 'switches', share: false });
+			await wait(1000);
+			await friends.start();
+			check('turned off with the server away: still there', shared() > 0);
+			await api('/api/online', { action: 'hideTitle', title: 'A show', hidden: true });
+			check('and gone at the next look', await until(() => shared() === 0), shared());
 		}
 	});
 } finally {
-	meeting.kill();
+	await friends.stop();
 }
 console.log(failed ? `${failed} failed` : 'all good');
 process.exit(failed ? 1 : 0);

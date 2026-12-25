@@ -1,15 +1,13 @@
 <script lang="ts">
 	import Caret from '$lib/Caret.svelte';
+	import Icon from '$lib/Icon.svelte';
 	import MoreLikeThis from '$lib/MoreLikeThis.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import RecommendButton from '$lib/RecommendButton.svelte';
 	import AddToList from '$lib/AddToList.svelte';
 	import SourceChecks from '$lib/SourceChecks.svelte';
-	import { checkWatchable, type SourceCheck } from '$lib/watchCheck';
+	import { TitleCheck } from '$lib/titleCheck.svelte';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
-	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
-	import { TITLE_BACKDROP_SIZES } from '$lib/homeSections';
 	import ScoreStrip from '$lib/ScoreStrip.svelte';
 	import Synopsis from '$lib/Synopsis.svelte';
 	import TagChips from '$lib/TagChips.svelte';
@@ -19,20 +17,21 @@
 	import EpisodePicker from '$lib/EpisodePicker.svelte';
 	import { seasonsWord } from '$lib/seasonsWord';
 	import EpisodeRatings from '$lib/EpisodeRatings.svelte';
-	import Fold from '$lib/Fold.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
-	import { STATUSES } from '$lib/constants';
+	import { statusesToAdd, statusLabel } from '$lib/constants';
 	import { mangaHref } from '$lib/manga';
 	import { withBack } from '$lib/back';
+	import { addTitle, removeTitle } from '$lib/save.svelte';
 	import TitleMasthead from '$lib/TitleMasthead.svelte';
 	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import { money } from '$lib/format';
-	import { fullDate } from '$lib/airs';
+	import { fullDate, shortDay } from '$lib/dates';
 	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
 	import { warmUpTitle, warmWhenResting } from '$lib/watch';
 	import MovieOptions from '$lib/MovieOptions.svelte';
+	import { awardsLine } from '$lib/awards';
 
 	// The lookup and the video link start half a second after the check says it can be
 	// watched (flicking straight past a page starts nothing), or when the pointer rests on Watch.
@@ -52,6 +51,7 @@
 		page.lateLocal?.then((l) => { if (data === page) lateLocal = l ?? null; }).catch(() => {});
 	});
 	const scores = $derived(data.scores ?? lateScores);
+	const awards = $derived(awardsLine(scores?.awards));
 	const details = $derived(lateLocal ? {
 		...data.details,
 		...(lateLocal.overview ? { overview: lateLocal.overview } : {}),
@@ -60,78 +60,50 @@
 
 	let addedId = $state<number | null>(null);
 	let addBusy = $state(false);
-	let addError = $state('');
 
 	async function addToLibrary(status: string) {
+		const { source, sourceId } = data;
 		addBusy = true;
-		addError = '';
-		try {
-			const resp = await fetch('/api/add', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ source: data.source, sourceId: data.sourceId, status })
-			});
-			if (!resp.ok) { addError = 'Could not add. Try again.'; return; }
-			const result = await resp.json();
-			// Someone else's profile: on their own list (it has no entry page).
-			if (data.ownList) listStatus = status;
-			else addedId = result.id;
-		} catch {
-			addError = 'No connection.';
-		} finally {
-			addBusy = false;
-		}
+		const id = await addTitle(source, sourceId, status);
+		addBusy = false;
+		if (id === null || sourceId !== data.sourceId) return;
+		libraryMenu = false;
+		// Someone else's profile: on their own list (it has no entry page).
+		if (data.ownList) [listStatus, listId] = [status, id];
+		else addedId = id;
+	}
+
+	/** Someone else's profile: off their own list. (The library's own titles are removed on their entry page.) */
+	async function removeFromList() {
+		if (!listId) return;
+		addBusy = true;
+		const before = [listStatus, listId] as const;
+		if (await removeTitle(listId, details.title ?? '', () => ([listStatus, listId] = before))) [listStatus, listId] = [null, null];
+		addBusy = false;
 	}
 
 	let libraryMenu = $state(false);
-	/** Someone else's profile: what it is on their own list (null: not on it). */
+	/** Someone else's profile: what it is on their own list (null: not on it), and its number there. */
 	let listStatus = $state(untrack(() => data.listStatus));
-	const listLabel = $derived(STATUSES.find((s) => s.value === listStatus)?.label ?? '');
+	let listId = $state(untrack(() => data.listId));
+	const listLabel = $derived(statusLabel(listStatus ?? ''));
 
-	let watchAvailable = $state<boolean | null>(null);
-	let watchSources = $state<SourceCheck[]>([]);
+	// (A film only in cinemas is looked for too; its button warns of cinema recordings.)
+	const check = new TitleCheck(() => (details.unreleased ? null : { title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb }));
 	$effect(() => {
 		void data.sourceId; void data.source;
-		addedId = null; addError = ''; libraryMenu = false; listStatus = data.listStatus;
+		addedId = null; libraryMenu = false; listStatus = data.listStatus; listId = data.listId;
+		sourcePosition = undefined; playerSeasons = null;
 	});
 
-	// Every source asked at once; each one's progress shows under the button while it waits.
-	let recheck = $state(0);
-	$effect(() => {
-		// (A film only in cinemas is looked for too; its button warns of cinema recordings.)
-		if (details.unreleased) return;
-		// (Asked again after a site's security check was passed: SourceChecks.)
-		void recheck;
-		const params = new URLSearchParams({ title: details.title ?? '', type: data.watchType });
-		if (data.source === 'tmdb') params.set('tmdb', data.sourceId);
-		if (details.year) params.set('year', String(details.year));
-		// (Not read as part of this effect: the answer below changed it, which started the check
-		// again, endlessly, for every title no source had: thousands of asks a minute, Wednesday's
-		// page, 2026-12-03.)
-		untrack(() => {
-			if (watchAvailable !== true) watchAvailable = null;
-			watchSources = [];
-		});
-		return checkWatchable(params, (available, sources) => {
-			watchAvailable = available;
-			watchSources = sources;
-		});
-	});
 	$effect(() => {
 		const tmdb = !details.unreleased ? watchTmdb : undefined;
-		if (!tmdb && watchAvailable !== true) return;
+		if (!tmdb && check.available !== true) return;
 		const item = { title: details.title ?? '', type: data.watchType, year: details.year, tmdb };
 		if (item.type === 'movie') return;
-		const timer = setTimeout(() => warmUpTitle(item), watchAvailable === true ? 100 : 250);
+		const timer = setTimeout(() => warmUpTitle(item), check.available === true ? 100 : 250);
 		return () => clearTimeout(timer);
 	});
-
-	/** What's inside "More about it", said on its closed line. */
-	const aboutSub = $derived(
-		['where to watch', scores?.awards ? 'awards' : null, details.tags?.length ? 'tags' : null, details.homepage ? 'official site' : null]
-			.filter(Boolean)
-			.join(', ')
-	);
 
 	// The player's own seasons once the episode picker knows them (Bleach's 18, not TMDB's 2).
 	let sourcePosition = $state<{ season: number; episode: number }>();
@@ -142,39 +114,12 @@
 			details.kind === 'Movie' && details.releaseDate ? fullDate(details.releaseDate) : details.year ? String(details.year) : null,
 			details.kind,
 			seasonsWord(details.seasons, playerSeasons),
-			details.episodesTotal ? `${details.episodesTotal} episodes` : null,
+			(details.episodesTotal ?? 0) > 1 ? `${details.episodesTotal} episodes` : null,
 			details.runtimeMinutes ? `${details.runtimeMinutes} min` : null,
 			details.status,
 			money(scores?.boxOffice)
 		].filter(Boolean)
 	);
-	let backdropSize = $state<string>(page.data.titleBackdropSize ?? 'medium');
-	let homeLogos = $state<boolean>(page.data.homeLogos !== false);
-	let backdropAt = $state<{ x: number; y: number } | null>(null);
-	let backdropItems = $state<MenuItem[]>([]);
-	async function saveBackdropSize(size: string) {
-		backdropSize = size;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titleBackdropSize: size }) });
-		await invalidateAll();
-	}
-	async function saveHomeLogos(on: boolean) {
-		homeLogos = on;
-		await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ homeLogos: on }) });
-		await invalidateAll();
-	}
-	function openBackdropMenu(event: MouseEvent) {
-		backdropItems = [
-			{ heading: 'Backdrop' },
-			...TITLE_BACKDROP_SIZES.map((s) => ({
-				label: s.label,
-				picked: backdropSize === s.key,
-				run: () => void saveBackdropSize(s.key)
-			})),
-			'-' as const,
-			{ label: 'Custom title logos', checked: homeLogos, run: () => void saveHomeLogos(!homeLogos) }
-		];
-		backdropAt = menuAt(event, backdropItems.length);
-	}
 	let streamedArt = $state<{ url: string | null; logo: string | null } | null>(null);
 	$effect(() => {
 		streamedArt = null;
@@ -194,17 +139,16 @@
 <BackBar href={data.back} />
 
 <article>
-	<TitleMasthead title={details.title ?? 'Untitled'} logo={page.data.homeLogos !== false ? heroLogo : null}
-		backdrop={heroBackdrop} {backdropSize} cover={details.posterUrl} year={details.year} kind={details.kind} onartmenu={openBackdropMenu}>
+	<TitleMasthead title={details.title ?? 'Untitled'} logo={heroLogo} backdrop={heroBackdrop} cover={details.posterUrl}>
 			{#if details.altTitle && details.altTitle !== details.title}
-				<p class="alt muted">{details.altTitle}</p>
+				<p class="alt muted" data-no-translate>{details.altTitle}</p>
 			{/if}
 
 			<div class="facts-row">
 				{#if data.ownList && listStatus}
-					<span class="in-lib-tag">✓ {listLabel}</span>
+					<span class="in-lib-tag"><Icon name="check" size="1em" inline /> {listLabel}</span>
 				{:else if data.ownedEntryId}
-					<span class="in-lib-tag">✓ In library</span>
+					<span class="in-lib-tag"><Icon name="check" size="1em" inline /> In library</span>
 				{/if}
 				<span class="facts-line tabular">{facts.join(' · ')}</span>
 			</div>
@@ -222,41 +166,44 @@
 			<FriendsSeen source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} />
 
 			<div class="title-actions">
-				{#if details.inCinemas && watchAvailable === false}
+				{#if details.inCinemas && check.available === false}
 					<span class="btn action-chip btn-watch unavailable">
-						In cinemas{details.homeFrom ? ` · to watch from ${new Date(`${details.homeFrom}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}
+						In cinemas{details.homeFrom ? ` · to watch from ${shortDay(details.homeFrom)}` : ''}
 					</span>
 				{:else if !details.unreleased}
-					{#if watchAvailable === true}
+					{#if check.available === true}
 						<TitlePrimaryAction
 							href="/watch?title={encodeURIComponent(details.title ?? '')}&type={data.watchType}{details.year ? `&year=${details.year}` : ''}{watchTmdb ? `&tmdb=${encodeURIComponent(watchTmdb)}` : ''}&auto=1"
 							onpointerenter={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb })}
 							onpointerleave={watchWarm.stop}
 							onfocus={() => watchWarm.start({ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb })}
 							onblur={watchWarm.stop} label="Watch" />
-					{:else if watchAvailable === false}
+					{:else if check.available === false}
 						<span class="btn action-chip btn-watch unavailable">Not available</span>
 					{:else}
 						<span class="btn action-chip btn-watch checking">Checking availability…</span>
 					{/if}
-					{#if watchAvailable === true}
-						<DownloadTitle title={details.title ?? ''} type={data.watchType === 'tv' ? 'tv' : 'movie'} year={details.year} poster={details.posterUrl ?? null} />
+					{#if check.available === true}
+						<DownloadTitle title={details.title ?? ''} type={data.watchType === 'tv' ? 'tv' : 'movie'} year={details.year} tmdb={watchTmdb} poster={details.posterUrl ?? null} />
 					{/if}
 				{/if}
 
 				{#if data.ownedEntryId}
-					<a class="title-action" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
+					<a class="title-action" href="/entry/{data.ownedEntryId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library <Icon name="arrow-right" size="1em" inline /></a>
 				{:else if addedId}
 					<span class="add-done">
-						✓ Added · <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library &rarr;</a>
+						<Icon name="check" size="1em" inline /> Added · <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library <Icon name="arrow-right" size="1em" inline /></a>
 					</span>
 				{:else}
 					<details class="library-menu" bind:open={libraryMenu}>
-						<summary class="title-action">{listStatus ? `Status · ${listLabel}` : data.ownList ? '+ Add to my list' : '+ Add to library'} <span class="caret" aria-hidden="true"><Caret /></span></summary>
+						<summary class="title-action">{#if !listStatus}<Icon name="plus" />{/if}{listStatus ? `Status · ${listLabel}` : 'Add to library'} <span class="caret" aria-hidden="true"><Caret /></span></summary>
 						<div class="choices" aria-label="Library status">
-							{#each STATUSES as option (option.value)}
-								<button type="button" disabled={addBusy} onclick={async () => { await addToLibrary(option.value); if (!addError) libraryMenu = false; }}>{option.label}</button>
+							{#each statusesToAdd(data.watchType === 'movie') as option (option.value)}
+								<button type="button" disabled={addBusy} onclick={() => addToLibrary(option.value)}>{option.label}</button>
 							{/each}
+							{#if listId}
+								<button type="button" class="off" disabled={addBusy} onclick={async () => { await removeFromList(); libraryMenu = false; }}>Remove from library</button>
+							{/if}
 						</div>
 					</details>
 				{/if}
@@ -274,16 +221,15 @@
 						{/if}
 					{/await}
 				{/if}
-				{#if addError}<p class="add-error">{addError}</p>{/if}
 			</div>
-			{#if data.watchType === 'movie' && !details.unreleased && (watchTmdb || watchAvailable === true)}
-				<MovieOptions item={{ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb }} sources={watchSources} inCinemas={details.inCinemas && watchAvailable === true} delay={watchAvailable === true ? 100 : 250} />
+			{#if data.watchType === 'movie' && !details.unreleased && (watchTmdb || check.available === true)}
+				<MovieOptions item={{ title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb }} sources={check.sources} inCinemas={details.inCinemas && check.available === true} delay={check.available === true ? 100 : 250} />
 			{/if}
-			{#if !details.unreleased}<SourceChecks sources={watchSources} season={sourcePosition?.season} episode={sourcePosition?.episode} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} tmdb={data.source === 'tmdb' ? data.sourceId : ''} onretry={() => recheck++} />{/if}
+			{#if !details.unreleased}<SourceChecks sources={check.sources} season={sourcePosition?.season} episode={sourcePosition?.episode} series={data.watchType === 'tv'} anime={details.categorySlug === 'anime'} title={details.title ?? ''} type={data.watchType} year={details.year ? String(details.year) : ''} tmdb={data.source === 'tmdb' ? data.sourceId : ''} onretry={check.again} />{/if}
 	</TitleMasthead>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
-		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = list)} />
+		<EpisodePicker source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} alt={details.altTitle} onposition={(at) => (sourcePosition = at)} onseasons={(list) => (playerSeasons = list)} entryId={listId ?? data.ownedEntryId ?? addedId} />
 	{/if}
 
 	<Synopsis trailer={details.trailerKeys?.length ? details.trailerKeys : details.trailerKey} title={details.title ?? "Title"} text={details.overview} original={data.originalOverview} tagline={details.tagline} />
@@ -292,7 +238,7 @@
 	<CastRow
 		cast={data.cast.map((person) => ({ ...person, id: person.entryPersonId }))}
 		back={page.url.pathname + page.url.search}
-		animeTitle={details.categorySlug === 'anime' ? (details.title ?? null) : null}
+		anime={details.categorySlug === 'anime' ? { title: details.title ?? '', anilist: data.source === 'anilist' ? data.sourceId : '' } : null}
 	/>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
@@ -304,7 +250,7 @@
 			<h2 class="label">Details &amp; streaming</h2>
 			{#if details.homepage}
 				<a class="about-link" href={details.homepage} target="_blank" rel="noreferrer">
-					{data.source === 'anilist' ? 'AniList' : 'Official site'} &rarr;
+					{data.source === 'anilist' ? 'AniList' : 'Official site'} <Icon name="arrow-right" size="1em" inline />
 				</a>
 			{/if}
 		</div>
@@ -316,10 +262,10 @@
 			year={details.year}
 		/>
 
-		{#if scores?.awards}
+		{#if awards}
 			<div class="awards">
 				<h3 class="label">Awards</h3>
-				<p class="muted">{scores.awards}</p>
+				<p class="muted">{awards}</p>
 			</div>
 		{/if}
 
@@ -338,13 +284,12 @@
 		title={details.title ?? ''}
 		href={`/title/${data.source}/${data.sourceId}`}
 		poster={details.posterUrl ?? null}
-		externalKind={data.source === 'tmdb' ? (details.kind === 'movie' ? 'movie' : 'tv') : data.source === 'anilist' ? 'anime' : ''}
+		externalKind={data.source === 'tmdb' ? (data.watchType === 'tv' ? 'tv' : 'movie') : data.source === 'anilist' ? 'anime' : ''}
 		externalId={data.source === 'tmdb' || data.source === 'anilist' ? String(data.sourceId).replace(/^(?:movie|tv):/, '') : ''}
 	/>
 	<MoreLikeThis source={data.source} sourceId={data.sourceId} title={details.title ?? ''} />
 </article>
 
-{#if backdropAt}<ContextMenu at={backdropAt} items={backdropItems} close={() => (backdropAt = null)} />{/if}
 
 <style>
 	/* A film still in cinemas: what plays is likely a recording made in one. */
@@ -455,6 +400,8 @@
 	.choices { position:absolute; z-index:4; top:calc(100% + 6px); left:0; min-width:11rem; display:grid; gap:2px; padding:6px; border:1px solid var(--rule-firm); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
 	.choices button { text-align:left; padding:8px 12px; border-radius:8px; color:inherit; font:inherit; font-size:var(--text-sm); background:none; border:0; cursor:pointer; }
 	.choices button:hover, .choices button:focus-visible { background:var(--accent-bg); color:var(--accent); }
+	.choices button.off { color:var(--menu-danger); }
+	.choices button.off:hover, .choices button.off:focus-visible { background:color-mix(in srgb, var(--menu-danger) 14%, transparent); }
 
 	.add-done {
 		font-size: var(--text-md);
@@ -465,12 +412,6 @@
 	.add-done a {
 		color: var(--accent);
 		margin-left: 6px;
-	}
-
-	.add-error {
-		font-size: var(--text-sm);
-		color: var(--accent);
-		margin: 0;
 	}
 
 	.label {

@@ -20,10 +20,10 @@ const DAY = 24 * HOUR;
 const keyOf = (series: string) => `manga-newest|${series}`;
 const looking = new Set<string>();
 
-async function newestOf({ key: series, title }: Reading[number], before: Newest | undefined): Promise<Newest | null> {
+async function newestOf({ key: series, title, metaId }: Reading[number], before: Newest | undefined): Promise<Newest | null> {
 	const [, year, edition] = JSON.parse(series) as [string, number | null, string];
 	const lists = await Promise.all(
-		mangaCopyLookups(title, year ?? undefined, edition || undefined, mangaMetadata(title, year ?? undefined)).map(async ({ copy }) => {
+		mangaCopyLookups(title, year ?? undefined, edition || undefined, mangaMetadata(title, year ?? undefined, metaId ?? undefined)).map(async ({ copy }) => {
 			const found = await copy;
 			return found ? mangaSeries(found).catch(() => null) : null;
 		})

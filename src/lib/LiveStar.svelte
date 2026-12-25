@@ -4,7 +4,7 @@
 	let { saved, label, onclick }: { saved: boolean; label: string; onclick: () => void } = $props();
 </script>
 
-<button type="button" class="star" class:saved {onclick} aria-pressed={saved} aria-label={saved ? `Unsave ${label}` : `Save ${label}`} title={saved ? 'Saved' : 'Save'}>
+<button type="button" class="star" class:saved {onclick} aria-pressed={saved} aria-label={`Save ${label}`} title={saved ? 'Saved' : 'Save'}>
 	<Icon name="star" size={18} filled={saved} />
 </button>
 

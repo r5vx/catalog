@@ -4,9 +4,10 @@
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ThisWeekDot from '$lib/ThisWeekDot.svelte';
 	import { page } from '$app/state';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { p } from '$lib/altText';
 	import type { Category } from '$lib/server/db/types';
+	import { saveAndShow } from '$lib/save.svelte';
 
 	type Props = {
 		categories: Category[];
@@ -14,7 +15,6 @@
 		total: number;
 		noteCount: number;
 		mangaCount?: number;
-		watchingCount?: number;
 		friendCount?: number;
 		active: string;
 		altMode?: boolean;
@@ -22,7 +22,7 @@
 		vertical?: boolean;
 	};
 
-	let { categories, countByCategory, total, noteCount, mangaCount = 0, watchingCount = 0, friendCount = 0, active, altMode = false, vertical = false }: Props = $props();
+	let { categories, countByCategory, total, noteCount, mangaCount = 0, friendCount = 0, active, altMode = false, vertical = false }: Props = $props();
 	const pm = $derived(altMode);
 
 	/**
@@ -41,7 +41,7 @@
 
 	/* ------------------------------------------------ the tabs, in your order */
 
-	type Tab = { key: string; href: string; emoji: string; label: string; count: number | null };
+	type Tab = { key: string; href: string; label: string; count: number | null };
 
 	// Sections the user explicitly chose to show even when empty (via right-click → Show "…").
 	let pinned = $state<string[]>([]);
@@ -60,19 +60,21 @@
 		try { localStorage.setItem('catalog-pinned-tabs', JSON.stringify(pinned)); } catch {}
 	}
 
+	const ownNotes = $derived(page.data.notesAllowed !== false);
 	const allTabs = $derived<Tab[]>([
 		// Home first, at the very top, then All (owner, 2026-11-23).
-		{ key: 'new', href: '/new', emoji: '', label: 'Home', count: null },
-		{ key: 'all', href: link(''), emoji: '', label: pm ? p('All') : 'All', count: total + mangaCount },
+		{ key: 'new', href: '/new', label: 'Home', count: null },
+		{ key: 'all', href: link(''), label: pm ? p('All') : 'All', count: total + mangaCount },
 		...categories
 			.filter((c) => (countByCategory[c.id] ?? 0) > 0 || active === c.slug || pinned.includes(c.slug))
-			.map((c) => ({ key: c.slug, href: link(c.slug), emoji: c.emoji, label: c.name, count: countByCategory[c.id] ?? 0 })),
+			.map((c) => ({ key: c.slug, href: link(c.slug), label: c.name, count: countByCategory[c.id] ?? 0 })),
 		...(mangaCount > 0 || active === 'manga' || pinned.includes('manga')
-			? [{ key: 'manga', href: link('manga'), emoji: '', label: 'Manga & Webtoons', count: mangaCount }]
+			? [{ key: 'manga', href: link('manga'), label: 'Manga & Webtoons', count: mangaCount }]
 			: []),
-		{ key: 'friends', href: link('friends'), emoji: '👥', label: pm ? p('Friends') : 'Friends', count: friendCount || null },
-		{ key: 'orders', href: '/orders', emoji: '🗂️', label: 'Watch list', count: null },
-		{ key: 'notes', href: '/notes', emoji: '📝', label: pm ? p('Notes') : 'Notes', count: noteCount }
+		{ key: 'friends', href: link('friends'), label: pm ? p('Friends') : 'Friends', count: friendCount || null },
+		{ key: 'orders', href: '/orders', label: 'Watch list', count: null },
+		// Notes belong to the owner profile, never to a family member's phone or TV.
+		...(ownNotes ? [{ key: 'notes', href: '/notes', label: pm ? p('Notes') : 'Notes', count: noteCount }] : [])
 	]);
 
 	// Sections currently not shown (either manually hidden, or auto-hidden because they are empty).
@@ -156,12 +158,7 @@
 		keys.splice(at === -1 ? keys.length : at, 0, moving);
 
 		changedOrder = keys;
-		await fetch('/api/tabs', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ order: keys })
-		});
-		await invalidateAll(); // so other pages get the new order
+		await saveAndShow('/api/tabs', { order: keys });
 		changedOrder = null;
 	}
 
@@ -169,12 +166,7 @@
 	async function resetOrder() {
 		menu = null;
 		changedOrder = [];
-		await fetch('/api/tabs', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ order: [] })
-		});
-		await invalidateAll();
+		await saveAndShow('/api/tabs', { order: [] });
 		changedOrder = null;
 	}
 
@@ -242,30 +234,20 @@
 	async function setHidden(next: string[]) {
 		changedHidden = next;
 		menu = null;
-		await fetch('/api/tabs', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ hidden: next })
-		});
-		await invalidateAll(); // so the header's tiles and other pages pick it up
+		await saveAndShow('/api/tabs', { hidden: next });
 		changedHidden = null;
 	}
 
 	let menu = $state<{ x: number; y: number; tab: string | null } | null>(null);
 
-	async function setStart(startPage: 'new' | 'library') {
+	async function setStart(openOn: 'new' | 'library') {
 		menu = null;
-		const fd = new FormData();
-		fd.set('startPage', startPage);
-		await fetch('/settings/personalization?/saveStart', { method: 'POST', body: fd }).catch(() => {});
-		await invalidateAll();
+		await saveAndShow('/settings/personalization?/saveOpenOn', { openOn });
 	}
 
 	async function disableSidebar() {
 		menu = null;
-		const fd = new FormData();
-		await fetch('/settings/personalization?/saveSideNav', { method: 'POST', body: fd }).catch(() => {});
-		await invalidateAll();
+		await saveAndShow('/settings/personalization?/saveSideNav', { sideNav: 0 });
 	}
 
 	function openMenu(e: MouseEvent, tab: string | null) {
@@ -385,7 +367,7 @@
 	.tabs.vertical .tab {
 		display: flex;
 		gap: 10px;
-		padding: 8px 10px;
+		padding: var(--nav-pad, 8px) 10px;
 		border-radius: var(--radius-sm);
 		white-space: nowrap;
 		font-size: var(--text-sm);
@@ -411,6 +393,32 @@
 			color 0.12s ease;
 	}
 
+	/* Closer together where there's no sidebar: one row on a tablet, two on a phone rather than three. */
+	@media (max-width: 900px) {
+		.tabs:not(.vertical) {
+			gap: 4px 2px;
+			padding-bottom: 10px;
+			margin-bottom: 12px;
+		}
+
+		.tabs:not(.vertical) .tab {
+			gap: 5px;
+			padding: 6px 9px;
+			font-size: var(--text-sm);
+		}
+	}
+
+	/* (No icons there: the sections right above have theirs.) */
+	@media (max-width: 640px) {
+		.tabs:not(.vertical) .tab {
+			padding-inline: 7px;
+		}
+
+		.tabs:not(.vertical) .tab :global(svg) {
+			display: none;
+		}
+	}
+
 	.tab:hover {
 		background: var(--surface-2);
 		color: var(--ink);
@@ -421,6 +429,14 @@
 		border-color: var(--accent);
 		color: var(--accent-ink);
 		font-weight: 600;
+	}
+
+	/* In the side menu: marked like the sections under them (SectionNav). */
+	.tabs.vertical .tab.active {
+		background: var(--accent-bg);
+		border-color: transparent;
+		color: var(--accent);
+		font-weight: inherit;
 	}
 
 	.n {

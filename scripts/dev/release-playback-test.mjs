@@ -65,10 +65,15 @@ process.env.CATALOG_DB = join(dir, 'test.db');
 const lib = new URL('../../src/lib/', import.meta.url);
 const source = path => new URL(path + '.ts', lib).href;
 const stubs = new Map(Object.entries({
+	'copyText.svelte': 'export const copyText=async()=>true;',
 	'server/electron-fetch': `export const electronMovyFind = async (...args) => globalThis.find(...args);
 		export const electronFetch = async () => ({ status: 0, body: '', error: 'not in Electron' });
 		export const electronSolveTurnstile = async (...args) => globalThis.verificationWindow(...args);`,
-	'server/youtube': 'export const inDesktopApp=()=>true, isVideoId=()=>true, keptSeconds=()=>globalThis.officialSeconds??0, readIndex=()=>globalThis.officialIndex??null, startCapture=()=>null;',
+	// (The hidden YouTube player has kept `officialSeconds` of every video: under 4 it doesn't start. The real file has its own: youtube-copy-test.mjs.)
+	'server/youtube': `export const inDesktopApp=()=>true, isVideoId=()=>true, readIndex=()=>null, startCapture=()=>null;
+		export const openVideo=async(id,{at=0}={})=>(globalThis.officialSeconds??0)>=4
+			? {url:'/api/youtube/hls/'+id+'/main.m3u8'+(at?'?at='+Math.floor(at):''),why:'',index:{duration:6000,height:1080},from:0}
+			: {url:'',why:"YouTube didn't start this video in time.",from:0};`,
 	'server/metadata/tmdb': 'export const tmdbGet=async(path,params)=>globalThis.publisherTmdb ? globalThis.publisherTmdb(path,params) : ({results:globalThis.hits}), fetchAlternativeTitles=async()=>[], toResult=()=>null;',
 	'server/metadata/anilist':'export const fetchRomajiTitle=async()=>null, toResult=()=>null;',
 	'server/metadata':'export const searchAll=async()=>[];',
@@ -78,13 +83,13 @@ const stubs = new Map(Object.entries({
 	'server/febboxAccounts':'export const febboxAccountsName=()=>"", accountsToUse=()=>[], noteHeldBack=()=>{};',
 	'server/settings':'export const readSettings=()=>globalThis.fixtureSettings ?? {}, onFebboxAccountChange=()=>{}, updateSettings=patch=>globalThis.fixtureSettingsWrite?.(patch);',
 	'server/db': `export { db, dbPath } from '${source('server/db/index')}';`,
-	'server/audioLanguage':'export const audioLanguage=()=>null, audioLanguageName=()=>"", languagePrefs=()=>({ subtitlesWhenForeign:false, subtitlesEnglishToo:true });',
-	'server/animeFilm':'export const isAnimeFilm=async()=>false;',
-	'server/copySharpness':'export const measureFilmAhead=()=>{}, keptSharpness=()=>({});',
+	'server/audioLanguage':'export const audioLanguage=()=>null, dubLanguage=()=>globalThis.catalogIn ?? "en", audioLanguageName=code=>({ en:"English", es:"Spanish" })[code] ?? "", languagePrefs=()=>({ subtitlesWhenForeign:false, subtitlesEnglishToo:true });',
+	'server/animeFilm':'export const isAnimeFilm=async()=>false, filmLanguage=async()=>null, keptLanguage=async()=>null;',
+	'server/copySharpness':'export const measureAhead=()=>{}, keptSharpness=()=>globalThis.sharpness ?? {};',
 	'server/downloadAheadAsk':'export const downloadLikelyAhead=()=>{},stopLikelyAhead=()=>{},readyShowboxStart=()=>{};',
 	'server/sources/aniwave':'export const aniwaveStream=()=>null, parseAniwaveShareKey=()=>null;',
 	'server/sources/nyaa':'export const nyaaCopy=()=>[], nyaaOn=()=>false;',
-	'watch':`export { bestMeasuredMovie, movieCopyKey, hasImaxLabel, isFourK, isImaxCopy, matchesAudio, movieCopyLabel, movieCut, savedMovieCut, sameMovieCut, movieWarning, cinemaOnlyMessage } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
+	'watch':`export { bestMeasuredMovie, bothLanguages, isCinemaRecording, playableHere, movieCopyKey, hasImaxLabel, isFourK, isImaxCopy, matchesAudio, movieCopyLabel, movieCut, savedMovieCut, sameMovieCut, movieWarning, cinemaOnlyMessage } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
 	'server/sources': `
 		const list = (name, episodes) => globalThis.episodeLookup?.(name, episodes) ?? new Map();
 		export const aniwaveFiles = async () => list('Aniwave');
@@ -96,6 +101,7 @@ const stubs = new Map(Object.entries({
 		export const allanimeCheckFiles = allanimeFiles;
 		export const anipmFiles = async () => list('AniPM');
 		export const animesugeFiles = async () => list('AnimeSuge');
+		export const anidreamFiles = async () => list('AniDream');
 		import { fanymeFiles as keptFanyme } from '${source('fanyme')}';
 		export const fanymeFiles = async show => show.id === 34708 ? keptFanyme(show.id) : list('Fanyme');
 		const noFilm = async () => null;
@@ -103,9 +109,14 @@ const stubs = new Map(Object.entries({
 	`,
 	...Object.fromEntries(['vidrift','movy','xumo','plex','pluto'].map(name=>['server/sources/'+name,`export const on${name[0].toUpperCase()+name.slice(1)}=async()=>false, ${name}Stream=()=>null, ${name}Film=()=>null, with${name[0].toUpperCase()+name.slice(1)}=(list,files)=>globalThis.episodeLookup ? [...list,...files] : list;${name==='movy'?'export const movyDubCopy=()=>null, parseMovyShareKey=()=>null, movyCopy=()=>({source:"Movy"});':name==='vidrift'?'export const vidriftCopies=()=>[], checkVidrift=async()=>"no";':`export const ${name}Files=async()=>globalThis.episodeLookup?.("${name}") ?? new Map();`}`])),
 	'server/sources/hianime': 'export const hianimeHas=async()=>false;',
+	'server/sources/animegg': `import { animeggFiles } from '${source('animegg')}';
+		export const animeggSeriesFiles = async show => globalThis.episodeLookup ? globalThis.episodeLookup('Animegg') ?? new Map() : animeggFiles(show.id);`,
+	'server/sources/archive': `export { archiveMovies, archiveStream, hasArchiveSeries, titleIsTheShow } from '${source('server/sources/archive')}?real'; export const archiveSeriesFiles=async()=>new Map();`,
 	'server/sources/arte': 'export const arteFiles=async()=>new Map(), arteFilm=async()=>[];',
 	'server/sources/nfb': 'export const nfbFiles=async()=>new Map(), nfbFilm=async()=>[];',
 	'server/sources/tubi': 'export const onTubi=async()=>false, tubiFilm=async()=>[], tubiFiles=async()=>new Map(), withTubi=list=>list;',
+	// (What a Roku is told goes through here, into its profile's language.)
+	'server/rokuWords': 'export const rokuSay=async()=>line=>`Roku: ${line}`, rokuCountry=()=>name=>name;',
 	'server/subtitleFetch': 'export const fetchSubtitle=(...args)=>globalThis.toshoFetch(...args);',
 	'server/showbox-subs': 'export const downloadSubtitle=async(url)=>globalThis.toshoText(url);',
 	'server/metadata/skiptimes': 'export const malEpisodeOf=async()=>null, warmMalEpisodeLookup=async()=>globalThis.episodeLookup?.("hianime-identity");',
@@ -133,7 +144,7 @@ for (const [url, code] of stubs) {
 	stubs.set(url, code + missing.map((name) => `;export const ${name}=()=>null`).join(''));
 }
 registerHooks({resolve(id,ctx,next){
-	if(id === '$app/navigation' && ctx.parentURL === source('keptPlayer.svelte')) return {shortCircuit:true,url:'data:text/javascript,export const goto=()=>{}'};
+	if(id === '$app/navigation') return {shortCircuit:true,url:'data:text/javascript,export const goto=()=>{},invalidateAll=()=>{}'};
 	if(id.endsWith('.json')) return {shortCircuit:true,url:new URL(id,ctx.parentURL).href};
 	if(id.startsWith('$lib/')) return {shortCircuit:true,url:source(id.slice(5))};
 	if (ctx.parentURL?.split('?')[0].endsWith('.ts') && id.startsWith('.') && !id.endsWith('.ts') && !id.endsWith('.js')) return {shortCircuit:true,url:new URL(id+'.ts',ctx.parentURL).href};
@@ -144,6 +155,16 @@ registerHooks({resolve(id,ctx,next){
 	return {shortCircuit:true,format:'module',source:stubs.get(url) ?? ts.transpileModule(readFileSync(new URL(url),'utf8'), {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};
 }});
 const get = path=>import(source(path));
+// Nothing here asks an outside site: what a source without a stand-in asks is refused, and named at the end. (The
+// Internet Archive was asked for real until 2026-12-23, so this passed or failed with how fast it answered.)
+const askedOutside = new Set();
+globalThis.fetch = async (input) => {
+	const address = String(input?.url ?? input);
+	// (HydraHD's own page: no servers there. The badges of every show here ask for it.)
+	if (address.startsWith('https://hydrahd.app/ajax/')) return new Response('');
+	askedOutside.add(address.slice(0, 120));
+	throw new TypeError(`Not asked in a test: ${address}`);
+};
 {
 	// Exercise the actual user-facing verification window without opening a browser or touching a profile.
 	const { EventEmitter } = await import('node:events');
@@ -153,32 +174,41 @@ const get = path=>import(source(path));
 	let windowUnderTest, expire, retryPage;
 	const findRive = runInNewContext(main.slice(main.indexOf('function findOnRiveNow('), main.indexOf('/* ------------------------------------------------- AllAnime')) + '\nfindOnRiveNow', {
 		URL, Buffer, RIVE_OWN: /^rivestream\.st$/, noteSiteCheck() {},
+		// (The check on Rive's site comes before its window: passed at once here.)
+		autoSolveSession: async () => ({ passed: true }), cfSetupCDPSolver: () => () => {}, stealthEvasionScript: () => '',
 		setTimeout(fn, delay) {
-			if (delay === 20000) expire = fn;
+			if (delay === 42000) expire = fn;
 			else retryPage = fn;
 			return fn;
 		},
 		clearTimeout(fn) { if (retryPage === fn) retryPage = undefined; },
 		createRiveWindow() {
 			windowUnderTest = {
-				webContents: Object.assign(new EventEmitter(), { debugger: new EventEmitter() }),
+				webContents: Object.assign(new EventEmitter(), { debugger: Object.assign(new EventEmitter(), { sendCommand: async () => ({}) }) }),
 				isDestroyed() { return Boolean(this.closed); }, destroy() { this.closed = true; }, async loadURL() {}
 			};
 			return windowUnderTest;
 		}
 	});
 	const episode = 'https://rivestream.st/watch?type=tv&id=209867&season=1&episode=1';
+	/** A lookup, once its window is there. */
+	const riveLookup = async (...given) => {
+		const lookup = findRive(episode, ...given);
+		await new Promise((resolve) => setImmediate(resolve));
+		return { lookup };
+	};
 	for (const [status, expected] of [[403, 'refused'], [429, 'rate limited'], [502, 'load failed'], [522, 'host timed out (522)'], [200, 'timeout']]) {
-		const lookup = findRive(episode, () => {});
+		const { lookup } = await riveLookup(() => {});
 		windowUnderTest.webContents.emit('did-frame-navigate', {}, 'https://fixture.invalid/', 200);
 		windowUnderTest.webContents.emit('did-navigate', {}, episode, status);
-		assert.equal(windowUnderTest.isDestroyed(), status !== 200);
+		// (A 403 can be the check's own page: waited for, to the end.)
+		assert.equal(windowUnderTest.isDestroyed(), status !== 200 && status !== 403);
 		expire();
 		assert.equal((await lookup).error, expected);
 		assert.equal(windowUnderTest.webContents.debugger.listenerCount('message'), 0);
 	}
 	for (const nextStatus of [200, 522, null]) {
-		const lookup = findRive(episode, () => {});
+		const { lookup } = await riveLookup(() => {});
 		const contents = windowUnderTest.webContents;
 		const response = { url: episode, status: 403, headers: { 'Cf-Mitigated': 'challenge' } };
 		contents.debugger.emit('message', {}, 'Network.responseReceived', { type: 'Document', response });
@@ -200,7 +230,7 @@ const get = path=>import(source(path));
 	for (const stalled of [true, false]) {
 		let stop, reloads = 0;
 		const offered = [];
-		const lookup = findRive(episode, cancel => { stop = cancel; }, url => offered.push(url));
+		const { lookup } = await riveLookup(cancel => { stop = cancel; }, url => offered.push(url));
 		const contents = windowUnderTest.webContents;
 		contents.getURL = () => episode;
 		contents.executeJavaScript = async () => {};
@@ -409,7 +439,7 @@ const get = path=>import(source(path));
 	assert.deepEqual(movieCutChoices(editions), [theatrical, extended]);
 	assert.equal(movieCopyLabel(theatrical, true), 'Theatrical');
 	assert.equal(movieCopyLabel(extended, true), 'Extended');
-	assert.equal(movieCopyLabel(base, true), 'Cut unspecified');
+	assert.equal(movieCopyLabel(base, true), 'Theatrical');
 	assert.equal(movieCut("Movie.Director's.Cut.mkv"), 'Director’s cut');
 	assert.deepEqual(movieCutChoices([base, ready]), []);
 	assert.equal(savedMovieCut(editions, extended.fid), extended);
@@ -443,7 +473,7 @@ const get = path=>import(source(path));
 	assert.equal(bestMeasuredMovie(highRate4K, [highRate4K, sampledHD], {
 		...rates, 'fid:7289831': { mbps: 10, height: 1080, from: 'played' }
 	}), sampledHD);
-	for (const flag of [{ pendingLink: true }, { audio: 'Spanish' }, { burnedIn: true }, { quality: '2160p' }]) {
+	for (const flag of [{ pendingLink: true }, { burnedIn: true }, { quality: '2160p' }]) {
 		assert.equal(bestMeasuredMovie(base, [base, { ...ready, ...flag }], rates), base);
 	}
 	assert.equal(bestMeasuredMovie(imax, [imax, ready], rates), imax);
@@ -477,9 +507,8 @@ const get = path=>import(source(path));
 	const backups = fanymeFiles(34708);
 	assert.equal(backups.size, 9);
 	assert.deepEqual([...animeggFiles(79287).keys()], ['1-1', '1-2']);
-	const siteOnly = [beta, ...[...backups.values(), ...animeggFiles(34708).values()].flatMap(row => row.files),
-		{ shareKey: 'hydrahd-alfa:tv:209867:1:1' }, { shareKey: 'hydrahd-hydra1:tv:209867:1:1' },
-		{ shareKey: 'fanyme:listed:fixture:ep-01' }, { source: 'Fanyme' }];
+	// (Fanyme and Animegg play in Catalog's own player since Patches 104 and 159.)
+	const siteOnly = [beta, { shareKey: 'hydrahd-alfa:tv:209867:1:1' }, { shareKey: 'hydrahd-hydra1:tv:209867:1:1' }];
 	assert.equal(pickFile(siteOnly, '1080p'), null);
 	assert.equal(pickFile([...siteOnly, slow], '1080p'), slow);
 	for (const file of siteOnly) {
@@ -520,8 +549,7 @@ const get = path=>import(source(path));
 			linkFor: async () => ({ url: '' }), cantPlay: () => 'failed', showQualityToast() {},
 			setTimeout: fn => (timeout = fn), clearTimeout: () => { timeout = null; },
 			notePlayerEvent() {}, fmt: String, timeNewCopy: () => saved.push('timed'),
-			keepSource: file => saved.push(file.shareKey), ANIME_AUDIO: 'audio',
-			localStorage: { setItem: (key, value) => saved.push(value) }
+			rememberPick: file => saved.push(file.shareKey)
 		};
 		const { changeToFile, copyReady } = runInNewContext(ts.transpile(handlers, {
 			target: ts.ScriptTarget.ES2022
@@ -547,7 +575,7 @@ const get = path=>import(source(path));
 		copyReady();
 		copyReady();
 		assert.equal(state.subtitlesOn, false);
-		assert.deepEqual(saved, ['timed', 'new', 'English']);
+		assert.deepEqual(saved, ['timed', 'new']);
 		assert.equal(timeout, null);
 	}
 	const { mergeLateEpisodes } = await get('sourceFallback');
@@ -570,7 +598,7 @@ const get = path=>import(source(path));
 	globalThis.$state = value => value;
 	const { followRoute, keptPlayer, letGo } = await get('keptPlayer.svelte');
 	delete globalThis.$state;
-	const follow = (search, profile = 0) => followRoute(new URL(search, 'http://localhost'), profile);
+	const follow = (search, profile = 0, watching) => followRoute(new URL(search, 'http://localhost'), watching, profile);
 	const first = '/watch?title=Same&year=1984&type=movie';
 	follow(first);
 	const original = keptPlayer.current;
@@ -593,7 +621,30 @@ const get = path=>import(source(path));
 	follow('/browse', 1);
 	assert.equal(keptPlayer.current, null);
 	letGo();
-	console.log('Kept player reuses the same release but not remakes, Start over, or another profile.');
+	// Opened on episode 1 and gone on to episode 2 by itself.
+	const episode = (number) => `/watch?title=Show&year=1984&type=tv&resume_s=1&resume_e=${number}`;
+	const now = episode(2).slice('/watch'.length);
+	follow(episode(1));
+	const goesOn = keptPlayer.current;
+	Object.assign(goesOn, { keepable: true, season: 1, episode: 2, search: now });
+	follow(episode(1), 0, now);
+	assert.equal(keptPlayer.current, goesOn);
+	follow(episode(1));
+	assert.equal(keptPlayer.current, goesOn, 'the page’s data asked for again isn’t opening it again');
+	for (const back of [[episode(2)], [episode(1), 0, now]]) {
+		follow('/person/tmdb:1');
+		follow(...back);
+		assert.equal(keptPlayer.current, goesOn, 'Now playing, and Back');
+	}
+	follow('/person/tmdb:1');
+	follow(episode(1));
+	assert.notEqual(keptPlayer.current, goesOn, 'episode 1 picked by hand is episode 1');
+	letGo();
+	follow('/person/tmdb:1');
+	follow(episode(1), 0, now);
+	assert.equal(keptPlayer.current.search, now, 'let go meanwhile: Back opens episode 2');
+	letGo();
+	console.log('Kept player reuses the same release but not remakes, Start over, or another profile, and goes along with the episodes.');
 }
 {
 	const { keepBounded } = await get('server/boundedCache');
@@ -988,19 +1039,19 @@ try {
 		const first = q.insertEntry({ categoryId, title: 'First viewing', status: 'watching', source: 'tmdb', sourceId: 'movie:72' });
 		assert.equal(q.findEntryByTitle('First viewing', '', 'movie', 72).id, first);
 		assert.equal(q.findEntryByTitle('First viewing', '', 'movie', 73), null);
-		q.markEntryCompleted(first, true);
+		q.setTitleStatus(first, 'completed', true);
 		assert.equal(q.getEntry(first).finishedOn, today);
 		assert.deepEqual(q.getEntry(first).rewatchDates, []);
-		q.markEntryCompleted(first, true);
+		q.setTitleStatus(first, 'completed', true);
 		assert.deepEqual(q.getEntry(first).rewatchDates, [today]);
-		q.markEntryCompleted(first);
+		q.setTitleStatus(first, 'completed');
 		assert.equal(q.getEntry(first).rewatches, 1);
 
 		const original = '2021-05-01';
 		const film = q.insertEntry({ categoryId, title: 'Older film', finishedOn: original, rewatches: 3 });
 		assert.deepEqual(q.getEntry(film).rewatchDates, []);
 		q.setEntryFields(film, { status: 'rewatching' });
-		q.markEntryCompleted(film, true);
+		q.setTitleStatus(film, 'completed', true);
 		assert.equal(q.getEntry(film).status, 'completed');
 		assert.equal(q.getEntry(film).rewatches, 4);
 		assert.deepEqual(q.getEntry(film).rewatchDates, [today]);
@@ -1017,9 +1068,30 @@ try {
 		const series = q.insertEntry({ categoryId: q.categoryIdForSlug('tv'), title: 'Series' });
 		q.incrementRewatches(series);
 		assert.equal(q.getEntry(series).rewatches, 1);
-		assert.deepEqual(q.getEntry(series).rewatchDates, []);
+		assert.deepEqual(q.getEntry(series).rewatchDates, [today]);
+		// A show: finished again with a new season dates it anew; a rewatch counts once, whichever way it ends, and leaves that day.
+		const show = q.insertEntry({ categoryId: q.categoryIdForSlug('tv'), title: 'Show', status: 'watching', finishedOn: original });
+		const says = () => (({ status, rewatches, finishedOn, rewatchDates }) => [status, rewatches, finishedOn, rewatchDates.length].join(' '))(q.getEntry(show));
+		q.setTitleStatus(show, 'caught_up');
+		assert.equal(says(), `caught_up 0 ${today} 0`);
+		db.prepare('UPDATE entries SET finished_on = ? WHERE id = ?').run(original, show);
+		let count = 0;
+		for (const end of [
+			() => q.setTitleStatus(show, 'caught_up'), () => q.setTitleStatus(show, 'completed', true), () => q.setEntryFields(show, { status: 'caught_up' }),
+			() => q.setEntryFields(show, { status: 'completed' }), () => q.incrementRewatches(show), () => q.incrementRewatches(show, 'caught_up')
+		]) {
+			q.setTitleStatus(show, 'rewatching');
+			end();
+			const { status, rewatches, finishedOn, rewatchDates } = q.getEntry(show);
+			assert.ok(['completed', 'caught_up'].includes(status));
+			assert.deepEqual([rewatches, finishedOn, rewatchDates.length], [++count, original, count]);
+		}
+		assert.equal(q.getEntry(show).status, 'caught_up');
+		q.setTitleStatus(show, 'rewatching');
+		q.setEntryFields(show, { status: 'watching' });
+		assert.equal(q.getEntry(show).rewatches, count, 'given up on: no rewatch');
 		db.exec('ROLLBACK TO movie_dates; RELEASE movie_dates');
-		console.log('PASS movie first watch, dated rewatches, manual corrections, legacy counts and separate series behavior');
+		console.log('PASS first watches, dated rewatches of movies and shows, manual corrections and legacy counts');
 	}
 	{
 		const { waitForListing, noAnswerSince } = await get('server/noAnswer');
@@ -1191,17 +1263,21 @@ try {
 				windows++;
 				return { solved: false };
 			};
+			// Refused either way, the episode's own page is asked in a hidden window before giving up (Patch 104).
+			const pages = [];
+			globalThis.find = (page) => { pages.push(page); return { error: 'not in Electron' }; };
 			for (const message of ['NEED_CAPTCHA', 'AA_CRYPTO_MISSING']) {
 				globalThis.fetch = async () => Response.json({ errors: [{ message }] });
 				const blocked = await allanimeStream('allanime:fixture:1:sub');
-				if (message === 'NEED_CAPTCHA') assert.deepEqual(blocked, { url: '', why: 'verification-required' });
-				else assert.match(blocked.why, /AA_CRYPTO_MISSING/);
+				assert.equal(blocked.url, '');
+				assert.match(blocked.why, /AA_CRYPTO_MISSING/);
 			}
+			assert.deepEqual(pages, Array(2).fill('https://mkissa.to/anime/fixture/p-1-sub'));
 			const settings = globalThis.fixtureSettings;
 			try {
 				globalThis.fixtureSettings = { autoSolve: '0' };
 				const manual = 'allanime:fixture:2:sub';
-				assert.equal(await checkAllanime([{ shareKey: manual }]), 'unsupported API');
+				assert.equal(await checkAllanime([{ shareKey: manual }]), 'Cloudflare check failed');
 				globalThis.fetch = async () => Response.json({ errors: [{ message: 'NEED_CAPTCHA' }] });
 				assert.equal(await checkAllanime([{ shareKey: manual }]), 'verification required');
 				assert.equal(windows, 0);
@@ -1210,6 +1286,7 @@ try {
 			} finally {
 				globalThis.fixtureSettings = settings;
 				delete globalThis.verificationWindow;
+				delete globalThis.find;
 			}
 			const mp4 = 'https://fixture.invalid/episode.mp4';
 			const opening = new Uint8Array(512);
@@ -1330,7 +1407,7 @@ try {
 		globalThis.fetch = originalFetch;
 	}
 	console.log('List imports stop on failed or incomplete batches and retain every row when retried.');
-	const row = { kind: 'film', title: 'Fixture remake', year: '1984', season: 0, episode: 0, episodeName: null, poster: null, source: 'fixture', shareKey: null, fid: null, replayId: null, replayVersion: null, height: 0, audio: '', hasSubtitles: false, estimate: 0 };
+	const row = { kind: 'film', title: 'Fixture remake', year: '1984', season: 0, episode: 0, episodeName: null, poster: null, source: 'fixture', shareKey: null, fid: null, replayId: null, replayVersion: null, height: 0, audio: '', hasSubtitles: false, captions: '', estimate: 0 };
 	const original = q.addDownload(row);
 	assert.equal(q.findDownload('film', row.title, '1984', 0, 0, null)?.id, original);
 	assert.equal(q.findDownload('film', row.title, '2026', 0, 0, null), null);
@@ -1495,7 +1572,7 @@ try {
 					await (identity ??= wait('hianime-identity', 80));
 					await wait(key, 110);
 					return new Map([['1-1', files(-5)]]);
-				case 'AllAnime': return new Map([
+				case 'AniDream': return new Map([
 					['1-1', { files: files(-6) }],
 					['0-1', { files: files(-23), specialKey: 'short' }],
 					['0-2', { files: files(-24), specialKey: 'bonus' }]
@@ -1642,7 +1719,113 @@ try {
 					q.deleteTitleProgress(name, 'tv');
 				}
 				console.log('Legacy up-next marker uses the freshly listed next file, not the previous file; wrong profile, release, episode and share fall back.');
+
+				/*
+				 * The player opened from cold: Showbox's copies at once, while the other sources are still asked. Not where
+				 * another copy may be the one to play: the show left on another source or on a weak copy of Showbox's, a
+				 * Catalog in another language, nobody signed in to Febbox, or a copy picked by hand elsewhere (whole=1).
+				 */
+				const watched = [1, 1, 1199, 1200], halfway = [1, 1, 300, 1200], next = [2, 1, 0, 0];
+				const openings = [
+					{ name:'Opened New', early:true },
+					{ name:'Opened New in Spanish', catalogIn:'es' },
+					{ name:'Opened New Signed Out', token:'' },
+					{ name:'Opened With a Pick Elsewhere', whole:true },
+					{ name:'Opened After Showbox', left:[watched, 'fixture-share', 42], early:true },
+					{ name:'Opened After a Weak Copy', left:[watched, 'fixture-share', 42], mbps:1.9 },
+					{ name:'Opened After a Good Copy', left:[watched, 'fixture-share', 42], mbps:3.4, early:true },
+					{ name:'Opened Halfway on a Weak Copy', left:[halfway, 'fixture-share', 42], mbps:1.9, early:true },
+					{ name:'Opened With the Next Noted', left:[next, 'fixture-share', 43], mbps:1.9, early:true },
+					{ name:'Opened With the Next Noted Elsewhere', left:[next, 'animesuge:fixture:2-1:sub', -21] },
+					{ name:'Opened After Another Source', left:[watched, 'animesuge:fixture:1-1:sub', -21] },
+					{ name:'Another Episode After a Weak Copy', left:[halfway, 'fixture-share', 42], mbps:1.9, asked:[2, 1] }
+				];
+				for (const { name, early = false, catalogIn, token = 'fixture-only', whole, left, mbps, asked } of openings) {
+					const url = resumeRequest(name, 0, '');
+					q.deleteWatchProgress(name, 'tv', 1, 1);
+					for (const given of ['resume_s', 'resume_e', 'resume_fast', 'warm']) url.searchParams.delete(given);
+					url.searchParams.set('playing', '1');
+					if (whole) url.searchParams.set('whole', '1');
+					if (asked) { url.searchParams.set('resume_s', String(asked[0])); url.searchParams.set('resume_e', String(asked[1])); }
+					if (left) q.saveWatchProgress(name, 'tv', ...left[0], '', 0, '', '', left[1], left[2], 1, false, 999998, '2016');
+					globalThis.catalogIn = catalogIn;
+					globalThis.fixtureSettings = { ...previousSettings, febboxToken: token };
+					globalThis.sharpness = mbps ? { 'fid:42': { mbps }, 'fid:43': { mbps } } : undefined;
+					events.length = 0;
+					const answer = await (await GET({ url })).json();
+					assert.equal(answer.episodes.partial === true, early, name);
+					assert.equal(events.includes('HiAnime:end'), !early, name);
+					assert.equal(answer.lastCopy?.shareKey ?? '', left?.[1] ?? '', name);
+					if (early) {
+						assert.deepEqual(answer.episodes.episodes.map(ep => ep.files.map(f => f.fid)), [[42], [43]], name);
+						// (The rest is still being looked up: waited for, so the next one starts from nothing.)
+						url.searchParams.set('resume_finish', '1');
+						assert.deepEqual((await (await GET({ url })).json()).episodes, list, name);
+					} else assert.deepEqual(answer.episodes, list, name);
+					q.deleteTitleProgress(name, 'tv');
+				}
+				console.log(`Opened from cold, ${openings.length} ways: Showbox’s copies come first only where one of them is the copy to play.`);
+
+				/*
+				 * The episode it opens on (`startAt`): the one asked for, else where it was left, the next one that plays after one
+				 * that was finished, where the library says it is (`upTo`), or the start. The show has S1E1, S1E2, S2E1 and three
+				 * specials that play.
+				 */
+				globalThis.fixtureSettings = { ...previousSettings, febboxToken: 'fixture-only' };
+				const seen = [1199, 1200], half = [300, 1200], upNext = [0, 0];
+				const starts = [
+					{ name:'Never Played', at:[1, 1] },
+					{ name:'Left Halfway', left:[[2, 1, half]], at:[2, 1] },
+					{ name:'Another Asked For', left:[[2, 1, half]], asked:[1, 1], at:[1, 1] },
+					{ name:'Finished With a Next', left:[[1, 1, seen]], at:[1, 2] },
+					{ name:'Finished a Season', left:[[1, 2, seen]], at:[2, 1] },
+					{ name:'Finished With the Next Noted', left:[[1, 1, seen], [2, 1, upNext]], at:[2, 1] },
+					{ name:'Finished the Last', left:[[2, 1, seen]], status:'watching', at:[2, 1] },
+					{ name:'Finished and Completed', left:[[2, 1, seen]], status:'completed', at:[1, 1] },
+					{ name:'Finished a Special', left:[[1, 1, half], [0, 3, seen]], at:[1, 1] },
+					{ name:'Finished Only a Special', left:[[0, 3, seen]], at:[1, 1] },
+					{ name:'A Special Halfway', left:[[1, 1, seen], [0, 2, half]], at:[0, 2] },
+					{ name:'Watched Again', left:[[1, 1, seen], [2, 1, seen], [1, 1, half]], status:'completed', at:[1, 1] },
+					{ name:'Watched Again With the Next Noted', left:[[1, 1, seen], [2, 1, seen], [1, 1, seen], [2, 1, upNext]], status:'rewatching', at:[2, 1] },
+					{ name:'Up To in the Library', upTo:[2, 1], status:'paused', at:[2, 1] },
+					{ name:'Up To the First', upTo:[1, 1], status:'planned', at:[1, 1] },
+					{ name:'Up To One That Isnt There', upTo:[7, 3], status:'watching', at:[1, 1] },
+					{ name:'Completed With a Season Since', upTo:[1, 2], status:'completed', at:[2, 1] },
+					{ name:'Completed to the Last', upTo:[2, 1], status:'completed', at:[1, 1] },
+					{ name:'Caught Up in the Library', upTo:[2, 1], status:'caught_up', at:[2, 1] },
+					{ name:'Played Since', left:[[1, 2, half]], upTo:[2, 1], status:'watching', at:[1, 2] }
+				];
+				for (const { name, left = [], asked, status, upTo = [null, null], at } of starts) {
+					const url = resumeRequest(name, 0, '');
+					q.deleteTitleProgress(name, 'tv');
+					for (const given of ['resume_s', 'resume_e', 'resume_fast', 'warm']) url.searchParams.delete(given);
+					url.searchParams.set('playing', '1');
+					url.searchParams.set('whole', '1');
+					if (asked) { url.searchParams.set('resume_s', String(asked[0])); url.searchParams.set('resume_e', String(asked[1])); }
+					for (const [season, episode, [place, length]] of left) {
+						// (Each a while after the one before; "up next" in the same second.)
+						if (length) db.prepare("UPDATE watch_progress SET updated_at = datetime(updated_at, '-10 minutes') WHERE title = ?").run(name);
+						q.saveWatchProgress(name, 'tv', season, episode, place, length, '', 0, '', '', '', 0, 1, false, 999998, '2016');
+					}
+					if (status) db.prepare('INSERT INTO entries(category_id,title,year,status,source,source_id,last_season,last_episode,created_at,updated_at) VALUES ((SELECT id FROM categories LIMIT 1),?,2016,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)').run(name, status, 'tmdb', 'tv:999998', ...upTo);
+					const { startAt } = await (await GET({ url })).json();
+					assert.deepEqual([startAt.season, startAt.episode], at, name);
+					q.deleteTitleProgress(name, 'tv');
+					db.prepare('DELETE FROM entries WHERE title = ?').run(name);
+				}
+				console.log(`Opened ${starts.length} ways: on the episode asked for, where the show was left or the library says it is, the next one, or the first.`);
+
+				// "Up next" gives an episode the copy it will play on. One left halfway keeps its own: its subtitles are timed for that.
+				q.saveWatchProgress('Kept Copy Fixture', 'tv', 1, 1, 0, 0, '', 0, '', '', 'fixture-share', 42);
+				assert.equal(q.getWatchProgress('Kept Copy Fixture', 'tv', 1, 1).fid, 42);
+				q.saveWatchProgress('Kept Copy Fixture', 'tv', 1, 1, 300, 1200, '', 1.5, '', '', 'fixture-share', 43);
+				q.saveWatchProgress('Kept Copy Fixture', 'tv', 1, 1, 0, 0, '', 0, '', '', 'animesuge:fixture:1-1:sub', -21);
+				const keptCopy = q.getWatchProgress('Kept Copy Fixture', 'tv', 1, 1);
+				assert.deepEqual([keptCopy.currentTime, keptCopy.fid, keptCopy.shareKey, keptCopy.subDelay], [300, 43, 'fixture-share', 1.5]);
+				q.deleteTitleProgress('Kept Copy Fixture', 'tv');
 			} finally {
+				delete globalThis.catalogIn;
+				delete globalThis.sharpness;
 				globalThis.fixtureSettings = previousSettings;
 				for (const name of ['Exact Resume Fixture', 'Stale File Fixture', 'Stale Share Fixture']) q.deleteTitleProgress(name, 'tv');
 			}
@@ -1673,7 +1856,7 @@ try {
 	globalThis.series=async(t,y)=>{assert.equal(t,title);assert.equal(y,'1984');return {id:65392,poster:'tmdb-cartoon'};};
 	const {continueWatchingWithPosters}=await get('server/continueWatching');
 	assert.equal((await continueWatchingWithPosters()).find(x=>x.title===old.title).posterUrl,'tmdb-cartoon');
-	const { publisherMatches, officialMovies, officialFile, works, nativeConfirmed, nativeRevision, placeEpisode } = await get('server/sources/official');
+	const { publisherMatches, officialMovies, officialFile, works, placeEpisode } = await get('server/sources/official');
 	assert.equal(new Set(works.map(w=>officialFile(w).fid)).size,works.length);
 	for (const [title, id, video] of [
 		['A Very Corgi Christmas', 637879, '5wk_r_sOSis'],
@@ -1708,7 +1891,6 @@ try {
 	assert.deepEqual(await publisherMatches('Frozen Fever',2015,'movie','movie:99'),[]);
 	const alphabet=(await publisherMatches('Alphablocks',2010,'tv','tv:8')).find(w=>w.videoId==='BScgKbbxObk');
 	assert.equal(alphabet?.episode,2); // deliberately different uploader numbering
-	assert.ok(!nativeConfirmed(alphabet));
 	const partialShow={id:8,name:'Alphablocks',seasons:[{number:1,count:2,airDate:'2010-01-01'}]};
 	const beforePlaying=await channelFiles(partialShow,100);
 	assert.equal(beforePlaying.get('1-2')?.[0].shareKey,'channel:'+alphabet.videoId);
@@ -1720,7 +1902,8 @@ try {
 	const { GET: status } = await import('../../src/routes/api/watch/available/+server.ts');
 	const statusOn = async (ua, tmdb = 'tv:8') => (await status({url:new URL('http://fixture.invalid/?now=1&title=Alphablocks&type=tv&year=2010&tmdb='+tmdb),request:new Request('http://fixture.invalid',{headers:{'user-agent':ua}})})).json();
 	assert.equal((await statusOn('Electron/40')).available,true);
-	assert.equal((await statusOn('iPhone')).available,true);
+	// A phone or a browser opens it in YouTube; a TV has no YouTube to open.
+	for (const ua of ['iPhone','Mozilla/5.0 (Linux; Android 15) Chrome/140','Mozilla/5.0 (Windows NT 10.0) Firefox/140']) assert.equal((await statusOn(ua)).available,true);
 	assert.notEqual((await statusOn('CatalogTV/1')).available,true);
 	// Same title and year, different ID. Let the second lookup finish independently.
 	availabilityNow('Alphablocks', 'tv', '2010', 9);
@@ -1731,10 +1914,10 @@ try {
 	const { INVENTORY_SOURCES, inventoryCheck } = await get('server/availability');
 	assert.ok(INVENTORY_SOURCES.includes('Fanyme'));
 	assert.ok(INVENTORY_SOURCES.includes('Animegg'));
-	assert.equal(await inventoryCheck('Animegg', 'tv', 34708, 'Genshiken', '2004', true), 'listed');
-	assert.equal(await inventoryCheck('Animegg', 'movie', 34708, 'Genshiken', '2004', true), 'skip');
-	assert.equal(await inventoryCheck('Animegg', 'tv', 8, 'Genshiken', '2004', true), 'skip');
-	assert.equal(await inventoryCheck('Fanyme', 'tv', 34708, 'Genshiken', '2004', true), 'listed');
+	assert.equal(await inventoryCheck('Animegg', 'tv', 34708, 'Genshiken', '2004', true), 'yes');
+	assert.equal(await inventoryCheck('Animegg', 'movie', 34708, 'Genshiken', '2004', true), 'no');
+	assert.equal(await inventoryCheck('Animegg', 'tv', 34708, 'Genshiken', '2004', false), 'skip');
+	assert.equal(await inventoryCheck('Fanyme', 'tv', 34708, 'Genshiken', '2004', true), 'yes');
 	assert.equal(await inventoryCheck('Fanyme', 'movie', 34708, 'Genshiken', '2004', false), 'skip');
 	const { ALL_SOURCES } = await get('sourceList');
 	assert.equal(ALL_SOURCES.find(s => s.name === 'Fanyme')?.domain, 'fanyme.net');
@@ -1745,26 +1928,17 @@ try {
 		const request = new Request(url, { headers: { 'user-agent': agent } });
 		return (await status({ url, request })).json();
 	};
-	for (const agent of ['Electron/40', 'Android', 'iPhone']) {
+	// Both play in Catalog's own player, so on every device.
+	for (const agent of ['Electron/40', 'Android', 'iPhone', 'CatalogTV/1.14 (Fire TV)', 'CatalogTV/1.1.6 (Roku)']) {
 		const answer = await specialsStatus(agent);
-		assert.notEqual(answer.available, true);
-		assert.equal(answer.sources.find(s => s.name === 'Fanyme')?.state, 'listed');
-		assert.equal(answer.sources.find(s => s.name === 'Animegg')?.state, agent === 'Electron/40' ? 'listed' : undefined);
-	}
-	for (const agent of ['CatalogTV/1.14 (Fire TV)', 'CatalogTV/1.1.6 (Roku)']) {
-		assert.ok(!(await specialsStatus(agent)).sources.some(s => s.name === 'Fanyme' || s.name === 'Animegg'));
+		assert.equal(answer.available, true);
+		for (const name of ['Fanyme', 'Animegg']) assert.equal(answer.sources.find(s => s.name === name)?.state, 'yes');
 	}
 	availabilityNow('Genshiken', 'tv', '2004', 8);
 	await new Promise(setImmediate);
 	assert.ok(!(await specialsStatus('Android', 8)).sources.some(s => s.name === 'Fanyme'));
-	assert.equal((await specialsStatus('Android')).sources.find(s => s.name === 'Fanyme')?.state, 'listed');
-	globalThis.episodeLookup = key => key === 'AllAnime' ? new Map([['1-2', { files: [{ source: key, shareKey: 'allanime:LastProvider:2:sub' }] }]]) : new Map();
-	const oldFetch = globalThis.fetch;
-	const opening = new Uint8Array(512);
-	opening.set(new TextEncoder().encode('ftyp'), 4);
-	globalThis.fetch = async input => String(input).includes('api.allanime.day')
-		? Response.json({ data: { episode: { sourceUrls: [{ sourceUrl: 'https://fixture.invalid/native.mp4' }] } } })
-		: new Response(opening);
+	assert.equal((await specialsStatus('Android')).sources.find(s => s.name === 'Fanyme')?.state, 'yes');
+	globalThis.episodeLookup = key => key === 'Fanyme' ? new Map([['1-2', { files: [{ source: key, shareKey: 'fanyme:listed:last-provider:ep-02' }] }]]) : new Map();
 	try {
 		// The availability fixture delegates tmdbShow to real metadata during lookup.
 		q.saveOrderCache('tmdb-show-id|991234', { id: 991234, name: 'Last Provider', anime: true,
@@ -1772,40 +1946,39 @@ try {
 		availabilityNow('Last Provider', 'tv', '2005', 991234);
 		await new Promise(setImmediate);
 		const answer = availabilityNow('Last Provider', 'tv', '2005', 991234);
-		const only = answer.sources.find(s => s.name === 'AllAnime');
+		const only = answer.sources.find(s => s.name === 'Fanyme');
 		assert.equal(only?.state, 'yes');
 		assert.equal(only?.pilotListed, false);
 		assert.equal(answer.available, true);
-		assert.deepEqual(answer.sources.filter(s => s.state === 'yes').map(s => s.name), ['AllAnime']);
+		assert.deepEqual(answer.sources.filter(s => s.state === 'yes').map(s => s.name), ['Fanyme']);
 		const url = new URL('http://fixture.invalid/?now=1&title=Last+Provider&type=tv&year=2005&tmdb=tv:991234');
 		for (const agent of ['Electron/40', 'Android', 'CatalogTV/1.14 (Fire TV)']) {
 			const request = new Request(url, { headers: { 'user-agent': agent } });
 			const deviceAnswer = await (await status({ url, request })).json();
 			assert.equal(deviceAnswer.available, true);
-			assert.equal(deviceAnswer.sources.find(s => s.name === 'AllAnime').state, 'yes');
+			assert.equal(deviceAnswer.sources.find(s => s.name === 'Fanyme').state, 'yes');
 		}
 	} finally {
-		globalThis.fetch = oldFetch;
 		delete globalThis.episodeLookup;
 		globalThis.series = async () => partialShow;
 	}
 	const {compile}=await import('svelte/compiler');
 	const {render}=await import('svelte/server');
-	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`).replace(/from ['"]\.\/sourceList['"]/g,`from '${source('sourceList')}'`).replace(/from ['"]\.\/watchCheck['"]/g,`from '${source('watchCheck')}'`).replace(/import ContextMenu,\s*\{\s*menuAt\s*\}\s*from\s*['"]\.\/ContextMenu\.svelte['"];?/,'const ContextMenu=()=>{},menuAt=()=>null;');
+	const js=compile(readFileSync(new URL('SourceChecks.svelte',lib),'utf8'),{filename:'SourceChecks.svelte',generate:'server'}).js.code.replace(/from ['"]svelte\/internal\/server['"]/g,`from '${import.meta.resolve('svelte/internal/server')}'`).replace(/from ['"]\.\/sourceList['"]/g,`from '${source('sourceList')}'`).replace(/from ['"]\.\/watchCheck['"]/g,`from '${source('watchCheck')}'`).replace(/import (\w+)(?:,\s*\{([^}]*)\})?\s*from\s*['"](?:\.|\$lib)\/\w+\.svelte['"];?/g, (_, name, more = '') => [name, ...more.split(',').map(n => n.trim()).filter(Boolean)].map(n => `const ${n}=()=>null;`).join(''));
 	const {default:Chips}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 	{
 		const sources = [{ name: 'HydraHD', state: 'unanswered', reason: 'playlist unavailable', alfaMaintenance: true }];
 		const { body } = render(Chips, { props: { sources, title: 'Frieren', series: true, season: 1, episode: 1 } });
-		assert.match(body, /HydraHD · no playable video · Alfa under maintenance/);
+		assert.match(body, /HydraHD<\/span> · no video, its server is under maintenance/);
 	}
 	for (const [state, reason, label] of [
 		['refused', undefined, 'blocked'], ['refused', 'rate limited', 'rate limited'],
 		['unanswered', 'timeout', 'timed out'], ['unanswered', 'load failed', 'load failed'],
-		['unanswered', 'host timed out (522)', 'host timed out (522)']
+		['unanswered', 'host timed out (522)', 'timed out']
 	]) {
 		const sources = [{ name: 'Rive', tmdb: 'tv:209867', state, reason }];
 		const { body } = render(Chips, { props: { sources, title: 'Frieren', series: true, season: 1, episode: 1 } });
-		assert.ok(body.includes(`Rive · ${label}`));
+		assert.ok(body.includes(`Rive</span> · ${label}`));
 		assert.doesNotMatch(body, /✓|Solving automatically/);
 		const link = new URL(body.match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'), 'http://fixture.invalid');
 		assert.equal(link.pathname, '/api/sources/open');
@@ -1822,24 +1995,19 @@ try {
 	assert.equal(placeEpisode(alphabet,[1,2].map(episode=>({season:1,episode,name:'A-Z'}))),undefined);
 	assert.equal(placeEpisode({...alphabet,episodeTitle:'Another name'},[{season:1,episode:2,name:'A-Z'}]),undefined);
 	assert.deepEqual(await publisherMatches('Alphablocks',2010,'tv','tv:9'),[]);
-	const {publisherReplayPage,publisherReplay,isPublisherReplay}=await get('server/sources/publisherReplays');
-	for (const work of works.filter(isPublisherReplay)) q.saveOrderCache('yt-listing-v1|'+work.videoId,'listed',Date.now());
-	const params = new URLSearchParams(); const first=await publisherReplayPage(params);params.set('offset',first.next);const second=await publisherReplayPage(params);
-	assert.equal(first.items.length,12);assert.equal(second.items.length,12);assert.ok(!first.items.some(a=>second.items.some(b=>a.id===b.id)));
-	const replay=publisherReplay('G3zxz-ewBxc');assert.ok(replay);assert.ok(!publisherReplay(alphabet.videoId));
-	assert.ok(!isPublisherReplay({...replay,uploadTitle:'Full match highlights'}));assert.ok(!isPublisherReplay({...replay,title:'Date unresolved'}));
-	const search=new URLSearchParams({sport:'soccer',q:'Netherlands Japan'});assert.ok((await publisherReplayPage(search)).items.some(w=>w.id===replay.videoId && w.poster.includes(replay.videoId)));
-	search.set('sport','tennis');assert.equal((await publisherReplayPage(search)).items.length,0);
-	const playback=await get('../routes/api/youtube/play/+server');
-	const req=(ua,scope='tv:8',id=alphabet.videoId,e='2')=>({url:new URL(`http://localhost/api/youtube/play?scope=${scope}&v=${id}&s=1&e=${e}`),request:new Request('http://localhost/',{headers:{'user-agent':ua,origin:'http://localhost'}})});
-	await assert.rejects(()=>playback.GET(req('CatalogTV/1.0')),e=>e.status===409);
-	await assert.rejects(()=>playback.GET(req('Electron/40','replay')),e=>e.status===404);
-	await assert.rejects(()=>playback.GET(req('Electron/40','tv:8',alphabet.videoId,'1')),e=>e.status===404);
-	await assert.rejects(()=>playback.POST(req('Mozilla/5.0 Electron/40')),e=>e.status===409);
-	globalThis.officialIndex={audio:{},video:{}};globalThis.officialSeconds=12;
-	await assert.rejects(()=>playback.POST(req('iPhone')),e=>e.status===403);
-	const revision=nativeRevision();assert.equal((await playback.POST(req('Electron/40'))).status,204); assert.ok(nativeConfirmed(alphabet));
-	assert.equal(nativeRevision(),revision+1); await playback.POST(req('Electron/40'));assert.equal(nativeRevision(),revision+1);
+	const { channelReplay, channelReplayFeed } = await get('server/sources/publisherReplays');
+	const { isPublisherReplay } = await get('server/sources/replayRules');
+	const { mergeReplayFeed } = await get('server/sources/replayFeed');
+	const match = works.find((w) => w.videoId === 'G3zxz-ewBxc');
+	assert.ok(isPublisherReplay(match));
+	assert.ok(!isPublisherReplay({ ...match, uploadTitle: 'Full match highlights' }));
+	assert.ok(!isPublisherReplay({ ...match, title: 'Date unresolved' }));
+	const channels = (filters) => mergeReplayFeed([], channelReplayFeed(), filters).items;
+	assert.ok(channels({ sport: 'soccer', q: 'Netherlands Japan' }).some((item) => item.id === match.videoId));
+	assert.equal(channels({ sport: 'tennis', q: 'Netherlands Japan' }).length, 0);
+	const replay = channelReplay(match.videoId);
+	assert.deepEqual([replay.id, replay.sport, replay.league, replay.upload], ['channel:' + match.videoId, 'soccer', match.channel, match.uploadTitle]);
+	assert.equal(channelReplay(alphabet.videoId), null); // an episode, not a replay
 	assert.ok((await publisherMatches('Frozen Fever',2015,'movie')).some(w=>w.videoId==='Lqv0nxlbFcQ'));
 	for(const [y,t] of [[2016,'movie'],[2015,'tv'],['','movie']]) assert.deepEqual(await publisherMatches('Frozen Fever',y,t),[]);
 	const { videoListing } = await get('server/sources/videoListing');
@@ -1863,22 +2031,97 @@ try {
 		globalThis.showbox=[];
 		const tv=await normalWatch('Alphablocks','tv','2010');assert.equal(tv.hasToken,false);assert.equal(tv.episodes.episodes[0].episode,2);
 		const tvFiles=tv.episodes.episodes[0].files;assert.equal(tvFiles.length,1);
+		globalThis.officialSeconds = 12;
 		for(const [file,video] of [[film.files[0],id],[tvFiles[0],alphabet.videoId]]) {
 			assert.equal(file.shareKey,'channel:'+video);
 			assert.equal((await channelStream(file.shareKey)).url,`/api/youtube/hls/${video}/main.m3u8`);
 		}
-		// A full start on both tracks is required, even when an empty capture says it is done.
-		for (const [index,seconds] of [[{audio:{},video:{},done:true},0],[{audio:null,video:{}},8],[{audio:{},video:{}},3]]) {
-			globalThis.officialSeconds=seconds;globalThis.officialIndex=index;
-			const tooEarly=channelStream('channel:'+id);
-			await new Promise(r=>setTimeout(r,30));globalThis.officialIndex={error:'fixture stopped'};
-			assert.equal((await tooEarly).url,'');
+		assert.equal((await channelStream('channel:' + id, 600)).url, `/api/youtube/hls/${id}/main.m3u8?at=600`);
+		globalThis.officialSeconds = 3;
+		assert.deepEqual(await channelStream('channel:' + id), { url: '', why: "YouTube didn't start this video in time." });
+		globalThis.officialSeconds = 12;
+
+		// A Roku's YouTube video: its address, or why not.
+		const roku = 'CatalogTV/1.1 Roku';
+		const playOnRoku = await get('../routes/api/youtube/play/+server');
+		const rokuVideo = (query) => playOnRoku.GET({ url: new URL('http://fixture.invalid/?' + query) });
+		assert.deepEqual(await (await rokuVideo('v=' + id)).json(), { url: `/api/youtube/hls/${id}/main.m3u8`, duration: 6000, height: 1080 });
+		globalThis.officialSeconds = 0;
+		const refused = await rokuVideo('v=' + id);
+		assert.deepEqual([refused.status, (await refused.json()).error], [502, "Roku: YouTube didn't start this video in time."]);
+		globalThis.officialSeconds = 12;
+
+		// Replays, as the player and the Roku ask for them. (The sites' list is kept, so no site is asked.)
+		const lakers = { sport: 'basketball', league: 'NBA', title: 'Lakers vs Wolves', poster: null };
+		q.saveOrderCache('live-replays-recent', [
+			{ ...lakers, id: 'game-two', date: '2026-12-20', page: 'https://basketball-video.com/two' },
+			{ ...lakers, id: 'game-one', date: '2026-11-02', page: 'https://basketball-video.com/one' },
+			{ id: 'game-new', sport: 'football', league: 'NFL', title: 'Bears vs Packers', date: '2026-12-20', poster: null, page: 'https://nfl-video.com/new' }
+		], Date.now());
+		// (The replay sites' own pages: without a video on them; or no answer at all.)
+		const youtubeOnly = globalThis.fetch;
+		let siteAnswers = true;
+		globalThis.fetch = async (url) => {
+			if (!/^https:\/\/(basketball|nfl)-video\.com\//.test(url)) return youtubeOnly(url);
+			if (!siteAnswers) throw new Error('No connection');
+			return new Response('<html></html>');
+		};
+		const replayApi = await get('../routes/api/live/replay/+server');
+		const openReplay = async (id, ua = 'Electron/40') => (await replayApi.GET({ url: new URL('http://fixture.invalid/?' + new URLSearchParams({ id })), request: new Request('http://fixture.invalid', { headers: { 'user-agent': ua } }) })).json();
+		const watched = await get('../routes/api/live/watched/+server');
+		const played = async (id, title, seconds) => {
+			await watched.POST({ request: new Request('http://fixture.invalid', { method: 'POST', body: JSON.stringify({ replay: id, title, poster: null, sport: 'soccer' }) }) });
+			q.saveWatchProgress(title, 'replay', 0, 0, seconds, 6000, '', 0, '', '', id);
+		};
+		// An official channel's: from its start, then from where it was left, on the Roku too; and why, when it doesn't start.
+		const own = `channel:${match.videoId}`;
+		const first = await openReplay(own);
+		assert.deepEqual([first.url, first.resumeAt, first.versions, first.replay.id], [`/api/youtube/hls/${match.videoId}/main.m3u8`, 0, ['YouTube'], own]);
+		await played(own, first.replay.title, 600);
+		for (const ua of ['Electron/40', roku]) {
+			const again = await openReplay(own, ua);
+			assert.deepEqual([again.url, again.resumeAt, again.qualities], [`/api/youtube/hls/${match.videoId}/main.m3u8?at=600`, 600, []]);
 		}
-		globalThis.officialSeconds=4;globalThis.officialIndex={audio:{},video:{},done:false};
-		assert.equal((await channelStream('channel:'+id)).url,`/api/youtube/hls/${id}/main.m3u8`);
-		const open=req('iPhone','replay',replay.videoId);open.url.searchParams.set('open','1');
-		await assert.rejects(()=>playback.GET(open),e=>e.status===302 && e.location.endsWith(replay.videoId));
-		response=404; assert.equal((await playback.GET(open)).status,410);assert.ok(!(await publisherReplayPage(new URLSearchParams({q:'Netherlands Japan'}))).items.some(w=>w.id===replay.videoId));
+		globalThis.officialSeconds = 0;
+		const stuck = await openReplay(own);
+		assert.deepEqual([stuck.url, stuck.error, stuck.replay.title], [undefined, "YouTube didn't start this video in time.", first.replay.title]);
+		assert.equal((await openReplay(own, roku)).error, "Roku: YouTube didn't start this video in time.");
+		globalThis.officialSeconds = 12;
+		// The same two teams, twice in a season: each game keeps its own place.
+		assert.equal((await openReplay('game-one')).replay.title, 'Lakers vs Wolves');
+		await played('game-one', 'Lakers vs Wolves', 900);
+		assert.deepEqual((({ replay, resumeAt }) => [replay.title, resumeAt])(await openReplay('game-one')), ['Lakers vs Wolves', 900]);
+		assert.deepEqual((({ replay, resumeAt }) => [replay.title, resumeAt])(await openReplay('game-two')), ['Lakers vs Wolves (Dec 20, 2026)', 0]);
+		await played('game-two', 'Lakers vs Wolves (Dec 20, 2026)', 1200);
+		assert.equal((await openReplay('game-two')).resumeAt, 1200);
+		assert.equal((await openReplay('game-one')).resumeAt, 900);
+		// One that has left the sites' list is still found by who watched it; one nobody watched isn't.
+		const { findReplay } = await get('server/replayAnswer');
+		q.noteReplayWatched('game-gone', 'Bears vs Lions', { id: 'game-gone', sport: 'football', league: 'NFL', title: 'Bears vs Lions', date: '2026-10-04', poster: null, page: 'https://nfl-video.com/gone' });
+		assert.equal((await findReplay('game-gone')).page, 'https://nfl-video.com/gone');
+		assert.equal(await findReplay('game-never'), null);
+		await assert.rejects(() => openReplay('game-never'), (e) => e.status === 404);
+
+		// Live TV's Replays: one list of both kinds, without the ones YouTube no longer has.
+		const { GET: feed } = await import('../../src/routes/api/live/replays/+server.ts');
+		const replays = async (filters) => (await feed({ url: new URL('http://fixture.invalid/?' + new URLSearchParams(filters)) })).json();
+		assert.deepEqual((await replays({ sport: 'football', q: 'bears packers' })).items[0], { id: 'game-new', sport: 'football', kind: 'NFL', title: 'Bears vs Packers', line: 'Sun, Dec 20', channel: 'NFL', poster: null });
+		// (Neither of these two had a video on its page just now: not listed for an hour.)
+		assert.ok(!(await replays({ q: 'lakers wolves' })).items.some((item) => item.id.startsWith('game-')));
+		// A site that doesn't answer says nothing about its video: that one stays in the list.
+		siteAnswers = false;
+		assert.equal((await openReplay('game-new')).error, "This replay can't be found right now.");
+		assert.equal((await replays({ sport: 'football', q: 'bears packers' })).items[0].id, 'game-new');
+		siteAnswers = true;
+		assert.equal((await openReplay('game-new')).error, 'This replay has no video on its page.');
+		assert.notEqual((await replays({ sport: 'football', q: 'bears packers' })).items[0]?.id, 'game-new');
+		const shown = (await replays({ sport: 'soccer', q: 'Netherlands Japan' })).items.find((item) => item.id === own);
+		assert.deepEqual([shown.kind, shown.poster], [match.channel, `https://i.ytimg.com/vi/${match.videoId}/hqdefault.jpg`]);
+		q.saveOrderCache('yt-listing-v1|' + match.videoId, 'unavailable', Date.now());
+		assert.ok(!(await replays({ sport: 'soccer', q: 'Netherlands Japan' })).items.some((item) => item.id === own));
+		response = 404;
+		assert.equal((await openReplay(own)).error, 'This video is no longer public.');
+		console.log('Replays: one way for both kinds, each game with its own place, and still found once it has left the list.');
 		response=404;assert.equal(await videoListing(id,true),'unavailable');assert.deepEqual(await officialMovies('Frozen Fever','2015',fixture.id),[]);
 		q.saveOrderCache('yt-listing-v1|'+id,'unavailable',Date.now()-25*3600_000);response=429;assert.equal(await videoListing(id),'unknown');
 		q.saveOrderCache('yt-listing-v1|'+id,'unknown',Date.now()-2*60_000);response=200;assert.equal(await videoListing(id),'listed');
@@ -1941,7 +2184,7 @@ try {
 	// An empty result from the second lookup must not suppress an outstanding primary.
 	const timedOut=await run(movy,[],hang,{limit:25,late:hang()});assert.equal(timedOut.timedOut,true);
 	assert.match(episodeFailure({season:2,episode:2},timedOut.tried,true,false),/in time for S2E2\. Tried: Movy\./);
-	assert.match(episodeFailure({season:2,episode:2},[],false,true),/S2E2\..*Open this episode in YouTube/);
+	assert.match(episodeFailure({season:2,episode:2},[],false,true),/^S2E2 can't be played right now\..*Open it in YouTube, under Sources\.$/);
 	const fastMiss=await run(movy,[],answer(null));assert.equal(fastMiss.timedOut,false);
 	const pendingPrimary=await run(movy,[yt],f=>f===movy?new Promise(r=>setTimeout(()=>r({url:'primary'}),30)):Promise.resolve({url:''}));
 	assert.equal(pendingPrimary.url,'primary');
@@ -1984,7 +2227,7 @@ try {
 			if (url === 'https://fixture.invalid/segment.ts') return new Response(new Uint8Array(512).fill(71));
 			if (url === 'https://fixture.invalid/rejected.m3u8') return new Response('Forbidden', { status: 403 });
 			if (url === 'https://fixture.invalid/error.m3u8') return new Response('<html>Oops</html>');
-			lists++;
+			if (String(url).includes('t=209867')) lists++;
 			return new Response(hosts.map(host => `<div data-link="https://${host}/"></div>`).join(''));
 		};
 		try {
@@ -2239,13 +2482,26 @@ try {
 		assert.deepEqual(await captions(release), ['Alice.S01E06.srt']);
 		assert.deepEqual(await captions({ showId: 494, year: '1976' }), ['Alice.1976.S01E06.srt']);
 		console.log('Caption name fallback isolates Alice by series, episode and release.');
+		// OpenSubtitles stops at a hundred files in every language together: the profile's own language is asked for by itself.
+		const asked = [];
+		globalThis.toshoFetch = async url => {
+			if (url.includes('gestdown')) return Response.json({ shows: [] });
+			asked.push(url.split('/search/')[1]);
+			const code = /sublanguageid-(\w+)/.exec(url)?.[1];
+			return Response.json(Array.from({ length: code ? 8 : 100 }, (_, i) => ({ ...row(`Alice.S01E06.${code ?? 'all'}.${i}.srt`, '111'), SubLanguageID: code ?? 'dan' })));
+		};
+		const inGerman = await fetchSubtitlesForTitle('Alice', 'tv', 1, 6, { ...release, language: 'de' });
+		assert.deepEqual(asked.sort(), ['episode-6/imdbid-0111/season-1', 'episode-6/imdbid-0111/season-1/sublanguageid-eng', 'episode-6/imdbid-0111/season-1/sublanguageid-ger']);
+		const each = language => inGerman.filter(s => s.language === language).length;
+		assert.deepEqual([each('English'), each('German'), each('Danish')], [8, 8, 5]);
+		console.log('Subtitles are asked for in the profile’s own language too, and all of those kept.');
 	}
 	const s1={type:'tv',id:hot.id,season:1,episode:1};noteSourceAnswer('Movy',s1,false);
 	assert.ok(sourceHasNot('Movy',s1));assert.ok(!sourceHasNot('Movy',{...s1,episode:2}));assert.ok(!sourceHasNot('Movy',{...s1,season:0}));
 	noteSourceAnswer('Movy',s1,true);assert.ok(!sourceHasNot('Movy',s1));
 	const scopeChips=render(Chips,{props:{series:true,sources:[{name:'Plex',state:'yes',pilotListed:false},{name:'Xumo Play',state:'yes',pilotListed:true}]}}).body;
 	assert.match(scopeChips, /later episodes/);
-	assert.match(scopeChips, /Confirmed in this source's catalog/);
+	assert.match(scopeChips, /This source lists the show\. Some episodes may be missing\./);
 	const sevenMoviesChip = state => render(Chips, { props: { sources: [
 		{ name: 'Plex', state: 'yes' }, { name: '7Movies', state }
 	] } }).body;
@@ -2255,6 +2511,7 @@ try {
 	assert.match(sevenMoviesChip('refused'), /7Movies.*refused/s);
 	const {mixWeekly}=await get('mixWeekly');const groups=[['film1','film2'],['show1','film2'],[],['anime1','anime2']].map(g=>g.map(href=>({href})));
 	assert.deepEqual(mixWeekly(groups,5).map(x=>x.href),['film1','show1','anime1','film2','anime2']);
+	assert.deepEqual([...askedOutside], [], 'an outside site was asked');
 } finally {db.close();rmSync(dir,{recursive:true,force:true});}
 console.log('Release identity, legacy progress isolation, posters and TV links, curated source chips, Vidfast evidence, weekly rotation and official video availability passed.');
 process.exit(0); // availability checks keep their short-lived UI snapshot on a timer

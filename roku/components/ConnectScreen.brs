@@ -132,7 +132,7 @@ end sub
 sub askAddress()
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
     dialog.title = loc("The computer's address")
-    dialog.message = ["Like 192.168.1.20, the address phones use for Catalog."]
+    dialog.message = [loc("Like 192.168.1.20, the address phones use for Catalog.")]
     dialog.buttons = [loc("Connect"), loc("Cancel")]
     dialog.observeField("buttonSelected", "onAddress")
     m.dialog = dialog
@@ -153,7 +153,7 @@ end sub
 sub askPin(problem as String)
     dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
     dialog.title = loc("Catalog's PIN")
-    message = ["The PIN Catalog asks for on phones."]
+    message = [loc("The PIN Catalog asks for on phones.")]
     if problem <> "" then message = [problem]
     dialog.message = message
     dialog.keyboardDomain = "numeric"

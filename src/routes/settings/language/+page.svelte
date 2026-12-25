@@ -5,6 +5,7 @@
 	import SettingToggle from '$lib/SettingToggle.svelte';
 	import { LANGUAGES, languageByCode, readPrefs, type LanguageCode, type LanguagePrefs } from '$lib/i18n/languages';
 	import { dictionaryFor, switchLanguage } from '$lib/i18n/translate';
+	import { save } from '$lib/save.svelte';
 	import { invalidateAll } from '$app/navigation';
 
 	// This profile's choices (Settings → Language), from the root layout's data.
@@ -14,34 +15,28 @@
 	const appLanguage = $derived(languageByCode(prefs.app) ?? LANGUAGES[0]);
 	const subLanguage = $derived(languageByCode(prefs.subtitles || prefs.app) ?? LANGUAGES[0]);
 
-	async function save(change: Partial<LanguagePrefs>, reload = false) {
+	async function change(part: Partial<LanguagePrefs>, reload = false): Promise<boolean> {
 		const before = prefs;
-		prefs = { ...prefs, ...change };
+		prefs = { ...prefs, ...part };
 		saving = true;
-		const answer = await fetch('/api/profile-language', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(change)
-		}).catch(() => null);
+		const saved = await save('/api/profile-language', part);
 		saving = false;
-		if (!answer?.ok) {
-			prefs = before;
-			return;
-		}
-		prefs = readPrefs(await answer.json());
+		prefs = saved ? readPrefs(saved) : before;
 		// The whole page in the new language (and right to left or not) comes with a fresh load.
-		if (reload) location.reload();
+		if (saved && reload) location.reload();
+		return saved !== null;
 	}
 
 	async function pickApp(code: LanguageCode) {
-		if (code === prefs.app) return;
+		const before = prefs.app;
+		if (code === before) return;
 		// Right to left on or off needs the page laid out again; any other change happens in place.
-		const rtlBefore = Boolean(languageByCode(prefs.app)?.rtl) && prefs.rtlLayout;
-		const rtlAfter = Boolean(languageByCode(code)?.rtl) && prefs.rtlLayout;
-		if (rtlBefore !== rtlAfter) return save({ app: code }, true);
-		await Promise.all([save({ app: code }), switchLanguage(code, { dates: prefs.dates })]);
+		const rightToLeft = (one: LanguageCode) => Boolean(languageByCode(one)?.rtl) && prefs.rtlLayout;
+		if (rightToLeft(before) !== rightToLeft(code)) return change({ app: code }, true);
+		const [saved] = await Promise.all([change({ app: code }), switchLanguage(code, { dates: prefs.dates })]);
 		// The server's own parts (dates, titles in the language) come with fresh data.
-		void invalidateAll();
+		if (saved) void invalidateAll();
+		else await switchLanguage(before, { dates: prefs.dates });
 	}
 	/** A language's words are fetched as soon as it's pointed at, so picking it is quick. */
 	const warm = (code: LanguageCode) => {
@@ -91,11 +86,11 @@
 	<h2>Watching</h2>
 	<div class="setting-list">
 		<SettingRow title="Subtitles" hint="{subLanguage.name} subtitles come first in the player.">
-			<SelectMenu align="right" options={subOptions} value={prefs.subtitles} ariaLabel="Subtitle language" onchange={(v) => save({ subtitles: v as LanguageCode | '' })} />
+			<SelectMenu align="right" options={subOptions} value={prefs.subtitles} ariaLabel="Subtitle language" onchange={(v) => change({ subtitles: v as LanguageCode | '' })} />
 		</SettingRow>
-		<SettingToggle title="Turn subtitles on when the audio isn't {subLanguage.name}" hint="A film in another language starts with {subLanguage.name} subtitles." checked={prefs.subtitlesWhenForeign} onchange={(on) => save({ subtitlesWhenForeign: on })} />
+		<SettingToggle title="Turn subtitles on when the audio isn't {subLanguage.name}" hint="A movie in another language starts with {subLanguage.name} subtitles." checked={prefs.subtitlesWhenForeign} onchange={(on) => change({ subtitlesWhenForeign: on })} />
 		{#if subLanguage.code !== 'en'}
-			<SettingToggle title="English subtitles when there are none in {subLanguage.name}" checked={prefs.subtitlesEnglishToo} onchange={(on) => save({ subtitlesEnglishToo: on })} />
+			<SettingToggle title="English subtitles when there are none in {subLanguage.name}" checked={prefs.subtitlesEnglishToo} onchange={(on) => change({ subtitlesEnglishToo: on })} />
 		{/if}
 	</div>
 </section>
@@ -104,12 +99,12 @@
 <section class="card">
 	<h2>Titles and dates</h2>
 	<div class="setting-list">
-		<SettingToggle title="Titles and descriptions in {appLanguage.name}" hint="On title pages, where the movie database has them. Your library keeps its own titles." checked={prefs.titles} onchange={(on) => save({ titles: on })} />
-		<SettingToggle title="Dates and times the {appLanguage.name} way" checked={prefs.dates} onchange={(on) => save({ dates: on }, true)}>
+		<SettingToggle title="Titles and descriptions in {appLanguage.name}" hint="On title pages, where the movie database has them. Your library keeps its own titles." checked={prefs.titles} onchange={(on) => change({ titles: on })} />
+		<SettingToggle title="Dates and times the {appLanguage.name} way" checked={prefs.dates} onchange={(on) => change({ dates: on }, true)}>
 			{#snippet sub()}<span data-no-translate>{sampleDate}</span>{/snippet}
 		</SettingToggle>
 		{#if appLanguage.rtl}
-			<SettingToggle title="Right to left" hint="Off keeps the usual layout with {appLanguage.name} words." checked={prefs.rtlLayout} onchange={(on) => save({ rtlLayout: on }, true)} />
+			<SettingToggle title="Right to left" hint="Off keeps the usual layout with {appLanguage.name} words." checked={prefs.rtlLayout} onchange={(on) => change({ rtlLayout: on }, true)} />
 		{/if}
 	</div>
 </section>

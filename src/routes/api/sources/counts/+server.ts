@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { tubiCatalogCounts } from '$lib/server/sources/tubi';
 import { xumoCatalogCounts } from '$lib/server/sources/xumo';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
-import { liveChannels } from '$lib/server/sources/daddylive';
+import { daddyLive } from '$lib/server/sources/daddylive';
 import { officialInventoryCounts } from '$lib/server/sources/official';
 import { locCatalogCounts } from '$lib/server/sources/libraryOfCongress';
 import { nfbCatalogCounts } from '$lib/server/sources/nfb';
@@ -16,7 +16,7 @@ async function collect() {
 		tubiCatalogCounts(),
 		xumoCatalogCounts(),
 		plutoLiveGuide().then(({ channels }) => channels.length ? { channels: channels.length } : undefined),
-		liveChannels().then((channels) => channels.length ? { channels: channels.length } : undefined),
+		daddyLive.channels().then((channels) => channels.length ? { channels: channels.length } : undefined),
 		nfbCatalogCounts(),
 		arteCatalogCounts()
 	]);

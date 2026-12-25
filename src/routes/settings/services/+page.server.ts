@@ -4,21 +4,17 @@ import { verifyOmdbKey } from '$lib/server/metadata/omdb';
 import { watchRegion, detectedRegion } from '$lib/server/metadata/providers';
 import { fail } from '@sveltejs/kit';
 import { addFebboxAccount, febboxAccounts, removeFebboxAccount } from '$lib/server/febboxAccounts';
-import { febboxFlow } from '$lib/server/febboxFlow';
+import { febboxFlow, isSignedIn } from '$lib/server/febboxFlow';
+import { hasRunOut } from '$lib/server/showboxSignin';
 import { DEBRID_SERVICES, checkDebridKey, debridSetting, serviceName } from '$lib/server/sources/debrid';
 import { addAddon, addonSite, raiseAddon, readAddon, removeAddon, savedAddons } from '$lib/server/sources/addons';
 import { checkNyaaWishes, nyaaWishes, removeNyaaWish } from '$lib/server/sources/nyaa';
 import type { PageServerLoad, Actions } from './$types';
 
-/** Whether the date Febbox wrote into a sign-in says it has run out. */
-function expired(token: string): boolean {
-	const ui = token.match(/(?:^|;\s*)ui=([^;]+)/)?.[1];
-	try {
-		const exp = Number(JSON.parse(Buffer.from(ui?.split('.')[1] ?? '', 'base64url').toString('utf8')).exp) * 1000;
-		return exp > 0 && exp <= Date.now();
-	} catch {
-		return false;
-	}
+/** A Febbox key as it was pasted: the whole sign-in, or only its "ui" part, which is what most guides copy. */
+function pastedKey(data: FormData): string {
+	const key = String(data.get('febboxKey') ?? '').trim().replace(/^cookie:\s*/i, '');
+	return !key || key.includes('=') ? key : `ui=${key}`;
 }
 
 export const load: PageServerLoad = async () => {
@@ -30,7 +26,7 @@ export const load: PageServerLoad = async () => {
 			key: account.key,
 			main: account.main,
 			name: account.name,
-			expired: expired(account.token),
+			expired: hasRunOut(account.token),
 			flow: await febboxFlow(account.token).catch(() => null)
 		}))
 	);
@@ -54,7 +50,6 @@ export const load: PageServerLoad = async () => {
 		// Episodes picked on Nyaa while nobody was sharing them, looked for again every 6 hours.
 		nyaaWishes: nyaaWishes().map((w) => ({ shareKey: w.shareKey, name: w.name, season: w.season, episode: w.episode, state: w.state, note: w.note })),
 		region: settings.watchRegion ?? '',
-		regionInUse: watchRegion(),
 		detectedRegion: detectedRegion()
 	};
 };
@@ -100,7 +95,7 @@ export const actions: Actions = {
 			.toUpperCase();
 
 		if (value && !/^[A-Z]{2}$/.test(value)) {
-			return fail(400, { regionError: 'That is not a country code.' });
+			return fail(400, { regionError: "That isn't a country code." });
 		}
 
 		updateSettings({ watchRegion: value || undefined });
@@ -108,11 +103,13 @@ export const actions: Actions = {
 	},
 
 	saveFebbox: async ({ request }) => {
-		const key = String((await request.formData()).get('febboxKey') ?? '').trim();
+		const key = pastedKey(await request.formData());
 		if (!key) return fail(400, { febboxError: 'Paste a key first.' });
 
+		const signedIn = await isSignedIn(key);
+		if (signedIn === false) return fail(400, { febboxError: "That key isn't logged in to Febbox." });
 		updateSettings({ febboxToken: key });
-		return { febboxOk: 'Key saved.' };
+		return { febboxOk: signedIn ? 'Key saved.' : "Key saved. Febbox couldn't be reached to check it." };
 	},
 
 	removeFebbox: async () => {
@@ -121,7 +118,7 @@ export const actions: Actions = {
 	},
 
 	saveFebboxMore: async ({ request }) => {
-		const key = String((await request.formData()).get('febboxKey') ?? '').trim();
+		const key = pastedKey(await request.formData());
 		if (!key) return fail(400, { moreError: 'Paste a key first.' });
 		const result = await addFebboxAccount(key);
 		if (result === 'refused') return fail(400, { moreError: "That key isn't logged in to Febbox." });
@@ -140,7 +137,7 @@ export const actions: Actions = {
 		const check = await checkDebridKey(known.id, key);
 		if (!check.ok) return fail(400, { debridError: check.message });
 		updateSettings({ debridService: known.id, debridKey: key });
-		return { debridOk: `${known.name}: ${check.message}.` };
+		return { debridOk: `${known.name} · ${check.message}` };
 	},
 
 	addAddon: async ({ request }) => {

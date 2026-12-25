@@ -1,8 +1,7 @@
 import { json, error } from '@sveltejs/kit';
 import { addFromSource } from '$lib/server/entries';
 import { STATUSES } from '$lib/constants';
-import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
-import { addProfileTitleFromSource } from '$lib/server/profileTitles';
+import { pickedAgain } from '$lib/server/db/queries';
 import { searchAll } from '$lib/server/metadata';
 import { watchTypeOf } from '$lib/watchType';
 import type { RequestHandler } from './$types';
@@ -19,13 +18,7 @@ async function findByName(title: string, year: string, type: string): Promise<{ 
 	return best ? { source: best.source, sourceId: best.sourceId } : null;
 }
 
-/**
- * Put a title in the library without leaving the page you're on.
- *
- * Browsing and reading someone else's list are both "I've found something" —
- * being sent off to a search box to find what's already on screen is the
- * wrong shape for that, so the card does it where it stands.
- */
+/** A title's card puts it in the library (or on their own list, for someone else in the house) from the page it's on. */
 export const POST: RequestHandler = async ({ request }) => {
 	const sent = await request.json();
 	let { source, sourceId } = sent;
@@ -43,16 +36,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	// Never trust a status off the wire into the database.
 	const wanted = STATUSES.some((one) => one.value === status) ? status : 'planned';
 
-	// Someone else's profile on the TV: their own list, not the library.
-	if (currentProfile() !== MAIN_PROFILE) {
-		const id = await addProfileTitleFromSource(String(source), String(sourceId), wanted);
-		if (!id) error(502, 'Could not reach the database for that title.');
-		return json({ id });
-	}
-
 	const added = await addFromSource(String(source), String(sourceId), wanted);
-
-	if (!added) error(502, 'Could not reach the database for that title.');
-
+	if (!added) error(502, "Couldn't reach the database for that title.");
+	if (added.already) pickedAgain(added.id, wanted);
 	return json(added);
 };

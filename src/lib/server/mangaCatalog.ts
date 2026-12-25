@@ -1,30 +1,16 @@
 import { chapterNumber, groupMangaTitles, mangaSources, mangaTitleKey, matchingMangaCopy, type MangaMetadata, type MangaChapter, type MangaSource, type MangaTitle } from '../manga';
+import { remembered } from './kept';
 import { mangaSourcePages, mangaSourceSeries, searchMangaSource } from './mangaProviders';
 
-function cached<T>(load: (key: string) => Promise<T>, ttl: number) {
-	const entries = new Map<string, { expires: number; pending: Promise<T> }>();
-	return (key: string) => {
-		const entry = entries.get(key);
-		if (entry && entry.expires > Date.now()) return entry.pending;
-		if (entries.size >= 96) entries.delete(entries.keys().next().value!);
-		const pending = load(key).catch(error => {
-			if (entries.get(key)?.pending === pending) entries.delete(key);
-			throw error;
-		});
-		entries.set(key, { expires: Date.now() + ttl, pending });
-		return pending;
-	};
-}
-
 const search = Object.fromEntries(Object.keys(mangaSources).map(key => [
-	key, cached(query => searchMangaSource(key as MangaSource, query), 10 * 60_000)
+	key, remembered(query => searchMangaSource(key as MangaSource, query), 10 * 60_000)
 ])) as Record<MangaSource, (query: string) => Promise<MangaTitle[]>>;
 
-const series = cached(async (key): Promise<SeriesDetail> => {
+const series = remembered(async (key): Promise<SeriesDetail> => {
 	const { title, chapters } = await mangaSourceSeries(JSON.parse(key));
 	return { title, ...withoutPieces(chapters) };
 }, 5 * 60_000);
-const pages = cached(key => {
+const pages = remembered(key => {
 	const [title, chapter] = JSON.parse(key);
 	return mangaSourcePages(title, chapter);
 }, 3 * 60_000);
@@ -32,32 +18,36 @@ const pages = cached(key => {
 export const isMangaSource = (value: unknown): value is MangaSource => typeof value === 'string' && Object.hasOwn(mangaSources, value);
 
 const sources = Object.keys(mangaSources) as MangaSource[];
-export function mangaCopyLookups(title: string, year?: number, edition?: string, metadata?: Promise<MangaMetadata | null>) {
-	const pinnedSource = edition?.split(':')[0];
-	const find = async (source: MangaSource) => {
-		const initial = await search[source](title);
-		const exact = matchingMangaCopy(initial, title, year, pinnedSource === source ? edition : undefined);
-		if (exact || !metadata) return exact;
-		const entry = await metadata;
-		if (!entry) return undefined;
-		const best = matchingMangaCopy(initial, title, year, pinnedSource === source ? edition : undefined, entry);
-		if (best) return best;
-		const seenKeys = new Set([mangaTitleKey(title)]);
-		const aliases = entry.names.filter(name => {
-			if (!/^[\x20-\x7e]+$/.test(name) || name.trim().length < 5) return false;
-			const key = mangaTitleKey(name);
-			if (!key || seenKeys.has(key)) return false;
-			seenKeys.add(key);
-			return true;
-		}).slice(0, 3);
-		for (const alias of aliases) {
-			const hit = matchingMangaCopy(await search[source](alias), title, year, pinnedSource === source ? edition : undefined, entry);
-			if (hit) return hit;
-		}
-		return undefined;
-	};
-	return sources.map(source => ({ source, copy: find(source).catch(() => undefined) }));
+type Metadata = Promise<MangaMetadata | null>;
+
+/** A manga on one site: by its name, or else by the other names AniList has for it. */
+export async function mangaCopyOn(source: MangaSource, title: string, year?: number, edition?: string, metadata?: Metadata): Promise<MangaTitle | undefined> {
+	const pinned = edition?.split(':')[0] === source ? edition : undefined;
+	const initial = await search[source](title);
+	const exact = matchingMangaCopy(initial, title, year, pinned);
+	if (exact || !metadata) return exact;
+	const entry = await metadata;
+	if (!entry) return undefined;
+	const best = matchingMangaCopy(initial, title, year, pinned, entry);
+	if (best) return best;
+	const seenKeys = new Set([mangaTitleKey(title)]);
+	const aliases = entry.names.filter(name => {
+		if (!/^[\x20-\x7e]+$/.test(name) || name.trim().length < 5) return false;
+		const key = mangaTitleKey(name);
+		if (!key || seenKeys.has(key)) return false;
+		seenKeys.add(key);
+		return true;
+	}).slice(0, 3);
+	for (const alias of aliases) {
+		const hit = matchingMangaCopy(await search[source](alias), title, year, pinned, entry);
+		if (hit) return hit;
+	}
+	return undefined;
 }
+
+/** The same on every site; they're all asked as soon as this is called. */
+export const mangaCopyLookups = (title: string, year?: number, edition?: string, metadata?: Metadata) =>
+	sources.map(source => ({ source, copy: mangaCopyOn(source, title, year, edition, metadata).catch(() => undefined) }));
 
 export async function mangaCover(metadata: Promise<MangaMetadata | null>, lookups: ReturnType<typeof mangaCopyLookups>) {
 	const item = await metadata;

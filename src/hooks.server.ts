@@ -14,7 +14,7 @@ import { forgetFinishedSubtitles, listProfiles, profileExists } from '$lib/serve
 import { withProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { keepShowboxSigninFresh } from '$lib/server/showboxSignin';
 import { clearOldStrips } from '$lib/server/previewStrips';
-import { dropOldLookups, keepWithinLimit, tellAppItsShare } from '$lib/server/storage';
+import { dropOldLookups, keepWithinLimit, tellAppItsShare, tidyVideos } from '$lib/server/storage';
 import { moveOffAniList } from '$lib/server/offAniList';
 import { scheduleNewEpisodeChecks } from '$lib/server/newEpisodes';
 import { startOnline, noteInUse, whileInUse, noteHere, reportProblem } from '$lib/server/online';
@@ -24,16 +24,10 @@ import { scheduleNextAirs } from '$lib/server/nextAirs';
 import { installSecureDns } from '$lib/server/secureDns';
 import { noteOwnAddress } from '$lib/server/ownFetch';
 import { resumeDownloads } from '$lib/server/downloads';
-import { liveChannels, liveSchedule } from '$lib/server/sources/daddylive';
-import { cdnSchedule, mergeGames } from '$lib/server/sources/cdnlivetv';
-import { tvAppSchedule } from '$lib/server/sources/thetvapp';
-import { streamFreeSchedule } from '$lib/server/sources/streamfree';
-import { onDemandSchedule } from '$lib/server/sources/ondemand';
+import { liveGuide } from '$lib/server/liveGames';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { warmShowboxSession } from '$lib/server/siteRefusals';
 import { checkNewReplays } from '$lib/server/replayAnswer';
-import { withArt } from '$lib/server/teamArt';
-import { withScores } from '$lib/server/liveScores';
 import { linkUnmatchedSoon } from '$lib/server/linkEntry';
 import { customThemeCss, readCustomTheme } from '$lib/customTheme';
 import { lookCss, lookFontFaces, lookFontsUrl, readLook } from '$lib/look';
@@ -49,22 +43,31 @@ import { reportMainErrors } from '$lib/server/mainErrors';
 import { keepGoingOnErrors } from '$lib/server/serverErrors';
 import { building, dev } from '$app/environment';
 
+/** Ends the server with its databases closed: their journals folded in, the files let go. */
+function closeAndExit() {
+	try {
+		db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+	} catch {}
+	try {
+		db.close();
+	} catch {}
+	try {
+		closeInventory();
+	} catch {}
+	process.exit(0);
+}
+
+// Catalog is closing (electron/main.cjs). A moment for what its pages sent as they closed (the place in the video, the
+// last words of a note), then no new requests, and two seconds for the ones being answered (SHUTDOWN_TIMEOUT there).
 if (process.env.CATALOG_DESKTOP === '1' && process.send) {
-	let draining = false;
+	let closing = false;
 	process.on('message', (message) => {
-		if (draining || (message as { type?: string } | null)?.type !== 'desktop-shutdown') return;
-		draining = true;
-		process.once('sveltekit:shutdown', () => {
-			try {
-				closeInventory();
-			} catch {}
-			try {
-				db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-			} catch {}
-			db.close();
-			process.exit(0);
-		});
-		process.emit('SIGTERM', 'SIGTERM');
+		if (closing || (message as { type?: string } | null)?.type !== 'desktop-shutdown') return;
+		closing = true;
+		process.once('sveltekit:shutdown', closeAndExit);
+		setTimeout(() => process.emit('SIGTERM', 'SIGTERM'), 250);
+		// (Asked before it was listening, it never hears that it stopped.)
+		setTimeout(closeAndExit, 3500);
 	});
 }
 
@@ -108,6 +111,8 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	tellAppItsShare();
 	keepWithinLimit();
 	setInterval(keepWithinLimit, 60 * 60 * 1000).unref?.();
+	void tidyVideos();
+	setInterval(tidyVideos, 30 * 60 * 1000).unref?.();
 	// Answers nothing reads any more go too: five minutes in, then once a day.
 	setTimeout(() => void dropOldLookups(), 5 * 60 * 1000).unref?.();
 	setInterval(() => void dropOldLookups(), 24 * 60 * 60 * 1000).unref?.();
@@ -131,23 +136,9 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 
 	// Live TV and Replays preloaded right after startup so clicking Live TV opens immediately,
 	// and refreshed every 10 minutes while someone is using Catalog (and at once when they come
-	// back): Pluto TV, DaddyLive, cdnlivetv, TheTVApp, channels, logos, live scores, and replays.
+	// back): the games with their logos and scores, the channels, Pluto TV and the replays.
 	const warmLive = () => {
-		Promise.all([
-			liveSchedule().catch(() => []),
-			cdnSchedule().catch(() => []),
-			tvAppSchedule().catch(() => []),
-			streamFreeSchedule().catch(() => []),
-			onDemandSchedule().catch(() => [])
-		])
-			.then(async ([daddy, cdn, tvApp, streamFree, onDemand]) => {
-				const listed = await withArt(mergeGames(mergeGames(mergeGames(mergeGames(daddy, cdn), tvApp), streamFree), onDemand), 30_000);
-				await Promise.all([
-					liveChannels(listed).catch(() => []),
-					withScores(listed, 30_000).catch(() => listed)
-				]);
-			})
-			.catch(() => {});
+		liveGuide(30_000).catch(() => {});
 		plutoLiveGuide().catch(() => {});
 		// The newest replays tried ahead, so the ones that don't play yet aren't listed.
 		checkNewReplays().catch(() => {});
@@ -185,7 +176,7 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 // A server left behind keeps port 4173, so the next Catalog either can't start its own or
 // ends up showing the old version's pages through this one. (Database writes are
 // synchronous, so this can't land in the middle of one.)
-if (typeof process.send === 'function') process.on('disconnect', () => process.exit(0));
+if (typeof process.send === 'function') process.on('disconnect', closeAndExit);
 
 /** Icons and the web manifest stay reachable so "Add to Home Screen" works. */
 // catalog-tv.apk: the TV's Downloader app fetches it before the TV could ever enter a PIN.
@@ -194,7 +185,6 @@ if (typeof process.send === 'function') process.on('disconnect', () => process.e
 const PUBLIC_PATHS = ['/phone', '/manifest.webmanifest', '/sw.js', '/offline.html', '/favicon.ico', '/api/diagnostics', '/api/watch/save-token', '/api/watch/debug', '/catalog-tv.apk', '/api/roku/hello', '/api/roku/login'];
 const isPublic = (path: string) => PUBLIC_PATHS.includes(path) || path.startsWith('/icon');
 
-const FORM_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /**
@@ -209,18 +199,23 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
  * actually connected to, and gets rejected. But reaching the app at
  * 127.0.0.1, at your wifi address, or over Tailscale all work, because in each
  * case the Origin host is the host you asked for.
+ *
+ * Whatever the request says it carries: until 2026-12-23 only forms were looked at,
+ * and a page can send JSON without naming it, which no browser asks about first.
+ * With no PIN, any website open on this computer could have changed the library.
  */
 function checkSameOrigin(event: RequestEvent): void {
 	const { request, url } = event;
 
-	if (!WRITE_METHODS.has(request.method)) return;
-
-	const contentType = (request.headers.get('content-type') ?? '').split(';')[0].trim();
-	if (!FORM_TYPES.includes(contentType)) return;
+	if (!WRITE_METHODS.has(request.method)) {
+		// Some answers do something (open a window, start a lookup): not for another website's page either.
+		if (url.pathname.startsWith('/api/') && request.headers.get('sec-fetch-site') === 'cross-site') error(403, 'Blocked a request from another website.');
+		return;
+	}
 
 	const origin = request.headers.get('origin');
 
-	// Browsers always send Origin on a cross-origin form post. A request without
+	// Browsers always send Origin with a cross-origin write. A request without
 	// one didn't come from a page, so there's nothing to forge.
 	if (!origin) return;
 
@@ -228,11 +223,12 @@ function checkSameOrigin(event: RequestEvent): void {
 	try {
 		originHost = new URL(origin).host;
 	} catch {
-		error(403, 'Blocked a form submission with an unreadable origin.');
+		error(403, 'Blocked a request with an unreadable origin.');
 	}
 
-	if (originHost !== url.host) {
-		error(403, `Blocked a form submission from ${originHost}.`);
+	// (Something in front, like Tailscale Serve, may say itself which name was asked for. A website can't add that header.)
+	if (originHost !== url.host && originHost !== request.headers.get('x-forwarded-host')) {
+		error(403, `Blocked a request from ${originHost}.`);
 	}
 }
 
@@ -250,15 +246,6 @@ function hostAllowed(hostHeader: string | null): boolean {
 	const name = hostHeader.replace(/:\d+$/, '').toLowerCase();
 	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return true;
 	return name === 'localhost' || !name.includes('.') || HOME_NAMES.test(name);
-}
-
-/** Where this request is from: the computer Catalog runs on, or another device. */
-function fromThisComputer(event: RequestEvent): boolean {
-	let address = '';
-	try {
-		address = event.getClientAddress();
-	} catch {}
-	return onThisComputer(event.request.headers, address);
 }
 
 /** The profile a device picked (its catalog_profile cookie), if it still exists. */
@@ -295,7 +282,7 @@ function profileFor(event: RequestEvent): number {
 		return chosenProfile(event) ?? MAIN_PROFILE;
 	}
 	// A phone (or another computer): whoever was picked on it.
-	if (fromThisComputer(event)) return MAIN_PROFILE;
+	if (onThisComputer(event)) return MAIN_PROFILE;
 	return chosenProfile(event) ?? MAIN_PROFILE;
 }
 
@@ -309,7 +296,7 @@ function mustPickProfile(event: RequestEvent): boolean {
 	if (event.request.method !== 'GET') return false;
 	if (/^\/(api|profiles|login|welcome|tv|_app)(\/|$)/.test(path) || isPublic(path) || /\.[a-z0-9]+$/i.test(path)) return false;
 	if (/CatalogTV\//.test(event.request.headers.get('user-agent') ?? '') || event.cookies.get('catalog_tv_preview')) return false;
-	if (fromThisComputer(event) || chosenProfile(event) !== null) return false;
+	if (onThisComputer(event) || chosenProfile(event) !== null) return false;
 	return listProfiles().length > 1;
 }
 
@@ -356,9 +343,17 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const fontsUrl = lookFontsUrl(look);
 	const fontFaces = lookFontFaces(look);
 	const fontsLink = (fontFaces ? `<style id="look-custom-fonts">${fontFaces}</style>` : '') + (fontsUrl ? `<link id="look-fonts" rel="stylesheet" href="${fontsUrl}" />` : '');
-	const resolveWith = async (e: typeof event) => {
+	const resolveWith = async (e: typeof event, pdfProfile?: number) => {
 		const started = performance.now();
-		const who = profileFor(e);
+		const who = pdfProfile ?? profileFor(e);
+		// Notes are private to the owner profile, and only on the computer Catalog runs on or a device that explicitly picked the owner: a new phone or TV with no profile cookie is not the owner. Family phones and TVs don't see them.
+		const path = e.url.pathname;
+		const notesOwner = onThisComputer(e) || chosenProfile(e) === MAIN_PROFILE;
+		if ((who !== MAIN_PROFILE || !notesOwner) && (path.startsWith('/notes') || path.startsWith('/api/notes'))) {
+			if (path.startsWith('/api/') || e.isDataRequest)
+				return new Response(JSON.stringify({ error: 'Not found.' }), { status: 404, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+			redirect(303, '/?library=1');
+		}
 		// Someone using Catalog as this profile: friends see them online (online.ts noteHere).
 		if (!e.url.pathname.startsWith('/api/online')) noteHere(who);
 		const response = await withProfile(who, () =>
@@ -405,7 +400,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	 * that. Its one-time token gets it past the lock, once.
 	 */
 	const pdfToken = event.url.searchParams.get('pdfToken');
-	if (pdfToken && consumePdfToken(pdfToken)) return resolveWith(event);
+	const pdfProfile = pdfToken ? consumePdfToken(pdfToken) : null;
+	if (pdfProfile !== null) return resolveWith(event, pdfProfile);
 
 	if (pinIsSet() && !isPublic(event.url.pathname)) {
 		const onLoginPage = event.url.pathname === '/login';

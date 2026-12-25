@@ -44,9 +44,8 @@ export const hasTmdbKey = () => Boolean(tmdbKey());
  *   "API Read Access Token"    — a long token starting `eyJ`, goes in a header
  *
  * Paste whichever one you have and this figures it out.
- */
-/**
- * The key, and at most 10 s to answer. Without a limit a stalled answer from TMDB was waited for
+ *
+ * And at most 10 s to answer. Without a limit a stalled answer from TMDB was waited for
  * up to five minutes (Node's own limit), and Browse, which waits for its shelves, stayed loading
  * with the bar at the top stuck (a friend's Catalog, 2026-11-14). Every TMDB ask comes through here.
  */
@@ -236,7 +235,7 @@ export async function verifyTmdbKey(key: string): Promise<{ ok: boolean; message
 
 		return { ok: false, message: `TMDB returned ${response.status}.` };
 	} catch {
-		return { ok: false, message: 'Could not reach TMDB. Check your internet connection.' };
+		return { ok: false, message: "Couldn't reach TMDB. Check your internet connection." };
 	}
 }
 
@@ -245,7 +244,6 @@ export async function verifyTmdbKey(key: string): Promise<{ ok: boolean; message
  * — the real title is "WALL·E", with a middle dot. When a search comes back
  * empty we retry with the obvious punctuation variants before giving up.
  */
-/** Punctuation forms to fall back on when a search finds nothing at all. */
 function punctuationVariants(query: string): string[] {
 	if (!/[\s\-_]/.test(query)) return [];
 
@@ -577,16 +575,6 @@ export async function trendingTmdb(
 		.filter((r) => r.categorySlug !== 'anime');
 }
 
-/**
- * Anime for Browse, from TMDB rather than AniList: TMDB has it all (a Japanese, animated title
- * is anime — categorize() above), answers in a tenth of a second and doesn't turn Catalog away
- * after thirty questions a minute, which AniList did, and held up whatever was clicked next.
- *
- * What people are watching is what's airing (an episode in the last two months) and most
- * popular, with films from the last year among them; all time is the most voted. Children's
- * series (Doraemon, decades of it) are left out, and so is anything TMDB marks ecchi, hentai or
- * softcore: "I'm Dating a Dark Summoner" turned up on the TV at home. Searching still finds them.
- */
 /** Ecchi, etchi, hentai, hentai adaptation, softcore, erotic, animated porn (also left out of More like this). */
 export const ADULT_TOPICS = [195669, 285672, 198385, 384581, 155477, 256466, 378816];
 const NOT_FOR_BROWSING = ADULT_TOPICS.join('|');
@@ -601,9 +589,8 @@ const KIDS_SERIES = '10762';
  * A film genre as TMDB numbers it for series (they differ), or keywords where series have none.
  * Thriller: "thriller" or "psychological thriller" (Breaking Bad, Squid Game, Dark, Mr. Robot);
  * History: "historical" or "historical fiction" (Peaky Blinders, Vikings, Band of Brothers).
- */
-/**
- * Film genres as series are asked for. TMDB's series genres are broader: "Sci-Fi & Fantasy" (10765)
+ *
+ * TMDB's series genres are broader: "Sci-Fi & Fantasy" (10765)
  * holds Game of Thrones, Lucifer and The Walking Dead, so TV Sci-Fi showed those first (owner,
  * 2026-11-15). Where a series genre is that broad, TMDB's keywords narrow it: both must match.
  * Keyword ids checked against TMDB's /search/keyword and the results looked at, 2026-11-15.
@@ -639,11 +626,6 @@ function seriesGenreParams(genre: number, anime = false, without = ''): Record<s
 	return out;
 }
 
-/**
- * A random well-known film, series or anime (Browse → Random). Only from what many people have
- * rated, a random page of TMDB's most popular, so it's something the sources will have, not a
- * 1920s film nobody streams. `skip` (keys already in the library) is left out when it can be.
- */
 /**
  * What Random gave lately, never given again soon (owner, 2026-11-16: a friend rolling fast got
  * Frieren three times). The last 60 picks, any kind.
@@ -715,8 +697,9 @@ async function deepPick(kind: 'movies' | 'tv' | 'anime', genre: number | undefin
 }
 
 /**
- * One random title for the Random window. `deep`: really random (above). `skip`: library
- * keys left out (empty when the window's "Leave out my library" is off).
+ * One random title for the Random window. Only from what many people have rated, a random page of TMDB's
+ * most popular, so it's something the sources will have, not a 1920s film nobody streams; `deep`: really
+ * random (above). `skip`: library keys left out (empty when the window's "Leave out my library" is off).
  */
 export async function randomPick(kind: 'movies' | 'tv' | 'anime', genre: number | undefined, skip: Set<string>, deep = false): Promise<SearchResult | null> {
 	if (!tmdbKey()) return null;
@@ -773,6 +756,16 @@ export async function randomPick(kind: 'movies' | 'tv' | 'anime', genre: number 
 	return null;
 }
 
+/**
+ * Anime for Browse, from TMDB rather than AniList: TMDB has it all (a Japanese, animated title
+ * is anime — categorize() above), answers in a tenth of a second and doesn't turn Catalog away
+ * after thirty questions a minute, which AniList did, and held up whatever was clicked next.
+ *
+ * What people are watching is what's airing (an episode in the last two months) and most
+ * popular, with films from the last year among them; all time is the most voted. Children's
+ * series (Doraemon, decades of it) are left out, and so is anything TMDB marks ecchi, hentai or
+ * softcore: "I'm Dating a Dark Summoner" turned up on the TV at home. Searching still finds them.
+ */
 export async function trendingAnimeTmdb(page = 1, mode: BrowseMode = 'trending', filters?: BrowseFilters): Promise<SearchResult[]> {
 	if (!tmdbKey()) return [];
 	const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -1358,15 +1351,18 @@ export async function fetchCast(
 	type: 'movie' | 'tv',
 	id?: number,
 	/** false: no birthday lookups (callers that don't show ages; they can take 4 s). */
-	ages = true
+	ages = true,
+	/** Without a number: the one that came out this year first, not a remake. */
+	year = ''
 ): Promise<CastMember[]> {
 	const key = tmdbKey();
 	if (!key) return [];
 
 	try {
 		if (!id) {
-			const search = await tmdbGet<{ results?: { id: number }[] }>(`/search/${type}`, { query: title });
-			id = search?.results?.[0]?.id;
+			const named = async (released: string) =>
+				(await tmdbGet<{ results?: { id: number }[] }>(`/search/${type}`, { query: title, ...(released && { [type === 'tv' ? 'first_air_date_year' : 'year']: released }) }))?.results?.[0]?.id;
+			id = (year ? await named(year) : 0) || (await named(''));
 			if (!id) return [];
 		}
 

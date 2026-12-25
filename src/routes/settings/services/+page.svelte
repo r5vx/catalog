@@ -3,38 +3,22 @@
 	import { invalidateAll } from '$app/navigation';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import { WATCH_REGIONS } from '$lib/constants';
-	import { signInOutcome } from '$lib/signInWindow';
+	import { countryByCode } from '$lib/i18n/places';
+	import { canSignInHere, signInOutcome } from '$lib/signInWindow';
+	import { save } from '$lib/save.svelte';
 	import type { PageData, ActionData } from './$types';
+	import { Copier } from '$lib/copyText.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	let loggingIn = $state(false);
 	/** The login window closed without Febbox signing anyone in (a wrong password, say). */
 	let loginFailed = $state(false);
-	let copied = $state(false);
-
-	function copyKey() {
-		navigator.clipboard.writeText(data.febboxToken);
-		copied = true;
-		setTimeout(() => (copied = false), 2000);
-	}
+	const copier = new Copier();
 
 	let region = $state(untrack(() => data.region ?? ''));
-	const countries = (() => {
-		let name: (code: string) => string;
+	const countries = $derived(WATCH_REGIONS.map((code) => ({ value: code, label: countryByCode(code), plain: true })).sort((a, b) => a.label.localeCompare(b.label)));
 
-		try {
-			const names = new Intl.DisplayNames(undefined, { type: 'region' });
-			name = (code) => names.of(code) ?? code;
-		} catch {
-			name = (code) => code;
-		}
-
-		return WATCH_REGIONS.map((code) => ({ code, name: name(code) })).sort((a, b) =>
-			a.name.localeCompare(b.name)
-		);
-	})();
-
-	const inDesktopApp = typeof navigator !== 'undefined' && /Electron\//.test(navigator.userAgent);
+	const inDesktopApp = canSignInHere();
 	const others = $derived(data.febboxAccounts.filter((a) => !a.main));
 	const mainAccount = $derived(data.febboxAccounts.find((a) => a.main));
 	let addingMore = $state(false);
@@ -50,15 +34,16 @@
 		if (!flow) return '';
 		if (flow.out) {
 			const hours = flow.resetsAt ? Math.max(1, Math.round((flow.resetsAt - Date.now()) / 3600_000)) : 0;
-			return hours ? `HD used up for today, back in about ${hours} ${hours === 1 ? 'hour' : 'hours'}` : 'HD used up for today';
+			if (!hours) return 'HD used up for today';
+			return hours === 1 ? 'HD used up for today, back in about an hour' : `HD used up for today, back in about ${hours} hours`;
 		}
 		return `${flow.used} of ${flow.allowance} GB of HD used today`;
 	}
 
-	/** Another Febbox account's sign-in, in a window of its own (the main account stays signed in). */
 	/** How the last account added went, as the app saved it: shown under More accounts. */
 	let moreResult = $state<{ ok: boolean; text: string } | null>(null);
 
+	/** Another Febbox account's sign-in, in a window of its own (the main account stays signed in). */
 	async function addAccount() {
 		addingMore = true;
 		moreFailed = false;
@@ -99,14 +84,14 @@
 <div class="sections">
 	<section>
 		<div class="head">
-			<h2>Film and TV search</h2>
+			<h2>Movie and TV search</h2>
 			<span class="pill" class:completed={data.tmdbKeySaved} class:planned={!data.tmdbKeySaved}>
 				{data.tmdbKeySaved ? 'On' : 'Off'}
 			</span>
 		</div>
 
 		<p class="muted">
-			Films and TV need a free key from
+			Movies and TV need a free key from
 			<a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer"
 				>themoviedb.org</a
 			>. Either key it shows works.
@@ -161,7 +146,7 @@
 		<p class="muted">
 			Optional. IMDb, Rotten Tomatoes and Metacritic scores, age ratings and box office from
 			<a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noreferrer">OMDb</a>. Pick
-			<strong>FREE</strong>, then click the link in their email.
+			<strong data-no-translate>FREE</strong>, then click the link in their email.
 		</p>
 
 		{#if form?.omdbError}
@@ -225,14 +210,16 @@
 
 		{#if data.febboxKeySaved}
 			<div class="saved-row">
-				<span class="muted">{mainAccount?.name ? `Logged in as ${mainAccount.name}.` : 'Logged in.'}{#if mainAccount && usage(mainAccount)}<span class="usage">{usage(mainAccount)}</span>{/if}</span>
+				<span class="muted">{mainAccount?.expired ? 'This sign-in has run out.' : mainAccount?.name ? `Logged in as ${mainAccount.name}.` : 'Logged in.'}{#if mainAccount && !mainAccount.expired && usage(mainAccount)}<span class="usage">{usage(mainAccount)}</span>{/if}</span>
 				<div class="saved-actions">
-					<button type="button" class="btn" onclick={copyKey}>
-						{copied ? 'Copied' : 'Copy key'}
+					<button type="button" class="btn" onclick={() => copier.copy(data.febboxToken)}>
+						{copier.done ? 'Copied' : 'Copy key'}
 					</button>
-					<button type="button" class="btn" onclick={loginToFebbox} disabled={loggingIn}>
-						{loggingIn ? 'Logging in…' : 'Log in again'}
-					</button>
+					{#if inDesktopApp}
+						<button type="button" class="btn" onclick={loginToFebbox} disabled={loggingIn}>
+							{loggingIn ? 'Logging in…' : 'Log in again'}
+						</button>
+					{/if}
 					<form method="POST" action="?/removeFebbox">
 						<button type="submit" class="btn btn-danger">Remove</button>
 					</form>
@@ -287,11 +274,15 @@
 				</details>
 			</div>
 		{:else}
-			<button type="button" class="btn btn-primary login-btn" onclick={loginToFebbox} disabled={loggingIn}>
-				{loggingIn ? 'Logging in…' : 'Log in with Google'}
-			</button>
-			<details>
-				<summary>Paste a key instead</summary>
+			{#if inDesktopApp}
+				<button type="button" class="btn btn-primary login-btn" onclick={loginToFebbox} disabled={loggingIn}>
+					{loggingIn ? 'Logging in…' : 'Log in with Google'}
+				</button>
+			{:else}
+				<p class="muted">Log in from Catalog on the computer, or paste a key here.</p>
+			{/if}
+			<details open={!inDesktopApp}>
+				<summary>{inDesktopApp ? 'Paste a key instead' : 'Paste a key'}</summary>
 				<form method="POST" action="?/saveFebbox" class="inline-form">
 					<input
 						type="password"
@@ -363,7 +354,7 @@
 					<li>
 						<div>
 							<strong>{addon.name}</strong>
-							<span class="muted">{[addon.site, addon.movies && addon.shows ? 'streams for films and shows' : addon.movies ? 'streams for films' : addon.shows ? 'streams for shows' : '', addon.lists ? `${addon.lists} ${addon.lists === 1 ? 'list' : 'lists'} in Browse` : ''].filter(Boolean).join(' · ')}</span>
+							<span class="muted">{[addon.site, addon.movies && addon.shows ? 'streams for movies and shows' : addon.movies ? 'streams for movies' : addon.shows ? 'streams for shows' : '', addon.lists ? `${addon.lists} ${addon.lists === 1 ? 'list' : 'lists'} in Browse` : ''].filter(Boolean).join(' · ')}</span>
 						</div>
 						{#if i > 0}
 							<form method="POST" action="?/raiseAddon">
@@ -381,7 +372,7 @@
 		{/if}
 
 		<form method="POST" action="?/addAddon" class="inline-form">
-			<input type="password" name="addonLink" placeholder="https://.../manifest.json or stremio://..." autocomplete="off" />
+			<input type="password" name="addonLink" placeholder="https://…/manifest.json" autocomplete="off" />
 			<button type="submit" class="btn btn-primary">Add</button>
 		</form>
 	</section>
@@ -396,8 +387,10 @@
 		</div>
 
 		<p class="muted">
-			Optional. Adds a Nyaa copy of every anime episode and film: fan releases, including old shows no site
-			streams. {data.debrid.name} downloads the torrent on its own servers and this computer plays it from there, so your connection never joins the torrent. If nobody has asked {data.debrid.name} for a release before, it can take minutes or hours to arrive. Catalog only uses it when you pick it in Files, or when no other source has the episode.
+			<span>Optional. Adds a copy of every anime episode and movie from Nyaa: fan releases, including old shows no site streams.</span>
+			<span>{data.debrid.name} downloads the torrent on its own servers, so your connection never joins it.</span>
+			<span>A release nobody has asked {data.debrid.name} for before can take minutes or hours to arrive.</span>
+			<span>Catalog only uses it when you pick it under Sources, or when no other source has the episode.</span>
 		</p>
 
 		{#if form?.nyaaOk}
@@ -446,7 +439,7 @@
 
 	<section>
 		<div class="head">
-			<h2>Manga &amp; Webtoons sources</h2>
+			<h2>Manga sources</h2>
 			<span class="pill completed">4 built-in</span>
 		</div>
 
@@ -455,17 +448,16 @@
 		</p>
 
 		<ul class="wishes">
-			<li><span class="wish-name">Weeb Central</span> <span class="muted">weebcentral.com · Primary manga &amp; manhwa source</span></li>
-			<li><span class="wish-name">Atsumaru</span> <span class="muted">atsu.moe · Manga &amp; manhwa via browser session</span></li>
-			<li><span class="wish-name">MangaDot</span> <span class="muted">mangadot.net · Manga, manhwa &amp; manhua</span></li>
-			<li><span class="wish-name">Toonkotsu</span> <span class="muted">toonkotsu.com · Manga &amp; webtoons</span></li>
+			<li><span class="wish-name">Weeb Central</span> <span class="muted">weebcentral.com · Manga and manhwa</span></li>
+			<li><span class="wish-name">Atsumaru</span> <span class="muted">atsu.moe · Manga and manhwa</span></li>
+			<li><span class="wish-name">MangaDot</span> <span class="muted">mangadot.net · Manga, manhwa and manhua</span></li>
+			<li><span class="wish-name">Toonkotsu</span> <span class="muted">toonkotsu.com · Manga and webtoons</span></li>
 		</ul>
 	</section>
 
 	<section>
 		<div class="head">
 			<h2>Where to watch</h2>
-			<span class="pill completed">{data.regionInUse}</span>
 		</div>
 
 		<p class="muted">
@@ -476,12 +468,11 @@
 		<SelectMenu
 			ariaLabel="Country"
 			value={region}
-			options={[{ value: '', label: `This PC's country (${data.detectedRegion})` }, ...countries.map((country) => ({ value: country.code, label: country.name }))]}
+			options={[{ value: '', label: `This PC's country (${countryByCode(data.detectedRegion)})` }, ...countries]}
 			onchange={async (next) => {
+				const before = region;
 				region = next;
-				const body = new FormData();
-				body.set('watchRegion', next);
-				await fetch('?/saveRegion', { method: 'POST', body });
+				if (!(await save('?/saveRegion', { watchRegion: next }))) region = before;
 			}}
 		/>
 	</section>

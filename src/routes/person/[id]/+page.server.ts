@@ -1,14 +1,9 @@
-import {
-	getPerson,
-	getPersonBySourceId,
-	entriesWithPerson,
-	allLibraryEntrySummaries,
-	allTitleKeys
-} from '$lib/server/db/people';
+import { entriesWithPerson, getPerson, getPersonBySourceId, libraryTitles } from '$lib/server/db/people';
 import { fetchKnownFor, fetchPerson } from '$lib/server/metadata/details';
 import { anilistResting } from '$lib/server/metadata/anilistNodes';
 import { safeBack } from '$lib/back';
 import { searchKey } from '$lib/searchKey';
+import { showKey, titleFinder } from '$lib/titleFinder';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
@@ -52,16 +47,6 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	if (!resolved.name && params.id.startsWith('anilist:') && anilistResting()) error(503, 'AniList is busy. Try again in a few seconds.');
 	if (!resolved.name) error(404, 'No one by that name here.');
 
-	const yours = resolved.id ? entriesWithPerson(resolved.id) : [];
-	const owned = allTitleKeys();
-	const seriesBase = (t: string) =>
-		searchKey(
-			t
-				.replace(/\b(?:season\s*\d+|part\s*\d+|cour\s*\d+|\d+(?:st|nd|rd|th)\s+season|final\s+season|the\s+final\s+chapters?)\b.*$/i, '')
-				.replace(/\s+(?:ii|iii|iv|v|vi)$/i, '')
-				.replace(/[:\-–—\s]+$/, '')
-		);
-
 	// Collapse multi-season AniList credits (e.g. Re:Zero Season 2 + Season 2 Part 2) into one card per series.
 	type KnownCredit = {
 		title: string;
@@ -80,7 +65,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 	const collapsedMap = new Map<string, KnownCredit>();
 	for (const credit of rawKnownFor as KnownCredit[]) {
 		const isAnime = credit.source === 'anilist' || credit.categorySlug === 'anime';
-		const key = isAnime ? `anime:${seriesBase(credit.title) || searchKey(credit.title)}` : `${credit.source}:${credit.sourceId}`;
+		const key = isAnime ? `anime:${showKey(credit.title) || searchKey(credit.title)}` : `${credit.source}:${credit.sourceId}`;
 		const prev = collapsedMap.get(key);
 		if (!prev) {
 			collapsedMap.set(key, { ...credit });
@@ -105,38 +90,22 @@ export const load: PageServerLoad = async ({ params, url }) => {
 					: (prev.year ?? credit.year ?? '')
 		});
 	}
-	const collapsedKnownFor = [...collapsedMap.values()];
 
-	// Also match library entries by base series title so AniList voice actors (like Sean Chiplock)
-	// still show your TMDB library entries (like Re:Zero) under "In your library".
-	const yourIds = new Set(yours.map((e) => e.id));
-	const libEntries = allLibraryEntrySummaries();
-	const libByBase = new Map<string, typeof libEntries[number]>();
-	for (const entry of libEntries) {
-		const full = searchKey(entry.title);
-		const base = seriesBase(entry.title);
-		if (full && !libByBase.has(full)) libByBase.set(full, entry);
-		if (base && !libByBase.has(base)) libByBase.set(base, entry);
-	}
-	const matchedOwnedBases = new Set<string>();
-	for (const credit of collapsedKnownFor) {
-		const full = searchKey(credit.title);
-		const base = seriesBase(credit.title);
-		const hit = libByBase.get(full) ?? libByBase.get(base);
-		if (hit) {
-			matchedOwnedBases.add(base || full);
-			if (!yourIds.has(hit.id)) {
-				yourIds.add(hit.id);
-				yours.push({ ...hit, character: credit.character ?? null });
-			}
+	// What the library has of theirs: the titles whose cast lists them, and the ones their own credits name (a small
+	// part isn't in the cast kept here, and a director or composer never is).
+	const yours: (ReturnType<typeof entriesWithPerson>[number] & { job?: string | null })[] = resolved.id ? entriesWithPerson(resolved.id) : [];
+	const has = new Set(yours.map((entry) => entry.id));
+	const inLibrary = titleFinder(libraryTitles(), true);
+	const knownFor = [...collapsedMap.values()].filter((credit) => {
+		const mine = inLibrary(credit);
+		if (mine && !has.has(mine.id)) {
+			has.add(mine.id);
+			const { source: _site, sourceId: _number, ...entry } = mine;
+			yours.push({ ...entry, character: credit.character ?? null, job: credit.job ?? null });
 		}
-	}
-
-	const knownFor = collapsedKnownFor.filter((credit) => {
-		const full = searchKey(credit.title);
-		const base = seriesBase(credit.title);
-		return !owned.has(full) && !owned.has(base) && !matchedOwnedBases.has(base || full);
+		return !mine;
 	});
+	yours.sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title));
 
 	return {
 		person: resolved,

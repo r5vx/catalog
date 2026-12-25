@@ -14,7 +14,7 @@
  *   - the rest: after TMDB's, oldest first, under its English name.
  */
 import { normalizeTitle } from '../metadata/types';
-import { anilistResting, anilistSaidWait } from '../metadata/anilistNodes';
+import { askAniList } from '../metadata/anilistNodes';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { filmsOfShow, spinOffsOf, startsOfName, type ShowFilm } from '../showFilms';
 import { isSameFilm } from '../../inlineExtras';
@@ -102,20 +102,12 @@ const keptFacts = (key: string) => {
 const factsOf = (release: Release): Facts | undefined => factsKeys(release).map((key) => keptFacts(key)?.facts).find(Boolean) ?? undefined;
 
 /** AniList's facts for the ones not known yet, in one request; kept for two months. */
-async function askAnilist(releases: Release[]): Promise<void> {
+async function learnFacts(releases: Release[]): Promise<void> {
 	const unknown = releases.filter((r) => r.anilist || r.mal).filter((r) => !factsKeys(r).some((key) => keptFacts(key)));
 	const ids = [...new Set(unknown.flatMap((r) => r.anilist ?? []))].slice(0, 50);
 	const mals = [...new Set(unknown.flatMap((r) => (r.anilist ? [] : (r.mal ?? []))))].slice(0, 50);
-	if ((!ids.length && !mals.length) || anilistResting()) return;
-	const response = await fetch('https://graphql.anilist.co', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-		body: JSON.stringify({ query: QUERY, variables: { ids, mals } }),
-		signal: AbortSignal.timeout(10_000)
-	});
-	if (response.status === 429) anilistSaidWait(response);
-	if (!response.ok) return;
-	const data = ((await response.json()) as { data?: { a?: { media?: Media[] }; b?: { media?: Media[] } } }).data;
+	if (!ids.length && !mals.length) return;
+	const data = await askAniList<{ a?: { media?: Media[] }; b?: { media?: Media[] } }>(QUERY, { ids, mals });
 	if (!data) return;
 	const missing = new Set([...ids.map((id) => `al:${id}`), ...mals.map((mal) => `mal:${mal}`)]);
 	for (const m of [...(data.a?.media ?? []), ...(data.b?.media ?? [])]) {
@@ -427,7 +419,7 @@ export async function arrangeSpecials(
 		within(filmsOfShow(show.id), [] as ShowFilm[]),
 		within(spinOffsOf(show.name), [] as string[]),
 		within(startsOfName(show.name), [] as string[]),
-		within(askAnilist(groups.flatMap((g) => g.release ?? [])), undefined)
+		within(learnFacts(groups.flatMap((g) => g.release ?? [])), undefined)
 	]);
 	for (const group of groups) {
 		const facts = group.release && factsOf(group.release);

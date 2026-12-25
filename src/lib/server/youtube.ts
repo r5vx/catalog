@@ -1,17 +1,19 @@
 /*
- * YouTube for a Roku, the server's half (the computer's half is electron/youtubeHelper.cjs).
+ * YouTube for a Roku and for Catalog's own player (channels' films, episodes and replays), the
+ * server's half (the computer's half is electron/youtubeHelper.cjs).
  *
  * - Search: YouTube's own search answers this computer directly (no sign-in, no bot check).
  * - Playing: the desktop app's hidden YouTube window plays the video and keeps every piece in
  *   <library folder>/youtube/<id>/ (index.json lists them); here they become an HLS stream: a main
  *   playlist, one for the picture and one for the sound (fMP4 pieces, their start parts as
  *   EXT-X-MAP). While pieces are still coming the playlists grow (EVENT); once all are kept they're
- *   VOD with an end. Only what's kept from the start without a gap is listed.
+ *   VOD with an end. Only what's kept from the start without a gap is listed, or (`?from=`) from a
+ *   place further in: a jump past what's kept opens the video again from there.
  * Desktop app only: anywhere else there's no hidden window.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, utimes } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { dataDir } from './db';
 
@@ -24,6 +26,8 @@ type Track = { mime: string; inits: { file: string; height: number }[]; pieces: 
 export type YouTubeIndex = {
 	id: string;
 	duration: number;
+	/** Where it really ends, when the sound or the picture stops before the other (0: not known yet). */
+	end?: number;
 	done: boolean;
 	error: string | null;
 	height: number;
@@ -43,17 +47,46 @@ export function readIndex(id: string): YouTubeIndex | null {
 }
 
 let selectedId = '';
-/** Asks the desktop app to keep `id` (and, already going, to make sure `from` seconds is kept). */
+/** Asks the desktop app to keep `id` from `from` seconds on. `resumeOnly`: someone is still watching it. */
 export function startCapture(id: string, from = 0, resumeOnly = false) {
 	if (!resumeOnly) selectedId = id;
 	process.send?.({ type: 'youtube-capture', id, dir: youtubeDir, from, resumeOnly });
 }
 
+/** How long a video gets to start: a little more than the desktop app gives it (45 s), so its own reason is told. */
+const START_MS = 48_000;
+
 /**
- * Right after startCapture, before the index is read: what's on disk may be from another day, half kept
- * and about to be started over, and its address would be given out for pieces that are then gone.
+ * Opens a video to be watched from `at` seconds: its stream's address once `seconds` of the picture and the sound are
+ * there from that place on, or why not.
  */
-export const settleCapture = () => wait(600);
+export async function openVideo(id: string, { at = 0, seconds = 4 } = {}): Promise<{ url: string; why: string; index?: YouTubeIndex; from: number }> {
+	const failed = (why: string) => ({ url: '', why, from: 0 });
+	if (!inDesktopApp()) return failed('YouTube playback needs Catalog open on the computer');
+	const open = id === selectedId;
+	startCapture(id, beginning(at));
+	const until = Date.now() + START_MS;
+	for (let first = true; Date.now() < until; first = false) {
+		// (Another one than the video that's open: what's on disk may be an earlier try, about to be started over.)
+		if (!first || !open) await wait(600);
+		const index = readIndex(id);
+		const from = index ? listedFrom(index, at, seconds) : null;
+		if (index && from !== null) return { url: `/api/youtube/hls/${id}/main.m3u8${at ? `?at=${Math.floor(at)}` : ''}`, why: '', index, from };
+		if (!first && index?.error) return failed(index.error);
+	}
+	return failed("YouTube didn't start this video in time.");
+}
+
+const markedAt = new Map<string, number>();
+/** A piece of a kept video, or null. Its folder's time says when it was last watched (storage.ts tidyVideos). */
+export async function keptPiece(id: string, file: string): Promise<Buffer | null> {
+	const folder = join(youtubeDir, id);
+	if (Date.now() - (markedAt.get(id) ?? 0) > 60_000) {
+		markedAt.set(id, Date.now());
+		void utimes(folder, new Date(), new Date()).catch(() => {});
+	}
+	return readFile(join(folder, file)).catch(() => null);
+}
 
 type CaptionTrack = { lang: string; cues: { start: number; end: number; text: string }[] };
 const captionJobs = new Map<string, Promise<CaptionTrack[] | null>>();
@@ -85,33 +118,42 @@ export async function autoCaptions(id: string): Promise<CaptionTrack[] | null> {
 	return job;
 }
 
-/** The pieces kept from the start with no gap, in order. */
-function fromStart(track: Track): Piece[] {
-	const list = [...track.pieces].sort((a, b) => a[0] - b[0]);
+/** The pieces kept with no gap, in order: from the start, or from a place further in. */
+function stretch(track: Track | null, from: number): Piece[] {
 	const out: Piece[] = [];
-	let end = 0;
-	for (const p of list) {
-		if (p[0] > end + 0.3) break;
-		out.push(p);
-		end = Math.max(end, p[0] + p[1]);
+	let end = from;
+	for (const piece of [...(track?.pieces ?? [])].sort((a, b) => a[0] - b[0])) {
+		if (from && piece[0] + piece[1] <= from + 0.3) continue;
+		if (piece[0] > end + 0.3) break;
+		out.push(piece);
+		end = Math.max(end, piece[0] + piece[1]);
 	}
 	return out;
 }
+const endOf = (pieces: Piece[]) => pieces.reduce((end, [start, length]) => Math.max(end, start + length), 0);
+const reachesEnd = (index: YouTubeIndex, at: number) => index.duration > 0 && at >= (index.end || index.duration) - 0.6;
 
-/** Seconds of both tracks kept from the start. */
-export function keptSeconds(index: YouTubeIndex): number {
-	const end = (t: Track | null) => {
-		if (!t) return 0;
-		const list = fromStart(t);
-		const last = list[list.length - 1];
-		return last ? last[0] + last[1] : 0;
-	};
-	return Math.min(end(index.video), end(index.audio));
+/** Up to where both the picture and the sound are kept, from the start or from a place further in (0: not at all). */
+export const keptUntil = (index: YouTubeIndex, from = 0) => Math.min(endOf(stretch(index.video, from)), endOf(stretch(index.audio, from)));
+
+/** A list begins a little before the place it's opened at: going back a few seconds then needs no new opening. */
+const beginning = (at: number) => Math.max(0, Math.floor(at) - 12);
+/**
+ * Where the list begins for watching from `at` on: at the video's start, when all of it up to there is kept too.
+ * Null: there aren't `seconds` of it there yet.
+ */
+export function listedFrom(index: YouTubeIndex, at: number, seconds = 4): number | null {
+	const from = beginning(at);
+	const kept = keptUntil(index, from);
+	if (kept <= from || (kept < at + seconds && !reachesEnd(index, kept))) return null;
+	return keptUntil(index) > from ? 0 : from;
 }
 
+const fromQuery = (from: number) => (from ? `?from=${from}` : '');
 const codecs = (mime: string) => mime.match(/codecs="?([^";]+)"?/)?.[1] ?? '';
 
-export function mainPlaylist(index: YouTubeIndex): string {
+/** `from`: where the list begins. `at`: where it's watched from. */
+export function mainPlaylist(index: YouTubeIndex, from = 0, at = from): string {
 	const video = index.video!;
 	const audio = index.audio!;
 	const height = index.height || Math.max(0, ...video.inits.map((i) => i.height));
@@ -120,18 +162,27 @@ export function mainPlaylist(index: YouTubeIndex): string {
 		'#EXTM3U',
 		'#EXT-X-VERSION:7',
 		'#EXT-X-INDEPENDENT-SEGMENTS',
-		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Sound",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"`,
+		// (Players start a playlist that's still growing near its end, as a live one, unless told where.)
+		`#EXT-X-START:TIME-OFFSET=${at},PRECISE=YES`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Sound",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8${fromQuery(from)}"`,
 		`#EXT-X-STREAM-INF:BANDWIDTH=${height >= 1080 ? 5_000_000 : height >= 720 ? 3_000_000 : 1_500_000},CODECS="${codecs(video.mime)},${codecs(audio.mime)}"${height ? `,RESOLUTION=${width}x${height}` : ''},AUDIO="sound"`,
-		'video.m3u8',
+		`video.m3u8${fromQuery(from)}`,
 		''
 	].join('\n');
 }
 
-export function trackPlaylist(index: YouTubeIndex, kind: 'video' | 'audio'): string {
+/** How long the made-up pieces are that stand for what's before the place a video was opened at. */
+const GAP = 5;
+
+export function trackPlaylist(index: YouTubeIndex, kind: 'video' | 'audio', from = 0): string {
 	const track = index[kind]!;
-	const list = fromStart(track);
-	const longest = Math.ceil(Math.max(1, ...list.map((p) => p[1])));
-	const out = ['#EXTM3U', '#EXT-X-VERSION:7', `#EXT-X-TARGETDURATION:${longest}`, `#EXT-X-PLAYLIST-TYPE:${index.done ? 'VOD' : 'EVENT'}`, '#EXT-X-MEDIA-SEQUENCE:0'];
+	const list = stretch(track, from);
+	const longest = Math.ceil(Math.max(GAP, ...list.map((p) => p[1])));
+	const whole = reachesEnd(index, endOf(list)) || index.done;
+	const out = ['#EXTM3U', '#EXT-X-VERSION:7', `#EXT-X-TARGETDURATION:${longest}`, `#EXT-X-PLAYLIST-TYPE:${whole ? 'VOD' : 'EVENT'}`, '#EXT-X-MEDIA-SEQUENCE:0'];
+	const before = from && list.length ? list[0][0] : 0;
+	const gaps = Math.ceil(before / GAP);
+	for (let i = 0; i < gaps; i++) out.push('#EXT-X-GAP', `#EXTINF:${(before / gaps).toFixed(6)},`, 'gap.m4s');
 	let init = -1;
 	for (const [, duration, file, pieceInit] of list) {
 		if (pieceInit !== init) {
@@ -141,7 +192,7 @@ export function trackPlaylist(index: YouTubeIndex, kind: 'video' | 'audio'): str
 		}
 		out.push(`#EXTINF:${duration.toFixed(3)},`, file);
 	}
-	if (index.done) out.push('#EXT-X-ENDLIST');
+	if (whole) out.push('#EXT-X-ENDLIST');
 	return out.join('\n') + '\n';
 }
 

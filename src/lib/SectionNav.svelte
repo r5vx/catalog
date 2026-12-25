@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { saveAndShow } from '$lib/save.svelte';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
-	import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
+		import ContextMenu, { menuAt, type MenuItem } from './ContextMenu.svelte';
 	import MoreButton from './MoreButton.svelte';
+	import Icon from './Icon.svelte';
 	import TabIcon from './TabIcon.svelte';
 	import { p } from './altText';
 	import { preloadLive } from './live';
@@ -36,7 +37,6 @@
 	let moving = $state('');
 	/** The section the dragged one would land in front of; '' means at the end. */
 	let dropBefore = $state<string | null>(null);
-	let problem = $state('');
 	let saving = $state(false);
 
 	/**
@@ -54,13 +54,8 @@
 
 	async function save(layout: { hidden?: string[]; order?: string[] }) {
 		saving = true;
-		problem = '';
-		try {
-			const response = await fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type':'application/json' }, body:JSON.stringify({ sectionLinks:true, ...layout }) });
-			if (!response.ok) throw Error();
-			await invalidateAll();
-		} catch { problem = 'Couldn’t save the section layout.'; }
-		finally { saving = false; }
+		await saveAndShow('/api/tabs', { sectionLinks: true, ...layout });
+		saving = false;
 	}
 	function move(key: string, before: string) {
 		if (!key || before === key) return;
@@ -130,8 +125,8 @@
 				<li>
 					<span>{name(key)}</span>
 					<div class="shortcut-actions">
-						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' earlier'} disabled={saving || index === 0} onclick={() => move(key, visible[index - 1])}>↑</button>
-						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' later'} disabled={saving || index === visible.length - 1} onclick={() => move(key, visible[index + 1])}>↓</button>
+						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' earlier'} disabled={saving || index === 0} onclick={() => move(key, visible[index - 1])}><Icon name="arrow-up" size="1em" /></button>
+						<button type="button" class="btn" aria-label={'Move ' + name(key) + ' later'} disabled={saving || index === visible.length - 1} onclick={() => move(key, visible[index + 1])}><Icon name="arrow-down" size="1em" /></button>
 						<button type="button" class="btn" aria-label={'Hide ' + name(key)} disabled={saving} onclick={() => save({ hidden: [...hidden, key] })}>Hide</button>
 					</div>
 				</li>
@@ -164,7 +159,7 @@
 				onpointerenter={() => reachingFor(key)}
 				onfocus={() => reachingFor(key)}
 				oncontextmenu={e => options(e, key)}>
-				<TabIcon name={key} />{name(key)}
+				<TabIcon name={key} /><span>{name(key)}</span>
 			</a>
 		{/each}
 		{#if moving}
@@ -179,7 +174,6 @@
 		{#if vertical}<MoreButton variant="inline" label="Section options" onopen={e => options(e)} />{/if}
 	</nav>
 {/if}
-{#if problem}<small role="status">{problem}</small>{/if}
 {#if menu}<ContextMenu at={menu} {items} close={() => menu = null} />{/if}
 <style>
 	.sections { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
@@ -189,10 +183,10 @@
 	.shortcut-settings li, .shortcut-actions { display: flex; align-items: center; gap: 6px; }
 	.shortcut-settings li { justify-content: space-between; flex-wrap: wrap; padding: 5px 0; }
 	.shortcut-settings button:disabled { opacity: 0.5; cursor: default; }
-	.vertical { flex-direction:column; flex-wrap:nowrap; align-items:stretch; }
+	.vertical { flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:2px; }
 	a { display:inline-flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink-soft); }
 	.sections:not(.vertical) a { height: 38px; box-sizing: border-box; padding: 0 14px; gap: 7px; font-size: var(--text-md); font-weight: 500; color: var(--ink); }
-	.vertical a { padding:7px 10px; font-size:var(--text-sm); border-radius:var(--radius-sm); }
+	.vertical a { padding:var(--nav-pad, 8px) 10px; font-size:var(--text-sm); border-radius:var(--radius-sm); }
 	a.here { color:var(--accent); background:var(--accent-bg); }
 	a.dragging { opacity:0.4; }
 	.drop-before { box-shadow: -4px 0 0 -1px var(--accent); }
@@ -203,4 +197,17 @@
 		:global(html:not(.tv)) a:not(.here):hover { background:var(--surface-2); color:var(--ink); }
 	}
 	@media(min-width:901px) { :global(.beside-nav) .sections:not(.vertical) .side-link { display:none; } }
+	/* All in one row where there's no sidebar: closer together on a tablet, and on a phone each name small
+	   under its picture (they took up three rows there). */
+	@media (max-width: 900px) {
+		.sections:not(.vertical) { gap: 6px; }
+		.sections:not(.vertical) a { padding: 0 11px; font-size: var(--text-sm); }
+	}
+	@media (max-width: 640px) {
+		.sections:not(.vertical) { flex-wrap: nowrap; gap: 0; }
+		.sections:not(.vertical) a { flex: 1 1 auto; min-width: 0; height: 50px; flex-direction: column; justify-content: center; gap: 5px; padding: 0 2px; border: 0; background: none; font-size: 0.66rem; color: var(--ink-soft); }
+		.sections:not(.vertical) a.here { color: var(--accent); background: var(--accent-bg); }
+		.sections:not(.vertical) a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.sections:not(.vertical) a :global(svg) { width: 20px; height: 20px; }
+	}
 </style>

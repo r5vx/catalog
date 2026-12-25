@@ -14,7 +14,7 @@ mkdirSync(folder, { recursive: true });
 const library = join(folder, 'library.db');
 copyFileSync(from, library);
 const ask = (sql, ...values) => {
-	const db = new DatabaseSync(library);
+	const db = new DatabaseSync(library, { timeout: 10_000 });
 	db.exec('PRAGMA busy_timeout = 5000');
 	try {
 		const statement = db.prepare(sql);
@@ -81,9 +81,11 @@ await offlineRun({
 		// Home, with no banner pictures kept: the slide in sight stays as it was when the better ones come.
 		await page.eval(`1`);
 		await page.nav(`${base}/new`);
+		// (It moves on to the next title after 8 seconds.)
 		const seen = [];
-		for (let i = 0; i < 70; i++) {
+		for (let i = 0, since = 0; i < 300 && (!since || Date.now() - since < 7000); i++) {
 			const now = await page.eval(`(() => { const on = document.querySelector('.backdrops picture.on img'); const t = document.querySelector('.hero-title-link'); return on && t ? JSON.stringify([t.querySelector('img')?.alt ?? t.innerText, on.getAttribute('src').split('/').pop(), t.querySelector('img') ? 'logo' : 'words']) : ''; })()`);
+			if (now) since ||= Date.now();
 			if (now && now !== seen.at(-1)) seen.push(now);
 			await wait(100);
 		}

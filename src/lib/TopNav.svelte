@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { p } from '$lib/altText';
 	import Wordmark from '$lib/Wordmark.svelte';
 	import { themePack } from '$lib/themePacks';
@@ -13,6 +13,7 @@
 	import MyProfileButton from '$lib/MyProfileButton.svelte';
 	import TabIcon from '$lib/TabIcon.svelte';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { saveAndShow } from '$lib/save.svelte';
 
 	let { wide = false }: { wide?: boolean } = $props();
 
@@ -24,18 +25,8 @@
 	);
 
 	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
-	async function setStart(startPage: 'new' | 'library') {
-		const fd = new FormData();
-		fd.set('startPage', startPage);
-		await fetch('/settings/personalization?/saveStart', { method: 'POST', body: fd }).catch(() => {});
-		await invalidateAll();
-	}
-	async function enableSidebar() {
-		const fd = new FormData();
-		fd.set('sideNav', 'on');
-		await fetch('/settings/personalization?/saveSideNav', { method: 'POST', body: fd }).catch(() => {});
-		await invalidateAll();
-	}
+	const setStart = (openOn: 'new' | 'library') => saveAndShow('/settings/personalization?/saveOpenOn', { openOn });
+	const enableSidebar = () => saveAndShow('/settings/personalization?/saveSideNav', { sideNav: 1 });
 	function openPrimaryMenu(event: MouseEvent, which: 'new' | 'library') {
 		const items: MenuItem[] = [
 			{ label: which === 'new' ? 'Open Home' : 'Open Library', run: () => goto(which === 'new' ? '/new' : '/?library=1') },
@@ -73,7 +64,7 @@
 		</div>
 
 		<div class="topnav-right">
-			<a href="/entry/new" class="btn action-chip add-btn"><TabIcon name="add" />{pm ? p('alt:Add') : 'Add'}</a>
+			<a href="/entry/new" class="btn action-chip add-btn"><TabIcon name="add" /><span>{pm ? p('alt:Add') : 'Add'}</span></a>
 			{#if page.data.whoIsWatching}
 				<a
 					href="/profiles?next={encodeURIComponent(page.url.pathname + page.url.search)}"
@@ -214,14 +205,45 @@
 		place-items: center;
 	}
 
+	/* No room for it all in one row: the sections go under the rest. */
+	@media (max-width: 900px) {
+		.topnav-sections {
+			order: 1;
+			flex-basis: 100%;
+		}
+	}
+
 	@media (max-width: 720px) {
 		.topnav-inner,
 		.topnav-inner.wide {
 			padding: 8px 14px;
 			gap: 8px;
 		}
+		.topnav-left {
+			gap: 8px;
+		}
 		.primary {
-			padding-left: 8px;
+			gap: 0;
+			padding-left: 4px;
+		}
+		.nav-pill {
+			padding: 6px 8px;
+		}
+		.add-btn {
+			width: 38px;
+			height: 38px;
+			padding: 0;
+			justify-content: center;
+		}
+		.add-btn span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.topnav-sections :global(.sections) {
+			width: 100%;
 		}
 	}
 </style>

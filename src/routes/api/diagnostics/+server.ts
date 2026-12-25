@@ -2,14 +2,12 @@ import { json } from '@sveltejs/kit';
 import { secureDnsStats } from '$lib/server/secureDns';
 import { existsSync, statSync } from 'node:fs';
 import { dbPath, dataDir } from '$lib/server/db';
-import { readSettings } from '$lib/server/settings';
+import { readSettings, sessionToken } from '$lib/server/settings';
+import { onThisComputer } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
 import { slowRequests } from '$lib/server/slowRequests';
-import { liveListingState } from '$lib/server/sources/daddylive';
-import { cdnLiveState } from '$lib/server/sources/cdnlivetv';
-import { tvAppLiveState } from '$lib/server/sources/thetvapp';
-import { streamFreeLiveState } from '$lib/server/sources/streamfree';
-import { onDemandLiveState } from '$lib/server/sources/ondemand';
+import { LIVE_SITES } from '$lib/server/liveGames';
+import { recentLiveTries } from '$lib/server/liveTries';
 import { playbackStops } from '$lib/server/playbackLog';
 import { lineState } from '$lib/server/lineRoom';
 import { speechJobs } from '$lib/server/heardSpeech';
@@ -29,15 +27,21 @@ const describe = (path: string) => {
 };
 
 /**
- * Says where the app is actually reading and writing. Deliberately reports only
- * paths and yes/no answers — never the API key, never the PIN.
+ * Says where the app is actually reading and writing, and how its parts are doing. Never the API key,
+ * never the PIN.
  *
  * Reachable without the PIN, because you need it most when the PIN is the thing
- * misbehaving.
+ * misbehaving. What people watch is in it by now, though: with a PIN set, another device
+ * that hasn't given it only gets the yes and no answers.
  */
-export const GET: RequestHandler = async () => {
-	const { torrentStats } = await import('$lib/server/torrents');
+export const GET: RequestHandler = async ({ request, cookies, getClientAddress }) => {
 	const settings = readSettings();
+	const library = describe(dbPath);
+	const basics = { hasTmdbKey: Boolean(settings.tmdbApiKey), hasPin: Boolean(settings.pinHash), hasSalt: Boolean(settings.salt) };
+	if (settings.pinHash && !onThisComputer({ request, getClientAddress }) && cookies.get('catalog_auth') !== sessionToken()) {
+		return json({ ...basics, library: { ...library, path: undefined }, more: 'On the computer Catalog runs on, or after giving the PIN.' });
+	}
+	const { torrentStats } = await import('$lib/server/torrents');
 
 	return json({
 		// The desktop app started without graphics acceleration (its window drew nothing: main.cjs).
@@ -52,13 +56,8 @@ export const GET: RequestHandler = async () => {
 		onlinePush: pushState(),
 		// Outside requests that took over two seconds or were refused, newest first (site and path only).
 		slowRequests: slowRequests(),
-		// Live TV's listings: where the site is, how many, and why the last ask failed.
-		liveTv: liveListingState(),
-		// cdnlivetv (second live sports source): its schedule and any trouble.
-		cdnLiveTv: cdnLiveState(),
-		theTvApp: tvAppLiveState(),
-		streamFree: streamFreeLiveState(),
-		onDemand: onDemandLiveState(),
+		// Live TV's sites: how many games each has, from when, and why the last ask failed; and the last tries at channels.
+		liveTv: { ...Object.fromEntries(LIVE_SITES.map((site) => [site.name, site.state()])), recentTries: recentLiveTries() },
 		// Times a video stopped to load, with what was going on (playbackLog.ts), newest first.
 		playbackStops: playbackStops().slice(0, 20),
 		// The line's usual and last answer time, and whether downloads ahead are giving way to what else is on it (lineRoom.ts).
@@ -82,9 +81,7 @@ export const GET: RequestHandler = async () => {
 		appdata: process.env.APPDATA ?? null,
 		catalogDbEnv: process.env.CATALOG_DB ?? null,
 		dataDir,
-		library: describe(dbPath),
-		hasTmdbKey: Boolean(settings.tmdbApiKey),
-		hasPin: Boolean(settings.pinHash),
-		hasSalt: Boolean(settings.salt)
+		library,
+		...basics
 	});
 };

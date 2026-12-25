@@ -5,6 +5,10 @@
 	export interface SelectOption {
 		value: string;
 		label: string;
+		/** A name (someone's, a title's, a file's): never translated. */
+		plain?: boolean;
+		/** The heading it comes under, in a list with parts. */
+		group?: string;
 	}
 
 	let {
@@ -44,9 +48,7 @@
 		sent = null;
 	});
 
-	const currentLabel = $derived(
-		options.find((o) => o.value === value)?.label ?? options[0]?.label ?? ''
-	);
+	const current = $derived(options.find((o) => o.value === value) ?? options[0]);
 
 	function pick(next: string) {
 		open = false;
@@ -93,13 +95,14 @@
 			open = !open;
 		}}
 	>
-		<span class="select-label">{currentLabel}</span>
+		<span class="select-label" data-no-translate={current?.plain || undefined}>{current?.label ?? ''}</span>
 		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
 		<div class="select-list" class:up={direction === 'up' || up} class:right={align === 'right'} role="listbox" id={listId} aria-label={ariaLabel || undefined} use:settle>
-			{#each options as opt (opt.value)}
+			{#each options as opt, i}
+				{#if opt.group && opt.group !== options[i - 1]?.group}<span class="select-group" role="presentation">{opt.group}</span>{/if}
 				<button
 					type="button"
 					role="option"
@@ -112,7 +115,7 @@
 						pick(opt.value);
 					}}
 				>
-					<span>{opt.label}</span>
+					<span data-no-translate={opt.plain || undefined}>{opt.label}</span>
 					{#if opt.value === value}<span class="select-check" aria-hidden="true"><Icon name="check" size={14} /></span>{/if}
 				</button>
 			{/each}
@@ -140,6 +143,7 @@
 		position: absolute;
 		top: calc(100% + 4px);
 		inset-inline-start: 0;
+		width: max-content;
 		min-width: 100%;
 		max-width: min(320px, 85vw);
 		max-height: min(320px, 55vh);
@@ -176,8 +180,14 @@
 		font: inherit;
 		font-size: var(--text-sm);
 		text-align: start;
+		overflow-wrap: anywhere;
 		cursor: pointer;
-		white-space: nowrap;
+	}
+	.select-group {
+		padding: 8px 10px 2px;
+		font-size: var(--text-xs);
+		font-weight: 600;
+		color: var(--ink-faint);
 	}
 	.select-opt:hover {
 		background: var(--hover);

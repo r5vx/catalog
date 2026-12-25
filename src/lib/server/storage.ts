@@ -10,13 +10,16 @@
  *
  * The app's own cache is the desktop app's to manage (electron/main.cjs): it's told its share
  * through storage.json, read as it starts, and asked to empty it by message.
+ *
+ * Video kept while it's watched has a limit of its own (tidyVideos): episodes, YouTube's, torrents'.
  */
 import { existsSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, rm, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db, dataDir, dbPath } from './db';
 import { readSettings } from './settings';
-import { downloadsAheadBytes } from './episodeDownloads';
+import { downloadsAheadBytes, downloadsAheadLimitGb } from './episodeDownloads';
+import { youtubeDir } from './youtube';
 
 export const LIMITS = [
 	{ mb: 100, label: '100 MB' },
@@ -45,7 +48,7 @@ export const SHARES = { appCache: 0.5, previews: 0.2, subtitles: 0.15, lookups: 
  */
 const NOT_LOOKUPS = [
 	'slow-requests', 'playback-log', 'nyaa-wishes', 'live-channel-picks', 'live-caption-lags', 'replays-new',
-	'channel-links-changed', 'official-native-playback-v1', 'anisong-daily1', 'anisong-daily-used1',
+	'channel-links-changed', 'anisong-daily1', 'anisong-daily-used1',
 	'movie-game-recent1', 'movie-game-dayskip1'
 ];
 const NOT_LOOKUP_KINDS = [
@@ -65,8 +68,8 @@ const LOOKUP_SIZE = 'octet_length(value) + 2 * octet_length(key) + 40';
  * 471 titles (2026-12-14).
  */
 const USEFUL_DAYS: Record<string, number> = {
-	'source-answer': 3, available9: 2, 'available-sources4': 2, 'tosho-search': 2, 'yt-listing-v1': 2, 'aniwave-search': 2,
-	'week-film-dates': 2, 'week-anime-complete': 3, 'tosho-tracks2': 8, 'tmdb-profile': 31, 'tmdb-count': 31, recs5: 31,
+	'source-answer': 3, available12: 2, 'available-sources4': 2, 'tosho-search': 2, 'yt-listing-v1': 2, 'aniwave-search': 2,
+	'week-film-dates': 2, 'live-try': 1, 'tosho-tracks2': 8, 'tmdb-profile': 31, 'tmdb-count': 31, recs5: 31,
 	'febbox-list': 31, 'aniwave-episodes2': 31, 'catasong-day2': 60, 'catasong-day3': 60, 'catasong-choices2': 60, 'movie-game-day3': 60
 };
 /** Any other lookup: half a year, then it's asked for again. (Titles' details stay: Wrapped reads old ones.) */
@@ -76,14 +79,17 @@ const NO_AGE = ['details'];
 /** Kinds (or whole keys) that earlier versions of Catalog kept under these names, read by nothing now. */
 const RETIRED = [
 	'recs', 'recs2', 'recs3', 'recs4', 'tubi-index2', 'tv-episodes', 'tv-season', 'tv-season2', 'tmdb-airdates', 'tmdb-card',
-	'week-films-first', 'week-films-dates', 'week-shows', 'copy-sharpness', 'knownfor', 'knownfor2', 'show-films1',
+	'week-films-first', 'week-films-dates', 'week-shows', 'week-anime-complete', 'copy-sharpness', 'knownfor', 'knownfor2', 'show-films1',
 	'catasong-wide1', 'catasong-wide2', 'catasong-pool2', 'catasong-anime1', 'catasong-anime-match1', 'catasong-day1',
-	'manga-chtitles-v1', 'manga-chtitles-v2', 'manga-meta-v2', 'manga-discovery-v1', 'manga-browse-page-v1',
+	'manga-chtitles-v1', 'manga-chtitles-v2', 'manga-meta-v2', 'manga-meta-v3', 'anime-manga-v1', 'manga-discovery-v1', 'manga-browse-page-v1',
 	'tosho-tracks', 'tosho-english', 'tosho-english2', 'tosho-english3', 'people-role', 'people-role2', 'people-role3',
 	'available', 'available2', 'available3', 'available5', 'available7', 'available-sources', 'available-sources2', 'available-sources3',
 	'publisher-match-v2', 'publisher-match-v4', 'publisher-match-v5', 'kaa-placed', 'kaa-placed-v2', 'animesuge-placed',
 	'animesuge-placed-v2', 'animesuge-placed-v3', 'anipm-placed-v3', 'anipm-placed-v4', 'home-backdrop-v1', 'home-backdrop-v2',
-	'home-backdrop-v3', 'home-backdrop-v4', 'movie-game-film1', 'movie-game-credits1', 'movie-game-caps-id1', 'movie-game-day1', 'channel-tmdb-names'
+	'home-backdrop-v3', 'home-backdrop-v4', 'movie-game-film1', 'movie-game-credits1', 'movie-game-caps-id1', 'movie-game-day1', 'channel-tmdb-names',
+	'allanime-placed', 'allanime-search', 'allanime-show', 'animesuge-placed-v4', 'anipm-placed-v5', 'available9', 'browse-manga', 'is-anime',
+	'kaa-placed-v3', 'nexus-placed', 'show-films2', 'verified-free-film-v1', 'verified-free-film-v2', 'espn-teams3',
+	'official-native-playback-v1'
 ];
 
 export function storageLimitMb(): number {
@@ -110,8 +116,10 @@ export type StorageReport = {
 	subtitles: number;
 	lookups: number;
 	appCache: number;
-	/** 7Movies' and Movy's episodes downloaded ahead (episodeDownloads.ts): their own rules, not this limit. */
+	/** Video kept while it's watched: their own limit, not this one. */
 	downloadsAhead: number;
+	youtube: number;
+	torrents: number;
 	limitMb: number;
 };
 
@@ -158,9 +166,11 @@ export async function storageReportAsync(): Promise<StorageReport> {
 	const subtitles = subtitleBytes();
 	const lookups = lookupBytes();
 	const libraryFile = fileSize(dbPath) + fileSize(`${dbPath}-wal`);
-	const [backups, previews, ...cacheSizes] = await Promise.all([
+	const [backups, previews, youtube, torrents, ...cacheSizes] = await Promise.all([
 		folderSizeAsync(join(dataDir, 'backups')),
 		folderSizeAsync(previewsDir()),
+		folderSizeAsync(youtubeDir),
+		folderSizeAsync(torrentsDir),
 		...appCacheDirs().map((dir) => folderSizeAsync(dir))
 	]);
 	return {
@@ -172,6 +182,8 @@ export async function storageReportAsync(): Promise<StorageReport> {
 		lookups,
 		appCache: cacheSizes.reduce((a, b) => a + b, 0),
 		downloadsAhead: downloadsAheadBytes(),
+		youtube,
+		torrents,
 		limitMb: storageLimitMb()
 	};
 }
@@ -272,6 +284,39 @@ export function keepWithinLimit(): void {
 		db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 	} catch (e) {
 		console.error('[storage]', e);
+	}
+}
+
+const torrentsDir = join(dataDir, 'torrents');
+/** As the episodes downloaded ahead: gone this long after it was last watched, sooner to leave this much of the disk free. */
+const VIDEO_KEPT_MS = 6 * 60 * 60_000;
+const MIN_FREE = 5 * 1024 ** 3;
+
+/**
+ * YouTube's kept videos (electron/youtubeHelper.cjs): the ones nobody has watched for six hours go, then the oldest
+ * while there's no room for them beside the episodes and torrents. The one opened last stays: it may be playing.
+ * (Eight whole games used to stay for good.) And torrents' files, which are only looked after once one is played.
+ */
+export async function tidyVideos(): Promise<void> {
+	try {
+		if (existsSync(torrentsDir)) (await import('./torrents')).tidyTorrents();
+		if (!existsSync(youtubeDir)) return;
+		const videos = await Promise.all((await readdir(youtubeDir)).map(async (id) => {
+			const dir = join(youtubeDir, id);
+			return { dir, at: (await stat(dir)).mtimeMs, size: await folderSizeAsync(dir) };
+		}));
+		videos.sort((a, b) => b.at - a.at);
+		const disk = await statfs(youtubeDir);
+		let room = Math.min(
+			downloadsAheadLimitGb() * 1024 ** 3 - downloadsAheadBytes() - (await folderSizeAsync(torrentsDir)),
+			videos.reduce((all, video) => all + video.size, disk.bavail * disk.bsize - MIN_FREE)
+		);
+		for (const { dir, at, size } of videos) {
+			room -= size;
+			if (Date.now() - at > VIDEO_KEPT_MS || (room < 0 && dir !== videos[0].dir)) await rm(dir, { recursive: true, force: true });
+		}
+	} catch (e) {
+		console.error('[storage] videos', e);
 	}
 }
 

@@ -14,6 +14,25 @@ type AppWindow = Window & {
 	webkit?: { messageHandlers?: { catalog?: { postMessage: (message: string) => void } } };
 };
 
+/**
+ * A phone playing a movie turns to landscape itself, so an installed icon from before the manifest
+ * update (or a phone whose Auto-rotate is off) still turns for the video. Ignored where unsupported.
+ */
+export async function lockWatchLandscape(): Promise<void> {
+	if (typeof screen === 'undefined' || !screen.orientation?.lock) return;
+	const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+	if (!touch && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent ?? '')) return;
+	try {
+		await screen.orientation.lock('landscape');
+	} catch {}
+}
+
+export function unlockWatchOrientation(): void {
+	try {
+		screen.orientation?.unlock?.();
+	} catch {}
+}
+
 /** Whether this page is showing inside the iPhone app. */
 export function inPhoneApp(): boolean {
 	if (typeof window === 'undefined') return false;

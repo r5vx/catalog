@@ -16,7 +16,7 @@
 		});
 		return () => { stale = true; };
 	});
-	const r = $derived(resolved ?? { library: 0, backups: 0, previews: 0, subtitles: 0, lookups: 0, appCache: 0, downloadsAhead: 0, limitMb: 500 });
+	const r = $derived(resolved ?? { library: 0, backups: 0, previews: 0, subtitles: 0, lookups: 0, appCache: 0, downloadsAhead: 0, youtube: 0, torrents: 0, limitMb: 500 });
 	const measuring = $derived(resolved === null);
 	/** What counts towards the limit: everything that can be had again. */
 	const kept = $derived(r.previews + r.subtitles + r.lookups + r.appCache);
@@ -45,7 +45,7 @@
 
 <div class="sections">
 	<section>
-		<div class="head"><h2>Kept to load faster{#if measuring} <span class="faint" style="font-size: 0.78rem; font-weight: 400;">· measuring…</span>{/if}</h2></div>
+		<div class="head"><h2>Kept to load faster{#if measuring}&nbsp;<span class="faint" style="font-size: 0.78rem; font-weight: 400;">· measuring…</span>{/if}</h2></div>
 		<p class="muted">
 			Saved copies that make things open faster. Clearing them loses nothing.
 		</p>
@@ -59,7 +59,7 @@
 		</ul>
 
 		<form method="POST" action="?/limit" use:enhance bind:this={limitForm} class="setting-list">
-			<SettingRow title="Keep at most" hint="When it's full, the oldest goes first.">
+			<SettingRow title="Keep at most" hint="When it's full, the oldest is deleted first.">
 				<SelectMenu align="right" name="mb" ariaLabel="Keep at most" value={String(r.limitMb)} options={data.limits.map((limit) => ({ value: String(limit.mb), label: limit.label }))} onchange={() => send(limitForm)} />
 			</SettingRow>
 		</form>
@@ -71,12 +71,15 @@
 	</section>
 
 	<section>
-		<div class="head"><h2>Episodes downloaded ahead</h2></div>
+		<div class="head"><h2>Kept while you watch</h2></div>
 		<ul class="sizes">
-			<li><span>7Movies and Movy</span><span class="faint">the episodes playing on every screen and the next ones, deleted 6 hours after</span><b class="tabular">{size(r.downloadsAhead)} <span class="of faint">of {data.downloadLimitGb} GB</span></b></li>
+			<li><span>Movies and episodes</span><span class="faint">what's playing on every screen and the next episode, deleted 6 hours after</span><b class="tabular">{size(r.downloadsAhead)}</b></li>
+			<li><span>YouTube</span><span class="faint">videos and replays, deleted 6 hours after</span><b class="tabular">{size(r.youtube)}</b></li>
+			{#if r.torrents}<li><span>Torrents</span><span class="faint">deleted 2 days after</span><b class="tabular">{size(r.torrents)}</b></li>{/if}
+			<li class="total"><span>Altogether</span><span></span><b class="tabular">{size(r.downloadsAhead + r.youtube + r.torrents)} <span class="of faint">of {data.downloadLimitGb} GB</span></b></li>
 		</ul>
 		<form method="POST" action="?/downloads" use:enhance bind:this={downloadsForm} class="setting-list">
-			<SettingRow title="Keep at most" hint="About 0.5 to 2 GB an episode. Always leaves 5 GB free on the disk.">
+			<SettingRow title="Keep at most" hint="About 0.5 to 2 GB an episode, up to 5 GB for a whole game. The oldest is deleted first.">
 				<SelectMenu align="right" name="gb" ariaLabel="Keep at most" value={String(data.downloadLimitGb)} options={data.downloadLimits.map((gb) => ({ value: String(gb), label: `${gb} GB` }))} onchange={() => send(downloadsForm)} />
 			</SettingRow>
 		</form>

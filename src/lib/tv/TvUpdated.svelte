@@ -93,7 +93,7 @@
 		} catch (error) {
 			clearTimeout(silentTimer);
 			appState = "The update didn't start on this TV. Use Downloader instead (the steps above).";
-			reportUpdate('Update now could not start', String(error));
+			reportUpdate("Update now couldn't start", String(error));
 		}
 	}
 
@@ -296,19 +296,23 @@
 	});
 </script>
 
+{#snippet withDownloader()}
+	<ol>
+		<li>Press <strong>Home</strong> on the remote and open <strong data-no-translate>Downloader</strong>.</li>
+		<li>Type the code <strong data-no-translate>{FIRE_TV_CODE}</strong> and choose <strong data-no-translate>Go</strong>.</li>
+		<li>Choose <strong>Install</strong>, then <strong>Open</strong>.</li>
+	</ol>
+{/snippet}
+
 {#if offerShown}
 	<div class="tv-steps tv-app-offer" role="dialog" aria-label="A new Catalog TV app">
 		<div class="card">
 			<h2>A new Catalog TV app is ready</h2>
-			<p>Two ways to get it. Profiles, Continue Watching and everything else on this TV stay as they are.</p>
+			<p>Two ways to get it. Profiles, Continue watching and everything else on this TV stay as they are.</p>
 			<h3>On this TV</h3>
 			<p>Choose <strong>Update now</strong>. When Fire TV shows its own screen, choose <strong>Update</strong> (or <strong>Install</strong>) there. Catalog opens again by itself.</p>
 			<h3>Or with Downloader</h3>
-			<ol>
-				<li>Press <strong>Home</strong> on the remote and open <strong>Downloader</strong>.</li>
-				<li>Type the code <strong>{FIRE_TV_CODE}</strong> and choose <strong>Go</strong>.</li>
-				<li>Choose <strong>Install</strong>, then <strong>Open</strong>.</li>
-			</ol>
+			{@render withDownloader()}
 			{#if appState}<p class="status" role="status">{appState}</p>{/if}
 			<div class="row">
 				<button type="button" bind:this={offerButton} onclick={updateApp}>Update now</button>
@@ -326,7 +330,7 @@
 			<ol>
 				<li>Choose <strong>Continue</strong> below. Fire TV's settings open.</li>
 				<li>If you see <strong>Install unknown apps</strong>, choose it.</li>
-				<li>Choose <strong>Catalog</strong>, so it says <strong>ON</strong>.</li>
+				<li>Choose <strong data-no-translate>Catalog</strong>, so it says <strong>ON</strong>.</li>
 				<li>Press <strong>Back</strong> on the remote until this screen shows again.</li>
 				<li>Choose <strong>Continue</strong> again, then <strong>Update</strong> on Fire TV's screen.</li>
 			</ol>
@@ -343,12 +347,8 @@
 		<div class="card">
 			<h2>A new Catalog TV app is ready</h2>
 			<p>{downloaderWhy ? `It didn't install by itself (${downloaderWhy}). ` : "This TV's Catalog app is too old to update itself. "}Downloader gets it, the same way it was first put on this TV.</p>
-			<ol>
-				<li>Press <strong>Home</strong> on the remote and open <strong>Downloader</strong>.</li>
-				<li>Type the code <strong>{FIRE_TV_CODE}</strong> and choose <strong>Go</strong>.</li>
-				<li>Choose <strong>Install</strong>, then <strong>Open</strong>.</li>
-			</ol>
-			<p>Profiles, Continue Watching and everything else on this TV stay as they are.</p>
+			{@render withDownloader()}
+			<p>Profiles, Continue watching and everything else on this TV stay as they are.</p>
 			<div class="row">
 				<button type="button" bind:this={downloaderButton} onclick={later}>OK</button>
 			</div>

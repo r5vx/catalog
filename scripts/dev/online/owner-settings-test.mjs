@@ -11,12 +11,12 @@ globalThis.ownerTest = { settings };
 const stubs = new Map([
 	[new URL('settings.ts', lib).href, 'export const readSettings = () => ownerTest.settings; export const updateSettings = (patch) => Object.assign(ownerTest.settings, patch);'],
 	[new URL('sources/addons.ts', lib).href, "export const savedAddons = () => [{base:'https://test-addon.invalid/private-config',name:'Fixture',key:'test'}];"],
-	[new URL('online.ts', lib).href, 'export const cloud = () => { throw Error("unexpected cloud request"); };']
+	[new URL('online.ts', lib).href, 'export const cloud = () => { throw Error("unexpected cloud request"); }; export const reportProblem = () => {};']
 ]);
 registerHooks({
 	resolve(id, ctx, next) {
 		if (id.startsWith('$lib/server/')) return { shortCircuit: true, url: new URL(id.slice(12) + '.ts', lib).href };
-		if (id.startsWith('./') && !id.includes('.', 2) && ctx.parentURL?.endsWith('.ts')) id += '.ts';
+		if (/^\.\.?\//.test(id) && !/\.\w+$/.test(id) && ctx.parentURL?.endsWith('.ts')) id += '.ts';
 		return next(id, ctx);
 	},
 	load(url, ctx, next) {
@@ -53,7 +53,7 @@ globalThis.fetch = async url => {
 	assert.ok(!String(url).includes('private-config'));
 	if (String(url).includes('test-addon.invalid')) return new Response(null, {status:403});
 	if (String(url).includes('nyaa.si')) throw Error('offline');
-	return new Response(null, {status:200});
+	return Response.json({}); // (A blank answer would send AniPM's check on to its backup addresses.)
 };
 const check = async () => (await health.POST({cookies:owner})).json();
 const [one, two] = await Promise.all([check(),check()]);

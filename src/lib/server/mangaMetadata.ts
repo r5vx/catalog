@@ -1,5 +1,6 @@
 import { mangaKinds, mangaStatuses, mangaTitleKey, type MangaExternalLink, type MangaMetadata, type MangaRelatedCard } from '../manga';
-import { anilistResting, anilistSaidWait } from './metadata/anilistNodes';
+import { kept, remembered } from './kept';
+import { askAniList } from './metadata/anilistNodes';
 import { plainText } from './metadata/types';
 import { pickHomeBackdrop, type TmdbBackdrop, type TmdbLogo } from '../homeBackdrop';
 import { hasTmdbKey, tmdbGet } from './metadata/tmdb';
@@ -246,47 +247,6 @@ async function mangaDexRows(path: 'manga' | 'cover', params: URLSearchParams) {
 	return (await response.json()).data;
 }
 
-const cache = new Map<string, { until: number; job: Promise<any> }>();
-/**
- * `patient`: when AniList says too many were asked, waits as long as it wants and asks once more.
- * Never for a search: every letter typed is one, so they use up AniList's 30 a minute by
- * themselves, and Browse then waited up to 4.5 s for its films too (4.15.0 to 2026-12-13).
- */
-function query<T>(body: string, variables: Record<string, unknown> = {}, patient = true): Promise<T | null> {
-	const key = JSON.stringify([body, variables]);
-	const hit = cache.get(key);
-	if (hit && hit.until > Date.now()) return hit.job;
-	const runOnce = async (attempt: number): Promise<T | null> => {
-		if (anilistResting()) return null;
-		const response = await fetch('https://graphql.anilist.co', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-			body: JSON.stringify({ query: body, variables }),
-			signal: AbortSignal.timeout(6000)
-		});
-		if (response.status === 429) {
-			if (patient && attempt === 0) {
-				const retrySec = Number(response.headers.get('retry-after')) || 2;
-				await new Promise((r) => setTimeout(r, Math.min(4500, Math.max(1500, retrySec * 1000))));
-				return runOnce(1);
-			}
-			anilistSaidWait(response);
-			throw Error('AniList HTTP 429');
-		}
-		if (!response.ok) throw Error(`AniList HTTP ${response.status}`);
-		const { data } = await response.json();
-		if (!data) throw Error('AniList results unavailable');
-		return data as T;
-	};
-	const job = runOnce(0).catch(() => {
-		cache.delete(key);
-		return null;
-	});
-	if (cache.size >= 160) cache.delete(cache.keys().next().value!);
-	cache.set(key, { until: Date.now() + 30 * 60_000, job });
-	return job;
-}
-
 const rows = (page?: { media: Record<string, any>[] }) => {
 	const entries = page?.media.filter(row => !row.isAdult) ?? [];
 	const jobs = new Map(entries.slice().sort((a, b) => Number(!!a.title.english) - Number(!!b.title.english))
@@ -301,9 +261,6 @@ const withCatalogCovers = (item: MangaMetadata): MangaMetadata =>
 const pageFields = `pageInfo { hasNextPage } media(type: MANGA, isAdult: false`;
 type MediaPage = { media: Record<string, any>[]; pageInfo: { hasNextPage: boolean } };
 
-const featuredKey = 'manga-featured-v1';
-let refreshingFeatured: Promise<MangaMetadata[]> | undefined;
-
 /**
  * Home's manga row: what's read most right now, of what at least 10,000 people have on their AniList
  * (a brand-new one with 1,700 readers stood between One Piece and Omniscient Reader).
@@ -312,29 +269,15 @@ let refreshingFeatured: Promise<MangaMetadata[]> | undefined;
  * hour old, as Browse's first page is: after every start Home waited for AniList, then MangaDex,
  * then the covers, one after another (0.7 s, or 2.2 s on the first start of a day).
  */
-export function featuredManga(): Promise<MangaMetadata[]> {
-	const saved = getOrderCache(featuredKey);
-	const kept = saved?.value as MangaMetadata[] | undefined;
-	if (!saved || Date.now() - saved.at >= 30 * 60_000) {
-		refreshingFeatured ??= fetchFeatured()
-			.then((items) => {
-				if (items.length) saveOrderCache(featuredKey, items, Date.now());
-				return items;
-			})
-			.catch(() => [])
-			.finally(() => { refreshingFeatured = undefined; });
-	}
-	return kept?.length ? Promise.resolve(kept.map(withCatalogCovers)) : refreshingFeatured!;
-}
-
-async function fetchFeatured(): Promise<MangaMetadata[]> {
-	const result = await query<{ trending: MediaPage }>(`{
-		trending: Page(perPage: 24) { ${pageFields}, popularity_greater: 10000, sort: TRENDING_DESC) { ${fields}
-			relations { edges { relationType node { id type title { english romaji } startDate { year } } } }
-		} }
-	}`);
-	return rows(result?.trending);
-}
+export const featuredManga = (): Promise<MangaMetadata[]> =>
+	kept('manga-featured-v1', 0.5, async () => {
+		const answer = await askAniList<{ trending: MediaPage }>(`{
+			trending: Page(perPage: 24) { ${pageFields}, popularity_greater: 10000, sort: TRENDING_DESC) { ${fields}
+				relations { edges { relationType node { id type title { english romaji } startDate { year } } } }
+			} }
+		}`);
+		return answer && rows(answer.trending);
+	}, (items) => items.length > 0, { behind: Infinity }).then((items) => (items ?? []).map(withCatalogCovers));
 
 const order: Record<string, string> = { popular: 'POPULARITY_DESC', trending: 'TRENDING_DESC', latest: 'START_DATE_DESC', newest: 'START_DATE_DESC', oldest: 'START_DATE', title: 'TITLE_ENGLISH', rating: 'SCORE_DESC' };
 type MangaFilterPage = { results: MangaMetadata[]; next: boolean };
@@ -343,22 +286,20 @@ type MangaFilters = {
 	tags?: string[]; excludeTags?: string[];
 	kind: string; status: string; yearFrom: number; yearTo: number; sort: string; page: number; adult?: boolean;
 };
-const defaultBrowseKey = 'manga-browse-trending-v1';
-let refreshingDefault: Promise<MangaFilterPage | null> | undefined;
+/** Pages already asked for, half an hour long. */
+const mangaPage = remembered(async (filters) => {
+	const page = await fetchMangaPage(JSON.parse(filters));
+	if (!page) throw new Error();
+	return page;
+}, 30 * 60_000);
 
 export function filteredManga(filters: MangaFilters): Promise<MangaFilterPage | null> {
 	const { query, genre, genres, excludeGenres, tags, excludeTags, kind, status, yearFrom, yearTo, sort, page, adult } = filters;
 	const hasExtra = Boolean(genres?.length || excludeGenres?.length || tags?.length || excludeTags?.length);
-	if (page !== 1 || query || genre || hasExtra || kind || status || yearFrom || yearTo || adult || (sort && sort !== 'trending')) return fetchMangaPage(filters);
-	const saved = getOrderCache(defaultBrowseKey);
-	const cached = saved?.value as MangaFilterPage | undefined;
-	if (!saved || Date.now() - saved.at >= 30 * 60_000) {
-		refreshingDefault ??= fetchMangaPage(filters).then(result => {
-			if (result?.results.length) saveOrderCache(defaultBrowseKey, result, Date.now());
-			return result;
-		}).finally(() => { refreshingDefault = undefined; });
-	}
-	return cached ? Promise.resolve({ ...cached, results: cached.results.map(withCatalogCovers) }) : refreshingDefault!;
+	if (page !== 1 || query || genre || hasExtra || kind || status || yearFrom || yearTo || adult || (sort && sort !== 'trending'))
+		return mangaPage(JSON.stringify(filters)).catch(() => null);
+	return kept('manga-browse-trending-v1', 0.5, () => fetchMangaPage(filters), (found) => found.results.length > 0, { behind: Infinity })
+		.then((found) => found && { ...found, results: found.results.map(withCatalogCovers) });
 }
 
 async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | null> {
@@ -399,7 +340,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 			.catch(() => [] as number[])
 		: Promise.resolve([] as number[]);
 	const [result, mdIds] = await Promise.all([
-		query<{ Page: MediaPage }>(`query($search: String, $genreIn: [String], $genreNotIn: [String], $kind: CountryCode, $tagIn: [String], $tagNotIn: [String], $status: MediaStatus, $sort: [MediaSort], $page: Int, $after: FuzzyDateInt, $before: FuzzyDateInt) {
+		askAniList<{ Page: MediaPage }>(`query($search: String, $genreIn: [String], $genreNotIn: [String], $kind: CountryCode, $tagIn: [String], $tagNotIn: [String], $status: MediaStatus, $sort: [MediaSort], $page: Int, $after: FuzzyDateInt, $before: FuzzyDateInt) {
 		Page(page: $page, perPage: 50) {
 			pageInfo { hasNextPage } media(type: MANGA${adultClause}${minTagRank}, search: $search, genre_in: $genreIn, genre_not_in: $genreNotIn, countryOfOrigin: $kind, tag_in: $tagIn, tag_not_in: $tagNotIn, status: $status, startDate_greater: $after, startDate_lesser: $before, sort: $sort) { ${fields} }
 		}
@@ -411,7 +352,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 		tagNotIn: tagNotIn.length ? tagNotIn : undefined,
 		status: status || undefined,
 		sort: sortList,
-		after, before, page }, !search),
+		after, before, page }, { ms: 6000 }),
 		mdBoostJob
 	]);
 	if (!result?.Page) return null;
@@ -420,7 +361,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 		const have = new Set(entries.map(r => r.id));
 		const missing = [...new Set(mdIds)].filter(id => !have.has(id)).slice(0, 8);
 		if (missing.length) {
-			const boosted = await query<{ Page: MediaPage }>(`query($ids: [Int], $genreNotIn: [String], $kind: CountryCode, $status: MediaStatus) {
+			const boosted = await askAniList<{ Page: MediaPage }>(`query($ids: [Int], $genreNotIn: [String], $kind: CountryCode, $status: MediaStatus) {
 				Page(page: 1, perPage: 10) {
 					media(type: MANGA, id_in: $ids${adultClause}, genre_not_in: $genreNotIn, countryOfOrigin: $kind, status: $status, sort: POPULARITY_DESC) { ${fields} }
 				}
@@ -429,7 +370,7 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 				genreNotIn: genreNotIn.length ? genreNotIn : undefined,
 				kind: kind === 'webtoon' ? undefined : kind || undefined,
 				status: status || undefined
-			}, !search).catch(() => null);
+			}, { ms: 6000 });
 			const extraRows = (boosted?.Page?.media ?? []).filter(r => adult || !r.isAdult);
 			if (extraRows.length) {
 				const byOrder = new Map(mdIds.map((id, i) => [id, i]));
@@ -458,40 +399,20 @@ async function fetchMangaPage(filters: MangaFilters): Promise<MangaFilterPage | 
 
 export type AnimeMangaLink = { id: number; title: string; year?: number };
 
-export async function mangaForAnime(title: string, anilistId?: number): Promise<AnimeMangaLink | null> {
-	const cacheKey = `anime-manga-v1|${anilistId ?? ''}|${mangaTitleKey(title)}`;
-	const saved = getOrderCache(cacheKey);
-	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) return saved.value as AnimeMangaLink | null;
-	try {
-		const query = anilistId
-			? `query ($id: Int) { Media(id: $id, type: ANIME) { relations { edges { relationType node { id type format title { english romaji } startDate { year } } } } } }`
-			: `query ($search: String) { Media(search: $search, type: ANIME) { relations { edges { relationType node { id type format title { english romaji } startDate { year } } } } } }`;
-		const variables = anilistId ? { id: anilistId } : { search: title };
-		const response = await fetch('https://graphql.anilist.co', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json', accept: 'application/json' },
-			body: JSON.stringify({ query, variables }),
-			signal: AbortSignal.timeout(5000)
-		});
-		if (!response.ok) return null;
-		const data = await response.json();
-		const edges = (data?.data?.Media?.relations?.edges ?? []) as {
-			relationType?: string;
-			node?: { id?: number; type?: string; format?: string; title?: { english?: string; romaji?: string }; startDate?: { year?: number } };
-		}[];
-		const pick =
-			edges.find((e) => e.relationType === 'SOURCE' && e.node?.type === 'MANGA' && e.node?.format !== 'NOVEL') ??
-			edges.find((e) => e.relationType === 'ADAPTATION' && e.node?.type === 'MANGA' && e.node?.format !== 'NOVEL');
-		const node = pick?.node;
-		const found: AnimeMangaLink | null = node?.id
-			? { id: node.id, title: node.title?.english || node.title?.romaji || title, year: node.startDate?.year ?? undefined }
-			: null;
-		saveOrderCache(cacheKey, found, Date.now());
-		return found;
-	} catch {
-		return null;
-	}
-}
+/** The manga an anime was made from (or has), for its page. Kept a day, also when there's none. */
+export const mangaForAnime = (title: string, anilistId?: number): Promise<AnimeMangaLink | null> =>
+	kept<{ manga: AnimeMangaLink | null }>(`anime-manga2|${anilistId ?? mangaTitleKey(title)}`, 24, async () => {
+		type Edge = { relationType?: string; node?: { id: number; type?: string; format?: string; title?: { english?: string; romaji?: string }; startDate?: { year?: number } } };
+		const answer = await askAniList<{ Media: { relations?: { edges?: Edge[] } } | null }>(
+			'query ($id: Int, $search: String) { Media(id: $id, search: $search, type: ANIME) { relations { edges { relationType node { id type format title { english romaji } startDate { year } } } } } }',
+			anilistId ? { id: anilistId } : { search: title },
+			{ ms: 5000 }
+		);
+		if (!answer) return null;
+		const its = (relation: string) => answer.Media?.relations?.edges?.find((edge) => edge.relationType === relation && edge.node?.type === 'MANGA' && edge.node.format !== 'NOVEL')?.node;
+		const node = its('SOURCE') ?? its('ADAPTATION');
+		return { manga: node ? { id: node.id, title: node.title?.english || node.title?.romaji || title, year: node.startDate?.year ?? undefined } : null };
+	}).then((found) => found?.manga ?? null);
 
 function parseWikiChapters(text: string, titles: Record<string, string>) {
 	const cleanTitle = (s: string) => s.replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, '$1').replace(/''+/g, '').trim();
@@ -621,81 +542,90 @@ export async function mangaChapterTitles(title: string, year?: number): Promise<
 	return titles;
 }
 
-async function withFranchiseRelated(item: MangaMetadata): Promise<MangaMetadata> {
+/** Other manga with this one's name in theirs (one-shots, spin-offs) that AniList doesn't link to it: for its Related tab. Kept a week. */
+export async function mangaFranchise(item: MangaMetadata): Promise<MangaRelatedCard[]> {
 	const core = mangaTitleKey(item.title);
-	if (core.length < 4) return item;
-	const extra = await query<{ Page: MediaPage }>(`query($search: String!) {
-		Page(perPage: 10) {
-			media(type: MANGA, search: $search, sort: POPULARITY_DESC, isAdult: false) {
-				id format countryOfOrigin title { english romaji } startDate { year } coverImage { large extraLarge }
+	if (core.length < 4) return [];
+	const found = await kept<MangaRelatedCard[]>(`manga-franchise1|${item.id}`, 7 * 24, async () => {
+		const answer = await askAniList<{ Page: MediaPage }>(`query($search: String!) {
+			Page(perPage: 10) {
+				media(type: MANGA, search: $search, sort: POPULARITY_DESC, isAdult: false) {
+					id format countryOfOrigin title { english romaji } startDate { year } coverImage { large extraLarge }
+				}
 			}
-		}
-	}`, { search: item.title }).catch(() => null);
-	const list = extra?.Page?.media ?? [];
-	if (!list.length) return item;
-	const merged = [...(item.related ?? [])];
-	const seen = new Set<number>([item.id, ...merged.map((r) => r.id)]);
-	for (const n of list) {
-		if (!n?.id || n.format === 'NOVEL' || seen.has(n.id)) continue;
-		const t = n.title?.english || n.title?.romaji;
-		if (!t) continue;
-		const key = mangaTitleKey(t);
-		if (!key.includes(core)) continue;
-		seen.add(n.id);
-		merged.push({
-			id: n.id,
-			title: t,
-			year: n.startDate?.year ?? undefined,
-			cover: n.coverImage?.extraLarge ?? n.coverImage?.large ?? undefined,
-			kind: mangaKinds[n.countryOfOrigin as keyof typeof mangaKinds],
-			relation: n.format === 'ONE_SHOT' ? 'One-shot' : 'Spin-off'
+		}`, { search: item.title }, { ms: 6000 });
+		return answer && answer.Page.media.flatMap((n): MangaRelatedCard[] => {
+			const title = n.title?.english || n.title?.romaji;
+			if (n.format === 'NOVEL' || !title || !mangaTitleKey(title).includes(core)) return [];
+			return [{
+				id: n.id,
+				title,
+				year: n.startDate?.year ?? undefined,
+				cover: n.coverImage?.extraLarge ?? n.coverImage?.large ?? undefined,
+				kind: mangaKinds[n.countryOfOrigin as keyof typeof mangaKinds],
+				relation: n.format === 'ONE_SHOT' ? 'One-shot' : 'Spin-off'
+			}];
 		});
-	}
-	return merged.length ? { ...item, related: merged } : item;
+	});
+	const there = new Set([item.id, ...(item.related ?? []).map((card) => card.id)]);
+	return (found ?? []).filter((card) => !there.has(card.id));
 }
 
-/** Instant synchronous read of cached manga metadata (triggers background refresh if missing/stale). */
-export function cachedMangaMetadata(title: string, year?: number, id?: number): MangaMetadata | null {
-	const cacheKey = `manga-meta-v3|${id ?? ''}|${mangaTitleKey(title)}|${year ?? ''}`;
-	const saved = getOrderCache(cacheKey);
-	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) {
-		const item = saved.value as MangaMetadata | null;
-		return item ? withCatalogCovers(item) : null;
+/**
+ * A manga by its number on AniList. Everything wanted at the same moment goes in one question, fifty at a
+ * time: a library's manga were two questions each, once a day, and AniList takes thirty a minute.
+ * undefined: no answer. null: AniList has no such number.
+ */
+type Batch = { ids: Set<number>; answer: Promise<Map<number, MangaMetadata> | null> };
+let batch: Batch | null = null;
+async function byNumber(id: number): Promise<MangaMetadata | null | undefined> {
+	if (!batch || batch.ids.size >= 50) {
+		const ids = new Set<number>();
+		const own: Batch = {
+			ids,
+			answer: new Promise((go) => setImmediate(go)).then(async () => {
+				if (batch === own) batch = null;
+				const answer = await askAniList<{ Page: MediaPage }>(`query($ids: [Int]) {
+					Page(perPage: 50) { media(type: MANGA, id_in: $ids) { ${fields} ${details} } }
+				}`, { ids: [...ids] }, { patient: true });
+				return answer && new Map(await Promise.all(answer.Page.media.map(async (row) => [row.id as number, await metadata(row, true)] as const)));
+			})
+		};
+		batch = own;
 	}
-	void mangaMetadata(title, year, id).catch(() => null);
-	return (saved?.value as MangaMetadata | null) ?? null;
+	batch.ids.add(id);
+	const found = await batch.answer;
+	return found ? (found.get(id) ?? null) : undefined;
 }
 
-export async function mangaMetadata(title: string, year?: number, id?: number) {
-	const cacheKey = `manga-meta-v3|${id ?? ''}|${mangaTitleKey(title)}|${year ?? ''}`;
-	const saved = getOrderCache(cacheKey);
-	if (saved && Date.now() - saved.at < 24 * 60 * 60_000) {
-		const item = saved.value as MangaMetadata | null;
-		return item ? withCatalogCovers(item) : null;
-	}
-	if (id) {
-		const result = await query<{ Media: Record<string, any> }>(`query($id: Int!) {
-			Media(type: MANGA, id: $id) { ${fields} ${details} }
-		}`, { id });
-		if (result?.Media) {
-			const found = await metadata(result.Media, true);
-			const enriched = await withFranchiseRelated(found);
-			saveOrderCache(cacheKey, enriched, Date.now());
-			return enriched;
-		}
-	}
-	const result = await query<{ Page: MediaPage }>(`query($title: String!) {
+/** The same by name (and year, or the year beside it: the sites don't always agree). */
+async function byName(title: string, year?: number): Promise<MangaMetadata | null | undefined> {
+	const answer = await askAniList<{ Page: MediaPage }>(`query($title: String!) {
 		Page(perPage: 8) { media(type: MANGA, search: $title, sort: POPULARITY_DESC, isAdult: false) { ${fields} ${details} } }
-	}`, { title });
-	const exact = (await rows(result?.Page)).filter(item => item.names.some(name => mangaTitleKey(name) === mangaTitleKey(title)));
-	const match = (year ? exact.find(item => item.year === year) : exact[0]) ?? null;
-	if (match) {
-		const enriched = await withFranchiseRelated(match);
-		saveOrderCache(cacheKey, enriched, Date.now());
-		return enriched;
-	}
-	return null;
+	}`, { title }, { ms: 6000, patient: true });
+	if (!answer) return undefined;
+	const named = (await rows(answer.Page)).filter((item) => item.names.some((name) => mangaTitleKey(name) === mangaTitleKey(title)));
+	if (!year) return named[0] ?? null;
+	return named.find((item) => item.year === year) ?? named.find((item) => item.year && Math.abs(item.year - year) === 1) ?? null;
 }
+
+/** What AniList knows of a manga, kept a day (that it has none, too). When it doesn't answer, what was kept before stays. */
+function detailsOf(title: string, year: number | undefined, id: number | undefined, behind: number): Promise<MangaMetadata | null> {
+	const key = `manga-meta-v4|${id ?? `${mangaTitleKey(title)}|${year ?? ''}`}`;
+	return kept<{ manga: MangaMetadata | null }>(key, 24, async () => {
+		const number = id ?? (getOrderCache(key)?.value as { manga: MangaMetadata | null } | undefined)?.manga?.id;
+		let manga = number ? await byNumber(number) : null;
+		if (manga === null) manga = await byName(title, year);
+		return manga === undefined ? null : { manga };
+	}, undefined, { behind }).then((found) => found?.manga ?? null);
+}
+
+/** For its own page, or to find it on the reading sites: up to a week old, and then asked for again behind it. */
+export const mangaMetadata = (title: string, year?: number, id?: number) => detailsOf(title, year, id, 7 * 24);
+
+/** For a list (the library, Continue reading): what was kept at once, however old, and asked for again behind it; one never asked for is waited for half a second at most. */
+export const mangaDetailsSoon = (title: string, year?: number, id?: number): Promise<MangaMetadata | null> =>
+	Promise.race([detailsOf(title, year, id, Infinity), new Promise<null>((done) => setTimeout(done, 450, null))]);
 
 export async function mangaHeroArt(item: MangaMetadata | null): Promise<{ backdrop: string | null; logo: string | null } | null> {
 	const anime = item?.anime;
@@ -733,8 +663,4 @@ export async function mangaHeroArt(item: MangaMetadata | null): Promise<{ backdr
 	};
 	saveOrderCache(cacheKey, art, Date.now());
 	return art;
-}
-
-export async function mangaLogo(item: MangaMetadata | null) {
-	return (await mangaHeroArt(item))?.logo ?? null;
 }

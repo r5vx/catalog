@@ -22,7 +22,7 @@ import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
 import { aniwaveFiles, aniwaveFilm, hianimeFilm, hianimeFiles, episodesBefore, allanimeCheckFiles, kaaFiles, kaaFilm, anipmFiles, anipmFilm, animesugeFiles, animesugeFilm, fanymeFiles, fanymeFilm, anidreamFiles, anidreamFilm } from './sources';
 import { checkVidrift, vidriftCopies } from './sources/vidrift';
-import { measureFilmAhead } from './copySharpness';
+import { measureAhead } from './copySharpness';
 import { expandedSeriesName } from '../release';
 import { animeggFilm, animeggSeriesFiles } from './sources/animegg';
 import { movyCopy, movyServers, movyShareKey, onMovy, type Wanted } from './sources/movy';
@@ -343,7 +343,7 @@ async function on7Movies(list: SourceCheck[], { key, lookup }: ReleaseCheck): Pr
 		const answer = what ? await checkVidrift(what) : 'skipped';
 		entry.state = answer === 'no answer' ? 'unanswered' : answer;
 		if (answer === 'yes' && what && onScreen(key)) {
-			measureFilmAhead('', undefined, vidriftCopies(what.type === 'tv' ? what : { ...what, season: 0, episode: 0 }));
+			measureAhead(vidriftCopies(what.type === 'tv' ? what : { ...what, season: 0, episode: 0 }));
 		}
 		return answer === 'yes';
 	} catch {
@@ -362,7 +362,7 @@ async function onMovyToo({ key, lookup }: ReleaseCheck, wanted: Wanted, alone: (
 	if (!has && what && sourceUnsure('Movy', what)) noteNoAnswer('Movy');
 	if (has && what && onScreen(key)) {
 		const full = what.type === 'tv' ? what : { ...what, season: 0, episode: 0 };
-		measureFilmAhead('', undefined, [movyCopy(full)]);
+		measureAhead([movyCopy(full)]);
 		if (alone()) void movyServers(movyShareKey(full), '', true).catch(() => {});
 	}
 	return has;
@@ -387,7 +387,7 @@ async function onVidfastToo({ key, lookup }: ReleaseCheck, wanted: () => boolean
 	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
 	checkedEpisode.set(key, full);
 	const found = await vidfastStream(vidfastShareKey(full));
-	if (found && onScreen(key)) measureFilmAhead('', undefined, confirmedVidfast(full));
+	if (found && onScreen(key)) measureAhead(confirmedVidfast(full));
 	return Boolean(found);
 }
 
@@ -413,7 +413,7 @@ async function onRiveToo(list: SourceCheck[], { key, lookup }: ReleaseCheck): Pr
 		const { state, reason } = await checkRive(full);
 		entry.state = state === 'no answer' ? 'unanswered' : state;
 		entry.reason = reason;
-		if (state === 'yes' && onScreen(key)) measureFilmAhead('', undefined, confirmedRive(full));
+		if (state === 'yes' && onScreen(key)) measureAhead(confirmedRive(full));
 		return state === 'yes';
 	} catch {
 		entry.state = 'unanswered';
@@ -434,7 +434,7 @@ async function onVixsrcToo({ key, lookup }: ReleaseCheck, wanted: () => boolean)
 	const full = { type: what.type, id: what.id, season: what.type === 'tv' ? 1 : 0, episode: what.type === 'tv' ? 1 : 0 };
 	checkedEpisodeVixsrc.set(key, full);
 	const found = await vixsrcStream(vixsrcShareKey(full));
-	if (found && onScreen(key)) measureFilmAhead('', undefined, confirmedVixsrc(full));
+	if (found && onScreen(key)) measureAhead(confirmedVixsrc(full));
 	return Boolean(found);
 }
 
@@ -461,7 +461,7 @@ async function onHydrahdToo(list: SourceCheck[], { key, lookup }: ReleaseCheck):
 		if (alfaMaintenance) entry.alfaMaintenance = true;
 		entry.state = url ? 'yes' : 'unanswered';
 		entry.reason = reason;
-		if (url && onScreen(key)) measureFilmAhead('', undefined, confirmedHydrahd(full));
+		if (url && onScreen(key)) measureAhead(confirmedHydrahd(full));
 		return Boolean(url);
 	} catch {
 		entry.state = 'unanswered';

@@ -1,73 +1,54 @@
 import { json } from '@sveltejs/kit';
-import { replayList } from '$lib/server/sources/replays';
-import { replayCondensedOnly, replayNotReady } from '$lib/server/replayAnswer';
-import { replayLine } from '$lib/live';
+import { replayDay, sportLabel, type ReplayCard } from '$lib/live';
+import { channelReplays, replayCondensedOnly, replayNotReady } from '$lib/server/replayAnswer';
+import { mergeReplayFeed, type FeedItem } from '$lib/server/sources/replayFeed';
+import { listedDay, replayList } from '$lib/server/sources/replays';
 import { videoListing } from '$lib/server/sources/videoListing';
-import { mergeReplayFeed, replayFeedPage, type FeedItem } from '$lib/server/sources/replayFeed.js';
 import type { RequestHandler } from './$types';
 
-/*
- * The official channels' replays (over 124,000, a 28 MB list) are loaded only when Replays asks
- * for them, or a moment after Live TV opens (`warmChannelReplays`): loaded with this route, they
- * held up Live TV's first page, schedule included, by about a second (2026-11-29).
- */
-const channelReplays = () => import('$lib/server/sources/publisherReplays');
-let warming = false;
-function warmChannelReplays() {
-	if (warming) return;
-	warming = true;
-	// (After the page's other asks are answered: making the list takes the server half a second.)
-	setTimeout(() => {
-		channelReplays()
-			.then((list) => list.publisherReplayFeed())
-			.catch(() => (warming = false));
-	}, 1500);
-}
+const PAGE = 24;
 
 /**
- * Replays of past games (sources/replays.ts), newest first: for Live TV's Replays. Ones known not
- * to play yet are left out (server/replayAnswer.ts).
+ * Live TV's Replays, newest first, a page at a time (?offset=): the sites' own (sources/replays.ts) and the official
+ * channels' (sources/publisherReplays.ts), by sport, esports game and search. Ones known not to play yet are left out
+ * (server/replayAnswer.ts), and every channel's is checked with YouTube before it's shown (owner, 2026-11-26: "why
+ * cant we just make sure they all work ourselves").
  */
 export const GET: RequestHandler = async ({ url }) => {
-	if (url.searchParams.get('publisher') === '1') return json(await (await channelReplays()).publisherReplayPage(url.searchParams));
-	if (url.searchParams.get('feed') === '1') {
-		const { publisherReplayFeed } = await channelReplays();
-		const recent: FeedItem[] = (await replayList().catch(() => []))
-			.filter((replay) => !replayNotReady(replay.id))
-			.map((replay) => {
-				const item = { ...replay, condensed: replayCondensedOnly(replay.id) };
-				return {
-					from: 'recent',
-					id: item.id,
-					sport: item.sport,
-					title: item.title,
-					line: replayLine(item),
-					date: item.date,
-					poster: item.poster,
-					condensed: item.condensed,
-					channel: item.league
-				};
-			});
-		const filtered = mergeReplayFeed(recent, publisherReplayFeed(), {
-			sports: (url.searchParams.get('sports') || '').split(','),
-			sport: url.searchParams.get('sport') || 'all',
-			game: url.searchParams.get('game') || '',
-			q: url.searchParams.get('q') || ''
+	const { channelReplayFeed, videoPicture } = await channelReplays();
+	const recent = (await replayList().catch(() => []))
+		.filter((replay) => !replayNotReady(replay.id))
+		.map((replay): FeedItem => {
+			const condensed = replayCondensedOnly(replay.id);
+			return {
+				from: 'recent',
+				id: replay.id,
+				sport: replay.sport,
+				kind: replay.league || sportLabel(replay.sport),
+				title: replay.title,
+				line: [condensed ? `Condensed, ${condensed} min` : '', replayDay(replay.date)].filter(Boolean).join(' · '),
+				date: listedDay(replay),
+				poster: replay.poster,
+				channel: replay.league
+			};
 		});
-		const pageSize = 24;
-		let offset = Math.min(filtered.items.length, Math.max(0, Math.trunc(Number(url.searchParams.get('offset'))) || 0));
-		const items: FeedItem[] = [];
-		for (let round = 0; round < 4 && offset < filtered.items.length && items.length < pageSize; round++) {
-			const { items: batch } = replayFeedPage(filtered.items, offset, pageSize - items.length);
-			offset += batch.length;
-			const listings = await Promise.all(batch.map((item) => item.from === 'channel' ? videoListing(item.id) : 'available'));
-			batch.forEach((item, index) => {
-				if (listings[index] !== 'unavailable') items.push(item);
-			});
+	const { items, counts, games } = mergeReplayFeed(recent, channelReplayFeed(), {
+		sports: (url.searchParams.get('sports') || '').split(','),
+		sport: url.searchParams.get('sport') || 'all',
+		game: url.searchParams.get('game') || '',
+		q: url.searchParams.get('q') || ''
+	});
+	let offset = Math.min(items.length, Math.max(0, Math.trunc(Number(url.searchParams.get('offset'))) || 0));
+	const page: ReplayCard[] = [];
+	// (At most four rounds of asking, so a run of removed videos can't hold the page up.)
+	for (let round = 0; round < 4 && offset < items.length && page.length < PAGE; round++) {
+		const batch = items.slice(offset, offset + PAGE - page.length);
+		offset += batch.length;
+		const plays = await Promise.all(batch.map(async (item) => item.from === 'recent' || (await videoListing(item.id)) !== 'unavailable'));
+		for (const [i, { from, id, sport, kind, title, line, poster, channel }] of batch.entries()) {
+			if (!plays[i]) continue;
+			page.push({ sport, kind, title, line, channel, ...(from === 'recent' ? { id, poster } : { id: `channel:${id}`, poster: videoPicture(id) }) });
 		}
-		return json({ items, counts: filtered.counts, games: filtered.games, next: offset < filtered.items.length ? offset : null });
 	}
-	warmChannelReplays();
-	const replays = (await replayList().catch(() => [])).filter((r) => !replayNotReady(r.id));
-	return json({ replays: replays.map(({ page: _page, ...replay }) => ({ ...replay, condensed: replayCondensedOnly(replay.id) })) });
+	return json({ items: page, counts, games, next: offset < items.length ? offset : null });
 };

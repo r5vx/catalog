@@ -10,6 +10,7 @@
  * Give it a way to read bytes (`Reader`) and to tell whether bytes are there yet.
  */
 import { inflateSync } from 'node:zlib';
+import { toSrt } from '$lib/subtitleFormats';
 
 /** The bytes from `start` up to (not including) `end`. */
 export type Reader = (start: number, end: number) => Promise<Uint8Array>;
@@ -402,11 +403,8 @@ export function subtitleFile(track: MkvTrack, lines: SubLine[]): { text: string;
 			: `${head}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`;
 		return { text: `${withEvents}\n${events.join('\n')}\n`, ext: 'ass' };
 	}
-	const srt = mine
-		.sort((a, b) => a.start - b.start)
-		.map((l, i) => `${i + 1}\n${srtTime(l.start)} --> ${srtTime(l.end)}\n${l.data.replace(/\r/g, '').trim()}\n`)
-		.join('\n');
-	return { text: srt, ext: 'srt' };
+	const inOrder = mine.sort((a, b) => a.start - b.start);
+	return { text: toSrt(inOrder.map(({ start, end, data }) => ({ start, end, text: data.replace(/\r/g, '').trim() }))), ext: 'srt' };
 }
 
 /** Text tracks the player can show (not picture-based ones like PGS or VobSub). */
@@ -419,12 +417,4 @@ function assTime(s: number) {
 	const m = Math.floor(cs / 6000) % 60;
 	const sec = Math.floor(cs / 100) % 60;
 	return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
-}
-
-function srtTime(s: number) {
-	const ms = Math.max(0, Math.round(s * 1000));
-	const h = Math.floor(ms / 3600000);
-	const m = Math.floor(ms / 60000) % 60;
-	const sec = Math.floor(ms / 1000) % 60;
-	return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
 }

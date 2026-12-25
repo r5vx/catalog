@@ -15,12 +15,19 @@ import { existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { lowTrust } from './folder-trust.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const exe = join(root, 'dist-app', 'win-unpacked', 'Catalog.exe');
 
 const run = (command, args) =>
 	spawnSync(command, args, { cwd: root, stdio: 'inherit', shell: true });
+
+const problem = lowTrust(root);
+if (problem) {
+	console.error(problem);
+	process.exit(1);
+}
 
 // The web build loads the server code, which opens the library and adds any new columns.
 // Give it a throwaway library so building never touches the real one.
@@ -57,4 +64,5 @@ if (run('node', ['scripts/set-exe-icon.mjs']).status !== 0) {
 	process.exit(1);
 }
 
-console.log('\nDone. Open Catalog from your desktop shortcut.');
+console.log(`\nDone: ${exe}
+It uses your real library, so close the installed Catalog first. Delete dist-app when you've finished testing.`);

@@ -9,7 +9,7 @@
 	 */
 	import { onMount, untrack } from 'svelte';
 	import StarRating from '$lib/StarRating.svelte';
-	import { STATUSES } from '$lib/constants';
+	import { statusesFor } from '$lib/constants';
 	import ProgressPicker from '$lib/ProgressPicker.svelte';
 	import SelectMenu from '$lib/SelectMenu.svelte';
 
@@ -37,12 +37,10 @@
 
 	// Seeded once: a refresh of the page under it doesn't undo a click.
 	const start = untrack(() => entry);
-	let rating = $state(start.rating);
-	let status = $state(start.status);
-	let favorite = $state(Boolean(start.favorite));
-	let rewatches = $state(start.rewatches ?? 0);
-	let lastSeason = $state(start.lastSeason);
-	let lastEpisode = $state(start.lastEpisode);
+	const { rating, status, favorite, rewatches, lastSeason, lastEpisode } = start;
+	/** As they're saved, and as they're shown: a click shows at once. */
+	const kept = { rating, status, favorite, rewatches, lastSeason, lastEpisode };
+	let now = $state({ ...kept });
 	let seasons = $state<{ season: number; episodes: number }[] | null>(null);
 	/** Asked yet (until then, no boxes that turn into dropdowns a second later). */
 	let seasonsAsked = $state(false);
@@ -50,6 +48,7 @@
 	/** "Saved" or "Couldn't save", for a moment. */
 	let said = $state('');
 	let sayTimer: ReturnType<typeof setTimeout> | undefined;
+	let waiting = 0;
 
 	onMount(() => {
 		if (!series) return;
@@ -60,52 +59,49 @@
 			.finally(() => (seasonsAsked = true));
 	});
 
-	async function save(fields: Fields) {
-		clearTimeout(sayTimer);
-		try {
-			const resp = await fetch('/api/entries', {
-				method: 'PATCH',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id: start.id, action: 'set', fields })
-			});
-			if (!resp.ok) throw new Error();
-			// (Watching / Completed date it, so those dates are passed on too.)
-			const { startedOn, finishedOn, marked, rewatches: count, rewatchDates } = (await resp.json()) as Fields;
-			if (count !== undefined && fields.status === 'completed') rewatches = count;
+	async function save(fields: Fields, action = 'set') {
+		waiting++;
+		const answer = await fetch('/api/entries', {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: start.id, action, fields })
+		})
+			.then((response) => (response.ok ? (response.json() as Promise<Fields>) : null))
+			.catch(() => null);
+		waiting--;
+		if (answer) {
+			// (Completed dates it and ends a rewatch, which counts; one more rewatch makes it Completed: all of that comes back.)
+			const { status, rewatches, rewatchDates, startedOn = null, finishedOn = null, marked = 0 } = answer;
+			Object.assign(kept, fields, { status, rewatches });
 			said = marked ? `Saved · ${marked} episode${marked === 1 ? '' : 's'} marked watched` : 'Saved';
-			onsaved?.({ ...fields, rewatches: count, rewatchDates, startedOn: startedOn ?? null, finishedOn: finishedOn ?? null, marked: marked ?? 0 });
-		} catch {
-			said = "Couldn't save";
-		}
+			onsaved?.({ ...fields, status, rewatches, rewatchDates, startedOn, finishedOn, marked });
+		} else said = "Couldn't save";
+		// (With every click answered: one that didn't get there goes back to what's saved.)
+		if (!waiting) Object.assign(now, kept);
+		clearTimeout(sayTimer);
 		sayTimer = setTimeout(() => (said = ''), 1800);
 	}
 </script>
 
 <div class="quick">
 	<div class="line">
-		<StarRating bind:value={rating} onchange={(value) => save({ rating: value })} />
+		<StarRating bind:value={now.rating} onchange={(value) => save({ rating: value })} />
 		<button
 			type="button"
 			class="fav"
-			class:on={favorite}
-			aria-pressed={favorite}
-			title={favorite ? 'Favorite' : 'Mark as a favorite'}
-			onclick={() => {
-				favorite = !favorite;
-				save({ favorite });
-			}}
+			class:on={now.favorite}
+			aria-pressed={now.favorite}
+			title={now.favorite ? 'Favorite' : 'Mark as a favorite'}
+			onclick={() => save({ favorite: (now.favorite = !now.favorite) })}
 		>
-			<Icon name="heart" size={20} filled={favorite} />
+			<Icon name="heart" size={20} filled={now.favorite} />
 		</button>
 		<!-- One menu instead of seven buttons: the status takes a line, not a block. -->
 		<SelectMenu
 			ariaLabel="Status"
-			value={status}
-			options={STATUSES}
-			onchange={(next) => {
-				status = next as typeof status;
-				save({ status });
-			}}
+			value={now.status}
+			options={now.status === 'caught_up' ? statusesFor(false) : statusesFor(!series)}
+			onchange={(next) => save({ status: (now.status = next) })}
 		/>
 		{#if said}<span class="said" class:bad={!said.startsWith('Saved')} role="status">{said}</span>{/if}
 	</div>
@@ -114,37 +110,19 @@
 		{#if series && seasonsAsked}
 			<ProgressPicker
 				{seasons}
-				bind:season={lastSeason}
-				bind:episode={lastEpisode}
+				bind:season={now.lastSeason}
+				bind:episode={now.lastEpisode}
 				onchange={(season, episode) => save({ lastSeason: season, lastEpisode: episode })}
 			/>
 		{/if}
-		<div class="times">
-			<span>Watched</span>
-			<button
-				type="button"
-				class="step"
-				aria-label="One time fewer"
-				disabled={rewatches <= 0}
-				onclick={() => {
-					rewatches -= 1;
-					save({ rewatches });
-				}}>−</button
-			>
-			<span class="count tabular">{rewatches + 1}×</span>
-			<button
-				type="button"
-				class="step"
-				aria-label="One time more"
-				onclick={() => {
-					rewatches += 1;
-					if (!series && status === 'rewatching') {
-						status = 'completed';
-						save({ status, rewatches });
-					} else save({ rewatches });
-				}}>+</button
-			>
-		</div>
+		{#if now.status !== 'planned'}
+			<div class="times">
+				<span>Watched</span>
+				<button type="button" class="step" aria-label="One time fewer" disabled={now.rewatches <= 0} onclick={() => save({ rewatches: --now.rewatches })}>−</button>
+				<span class="count tabular">{now.rewatches + 1}×</span>
+				<button type="button" class="step" aria-label="One time more" onclick={() => save({ rewatches: ++now.rewatches }, 'rewatch')}>+</button>
+			</div>
+		{/if}
 	</div>
 </div>
 

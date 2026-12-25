@@ -6,7 +6,7 @@
 
 	/**
 	 * A profile theme song's player, in the look its owner picked (Edit profile → Profile theme
-	 * song), at a size. Shown in the profile header (src/routes/friends/[id]/+page.svelte, which
+	 * song), at a size. Shown in the profile header (src/routes/friends/[id]/Profile.svelte, which
 	 * does the playing) and, small and still, as each look's card in Edit profile (`preview`).
 	 *
 	 * Each look is built as the real object it's named after (owner, 2026-12-09: the cassette

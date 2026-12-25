@@ -22,11 +22,7 @@ import type { RequestHandler } from './$types';
  * DELETE ?serial=: forgets that Roku's password.
  */
 function fromComputer(request: Request, getClientAddress: () => string) {
-	let address = '';
-	try {
-		address = getClientAddress();
-	} catch {}
-	if (!onThisComputer(request.headers, address)) error(403, 'Only from the computer Catalog runs on');
+	if (!onThisComputer({ request, getClientAddress })) error(403, 'Only from the computer Catalog runs on');
 }
 
 const allowed = (address: string) => isHomeAddress(address) || (Boolean(process.env.CATALOG_ROKU_TEST_PORT) && address === '127.0.0.1');

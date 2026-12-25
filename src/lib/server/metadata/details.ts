@@ -1,4 +1,4 @@
-import { anilistSaidWait } from './anilistNodes';
+import { askAniList } from './anilistNodes';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import { keepAtMost } from '../keepAtMost';
 
@@ -264,26 +264,15 @@ export async function fetchKnownFor(sourceId: string) {
 		// here, and AniList stopped answering that way: every voice actor had nothing else). Then
 		// each show they worked on (`staffMedia`): a composer or director voices no one, so theirs
 		// listed nothing (Yuki Kajiura, 2026-11-24).
-		const response = await fetch('https://graphql.anilist.co', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				query: `query($id:Int){Staff(id:$id){characterMedia(sort:POPULARITY_DESC,perPage:50){edges{
-					characters{ name{ full } }
-					node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
-				}} staffMedia(sort:POPULARITY_DESC,perPage:50,type:ANIME){edges{
-					staffRole
-					node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
-				}}}}`,
-				variables: { id: Number(id) }
-			}),
-			signal: AbortSignal.timeout(15_000)
-		});
-		if (response.status === 429) anilistSaidWait(response);
-		if (!response.ok) return kept ? (kept.value as unknown[]) : [];
-
-		const staff = (await response.json())?.data?.Staff;
-		const edges = [...(staff?.characterMedia?.edges ?? []), ...(staff?.staffMedia?.edges ?? [])];
+		const staff = (await askAniList<{ Staff: Record<string, any> | null }>(`query($id:Int){Staff(id:$id){characterMedia(sort:POPULARITY_DESC,perPage:50){edges{
+			characters{ name{ full } }
+			node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
+		}} staffMedia(sort:POPULARITY_DESC,perPage:50,type:ANIME){edges{
+			staffRole
+			node{ id type title{ english romaji } startDate{ year } coverImage{ large extraLarge } averageScore popularity }
+		}}}}`, { id: Number(id) }, { ms: 15_000 }))?.Staff;
+		if (!staff) return kept ? (kept.value as unknown[]) : [];
+		const edges = [...(staff.characterMedia?.edges ?? []), ...(staff.staffMedia?.edges ?? [])];
 		// Two characters in one show come as two answers: one card, both names.
 		const byShow = new Map<number, Record<string, any>>();
 		for (const edge of edges as Record<string, any>[]) {
@@ -473,8 +462,8 @@ function airedEpisodes(data: Record<string, any>): number | null {
 const cinemaOnly = (homeFrom: string | null) => (homeFrom === null ? {} : { inCinemas: true, homeFrom });
 
 async function fromAniList(id: string): Promise<TitleDetails> {
-	const body = JSON.stringify({
-		query: `query($id:Int){Media(id:$id,type:ANIME){
+	// (A title's own page is worth a short wait: it has nothing else to show.)
+	const media = (await askAniList<{ Media: Record<string, any> | null }>(`query($id:Int){Media(id:$id,type:ANIME){
 			title{ english romaji native }
 			description
 			startDate{ year }
@@ -496,24 +485,7 @@ async function fromAniList(id: string): Promise<TitleDetails> {
 					voiceActors(language:JAPANESE){ id name{ full } image{ medium } }
 				}
 			}
-		}}`,
-		variables: { id: Number(id) }
-	});
-	const opts = () => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
-
-	let response = await fetch('https://graphql.anilist.co', opts());
-
-	// A title's own page is worth one short wait; the rest of the app is told to back off.
-	if (response.status === 429) {
-		anilistSaidWait(response);
-		const wait = Number(response.headers.get('Retry-After') ?? '2');
-		await new Promise((r) => setTimeout(r, Math.min(wait, 4) * 1000));
-		response = await fetch('https://graphql.anilist.co', opts());
-	}
-
-	if (!response.ok) return EMPTY;
-
-	const media = (await response.json())?.data?.Media;
+		}}`, { id: Number(id) }, { ms: 15_000, patient: true }))?.Media;
 	if (!media) return EMPTY;
 
 	const tags: DerivedTag[] = [];
@@ -647,20 +619,11 @@ export async function fetchPerson(sourceId: string): Promise<PersonProfile | nul
 			return profile;
 		}
 
-		const response = await fetch('https://graphql.anilist.co', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				query: `query($id:Int){Staff(id:$id){ name{ full } image{ large medium } description(asHtml:false) dateOfBirth{ year month day } dateOfDeath{ year month day } homeTown primaryOccupations }}`,
-				variables: { id: Number(id) }
-			}),
-			signal: AbortSignal.timeout(15_000)
-		});
-		if (response.status === 429) anilistSaidWait(response);
-		if (!response.ok) return (kept?.value as PersonProfile | undefined) ?? null;
-
-		const staff = (await response.json())?.data?.Staff;
-		if (!staff?.name?.full) return null;
+		const staff = (await askAniList<{ Staff: Record<string, any> | null }>(
+			`query($id:Int){Staff(id:$id){ name{ full } image{ large medium } description(asHtml:false) dateOfBirth{ year month day } dateOfDeath{ year month day } homeTown primaryOccupations }}`,
+			{ id: Number(id) }, { ms: 15_000 }
+		))?.Staff;
+		if (!staff?.name?.full) return (kept?.value as PersonProfile | undefined) ?? null;
 
 		const profile: PersonProfile = {
 			name: staff.name.full,

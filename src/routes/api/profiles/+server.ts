@@ -45,8 +45,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 
 	if (body.action === 'add') {
-		if (!name) error(400, 'A name, please');
-		if (listProfiles().length >= 8) error(400, 'Eight is the most');
+		if (!name) error(400, 'Type a name first.');
+		if (listProfiles().length >= 8) error(400, 'There can be 8 profiles at most.');
 		return json({ id: addProfile(name) });
 	}
 
@@ -59,7 +59,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 
 	if (body.action === 'delete') {
-		if (id === MAIN_PROFILE || !profileExists(id)) error(400, "That one can't be deleted");
+		if (id === MAIN_PROFILE || !profileExists(id)) error(400, "That profile can't be deleted.");
 		deleteProfile(id);
 		if (cookies.get('catalog_profile') === String(id)) cookies.delete('catalog_profile', { path: '/', secure: false });
 		return json({ ok: true });

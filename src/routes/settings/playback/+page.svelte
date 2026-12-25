@@ -5,10 +5,13 @@
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import SettingRow from '$lib/SettingRow.svelte';
 	import SettingToggle from '$lib/SettingToggle.svelte';
+	import { inCatalogsWindow } from '$lib/watch';
+	import { playerPrefs } from '$lib/playerPrefs';
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { discordLocal } from '$lib/discordPresence.svelte';
 	import type { PageData } from './$types';
+	import { dayAndTime } from '$lib/dates';
 
 	let { data }: { data: PageData } = $props();
 
@@ -109,42 +112,14 @@
 	};
 	const stops = $derived(data.stops as Stop[]);
 
-	// Player preferences (stored in localStorage, read directly by WatchPlayer).
-	let prefAnimeAudio = $state<'Japanese' | 'English'>('Japanese');
-	let prefQuality = $state('1080p');
-	let prefCaptions = $state<'auto' | 'on' | 'off'>('auto');
-	let prefVideoFit = $state<'contain' | 'cover'>('contain');
-	let prefAutoplay = $state(true);
-	let prefAutoSkip = $state(false);
-	let prefSubAutoSync = $state(true);
+	// What the player starts with on this device. Only the one changed is saved.
+	let prefs = $state({ ...playerPrefs });
 	let prefSaved = $state(false);
-	$effect(() => {
-		if (typeof localStorage === 'undefined') return;
-		try {
-			const a = localStorage.getItem('catalog:animeAudio');
-			if (a === 'English' || a === 'Japanese') prefAnimeAudio = a;
-			const q = localStorage.getItem('catalog:defaultQuality');
-			if (q) prefQuality = q;
-			const c = localStorage.getItem('catalog:defaultCaptions');
-			if (c === 'auto' || c === 'on' || c === 'off') prefCaptions = c;
-			const f = localStorage.getItem('catalog:videoFit');
-			if (f === 'contain' || f === 'cover') prefVideoFit = f;
-			prefAutoplay = localStorage.getItem('catalog-autoplay') !== '0';
-			prefAutoSkip = localStorage.getItem('catalog-autoskip') === '1';
-			prefSubAutoSync = localStorage.getItem('catalog:subAutoSync2') !== '0';
-		} catch {}
-	});
-	function savePlayerPrefs() {
-		try {
-			localStorage.setItem('catalog:animeAudio', prefAnimeAudio);
-			localStorage.setItem('catalog:defaultQuality', prefQuality);
-			localStorage.setItem('catalog:defaultCaptions', prefCaptions);
-			localStorage.setItem('catalog:videoFit', prefVideoFit);
-			localStorage.setItem('catalog-autoplay', prefAutoplay ? '1' : '0');
-			localStorage.setItem('catalog-autoskip', prefAutoSkip ? '1' : '0');
-			localStorage.setItem('catalog:subAutoSync2', prefSubAutoSync ? '1' : '0');
-			prefSaved = true;
-		} catch {}
+	$effect(() => { prefs = { ...playerPrefs }; });
+	function setPref<K extends keyof typeof playerPrefs>(name: K, value: (typeof playerPrefs)[K]) {
+		playerPrefs[name] = value;
+		prefs = { ...playerPrefs };
+		prefSaved = true;
 	}
 
 	let autoSolve = $state(true);
@@ -161,7 +136,9 @@
 		autoSolveSaved = Boolean(answer?.ok);
 	}
 
-	// Picture: how this computer's Catalog window draws video (after it's opened again).
+	// Picture: how this computer's Catalog window draws video (after it's opened again). Only shown in that window.
+	let onComputer = $state(false);
+	$effect(() => { onComputer = inCatalogsWindow(); });
 	let noOverlay = $state(false);
 	let overlaySaved = $state(false);
 	$effect(() => {
@@ -182,17 +159,22 @@
 	let showAllStops = $state(false);
 	const shownStops = $derived(showAllStops ? stops : stops.slice(0, FIRST_SHOWN));
 
-	const when = (iso: string) =>
-		new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 	const typical = (list: number[] = []) => (list.length ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] : null);
 	const droppedShare = (stop: Stop) =>
 		stop.framesDrawn && stop.framesDropped != null ? stop.framesDropped / (stop.framesDrawn + stop.framesDropped) : 0;
+	/** What was done to the video just before it stopped, from how the player's log says it. */
+	const JUST_AFTER: [RegExp, string][] = [
+		[/^quality changed/, 'Just after the quality changed.'],
+		[/^sound track changed/, 'Just after the sound track changed.'],
+		[/^decoder rebuilt/, 'Just after the player restarted a frozen picture.'],
+		[/^fresh link/, 'Just after a new link to the video.']
+	];
 	/** Something from the moments before, matching `pattern`. */
 	const justBefore = (stop: Stop, pattern: RegExp) => stop.before?.findLast((e) => pattern.test(e.what));
 
 	/** A best guess at why, from the numbers (the numbers themselves are shown too). */
 	function guess(stop: Stop): string {
-		if (stop.what) return `${stop.what}.`;
+		if (stop.what) return stop.what.endsWith('.') ? stop.what : `${stop.what}.`;
 		const each = typical(stop.piecesMbps);
 		const need = stop.needsMbps ?? null;
 		const site = stop.computer?.find((c) => c.pieces > 0);
@@ -202,12 +184,12 @@
 		if (ahead >= 3) {
 			if (stop.gap != null) return `A hole of ${stop.gap} s in the video where it stopped (missing from this copy, not still loading): the player stepped over it.`;
 			if (droppedShare(stop) > 0.1)
-				return `The computer couldn't draw the picture fast enough (${stop.framesDropped} of ${stop.framesDrawn! + stop.framesDropped!} frames dropped in 10 s)${stop.hevc ? '. HEVC is hard work for some computers; the plain 7Movies copy is easier' : ''}.`;
+				return `The computer couldn't draw the picture fast enough.${stop.hevc ? ' HEVC is hard work for some computers; the plain 7Movies copy is easier.' : ''}`;
 			if (stop.hidden) return `The window was hidden or minimized, with ${ahead} s loaded.`;
-			const change = justBefore(stop, /^quality changed|^sound track changed|^decoder rebuilt|^fresh link/);
-			if (change) return `Right after: ${change.what} (${change.secondsBefore} s before), with ${ahead} s loaded.`;
+			const change = JUST_AFTER.find(([done]) => justBefore(stop, done));
+			if (change) return change[1];
 			const jump = justBefore(stop, /^jumped/);
-			if (jump && jump.secondsBefore < 10) return `Just after a jump (${jump.what}), with ${ahead} s loaded.`;
+			if (jump && jump.secondsBefore < 10) return `Just after a jump, with ${ahead} s loaded.`;
 			const warning = justBefore(stop, /^player: /);
 			if (warning) return `Not the connection (${ahead} s was loaded); just before, ${warning.what.replace('player: ', '')}.`;
 			return `Not the connection: ${ahead} s was loaded. The browser paused the picture on its own.`;
@@ -216,15 +198,16 @@
 		// Ran out: what wasn't arriving.
 		const timeouts = stop.before?.filter((e) => /took too long|didn't download/.test(e.what)).length ?? 0;
 		if (stop.lastPieceSecondsAgo != null && stop.lastPieceSecondsAgo >= 8 && (stop.waitingFor || timeouts) && !site)
-			return `Nothing arrived for ${stop.lastPieceSecondsAgo} s before it stopped: the video server stopped answering${timeouts ? ` (${timeouts} piece${timeouts > 1 ? 's' : ''} timed out)` : ''}.`;
+			return `Nothing arrived for ${stop.lastPieceSecondsAgo} s before it stopped: the video server stopped answering.`;
 		if (stop.waitingFor && stop.waitingFor.seconds >= 4) {
-			const came = stop.pieceCameAfter != null ? `; it came after ${stop.pieceCameAfter} s` : stop.ended === 'still' ? '; still not here 30 s later' : '';
-			return `A ${stop.waitingFor.kind} piece hung: asked for ${stop.waitingFor.seconds} s before${came}${each !== null && need && each >= need ? ', while other pieces came fast' : ''}.`;
+			return `A piece of the ${stop.waitingFor.kind === 'sound' ? 'sound' : 'picture'} hung: asked for ${stop.waitingFor.seconds} s before.${
+				stop.pieceCameAfter != null ? ` It came after ${stop.pieceCameAfter} s.` : stop.ended === 'still' ? " It still wasn't here 30 s later." : ''
+			}${each !== null && need && each >= need ? ' Other pieces came fast.' : ''}`;
 		}
 		// (Some playlists don't say how fast the video needs to come: then a piece taking 8 s or more.)
 		const siteSlow = stop.relayed && site && (need ? site.mbpsEach < need : site.slowestSeconds >= 8);
 		if (stop.pieceCameAfter != null && stop.pieceCameAfter >= 4)
-			return `A ${stop.waitingFor?.kind ?? ''} piece took ${stop.pieceCameAfter} s to come${siteSlow ? `: the site was slow sending to this computer (${site!.mbpsEach} Mbps a piece, slowest ${site!.slowestSeconds} s)` : ''}.`;
+			return `A piece of the ${stop.waitingFor?.kind === 'sound' ? 'sound' : 'picture'} took ${stop.pieceCameAfter} s to come.${siteSlow ? ` The site was slow sending to this computer (${site!.mbpsEach} Mbps a piece, slowest ${site!.slowestSeconds} s).` : ''}`;
 		if (siteSlow) return `The site was slow sending to this computer (${site!.mbpsEach} Mbps a piece, slowest ${site!.slowestSeconds} s).`;
 		if (stop.relayed && site && each !== null && need && each < need) return 'This computer had it, but it reached the TV slowly (Wi-Fi between them).';
 		if (each !== null && need && each < need) return `The video server was slow (${each} Mbps a piece, ${need} needed).`;
@@ -266,62 +249,65 @@
 <div class="sections">
 	<section class="card">
 		<div class="head"><h2>Player preferences</h2></div>
-		<p class="muted">Defaults used when you start watching. You can still override any of these inside the player.</p>
+		<p class="muted">How videos start. Each of these can be changed in the player too.</p>
 		<div class="setting-list">
-			<SettingRow title="Default anime audio" hint="Preferred audio track when starting an anime.">
-				<SelectMenu
-					align="right"
-					ariaLabel="Default anime audio"
-					value={prefAnimeAudio}
-					options={[
-						{ value: 'Japanese', label: 'Sub (Japanese)' },
-						{ value: 'English', label: 'Dub (English)' }
-					]}
-					onchange={(next) => { prefAnimeAudio = next as typeof prefAnimeAudio; savePlayerPrefs(); }}
-				/>
-			</SettingRow>
-			<SettingRow title="Default video quality" hint="Preferred resolution when multiple streams are available.">
+			<!-- (In another language, its own dubs come first, then English: copyChoice.ts.) -->
+			{#if page.data.language?.app === 'en'}
+				<SettingRow title="Default anime audio" hint="Each show remembers the language you pick for it.">
+					<SelectMenu
+						align="right"
+						ariaLabel="Default anime audio"
+						value={prefs.animeAudio}
+						options={[
+							{ value: 'Japanese', label: 'Sub (Japanese)' },
+							{ value: 'English', label: 'Dub (English)' }
+						]}
+						onchange={(next) => setPref('animeAudio', next as 'Japanese' | 'English')}
+					/>
+				</SettingRow>
+			{/if}
+			<SettingRow title="Default video quality" hint="The quality to start with, when there's a choice.">
 				<SelectMenu
 					align="right"
 					ariaLabel="Default video quality"
-					value={prefQuality}
+					value={prefs.quality}
 					options={[
 						{ value: '4K', label: '4K / Highest' },
 						{ value: '1080p', label: '1080p (Recommended)' },
 						{ value: '720p', label: '720p' },
 						{ value: '480p', label: '480p' }
 					]}
-					onchange={(next) => { prefQuality = next; savePlayerPrefs(); }}
+					onchange={(next) => setPref('quality', next)}
 				/>
 			</SettingRow>
-			<SettingRow title="Default captions" hint="Choose whether subtitles turn on automatically, always, or never.">
+			<SettingRow title="Default captions" hint="Automatic turns them on for anime in Japanese, and for shows you turned them on for before.">
 				<SelectMenu
 					align="right"
 					ariaLabel="Default captions"
-					value={prefCaptions}
+					value={prefs.captions}
 					options={[
-						{ value: 'auto', label: 'Auto (on for Sub / foreign)' },
+						{ value: 'auto', label: 'Automatic' },
 						{ value: 'on', label: 'Always on' },
 						{ value: 'off', label: 'Always off' }
 					]}
-					onchange={(next) => { prefCaptions = next as typeof prefCaptions; savePlayerPrefs(); }}
+					onchange={(next) => setPref('captions', next as 'auto' | 'on' | 'off')}
 				/>
 			</SettingRow>
-			<SettingRow title="Video framing" hint="Keep original aspect ratio or crop to fill widescreen displays.">
+			<SettingRow title="Video framing" hint="Fit shows the whole picture. Fill cuts off its edges, so there are no black bars.">
 				<SelectMenu
 					align="right"
 					ariaLabel="Video framing"
-					value={prefVideoFit}
+					value={prefs.fit}
 					options={[
 						{ value: 'contain', label: 'Fit (original ratio)' },
 						{ value: 'cover', label: 'Fill screen (crop)' }
 					]}
-					onchange={(next) => { prefVideoFit = next as typeof prefVideoFit; savePlayerPrefs(); }}
+					onchange={(next) => setPref('fit', next as 'contain' | 'cover')}
 				/>
 			</SettingRow>
-			<SettingToggle title="Auto-play next episode" hint="Automatically advance when an episode finishes." checked={prefAutoplay} onchange={(on) => { prefAutoplay = on; savePlayerPrefs(); }} />
-			<SettingToggle title="Auto-skip intros & credits" hint="Automatically skip detected opening and ending sequences." checked={prefAutoSkip} onchange={(on) => { prefAutoSkip = on; savePlayerPrefs(); }} />
-			<SettingToggle title="Auto-sync subtitles" hint="Automatically align subtitle timing with speech when needed." checked={prefSubAutoSync} onchange={(on) => { prefSubAutoSync = on; savePlayerPrefs(); }} />
+			<SettingToggle title="Auto-play next episode" hint="The next episode starts when one ends." checked={prefs.autoplay} onchange={(on) => setPref('autoplay', on)} />
+			<SettingToggle title="Auto-skip intros & credits" hint="Skips intros and end credits where Catalog knows when they are." checked={prefs.autoSkip} onchange={(on) => setPref('autoSkip', on)} />
+			<SettingToggle title="Auto-sync subtitles" hint="Listens to the voices and moves the subtitles to match." checked={prefs.autoTiming} onchange={(on) => setPref('autoTiming', on)} />
 		</div>
 		{#if prefSaved}<p class="faint small">Saved.</p>{/if}
 	</section>
@@ -342,7 +328,9 @@
 		<div class="head"><h2>Sources &amp; video rendering</h2></div>
 		<div class="setting-list">
 			<SettingToggle title="Solve Cloudflare checks automatically" hint="Checks Showbox in the background for all devices. Turn off for manual checks." checked={autoSolve} onchange={saveAutoSolve} />
-			<SettingToggle title="Draw video without the graphics card's overlay" hint="Try this if video jumps or flickers on this computer. Takes effect on next launch." checked={noOverlay} onchange={saveNoOverlay} />
+			{#if onComputer}
+				<SettingToggle title="Draw video without the graphics card's overlay" hint="Try this if video jumps or flickers on this computer. Takes effect on next launch." checked={noOverlay} onchange={saveNoOverlay} />
+			{/if}
 		</div>
 		{#if autoSolveSaved}<p class="faint small">Saved.</p>{/if}
 		{#if overlaySaved}<p class="faint small">Saved. Close Catalog and open it again.</p>{/if}
@@ -367,17 +355,17 @@
 						<summary>
 							<span class="top">
 								<b>{stop.title || 'Video'}</b>
-								<span class="faint">{when(stop.at)}{stop.tv ? ' · TV' : ''}</span>
+								<span class="faint">{dayAndTime(stop.at)}{stop.tv ? ' · TV' : ''}</span>
 							</span>
 							<span class="why">{guess(stop)}</span>
 						</summary>
 						<dl>
 							<dt>Source</dt><dd>{stop.source ?? '—'} · {stop.height ? qualityName(stop.height) : (stop.quality ?? '')}{stop.relayed ? ' · through this computer' : ''}</dd>
-							<dt>Loaded ahead</dt><dd>{stop.aheadSeconds ?? '—'} s{stop.pictureAhead != null && stop.soundAhead != null ? ` (picture ${stop.pictureAhead} s, sound ${stop.soundAhead} s)` : ''}</dd>
-							<dt>Each piece</dt><dd>{stop.piecesMbps?.length ? `${stop.piecesMbps.join(' · ')} Mbps` : '—'}{stop.needsMbps ? ` (needs ${stop.needsMbps})` : ''}</dd>
+							<dt>Loaded ahead</dt><dd>{stop.aheadSeconds ?? '—'} s{stop.pictureAhead != null && stop.soundAhead != null ? ` · picture ${stop.pictureAhead} s · sound ${stop.soundAhead} s` : ''}</dd>
+							<dt>Each piece</dt><dd>{stop.piecesMbps?.length ? `${stop.piecesMbps.join(' · ')} Mbps` : '—'}{stop.needsMbps ? ` · needs ${stop.needsMbps} Mbps` : ''}</dd>
 							{#if stop.relayed}
 								<dt>This computer</dt>
-								<dd>{stop.computer?.length ? stop.computer.map((c) => `${c.host}: ${c.mbpsEach} Mbps a piece, slowest ${c.slowestSeconds} s`).join('; ') : 'nothing fetched in the last 90 s'}</dd>
+								<dd>{stop.computer?.length ? stop.computer.map((c) => `${c.host} · ${c.mbpsEach} Mbps a piece · slowest ${c.slowestSeconds} s`).join(' · ') : 'nothing fetched in the last 90 s'}</dd>
 							{/if}
 							{#if stop.soundPiecesSeconds?.length}
 								<dt>Sound pieces</dt><dd>{stop.soundPiecesSeconds.join(' · ')} s each</dd>
@@ -387,13 +375,13 @@
 							{/if}
 							{#if stop.waitingFor !== undefined}
 								<dt>Waiting on</dt>
-								<dd>{stop.waitingFor ? `${stop.waitingFor.kind} piece #${stop.waitingFor.n}, asked ${stop.waitingFor.seconds} s before${stop.pieceCameAfter != null ? `, came after ${stop.pieceCameAfter} s` : ''}` : 'nothing'}{stop.lastPieceSecondsAgo != null ? ` · last piece ${stop.lastPieceSecondsAgo} s before` : ''}</dd>
+								<dd>{stop.waitingFor ? `${stop.waitingFor.kind} · asked ${stop.waitingFor.seconds} s before${stop.pieceCameAfter != null ? ` · came after ${stop.pieceCameAfter} s` : ''}` : 'nothing'}{stop.lastPieceSecondsAgo != null ? ` · last piece ${stop.lastPieceSecondsAgo} s before` : ''}</dd>
 							{/if}
 							{#if stop.framesDrawn != null}
 								<dt>Picture</dt><dd>{stop.hevc ? 'HEVC' : 'H.264'} · {stop.framesDropped} of {stop.framesDrawn + (stop.framesDropped ?? 0)} frames dropped in 10 s{stop.gap != null ? ` · hole of ${stop.gap} s where it stopped` : ''}{stop.hidden ? ' · window hidden' : ''}</dd>
 							{/if}
 							{#if stop.before?.length}
-								<dt>Just before</dt><dd>{stop.before.map((e) => `${e.what} (${e.secondsBefore} s)`).join(' · ')}</dd>
+								<dt>Just before</dt><dd data-no-translate>{stop.before.map((e) => `${e.what} (${e.secondsBefore} s)`).join(' · ')}</dd>
 							{/if}
 							<dt>Server</dt><dd>{stop.servers?.join(', ') || '—'}</dd>
 							<dt>Also downloading</dt><dd>{[stop.previewsDownloading ? 'preview pictures' : '', stop.hearingSound ? 'sound for auto-timing' : ''].filter(Boolean).join(', ') || 'nothing'}</dd>

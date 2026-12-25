@@ -2,25 +2,21 @@ import { json, error } from '@sveltejs/kit';
 import { searchAll } from '$lib/server/metadata';
 import { normalizeTitle, withoutQualifier } from '$lib/server/metadata/types';
 import { addFromSource } from '$lib/server/entries';
-import { addProfileTitleFromSource } from '$lib/server/profileTitles';
-import { profileTitleFor } from '$lib/server/db/queries';
-import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
+import { findEntryById } from '$lib/server/db/queries';
 import { isFilm } from '$lib/listImport';
 import { releaseParts } from '$lib/release';
 import type { RequestHandler } from './$types';
 
 /**
- * Adds what's playing to the library: as completed (the player's "+ Add to library"), or as
- * watching at the episode reached (Autosync, a minute into a show that isn't in it yet).
- * Body: { title, type, tmdbId, year, watching?, season?, episode? }.
+ * Adds what's playing to the library: a show as Watching at the episode reached, a film as Completed. With how it stands
+ * there now, which is as it was when it's there already (`already`). Body: { title, type, tmdbId, year, season?, episode? }.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const { title, type, tmdbId, year, watching, season, episode } = (await request.json()) as {
+	const { title, type, tmdbId, year, season, episode } = (await request.json()) as {
 		title: string;
 		type: string;
 		tmdbId?: number;
 		year?: string;
-		watching?: boolean;
 		season?: number;
 		episode?: number;
 	};
@@ -28,19 +24,8 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const which = await playing(title, type === 'movie', year ?? '', Number(tmdbId));
 	if (!which) return json({ error: 'not_found' });
-	const status = watching ? 'watching' : 'completed';
-	const reached = watching ? { season, episode } : {};
-
-	// Someone else's profile on the TV: their own list, not the library.
-	if (currentProfile() !== MAIN_PROFILE) {
-		const owned = profileTitleFor(which.source, which.sourceId);
-		if (owned) return json({ id: owned.id, already: true });
-		const id = await addProfileTitleFromSource(which.source, which.sourceId, status, reached);
-		return json(id ? { id, status } : { error: 'not_found' });
-	}
-
-	const added = await addFromSource(which.source, which.sourceId, status, reached);
-	return json(added ? { ...added, status } : { error: 'not_found' });
+	const added = await addFromSource(which.source, which.sourceId, type === 'movie' ? 'completed' : 'watching', { season, episode });
+	return json(added ? { ...findEntryById(added.id), ...added } : { error: 'not_found' });
 };
 
 /**

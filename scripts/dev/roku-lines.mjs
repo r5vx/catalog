@@ -5,15 +5,22 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 const lines = new Set();
 const add = (s) => {
 	s = s.replace(/\s+/g, ' ').trim().replace(/[:(]$/, '').trim();
-	if (s.length > 1 && /[a-z]/.test(s) && /^[A-Z0-9"(]/.test(s) && !/^[a-z]+[A-Z]|https?:|\.png|\.jpg|^[A-Z][a-zA-Z]+(Screen|Task|Scene|Node|Dialog|Font)$/.test(s)) lines.add(s);
+	if (s.length > 1 && /[a-z]/.test(s) && /^[A-Z0-9"(+✓]|^(as timed|s later|s earlier)$/.test(s) && !/^[a-z]+[A-Z]|https?:|\.png|\.jpg|^[A-Z][a-zA-Z]+(Screen|Task|Scene|Node|Dialog|Font)$/.test(s)) lines.add(s);
 };
+/*
+ * What it says: a layout's texts, whatever goes through loc(), and every sentence. Never the name of a node: the Roku apps
+ * out there ask for createChild(loc("Group")) in their menu (NavMenu.brs, until 2026-12-23), so sending a word for "Group"
+ * stopped the app in every language but English.
+ */
 for (const dir of ['roku/components', 'roku/source']) {
 	for (const f of readdirSync(dir)) {
-		if (!/\.(brs|xml)$/.test(f)) continue;
-		for (const line of readFileSync(`${dir}/${f}`, 'utf8').split('\n')) {
-			if (/^\s*'/.test(line)) continue;
-			for (const m of line.matchAll(/"([^"]*)"/g)) add(m[1]);
-		}
+		const text = /\.(brs|xml)$/.test(f) ? readFileSync(`${dir}/${f}`, 'utf8') : '';
+		if (f.endsWith('.xml')) for (const m of text.matchAll(/\b(?:text|title)="([^"]*)"/g)) add(m[1]);
+		else
+			for (const line of text.split('\n')) {
+				if (/^\s*'/.test(line)) continue;
+				for (const m of line.matchAll(/(create(?:Child|Object)\(|lookFont\()?(loc\()?"([^"]*)"/gi)) if (!m[1] && (m[2] || / [a-z]/.test(m[3].trim()))) add(m[3]);
+			}
 	}
 }
 const api = 'src/routes/api/roku';
