@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { downloadKindOf, finishedWith, landingsOf, leftCopy, piecesHeld } from '$lib/server/episodeDownloads';
-import { downloadCopyAhead, START_PIECES } from '$lib/server/downloadAheadAsk';
+import { downloadCopyAhead, neverAhead, START_PIECES } from '$lib/server/downloadAheadAsk';
 import type { RequestHandler } from './$types';
 
 /**
@@ -47,13 +47,14 @@ export const POST: RequestHandler = async ({ request }) => {
 	const shareKey = typeof body?.share_key === 'string' ? body.share_key : '';
 	const fid = Number(body?.fid);
 	// (A Showbox copy: a Febbox share key and its file number. How much of it: episodeDownloads.ts `reachOf`.)
-	const showbox = fid > 0 && !downloadKindOf(shareKey);
-	if (!shareKey || !fid || (!downloadKindOf(shareKey) && !showbox)) return error(400, 'Not a copy that is downloaded ahead');
+	const kind = downloadKindOf(shareKey);
+	const showbox = fid > 0 && !kind && !neverAhead(shareKey);
+	if (!shareKey || !fid || neverAhead(shareKey) || (!kind && !showbox)) return error(400, 'Not a copy that is downloaded ahead');
 	const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, 80) : '');
 	void downloadCopyAhead(shareKey, fid, {
 		showbox,
 		// (The sources that are quick once asked: only its start, as it may well never be watched.)
-		most: downloadKindOf(shareKey) === 'other' ? START_PIECES : 0,
+		most: kind === 'other' ? START_PIECES : 0,
 		sound: { lang: text(body?.sound?.lang), name: text(body?.sound?.name) },
 		height: Number(body?.height) || undefined
 	});

@@ -22,7 +22,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	// Only Catalog's own addresses (its relay), never somewhere else.
 	const stream = typeof body?.stream === 'string' && body.stream.startsWith('/api/') && body.stream.length < 4000 ? body.stream : '';
 	const lang = String(body?.lang ?? '');
-	const speechKey = copy && stream ? copy : Number.isInteger(fid) && fid > 0 ? fid : null;
+	// A copy whose playlist is not on this computer (an external HLS address): the computer looks
+	// its stream up again by the share key, as /speech-maker does when `stream` is absent.
+	const copyWithFid = copy && (stream || (Number.isInteger(fid) && fid !== 0));
+	const speechKey = copyWithFid ? copy : Number.isInteger(fid) && fid > 0 ? fid : null;
 	if (!title || speechKey === null || !process.send) return json({ asked: false });
 	if (readSpeech(speechKey, lang) && !speechIsPartial(speechKey, lang)) return json({ asked: false, done: true });
 	const key = `${speechKey}|${lang}`;
@@ -35,7 +38,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		year: String(body.year ?? ''),
 		season: String(Number(body.season) || 0),
 		episode: String(Number(body.episode) || 0),
-		...(typeof speechKey === 'number' ? { fid: String(speechKey) } : { copy: speechKey, stream }),
+		...(typeof speechKey === 'number' ? { fid: String(speechKey) } : { copy: speechKey, ...(stream ? { stream } : {}), fid: String(fid) }),
 		lang,
 		from: String(Math.max(0, Math.round(Number(body.from) || 0)))
 	});

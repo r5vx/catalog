@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
-import { playsAsFilm } from '$lib/watchType';
+import { playsAsFilm, selectedTmdbId } from '$lib/watchType';
 import { fetchDetails } from '$lib/server/metadata/details';
 import { leftAt } from '$lib/server/db/queries';
 import { ownTitle } from '$lib/server/ownTitle';
@@ -28,7 +28,9 @@ export const GET: RequestHandler = async ({ url }) => {
 	const type = film ? 'movie' : 'tv';
 	const dated = await ambiguousRelease(details.title, type, String(details.year ?? ''));
 	const all = type === 'tv' ? await showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : null;
-	const continuing = leftAt(type, [entry?.title, details.title, details.altTitle], details.year, dated, all?.showId);
+	const tmdbId = all?.showId || (source === 'tmdb' ? selectedTmdbId(type, id) : 0) ||
+		(entry?.source === 'tmdb' ? selectedTmdbId(type, entry.sourceId) : 0);
+	const continuing = leftAt(type, [entry?.title, details.title, details.altTitle], details.year, dated, tmdbId);
 	// Not Specials on the Roku yet: its app would call them "Season 0" (roku/components/TitleScreen.brs).
 	const show = all ? { ...all, seasons: all.seasons.filter((s) => s.number > 0) } : null;
 	let season = continuing?.season ?? -1;

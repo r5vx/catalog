@@ -237,6 +237,11 @@ export function removeAhead(copy: string): boolean {
 /** The copy and number of a piece address noted with `noteEpisode`. */
 export const pieceKeyOf = (url: string) => addresses.get(url) ?? null;
 
+/** Whether a copy is being downloaded ahead (its playlist came through the relay). */
+export function hasDownloadJob(copy: string): boolean {
+	return jobs.has(copy);
+}
+
 /** A piece already on disk, or null. */
 export function storedPiece(copy: string, n: number): Buffer | null {
 	const job = jobs.get(copy);

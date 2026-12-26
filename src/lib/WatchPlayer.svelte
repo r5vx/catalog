@@ -2966,7 +2966,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				const url = new URL(streamUrl, location.href);
 				if (url.origin === location.origin) stream = url.pathname + url.search;
 			} catch {}
-			if (!stream) return;
+			// An outside playlist: the computer looks the same copy up by its share key.
 		}
 		fetch('/api/watch/speech/prepare', {
 			method: 'POST',
@@ -2977,7 +2977,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				year: lastResolveArgs?.year ?? '',
 				season: ep?.season ?? 0,
 				episode: ep?.episode ?? 0,
-				...(typeof key === 'number' ? { fid: key } : { copy: key, stream }),
+				...(typeof key === 'number' ? { fid: key } : { copy: key, ...(stream ? { stream } : {}), fid: activeFile?.fid ?? 0 }),
 				lang: language,
 				// Heard from here first.
 				from: videoEl?.currentTime ?? 0
@@ -5937,7 +5937,11 @@ async function togglePiP() {
 		// Paused on purpose or backgrounded/hidden window (e.g. Fire TV screen off / switched app):
 		// nothing downloading is normal, and a fresh link would start it playing.
 		if (userPaused || (typeof document !== 'undefined' && document.hidden)) { clearStallWatch(); return; }
-		if (videoEl.paused && videoEl.readyState >= 3) {
+		// An ended video must never be play()ed: that starts it again from 0:00. Skip Credits on a
+		// last episode jumped to the last half second, the episode ended, and a stall check still
+		// running played it from the start (report #337).
+		if (videoEl.ended) { clearStallWatch(); return; }
+		if (videoEl.paused && videoEl.readyState >= 3 && !(duration > 0 && videoEl.currentTime >= duration - 3)) {
 			// Ready to play, just sitting paused (e.g. autoplay hadn't started yet after track switch):
 			// try play() instead of treating a buffered paused video as "Stuck loading".
 			videoEl.play().catch(() => {});
@@ -6042,6 +6046,7 @@ async function togglePiP() {
 	 */
 	function episodeEnded() {
 		if (sportsMode) return;
+		clearStallWatch();
 		finishedDownload();
 		playing = false;
 		showControls = true;

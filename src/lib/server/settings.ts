@@ -126,6 +126,8 @@ export type Settings = {
 	altMode?: string;
 	/** A picture behind the pages (Settings → Personalization): its "/media/…" address. */
 	backgroundImage?: string;
+	/** The last pictures picked for the background, the logo, the app icon and each profile (src/lib/server/recentPictures.ts), as JSON. */
+	recentPictures?: string;
 	/** How far the picture fades toward the theme's background, 0–90 (%). 55 when unset. */
 	backgroundDim?: string;
 	/** How blurred the picture is, 0–20 (px). 0 when unset. */

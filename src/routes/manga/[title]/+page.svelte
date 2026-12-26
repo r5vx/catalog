@@ -17,8 +17,10 @@
 	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
 	import Synopsis from '$lib/Synopsis.svelte';
 	import MangaReader from '$lib/MangaReader.svelte';
-	import { mangaChapterKey, mangaHref, mangaSources, mangaTagName, readToTheEnd, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
+	import { chapterToResume, mangaChapterKey, mangaHref, mangaSources, mangaTagName, readToTheEnd, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
 	import type { PageProps } from './$types';
+	import WholeMangaDownload from '$lib/WholeMangaDownload.svelte';
+	import { wholeManga } from '$lib/wholeManga.svelte';
 	import { copyText } from '$lib/copyText.svelte';
 
 	const SOURCE_DOMAINS: Record<MangaSource, string> = {
@@ -55,7 +57,7 @@
 		if (p) void p.then(t => { if (p === data.chapterTitles) chapterTitles = t ?? {}; });
 	});
 	/** The one open above the chapters. */
-	let panel = $state<'pick' | 'upTo' | null>(null);
+	let panel = $state<'pick' | 'upTo' | 'all' | null>(null);
 	let pickerQuery = $state('');
 	let pickerInput = $state<HTMLInputElement>();
 	let sourceMenuAt = $state<{ x: number; y: number } | null>(null);
@@ -232,6 +234,18 @@
 			...(data.metaId ? { meta: String(data.metaId) } : {})
 		}).toString();
 	const resume = $derived(data.history.length ? link(data.history[0].source) + (link(data.history[0].source).includes('?') ? '&' : '?') + 'resume=1' : null);
+	/** Every chapter there is has been read: the button opens the newest one again, and says so. */
+	let allRead = $state(false);
+	$effect(() => {
+		const [list, places] = [data.chapters, data.history];
+		allRead = false;
+		if (data.reader || !places[0]?.finished) return;
+		void list.then((detail) => {
+			if (list !== data.chapters || !detail) return;
+			const next = chapterToResume(detail.chapters, places, { source: detail.title.source, edition: detail.title.id });
+			allRead = Boolean(next) && mangaChapterKey(next!) === places[0].chapter;
+		}).catch(() => {});
+	});
 	const here = $derived(page.url.pathname + page.url.search);
 
 	// Another manga, or another site's chapters. (A text of its own: the page's data is new after every change saved
@@ -284,12 +298,12 @@
 
 	function matchingPickerChapters(list: MangaChapter[], q: string) {
 		const trimmed = q.trim().toLowerCase();
-		if (!trimmed) return list.slice(0, 150);
+		if (!trimmed) return list;
 		return list.filter(ch =>
 			ch.label.toLowerCase().includes(trimmed)
 			|| cleanChapterToken(ch).toLowerCase().includes(trimmed)
 			|| (ch.volume !== undefined && `vol ${ch.volume}`.includes(trimmed))
-		).slice(0, 150);
+		);
 	}
 
 	async function togglePicker() {
@@ -402,6 +416,7 @@
 				poster={item?.cover ?? null}
 				externalKind="manga"
 				externalId={data.metaId ? String(data.metaId) : ''}
+				externalMore={{ year: data.year ? String(data.year) : undefined, edition: data.edition }}
 			/>
 		{/await}
 	</main>
@@ -543,6 +558,17 @@
 									<button type="submit" class="btn btn-primary" disabled={upToBusy || upToValue === ''}>{upToBusy ? 'Saving…' : 'Save'}</button>
 									<p class="faint">Every chapter up to it is marked read. 0 clears them.</p>
 								</form>
+							{/if}
+						</div>
+						<div class="picker-wrap">
+							<button type="button" class="dropdown-trigger" class:on={panel === 'all'} aria-expanded={panel === 'all'} onclick={() => (panel = panel === 'all' ? null : 'all')}>
+								<Icon name="download" size={14} />
+								{#if wholeManga.busy && wholeManga.title === data.title}<span>{wholeManga.done} of {wholeManga.total}</span>{:else}<span>Download all</span>{/if}
+							</button>
+							{#if panel === 'all'}
+								<div class="picker-panel" role="dialog" aria-label="Download all chapters">
+									<WholeMangaDownload manga={{ title: data.title, year: data.year, edition: data.edition, metaId: data.metaId, source, chapters: detail.chapters.map(({ id, label }) => ({ id, label })) }} />
+								</div>
 							{/if}
 						</div>
 						{#if upToSaid}<span class="faint upto-said" role="status">{upToSaid}</span>{/if}
@@ -733,7 +759,7 @@
 			<span class="facts native-title">{latinAlt} · {item.nativeTitle}</span>
 		{/if}
 		<div class="title-actions">
-			{#if resume}<TitlePrimaryAction href={resume} label="Continue reading" />
+			{#if resume}<TitlePrimaryAction href={resume} label={allRead ? 'Read the newest chapter again' : 'Continue reading'} />
 			{:else}
 				{#await data.chapters}
 					<span class="btn action-chip btn-watch checking">Checking sources…</span>

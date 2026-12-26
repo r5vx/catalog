@@ -33,12 +33,19 @@
 			const season = Number(params.get('season')) || 0;
 			const episode = Number(params.get('episode')) || 0;
 			const fid = Number(params.get('fid')) || 0;
-			// Another source's copy: the playlist the TV is playing, kept under the copy's share key.
+			// Another source's copy: the playlist the TV is playing (or, when it plays an outside
+			// address, the same copy asked for again here), kept under the copy's share key.
 			const copy = params.get('copy') ?? '';
 			const stream = params.get('stream') ?? '';
-			const key = copy && stream.startsWith('/api/') ? copy : fid;
-			let link = key === copy ? stream : '';
-			if (!link) {
+			const key = copy || fid;
+			let link = copy && stream.startsWith('/api/') ? stream : '';
+			if (!link && copy) {
+				// Like another source's stream in the player: by its share key and file number.
+				link = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(copy)}&fid=${fid}&ahead=1`)
+					.then((r) => (r.ok ? (r.json() as Promise<{ url?: string }>) : {}))
+					.then((r: { url?: string }) => r.url ?? '');
+			}
+			if (!link && !copy) {
 				const query = new URLSearchParams({ title: params.get('title') ?? '', type, year: params.get('year') ?? '', nostream: '1' });
 				const data = await (await fetch(`/api/watch/resolve?${query}`)).json().catch(() => null);
 				let share = data?.shareKey ?? '';

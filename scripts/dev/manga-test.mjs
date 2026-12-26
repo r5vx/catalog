@@ -162,6 +162,77 @@ assert.equal(manga.readToTheEnd({ chapter: 'number:12', finished: 1 }, undefined
 assert.equal(manga.readToTheEnd({ chapter: 'label:extra', finished: 1 }, 12), false);
 assert.equal(manga.readToTheEnd(undefined, 12), false);
 
+/* ------------------------------------------------ the Continue reading button */
+
+{
+	const chapter = (number, site) => ({ id: `${site}-${number}`, number, label: `Chapter ${number}` });
+	const listed = (site, numbers) => ({ title: { source: site, id: `${site}-copy`, title: 'Some Manga' }, chapters: numbers.map((n) => chapter(n, site)), pieces: [] });
+	/** Where it goes: `sites` are the chapters each site lists (null: it doesn't answer), `history` what was read, newest first. */
+	async function opens(sites, history, query = '') {
+		const { load } = loadTs('src/routes/manga/[title]/+page.server.ts', {
+			'$lib/back': await import('../../src/lib/back.ts'),
+			'$lib/manga': manga,
+			'$lib/server/mangaCatalog': {
+				isMangaSource: (value) => typeof value === 'string' && Object.hasOwn(manga.mangaSources, value),
+				mangaCopyLookups: () => Object.keys(sites).map((source) => ({ source, copy: Promise.resolve({ source }) })),
+				mangaCover: async () => undefined,
+				mangaPages: async () => [{ url: '/1.jpg' }],
+				mangaSeries: async ({ source }) => { if (!sites[source]) throw new Error('down'); return listed(source, sites[source]); },
+				pickBestSeries: (found) => found[0] ?? null
+			},
+			'$lib/server/mangaMetadata': { mangaChapterTitles: async () => ({}), mangaFranchise: async () => [], mangaHeroArt: async () => null, mangaMetadata: async () => null },
+			'$lib/server/mangaProgress': { mangaLibraryStatus: () => null, mangaProgress: () => history },
+			'$lib/server/online': { isHiddenFromFriends: () => false, onlineSwitches: () => ({}) },
+			'$lib/server/profile': { currentProfile: () => 0 }
+		});
+		const went = await load({ params: { title: 'Some Manga' }, url: new URL(`http://x/manga/Some%20Manga?resume=1${query}`), setHeaders: () => {} }).then(() => null, (said) => said);
+		return went?.location ? new URL(went.location, 'http://x').searchParams.get('chapter') : went;
+	}
+	const place = (number, finished, source = 'weebcentral', edition = `${source}-copy`) => ({ chapter: `number:${number}`, finished: Number(finished), source, edition, page: 3 });
+	const site = '&source=weebcentral';
+	assert.equal(await opens({ weebcentral: [1, 2, 3] }, [place(2, false)], site), 'weebcentral-2', 'the chapter left halfway');
+	assert.equal(await opens({ weebcentral: [1, 2, 3] }, [place(2, true)], site), 'weebcentral-3', 'the one after a finished one');
+	assert.equal(await opens({ weebcentral: [1, 2, 3] }, [place(3, true)], site), 'weebcentral-3', 'all read: the newest one opens again, where the button did nothing (4.19.1)');
+	assert.equal(await opens({ weebcentral: [1, 2, 3] }, [place(2, false, 'weebcentral', 'an older copy')], site), 'weebcentral-2', 'a site that lists the manga anew keeps the place, not back to chapter 1');
+	assert.equal(await opens({ weebcentral: null, atsumaru: [1, 2, 3] }, [place(2, true)], site), 'atsumaru-3', "a site that doesn't answer: on at another one");
+	assert.equal(await opens({ weebcentral: [], atsumaru: [1, 2, 3] }, [place(2, true)], site), 'atsumaru-3', 'or one that lists nothing any more');
+	assert.equal(await opens({ weebcentral: [1, 2, 4, 5] }, [place(3, true)], site), 'weebcentral-4', "a chapter that's no longer listed: the next one that is");
+	assert.equal(await opens({ weebcentral: [1, 2] }, [place(9, true)], site), 'weebcentral-2');
+	assert.equal(await opens({ atsumaru: [1, 2] }, [place(1, true, 'a site from before')]), 'atsumaru-2');
+	assert.equal(await opens({ atsumaru: [1, 2] }, []), 'atsumaru-1', 'nothing read yet: the first one');
+	assert.equal((await opens({ weebcentral: null }, [place(1, true)], site)).status, 502, 'no site at all: said so');
+
+	// Sites that number chapters differently: Weeb Central lists "Episode 15" with no number of its own.
+	const wordsOpen = async (sites, history, query = '') => {
+		const { load } = loadTs('src/routes/manga/[title]/+page.server.ts', {
+			'$lib/back': await import('../../src/lib/back.ts'),
+			'$lib/manga': manga,
+			'$lib/server/mangaCatalog': {
+				isMangaSource: (value) => typeof value === 'string' && Object.hasOwn(manga.mangaSources, value),
+				mangaCopyLookups: () => Object.keys(sites).map((source) => ({ source, copy: Promise.resolve({ source }) })),
+				mangaCover: async () => undefined,
+				mangaPages: async () => [{ url: '/1.jpg' }],
+				mangaSeries: async ({ source }) => { if (!sites[source]) throw new Error('down'); return { title: { source, id: `${source}-copy`, title: 'Some Manga' }, chapters: sites[source].map((label, i) => ({ id: `${source}-${i}`, number: /^Chapter /.test(label) ? Number(label.slice(8)) : null, label })), pieces: [] }; },
+				pickBestSeries: (found) => found[0] ?? null
+			},
+			'$lib/server/mangaMetadata': { mangaChapterTitles: async () => ({}), mangaFranchise: async () => [], mangaHeroArt: async () => null, mangaMetadata: async () => null },
+			'$lib/server/mangaProgress': { mangaLibraryStatus: () => null, mangaProgress: () => history },
+			'$lib/server/online': { isHiddenFromFriends: () => false, onlineSwitches: () => ({}) },
+			'$lib/server/profile': { currentProfile: () => 0 }
+		});
+		const went = await load({ params: { title: 'Some Manga' }, url: new URL(`http://x/manga/Some%20Manga?resume=1${query}`), setHeaders: () => {} }).then(() => null, (said) => said);
+		return went?.location ? new URL(went.location, 'http://x').searchParams.get('chapter') : went;
+	};
+	const episodes = ['Episode 14', 'Episode 15', 'Episode 16', 'Episode 17'];
+	assert.equal(await wordsOpen({ weebcentral: episodes }, [place(15, false)], site), 'weebcentral-1', 'a numbered place on a site that lists "Episode 15" opens Episode 15');
+	assert.equal(await wordsOpen({ weebcentral: episodes }, [place(15, true)], site), 'weebcentral-2', 'and goes on to Episode 16 after it is finished');
+	assert.equal(await wordsOpen({ atsumaru: ['Chapter 14', 'Chapter 15', 'Chapter 16'] }, [{ chapter: 'label:episode 15', finished: 1, source: 'weebcentral', edition: 'weebcentral-copy' }]), 'atsumaru-2', 'a saved "Episode 15" opens Chapter 16 on a site that numbers its chapters');
+	assert.equal(await wordsOpen({ atsumaru: ['Chapter 14', 'Chapter 15', 'Chapter 16'] }, [{ chapter: 'label:episode 15', finished: 0, source: 'weebcentral', edition: 'weebcentral-copy' }]), 'atsumaru-1', 'or Chapter 15 when it was left halfway');
+	// (A newer place on another site must not hide the place on the site it is read on now.)
+	const cross = [{ chapter: 'number:50', finished: 1, source: 'atsumaru', edition: 'atsumaru-copy' }, { chapter: 'number:15', finished: 1, source: 'weebcentral', edition: 'weebcentral-copy' }];
+	assert.equal(await wordsOpen({ weebcentral: episodes }, cross, site), 'weebcentral-2', "the selected site's own place comes before another site's chapter 50");
+}
+
 /* ------------------------------------------------ downloads */
 
 const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1]);

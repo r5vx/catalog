@@ -1133,14 +1133,15 @@ const tactical: SceneMaker = (w, h) => {
 };
 
 /* ==========================================================================
-   Clown: under the big top at night. A round carnival sign hangs high on the
-   right, its bulbs chasing each other, with a grinning clown leaning out of it.
-   Its eyes follow the mouse, it blinks and winks, and its nose glows. The red
-   and cream cloth of the tent fans out from behind the sign; two spotlights
-   wander over it, paper confetti flutters down, balloons sway in the corner.
+   Clown: inside the big top at night. The red and cream cloth fans out from
+   the tent's peak, high on the right, where a gold-trimmed ring of bulbs hangs,
+   chasing each other. Strings of lights and little flags swing from it to the
+   edges; two spotlights wander over the cloth and one follows the mouse, paper
+   confetti flutters down, balloons sway in the corners.
 
-   `still` holds the tent, the strings of lights and the sign. The head and the
-   balloons are drawn once into pictures that `frame` moves.
+   `still` holds the tent, the flags and the ring. The balloons are drawn once
+   into pictures that `frame` moves. (No clown in it: the owner had him taken
+   out, 2026-12-25. The logo and the icon keep the red nose.)
    ========================================================================== */
 const clown: SceneMaker = (w, h) => {
 	type P = [number, number];
@@ -1148,16 +1149,17 @@ const clown: SceneMaker = (w, h) => {
 	const u = clamp(Math.sqrt(w * h) / 1200, 0.5, 1.8);
 	const res = Math.min(window.devicePixelRatio || 1, 1.5);
 
-	const RED = '#d3202f', RED_DEEP = '#7d0d1c', CREAM = '#f7e3bd', GOLD = '#ffc53d', TEAL = '#17a7a5', INK = '#1c0508';
+	const GOLD = '#ffc53d';
 
-	/* ---- Where the sign hangs, and how big it is: high up, so posters and their names come under it ---- */
-	const SIGN = Math.min(h * 0.185, w * 0.25);
-	const sx = Math.min(w * 0.735, w - SIGN * 1.22), sy = SIGN * 1.22;
-	/** The clown's head: 1 in its own drawing is this many pixels. */
-	const HEAD = SIGN * 0.62;
+	/* ---- The ring at the tent's peak, seen from below: a wide oval ---- */
+	const WIDE = Math.min(h * 0.2, w * 0.24), FLAT = WIDE * 0.3;
+	const sx = Math.min(w * 0.7, w - WIDE * 1.25), sy = FLAT + 26 * u;
+	/** How tall the ring's red band is, and the scallops hanging from it. */
+	const BAND = WIDE * 0.17, SKIRT = WIDE * 0.2;
+	const onRing = (a: number, k = 1): P => [sx + Math.cos(a) * WIDE * k, sy + Math.sin(a) * FLAT * k];
 
 	/* ---- The tent's cloth ---- */
-	/** Panels of cloth fanning out from behind the sign to past the edges. */
+	/** Panels of cloth fanning out from the peak to past the edges. */
 	function tent(ctx: CanvasRenderingContext2D) {
 		const panels = 32;
 		const cloth = ctx.createConicGradient(0.05, sx, sy);
@@ -1168,9 +1170,9 @@ const clown: SceneMaker = (w, h) => {
 		}
 		ctx.fillStyle = cloth;
 		ctx.fillRect(0, 0, w, h);
-		// Night inside the tent: warm light by the sign, and deep red dark by the time it reaches the floor.
+		// Night inside the tent: warm light by the ring, and deep red dark by the time it reaches the floor.
 		ctx.globalCompositeOperation = 'multiply';
-		const dark = ctx.createRadialGradient(sx, sy, SIGN * 0.9, sx, sy, Math.hypot(w, h) * 0.86);
+		const dark = ctx.createRadialGradient(sx, sy, WIDE * 0.7, sx, sy, Math.hypot(w, h) * 0.86);
 		dark.addColorStop(0, '#d98a66');
 		dark.addColorStop(0.16, '#a04c40');
 		dark.addColorStop(0.42, '#5c2024');
@@ -1198,327 +1200,106 @@ const clown: SceneMaker = (w, h) => {
 		});
 	}
 
-	/* ---- The sign ---- */
-	const RIM = SIGN * 0.13;
-	const bulbCount = 28;
-	const ring: P[] = Array.from({ length: bulbCount }, (_, i) => {
-		const a = (i / bulbCount) * TAU - Math.PI / 2;
-		return [sx + Math.cos(a) * (SIGN + RIM / 2), sy + Math.sin(a) * (SIGN + RIM / 2)];
-	});
-	function sign(ctx: CanvasRenderingContext2D) {
-		// Its light on the cloth.
-		const glow = ctx.createRadialGradient(sx, sy, SIGN, sx, sy, SIGN * 3.1);
-		for (let i = 0; i <= 12; i++) glow.addColorStop(i / 12, `rgb(255 150 60 / ${0.5 * Math.pow(1 - i / 12, 2.4)})`);
-		ctx.fillStyle = glow;
-		ctx.fillRect(0, 0, w, h);
-		ctx.save();
-		ctx.shadowColor = 'rgb(0 0 0 / 70%)';
-		ctx.shadowBlur = 34 * u;
-		ctx.shadowOffsetY = 12 * u;
-		const rim = ctx.createLinearGradient(sx - SIGN, sy - SIGN, sx + SIGN, sy + SIGN);
-		rim.addColorStop(0, '#e8323f');
-		rim.addColorStop(0.5, '#a51222');
-		rim.addColorStop(1, '#5e0814');
-		ctx.fillStyle = rim;
-		ctx.beginPath();
-		ctx.arc(sx, sy, SIGN + RIM, 0, TAU);
-		ctx.fill();
-		ctx.restore();
-		// Inside: near black, with gold rays, so the white face stands out.
-		ctx.save();
-		ctx.beginPath();
-		ctx.arc(sx, sy, SIGN, 0, TAU);
-		ctx.clip();
-		ctx.fillStyle = '#2a060d';
-		ctx.fillRect(sx - SIGN, sy - SIGN, SIGN * 2, SIGN * 2);
-		const rays = 24;
-		for (let i = 0; i < rays; i++) {
-			const a = ((i - 0.25) / rays) * TAU, b = ((i + 0.25) / rays) * TAU;
-			ctx.fillStyle = '#e9a32c';
+	/** Little flags on the same line, a few between every two bulbs. */
+	const FLAGS = ['#e0243a', '#ffc53d', '#17a7a5', '#f7e3bd'];
+	function bunting(ctx: CanvasRenderingContext2D, from: P, to: P, sag: number) {
+		const mid: P = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 + sag * 2];
+		const at = (t: number): P => [0, 1].map((i) => (1 - t) ** 2 * from[i] + 2 * (1 - t) * t * mid[i] + t * t * to[i]) as P;
+		const n = Math.max(4, Math.round(Math.hypot(to[0] - from[0], to[1] - from[1]) / (40 * u)));
+		for (let i = 0; i < n; i++) {
+			const a = at((i + 0.12) / n), b = at((i + 0.88) / n);
+			const tip: P = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 34 * u];
+			const cloth = ctx.createLinearGradient(...a, ...tip);
+			cloth.addColorStop(0, FLAGS[i % 4]);
+			cloth.addColorStop(1, 'rgb(60 10 18)');
+			ctx.fillStyle = cloth;
 			ctx.beginPath();
-			ctx.moveTo(sx, sy);
-			ctx.lineTo(sx + Math.cos(a) * SIGN * 1.1, sy + Math.sin(a) * SIGN * 1.1);
-			ctx.lineTo(sx + Math.cos(b) * SIGN * 1.1, sy + Math.sin(b) * SIGN * 1.1);
+			ctx.moveTo(...a);
+			ctx.lineTo(...b);
+			ctx.lineTo(...tip);
 			ctx.closePath();
 			ctx.fill();
 		}
-		const depth = ctx.createRadialGradient(sx, sy, SIGN * 0.35, sx, sy, SIGN);
-		depth.addColorStop(0, 'rgb(30 4 8 / 0%)');
-		depth.addColorStop(0.8, 'rgb(30 4 8 / 25%)');
-		depth.addColorStop(1, 'rgb(30 4 8 / 75%)');
-		ctx.fillStyle = depth;
-		ctx.fillRect(sx - SIGN, sy - SIGN, SIGN * 2, SIGN * 2);
-		ctx.restore();
-		for (const [r, width] of [[SIGN + RIM, 3.2], [SIGN, 3.6]]) {
-			ctx.strokeStyle = GOLD;
-			ctx.lineWidth = width * u;
-			ctx.beginPath();
-			ctx.arc(sx, sy, r, 0, TAU);
-			ctx.stroke();
-		}
+		ctx.strokeStyle = 'rgb(12 2 4 / 90%)';
+		ctx.lineWidth = 2 * u;
+		ctx.beginPath();
+		ctx.moveTo(...from);
+		ctx.quadraticCurveTo(...mid, ...to);
+		ctx.stroke();
 	}
 
-	/* ---- The clown. Drawn in its own units: 1 is about half its face's height, 0,0 between eyes and nose ---- */
-	const FACE = new Path2D('M0 -1.04C.5 -1.04 .8 -.7 .8 -.22C.8 .08 .78 .3 .66 .54C.5 .86 .26 1.04 0 1.04C-.26 1.04 -.5 .86 -.66 .54C-.78 .3 -.8 .08 -.8 -.22C-.8 -.7 -.5 -1.04 0 -1.04Z');
-	/** The painted mouth, corners curling up into the cheeks. */
-	const LIPS = new Path2D('M-.7 .14C-.62 .2 -.52 .3 -.4 .36C-.27 .42 -.13 .37 0 .4C.13 .37 .27 .42 .4 .36C.52 .3 .62 .2 .7 .14C.72 .5 .44 .88 0 .88C-.44 .88 -.72 .5 -.7 .14Z');
-	const MOUTH = new Path2D('M-.56 .34C-.4 .5 -.2 .51 0 .51C.2 .51 .4 .5 .56 .34C.52 .58 .32 .78 0 .78C-.32 .78 -.52 .58 -.56 .34Z');
-	const DIAMOND = new Path2D('M0 -.5C.05 -.3 .1 -.14 .19 0C.1 .14 .05 .28 0 .46C-.05 .28 -.1 .14 -.19 0C-.1 -.14 -.05 -.3 0 -.5Z');
-	const EYES: P[] = [[-0.33, -0.2], [0.33, -0.2]];
-
-	const HEAD_BOX = 2.1;
-	function drawHead() {
-		const size = HEAD * HEAD_BOX * 2 * res;
-		const c = canvas(size, size);
-		const g = c.getContext('2d')!;
-		g.translate(size / 2, size / 2);
-		g.scale(HEAD * res, HEAD * res);
-		g.lineJoin = 'round';
-		g.lineCap = 'round';
-
-		// The ruff: two rows of pleats fanned out under the chin.
-		const ruff = (cy: number, rx: number, ry: number, n: number, light: string, shade: string, trim: string) => {
-			for (let i = 0; i < n; i++) {
-				const a0 = Math.PI * (1.08 - (i / n) * 1.16), a1 = Math.PI * (1.08 - ((i + 1) / n) * 1.16);
-				const at = (a: number, k: number): P => [Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k];
-				const am = (a0 + a1) / 2;
-				const p0 = at(a0, 1), p1 = at(a1, 1), pm = at(am, 1.17);
-				const pleat = g.createLinearGradient(...p0, ...p1);
-				pleat.addColorStop(0, shade);
-				pleat.addColorStop(0.45, light);
-				pleat.addColorStop(1, shade);
-				g.fillStyle = pleat;
-				g.beginPath();
-				g.moveTo(0, cy - 0.1);
-				g.lineTo(...p0);
-				g.quadraticCurveTo(...pm, ...p1);
-				g.closePath();
-				g.fill();
-				g.strokeStyle = trim;
-				g.lineWidth = 0.045;
-				g.beginPath();
-				g.moveTo(...p0);
-				g.quadraticCurveTo(...pm, ...p1);
-				g.stroke();
+	const bulbCount = 26;
+	const ring: P[] = Array.from({ length: bulbCount }, (_, i) => {
+		const [x, y] = onRing((i / bulbCount) * TAU);
+		return [x, y + BAND / 2];
+	});
+	function peak(ctx: CanvasRenderingContext2D) {
+		// Its light on the cloth.
+		const glow = ctx.createRadialGradient(sx, sy, WIDE * 0.3, sx, sy, WIDE * 3.4);
+		for (let i = 0; i <= 12; i++) glow.addColorStop(i / 12, `rgb(255 160 70 / ${0.6 * Math.pow(1 - i / 12, 2.2)})`);
+		ctx.fillStyle = glow;
+		ctx.fillRect(0, 0, w, h);
+		// Up through the ring: the lantern over the tent, lit.
+		ctx.save();
+		ctx.translate(sx, sy);
+		ctx.scale(1, FLAT / WIDE);
+		const lantern = ctx.createRadialGradient(0, -WIDE * 0.15, 0, 0, 0, WIDE);
+		lantern.addColorStop(0, '#fff6d8');
+		lantern.addColorStop(0.3, '#ffd07a');
+		lantern.addColorStop(0.7, '#c7571f');
+		lantern.addColorStop(1, '#5a0f16');
+		ctx.fillStyle = lantern;
+		ctx.beginPath();
+		ctx.arc(0, 0, WIDE, 0, TAU);
+		ctx.fill();
+		ctx.restore();
+		// The band: its far side is seen from the inside, its near side from the front, with scallops hanging off it.
+		const band = (from: number, to: number, top: string, low: string) => {
+			const color = ctx.createLinearGradient(0, sy - FLAT, 0, sy + FLAT + BAND);
+			color.addColorStop(0, top);
+			color.addColorStop(1, low);
+			ctx.fillStyle = color;
+			ctx.beginPath();
+			ctx.ellipse(sx, sy, WIDE, FLAT, 0, from, to);
+			ctx.ellipse(sx, sy + BAND, WIDE, FLAT, 0, to, from, true);
+			ctx.closePath();
+			ctx.fill();
+			ctx.strokeStyle = GOLD;
+			ctx.lineWidth = 2.6 * u;
+			for (const y of [sy, sy + BAND]) {
+				ctx.beginPath();
+				ctx.ellipse(sx, y, WIDE, FLAT, 0, from, to);
+				ctx.stroke();
 			}
 		};
-		ruff(0.86, 1.3, 0.62, 13, '#e8323f', '#7d0d1c', GOLD);
-		ruff(0.8, 1.02, 0.44, 11, '#fff3da', '#b98f69', RED);
-
-		// Curls on both sides, darker ones behind.
-		const r = rng(77);
-		for (const side of [-1, 1]) {
-			const curls: { x: number; y: number; s: number }[] = [];
-			for (let i = 0; i < 15; i++) {
-				const a = -1.15 + (i / 14) * 2.15;
-				const d = 0.3 + (i % 3) * 0.16 + r() * 0.05;
-				curls.push({ x: side * (0.66 + Math.cos(a) * d), y: -0.22 + Math.sin(a) * (0.42 + d * 0.35), s: 0.2 + r() * 0.07 });
-			}
-			curls.sort((p, q) => Math.abs(q.x) - Math.abs(p.x));
-			g.fillStyle = '#063f45';
-			for (const { x, y, s } of curls) {
-				g.beginPath();
-				g.arc(x, y, s + 0.035, 0, TAU);
-				g.fill();
-			}
-			for (const { x, y, s } of curls) {
-				const curl = g.createRadialGradient(x - s * 0.35, y - s * 0.45, s * 0.05, x, y, s);
-				curl.addColorStop(0, '#5fe6d6');
-				curl.addColorStop(0.45, TEAL);
-				curl.addColorStop(1, '#0a5f68');
-				g.fillStyle = curl;
-				g.beginPath();
-				g.arc(x, y, s, 0, TAU);
-				g.fill();
-				// The turn of the curl.
-				g.strokeStyle = 'rgb(4 58 66 / 75%)';
-				g.lineWidth = 0.022;
-				g.beginPath();
-				g.arc(x + side * s * 0.1, y + s * 0.08, s * 0.5, side > 0 ? 0.4 : 2.6, side > 0 ? 4.4 : 6.7);
-				g.stroke();
-			}
+		band(Math.PI, TAU, '#6b0a18', '#8f1222');
+		const scallops = 14;
+		for (let i = 0; i < scallops; i++) {
+			const a = onRing((i / scallops) * Math.PI), b = onRing(((i + 1) / scallops) * Math.PI);
+			const y = BAND, mid = (a[0] + b[0]) / 2, low = (a[1] + b[1]) / 2 + y + SKIRT * 1.5;
+			ctx.fillStyle = i % 2 ? '#f3d9aa' : '#c91d30';
+			ctx.beginPath();
+			ctx.moveTo(a[0], a[1] + y);
+			ctx.quadraticCurveTo(a[0], (low + a[1] + y) / 2, mid, low - SKIRT * 0.4);
+			ctx.quadraticCurveTo(b[0], (low + b[1] + y) / 2, b[0], b[1] + y);
+			ctx.closePath();
+			ctx.fill();
+			ctx.strokeStyle = GOLD;
+			ctx.lineWidth = 1.8 * u;
+			ctx.stroke();
 		}
-
-		// The painted face, lit from the upper left.
-		const skin = g.createRadialGradient(-0.28, -0.5, 0.1, 0, 0, 1.25);
-		skin.addColorStop(0, '#fffaf0');
-		skin.addColorStop(0.55, '#f8e6cd');
-		skin.addColorStop(1, '#c98f74');
-		g.fillStyle = skin;
-		g.fill(FACE);
-		g.save();
-		g.clip(FACE);
-		// Its shaded side, with a hard edge like on a printed poster.
-		g.fillStyle = 'rgb(120 32 44 / 30%)';
-		g.fill(new Path2D('M.34 -1.1C.62 -.7 .6 -.3 .52 -.02C.66 .2 .62 .62 .3 1.1L1 1.1L1 -1.1Z'));
-		// Cheeks.
-		for (const side of [-1, 1]) {
-			const cheek = g.createRadialGradient(side * 0.55, 0.12, 0, side * 0.55, 0.12, 0.26);
-			cheek.addColorStop(0, 'rgb(238 74 84 / 60%)');
-			cheek.addColorStop(1, 'rgb(238 74 84 / 0%)');
-			g.fillStyle = cheek;
-			g.fillRect(-1, -1, 2, 2);
-		}
-		g.restore();
-		g.strokeStyle = INK;
-		g.lineWidth = 0.03;
-		g.stroke(FACE);
-
-		// Diamonds painted over the eyes, and thin arched brows.
-		for (const [x, y] of EYES) {
-			g.save();
-			g.translate(x, y);
-			g.fillStyle = RED;
-			g.fill(DIAMOND);
-			g.restore();
-			g.strokeStyle = INK;
-			g.lineWidth = 0.055;
-			g.beginPath();
-			const s = Math.sign(x);
-			g.moveTo(x - s * 0.17, y - 0.38);
-			g.quadraticCurveTo(x + s * 0.02, y - 0.66, x + s * 0.24, y - 0.36);
-			g.stroke();
-		}
-
-		// The grin.
-		const lips = g.createLinearGradient(0, 0.1, 0, 0.9);
-		lips.addColorStop(0, '#f0303f');
-		lips.addColorStop(1, '#9c0f20');
-		g.fillStyle = lips;
-		g.fill(LIPS);
-		g.lineWidth = 0.022;
-		g.strokeStyle = INK;
-		g.stroke(LIPS);
-		g.fillStyle = INK;
-		g.fill(MOUTH);
-		g.save();
-		g.clip(MOUTH);
-		g.fillStyle = '#fff6df';
-		g.fill(new Path2D('M-.6 .3C-.4 .5 -.2 .51 0 .51C.2 .51 .4 .5 .6 .3L.56 .5C.36 .66 .18 .67 0 .67C-.18 .67 -.36 .66 -.56 .5Z'));
-		g.strokeStyle = 'rgb(28 5 8 / 85%)';
-		g.lineWidth = 0.016;
-		for (let i = -4; i <= 4; i++) {
-			g.beginPath();
-			g.moveTo(i * 0.105, 0.36);
-			g.lineTo(i * 0.098, 0.74);
-			g.stroke();
-		}
-		g.restore();
-		// Where the smile folds into the cheeks.
-		g.strokeStyle = INK;
-		g.lineWidth = 0.035;
-		for (const s of [-1, 1]) {
-			g.beginPath();
-			g.moveTo(s * 0.63, 0.2);
-			g.quadraticCurveTo(s * 0.73, 0.12, s * 0.72, 0.02);
-			g.stroke();
-		}
-
-		// A small hat, worn at an angle.
-		g.save();
-		g.translate(0.24, -0.98);
-		g.rotate(0.24);
-		const felt = g.createLinearGradient(-0.3, 0, 0.32, 0);
-		felt.addColorStop(0, '#5a3440');
-		felt.addColorStop(0.35, '#2b1019');
-		felt.addColorStop(1, '#12040a');
-		g.fillStyle = felt;
-		g.strokeStyle = INK;
-		g.lineWidth = 0.025;
-		const crown = new Path2D('M-.29 0L-.34 -.56C-.2 -.63 .2 -.63 .34 -.56L.29 0Z');
-		g.fill(crown);
-		g.stroke(crown);
-		g.fillStyle = GOLD;
-		g.fill(new Path2D('M-.29 -.01L-.305 -.17C-.15 -.12 .15 -.12 .305 -.17L.29 -.01C.15 .04 -.15 .04 -.29 -.01Z'));
-		g.fillStyle = felt;
-		g.beginPath();
-		g.ellipse(0, 0.02, 0.5, 0.1, 0, 0, TAU);
-		g.fill();
-		g.stroke();
-		g.fillStyle = GOLD;
-		g.save();
-		g.beginPath();
-		g.rect(-0.6, -0.4, 1.2, 0.38);
-		g.clip();
-		g.fill(new Path2D('M-.29 0L-.305 -.17C-.15 -.11 .15 -.11 .305 -.17L.29 0C.15 .06 -.15 .06 -.29 0Z'));
-		g.restore();
-		g.restore();
-		return c;
+		band(0, Math.PI, '#e8323f', '#a51222');
 	}
-	const head = drawHead();
-
-	/** Eyes, lids and nose: what moves in the face. `look`: where it looks, −1 to 1. `shut`: each lid, 0 open to 1. */
-	function face(g: CanvasRenderingContext2D, look: P, shut: P, glow: number) {
-		EYES.forEach(([x, y], i) => {
-			const eye = new Path2D();
-			eye.ellipse(x, y, 0.15, 0.165, 0, 0, TAU);
-			g.fillStyle = '#fffdf4';
-			g.fill(eye);
-			g.save();
-			g.clip(eye);
-			const px = x + look[0] * 0.065, py = y + look[1] * 0.06 + 0.015;
-			g.fillStyle = '#0f7f86';
-			g.beginPath();
-			g.arc(px, py, 0.088, 0, TAU);
-			g.fill();
-			g.fillStyle = INK;
-			g.beginPath();
-			g.arc(px, py, 0.052, 0, TAU);
-			g.fill();
-			g.fillStyle = '#fff';
-			g.beginPath();
-			g.arc(px - 0.03, py - 0.035, 0.022, 0, TAU);
-			g.fill();
-			// The lids: the upper one always a little down on the outside, which makes the look sly. They meet below the middle.
-			const s = Math.sign(x), open = 1 - shut[i];
-			const upper = y + 0.07 - open * 0.17, lower = y + 0.09 + open * 0.13, tilt = s * 0.035 * open, bow = 0.07 * shut[i];
-			g.fillStyle = '#b3182a';
-			g.beginPath();
-			g.moveTo(x - 0.2, y - 0.2);
-			g.lineTo(x + 0.2, y - 0.2);
-			g.lineTo(x + 0.2, upper - tilt);
-			g.quadraticCurveTo(x, upper + bow, x - 0.2, upper + tilt);
-			g.fill();
-			g.beginPath();
-			g.moveTo(x - 0.2, y + 0.2);
-			g.lineTo(x + 0.2, y + 0.2);
-			g.lineTo(x + 0.2, lower - 0.03);
-			g.quadraticCurveTo(x, lower + bow - 0.01, x - 0.2, lower - 0.03);
-			g.fill();
-			g.strokeStyle = INK;
-			g.lineWidth = 0.038;
-			g.beginPath();
-			g.moveTo(x + 0.2, upper - tilt);
-			g.quadraticCurveTo(x, upper + bow, x - 0.2, upper + tilt);
-			g.stroke();
-			g.restore();
-			g.strokeStyle = INK;
-			g.lineWidth = 0.03;
-			g.stroke(eye);
-		});
-		// The nose, a lamp of its own.
-		g.save();
-		g.globalCompositeOperation = 'lighter';
-		g.globalAlpha = 0.35 + glow * 0.45;
-		g.drawImage(noseGlow, -0.62, 0.1 - 0.62, 1.24, 1.24);
-		g.restore();
-		const nose = g.createRadialGradient(-0.07, 0.02, 0.01, 0, 0.1, 0.21);
-		nose.addColorStop(0, '#ffd9cf');
-		nose.addColorStop(0.22, '#ff5a50');
-		nose.addColorStop(0.7, '#e3142b');
-		nose.addColorStop(1, '#8a0718');
-		g.fillStyle = nose;
-		g.strokeStyle = INK;
-		g.lineWidth = 0.022;
-		g.beginPath();
-		g.arc(0, 0.1, 0.2, 0, TAU);
-		g.fill();
-		g.stroke();
-	}
-	const noseGlow = glowSprite(256, [[0, 'rgb(255 60 50 / 90%)'], [0.35, 'rgb(255 40 40 / 40%)'], [1, 'rgb(255 30 30 / 0%)']]);
 
 	/* ---- Bulbs: dark glass drawn once, the light stamped over it ---- */
 	const lit = glowSprite(96, [[0, '#fffbe8'], [0.14, '#ffeaa6'], [0.2, 'rgb(255 196 84 / 62%)'], [0.5, 'rgb(255 150 50 / 18%)'], [1, 'rgb(255 130 40 / 0%)']]);
+	/** Where the strings go: from this place on the ring to the edge of the window. The two low ones carry flags. */
+	const lines: { from: P; to: P; sag: number; flags?: boolean }[] = [
+		{ from: onRing(Math.PI * 1.02), to: [-20, h * 0.03], sag: h * 0.075 },
+		{ from: onRing(-Math.PI * 0.02), to: [w + 20, h * 0.01], sag: h * 0.03 },
+		{ from: onRing(Math.PI * 0.9), to: [-20, h * 0.3], sag: h * 0.09, flags: true },
+		{ from: onRing(Math.PI * 0.1), to: [w + 20, h * 0.26], sag: h * 0.05, flags: true }
+	];
 	const strings: P[][] = [];
 	const lamp = (ctx: CanvasRenderingContext2D, x: number, y: number, s: number) => {
 		ctx.fillStyle = '#b87a2c';
@@ -1527,7 +1308,7 @@ const clown: SceneMaker = (w, h) => {
 		ctx.fill();
 	};
 
-	/* ---- Balloons in the bottom left corner ---- */
+	/* ---- Balloons in the bottom corners ---- */
 	const r = rng(5);
 	const BALLOON_COLORS = [['#ff9d94', '#e0243a', '#7d0a1c'], ['#ffe9a6', '#f5b01f', '#9a5a08'], ['#92f0e3', '#17a7a5', '#075158'], ['#fffaf0', '#f2dcb8', '#a07850']];
 	const balloonPictures = BALLOON_COLORS.map(([light, body, deep]) => {
@@ -1562,10 +1343,13 @@ const clown: SceneMaker = (w, h) => {
 		g.stroke();
 		return c;
 	});
-	const knot: P = [w * 0.235, h * 1.06];
-	const balloons = [[-0.62, 1.2, 0, 1], [0.62, 1.28, 1, 0.96], [-0.18, 1.62, 2, 0.98], [0.3, 1.8, 0, 1.04], [-0.42, 0.86, 3, 0.9], [0.24, 1.02, 0, 1.1]].map(([dx, up, color, size]) => ({
-		x: dx * 155 * u, y: -up * 190 * u, picture: balloonPictures[color], size: 128 * u * size, phase: r() * TAU
+	const bunch = (x: number, y: number, k: number, all: number[][]) => all.map(([dx, up, color, size]) => ({
+		knot: [x, y] as P, x: dx * 155 * u * k, y: -up * 190 * u * k, picture: balloonPictures[color], size: 128 * u * k * size, phase: r() * TAU
 	}));
+	const balloons = [
+		...bunch(w * 0.235, h * 1.06, 1, [[-0.62, 1.2, 0, 1], [0.62, 1.28, 1, 0.96], [-0.18, 1.62, 2, 0.98], [0.3, 1.8, 0, 1.04], [-0.42, 0.86, 3, 0.9], [0.24, 1.02, 0, 1.1]]),
+		...bunch(w * 0.93, h * 1.08, 0.86, [[-0.5, 1.3, 2, 1], [0.4, 1.42, 3, 0.96], [-0.08, 1.78, 1, 1.02], [-0.2, 1, 0, 1.06], [0.5, 0.94, 1, 0.9]])
+	];
 
 	/* ---- Confetti: strips of paper that turn over as they fall ---- */
 	const PAPER: P[] | string[][] = [['#ef2f42', '#8e1020'], ['#ffc53d', '#b27312'], ['#25c4bd', '#0c6a6c'], ['#fff0d2', '#c39c70']];
@@ -1598,37 +1382,44 @@ const clown: SceneMaker = (w, h) => {
 		g.putImageData(pixels, 0, 0);
 		return c;
 	})();
-	const beams = [{ x: w * 0.1, a: -0.42, swing: 0.2, speed: 0.21, p: 0 }, { x: w * 0.5, a: 0.12, swing: 0.3, speed: 0.17, p: 2 }];
-
-	const look: P = [0, 0];
+	const beams = [{ x: w * 0.1, a: -0.42, swing: 0.2, speed: 0.21, p: 0 }, { x: w * 0.42, a: 0.12, swing: 0.3, speed: 0.17, p: 2 }];
+	/** The second one's way, which turns to the mouse. */
+	let aim = beams[1].a;
 	return {
 		still(ctx) {
 			tent(ctx);
 			strings.length = 0;
-			strings.push(swag(ctx, [sx - SIGN * 0.98, sy - SIGN * 0.52], [-20, h * 0.05], h * 0.1));
-			strings.push(swag(ctx, [sx + SIGN * 0.98, sy - SIGN * 0.52], [w + 20, h * 0.02], h * 0.05));
-			sign(ctx);
-			for (const [x, y] of ring) lamp(ctx, x, y, RIM * 0.3);
+			for (const { from, to, sag, flags } of lines) {
+				if (flags) bunting(ctx, from, to, sag);
+				else strings.push(swag(ctx, from, to, sag));
+			}
+			peak(ctx);
+			for (const [x, y] of ring) lamp(ctx, x, y, BAND * 0.2);
 			for (const line of strings) for (const [x, y] of line) lamp(ctx, x, y, 4.6 * u);
 		},
 		frame(ctx, t, dt) {
 			ctx.save();
 			ctx.globalCompositeOperation = 'lighter';
-			for (const b of beams) {
+			// The second spotlight follows the mouse; with none about, it wanders like the first.
+			const mouse = pointer.at && performance.now() - pointer.at < 6000;
+			const wander = beams[1].a + Math.sin(t * beams[1].speed + beams[1].p) * beams[1].swing;
+			const to = mouse ? clamp(Math.atan2(beams[1].x - pointer.x, pointer.y + h * 0.08), -1.2, 1.2) : wander;
+			aim += (to - aim) * Math.min(1, dt * 3);
+			beams.forEach((b, i) => {
 				ctx.save();
 				ctx.translate(b.x, -h * 0.08);
-				ctx.rotate(b.a + Math.sin(t * b.speed + b.p) * b.swing);
+				ctx.rotate(i ? aim : b.a + Math.sin(t * b.speed + b.p) * b.swing);
 				ctx.drawImage(beam, -h * 0.36, 0, h * 0.72, h * 1.35);
 				ctx.restore();
-			}
-			// The sign's bulbs chase each other round; the strings only flicker a little.
+			});
+			// The ring's bulbs chase each other round; the strings only flicker a little.
 			const put = (x: number, y: number, s: number, strength: number) => {
 				ctx.globalAlpha = strength;
 				ctx.drawImage(lit, x - s, y - s, s * 2, s * 2);
 			};
 			ring.forEach(([x, y], i) => {
 				const wave = (((i / 4 - t * 1.1) % 1) + 1) % 1;
-				put(x, y, RIM * 1.75, 0.3 + 0.7 * Math.pow(1 - wave, 1.6));
+				put(x, y, BAND * 1.15, 0.3 + 0.7 * Math.pow(1 - wave, 1.6));
 			});
 			strings.forEach((line, k) => line.forEach(([x, y], i) => put(x, y, 27 * u, 0.72 + 0.28 * Math.sin(t * 1.3 + i * 1.7 + k))));
 			ctx.restore();
@@ -1650,38 +1441,18 @@ const clown: SceneMaker = (w, h) => {
 				ctx.restore();
 			}
 
-			// The clown looks at the mouse; with none about, it looks around the tent.
-			const mouse = pointer.at && performance.now() - pointer.at < 6000;
-			const to: P = mouse
-				? [clamp((pointer.x - sx) / (w * 0.35), -1, 1), clamp((pointer.y - sy) / (h * 0.45), -1, 1)]
-				: [Math.sin(t * 0.37) * 0.9 + Math.sin(t * 0.9) * 0.1, 0.35 + Math.sin(t * 0.29 + 1) * 0.5];
-			const step = Math.min(1, dt * 6);
-			look[0] += (to[0] - look[0]) * step;
-			look[1] += (to[1] - look[1]) * step;
-			// A blink every few seconds, and every third one is a wink.
-			const beat = t % 4.6, turn = Math.floor(t / 4.6) % 3;
-			const closing = (long: number) => (beat < long ? Math.sin((beat / long) * Math.PI) : 0);
-			const shut: P = turn === 2 ? [0, Math.min(1, closing(0.6) * 1.5)] : [closing(0.22), closing(0.22)];
-			ctx.save();
-			ctx.translate(sx + look[0] * 4 * u, sy + SIGN * 0.1 + Math.sin(t * 1.1) * 3 * u);
-			ctx.rotate(-0.05 + Math.sin(t * 0.55) * 0.055);
-			ctx.scale(HEAD, HEAD);
-			ctx.drawImage(head, -HEAD_BOX, -HEAD_BOX, HEAD_BOX * 2, HEAD_BOX * 2);
-			face(ctx, look, shut, 0.5 + 0.5 * Math.sin(t * 1.8));
-			ctx.restore();
-
-			// Balloons, each on its own string, pulling at the same knot.
+			// Balloons, each on its own string, pulling at its bunch's knot.
 			for (const b of balloons) {
-				const bx = knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
+				const bx = b.knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = b.knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
 				ctx.strokeStyle = 'rgb(247 227 189 / 45%)';
 				ctx.lineWidth = 1.3 * u;
 				ctx.beginPath();
 				ctx.moveTo(bx, by + b.size * 0.6);
-				ctx.quadraticCurveTo(bx, (by + knot[1]) / 2 + 30 * u, ...knot);
+				ctx.quadraticCurveTo(bx, (by + b.knot[1]) / 2 + 30 * u, ...b.knot);
 				ctx.stroke();
 			}
 			for (const b of balloons) {
-				const bx = knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
+				const bx = b.knot[0] + b.x + Math.sin(t * 0.6 + b.phase) * 9 * u, by = b.knot[1] + b.y + Math.sin(t * 0.8 + b.phase * 2) * 5 * u;
 				ctx.save();
 				ctx.translate(bx, by);
 				ctx.rotate(b.x / (900 * u) + Math.sin(t * 0.6 + b.phase) * 0.05);

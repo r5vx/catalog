@@ -24,6 +24,9 @@ export interface WebReview {
 	at: number;
 	source: string;
 	url?: string;
+	/** Likes, where the site has them. */
+	votes?: number;
+	replies?: WebReview[];
 }
 
 type Written = { id: string | number; author?: string; avatar?: string | null; rating?: number | null; words: string; spoiler?: boolean; at?: number; url?: string };
@@ -36,7 +39,7 @@ function reviewFrom(source: string, { id, author, avatar, rating, words, spoiler
 }
 
 /** Two sites' reviews by turns, so both are among the first. */
-const byTurns = (a: WebReview[], b: WebReview[]) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
+export const byTurns = (a: WebReview[], b: WebReview[]) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter(Boolean);
 
 const sameName = (names: (string | null | undefined)[], wanted: (string | undefined)[]) =>
 	names.some((name) => name && wanted.some((other) => other && searchKey(other) === searchKey(name)));

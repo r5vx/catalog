@@ -12,6 +12,40 @@ without both.
 
 ## Unreleased
 
+## 4.19.2 — 2026-12-25 — Whole manga downloads and steadier TV playback
+
+### New
+
+- **Pictures:** "Recently used" under your background, logo, app icon, profile picture, banner and page background: pick one you took away again with one click.
+- **Manga**
+  - Download all chapters of a manga at once, from its page or from the reader. Chapters you already have are skipped.
+  - Stopping it and starting again goes on from where it stopped, also in a browser (from the next batch there).
+  - Each chapter shows its own comments, from the readers on Atsumaru and Weeb Central, with their replies.
+
+### Improved
+
+- **Manga reader**
+  - Zoom from 30% to 500%, in every layout.
+  - In full screen the controls come back when you move the mouse, and hide again after a moment.
+- **Player:** Fetching ahead only starts for free sources; paid, torrent, add-on and YouTube copies are left alone until picked.
+- **Theme:** Clown's background is a big top with a lit ring, flags and balloons, without the clown.
+- **What's new:** The card after an update says which part of the app each line is about.
+
+### Fixed
+
+- **Player**
+  - Pressing Watch soon after opening a movie's page no longer waits up to 12 seconds.
+  - A film left halfway keeps its place on the TV and Roku, also when another film has the same name.
+  - Tubi plays on the Fire TV again.
+  - A slow piece no longer makes a film keep stopping to load on a TV, and films keep loading ahead while they play.
+  - An episode that reaches its end on a TV no longer starts again from 0:00.
+- **Subtitles:** Auto-timing works again for HydraHD, Pluto TV, Plex and Tubi copies, and starts sooner on a TV.
+- **Manga**
+  - Continue reading works again when the site you read on doesn't answer or numbers its chapters differently ("Episode 15" and "Chapter 15" are the same place).
+  - The list of chapters goes all the way down to chapter 1 in long manga.
+  - Zooming in no longer stops at around 115 to 145% with two pages side by side, and works in original size.
+  - Zooming out, settings and the other controls work in full screen.
+
 ## 4.19.1 — 2026-12-24 — A big round of fixes
 
 ### New

@@ -11,9 +11,9 @@
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 
-	type Card = { version: string; title: string | null; lines: string[]; more: number };
+	import type { WhatsNewCard } from '$lib/server/whatsNewCard';
 
-	const card = $derived(page.data.whatsNew as Card | null | undefined);
+	const card = $derived(page.data.whatsNew as WhatsNewCard | null | undefined);
 	let closed = $state(false);
 	let closeButton: HTMLButtonElement | undefined = $state();
 	const tv = $derived(page.url.pathname.startsWith('/tv'));
@@ -61,7 +61,7 @@
 		{#if card.title}<h2>{card.title}</h2>{/if}
 		<ul>
 			{#each card.lines as line, i (i)}
-				<li>{line}</li>
+				<li>{#if line.area}<strong class="area">{line.area}</strong>{/if}{line.text}</li>
 			{/each}
 		</ul>
 		<div class="actions">
@@ -138,6 +138,12 @@
 		font-size: var(--text-sm);
 		line-height: 1.4;
 		color: var(--ink-soft);
+	}
+
+	/* The part of the app the line is about, on a line of its own above it. */
+	.area {
+		display: block;
+		color: var(--ink);
 	}
 
 	.actions {

@@ -1,6 +1,6 @@
 import { localizedTitle } from '$lib/server/metadata/localized';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
-import { playsAsFilm } from '$lib/watchType';
+import { playsAsFilm, selectedTmdbId } from '$lib/watchType';
 import { error } from '@sveltejs/kit';
 import { fetchDetails } from '$lib/server/metadata/details';
 import { homeBackdropFor } from '$lib/server/thisWeek';
@@ -41,7 +41,10 @@ export const load: PageServerLoad = async ({ params }) => {
 		homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null),
 		localizedTitle(source, id, details.overview)
 	]);
-	const continuing = leftAt(type, [entry?.title, details.title, details.altTitle], details.year, dated, show?.showId);
+	// A film has no show, but its TMDB number still tells this release's old progress from a remake's.
+	const tmdbId = show?.showId || (source === 'tmdb' ? selectedTmdbId(type, id) : 0) ||
+		(entry?.source === 'tmdb' ? selectedTmdbId(type, entry.sourceId) : 0);
+	const continuing = leftAt(type, [entry?.title, details.title, details.altTitle], details.year, dated, tmdbId);
 
 	const playTitle = entry?.title ?? details.title;
 

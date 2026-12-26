@@ -6,7 +6,7 @@
 <script lang="ts">
 	/**
 	 * What people on Catalog say about a title, a manga or a chapter (`tkey`), and below it what's written on other
-	 * sites (`externalKind` and `externalId`, src/lib/server/webReviews.ts). Under a title's page, and in the manga reader.
+	 * sites (`externalKind` and `externalId`, src/lib/server/webReviews.ts; a manga's and a chapter's, mangaComments.ts). Under a title's page, and in the manga reader.
 	 */
 	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
@@ -44,6 +44,7 @@
 		poster = null,
 		externalKind = '',
 		externalId = '',
+		externalMore = {},
 		userRating = null,
 		compact = false
 	}: {
@@ -51,8 +52,10 @@
 		title: string;
 		href?: string;
 		poster?: string | null;
-		externalKind?: 'movie' | 'tv' | 'manga' | 'anime' | '';
+		externalKind?: 'movie' | 'tv' | 'manga' | 'chapter' | 'anime' | '';
 		externalId?: string;
+		/** What else to ask the other sites by: a manga's year and edition, a chapter's number. */
+		externalMore?: Record<string, string | undefined>;
 		/** Out of ten; it can go with the comment. */
 		userRating?: number | null;
 		compact?: boolean;
@@ -97,14 +100,20 @@
 		if (answer) comments = answer.comments.map((one) => ({ ...one, name: one.name && shownName(one) }));
 	}
 
+	/** Newest first here too; else as it came. */
+	const webOrdered = $derived(sort === 'new' ? [...webComments].sort((a, b) => b.at - a.at) : webComments);
+	/** What the other sites are asked. (As text: the same question isn't asked again.) */
+	const webAsked = $derived(externalKind && new URLSearchParams({
+		kind: externalKind, id: externalId, title, ...Object.fromEntries(Object.entries(externalMore).filter(([, value]) => value)) as Record<string, string>
+	}).toString());
 	let webLook = 0;
 	async function loadWeb() {
 		const look = ++webLook;
 		webComments = [];
 		webShown = 12;
-		webLoading = Boolean(externalKind);
-		if (!externalKind) return;
-		const answer = await fetch(`/api/comments/web?${new URLSearchParams({ kind: externalKind, id: externalId, title })}`)
+		webLoading = Boolean(webAsked);
+		if (!webAsked) return;
+		const answer = await fetch(`/api/comments/web?${webAsked}`)
 			.then((response) => (response.ok ? (response.json() as Promise<{ comments: WebReview[] }>) : null))
 			.catch(() => null);
 		if (look !== webLook) return;
@@ -126,7 +135,7 @@
 		if (near) void loadCatalog();
 	});
 	$effect(() => {
-		void [externalKind, externalId, title];
+		void webAsked;
 		if (near) void loadWeb();
 	});
 
@@ -243,6 +252,45 @@
 	</li>
 {/snippet}
 
+<!-- Someone on another site. -->
+{#snippet fromWeb(w: WebReview, isReply: boolean)}
+	{@const hidden = w.spoiler && !opened[w.id]}
+	{@const long = w.body.length > LONG}
+	{@const all = opened[`whole:${w.id}`]}
+	<li class="cs-item">
+		<div class="cs-av"><Avatar id={w.author} name={w.author} src={w.avatar ?? ''} size={isReply ? 26 : compact ? 30 : 36} /></div>
+		<div class="cs-body">
+			<div class="cs-meta">
+				<strong class="cs-name" data-no-translate>{w.author}</strong>
+				{#if !isReply}<span class="cs-badge web">{w.source}</span>{/if}
+				{#if w.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {w.rating}/10</span>{/if}
+				{#if w.votes}<span class="cs-score"><Icon name="arrow-up" size="1em" inline /> {w.votes}</span>{/if}
+				{#if w.at}<span class="cs-time">{timeAgo(w.at)}</span>{/if}
+			</div>
+			{@render words(w.id, long && !all ? `${w.body.slice(0, LONG)}…` : w.body, w.spoiler)}
+			{#if (long && !hidden) || (w.url && !isReply)}
+				<div class="cs-actions">
+					{#if long && !hidden}
+						<button type="button" class="cs-act" onclick={() => (opened = { ...opened, [`whole:${w.id}`]: !all })}>
+							{all ? 'Show less' : 'Read more'}
+						</button>
+					{/if}
+					{#if w.url && !isReply}
+						<a class="cs-site-btn" href={w.url} target="_blank" rel="noopener noreferrer">
+							View on {w.source} <Icon name="external-link" size="1em" inline />
+						</a>
+					{/if}
+				</div>
+			{/if}
+			{#if w.replies?.length}
+				<ul class="cs-replies">
+					{#each w.replies as reply (reply.id)}{@render fromWeb(reply, true)}{/each}
+				</ul>
+			{/if}
+		</div>
+	</li>
+{/snippet}
+
 <section class="comments-shell" class:compact aria-label="Comments" use:whenNear={() => (near = true)}>
 	<header class="cs-header">
 		<div class="cs-title-group">
@@ -314,42 +362,14 @@
 	{#if webLoading || webComments.length}
 		<div class="cs-divider"><span>From the web</span></div>
 		{#if webLoading}
-			<p class="cs-muted">Loading reviews from the web…</p>
+			<p class="cs-muted">Loading comments…</p>
 		{:else}
 			<ul class="cs-feed web-feed">
-				{#each webComments.slice(0, webShown) as w (w.id)}
-					{@const hidden = w.spoiler && !opened[w.id]}
-					{@const long = w.body.length > LONG}
-					{@const all = opened[`whole:${w.id}`]}
-					<li class="cs-item">
-						<div class="cs-av"><Avatar id={w.author} name={w.author} src={w.avatar ?? ''} size={compact ? 30 : 36} /></div>
-						<div class="cs-body">
-							<div class="cs-meta">
-								<strong class="cs-name" data-no-translate>{w.author}</strong>
-								<span class="cs-badge web">{w.source}</span>
-								{#if w.rating}<span class="cs-score"><Icon name="star" size="1em" filled inline /> {w.rating}/10</span>{/if}
-								{#if w.at}<span class="cs-time">{timeAgo(w.at)}</span>{/if}
-							</div>
-							{@render words(w.id, long && !all ? `${w.body.slice(0, LONG)}…` : w.body, w.spoiler)}
-							<div class="cs-actions">
-								{#if long && !hidden}
-									<button type="button" class="cs-act" onclick={() => (opened = { ...opened, [`whole:${w.id}`]: !all })}>
-										{all ? 'Show less' : 'Read more'}
-									</button>
-								{/if}
-								{#if w.url}
-									<a class="cs-site-btn" href={w.url} target="_blank" rel="noopener noreferrer">
-										View on {w.source} <Icon name="external-link" size="1em" inline />
-									</a>
-								{/if}
-							</div>
-						</div>
-					</li>
-				{/each}
+				{#each webOrdered.slice(0, webShown) as w (w.id)}{@render fromWeb(w, false)}{/each}
 			</ul>
 			{#if webComments.length > webShown}
 				<button type="button" class="cs-more-btn" onclick={() => (webShown += 15)}>
-					Show more reviews ({webComments.length - webShown} more)
+					Show more
 				</button>
 			{/if}
 		{/if}

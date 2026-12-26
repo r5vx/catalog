@@ -30,6 +30,7 @@
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, HOME_SECTIONS, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
 	import { save, saveAndShow } from '$lib/save.svelte';
 	import { keepPicture } from '$lib/keepPicture';
+	import RecentPictures from '$lib/RecentPictures.svelte';
 	import { Copier } from '$lib/copyText.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -408,10 +409,13 @@
 		input.value = '';
 		if (!file) return;
 		uploading = true;
-		const { url, problem } = await keepPicture(file, true);
+		const { url, problem } = await keepPicture(file, 'background');
 		uploading = false;
 		backgroundError = problem;
-		if (!url) return;
+		if (url) await useBackground(url);
+	}
+
+	async function useBackground(url: string) {
 		// A new picture starts in the middle, not zoomed.
 		bgFit = { ...DEFAULT_FIT };
 		await saveBackground({ image: url, dim: String(dim), blur: String(blur), fit: JSON.stringify(bgFit) });
@@ -473,10 +477,13 @@
 		const file = pickedFile(event);
 		if (!file) return;
 		logoUploading = true;
-		const { url, problem } = await keepPicture(file);
+		const { url, problem } = await keepPicture(file, 'logo');
 		logoUploading = false;
 		logoError = problem;
-		if (!url) return;
+		if (url) await useLogo(url);
+	}
+
+	async function useLogo(url: string) {
 		// A new picture starts at its usual size and place.
 		logoSize = 100;
 		logoX = 0;
@@ -612,10 +619,13 @@
 		const file = pickedFile(event);
 		if (!file) return;
 		iconBusy = true;
-		const { url, problem } = await keepPicture(file);
+		const { url, problem } = await keepPicture(file, 'icon');
 		iconBusy = false;
 		iconError = problem;
-		if (!url) return;
+		if (url) await useIcon(url);
+	}
+
+	async function useIcon(url: string) {
 		iconImage = url;
 		iconKind = 'picture';
 		// A new picture starts in the middle, not zoomed.
@@ -855,6 +865,7 @@
 			{/if}
 		</div>
 	</div>
+	<RecentPictures kind="background" current={data.background?.image} disabled={uploading} onpick={useBackground} />
 
 	{#if data.background}
 		<div class="sliders">
@@ -944,6 +955,7 @@
 			</label>
 			<span class="faint">A wide picture with a see-through background looks best.</span>
 		</div>
+		<RecentPictures kind="logo" current={data.logo.image} disabled={logoUploading} onpick={useLogo} />
 		{#if data.logo.image}
 			<!-- As it shows at the top of the sidebar: drag it to move it, the slider for its size. -->
 			<div class="logo-adjust">
@@ -1173,6 +1185,7 @@
 					</label>
 				{/if}
 			</div>
+			<RecentPictures kind="icon" current={iconImage} disabled={iconBusy} onpick={useIcon} />
 			{#if iconImage}
 				<div class="adjust-row">
 					<PictureAdjust src={iconImage} bind:fit={iconFit} round={iconRound} width={160} onchange={saveIcon} />

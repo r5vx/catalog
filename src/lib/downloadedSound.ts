@@ -8,6 +8,7 @@
 import { RATE } from './introFinder';
 import { HEAD, TAIL } from './skipFinder';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
+import { tsStart, TsReader } from './liveCaptionTiming';
 
 type Chunk = { at: number; length: number; samples: Float32Array };
 
@@ -15,6 +16,8 @@ export class DownloadedSound {
 	private init: Uint8Array | null = null;
 	/** Its AAC sound track: pieces are kept as plain AAC, sound only (aacFrames.ts says why). */
 	private track: AacTrack | null = null;
+	/** MPEG-TS pieces: their ADTS AAC sound is read out by TsReader (liveCaptionTiming.ts). */
+	private tsReader: TsReader | null = null;
 	private chunks: Chunk[] = [];
 	private queue: { at: number; length: number; data: Uint8Array; adts: boolean }[] = [];
 	private busy = false;
@@ -28,9 +31,25 @@ export class DownloadedSound {
 		if (isInit) {
 			this.init = data.slice();
 			this.track = aacTrackOf(data);
+			this.tsReader = null;
 			return;
 		}
 		const duration = this.durationOf();
+		const start = data.length >= 377 ? tsStart(data) : -1;
+		if (start >= 0) {
+			this.tsReader ??= new TsReader(false);
+			const read = this.tsReader.read(start ? data.subarray(start) : data);
+			if (!read.sound) return;
+			let soundAt = at;
+			if (read.firstAudioPts !== null) soundAt = at + (read.sound.start - read.firstAudioPts) / 90000;
+			const nearEnd = Number.isFinite(duration) && duration > 0 && soundAt + length > duration - TAIL - 2;
+			if (soundAt >= HEAD && !nearEnd) return;
+			const chunk = { at: soundAt, length };
+			if (this.chunks.some((c) => Math.abs(c.at - chunk.at) < 0.05) || this.queue.some((q) => Math.abs(q.at - chunk.at) < 0.05)) return;
+			this.queue.push({ ...chunk, data: read.sound.adts, adts: true });
+			void this.decode();
+			return;
+		}
 		const nearEnd = Number.isFinite(duration) && duration > 0 && at + length > duration - TAIL - 2;
 		if (at >= HEAD && !nearEnd) return;
 		if (this.chunks.some((c) => Math.abs(c.at - at) < 0.05) || this.queue.some((q) => Math.abs(q.at - at) < 0.05)) return;
@@ -41,16 +60,18 @@ export class DownloadedSound {
 
 	/** One piece at a time, with the format piece in front, decoded by the browser and made mono. */
 	private async decode(): Promise<void> {
-		if (this.busy || !this.init) return;
+		if (this.busy || (!this.init && !this.queue.some((q) => q.adts))) return;
 		this.busy = true;
 		try {
-			while (this.queue.length && this.init) {
-				const piece = this.queue.shift()!;
+			while (this.queue.length) {
+				const piece = this.queue[0];
+				if (!piece.adts && !this.init) break;
+				this.queue.shift();
 				// Plain AAC on its own; an MP4 piece after its format piece.
-				const bytes = piece.adts ? piece.data.slice() : new Uint8Array(this.init.length + piece.data.length);
+				const bytes = piece.adts ? piece.data.slice() : new Uint8Array(this.init!.length + piece.data.length);
 				if (!piece.adts) {
-					bytes.set(this.init);
-					bytes.set(piece.data, this.init.length);
+					bytes.set(this.init!);
+					bytes.set(piece.data, this.init!.length);
 				}
 				try {
 					const sound = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(bytes.buffer);

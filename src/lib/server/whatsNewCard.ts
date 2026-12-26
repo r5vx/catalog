@@ -9,7 +9,9 @@ import { whatsNew } from './whatsnew';
 import type { Cookies } from '@sveltejs/kit';
 import { db } from './db';
 
-export type WhatsNewCard = { version: string; title: string | null; lines: string[]; more: number };
+/** `area`: the part of the app a line is about ("Player"), as the notes name it. Without it many lines don't say what they're about. */
+export type WhatsNewLine = { area: string | null; text: string };
+export type WhatsNewCard = { version: string; title: string | null; lines: WhatsNewLine[]; more: number };
 
 const MOST_LINES = 5;
 export const WHATS_NEW_SEEN = 'catalog_whats_new_seen';
@@ -28,7 +30,7 @@ export function whatsNewCard(seen = ''): WhatsNewCard | null {
 		return null;
 	}
 	const release = whatsNew().find((note) => note.version === version);
-	const items = (kind: string) => release?.changes.filter((c) => c.kind === kind).flatMap((c) => c.items) ?? [];
+	const items = (kind: string): WhatsNewLine[] => release?.changes.filter((c) => c.kind === kind).flatMap((c) => c.items.map((text) => ({ area: c.area, text }))) ?? [];
 	// New first; a version with no New lines shows its Improved ones, and a fix-only one its Fixed.
 	const lines = [items('new'), items('improved'), items('fixed')].find((list) => list.length) ?? [];
 	if (!release || !lines.length) {

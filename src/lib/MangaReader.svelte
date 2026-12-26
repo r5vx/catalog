@@ -9,6 +9,7 @@
 	import SelectMenu from '$lib/SelectMenu.svelte';
 	import CommentsSection from '$lib/CommentsSection.svelte';
 	import { ChapterDownload } from '$lib/chapterDownload.svelte';
+	import WholeMangaDownload from '$lib/WholeMangaDownload.svelte';
 	import { keepMangaChapter, onPhoneApp } from '$lib/phoneKeep.svelte';
 	import { mangaHref, mangaSources, type MangaChapter, type MangaPage, type MangaSource } from '$lib/manga';
 
@@ -29,6 +30,8 @@
 	let pageGap = $state(0);
 	const preloadAhead = 6;
 	let clickNav = $state<'click' | 'sides' | 'off'>('sides');
+	/** In percent. Over 100 the page pans; under it, it's smaller than its usual size. */
+	const ZOOM = { least: 30, most: 500 };
 	let zoom = $state(100);
 	let warmTint = $state(0);
 	let autoScroll = $state(false);
@@ -40,6 +43,9 @@
 	/** Where the side arrows go: beside the page, or nowhere when the page leaves no room (the bottom ones stay). */
 	let arrows = $state<{ left: number | null; right: number | null }>({ left: null, right: null });
 	let isFullscreen = $state(false);
+	/** Full screen: the bars and tools are away until the mouse moves, the screen is touched or a key is pressed. */
+	let resting = $state(false);
+	let restTimer: ReturnType<typeof setTimeout> | undefined;
 	/** (An iPhone has no full screen for a page.) */
 	let canFullscreen = $state(false);
 	let panel = $state<'none' | 'settings' | 'controls' | 'chapters' | 'comments' | 'download' | 'report'>('none');
@@ -57,7 +63,6 @@
 	let retries = $state<Record<number, number>>({});
 	let scroller = $state<HTMLElement>();
 	let content = $state<HTMLElement>();
-	let readerEl = $state<HTMLElement>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	/** Its last page has been on screen: read, however it's left from there. */
 	let done = false;
@@ -74,32 +79,26 @@
 	const autoScrollLabel = $derived(mode === 'strip' ? `One screen every ${stripSeconds} s` : `Next page every ${pageSeconds} s`);
 	function toggleFullscreen() {
 		if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-		else if (canFullscreen && readerEl) void readerEl.requestFullscreen().catch(() => {});
+		// (The whole page, not the reader alone: the next chapter is a new reader, and full screen ended with the old one.)
+		else if (canFullscreen) void document.documentElement.requestFullscreen().catch(() => {});
 	}
+	function awake() {
+		resting = false;
+		clearTimeout(restTimer);
+		if (isFullscreen) restTimer = setTimeout(() => (resting = true), 2500);
+	}
+	$effect(() => {
+		void isFullscreen;
+		untrack(awake);
+		return () => clearTimeout(restTimer);
+	});
 	function onWheelStage(event: WheelEvent) {
 		opening = false;
 		if (panel !== 'none') return;
 		// Plain scroll wheel always scrolls cleanly; Ctrl + scroll zooms smoothly at the cursor up to 500%.
 		if (!event.ctrlKey) return;
-		if (!scroller) return;
 		event.preventDefault();
-		const oldZoom = zoom;
-		const step = oldZoom >= 250 ? 25 : 15;
-		const delta = event.deltaY < 0 ? step : -step;
-		const nextZoom = Math.max(100, Math.min(500, Math.round((oldZoom + delta) / 5) * 5));
-		if (nextZoom === oldZoom) return;
-		const rect = scroller.getBoundingClientRect();
-		const cx = event.clientX - rect.left;
-		const cy = event.clientY - rect.top;
-		const ratio = nextZoom / oldZoom;
-		const targetLeft = (scroller.scrollLeft + cx) * ratio - cx;
-		const targetTop = (scroller.scrollTop + cy) * ratio - cy;
-		setZoom(nextZoom);
-		void tick().then(() => {
-			if (!scroller) return;
-			scroller.scrollLeft = Math.max(0, targetLeft);
-			scroller.scrollTop = Math.max(0, targetTop);
-		});
+		stepZoom(event.deltaY < 0 ? 1 : -1, { x: event.clientX, y: event.clientY });
 	}
 	$effect(() => {
 		const el = scroller;
@@ -139,7 +138,7 @@
 
 	const filteredChapters = $derived.by(() => {
 		const q = chapterFilter.trim().toLowerCase();
-		return reader.chapters.filter(c => c.label.toLowerCase().includes(q)).reverse().slice(0, 200);
+		return reader.chapters.filter(c => c.label.toLowerCase().includes(q)).reverse();
 	});
 
 	function save() {
@@ -203,8 +202,29 @@
 		try { localStorage.setItem('catalog-manga-click-nav', clickNav); } catch {}
 	}
 
-	function setZoom(value: number) {
-		zoom = Math.max(100, Math.min(500, Math.round(value / 5) * 5));
+	/** `point`: what's there on the screen stays there (the middle, when it isn't said). */
+	function setZoom(value: number, point?: { x: number; y: number }) {
+		const next = Math.max(ZOOM.least, Math.min(ZOOM.most, Math.round(value / 5) * 5));
+		if (next === zoom) return;
+		const frame = scroller?.getBoundingClientRect();
+		const { x, y } = point ?? { x: (frame?.left ?? 0) + (frame?.width ?? 0) / 2, y: (frame?.top ?? 0) + (frame?.height ?? 0) / 2 };
+		const under = [...(content?.querySelectorAll('img') ?? [])].find((img) => img.getBoundingClientRect().bottom >= y);
+		const was = under?.getBoundingClientRect();
+		zoom = next;
+		// (A smaller page is a choice for the next chapter too; a close look at one isn't.)
+		try { localStorage.setItem(`${layoutKey}-zoom`, String(Math.min(100, zoom))); } catch {}
+		void tick().then(() => {
+			if (!under || !was?.height || !scroller) return;
+			const now = under.getBoundingClientRect();
+			scroller.scrollLeft += now.left + (now.width * (x - was.left)) / was.width - x;
+			scroller.scrollTop += now.top + (now.height * (y - was.top)) / was.height - y;
+		});
+	}
+	/** One press of − or +, or one notch of the wheel. */
+	function stepZoom(way: 1 | -1, point?: { x: number; y: number }) {
+		const from = zoom + way;
+		const next = zoom + way * (from > 250 ? 25 : from > 100 ? 15 : 10);
+		setZoom((zoom - 100) * (next - 100) < 0 ? 100 : next, point);
 	}
 
 	function setWarmTint(value: number) {
@@ -306,6 +326,7 @@
 
 	function keyboard(event: KeyboardEvent) {
 		opening = false;
+		awake();
 		if (event.key === 'F11') {
 			event.preventDefault();
 			toggleFullscreen();
@@ -319,8 +340,13 @@
 			return;
 		}
 		const target = event.target instanceof HTMLElement ? event.target : null;
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || target?.closest('input,select,textarea,[contenteditable]')) return;
+		if (event.defaultPrevented || event.altKey || target?.closest('input,select,textarea,[contenteditable]')) return;
 		const k = event.key;
+		const zoomKey = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
+		// (With Ctrl as well, as everywhere else.)
+		if (zoomKey) { event.preventDefault(); stepZoom(zoomKey); return; }
+		if (k === '0') { event.preventDefault(); setZoom(100); return; }
+		if (event.ctrlKey || event.metaKey) return;
 		const navKey = k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown';
 		// A focused button or chapter link still lets the arrow keys turn pages.
 		if ((!navKey && target?.closest('button,a,[role="menu"],[role="dialog"],.drawer')) || (panel !== 'none' && navKey)) return;
@@ -331,9 +357,6 @@
 			return;
 		}
 		if (k === 'f' || k === 'F') { event.preventDefault(); toggleFullscreen(); return; }
-		if (k === '+' || k === '=') { event.preventDefault(); setZoom(zoom + 15); return; }
-		if (k === '-' || k === '_') { event.preventDefault(); setZoom(zoom - 10); return; }
-		if (k === '0') { event.preventDefault(); setZoom(100); return; }
 		if (k === 's' || k === 'S') { event.preventDefault(); autoScroll = !autoScroll; return; }
 		const offset =
 			k === 'ArrowLeft' || k === 'a' || k === 'A' ? (rtl ? 1 : -1)
@@ -430,6 +453,8 @@
 			const saved = localStorage.getItem(layoutKey);
 			if (saved === 'strip' || saved === 'paged' || saved === 'double') mode = saved;
 			rtl = localStorage.getItem('catalog-manga-rtl') === '1';
+			const savedZoom = Number(localStorage.getItem(`${layoutKey}-zoom`));
+			if (savedZoom >= ZOOM.least && savedZoom < 100) zoom = savedZoom;
 			const savedFit = localStorage.getItem('catalog-manga-fit');
 			if (savedFit === 'width' || savedFit === 'height' || savedFit === 'original') fit = savedFit;
 			const savedBg = localStorage.getItem('catalog-manga-bg');
@@ -610,7 +635,7 @@
 	});
 </script>
 
-<svelte:window onkeydown={keyboard} />
+<svelte:window onkeydown={keyboard} onpointermove={awake} onpointerdown={awake} />
 <svelte:document onfullscreenchange={() => (isFullscreen = Boolean(document.fullscreenElement))} />
 
 {#snippet art(page: MangaPage, index: number, loading: 'eager' | 'lazy')}
@@ -631,7 +656,7 @@
 {/snippet}
 
 <!-- data-tv-reader: on a TV the remote's left/right turn pages, up/down scroll a long strip (src/lib/tv.ts). -->
-<div bind:this={readerEl} data-tv-reader={panel === 'none' ? (mode === 'strip' ? 'strip' : 'pages') : 'panel'} class="immersive bg-{bg}" class:fullscreen={isFullscreen} class:paged-lock={mode !== 'strip' && fit === 'height' && zoom <= 100} class:fit-width={fit === 'width'} class:fit-original={fit === 'original'} class:zoomed={zoom > 100} class:dragging={dragging} style:--page-gap="{pageGap}px" style:--reader-zoom="{zoom}%" style:--reader-zoom-scale={zoom / 100}>
+<div data-tv-reader={panel === 'none' ? (mode === 'strip' ? 'strip' : 'pages') : 'panel'} class="immersive bg-{bg}" class:resting={isFullscreen && resting && panel === 'none'} class:paged-lock={mode !== 'strip' && fit === 'height' && zoom <= 100} class:fit-width={fit === 'width'} class:fit-original={fit === 'original'} class:zoomed={zoom > 100} class:scaled={zoom !== 100} class:dragging={dragging} style:--page-gap="{pageGap}px" style:--reader-zoom-scale={zoom / 100}>
 	<!-- Floating minimal top bar (OniSaga-inspired) -->
 	<header class="top-bar">
 		<a class="back-link" href={exitHref} title={directReturn ? 'Back' : 'Back to series'}>
@@ -807,9 +832,9 @@
 			<div class="setting-row">
 				<div class="slider-head"><span>Zoom</span><strong>{zoom}%</strong></div>
 				<div class="seg-btns">
-					<button type="button" onclick={() => setZoom(zoom - 15)}>−</button>
+					<button type="button" aria-label="Zoom out" disabled={zoom <= ZOOM.least} onclick={() => stepZoom(-1)}>−</button>
 					<button type="button" class:on={zoom === 100} onclick={() => setZoom(100)}>100%</button>
-					<button type="button" onclick={() => setZoom(zoom + 15)}>+</button>
+					<button type="button" aria-label="Zoom in" disabled={zoom >= ZOOM.most} onclick={() => stepZoom(1)}>+</button>
 				</div>
 			</div>
 			{#if mode === 'strip'}
@@ -878,6 +903,7 @@
 						<button type="button" class:on={download.which === 'current'} onclick={() => (download.which = 'current')}>Current chapter</button>
 						<button type="button" class:on={download.which === 'next5'} onclick={() => (download.which = 'next5')}>Next 5 chapters</button>
 						<button type="button" class:on={download.which === 'pick'} onclick={() => (download.which = 'pick')}>Choose chapters</button>
+						<button type="button" class:on={download.which === 'all'} onclick={() => (download.which = 'all')}>Entire manga</button>
 					</div>
 					{#if download.which === 'pick'}
 						<input type="search" class="drawer-search" bind:value={chapterFilter} placeholder="Search chapters…" aria-label="Search chapters" />
@@ -892,6 +918,9 @@
 					{/if}
 				</div>
 			{/if}
+			{#if download.which === 'all' && download.format !== 'picture'}
+				<WholeMangaDownload manga={{ title, year, edition: scope, metaId, source, chapters: reader.chapters }} />
+			{:else}
 			<div class="setting-row">
 				<span>Save to</span>
 				<div class="seg-btns two">
@@ -905,6 +934,7 @@
 			<button type="button" class="report-btn dl-go-btn" disabled={download.busy || !download.chosen.length} onclick={download.get}>
 				{download.busy ? 'Downloading…' : download.format === 'picture' ? 'Download one long picture (.jpg)' : `Download (${download.format.toUpperCase()})`}
 			</button>
+			{/if}
 			{#if onPhoneApp()}
 				<button type="button" class="report-btn" disabled={download.busy} onclick={async () => {
 					download.busy = true;
@@ -938,8 +968,9 @@
 				title={title}
 				href={href(source, reader.chapter.id)}
 				poster={savedCover ?? null}
-				externalKind="manga"
+				externalKind="chapter"
 				externalId={metaId ? String(metaId) : ''}
+				externalMore={{ year: year ? String(year) : undefined, edition: scope, number: reader.chapter.number === null ? undefined : String(reader.chapter.number), label: reader.chapter.label }}
 				compact={true}
 			/>
 		</div>
@@ -1021,9 +1052,9 @@
 		<div class="bottom-left">
 			<div class="page-badge" aria-live="polite">{current + 1} / {reader.pages.length}</div>
 			<div class="zoom-corner" role="group" aria-label="Zoom">
-				<button type="button" onclick={() => setZoom(zoom - (zoom > 250 ? 25 : 15))} disabled={zoom <= 100} title="Zoom out (−)" aria-label="Zoom out">−</button>
+				<button type="button" onclick={() => stepZoom(-1)} disabled={zoom <= ZOOM.least} title="Zoom out (−)" aria-label="Zoom out">−</button>
 				<button type="button" class="zoom-pct" onclick={() => setZoom(100)} title="Reset zoom to 100% (Ctrl + Scroll to zoom)">{zoom}%</button>
-				<button type="button" onclick={() => setZoom(zoom + (zoom >= 250 ? 25 : 15))} disabled={zoom >= 500} title="Zoom in (+)" aria-label="Zoom in">+</button>
+				<button type="button" onclick={() => stepZoom(1)} disabled={zoom >= ZOOM.most} title="Zoom in (+)" aria-label="Zoom in">+</button>
 			</div>
 		</div>
 		<div class="nav-corners">
@@ -1058,11 +1089,6 @@
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
-	}
-	.immersive:fullscreen {
-		inset: 0;
-		width: 100vw;
-		height: 100dvh;
 	}
 
 	/* Floating minimal top bar */
@@ -1326,11 +1352,19 @@
 	.zoom-corner button:hover:not(:disabled) { background: rgb(255 255 255 / 14%); }
 	.zoom-corner button:disabled { opacity: 0.35; cursor: default; }
 	.zoom-corner .zoom-pct { min-width: 42px; font-variant-numeric: tabular-nums; }
-	.fullscreen .bottom-left { opacity: 0; pointer-events: auto; }
-	.fullscreen .bottom-left:hover { opacity: 1; pointer-events: auto; }
-	/* A touch screen can't hover: a tap there turns the page, not an unseen zoom button. */
-	@media (hover: none) { .fullscreen .bottom-left { pointer-events: none; } }
 
+	/*
+	 * How much of the window a page may fill at 100%, in every layout. Zoomed in or out, `zoom` makes these limits larger
+	 * or smaller with the picture, so it's always that much of its size at 100%. (In percent of what's around it, or with a
+	 * limit of its own left somewhere, it stops growing: two pages side by side did at 115 to 145%, 2026-12-25.)
+	 */
+	.sheet { --page-wide: calc(100vw - 32px); --page-tall: calc(100dvh - 76px); }
+	.fit-width .sheet { --page-wide: min(100vw, 1080px); --page-tall: none; }
+	.sheet.double { --page-wide: 49vw; }
+	.fit-width .sheet.double { --page-wide: min(49vw, 1080px); }
+	.content.strip { --page-wide: min(100vw, 820px); --page-tall: none; }
+	.scaled .sheet img, .scaled .strip img { zoom: var(--reader-zoom-scale); flex: none; max-width: var(--page-wide); max-height: var(--page-tall); }
+	.scaled.fit-width .sheet img, .scaled.fit-width .strip img { width: var(--page-wide); }
 	.zoomed .stage { overflow: auto; align-items: flex-start; justify-content: flex-start; }
 	.zoomed .content, .zoomed .content.strip {
 		max-width: none;
@@ -1351,13 +1385,6 @@
 		align-items: flex-start;
 		padding: 52px 35vw 24px;
 		box-sizing: content-box;
-	}
-	.zoomed .sheet img, .zoomed .strip img {
-		max-width: none;
-		max-height: none;
-		width: calc(min(100vw - 32px, 900px) * var(--reader-zoom-scale, 1));
-		height: auto;
-		margin: 0 auto;
 	}
 	.side-arrow {
 		position: fixed;
@@ -1463,31 +1490,17 @@
 	.auto-pill button:disabled { opacity: 0.35; cursor: default; }
 	.zoomed .stage { cursor: grab; }
 	.dragging .stage { cursor: grabbing; user-select: none; }
-	.immersive.fullscreen .top-bar,
-	.immersive.fullscreen .side-rail,
-	.immersive.fullscreen .page-badge {
+	/* Full screen, nothing moved for a moment: the bars and tools go away and come back with the mouse, a touch or a
+	   key (awake). The page arrows and the progress bar stay. */
+	.top-bar, .side-rail, .bottom-left { transition: opacity 0.2s ease; }
+	.resting .top-bar,
+	.resting .side-rail,
+	.resting .bottom-left {
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 0.2s ease;
 	}
-	/* Keep the page arrows and progress bar reachable in fullscreen. */
-	.immersive.fullscreen .nav-corners,
-	.immersive.fullscreen .seg-bar {
-		opacity: 1;
-		pointer-events: auto;
-	}
-	.immersive.fullscreen .top-bar:hover,
-	.immersive.fullscreen .side-rail:hover {
-		opacity: 1;
-		pointer-events: auto;
-	}
-	/* The hover rule above can only reveal these if they still receive pointer events while
-	   transparent. Without this the fullscreen toolbar and Settings gear are unreachable. */
-	.immersive.fullscreen .top-bar,
-	.immersive.fullscreen .side-rail {
-		pointer-events: auto;
-	}
-	.immersive.fullscreen .bottom-left:hover .page-badge { opacity: 1; pointer-events: auto; }
+	.resting .top-bar > * { pointer-events: none; }
+	.immersive.resting :is(.stage, .sheet, .strip-page) { cursor: none; }
 	.dl-chapter-list {
 		max-height: 150px;
 		overflow-y: auto;
@@ -1637,7 +1650,7 @@
 	.content.strip { display: flex; flex-direction: column; align-items: center; gap: var(--page-gap, 0px); }
 	.sheet.double { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: var(--page-gap, 0px); }
 	.sheet.double.rtl { flex-direction: row-reverse; }
-	.sheet.double img { max-width: 49vw; }
+	.sheet.double img { max-width: var(--page-wide); }
 	.immersive.fit-original .content img { width: auto; height: auto; max-width: none; max-height: none; }
 	.drawer-subhead { font-size: 0.78rem; font-weight: 600; color: rgba(243, 243, 246, 0.7); margin-top: 2px; }
 	.drawer-list a { display: flex; flex-direction: column; gap: 2px; }

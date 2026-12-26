@@ -46,6 +46,9 @@ try {
 	await assert.rejects(() => relay('/episode'), rejectStatus(403));
 	reply = () => new Response('Blocked', {status: 403});
 	await assert.rejects(() => relay('/episode'), rejectStatus(403));
+	// A redirect without a Location comes back as the 302 itself: not a status error() accepts.
+	reply = () => new Response(null, {status: 302});
+	await assert.rejects(() => relay('/episode'), rejectStatus(502));
 
 	const clip = ['-f','lavfi','-i','color=c=black:s=96x64:r=12:d=1','-c:v','libx264','-threads','1'];
 	const film = ffmpeg([...clip, '-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
@@ -74,7 +77,40 @@ try {
 	assert.equal(part.href, host + '/part.ts');
 	reply = () => split(segment, {'Content-Type':'text/html'});
 	assert.deepEqual(Buffer.from(await (await relay(part.pathname)).arrayBuffer()), segment);
-	console.log('Relay passed: web-player HTML and challenges refused; MP4 decoded, range seek and HLS segment bytes preserved.');
+
+	// A piece downloaded ahead that is still on its way: the answer must come back at once (the
+	// player times out in 12 s with nothing back), with the piece's bytes following when they
+	// arrive (report #335). The copy's job is made by serving its playlist.
+	const copy = 'vidrift:movie:99001:0:0:avc';
+	reply = () => split(Buffer.from('#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nslow.ts\n#EXT-X-ENDLIST'), {'Content-Type':'application/vnd.apple.mpegurl'});
+	const slowList = new URL('http://catalog.test/api/watch/relay');
+	slowList.searchParams.set('u', host + '/slow.m3u8');
+	slowList.searchParams.set('copy', copy);
+	const listed = await GET({url: slowList, request: new Request(slowList)});
+	const slowLine = (await listed.text()).split('\n').find(l => l.startsWith('/api/watch/relay?'));
+	assert.ok(slowLine);
+	const slowUrl = new URL(slowLine, 'http://catalog.test');
+	let releasePiece;
+	let pieceAsked = false;
+	let pieceDone = false;
+	const held = new Promise(resolve => { releasePiece = resolve; });
+	reply = async () => {
+		pieceAsked = true;
+		await held;
+		pieceDone = true;
+		return new Response(segment, {status: 200, headers: {'Content-Type':'video/mp2t', 'Content-Length': String(segment.length)}});
+	};
+	const answered = await Promise.race([
+		GET({url: slowUrl, request: new Request(slowUrl)}),
+		new Promise((_, reject) => setTimeout(() => reject(new Error('relay waited for the whole piece before answering')), 1500))
+	]);
+	assert.equal(answered.status, 200);
+	assert.equal(pieceAsked, true);
+	assert.equal(pieceDone, false, 'the answer came before the piece had finished downloading');
+	releasePiece();
+	assert.deepEqual(Buffer.from(await answered.arrayBuffer()), segment);
+	reply = () => new Response('', {status: 404});
+	console.log('Relay passed: web-player HTML, challenges and a bare 302 refused; MP4 decoded, range seek, HLS segment bytes preserved; a slow piece answers at once and streams when it arrives.');
 
 	const { GET: live } = await import('../../.svelte-kit/output/server/entries/endpoints/api/live/playlist/_server.ts.js');
 	reply = () => new Response('#EXTM3U\n#EXTINF:4,\npiece.ts\n');

@@ -99,7 +99,7 @@ export const THEME_PACKS: ThemePack[] = [
 	{ value: 'ember', label: 'Ember', desc: 'Glowing orange on charcoal, rising sparks', bg: '#140d0a', accent: '#ff7a1a', logo: 'catalog', ink: '#fff1e6', font: "'Bricolage Grotesque', system-ui, sans-serif", icon: { bg: '#140d0a', ring: '#ff7a1a' } },
 	{ value: 'sakura', label: 'Sakura', desc: 'Cherry blossoms under a full moon', bg: '#190d22', accent: '#ff9ab8', logo: 'Catalog', ink: '#fdebf1', font: "'Kaisei Decol', Georgia, serif", icon: { bg: '#ffd3e1', ring: '#e0628f' } },
 	{ value: 'tactical', label: 'Tactical', desc: 'Red and mint on navy, hard edges', bg: '#0f1923', accent: '#ff4655', logo: 'CATALOG', ink: '#ece8e1', font: "'Teko', Impact, sans-serif", icon: { bg: '#0f1923', ring: '#ff4655' }, drawn: drawnWord('CATALOG') },
-	{ value: 'clown', label: 'Clown', desc: 'A grinning clown in a ring of lights, under a red and cream big top', bg: '#1c070b', accent: '#ffc53d', logo: 'Catalog', ink: '#fff1d8', font: "'Rye', Georgia, serif", icon: { bg: '#e3142b', ring: '#ffc53d' } }
+	{ value: 'clown', label: 'Clown', desc: 'A red and cream big top with strings of lights, balloons and confetti', bg: '#1c070b', accent: '#ffc53d', logo: 'Catalog', ink: '#fff1d8', font: "'Rye', Georgia, serif", icon: { bg: '#e3142b', ring: '#ffc53d' } }
 ];
 
 export const THEME_PACK_VALUES = THEME_PACKS.map((t) => t.value);

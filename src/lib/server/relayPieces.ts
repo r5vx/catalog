@@ -20,6 +20,11 @@ import { trustedVideoHost } from './relayHosts';
 import { keepPiece, pieceComing, pieceFailedApart, pieceKeyOf, storedPiece, watching } from './episodeDownloads';
 import { RELAY_PIECE_TIMEOUT_MS } from '../relayTimeout';
 
+/** A status SvelteKit's error() takes: only 400-599 are allowed (a 302 there became a 500, report #334). */
+export function videoRefusalStatus(status: number): number {
+	return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502;
+}
+
 /** Pieces longer than this are split. */
 const LONG = 12;
 /** Roughly how long each part should be. */

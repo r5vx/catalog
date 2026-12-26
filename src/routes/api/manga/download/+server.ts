@@ -1,5 +1,5 @@
 import { error, json, type RequestEvent } from '@sveltejs/kit';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { onThisComputer } from '$lib/server/profile';
@@ -122,6 +122,25 @@ async function copyOf({ title, source, year, edition, metaId }: Wanted) {
 	return copy;
 }
 
+/**
+ * One chapter of a whole manga (src/lib/wholeManga.svelte.ts), in a folder named after it. One that's there already
+ * isn't fetched again. (With pages missing it's named otherwise, so that one is.)
+ */
+async function saveOneOfAll(ask: typeof fetch, wanted: Wanted, chapterId: string, format: 'cbz' | 'zip', root: string) {
+	const folder = join(root, safeFilename(wanted.title).replace(/[. ]+$/, '') || 'Manga');
+	await mkdir(folder, { recursive: true }).catch(() => error(400, "Catalog can't write to that folder."));
+	const series = await mangaSeries(await copyOf(wanted)).catch(() => null);
+	const listed = series ? [...series.chapters, ...series.pieces] : [];
+	const label = listed.find((one) => one.id === chapterId)?.label ?? '';
+	// (Two of the same name: the second would be taken for the first.)
+	const twin = listed.filter((one) => safeFilename(one.label) === safeFilename(label)).length > 1 ? ` [${safeFilename(chapterId)}]` : '';
+	const nameOf = (more = '') => `${safeFilename(wanted.title)} - ${safeFilename(label || chapterId)}${twin}${more}.${format}`;
+	if (await access(join(folder, nameOf())).then(() => true, () => false)) return { folder, missing: 0 };
+	const { zip, missing } = await packChapters(ask, wanted, [chapterId], format);
+	await save(folder, nameOf(missing ? ` (${missing} ${missing === 1 ? 'page' : 'pages'} missing)` : ''), zip);
+	return { folder, missing };
+}
+
 /** Chapters in one file at most: the reader asks for more in several (src/lib/chapterDownload.svelte.ts). */
 const MOST = 25;
 
@@ -238,10 +257,11 @@ export const POST: RequestHandler = async (event) => {
 		const folder = await folderFor(String(form.get('saveDir') ?? ''), event);
 		return json({ ok: true, savedPath: await save(folder, `${said('title')} - ${said('label')}.jpg`, picture) });
 	}
-	const body = (await event.request.json().catch(() => null)) as (Wanted & { chapters?: unknown[]; format?: string; saveDir?: string }) | null;
+	const body = (await event.request.json().catch(() => null)) as (Wanted & { chapters?: unknown[]; format?: string; saveDir?: string; whole?: boolean }) | null;
 	if (!body?.title || !Array.isArray(body.chapters)) error(400, 'Missing chapter parameters');
 	// (Before the pages are fetched, which takes a while.)
 	const folder = await folderFor(body.saveDir, event);
+	if (body.whole) return json(await saveOneOfAll(event.fetch, { ...body, title: body.title.trim() }, String(body.chapters[0] ?? ''), body.format === 'zip' ? 'zip' : 'cbz', folder));
 	const { zip, filename, pageCount, missing } = await packChapters(
 		event.fetch, { ...body, title: body.title.trim() }, body.chapters.map(String), body.format === 'zip' ? 'zip' : 'cbz'
 	);

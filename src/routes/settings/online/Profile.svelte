@@ -4,6 +4,8 @@
 	import Avatar from '$lib/Avatar.svelte';
 	import PictureCropDialog from '$lib/PictureCropDialog.svelte';
 	import { squarePicture, type Fit } from '$lib/pictureFit';
+	import { keepPicture, pictureFile } from '$lib/keepPicture';
+	import RecentPictures from '$lib/RecentPictures.svelte';
 	import { settingsCache } from '$lib/settingsCache';
 
 	/**
@@ -67,9 +69,12 @@
 	function pickPicture(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (fileBox) fileBox.value = '';
-		if (!file) return;
-		adjusting = { file, url: URL.createObjectURL(file) };
+		adjust(file);
 	}
+	function adjust(file?: File | null) {
+		if (file) adjusting = { file, url: URL.createObjectURL(file) };
+	}
+	let recentAgain = $state(0);
 
 	function stopAdjusting() {
 		if (adjusting) URL.revokeObjectURL(adjusting.url);
@@ -82,6 +87,8 @@
 		if (!file) return;
 		try {
 			await send({ avatar: await squarePicture(file, fit) }, 'Picture saved.');
+			await keepPicture(file, 'avatar');
+			recentAgain++;
 		} catch {
 			problem = "That file isn't a picture Catalog can read.";
 		}
@@ -111,6 +118,7 @@
 				<button type="button" class="btn" onclick={() => fileBox?.click()} disabled={busy}>{account.avatar ? 'Change picture' : 'Choose a picture'}</button>
 				{#if account.avatar}<button type="button" class="btn" onclick={() => send({ avatar: '' }, 'Picture removed.')} disabled={busy}>Remove</button>{/if}
 			</div>
+			<RecentPictures kind="avatar" again={recentAgain} disabled={busy} onpick={async (url) => adjust(await pictureFile(url))} />
 		</div>
 	</div>
 	<input bind:this={fileBox} type="file" accept="image/*" hidden onchange={pickPicture} />

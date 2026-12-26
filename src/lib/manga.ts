@@ -107,6 +107,62 @@ export const mangaChapterKey = (chapter: MangaChapter) =>
 /** A chapter's number as printed: two sites send 24.3 as 24.300000000000004 for some, which made it a chapter of its own. */
 export const chapterNumber = (number: number) => Math.round(number * 1000) / 1000;
 
+/** A chapter's number as its label prints it ("Chapter 15", "Episode 15.5", "Ch. 15"). Null when it has none. */
+export function chapterLabelNumber(label: string): number | null {
+	const match = label.trim().match(/^(?:chapter|episode|ch\.?|ep\.?)\s*(\d+(?:\.\d+)?)(?![\d.\w])/i);
+	return match ? Number(match[1]) : null;
+}
+
+/** The number in a saved chapter key: `number:15`, or a label key such as `label:episode 15`. */
+function keyNumber(key: string): number | null {
+	if (key.startsWith('number:')) {
+		const number = Number(key.slice(7));
+		return Number.isFinite(number) ? number : null;
+	}
+	if (!key.startsWith('label:')) return null;
+	// (A label key is mangaTitleKey(label): "Episode 15.5" became "episode 15 5".)
+	const match = key.slice(6).match(/^(?:chapter|episode|ch|ep)\s+(\d+)(?:\s(\d+))?(?!\w)/);
+	return match ? Number(match[2] ? `${match[1]}.${match[2]}` : match[1]) : null;
+}
+
+const chapterNumberIn = (chapter: MangaChapter) => chapter.number ?? chapterLabelNumber(chapter.label);
+
+/**
+ * Where "Continue reading" opens among a site's chapters (`places`: what was read, newest first): the chapter left
+ * halfway, or the one after a finished one. All read: the newest one again, never nothing. A chapter the site doesn't
+ * list (any more): the nearest one after it. Sites number chapters differently (Weeb Central's "Episode 15" has no
+ * number of its own, Atsumaru's "Chapter 15" has), so a place is found by key, then by the number in either the key
+ * or the label. `site`: this list's source and copy, so its own places are tried before another site's.
+ */
+export function chapterToResume(
+	chapters: MangaChapter[],
+	places: { chapter: string; finished: number; source?: string; edition?: string }[],
+	site?: { source?: string; edition?: string }
+): MangaChapter | undefined {
+	if (!chapters.length) return undefined;
+	const ordered = !site?.source ? places : [
+		...places.filter((one) => one.source === site.source && one.edition === site.edition),
+		...places.filter((one) => one.source === site.source && one.edition !== site.edition),
+		...places.filter((one) => one.source !== site.source)
+	];
+	for (const { chapter, finished } of ordered) {
+		const at = chapters.findIndex((one) => mangaChapterKey(one) === chapter);
+		if (at >= 0) return (finished && chapters[at + 1]) || chapters[at];
+		const number = keyNumber(chapter);
+		if (number === null) continue;
+		const same = chapters.findIndex((one) => chapterNumberIn(one) === number);
+		if (same >= 0) return (finished && chapters[same + 1]) || chapters[same];
+		const after = chapters.find((one) => {
+			const n = chapterNumberIn(one);
+			return n !== null && n > number;
+		});
+		const numbered = chapters.filter((one) => chapterNumberIn(one) !== null);
+		// A site with no numbered chapter at all can't map this place: try its older places first.
+		if (after ?? numbered.at(-1)) return after ?? numbered.at(-1);
+	}
+	return chapters[0];
+}
+
 export function mangaChapterLabel(number: number | null, title?: string) {
 	if (number === null) return title || 'Chapter';
 	const label = 'Chapter ' + number;

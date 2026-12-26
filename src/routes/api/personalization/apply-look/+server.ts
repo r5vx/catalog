@@ -11,6 +11,7 @@ import type { LookPictureKind } from '$lib/lookPictures';
 import { dataDir } from '$lib/server/db';
 import { cloudPicture } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
+import { rememberLook } from '$lib/server/recentPictures';
 import { readSettings, updateSettings } from '$lib/server/settings';
 import type { RequestHandler } from './$types';
 
@@ -115,6 +116,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		});
 	}
 
+	rememberLook();
 	updateSettings(patch);
 	return json({ ok: true });
 };

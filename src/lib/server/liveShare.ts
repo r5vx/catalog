@@ -1,5 +1,5 @@
 import { isWebPage } from './readOpening';
-import { fetchSteadily } from '$lib/server/relayPieces';
+import { fetchSteadily, videoRefusalStatus } from '$lib/server/relayPieces';
 import { isPicture, videoFromPicture } from '$lib/server/pictureVideo';
 
 /*
@@ -87,7 +87,7 @@ async function wholePiece(address: string, headers: Record<string, string>): Pro
 	}
 	if (!upstream.response.ok) {
 		upstream.cancel();
-		return { refused: upstream.response.status };
+		return { refused: videoRefusalStatus(upstream.response.status) };
 	}
 	const parts: Uint8Array[] = [];
 	try {

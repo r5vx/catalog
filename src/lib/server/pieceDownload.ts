@@ -152,7 +152,12 @@ export function downloadPiece(url: string, headers: Record<string, string>, { pa
 				return stretchDone(stretch);
 			} catch {
 				if (over || stretch.done) return;
-				if (!parts || ++stretch.tries >= TRIES) return end(null);
+				if (++stretch.tries >= TRIES) return end(null);
+				if (!parts) {
+					// A whole-piece request failed or stalled: start it again from the beginning.
+					stretch.got = 0;
+					stretch.parts = [];
+				}
 				await new Promise((resolve) => setTimeout(resolve, 250 * stretch.tries));
 			}
 		}

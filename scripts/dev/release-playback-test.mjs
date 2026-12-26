@@ -1486,6 +1486,15 @@ try {
 		assert.deepEqual(await continueTitleLink(datedCard), { source: 'tmdb', id: 'movie:335797' });
 		assert.deepEqual(q.progressIdentityForRelease(datedTitle, 'movie', '2016'), Object.assign(Object.create(null), { title: datedLabel, tmdbId: 335797 }));
 		assert.equal(q.getWatchProgress(datedLabel, 'movie', 0, 0).currentTime, 221);
+		// An old row without a release or a TMDB number keeps its place when this very release (by its TMDB number) is opened.
+		const legacyPlain = 'Undated same name fixture';
+		q.saveWatchProgress(legacyPlain, 'movie', 0, 0, 140, 600, '', 0, '', '', '', 0, 1, false, 77, '');
+		assert.equal(q.progressIdentityForRelease(legacyPlain, 'movie', '2016'), undefined, 'no release known: not taken by name alone');
+		assert.equal(q.progressIdentityForRelease(legacyPlain, 'movie', '2016', 77).title, legacyPlain, 'the same TMDB number recovers it');
+		assert.equal(q.progressIdentityForRelease(legacyPlain, 'movie', '2016', 88), undefined, 'another remake does not');
+		assert.equal(q.leftAt('movie', [legacyPlain], 2016, true, 77)?.currentTime, 140, 'the title page resumes it');
+		assert.equal(q.leftAt('movie', [legacyPlain], 2016, true, 88), null, 'and another remake starts fresh');
+		q.deleteTitleProgress(legacyPlain, 'movie');
 		q.deleteTitleProgress(datedLabel, 'movie');
 	} finally {
 		delete globalThis.publisherTmdb;

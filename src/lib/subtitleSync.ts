@@ -17,6 +17,7 @@
 import { speechOf, spoken, timingAt, type DelayPlan, type TimedCue } from './subtitleAlign';
 import { readSoundTrack, soundBetween, soundCovers, SoundPieceError, soundTrackIn } from './soundTrack';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
+import { tsStart, TsReader } from './liveCaptionTiming';
 
 const RATE = 16000; // what the speech model listens at
 const SAMPLES = 512; // one slice (32 ms)
@@ -263,6 +264,8 @@ export class SubtitleSync {
 		this.pendingStart = -1;
 		this.chosen = '';
 		this.appendInit = null;
+		this.appendTrack = null;
+		this.tsReader = null;
 		this.appendQueue = [];
 		this.appendEnd = -1;
 		clearTimeout(this.appendTimer);
@@ -690,6 +693,8 @@ export class SubtitleSync {
 	private appendInit: Uint8Array | null = null;
 	/** Its AAC sound track, when there is one: pieces are kept as plain AAC (aacFrames.ts). */
 	private appendTrack: AacTrack | null = null;
+	/** MPEG-TS pieces (HydraHD, Pluto, Plex) are split for their ADTS AAC sound. */
+	private tsReader: TsReader | null = null;
 	/** `adts`: plain AAC, decoded on its own; else the piece as it came, decoded after the format piece. */
 	private appendQueue: { at: number; length: number; data: Uint8Array; adts: boolean; alone?: boolean }[] = [];
 	private appendTimer: ReturnType<typeof setTimeout> | undefined;
@@ -736,13 +741,33 @@ export class SubtitleSync {
 		if (isInit) {
 			this.appendInit = data.slice();
 			this.appendTrack = aacTrackOf(data);
+			this.tsReader = null;
+			return;
+		}
+		// MPEG-TS pieces (sound with the picture): read out their ADTS AAC frames. The browser's
+		// decodeAudioData can't read a transport stream, so on the Fire TV (and here) these were
+		// skipped as undecodable and subtitles on HydraHD, Pluto and Plex were never timed.
+		const start = data.length >= 377 ? tsStart(data) : -1;
+		if (start >= 0) {
+			this.tsReader ??= new TsReader(false);
+			const read = this.tsReader.read(start ? data.subarray(start) : data);
+			if (!read.sound) return;
+			let soundAt = at;
+			// A sound PES started in the piece before ends in this one: place it by its own time.
+			if (read.firstAudioPts !== null) soundAt = at + (read.sound.start - read.firstAudioPts) / 90000;
+			if (this.keptCovers(soundAt, soundAt + length)) return;
+			this.queueAppended(soundAt, length, read.sound.adts, true);
 			return;
 		}
 		// Heard on an earlier watch.
 		if (this.keptCovers(at, at + length)) return;
 		// Only the sound is kept: a 7Movies piece is up to 25 MB, most of it picture.
 		const adts = this.appendTrack ? adtsOf(this.appendTrack, data) : null;
-		this.appendQueue.push({ at, length, data: adts ?? data.slice(), adts: Boolean(adts) });
+		this.queueAppended(at, length, adts ?? data.slice(), Boolean(adts));
+	}
+
+	private queueAppended(at: number, length: number, data: Uint8Array, adts: boolean): void {
+		this.appendQueue.push({ at, length, data, adts });
 		clearTimeout(this.appendTimer);
 		// About a minute at a time, or whatever has come once it goes quiet.
 		if (this.appendQueue.length >= 10) void this.decodeAppended();

@@ -21,6 +21,9 @@ const pathOf = (address: string) => {
 	return url.pathname + url.search;
 };
 
+/** Copies never fetched ahead: paid links, torrents, add-ons, and sites that only let their own player watch. */
+export const neverAhead = (shareKey: string) => /^(?:debrid|nyaa|allanime|addon|channel|youtube|nfb|arte):/i.test(shareKey);
+
 const copyOf = (address: string) => new URL(address, 'http://catalog').searchParams.get('copy');
 
 async function text(path: string): Promise<string> {
@@ -51,8 +54,9 @@ type How = {
  */
 export async function downloadCopyAhead(shareKey: string, fid: number, { keepUntil = 0, most = 0, showbox = false, start = false, sound, height, wanted }: How = {}): Promise<string[]> {
 	// (Never Showbox's from a page being looked at: that would spend Febbox's allowance on browsing.)
-	const isShowbox = showbox && fid > 0 && !downloadKindOf(shareKey);
-	if (!shareKey || !fid || (!downloadKindOf(shareKey) && !isShowbox)) return [];
+	const kind = downloadKindOf(shareKey);
+	const isShowbox = showbox && fid > 0 && !kind;
+	if (!shareKey || !fid || neverAhead(shareKey) || (!kind && !isShowbox)) return [];
 	const started: string[] = [];
 	const take = async (address: string, loaded?: string): Promise<void> => {
 		const copy = copyOf(address);

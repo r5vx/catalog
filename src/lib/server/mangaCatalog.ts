@@ -28,7 +28,10 @@ export async function mangaCopyOn(source: MangaSource, title: string, year?: num
 	if (exact || !metadata) return exact;
 	const entry = await metadata;
 	if (!entry) return undefined;
-	const best = matchingMangaCopy(initial, title, year, pinned, entry);
+	// A title opened without its year (a chapter link, a Comment section): AniList's year tells the
+	// 2020 printing from an older one with the same name.
+	const releaseYear = year ?? entry.year;
+	const best = matchingMangaCopy(initial, title, releaseYear, pinned, entry);
 	if (best) return best;
 	const seenKeys = new Set([mangaTitleKey(title)]);
 	const aliases = entry.names.filter(name => {
@@ -39,7 +42,7 @@ export async function mangaCopyOn(source: MangaSource, title: string, year?: num
 		return true;
 	}).slice(0, 3);
 	for (const alias of aliases) {
-		const hit = matchingMangaCopy(await search[source](alias), title, year, pinned, entry);
+		const hit = matchingMangaCopy(await search[source](alias), title, releaseYear, pinned, entry);
 		if (hit) return hit;
 	}
 	return undefined;

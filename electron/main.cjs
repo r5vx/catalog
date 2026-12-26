@@ -2973,14 +2973,26 @@ function readPageAnswer(url, answerFrom, visible = false) {
  */
 const stripQueue = [];
 let stripBusy = false;
+/*
+ * Hearing a sound track for subtitles runs on its own, beside preview pictures and intros: a TV
+ * playing a film asks for its preview strip as it opens, and the speech job sat behind that strip
+ * window until it finished (over a minute on a film), leaving the subtitles untimed meanwhile.
+ */
+const speechQueue = [];
+const speechOpen = new Set();
+let speechBusy = false;
 
 function makeStrip(pagePath) {
-	// (/skip-maker and /speech-maker do other work for a TV the same way.)
-	if (!/^\/(strip|skip|speech)-maker\?/.test(pagePath) || stripQueue.includes(pagePath)) return;
-	// Someone is watching with subtitles waiting on this one: ahead of preview pictures and
-	// intros, which can wait (a TV's episode was never timed behind them, 2026-10-31).
-	if (pagePath.startsWith('/speech-maker?')) stripQueue.unshift(pagePath);
-	else stripQueue.push(pagePath);
+	// (/skip-maker does other work for a TV the same way.)
+	if (!/^\/(strip|skip|speech)-maker\?/.test(pagePath)) return;
+	if (pagePath.startsWith('/speech-maker?')) {
+		if (speechOpen.has(pagePath) || speechQueue.includes(pagePath)) return;
+		speechQueue.unshift(pagePath);
+		nextSpeech();
+		return;
+	}
+	if (stripQueue.includes(pagePath)) return;
+	stripQueue.push(pagePath);
 	nextStrip();
 }
 
@@ -3029,8 +3041,31 @@ function nextStrip() {
 		stripBusy = false;
 		setTimeout(nextStrip, 2000);
 	};
+	const timer = setTimeout(done, 6 * 60 * 1000);
+	win.on('closed', done);
+	win.loadURL(`${ORIGIN}${pagePath}`).catch(done);
+}
+
+function nextSpeech() {
+	if (speechBusy || !speechQueue.length || quitting) return;
+	speechBusy = true;
+	const pagePath = speechQueue.shift();
+	speechOpen.add(pagePath);
+	const win = new BrowserWindow({ show: false, width: 640, height: 360, webPreferences: { backgroundThrottling: false } });
+	win.webContents.setAudioMuted(true);
+	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	let finished = false;
+	const done = () => {
+		if (finished) return;
+		finished = true;
+		clearTimeout(timer);
+		speechOpen.delete(pagePath);
+		if (!win.isDestroyed()) win.destroy();
+		speechBusy = false;
+		setTimeout(nextSpeech, 1000);
+	};
 	// Hearing a whole sound track on a slow laptop takes longer (the page gives up at 15 minutes).
-	const timer = setTimeout(done, (pagePath.startsWith('/speech-maker?') ? 16 : 6) * 60 * 1000);
+	const timer = setTimeout(done, 16 * 60 * 1000);
 	win.on('closed', done);
 	win.loadURL(`${ORIGIN}${pagePath}`).catch(done);
 }

@@ -28,6 +28,8 @@ import { ambiguousRelease } from '../seriesIdentity';
 import { placeInSeason } from './placeByName';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+/** Tubi's video servers answer a plain browser ask; the relay asks for its pieces and playlists with these. */
+export const TUBI_HEADERS = { 'User-Agent': UA };
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const INDEX_AGE = 3 * DAY;
@@ -206,7 +208,7 @@ async function seriesOf(id: string, slug: string, fresh = false): Promise<{ seri
 type TubiCopy = { manifest: string; resolution: string };
 
 function bestStream(video: TubiVideo): TubiCopy | null {
-	const plain = (video.video_resources ?? []).filter((r) => r.type === 'hlsv6' && r.codec?.toUpperCase() === 'H264' && r.manifest?.url);
+	const plain = (video.video_resources ?? []).filter((r) => r.type === 'hlsv6' && r.codec?.toUpperCase() === 'H264' && r.manifest?.url && !r.license_server);
 	if (!plain.length) return null;
 	const prefer = ['720P', '576P', '480P', '1080P'];
 	plain.sort((a, b) => {

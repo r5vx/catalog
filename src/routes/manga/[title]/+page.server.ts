@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { safeBack, withBack } from '$lib/back';
-import { mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaChapter, type MangaSource } from '$lib/manga';
+import { chapterToResume, mangaChapterKey, mangaHref, mangaSources, matchingChapter, type MangaSource } from '$lib/manga';
 import { isMangaSource, mangaCopyLookups, mangaCover, mangaPages, mangaSeries, pickBestSeries, type SeriesDetail } from '$lib/server/mangaCatalog';
 import { mangaChapterTitles, mangaFranchise, mangaHeroArt, mangaMetadata } from '$lib/server/mangaMetadata';
 import { mangaLibraryStatus, mangaProgress } from '$lib/server/mangaProgress';
@@ -91,33 +91,23 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 		const chapters = isMangaSource(selectedSource) ? detail(selectedSource) : available();
 		return { ...base, chapters, source: isMangaSource(selectedSource) ? selectedSource : null, reader: null };
 	}
-	const source = isMangaSource(selectedSource) ? selectedSource : latest?.source;
-	if (!source) redirect(303, href());
-	const selected = await detail(source);
+	const picked = isMangaSource(selectedSource) ? selectedSource : latest?.source;
+	// Continue reading goes on at another site when the one it was read on doesn't answer (soon), or lists nothing.
+	const there = picked ? await (resuming
+		? Promise.race([detail(picked), new Promise<null>(resolve => setTimeout(() => resolve(null), 6000).unref?.())])
+		: detail(picked)) : null;
+	const selected = resuming && !there?.chapters.length ? await available() : there;
 	if (!selected) error(502, "This manga source can't be reached right now.");
-	// Use the newest saved row that still belongs to this exact source + edition. A source can
-	// relist its chapters (or an edition can change), so the global newest row might not match.
-	const resumeAt = resuming
-		? history.find(row => row.source === source && row.edition === selected.title.id)
-		: undefined;
-	const wanted = (chapter: MangaChapter) => resuming
-		? mangaChapterKey(chapter) === resumeAt?.chapter && selected.title.id === resumeAt?.edition
-		: chapter.id === chapterId;
+	const source = selected.title.source;
 	// A piece of a chapter that's listed whole now (a link, or a place kept, from before): read on
 	// through that chapter's pieces, then what's listed after it.
-	const piece = selected.pieces.find(wanted);
+	const piece = selected.pieces.find(chapter => resuming ? mangaChapterKey(chapter) === latest?.chapter : chapter.id === chapterId);
 	const whole = piece && Math.floor(piece.number!);
 	const list = piece
 		? selected.chapters.flatMap(chapter => chapter.number === whole ? selected.pieces.filter(part => Math.floor(part.number!) === whole) : [chapter])
 		: selected.chapters;
-	const index = list.findIndex(wanted);
-	if (resuming) {
-		// Saved progress that no longer matches a listed chapter must not redirect to the series
-		// page with no chapter: that made "Continue reading" look like it did nothing. Open the
-		// first available chapter instead; normal resumes still continue after the saved chapter.
-		const next = index < 0 ? list[0] : list[index + Number(!!resumeAt?.finished)];
-		redirect(303, href(source, next?.id));
-	}
+	if (resuming) redirect(303, href(source, chapterToResume(list, history, { source, edition: selected.title.id })?.id));
+	const index = list.findIndex(chapter => chapter.id === chapterId);
 	if (index < 0) error(404, 'Chapter not found');
 	const chapter = list[index];
 	const pages = await mangaPages((await copyFor(source))!, chapter.id).catch(() => null);

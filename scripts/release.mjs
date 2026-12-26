@@ -122,7 +122,7 @@ function takeNotes() {
 
 	const text = readFileSync(notesFile, 'utf8');
 	// The heading carries the update's title: "## Unreleased — Skip Intro and faster loading".
-	const match = /^## Unreleased(?:[ \t]*—[ \t]*(.+?))?[ \t]*$([\s\S]*?)(?=^## |\Z)/m.exec(text);
+	const match = /^## Unreleased(?:[ \t]*—[ \t]*(.+?))?[ \t]*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
 
 	const title = (match?.[1] ?? '').trim();
 	const body = (match?.[2] ?? '').trim();

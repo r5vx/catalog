@@ -1289,12 +1289,18 @@ export function libraryProgressTmdbId(title: string, type: string, year: string)
 	return rows.length === 1 && /^\d+$/.test(rows[0].id.split(':')[1]) ? Number(rows[0].id.split(':')[1]) : 0;
 }
 
-/** Keep using an existing undated row only after its release is known, never by name alone. */
-export function progressIdentityForRelease(title: string, type: string, year: string) {
+/**
+ * Keep using an existing undated row only after its release is known, never by name alone. `tmdbId` (this release's
+ * number, when known) also recovers an old undated row of that very release made before releases were kept.
+ */
+export function progressIdentityForRelease(title: string, type: string, year: string, tmdbId = 0) {
 	if (!year) return null;
+	const label = `${title} (${year})`;
 	return db.prepare(`SELECT title, tmdb_id AS tmdbId FROM watch_progress WHERE profile = ? AND type = ?
-		AND title COLLATE NOCASE IN (?, ?) AND (release_year = ? OR title = ? COLLATE NOCASE)
-		ORDER BY title = ? COLLATE NOCASE DESC, updated_at DESC LIMIT 1`).get(currentProfile(), type, title, `${title} (${year})`, year, `${title} (${year})`, `${title} (${year})`) as { title: string; tmdbId: number } | undefined;
+		AND title COLLATE NOCASE IN (?, ?) AND (release_year = ? OR title = ? COLLATE NOCASE
+			OR (release_year = '' AND title = ? COLLATE NOCASE AND ? > 0 AND (tmdb_id = 0 OR tmdb_id = ?)))
+		ORDER BY title = ? COLLATE NOCASE DESC, (release_year = ?) DESC, updated_at DESC LIMIT 1`)
+		.get(currentProfile(), type, title, label, year, label, title, tmdbId, tmdbId, label, year) as { title: string; tmdbId: number } | undefined;
 }
 
 export function savedEpisodeCopy(title: string, year: string, season: number, episode: number) {
@@ -1655,9 +1661,15 @@ type LeftAt = Pick<ContinueItem, 'season' | 'episode' | 'currentTime' | 'duratio
 export function leftAt(type: string, names: (string | null | undefined)[], year: number | null | undefined, dated: boolean, tmdbId = 0): LeftAt | null {
 	const known = names.filter((name) => name) as string[];
 	const lower = known.map((name) => name.toLowerCase());
-	const item = continueWatchingList().find((one) => one.type === type && progressMatches(one.title, lower, year, dated, one.releaseYear));
-	if (item || type !== 'tv') return item ?? null;
 	const release = String(year ?? '');
+	const watching = continueWatchingList();
+	let item = watching.find((one) => one.type === type && progressMatches(one.title, lower, year, dated, one.releaseYear));
+	// An old undated row of this very film: its name alone can't tell remakes apart, its TMDB number can.
+	if (!item && type === 'movie' && tmdbId) {
+		const identity = known.map((name) => progressIdentityForRelease(name, 'movie', release, tmdbId)).find(Boolean);
+		if (identity) item = watching.find((one) => one.type === 'movie' && one.title === identity.title);
+	}
+	if (item || type !== 'tv') return item ?? null;
 	let at: ReturnType<typeof whereLeft> = null;
 	for (const name of known) at ??= whereLeft(progressIdentityForRelease(name, 'tv', release)?.title ?? (dated ? `${name} (${release})` : name));
 	at ??= libraryPlace(findShow(tmdbId, known[0] ?? '', release));

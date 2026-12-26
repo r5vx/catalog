@@ -29,6 +29,15 @@ const concat = (parts: Uint8Array[]) => {
 	return out;
 };
 
+/** Where MPEG-TS packets begin in a piece (0 for most; after an ID3 or other prefix for some). -1 if none. */
+export function tsStart(bytes: Uint8Array): number {
+	const end = Math.min(bytes.length - 376, 188 * 4);
+	for (let i = 0; i < end; i++) {
+		if (bytes[i] === 0x47 && bytes[i + 188] === 0x47 && bytes[i + 376] === 0x47) return i;
+	}
+	return -1;
+}
+
 const ptsOf = (b: Uint8Array) => ((b[0] >> 1) & 7) * 2 ** 30 + ((b[1] << 7) | (b[2] >> 1)) * 2 ** 15 + ((b[3] << 7) | (b[4] >> 1));
 
 /**
@@ -42,20 +51,32 @@ export class TsReader {
 	private open = new Map<number, Pes>();
 	private videoPes: Pes[] = [];
 	private audioPes: Pes[] = [];
+	/** PTS of the first sound PES begun in this read (to place a PES carried over from the piece before). */
+	private firstAudioPts: number | null = null;
+
+	private readonly wantCaptions: boolean;
+
+	/** `wantCaptions`: false just for sound (auto-timing, skip finding). */
+	constructor(wantCaptions = true) {
+		this.wantCaptions = wantCaptions;
+	}
 
 	/** One piece's bytes: its captions' byte pairs by frame, and its sound. */
-	read(ts: Uint8Array): { frames: { t: number; pairs: number[][] }[]; sound: PieceSound | null } {
+	read(ts: Uint8Array): { frames: { t: number; pairs: number[][] }[]; sound: PieceSound | null; firstAudioPts: number | null } {
+		this.firstAudioPts = null;
 		for (let i = 0; i + 188 <= ts.length; i += 188) this.packet(ts, i);
 		// What's whole now (a PES ends where the next of its stream starts; the last waits).
 		const video = this.videoPes.splice(0);
 		const audio = this.audioPes.splice(0);
 		const frames: { t: number; pairs: number[][] }[] = [];
-		for (const pes of video) if (pes.pts !== null) frames.push(...captionPairs(concat(pes.parts), pes.pts / 90000));
-		// Shown in picture order (B-frames come before the frames they're shown after).
-		frames.sort((a, b) => a.t - b.t);
+		if (this.wantCaptions) {
+			for (const pes of video) if (pes.pts !== null) frames.push(...captionPairs(concat(pes.parts), pes.pts / 90000));
+			// Shown in picture order (B-frames come before the frames they're shown after).
+			frames.sort((a, b) => a.t - b.t);
+		}
 		const timed = audio.filter((p) => p.pts !== null);
 		const sound = timed.length ? { start: timed[0].pts! / 90000, adts: concat(timed.flatMap((p) => p.parts)) } : null;
-		return { frames, sound };
+		return { frames, sound, firstAudioPts: this.firstAudioPts };
 	}
 
 	private packet(ts: Uint8Array, i: number) {
@@ -84,6 +105,7 @@ export class TsReader {
 			}
 			return;
 		}
+		if (pid === this.videoPid && !this.wantCaptions) return;
 		if (pid !== this.videoPid && pid !== this.audioPid) return;
 		const done = pid === this.videoPid ? this.videoPes : this.audioPes;
 		if (start) {
@@ -91,7 +113,9 @@ export class TsReader {
 			if (was) done.push(was);
 			const flags = ts[p + 7];
 			const headerLength = ts[p + 8];
-			this.open.set(pid, { pts: flags & 0x80 ? ptsOf(ts.subarray(p + 9, p + 14)) : null, parts: [ts.slice(p + 9 + headerLength, i + 188)] });
+			const pts = flags & 0x80 ? ptsOf(ts.subarray(p + 9, p + 14)) : null;
+			if (pid === this.audioPid && this.firstAudioPts === null && pts !== null) this.firstAudioPts = pts;
+			this.open.set(pid, { pts, parts: [ts.slice(p + 9 + headerLength, i + 188)] });
 		} else this.open.get(pid)?.parts.push(ts.slice(p, i + 188));
 	}
 }

@@ -183,10 +183,14 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh: boolean
 	}
 
 	// Tubi (sources/tubi.ts): plain HLS only (DRM titles skipped — BuyDRM rejects Electron's CDM).
+	// Through the relay like the other sources: its pieces are byte ranges of one file, and on a Fire
+	// TV the WebView's interception of outside requests turned those into the wrong bytes (report
+	// #333), while a TV asking the computer to hear its sound track needs a playlist on this computer.
 	if (parseTubiShareKey(shareKey)) {
 		const found = await tubiStream(shareKey, refresh);
 		if (!found.url) return { url: '', debug: await nothingFrom('Tubi', found.why) };
-		return { url: found.url };
+		trustVideoHost(found.url, 'tubi');
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}` };
 	}
 
 	// Plex free movies & shows (sources/plex.ts): anonymous HLS playlist, through the relay.

@@ -26,7 +26,8 @@ async function worked(answer: Response, otherwise: string): Promise<Response> {
 
 export class ChapterDownload {
 	format = $state<'cbz' | 'zip' | 'picture'>('cbz');
-	which = $state<'current' | 'next5' | 'pick'>('current');
+	/** `all`: the whole manga, which src/lib/wholeManga.svelte.ts gets. */
+	which = $state<'current' | 'next5' | 'pick' | 'all'>('current');
 	picked = $state<string[]>([]);
 	to = $state<'folder' | 'browser'>('folder');
 	folder = $state('');

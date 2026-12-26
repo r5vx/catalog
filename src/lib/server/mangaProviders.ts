@@ -34,7 +34,9 @@ async function publicText(base: string, path: string) {
 	return response.text();
 }
 
-async function atsuJson(path: string, params: Record<string, string>) {
+export const weebText = (path: string) => publicText(weeb, path);
+
+export async function atsuJson(path: string, params: Record<string, string>) {
 	const requestPath = path + '?' + new URLSearchParams(params);
 	try {
 		return JSON.parse(await publicText(atsu, requestPath));

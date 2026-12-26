@@ -112,4 +112,33 @@ const words = (reviews) => reviews.map((one) => one.body);
 	for (const [kind, id, name] of [['', '603', 'x'], ['movie', '', 'x'], ['movie', '603/../4', 'x'], ['anime', '', 'x'], ['manga', '', '']]) assert.deepEqual(await webReviews(kind, id, name), []);
 	assert.deepEqual(asked, []);
 }
+/* ------------------------------------------------ readers' comments on the manga sites */
+{
+	const manga = await import('../../src/lib/manga.ts');
+	const pageText = await import('../../src/lib/server/pageText.ts');
+	const id = (n) => `01M0MT7VJ3E8812BTWJMPH${n}`;
+	const one = (n, words, likes) => `<article id="comment-${id(n)}" x-data><a href="https://weebcentral.com/users/abc/profiles"><span tabindex="0" class="x">Ann &amp; Ben</span></a><time datetime="2026-08-22T13:23:24.355Z"></time><p class="text-sm whitespace-pre-wrap" style="x">${words}</p><section x-data="{ likes: ${likes}, }"></section>`;
+	const asked = [];
+	const page = { 'c15': one('1111', 'Chapter &lt;3<br>two lines', 4) + one('2222', 'https://static.klipy.com/ii/x.gif', 9) + one('3333', '<spoiler>He lives</spoiler>', 7) + '<article id="comment-view-more-container" hx-get="https://weebcentral.com/comments/contents/c15?cursor=2026-07&amp;content_type=chapter">' };
+	const listed = { atsumaru: [{ id: 'a15', number: 15, label: 'Chapter 15' }, { id: 'a16', number: 16, label: 'Chapter 16' }], weebcentral: [{ id: 'c15', number: null, label: 'Episode 15' }, { id: 'c1', number: null, label: 'S2 Episode 15' }] };
+	const { mangaComments, sameChapter } = loadTs('src/lib/server/mangaComments.ts', {
+		'../manga': manga, './pageText': pageText, './plainWriting': plainWriting,
+		'./kept': loadTs('src/lib/server/kept.ts', { './db/queries': {} }),
+		'./mangaMetadata': { mangaMetadata: async () => null },
+		'./mangaCatalog': { mangaCopyOn: async (source) => ({ source, id: 'series/name' }), mangaSeries: async ({ source }) => ({ chapters: listed[source], pieces: [] }) },
+		'./mangaProviders': {
+			atsuJson: async (path, more) => (asked.push(more.chapterId ?? more.sectionId ?? more.mangaId), path.endsWith('getCommentSection') ? { section: { id: 's', commentCount: 2 } }
+				: { comments: [{ id: '1', content: 'Same here', score: 5, createdAt: 1, user: { usernameDisplay: 'Robin' }, replies: [{ id: '2', content: 'Yes', score: 1 }] }, { id: '3', content: 'Gone', removed: true }], nextCursor: null }),
+			weebText: async (path) => (asked.push(path), path.includes('cursor') ? one('4444', 'Older', 0) : (page.c15))
+		}
+	});
+	const found = await mangaComments({ title: 'A manga', chapter: { number: 15, label: 'Chapter 15' } });
+	assert.deepEqual(words(found), ['He lives', 'Same here', 'Chapter <3\ntwo lines', 'Older'], 'most liked first, from both sites, none that were only a picture');
+	assert.deepEqual(found.map((c) => c.spoiler), [true, false, false, false]);
+	assert.deepEqual([found[2].author, words(found[1].replies)], ['Ann & Ben', ['Yes']]);
+	assert.deepEqual(asked.sort(), ['/comments/contents/c15?content_type=chapter', '/comments/contents/c15?cursor=2026-07&content_type=chapter', 'a15', 's'], "that chapter's only");
+	assert.deepEqual(await mangaComments({ title: 'A manga', chapter: { number: 99, label: 'Chapter 99' } }), [], "a chapter neither has: nothing, not another's");
+	assert.equal(sameChapter(listed.atsumaru, { number: null, label: 'Episode 16' }).id, 'a16', '"Episode 16" there is chapter 16 here');
+	assert.equal(sameChapter([...listed.atsumaru, { id: 'x', number: null, label: 'Ep. 16' }], { number: null, label: 'Episode 16' }), undefined, 'two that could be it: neither');
+}
 console.log('PASS reviews from the web: the right title only, spoilers marked, each site asked once');

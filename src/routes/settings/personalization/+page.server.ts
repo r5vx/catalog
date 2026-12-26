@@ -10,6 +10,7 @@ import { readCustomTheme, CUSTOM_COLOURS } from '$lib/customTheme';
 import { SORTS } from '$lib/constants';
 import { appIconFrom, logoFrom, LOGO_WORDS_MOST, type AppIconChoice } from '$lib/logo';
 import { inDesktopApp, saveAppIcon, tellDesktopIcon } from '$lib/server/appIcon';
+import { rememberLook, rememberPicture } from '$lib/server/recentPictures';
 import { fail } from '@sveltejs/kit';
 import { fitFrom, isDefaultFit } from '$lib/pictureFit';
 import { createHash } from 'node:crypto';
@@ -173,6 +174,8 @@ export const actions: Actions = {
 		if (image !== null) {
 			if (!isOwnPicture(String(image))) return fail(400, { backgroundError: "That picture couldn't be used." });
 			patch.backgroundImage = String(image);
+			rememberLook();
+			rememberPicture('background', patch.backgroundImage);
 		}
 		if (form.has('dim')) patch.backgroundDim = String(clampTo(form.get('dim'), MAX_DIM, DEFAULT_DIM));
 		if (form.has('blur')) patch.backgroundBlur = String(clampTo(form.get('blur'), MAX_BLUR, 0));
@@ -194,6 +197,8 @@ export const actions: Actions = {
 		if (kind === 'words' && !words) return fail(400, { logoError: 'Type the words first.' });
 		if (kind === 'picture' && !isOwnPicture(image)) return fail(400, { logoError: "That picture couldn't be used." });
 		if (dot && !isHexColour(dot)) return fail(400, { logoError: "That isn't a color." });
+		rememberLook();
+		if (kind === 'picture') rememberPicture('logo', image);
 		updateSettings({
 			logoKind: kind === 'words' || kind === 'picture' || kind === 'cat' || kind === 'theme' ? kind : undefined,
 			logoWords: words || undefined,
@@ -211,6 +216,7 @@ export const actions: Actions = {
 	saveAppIcon: async ({ request }) => {
 		const form = await request.formData();
 		const kind = String(form.get('kind') ?? 'pink');
+		rememberLook();
 		if (kind === 'pink') {
 			updateSettings({ appIcon: undefined });
 			saveAppIcon(null);
@@ -221,6 +227,7 @@ export const actions: Actions = {
 		const choice: AppIconChoice = appIconFrom(
 			JSON.stringify({ kind, color: String(form.get('color') ?? ''), image: String(form.get('image') ?? ''), round: form.get('round') !== '0', pack: String(form.get('pack') ?? ''), design: designFrom(form.get('design')), fit: String(form.get('fit') ?? '') })
 		);
+		if (choice.kind === 'picture') rememberPicture('icon', choice.image);
 		updateSettings({ appIcon: JSON.stringify(choice) });
 		saveAppIcon(png);
 		return { iconOk: true };
@@ -234,6 +241,7 @@ export const actions: Actions = {
 	},
 
 	removeBackground: async () => {
+		rememberLook();
 		updateSettings({ backgroundImage: undefined, backgroundDim: undefined, backgroundBlur: undefined, backgroundFit: undefined });
 		return { backgroundOk: true };
 	},
@@ -287,6 +295,7 @@ export const actions: Actions = {
 		return { browseHeadingStyleOk: true };
 	},
 	resetAll: async () => {
+		rememberLook();
 		updateSettings({
 			openOn: undefined,
 			accentColor: DEFAULT_ACCENT,

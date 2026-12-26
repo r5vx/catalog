@@ -72,7 +72,7 @@ import { animeggFilm } from '$lib/server/sources/animegg';
 import { filmFacts } from '$lib/server/filmFacts';
 import { isAnimeFilm } from '$lib/server/animeFilm';
 import { ensureMinutes, keptMinutes, keptSharpness, measureAhead } from '$lib/server/copySharpness';
-import { downloadLikelyAhead, readyShowboxStart, stopLikelyAhead } from '$lib/server/downloadAheadAsk';
+import { downloadLikelyAhead, neverAhead, readyShowboxStart, stopLikelyAhead } from '$lib/server/downloadAheadAsk';
 import { streamLink } from '$lib/server/streamLink';
 import { ResolveTiming, timed } from '$lib/server/resolveTiming';
 import type { RequestHandler } from './$types';
@@ -294,8 +294,9 @@ function warmEpisodeLinks(title: string, files: FileOption[]): void {
  * extra lookup and nothing else.
  */
 function getReady(file: FileOption | null, share: string, here: boolean, movie = false): void {
-	// (Not a paid copy, a torrent, a site that may ask for a check, or a film's YouTube copy: only once they're picked.)
-	if (file?.source && file.shareKey && !file.pendingLink && !/^(debrid|nyaa|allanime):/.test(file.shareKey) && !(movie && youtubeCopy(file))) {
+	// (Not a paid copy, a torrent, an add-on, a site that only lets its own player watch it, or a YouTube
+	// copy: only once they're picked. Prefetching is for the free sources that stream straight from their site.)
+	if (file?.source && file.shareKey && !file.pendingLink && !youtubeCopy(file) && !neverAhead(file.shareKey)) {
 		return downloadLikelyAhead(file.shareKey, file.fid, movie);
 	}
 	stopLikelyAhead();
@@ -351,20 +352,33 @@ function opensOn(episodes: ListedEpisode[], title: string, startSeason: number, 
  * kept instead of doing the same Showbox search and Febbox listing a second time beside it.
  */
 const lookingUp = new Map<string, Promise<unknown>>();
+/**
+ * Told when Watch is pressed while a film's page is still being answered: that answer waits up to 12 s for how long each
+ * copy runs, and the player waited behind it (4.17.0 to 4.19.1; a friend's Angel's Egg "took forever", 2026-12-25).
+ */
+const watchPressed = new Map<string, AbortController>();
 
 export const GET: RequestHandler = async (event) => {
 	const params = event.url.searchParams;
-	const key = `${params.get('title')?.trim().toLowerCase()}:${params.get('type') ?? ''}:${params.get('year') ?? ''}`;
+	// A label may carry its year ("Spider-Man (2002)") or leave it beside it: one title, one queue and one preview.
+	const parts = releaseParts(params.get('title') ?? '', params.get('year') ?? '');
+	const key = `${parts.title.trim().toLowerCase()}:${params.get('type') ?? ''}:${parts.year || ''}`;
 	const request = params.get('warm') === '1' || params.get('playing') === '1' ? ++warmRequest : 0;
 	if (request && params.get('type') !== 'movie') warmingFilm = 0;
 	if (request && params.get('playing') !== '1') stopLikelyAhead();
 	const before = lookingUp.get(key);
+	const pressed = new AbortController();
+	if (params.get('preview') === '1') {
+		// A newer preview takes over from an older one still waiting.
+		watchPressed.get(key)?.abort();
+		watchPressed.set(key, pressed);
+	} else watchPressed.get(key)?.abort();
 	const timing = params.get('timing') === '1' ? new ResolveTiming() : undefined;
 	const queued = before && timing?.begin('queue');
 	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => {
 		queued?.();
 		// Watch (and a Watch button rested on): its Showbox pages go before background checks.
-		return urgently(() => lookUp(event.url, request, timing));
+		return urgently(() => lookUp(event.url, request, timing, pressed.signal));
 	});
 	lookingUp.set(key, mine);
 	let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
@@ -386,10 +400,11 @@ export const GET: RequestHandler = async (event) => {
 	} finally {
 		clearTimeout(timeoutTimer);
 		if (lookingUp.get(key) === mine) lookingUp.delete(key);
+		if (watchPressed.get(key) === pressed) watchPressed.delete(key);
 	}
 };
 
-async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promise<Response> {
+async function lookUp(url: URL, request: number, timing: ResolveTiming | undefined, pressed: AbortSignal): Promise<Response> {
 	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = url.searchParams.get('type') ?? '';
 	// For series the player picks the episode itself, then asks for that stream.
@@ -402,9 +417,10 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 
 	if (!title) return error(400, 'Missing title');
 	const selectedId = selectedTmdbId(type, url.searchParams.get('tmdb'));
-	const prior = progressIdentityForRelease(title, type, year);
+	const libraryId = libraryProgressTmdbId(title, type, year);
+	const prior = progressIdentityForRelease(title, type, year, selectedId || libraryId);
 	const progress = selectedId && prior?.tmdbId && prior.tmdbId !== selectedId ? null : prior;
-	const knownId = selectedId || progress?.tmdbId || libraryProgressTmdbId(title, type, year);
+	const knownId = selectedId || prior?.tmdbId || libraryId;
 	// Start alongside the source lookups so a cold release-date request has time to finish.
 	const releaseCheck = type === 'movie' && knownId ? filmOnlyInCinemas(knownId).catch(() => null) : null;
 	const playing = url.searchParams.get('playing') === '1';
@@ -751,7 +767,6 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 			}
 		} else keep(episodeData);
 	}
-
 	const { febboxToken } = readSettings();
 	// This profile's audio language (audioLanguage.ts): wherever Movy has the title, its dubbed copy
 	// in that language goes first in the list.
@@ -896,17 +911,26 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 		const runtimeAsk = tmdbGet<{ runtime?: number }>(`/movie/${filmId}`)
 			.then((film) => film?.runtime ?? 0)
 			.catch(() => 0);
-		if (preview) {
+		if (preview && !pressed.aborted) {
 			// The title page's preview is where the cut picker learns each copy's length. A slow
 			// source must not hold the whole preview hostage: answers that land later are cached
 			// for the next look. (Usually these are playlist reads, a second or two.)
-			const asks = choice.files
+			const left = choice.files
 				.filter((f) => !f.pendingLink && !f.unverifiedAudio && f.fid)
-				.slice(0, 10)
-				.map((f) => ensureMinutes(movieCopyKey(f), f.shareKey ?? shareKey, f.fid));
-			await Promise.race([Promise.allSettled(asks), new Promise<void>((done) => setTimeout(done, 12000))]);
+				.slice(0, 10);
+			// A few at once, and no more of them once Watch is pressed: the film's own link comes first.
+			const ask = async () => {
+				for (let f = left.shift(); f && !pressed.aborted; f = left.shift()) await ensureMinutes(movieCopyKey(f), f.shareKey ?? shareKey, f.fid);
+			};
+			await Promise.race([
+				Promise.all([ask(), ask(), ask(), ask(), ask()]),
+				new Promise<void>((done) => setTimeout(done, 12000)),
+				new Promise<void>((done) => pressed.addEventListener('abort', () => done(), { once: true }))
+			]);
 		}
-		const runtimeMinutes = await Promise.race([runtimeAsk, new Promise<number>((done) => setTimeout(() => done(0), 800))]);
+		// Watch is waiting: the copies found so far are in the resolve cache above; no runtime or release
+		// wait for the page's answer, so Watch starts its own lookup at once.
+		const runtimeMinutes = pressed.aborted ? 0 : await Promise.race([runtimeAsk, new Promise<number>((done) => setTimeout(() => done(0), 800))]);
 		applyLengthCuts(choice.files, runtimeMinutes);
 		const refreshed = movieChoice();
 		if (refreshed) {
@@ -934,7 +958,7 @@ async function lookUp(url: URL, request: number, timing?: ResolveTiming): Promis
 	}
 
 	// Allow a short grace period for metadata without delaying video startup on a TMDB outage.
-	const homeRelease = await Promise.race([cinemaCheck, new Promise<null>(resolve => setTimeout(() => resolve(null), 750))]);
+	const homeRelease = pressed.aborted ? null : await Promise.race([cinemaCheck, new Promise<null>(resolve => setTimeout(() => resolve(null), 750))]);
 	const inCinemas = homeRelease !== null;
 	return json({
 		title: progressTitle,

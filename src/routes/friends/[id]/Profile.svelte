@@ -33,7 +33,8 @@
 	import { watchTypeOf } from '$lib/watchType';
 	import WatchingNow from '$lib/WatchingNow.svelte';
 	import { save as sendChange, saveAndShow } from '$lib/save.svelte';
-	import { keepPicture } from '$lib/keepPicture';
+	import { keepPicture, pictureFile, type PictureKind } from '$lib/keepPicture';
+	import RecentPictures from '$lib/RecentPictures.svelte';
 	import { Copier } from '$lib/copyText.svelte';
 
 	/**
@@ -265,9 +266,19 @@
 	let adjustingAvatar = $state<{ file: File; url: string } | null>(null);
 	const hasAvatar = $derived(editing ? Boolean(newAvatar) || (!avatarRemoved && Boolean(person.avatar)) : Boolean(person.avatar));
 
+	/** The picture as it was chosen, kept to be picked again (src/lib/RecentPictures.svelte). */
+	let recentAgain = $state(0);
+	async function keepForLater(file: File, kind: PictureKind) {
+		await keepPicture(file, kind);
+		recentAgain++;
+	}
+
 	function pickAvatar(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (avatarBox) avatarBox.value = '';
+		adjustAvatar(file);
+	}
+	function adjustAvatar(file?: File | null) {
 		if (!file) return;
 		avatarNote = '';
 		adjustingAvatar = { file, url: URL.createObjectURL(file) };
@@ -285,6 +296,7 @@
 		try {
 			newAvatar = await squarePicture(file, fit);
 			avatarRemoved = false;
+			void keepForLater(file, 'avatar');
 		} catch {
 			avatarNote = t("That file isn't a picture Catalog can read.");
 		}
@@ -400,11 +412,15 @@
 	async function pickPageBg(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (pageBgBox) pageBgBox.value = '';
+		await usePageBg(file);
+	}
+	async function usePageBg(file?: File | null) {
 		if (!file) return;
 		pageBgNote = '';
 		pageBgBusy = true;
-		const [copy, { url, problem }] = await Promise.all([pageBgCopy(file).catch(() => null), keepPicture(file)]);
+		const [copy, { url, problem }] = await Promise.all([pageBgCopy(file).catch(() => null), keepPicture(file, 'page')]);
 		pageBgBusy = false;
+		recentAgain++;
 		if (!copy || !url) {
 			pageBgNote = problem || t("That file isn't a picture Catalog can read.");
 			return;
@@ -775,11 +791,15 @@
 	async function pickBanner(event: Event) {
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		if (bannerBox) bannerBox.value = '';
+		await useBanner(file);
+	}
+	async function useBanner(file?: File | null) {
 		if (!file) return;
 		bannerNote = '';
 		try {
 			newBanner = await bannerFrom(file);
 			bannerRemoved = false;
+			void keepForLater(file, 'banner');
 		} catch {
 			bannerNote = t("That file isn't a picture Catalog can read.");
 		}
@@ -1130,6 +1150,7 @@
 						{#if hasAvatar}<button type="button" class="link" onclick={removeAvatar}>{t('Remove')}</button>{/if}
 						<input bind:this={avatarBox} type="file" accept="image/*" hidden onchange={pickAvatar} />
 					</div>
+					<RecentPictures kind="avatar" again={recentAgain} onpick={async (url) => adjustAvatar(await pictureFile(url))} />
 					{#if avatarNote}<p class="small hint">{avatarNote}</p>{/if}
 					{#if adjustingAvatar}
 						<PictureCropDialog src={adjustingAvatar.url} title={t('Adjust your picture')} round onapply={applyAvatar} oncancel={stopAdjustingAvatar} />
@@ -1149,6 +1170,7 @@
 						{#if bannerShown}<button type="button" class="link" onclick={removeBanner}>{t('Use a color instead')}</button>{/if}
 						<input bind:this={bannerBox} type="file" accept="image/*" hidden onchange={pickBanner} />
 					</div>
+					<RecentPictures kind="banner" again={recentAgain} onpick={async (url) => useBanner(await pictureFile(url))} />
 					<p class="faint small hint">{t('Any picture, or a GIF up to 500 KB. Wide ones fit best.')}</p>
 					{#if bannerNote}<p class="small hint">{bannerNote}</p>{/if}
 
@@ -1247,6 +1269,7 @@
 						{#if pageBgShown}<button type="button" class="link" onclick={removePageBg}>{t('Remove')}</button>{/if}
 						<input bind:this={pageBgBox} type="file" accept="image/*" hidden onchange={pickPageBg} />
 					</div>
+					<RecentPictures kind="page" current={pageBgShown} again={recentAgain} disabled={pageBgBusy} onpick={async (url) => usePageBg(await pictureFile(url))} />
 					<p class="faint small hint">{t('Behind your whole profile when friends open it, like the background in Settings.')}</p>
 					{#if pageBgNote}<p class="small hint">{pageBgNote}</p>{/if}
 					{#if pageBgShown}

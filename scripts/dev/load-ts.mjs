@@ -11,7 +11,8 @@ export function loadTs(file, mocks = {}) {
 		if (id in mocks) return mocks[id];
 		if (id === '@sveltejs/kit') return {
 			json: Response.json.bind(Response),
-			error: (status, message) => { throw Object.assign(new Error(message), { status }); }
+			error: (status, message) => { throw Object.assign(new Error(message), { status }); },
+			redirect: (status, location) => { throw Object.assign(new Error('elsewhere'), { status, location }); }
 		};
 		throw new Error(`Missing test dependency: ${id}`);
 	};
