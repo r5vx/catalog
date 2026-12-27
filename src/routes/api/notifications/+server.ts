@@ -2,6 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { withNicknames } from '$lib/server/friendNicknames';
 import { cloud, onlineConnected } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
+import { getOrderCache, saveOrderCache } from '$lib/server/db/queries';
 import type { RequestHandler } from './$types';
 
 /**
@@ -11,23 +12,54 @@ import type { RequestHandler } from './$types';
  * reply to a comment), so only a page inside Catalog is kept as the link ("javascript:" or another
  * site would run or open from Home), and only an https picture.
  *
+ * Cleared notifications are kept by profile in this computer's library (up to the last 200 ids), so
+ * they leave Home on this computer and its phones/TVs as soon as they are cleared; the meeting point
+ * still keeps the original rows, and they are marked read there too.
+ *
  * No answer is an error, not an empty list: the page keeps showing what it has.
  */
 const insideCatalog = (href: unknown): string => (typeof href === 'string' && /^\/(?![/\\])/.test(href) && !/[\\\s]/.test(href) ? href : '');
 const httpsPicture = (src: unknown): string | null => (typeof src === 'string' && /^https:\/\/[^\s"'<>]+$/.test(src) ? src : null);
+const clearedKey = (profile: number) => `notifications-cleared|${profile}`;
+const clearedIds = (profile: number): number[] => {
+	const held = getOrderCache(clearedKey(profile))?.value;
+	return Array.isArray(held) ? held.filter((id): id is number => Number.isInteger(id) && id > 0) : [];
+};
+function rememberCleared(profile: number, ids: number[]): void {
+	if (!ids.length) return;
+	saveOrderCache(clearedKey(profile), [...new Set([...clearedIds(profile), ...ids])].slice(-200), Date.now());
+}
 
 export const GET: RequestHandler = async () => {
 	if (!onlineConnected()) return json({ items: [], unread: 0 });
 	const profile = currentProfile();
 	const res = await cloud<{ items: Record<string, unknown>[]; unread: number }>('/v1/notifications?lists=1&friends=1', { profile, timeout: 5_000 });
 	if (!res.data) error(503, res.error);
-	const items = (Array.isArray(res.data.items) ? res.data.items : []).map((item) => ({ ...item, href: insideCatalog(item.href), poster: httpsPicture(item.poster) }));
-	return json(withNicknames(profile, { ...res.data, items }));
+	const cleared = new Set(clearedIds(profile));
+	const visible = (Array.isArray(res.data.items) ? res.data.items : []).filter((item) => !cleared.has(Number(item.id)));
+	const items = visible.map((item) => ({ ...item, href: insideCatalog(item.href), poster: httpsPicture(item.poster) }));
+	return json(withNicknames(profile, { ...res.data, items, unread: visible.filter((item) => !item.seen).length }));
 };
 
 export const POST: RequestHandler = async ({ request }) => {
 	const profile = currentProfile();
-	const body = (await request.json().catch(() => ({}))) as { id?: number };
+	const body = (await request.json().catch(() => ({}))) as { id?: number; clear?: boolean | number };
+	if (body.clear === true || typeof body.clear === 'number') {
+		const all = body.clear === true;
+		const id = typeof body.clear === 'number' ? Number(body.clear) : 0;
+		if (!all && (!Number.isInteger(id) || id <= 0)) return json({ ok: true });
+		let ids: number[] = [id];
+		if (all) {
+			const listed = await cloud<{ items?: Record<string, unknown>[] }>('/v1/notifications?lists=1&friends=1', { profile, timeout: 5_000 });
+			if (!listed.data) error(503, listed.error);
+			ids = (listed.data.items ?? []).map((item) => Number(item.id)).filter((one) => Number.isInteger(one) && one > 0);
+		}
+		// Mark them read at the meeting point too, so the badge and the dot clear everywhere.
+		const read = await cloud('/v1/notifications/read', { method: 'POST', profile, body: all ? {} : { id } });
+		if (!read.ok) error(503, read.error);
+		rememberCleared(profile, ids);
+		return json({ ok: true, cleared: ids });
+	}
 	const res = await cloud('/v1/notifications/read', { method: 'POST', profile, body });
 	if (!res.ok) error(503, res.error);
 	return json({ ok: true });

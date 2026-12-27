@@ -16,7 +16,7 @@ import { channelFiles } from './sources/channels';
  * under way is shared — the title page starts it while the page loads, and the button's own
  * request just picks it up.
  */
-import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, hurryShowboxSearch, type ShowboxResult } from './showbox';
+import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, extractShareKey, listMovieFiles, hurryShowboxSearch, type ShowboxResult } from './showbox';
 import { fetchAlternativeTitles } from './metadata/tmdb';
 import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
@@ -102,7 +102,11 @@ function readyForWatch(key: string): void {
 	readiedAt.set(key, Date.now());
 	void urgently(async () => {
 		const id = match.id || (match.slug ? await resolveSlugId(match.slug, match.type) : 0);
-		if (id) await getFebboxLink(id, match.type);
+		const link = id ? await getFebboxLink(id, match.type) : null;
+		// A film's folder is only a few files: listing it now lets Watch start on Showbox's copy
+		// without waiting for Febbox's folder list after the click (already cached for 20 minutes).
+		const key = link && match.type === 'movie' ? extractShareKey(link) : '';
+		if (key) await listMovieFiles(`https://www.febcloud.com/share/${key}`);
 	}).catch(() => {});
 }
 
@@ -244,7 +248,7 @@ async function onAnimegg(list: SourceCheck[], title: string, type: string, year:
 	const since = Date.now();
 	try {
 		if (type === 'movie') {
-			const copies = await waitForListing('Animegg', animeggFilm(title, year), 8000);
+			const copies = await waitForListing('Animegg', animeggFilm(title, year), 45_000);
 			if (copies?.length) {
 				entry.state = 'yes';
 				if (selectedId) entry.tmdb = `movie:${selectedId}`;
@@ -253,7 +257,7 @@ async function onAnimegg(list: SourceCheck[], title: string, type: string, year:
 		} else {
 			const show = await seriesFor(title, year, selectedId);
 			if (show?.anime) {
-				const copies = await animeggSeriesFiles(show, title, 9000, () => noteNoAnswer('Animegg'));
+				const copies = await animeggSeriesFiles(show, title, 45_000, () => noteNoAnswer('Animegg'));
 				if (copies.size) {
 					Object.assign(entry, { state: 'yes', tmdb: `tv:${show.id}`, pilotListed: copies.has('1-1') });
 					return true;

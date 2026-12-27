@@ -58,7 +58,9 @@ const madeUp = await madeUpShow({
 			posterUrl: '', libraryEntry: null, startAt: { season: 1, episode: 1 }, showboxBusy: 0, fromShowbox: true, showboxStandIn: false
 		}),
 		'/api/watch/is-anime': (query) => (SHOWS[query.get('title')]?.anime ? { anime: true, original: 'ja' } : { anime: false, original: 'en' }),
-		'/api/watch/stream': (query) => ({ url: madeUp.link(SHOWS[query.get('title')]?.dub || Number(query.get('fid')) < 0 ? 'one' : 'dual', query.get('fid')) }),
+		// (A neighbour's sound, read while looking for a shared intro or credits, has no title in its address:
+		// it gets a different sound, so the made-up episodes share none.)
+		'/api/watch/stream': (query) => ({ url: madeUp.link(!query.get('title') ? 'other' : SHOWS[query.get('title')]?.dub || Number(query.get('fid')) < 0 ? 'one' : 'dual', query.get('fid')) }),
 		'/api/watch/sharpness': () => ({}),
 		'/api/watch/subtitles': (query) => (SHOWS[query.get('title')]?.subs ?? []).map((one) => ({ ...one, fileName: one.fileName.replace('E01', `E0${query.get('episode')}`) })),
 		// (One line over the whole video, to be read off the screen.)

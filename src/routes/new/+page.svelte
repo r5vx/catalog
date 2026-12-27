@@ -8,6 +8,7 @@
 	import SectionNav from '$lib/SectionNav.svelte';
 	import ContinueCard from '$lib/ContinueCard.svelte';
 	import MoreButton from '$lib/MoreButton.svelte';
+	import ScrollArrows from '$lib/ScrollArrows.svelte';
 	import { ContinueCards } from '$lib/continueCards.svelte';
 	import { KeptFromFriends } from '$lib/keptFromFriends.svelte';
 	import { resumeHref } from '$lib/tv/tiles';
@@ -325,6 +326,7 @@
 			<h2>Anime this week</h2>
 			{#if result.failed}{@render failure()}{/if}
 			{#if anime.length}
+			<ScrollArrows label="Anime this week">
 			<div class="week" {@attach toToday}>
 				{#each days as d (d)}
 					{@const that = anime.filter((a) => a.date === d)}
@@ -343,6 +345,7 @@
 					</div>
 				{/each}
 			</div>
+			</ScrollArrows>
 			{/if}
 		</section>
 	{/if}
@@ -367,6 +370,7 @@
 			<section class="block" oncontextmenu={(e) => sectionMenu(e, key)}>
 				<h2>{title}</h2>
 				{#if result.failed}{@render failure()}{/if}
+				<ScrollArrows label={title}>
 				<div class="posters">
 					{#each items as item (item.key)}
 						<a class="poster" href={item.href}>
@@ -382,6 +386,7 @@
 						</a>
 					{/each}
 				</div>
+				</ScrollArrows>
 			</section>
 		{/if}
 	{/await}
@@ -709,6 +714,14 @@
 		overflow-x: auto;
 		padding-bottom: 8px;
 		scroll-snap-type: x proximity;
+		scrollbar-width: none;
+	}
+	.posters::-webkit-scrollbar,
+	.week::-webkit-scrollbar {
+		display: none;
+	}
+	.week {
+		scrollbar-width: none;
 	}
 
 	.poster {

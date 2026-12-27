@@ -4,16 +4,47 @@
  * Its pieces are plain downloads anyone may read, so this works on a phone too.
  */
 import { aacTrackOf, adtsOf } from './aacFrames';
+import { monoBuffer } from './audioChannels';
+import { languageNameOf } from './i18n/languages';
+import { tsStart, TsReader } from './liveCaptionTiming';
 
 /** First and last byte of a piece inside a bigger file; none when the piece is a file of its own. */
 type Range = [number, number];
+type SoundKey = { uri: string; iv: Uint8Array<ArrayBuffer> };
 
 export type SoundTrack = {
 	/** Address of the playlist's starting piece (the format details), if it has one. */
 	init: string | null;
 	initRange?: Range;
-	pieces: { url: string; at: number; length: number; range?: Range }[];
+	pieces: { url: string; at: number; length: number; range?: Range; key?: SoundKey }[];
 	duration: number;
+};
+
+const attrsOf = (text: string) => {
+	const found: Record<string, string> = {};
+	for (const m of text.matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g)) found[m[1]] = m[2].replace(/^"|"$/g, '');
+	return found;
+};
+
+const sequenceIv = (sequence: number): Uint8Array<ArrayBuffer> => {
+	const iv = new Uint8Array(16);
+	let n = Math.max(0, Math.floor(sequence));
+	for (let i = 15; i >= 0 && n > 0; i--) {
+		iv[i] = n % 256;
+		n = Math.floor(n / 256);
+	}
+	return iv;
+};
+
+/** An explicit IV ("0x…") padded on the left to 16 bytes, else the segment's sequence number. */
+const ivOf = (hex: string | undefined, sequence: number): Uint8Array<ArrayBuffer> => {
+	if (!hex) return sequenceIv(sequence);
+	const digits = hex.replace(/^0x/i, '');
+	if (!/^[0-9a-f]{1,32}$/i.test(digits)) return sequenceIv(sequence);
+	const padded = digits.padStart(32, '0');
+	const iv = new Uint8Array(16);
+	for (let i = 0; i < 16; i++) iv[i] = parseInt(padded.slice(i * 2, i * 2 + 2), 16);
+	return iv;
 };
 
 /** An address made whole (the relay's are relative to this page: /api/watch/relay?u=…). */
@@ -45,19 +76,36 @@ export async function readSoundTrack(playlistUrl: string, signal?: AbortSignal):
 	let length = 0;
 	// (A YouTube copy opened part way: what's before that is only named, not there.)
 	let gap = false;
+	// Pluto TV (and other AES-128 HLS) encrypt their TS pieces; the key changes per playlist.
+	let key: { uri: string; iv?: string } | undefined;
+	let sequence = 0;
 	for (const line of playlist.split('\n').map((l) => l.trim())) {
 		if (line.startsWith('#EXTINF:')) length = parseFloat(line.slice(8));
 		else if (line.startsWith('#EXT-X-BYTERANGE:')) range = rangeOf(line.slice(17));
 		else if (line === '#EXT-X-GAP') gap = true;
-		else if (line && !line.startsWith('#')) {
+		else if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) sequence = Number(line.slice(line.indexOf(':') + 1)) || 0;
+		else if (line.startsWith('#EXT-X-KEY:')) {
+			const attr = attrsOf(line.slice(11));
+			if (attr.METHOD === 'NONE' || !attr.METHOD) key = undefined;
+			// SAMPLE-AES (FairPlay, Widevine) can't be decrypted here: let the player's own
+			// decrypted downloads be heard instead.
+			else if (attr.METHOD !== 'AES-128' || !attr.URI) return null;
+			else key = { uri: new URL(attr.URI, playlistUrl).href, ...(attr.IV ? { iv: attr.IV } : {}) };
+		} else if (line && !line.startsWith('#')) {
 			if (!Number.isFinite(length) || length <= 0) return null;
-			if (!gap) pieces.push({ url: new URL(line, playlistUrl).href, at, length, ...(range ? { range } : {}) });
+			const seq = sequence++;
+			if (!gap) {
+				const pieceKey = key ? { uri: key.uri, iv: ivOf(key.iv, seq) } : undefined;
+				pieces.push({ url: new URL(line, playlistUrl).href, at, length, ...(range ? { range } : {}), ...(pieceKey ? { key: pieceKey } : {}) });
+			}
 			at += length;
 			length = 0;
 			range = undefined;
 			gap = false;
 		}
 	}
+	// (An encrypted init section isn't decrypted here; the player's decrypted pieces are used.)
+	if (init && /#EXT-X-KEY:(?![^\n]*METHOD=NONE)/.test(playlist)) return null;
 	return pieces.length ? { init: init ? new URL(init, playlistUrl).href : null, ...(initRange ? { initRange } : {}), pieces, duration: at } : null;
 }
 
@@ -123,6 +171,33 @@ export class SoundPieceError extends Error {
 	}
 }
 
+/** Decoded AES-128 keys, by their playlist URI (one key can cover many pieces). */
+const keyCache = new Map<string, Promise<CryptoKey>>();
+function importedTrackKey(uri: string, signal?: AbortSignal): Promise<CryptoKey> {
+	const cached = keyCache.get(uri);
+	if (cached) return cached;
+	const work = (async () => {
+		const response = await fetch(uri, { signal, priority: 'low' });
+		if (!response.ok) throw new Error('aes-key-fetch');
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (bytes.length !== 16) throw new Error('aes-key-length');
+		const subtle = globalThis.crypto?.subtle;
+		if (!subtle) throw new Error('aes-unavailable');
+		return subtle.importKey('raw', bytes, { name: 'AES-CBC' }, false, ['decrypt']);
+	})();
+	keyCache.set(uri, work);
+	work.catch(() => { if (keyCache.get(uri) === work) keyCache.delete(uri); });
+	return work;
+}
+
+async function decryptPiece(key: SoundKey, bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+	const imported = await importedTrackKey(key.uri, signal);
+	const subtle = globalThis.crypto?.subtle;
+	if (!subtle) throw new Error('aes-unavailable');
+	const plain = await subtle.decrypt({ name: 'AES-CBC', iv: key.iv }, imported, bytes);
+	return new Uint8Array(plain);
+}
+
 export function soundCovers(sound: { expected: number; samples: Float32Array }, rate: number): boolean {
 	return sound.expected > 0 && sound.samples.length > 0 &&
 		Math.abs(sound.samples.length / rate - sound.expected) <= Math.max(0.12, sound.expected * 0.02);
@@ -159,7 +234,9 @@ export async function soundBetween(
 					}
 					const i = next++;
 					try {
-						parts[i] = await pieceBytes(pieces[i].url, groupSignal, pieces[i].range);
+						let bytes = await pieceBytes(pieces[i].url, groupSignal, pieces[i].range);
+						if (pieces[i].key) bytes = await decryptPiece(pieces[i].key!, bytes, groupSignal);
+						parts[i] = bytes;
 					} catch (error) {
 						throw new SoundPieceError(pieces[i].at, error);
 					}
@@ -170,6 +247,20 @@ export async function soundBetween(
 	} catch (error) {
 		group.abort();
 		throw error;
+	}
+	if (!track.init) {
+		// MPEG-TS sound tracks (Pluto TV, and a few others): pull the ADTS AAC out of the
+		// transport stream, carrying a PES over a piece boundary into the next one.
+		const starts = parts.map((part) => tsStart(part));
+		if (starts.every((start) => start >= 0)) {
+			const reader = new TsReader(false);
+			const frames: Uint8Array<ArrayBuffer>[] = [];
+			for (let i = 0; i < parts.length; i++) {
+				const read = reader.read(starts[i] ? parts[i].subarray(starts[i]) : parts[i]);
+				if (read.sound?.adts.length) frames.push(read.sound.adts as Uint8Array<ArrayBuffer>);
+			}
+			if (frames.length) parts.splice(0, parts.length, ...frames);
+		}
 	}
 	if (track.init) {
 		let init = initCache.get(track.init);
@@ -195,12 +286,7 @@ export async function soundBetween(
 		offset += b.length;
 	}
 	const sound = await new OfflineAudioContext(1, rate, rate).decodeAudioData(bytes.buffer);
-	const mono = new Float32Array(sound.length);
-	for (let c = 0; c < sound.numberOfChannels; c++) {
-		const channel = sound.getChannelData(c);
-		for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / sound.numberOfChannels;
-	}
-	return { at: pieces[0].at, samples: mono, expected: pieces.reduce((sum, p) => sum + p.length, 0) };
+	return { at: pieces[0].at, samples: monoBuffer(sound), expected: pieces.reduce((sum, p) => sum + p.length, 0) };
 }
 
 /**
@@ -224,9 +310,26 @@ export async function soundTrackIn(masterUrl: string, language: string, signal?:
 		const attr = (name: string) => m[1].match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? '';
 		return { lang: attr('LANGUAGE'), uri: attr('URI'), channels: attr('CHANNELS'), group: attr('GROUP-ID'), isDefault: /DEFAULT=YES/.test(m[1]) };
 	}).filter((t) => t.uri && !dolby.has(t.group) && !/ec-?3|ac-?3/i.test(t.group));
-	const selected = rendition && tracks.find((t) => new URL(t.uri, masterUrl).href === rendition);
-	if (selected) return rendition;
-	const same = tracks.filter((t) => (language ? t.lang === language : t.isDefault));
+	// The player's selected rendition wins: two audio tracks may both say English ("ENG (5.1)",
+	// "ENG (5.1) #2") while only one is the sound being heard.
+	const wantedRendition = rendition ? new URL(rendition, masterUrl) : null;
+	const wantedCopy = wantedRendition?.searchParams.get('copy') ?? '';
+	const selected = wantedRendition
+		? tracks.find((t) => {
+			const resolved = new URL(t.uri, masterUrl);
+			return resolved.href === wantedRendition.href || Boolean(wantedCopy && resolved.searchParams.get('copy') === wantedCopy);
+		})
+		: undefined;
+	if (selected) return new URL(selected.uri, masterUrl).href;
+	// Compare names, not raw labels: hls.js says "en-US" or "English" where the master says
+	// LANGUAGE="en" (or "jpn" against "Japanese"). The chosen track must be the one playing,
+	// since timing subtitles to another language's sound times them wrongly.
+	const wanted = languageNameOf(language).toLowerCase();
+	const same = tracks.filter((t) => {
+		if (!language) return t.isDefault;
+		const named = languageNameOf(t.lang).toLowerCase();
+		return wanted && named ? named === wanted : t.lang.toLowerCase() === language.toLowerCase();
+	});
 	const pick = same.find((t) => t.channels === '2') ?? same[0] ?? tracks.find((t) => t.isDefault) ?? tracks[0];
 	return pick ? new URL(pick.uri, masterUrl).href : null;
 }

@@ -125,7 +125,9 @@ export async function resolveCopies<T extends Copy>(picked: T, others: T[], opt:
 		const slow = (f: T) => (f.source === 'Nyaa' || f.source === 'AllAnime') && f.source !== picked.source;
 		const normal = all.filter(f => !youtubeCopy(f) && !slow(f));
 		const last = [...all.filter(f => !youtubeCopy(f) && slow(f)), ...all.filter(youtubeCopy)];
-		const first = normal.includes(picked) ? ask(picked) : null;
+		const probes = Array.isArray(opt.late) ? opt.late : opt.late ? [opt.late] : [];
+		// (A YouTube copy picked by hand goes first too, like any other picked copy, when no extra copy is still being discovered.)
+		const first = normal.includes(picked) || (youtubeCopy(picked) && !probes.length) ? ask(picked) : null;
 		// Try the copy the player chose before asking the others. Firing one link lookup per source
 		// at once starved the chosen copy's first playlist fetch: HiAnime took 16 s to answer its
 		// master playlist while all these ran, so the start sat at 0 bytes (Jyu-Oh-Sei E1/E2,
@@ -143,7 +145,6 @@ export async function resolveCopies<T extends Copy>(picked: T, others: T[], opt:
 		};
 		const listed = Promise.any(normal.map(attempt));
 		const group = [listed];
-		const probes = Array.isArray(opt.late) ? opt.late : opt.late ? [opt.late] : [];
 		for (const probe of probes) {
 			group.push(probe.then(f => {
 				if (!f || !nativeCopy(f)) throw new Error('no additional primary copy');

@@ -64,6 +64,27 @@ export function lookForNoticesAfter(ms: number, quiet = false): void {
 	if (Date.now() - lastLook >= ms) void lookForNotices(quiet);
 }
 
+/** Clear one of them, or (without an id) all: gone from Home here, and marked read at the meeting point. */
+export async function noticeClear(id?: number): Promise<void> {
+	const before = { items: notices.items, unread: notices.unread, shown: notices.shown };
+	const ids = new Set(id ? [id] : notices.items.map((one) => one.id));
+	const removedUnread = notices.items.filter((one) => ids.has(one.id) && !one.seen).length;
+	notices.items = notices.items.filter((one) => !ids.has(one.id));
+	notices.unread = id ? Math.max(0, notices.unread - removedUnread) : 0;
+	notices.shown = notices.shown.filter((one) => !ids.has(one.id));
+	const saved = await fetch('/api/notifications', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(id ? { clear: id } : { clear: true }),
+		keepalive: true
+	}).then((response) => response.ok).catch(() => false);
+	if (!saved) {
+		notices.items = before.items;
+		notices.unread = before.unread;
+		notices.shown = before.shown;
+	}
+}
+
 /** Read: one of them, or (without an id) all. */
 export async function noticeRead(id?: number): Promise<void> {
 	const before = { items: notices.items, unread: notices.unread, shown: notices.shown };

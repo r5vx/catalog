@@ -39,6 +39,13 @@ export function checkWatchable(
 			onChange(answer.available, sources, Boolean(answer.inCinemas));
 			const cinemaWait = answer.inCinemas === undefined && cinemaTries-- > 0;
 			if (answer.available !== null && !sources.some((s) => s.state === 'checking') && !cinemaWait) return;
+			// While nothing can be played yet, ask quickly (the local answer is tiny) so the Watch
+			// button appears as soon as the first source says yes. Once it does, the rest of the
+			// source row's checks can finish at a calmer pace.
+			if (answer.available !== true && !sources.some(watchableSource)) {
+				timer = setTimeout(ask, 250);
+				return;
+			}
 		} catch {
 			if (stopped) return;
 		}

@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { wait } from './offline-run.mjs';
 
 function makeVideos(media) {
-	if (existsSync(join(media, 'dual.m3u8'))) return;
+	if (existsSync(join(media, 'dual.m3u8')) && existsSync(join(media, 'other.m3u8'))) return;
 	mkdirSync(media, { recursive: true });
 	const ffmpeg = (...more) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...more], { cwd: media });
 	const hls = (name) => ['-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', '-hls_segment_filename', `${name}_%d.ts`, `${name}.m3u8`];
@@ -29,6 +29,8 @@ function makeVideos(media) {
 	const h264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '120k'];
 	const aac = ['-c:a', 'aac', '-b:a', '48k'];
 	ffmpeg(...picture, ...tone(300), '-t', '100', ...h264, ...aac, ...hls('one'));
+	// (A different sound for a neighbouring episode, so looking for a shared intro or credits finds none.)
+	ffmpeg(...picture, ...tone(500), '-t', '100', ...h264, ...aac, ...hls('other'));
 	ffmpeg(...large, '-t', '100', '-an', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '20', ...hls('picture'));
 	ffmpeg(...tone(300), '-t', '100', '-vn', ...aac, ...hls('ja'));
 	ffmpeg(...tone(600), '-t', '100', '-vn', ...aac, ...hls('en'));

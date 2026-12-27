@@ -342,27 +342,8 @@
 			linear-gradient(to top, var(--paper) 0%, color-mix(in srgb, var(--paper) 75%, transparent) 12%, transparent 36%);
 	}
 
-	/* Over a theme's moving background or your own picture, the banner melts into it instead of
-	   fading to the page's plain color, which left a hard edge where the picture began. */
-	:global(html:is(.has-scene, .has-background)) .hero {
-		background: transparent;
-	}
-	:global(html:is(.has-scene, .has-background)) .hero:not([data-size='fade']) .backdrops {
-		position: absolute;
-		inset: 0;
-	}
-	:global(html:is(.has-scene, .has-background)) .hero:not([data-size='fade']) .backdrops,
-	:global(html:is(.has-scene, .has-background)) .hero:not([data-size='fade']) .hero-shade {
-		-webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
-		mask-image: linear-gradient(to bottom, #000 58%, transparent 100%);
-	}
-	:global(html:is(.has-scene, .has-background)) .hero .hero-shade {
-		background: linear-gradient(90deg, rgb(0 0 0 / 48%) 0%, rgb(0 0 0 / 18%) 28%, transparent 52%);
-	}
-	:global(html:is(.has-scene, .has-background)) .hero[data-size='fade'] .hero-shade {
-		-webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent 90%);
-		mask-image: linear-gradient(to bottom, #000 40%, transparent 90%);
-	}
+	/* The banner is a solid poster: a theme's moving background or your own picture stays behind
+	   it (it used to show through a transparent fade at the bottom of the hero). */
 
 	.hero-words {
 		position: relative;

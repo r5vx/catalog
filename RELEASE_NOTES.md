@@ -12,6 +12,33 @@ without both.
 
 ## Unreleased
 
+## 4.19.3 — 2026-12-27 — Faster starts, better subtitle timing and sideways full screen
+
+### Improved
+
+- **Home**
+  - Poster rows and friend notifications scroll with arrow buttons instead of scrollbars.
+  - You can clear friend notifications one by one, or all at once with Clear all.
+  - The Home slideshow stays a solid poster over your theme or background, instead of fading out and letting the theme show through.
+- **Player**
+  - A film starts as soon as Showbox's copy is ready, instead of waiting for every other source to answer. The other copies join Sources while it plays.
+  - Pressing Watch on a title page that is still checking its sources starts playback at once instead of waiting behind the check, and a copy picked by hand stays that copy.
+  - A YouTube source picked by hand is the one that plays, also when the title is opened by its link.
+  - The full screen button turns an Android phone sideways, also when its auto-rotate is off, and leaving full screen turns it back.
+- **Subtitles**
+  - Auto-timing hears speech properly in 5.1 and 7.1 sound, and works with Pluto TV's sound and with copies that have several audio languages.
+  - It starts sooner on 7Movies' HEVC copies, and adjusts quietly instead of showing a message.
+
+### Fixed
+
+- **Sources:** Animegg lookups wait for its slow pages instead of giving up and saying "no answer".
+- **Subtitles**
+  - Auto-timing keeps a timing that fits through long stretches with little talking (action scenes, openings and the like), instead of calling right subtitles a mismatch after a few minutes, putting them back out of time and swapping them for others.
+  - English subtitles come on by themselves again for anime films whose English and Japanese titles are the same (*Akira*).
+  - Sound read from HydraHD, Pluto TV and Plex copies is placed on the right second from the first piece on, and starts afresh after a jump.
+- **Phones:** The player's full screen and picture in picture buttons are no longer past the edge of the screen when the phone is upright.
+- **Player:** Pressing Watch while a film's page is still looking up its runtime and cinema details no longer waits for them or leaves a copy marked as the wrong cut.
+
 ## 4.19.2 — 2026-12-25 — Whole manga downloads and steadier TV playback
 
 ### New

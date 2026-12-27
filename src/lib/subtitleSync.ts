@@ -17,7 +17,8 @@
 import { speechOf, spoken, timingAt, type DelayPlan, type TimedCue } from './subtitleAlign';
 import { readSoundTrack, soundBetween, soundCovers, SoundPieceError, soundTrackIn } from './soundTrack';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
-import { tsStart, TsReader } from './liveCaptionTiming';
+import { tsSoundAt, tsStart, TsReader } from './liveCaptionTiming';
+import { monoBuffer } from './audioChannels';
 
 const RATE = 16000; // what the speech model listens at
 const SAMPLES = 512; // one slice (32 ms)
@@ -143,12 +144,23 @@ export class SubtitleSync {
 			// part heard — a friend's Hurt Locker at 1:50, 2026-10-25, put the subtitles back out
 			// of time and said they didn't match) keeps the timing that fitted.
 			const heardNow = Number(event.data.heard) || 0;
-			if (event.data.plan?.fits) this.fittedWith = heardNow;
-			else if (event.data.plan && this.listeningPlan?.fits && this.fittedWith >= 900) {
+			const incoming = event.data.plan;
+			const previous = this.listeningPlan;
+			if (incoming?.fits) {
+				this.fittedWith = heardNow;
+				// A solid fit is not swapped for one at another speed unless that one is clearly
+				// better: a momentary weak fit at 24 fps against 23.976 (0.1% drift) stepped Akira's
+				// right subtitles to a wrong delay and a cut at 408 s for twelve seconds.
+				if (previous?.fits && Math.abs(incoming.rate - previous.rate) > 1e-6 &&
+					(previous.clear >= 0.4 || this.fittedWith >= 900) && incoming.clear <= previous.clear + 0.05) {
+					this.last = { ...this.last, heard: Math.round(heardNow), keptRate: true };
+					return;
+				}
+			} else if (incoming && previous?.fits && (this.fittedWith >= 900 || previous.clear >= 0.4)) {
 				this.last = { ...this.last, heard: Math.round(heardNow), keptFit: true };
 				return;
 			}
-			this.listeningPlan = event.data.plan;
+			this.listeningPlan = incoming;
 			if (this.wordPlan) {
 				this.last = { ...this.last, listening: this.listeningPlan };
 				return;
@@ -266,6 +278,7 @@ export class SubtitleSync {
 		this.appendInit = null;
 		this.appendTrack = null;
 		this.tsReader = null;
+		this.tsExpected = -1;
 		this.appendQueue = [];
 		this.appendEnd = -1;
 		clearTimeout(this.appendTimer);
@@ -570,9 +583,17 @@ export class SubtitleSync {
 		masterUrl: string,
 		language: string,
 		keepAs: SpeechKey = 0,
-		options: { from?: number; keepAsItGoes?: boolean; resume?: boolean } = {}
+		options: { from?: number; keepAsItGoes?: boolean; resume?: boolean; rendition?: string } = {}
 	): Promise<boolean> {
-		const key = `${masterUrl.split('?')[0]}|${language}`;
+		// A separate audio track is identified by its own address too: two tracks can share a
+		// language ("ENG (5.1)" and "ENG (5.1) #2"), and switching between them must hear the new one.
+		const rendition = options.rendition ?? '';
+		let stable = rendition;
+		try {
+			const u = new URL(rendition, globalThis.location?.href);
+			stable = u.searchParams.get('copy') ?? (u.searchParams.get('u') ? u.searchParams.get('u')!.replace(/[?#].*$/, '') : u.origin + u.pathname);
+		} catch {}
+		const key = `${masterUrl.split('?')[0]}|${language}|${stable}`;
 		if (key === this.track) return true;
 		// (`resume`: part was kept, taken up by resumeKept just now; only the rest is heard.)
 		if (!options.resume || !this.kept) this.reset();
@@ -580,7 +601,7 @@ export class SubtitleSync {
 		const stop = new AbortController();
 		this.trackStop = stop;
 		try {
-			const playlistUrl = await soundTrackIn(masterUrl, language, stop.signal);
+			const playlistUrl = await soundTrackIn(masterUrl, language, stop.signal, rendition || undefined);
 			const track = playlistUrl ? await readSoundTrack(playlistUrl, stop.signal) : null;
 			if (!track) {
 				this.track = '';
@@ -695,6 +716,8 @@ export class SubtitleSync {
 	private appendTrack: AacTrack | null = null;
 	/** MPEG-TS pieces (HydraHD, Pluto, Plex) are split for their ADTS AAC sound. */
 	private tsReader: TsReader | null = null;
+	/** Where the next piece of the same transport stream is expected to start. */
+	private tsExpected = -1;
 	/** `adts`: plain AAC, decoded on its own; else the piece as it came, decoded after the format piece. */
 	private appendQueue: { at: number; length: number; data: Uint8Array; adts: boolean; alone?: boolean }[] = [];
 	private appendTimer: ReturnType<typeof setTimeout> | undefined;
@@ -742,6 +765,7 @@ export class SubtitleSync {
 			this.appendInit = data.slice();
 			this.appendTrack = aacTrackOf(data);
 			this.tsReader = null;
+			this.tsExpected = -1;
 			return;
 		}
 		// MPEG-TS pieces (sound with the picture): read out their ADTS AAC frames. The browser's
@@ -749,12 +773,12 @@ export class SubtitleSync {
 		// skipped as undecodable and subtitles on HydraHD, Pluto and Plex were never timed.
 		const start = data.length >= 377 ? tsStart(data) : -1;
 		if (start >= 0) {
-			this.tsReader ??= new TsReader(false);
+			// (After a jump the next piece is elsewhere: a fresh reader, not the PES carried from the old place.)
+			if (!this.tsReader || Math.abs(at - this.tsExpected) > 1.5) this.tsReader = new TsReader(false);
+			this.tsExpected = at + length;
 			const read = this.tsReader.read(start ? data.subarray(start) : data);
 			if (!read.sound) return;
-			let soundAt = at;
-			// A sound PES started in the piece before ends in this one: place it by its own time.
-			if (read.firstAudioPts !== null) soundAt = at + (read.sound.start - read.firstAudioPts) / 90000;
+			const soundAt = tsSoundAt(at, read);
 			if (this.keptCovers(soundAt, soundAt + length)) return;
 			this.queueAppended(soundAt, length, read.sound.adts, true);
 			return;
@@ -808,11 +832,7 @@ export class SubtitleSync {
 				if (batch.length > 1) this.appendQueue.unshift(...batch.map((p) => ({ ...p, alone: true })));
 				return;
 			}
-			const samples = new Float32Array(sound.length);
-			for (let c = 0; c < sound.numberOfChannels; c++) {
-				const channel = sound.getChannelData(c);
-				for (let i = 0; i < samples.length; i++) samples[i] += channel[i] / sound.numberOfChannels;
-			}
+			const samples = monoBuffer(sound);
 			const at = batch[0].at;
 			await this.hearSound(at, samples, Math.abs(at - this.appendEnd) > 0.3);
 			if (this.track !== 'appended' || generation !== this.heardFor) return;

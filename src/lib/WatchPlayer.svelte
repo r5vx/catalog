@@ -676,11 +676,37 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** Waits for `work`, but no longer than this. */
 	const atMost = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise((r) => setTimeout(r, ms))]);
 
+	/** Waits for the picture to be playing with some buffer ahead, before a sharper copy can take over. */
+	async function playbackUnderway(context: NonNullable<typeof lastResolveArgs>, atSwitch: number): Promise<boolean> {
+		for (let i = 0; i < 80; i++) {
+			if (lastResolveArgs !== context || episodeSwitch !== atSwitch || !streamUrl || problem) return false;
+			const v = videoEl;
+			if (v && streamHasPlayed && !v.paused && v.readyState >= 3 && v.currentTime > 0.5 && bufferedThrough(v, v.currentTime) >= 10) return true;
+			await new Promise((r) => setTimeout(r, 250));
+		}
+		return false;
+	}
+
 	/**
-	 * Watch, Continue Watching and an episode picked in the list start the sharpest copy, not the first source to
-	 * answer: those not measured yet (the title's page makes a start on it, and the player on the next episode's) are
-	 * measured now, for a few seconds at most. One not known by then counts as its kind usually does (copyChoice.ts).
-	 * Not when a source was picked by hand.
+	 * Sharpness measurements finish after the video is already playing: if another copy is clearly
+	 * sharper, take it over without stopping the picture (promoteCopy). One not measured yet counts
+	 * as its kind usually does (copyChoice.ts).
+	 */
+	async function upgradeWhenMeasured(context: NonNullable<typeof lastResolveArgs>, atSwitch: number): Promise<void> {
+		if (!(await playbackUnderway(context, atSwitch))) return;
+		if (lastResolveArgs !== context || episodeSwitch !== atSwitch || keptSite()) return;
+		const current = activeFile;
+		if (!current || handPickedFid === current.fid || handPickedSwitch === episodeSwitch) return;
+		const best = bestCopy(candidates(currentFiles), choosing());
+		if (!best || copyId(best) === copyId(current) || !knownMbps(best) || !canTakeOver(current, best)) return;
+		await promoteCopy(current, best);
+	}
+
+	/**
+	 * Watch, Continue Watching and an episode picked in the list start the sharpest copy, not the
+	 * first source to answer: those measured already are used at once. The rest are measured in the
+	 * background, so nothing waits on them before the picture comes up; a clearly sharper one takes
+	 * over once it's playing (upgradeWhenMeasured). Not when a source was picked by hand.
 	 */
 	async function measureForStart(files: FileOption[], share = shareKey): Promise<void> {
 		if (keptSite()) return;
@@ -688,12 +714,22 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const own = toMeasure(candidates(files), how);
 		const todo = own.filter((f) => !knownMbps(f) && !notMeasured.has(copyKey(f)));
 		if (!todo.length) return;
+		const context = lastResolveArgs;
+		const atSwitch = episodeSwitch;
+		const measured = measureCopies(todo, 12, share);
 		// (Where the show's last copy goes on, what that one had is known: less to wait for.)
 		const last = how.last;
-		await atMost(last?.mbps && own.some((f) => siteOf(f) === siteOf(last)) ? 2500 : 5000, measureCopies(todo, 12, share));
-		// Out of time: those that are done.
-		const late = todo.filter((f) => !knownMbps(f)).map(copyKey);
-		if (late.length) await atMost(500, fetch(`/api/watch/sharpness?keys=${encodeURIComponent(late.join(','))}`).then((r) => r.json()).then(mergeSharpness).catch(() => {}));
+		const limit = last?.mbps && own.some((f) => siteOf(f) === siteOf(last)) ? 2500 : 5000;
+		// Only a blink, for answers already in hand: the picture doesn't wait seconds for a bitrate probe.
+		await atMost(120, measured);
+		if (!context || !todo.some((f) => !knownMbps(f) && !notMeasured.has(copyKey(f)))) return;
+		void (async () => {
+			await atMost(limit, measured);
+			// Out of time: those that are done.
+			const late = todo.filter((f) => !knownMbps(f)).map(copyKey);
+			if (late.length) await atMost(500, fetch(`/api/watch/sharpness?keys=${encodeURIComponent(late.join(','))}`).then((r) => r.json()).then(mergeSharpness).catch(() => {}));
+			await upgradeWhenMeasured(context, atSwitch);
+		})();
 	}
 
 	/** The Files menu opened: what's known, then the rest measured while it's open, those in the language being watched first. */
@@ -889,13 +925,13 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const native = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean; language: string }> }).audioTracks;
 		const label = hls?.audioTracks[hls.audioTrack]?.lang || (native && Array.from(native).find((track) => track.enabled)?.language);
 		const normalized = label ? languageName(label, '').toLowerCase() : '';
-		if (normalized && normalized !== 'und' && normalized !== 'unknown') return normalized;
-		return file.audio?.toLowerCase() ?? '';
+		if (normalized && !['un', 'und', 'unknown'].includes(normalized)) return normalized;
+		return (file.audio || soundOf(file)).toLowerCase();
 	}
 
 	/** `sameSound`: the two are known to have the same, so it needn't be told from their tracks. */
 	async function promoteCopy(before: FileOption, file: FileOption, sameSound = false): Promise<boolean> {
-		if (!canReplaceCut(before, file)) return false;
+		if (!canTakeOver(before, file)) return false;
 		const current = videoEl;
 		const nextSlot = 1 - videoSlot;
 		const next = videos[nextSlot];
@@ -956,7 +992,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				current.removeAttribute('src');
 				if (!originalHls) current.load();
 				committed = true;
-				showQualityToast(`Switched to a sharper copy on ${file.source}`);
+				showQualityToast(`Switched to a sharper copy on ${file.source ?? 'Showbox'}`);
 			});
 		} catch {
 			return false;
@@ -1498,13 +1534,14 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		(window.matchMedia('(max-width: 720px)').matches ||
 			(window.matchMedia('(pointer: coarse)').matches && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)));
 
-	/** A movie on an Android phone turns to landscape while it plays, then gives the screen back. */
+	/**
+	 * An Android phone turns sideways while a video plays, then gives the screen back. In a browser's tab it may only
+	 * turn in full screen, so going into full screen asks again (the fullscreenchange listener further down). It stays
+	 * sideways there while the next episode loads.
+	 */
+	const turnsSideways = $derived.by(() => (Boolean(streamUrl) || isFullscreen) && !away && !miniMode && !tvMode && !downloadMode);
 	$effect(() => {
-		const active = Boolean(streamUrl) && !miniMode && !tvMode && !downloadMode;
-		if (!active) {
-			unlockWatchOrientation();
-			return;
-		}
+		if (!turnsSideways) return;
 		void lockWatchLandscape();
 		return () => unlockWatchOrientation();
 	});
@@ -1742,7 +1779,6 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		subtitleDelay = 0;
 		subtitleRate = 1;
 		subDelayByHand = false;
-		syncedOnce = false;
 		// A sound track that couldn't be fetched before is tried again.
 		soundTrackFailed = '';
 		subSync?.retime();
@@ -1982,6 +2018,11 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (before.source && !cutOf(before)) return !cutOf(next);
 		return sameMovieCut(before, next);
 	}
+	/**
+	 * The same for a copy that takes over while the picture plays (promoteCopy): only two named cuts can
+	 * differ. Other sources seldom name theirs; those are told apart by their length, which has to match.
+	 */
+	const canTakeOver = (before: FileOption, next: FileOption) => !cutOf(before) || !cutOf(next) || cutOf(before) === cutOf(next);
 
 	/* --------------------------------------------------------------- player control state */
 
@@ -2705,7 +2746,6 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	onDestroy(soundGivesWayTo(() => Boolean(videoEl && !videoEl.paused && (videoEl.seeking || videoEl.readyState < 3))));
 
 	let subSync: SubtitleSync | null = null;
-	let syncedOnce = false;
 	/** A click or key press has happened (the page's audio may only start after one). */
 	let pageActivated = $state(false);
 	onMount(() => {
@@ -2754,8 +2794,6 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				subSync.onDelay = (delay, restored) => {
 					subtitleDelay = delay;
 					if (restored) return;
-					if (!syncedOnce) showQualityToast('Subtitles re-timed to match', 2500);
-					syncedOnce = true;
 				};
 				subSync.onMismatch = () => {
 					// Timed by hand: whoever did it made them fit, so they're not swapped for others.
@@ -2865,7 +2903,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		// played): timed from that at once, and only the rest is heard, kept as it goes.
 		const kept = fid ? await sync.resumeKept(fid, language) : 'none';
 		if (kept === 'all' || sync !== subSync) return;
-		sync.analyseTrack(streamUrl, language, fid, { keepAsItGoes: true, resume: kept === 'partial' }).then((ok) => {
+		sync.analyseTrack(streamUrl, language, fid, { keepAsItGoes: true, resume: kept === 'partial', rendition: track }).then((ok) => {
 			if (!ok) soundTrackFailed = track;
 		});
 	}
@@ -3049,13 +3087,12 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		void subtitleCues;
 		untrack(() => {
 			subSync?.newCues();
-			syncedOnce = false;
 		});
 	});
 
 	/**
 	 * "Timing subtitles to the video" at the top while auto-timing works on subtitles just put on,
-	 * until they fit (then "re-timed" if they moved), it says they don't match, or 15 seconds pass.
+	 * until they fit, it says they don't match, or 15 seconds pass.
 	 * Once for each subtitles on each copy: it came back after every stop to load (`playing` went
 	 * false and true again), so a Fire TV said it three times through JoJo's opening (2026-11-29).
 	 */
@@ -3115,8 +3152,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	const timingNoteShows = $derived(timingSubs && playing && currentTime >= firstLineAt - 3);
 	$effect(() => {
 		if (!timingNoteShows) return;
-		// Up for 15 s of being seen at most: timing goes on out of sight, and "re-timed" says when it
-		// moves them. Two minutes of it through a scene with nobody talking was too long (2026-11-29).
+		// Up for 15 s of being seen at most: timing goes on out of sight, quietly moving the subtitles.
+		// Two minutes of it through a scene with nobody talking was too long (2026-11-29).
 		const shownAt = Date.now();
 		const left = timingNoteLeft;
 		const timer = setTimeout(() => {
@@ -3142,7 +3179,6 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			stuckReported = false;
 			tvHearingOff = false;
 			subSync?.reset();
-			syncedOnce = false;
 			if (subtitlesOn && subAutoSync) timeSoundTrack(hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '');
 		});
 	});
@@ -7201,8 +7237,9 @@ async function togglePiP() {
 	async function refreshEpisodeSources(args: NonNullable<typeof lastResolveArgs>, pending: string[], tries = 0) {
 		// Short wait first: the player's provisional list is answered from Showbox's folder while the
 		// full list (other sources) is still being combined; asking again with resume_finish=1 picks
-		// up that same combine as it finishes instead of starting a second lookup.
-		await new Promise((resolve) => setTimeout(resolve, 1200));
+		// up that same combine as it finishes instead of starting a second lookup. A slow source
+		// (Animegg's pages take half a minute) gets a few later tries too.
+		await new Promise((resolve) => setTimeout(resolve, [1200, 3000, 5000, 8000, 10_000, 12_000][Math.min(tries, 5)]));
 		if (lastResolveArgs !== args) return;
 		const params = new URLSearchParams({ title: args.title, nostream: '1', resume_finish: '1' });
 		if (args.type) params.set('type', args.type);
@@ -7217,7 +7254,7 @@ async function togglePiP() {
 			pending = pending.filter((source) => stillPending.includes(source));
 			episodeListWhole = !data.showboxBusy && !data.episodes.partial;
 		}
-		pendingEpisodeSources = tries < 2 ? pending : [];
+		pendingEpisodeSources = tries < 5 ? pending : [];
 		if (pendingEpisodeSources.length) void refreshEpisodeSources(args, pendingEpisodeSources, tries + 1);
 	}
 
@@ -7246,6 +7283,42 @@ async function togglePiP() {
 		pendingEpisodeSources = data.episodes.pendingSources ?? [];
 		if (pendingEpisodeSources.length) void refreshEpisodeSources(args, pendingEpisodeSources);
 		return true;
+	}
+
+	/**
+	 * A film started on Showbox's copy while the other sources (7Movies, Movy, the free sites) were
+	 * still being listed: asks for that list once (`resume_finish=1`) and adds the copies that came
+	 * in late to Sources, without disturbing the one playing. Their sharpness is measured after.
+	 */
+	async function finishMovieSources(args: NonNullable<typeof lastResolveArgs>): Promise<void> {
+		const query = new URLSearchParams({ title: args.title, nostream: '1', resume_finish: '1' });
+		if (args.type) query.set('type', args.type);
+		if (args.year) query.set('year', args.year);
+		if (args.tmdb) query.set('tmdb', args.tmdb);
+		const answer = fetch(`/api/watch/resolve?${query}`, { signal: AbortSignal.timeout(60_000) })
+			.then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		// (The copy just picked gets its stream first: the late list only adds to Sources.)
+		for (let i = 0; i < 400 && lastResolveArgs === args && !streamUrl && !problem; i++) await new Promise((r) => setTimeout(r, 25));
+		const data = await answer;
+		if (lastResolveArgs !== args || showType !== 'movie' || !streamUrl || !Array.isArray(data?.files)) return;
+		const here = new Set(movieFiles.map(copyId));
+		const added = (data.files as FileOption[]).filter((f) => !here.has(copyId(f)));
+		if (added.length) {
+			movieFiles = [...movieFiles, ...added];
+			const atSwitch = episodeSwitch;
+			void (async () => {
+				if (!(await playbackUnderway(args, atSwitch))) return;
+				await measureCopies(added, 12, data.shareKey ?? shareKey);
+				await upgradeWhenMeasured(args, atSwitch);
+			})();
+		}
+		if (data.sharpness) {
+			for (const [key, sample] of Object.entries(data.sharpness as Record<string, CopySharpness>)) {
+				const prior = copySharp[key];
+				if (!prior || (prior.from === 'opening' && sample.from !== 'opening')) copySharp[key] = sample;
+			}
+		}
+		inCinemas = inCinemas || data.inCinemas === true;
 	}
 
 	/**
@@ -8611,7 +8684,12 @@ async function togglePiP() {
 			hls.on(Hls.Events.AUDIO_TRACK_LOADED, (_e, data) => notePlayerEvent(`audio track ${data.id} loaded (${loadedMs(data.stats)} ms)`));
 			hls.on(Hls.Events.SUBTITLE_TRACK_LOADED, (_e, data) => notePlayerEvent(`subtitle track ${data.id} loaded (${loadedMs(data.stats)} ms)`));
 			hls.on(Hls.Events.MEDIA_DETACHING, () => notePlayerEvent('hls media detached'));
-			hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => notePlayerEvent('sound track changed'));
+			hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+				notePlayerEvent('sound track changed');
+				// (The first track is picked after AUDIO_TRACKS_UPDATED, while hls.audioTrack is still -1: keep
+				// the player's active audio id and the whole sound track in step.)
+				listAudioTracks(hls.audioTrack);
+			});
 			// What was loaded being cleared (a quality or sound change does it): for the stop log.
 			hls.on(Hls.Events.BUFFER_FLUSHING, (_e, data) =>
 				notePlayerEvent(`cleared ${data.type ?? 'everything'} from ${fmt(data.startOffset)}${Number.isFinite(data.endOffset) ? ` to ${fmt(data.endOffset)}` : ''}`)
@@ -8983,9 +9061,13 @@ async function togglePiP() {
 	$effect(() => {
 		const video = videoEl;
 		const onChange = () => {
+			const before = isFullscreen;
 			isFullscreen = !!document.fullscreenElement || !!(video as any)?.webkitDisplayingFullscreen;
 			// Into or out of fullscreen with the mouse still: its idle time starts now.
 			wakeCursor();
+			// A phone turns sideways with it, and back to how it's held after (not for the manga reader's full screen).
+			if (document.fullscreenElement && document.fullscreenElement === playerPageEl && !tvMode) void lockWatchLandscape();
+			else if (before && !isFullscreen) unlockWatchOrientation();
 		};
 		document.addEventListener('fullscreenchange', onChange);
 		video?.addEventListener('webkitbeginfullscreen', onChange);
@@ -9334,6 +9416,9 @@ async function togglePiP() {
 			// (Showbox's copies alone won't do to start on when another source's was picked by hand.)
 			const elsewhere = Boolean(keptSite()?.source) || (startFid ?? 0) < 0;
 			if (type === 'tv' && elsewhere) params.set('whole', '1');
+			// (A film told to start on a particular copy waits for the full list too, so Showbox's
+			// early partial answer can't stand in for the copy picked.)
+			if (type === 'movie' && (startFid !== null || startParams.has('copy') || elsewhere)) params.set('whole', '1');
 			if (resumeSeason >= 0 && resumeEpisode > 0) {
 				params.set('resume_s', String(resumeSeason));
 				params.set('resume_e', String(resumeEpisode));
@@ -9376,6 +9461,7 @@ async function togglePiP() {
 				return;
 			}
 			refusedTries = 0;
+			if (data.sourcesPartial) void finishMovieSources(args);
 
 			videoTitle = data.title;
 			showType = data.type;
@@ -9633,7 +9719,6 @@ async function togglePiP() {
 		subSync?.reset();
 		subtitleDelay = 0;
 		subDelayByHand = false;
-		syncedOnce = false;
 		if (next.burnedIn || !subtitlesOn || subtitleCues.length === 0) {
 			clearTimeout(timingSubsTimer);
 			timingSubs = false;
@@ -11872,6 +11957,21 @@ async function togglePiP() {
 		.add-btn { margin-left: 0; flex: 0 0 auto; text-align: center; }
 		.player-body { flex-direction: column; }
 		.sidebar { width: 100%; max-height: 180px; border-right: none; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+		/* The time gets a line of its own above the buttons (the spacer breaks the line): beside them, the last ones
+		   (picture in picture, full screen) were past the screen's edge on a phone. */
+		.player-page:not(.mini) .controls { padding: 40px 8px 12px; }
+		.player-page:not(.mini) .ctrl-row { flex-wrap: wrap; justify-content: space-between; gap: 0; }
+		.player-page:not(.mini) .ctrl-row :is(.time-display, .go-live) { order: -2; }
+		.player-page:not(.mini) .ctrl-spacer { order: -1; flex: 0 0 100%; }
+		.player-page:not(.mini) .popup:not(.popup-files) { bottom: 84px; right: 8px; }
+		.player-page:not(.mini):has(.controls.visible) .subtitle-display:not(.top) { bottom: 100px; }
+	}
+	@media (max-width: 350px) {
+		.player-page:not(.mini) .ctrl-btn { padding: 4px; }
+	}
+	/* (A phone's own buttons set the volume. The slider would open at a tap on Mute and push the last buttons down.) */
+	@media (max-width: 560px) and (hover: none) {
+		.player-page:not(.mini) .vol-slider { display: none; }
 	}
 
 	/* Live TV in the player. */

@@ -2185,6 +2185,7 @@ try {
 	attempts=[];assert.equal((await run(movy,[yt],answer(vidfast),{late:new Promise(r=>setTimeout(()=>r(vidfast),5))})).file,vidfast);assert.deepEqual(attempts,[movy,vidfast]);
 	attempts=[];assert.equal((await run(yt,[],answer(vidfast),{late:Promise.resolve(vidfast)})).file,vidfast);assert.deepEqual(attempts,[vidfast]);
 	attempts=[];assert.equal((await run(yt,[],answer(yt))).file,yt);assert.deepEqual(attempts,[yt]);
+	attempts=[];assert.equal((await run(yt,[plex],answer(yt))).file,yt);assert.deepEqual(attempts,[yt]);
 	attempts=[];const explicitMiss=await run(yt,[plex],answer(plex),{onlyPicked:true});
 	assert.equal(explicitMiss.url,'');assert.deepEqual(attempts,[yt]);
 	const hang=()=>new Promise(()=>{}), slow=copy('AllAnime');

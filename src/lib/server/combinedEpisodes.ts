@@ -786,7 +786,7 @@ export async function combineEpisodes(
 				timed(timing, 'animesuge-list', () => animesugeFiles(show, mainTitle, wait, pending('AnimeSuge'))).catch(failed('AnimeSuge')),
 				timed(timing, 'fanyme-list', () => fanymeFiles(show, mainTitle, wait, pending('Fanyme'))).catch(failed('Fanyme')),
 				timed(timing, 'anidream-list', () => anidreamFiles(show, mainTitle, wait, pending('AniDream'))).catch(failed('AniDream')),
-				timed(timing, 'animegg-list', () => animeggSeriesFiles(show, mainTitle, wait, pending('Animegg'))).catch(failed('Animegg'))
+				timed(timing, 'animegg-list', () => animeggSeriesFiles(show, mainTitle, Math.max(wait, 35_000), pending('Animegg'))).catch(failed('Animegg'))
 			]);
 			if (found.kickassPending()) pending('KickAssAnime')();
 			// The specials first (sources/specials.ts): each site may leave one out, or be the only one

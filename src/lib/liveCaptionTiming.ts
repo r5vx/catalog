@@ -53,6 +53,8 @@ export class TsReader {
 	private audioPes: Pes[] = [];
 	/** PTS of the first sound PES begun in this read (to place a PES carried over from the piece before). */
 	private firstAudioPts: number | null = null;
+	/** PTS of the first picture PES begun in this read: where the piece starts on the video's own clock. */
+	private firstVideoPts: number | null = null;
 
 	private readonly wantCaptions: boolean;
 
@@ -62,8 +64,17 @@ export class TsReader {
 	}
 
 	/** One piece's bytes: its captions' byte pairs by frame, and its sound. */
-	read(ts: Uint8Array): { frames: { t: number; pairs: number[][] }[]; sound: PieceSound | null; firstAudioPts: number | null } {
+	read(ts: Uint8Array): {
+		frames: { t: number; pairs: number[][] }[];
+		sound: PieceSound | null;
+		firstAudioPts: number | null;
+		firstVideoPts: number | null;
+		/** The sound starts with a PES already open at the end of the piece before. */
+		carried: boolean;
+	} {
 		this.firstAudioPts = null;
+		this.firstVideoPts = null;
+		const hadOpen = this.audioPid >= 0 ? (this.open.get(this.audioPid) ?? null) : null;
 		for (let i = 0; i + 188 <= ts.length; i += 188) this.packet(ts, i);
 		// What's whole now (a PES ends where the next of its stream starts; the last waits).
 		const video = this.videoPes.splice(0);
@@ -76,7 +87,7 @@ export class TsReader {
 		}
 		const timed = audio.filter((p) => p.pts !== null);
 		const sound = timed.length ? { start: timed[0].pts! / 90000, adts: concat(timed.flatMap((p) => p.parts)) } : null;
-		return { frames, sound, firstAudioPts: this.firstAudioPts };
+		return { frames, sound, firstAudioPts: this.firstAudioPts, firstVideoPts: this.firstVideoPts, carried: hadOpen !== null && audio[0] === hadOpen };
 	}
 
 	private packet(ts: Uint8Array, i: number) {
@@ -105,7 +116,11 @@ export class TsReader {
 			}
 			return;
 		}
-		if (pid === this.videoPid && !this.wantCaptions) return;
+		if (pid === this.videoPid) {
+			// (Even for sound only: its PTS says where this piece begins on the picture's clock.)
+			if (start && this.firstVideoPts === null && (ts[p + 7] & 0x80)) this.firstVideoPts = ptsOf(ts.subarray(p + 9, p + 14));
+			if (!this.wantCaptions) return;
+		}
 		if (pid !== this.videoPid && pid !== this.audioPid) return;
 		const done = pid === this.videoPid ? this.videoPes : this.audioPes;
 		if (start) {
@@ -118,6 +133,22 @@ export class TsReader {
 			this.open.set(pid, { pts, parts: [ts.slice(p + 9 + headerLength, i + 188)] });
 		} else this.open.get(pid)?.parts.push(ts.slice(p, i + 188));
 	}
+}
+
+/**
+ * Where the sound in a read TS piece starts on the video's clock, given the piece's `at` (where its
+ * picture starts). A PES carried from the piece before starts earlier than the piece's first PES;
+ * otherwise the first sound starts after the first picture by their PTS difference. (Both PTS and
+ * `at` are on the same clock: the piece starts where its picture starts, not where its sound does.)
+ */
+export function tsSoundAt(
+	at: number,
+	read: { sound: PieceSound | null; firstAudioPts: number | null; firstVideoPts: number | null; carried: boolean }
+): number {
+	if (!read.sound) return at;
+	if (read.carried && read.firstAudioPts !== null) return at + (read.sound.start - read.firstAudioPts / 90000);
+	if (read.firstVideoPts !== null) return at + (read.sound.start - read.firstVideoPts / 90000);
+	return at;
 }
 
 /** The CEA-608/708 byte pairs a video PES carries (H.264 SEI, user data "GA94"): [type, a, b] each. */

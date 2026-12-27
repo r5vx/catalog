@@ -259,8 +259,14 @@ function fitAvailable(speech: Float32Array, cues: TimedCue[], joins: number[]): 
 	let best = plan;
 	for (const rate of RATES) {
 		const tried = fitAtRate(speech, cues, rate);
+		if (!tried?.fits) continue;
 		const toBeat = best?.fits ? best.clear + 0.1 : 0.3;
-		if (tried?.fits && tried.clear > toBeat) best = tried;
+		// 24 vs 23.976 fps is a tenth of a percent: over a film that is several seconds, so it needs
+		// strong, steady proof. A weak fit at that rate would otherwise step in whenever a moment of
+		// unclear stretches left no clear fit at normal speed (Akira at 19 minutes: -0.1 s and a cut
+		// to -1.2 s at 408 s, all at rate 1.001, for twelve seconds of the film).
+		if (Math.abs(rate - 1) < 0.002 && (tried.clear < 0.5 || tried.steps.length !== 1)) continue;
+		if (tried.clear > toBeat) best = tried;
 	}
 	if (best?.fits) {
 		if (best.clear === 1) return best;
@@ -368,10 +374,14 @@ function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number, expand 
 	// Too little to go by yet. One clear stretch once moved Venom 2's subtitles 22 s (they were
 	// right as they were): an answer needs three stretches that agree.
 	if (points.length < 3) return agreement(speech, cues, first, last, rate);
-	// Most stretches unclear: only believed if the whole of what's been heard says the same.
-	// Venom 2's HI subtitles "fitted" at −19.4 s on a fifth of the stretches, while the film as a
-	// whole had no clear delay at all.
-	if (points.length / tried < 0.4) {
+	// Most stretches unclear: only believed if the whole of what's been heard says the same, or a
+	// solid group of clear stretches agrees while the rest are merely unclear. (Akira: five clear
+	// stretches at the start were all the clear answers for the first twenty minutes; the unclear
+	// ones between lowered their share to 38% until a quiet scene ended.) Venom 2's HI subtitles
+	// "fitted" at -19.4 s on a fifth of the stretches, while the film as a whole had no clear
+	// delay at all; four agreeing stretches at a share of 30% or more are more than that.
+	const share = points.length / tried;
+	if (share < 0.4 && !(points.length >= 4 && share >= 0.3)) {
 		const whole = quickShift(speech, cues, first, last, -FAR, FAR);
 		const middle = [...points].sort((a, b) => a.delay - b.delay)[Math.floor(points.length / 2)].delay;
 		if (!confident(whole) || Math.abs(whole.shift - middle) > 2) return agreement(speech, cues, first, last, rate) ?? (tried >= 12 ? { steps: [], fits: false } : null);
@@ -390,9 +400,14 @@ function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number, expand 
 		if (apart > 1) return true;
 		return Math.abs(p.delay - before.delay) <= 1 || Math.abs(p.delay - after.delay) <= 1;
 	});
-	const supported = kept.filter((p, i) => {
+	// A delay only the newest stretch shows waits for the next stretch to confirm it: one stretch
+	// at the edge can be a fluke (Akira at 1971 s read −0.42 s once, then 0.00 s), and stepping the
+	// subtitles for a moment is worse than waiting one more stretch (30 s of heard sound) at a cut.
+	let settled = kept;
+	if (settled.length > 1 && Math.abs(settled[settled.length - 1].delay - settled[settled.length - 2].delay) >= 0.4) settled = settled.slice(0, -1);
+	const supported = settled.filter((p, i) => {
 		if (Math.abs(p.delay - center) <= NEAR) return true;
-		return kept.some((q, j) => j !== i && Math.abs(p.t - q.t) >= 59 && Math.abs(p.t - q.t) <= WINDOW &&
+		return settled.some((q, j) => j !== i && Math.abs(p.t - q.t) >= 59 && Math.abs(p.t - q.t) <= WINDOW &&
 			Math.abs(p.delay - q.delay) <= 1);
 	});
 	if (!supported.length) return agreement(speech, cues, first, last, rate);
@@ -431,13 +446,15 @@ function agreement(speech: Float32Array, cues: TimedCue[], first: number, last: 
 	const whole = quickShift(speech, cues, first, last, -FAR, FAR);
 	const span = Math.round(WINDOW / FRAME);
 	const enough = Math.round(60 / FRAME);
+	const talkToJudge = Math.round(TALK_TO_JUDGE / FRAME);
 	let tried = 0;
 	let agree = 0;
 	for (let a = first; a < last; a += Math.round(90 / FRAME)) {
 		const b = Math.min(last, a + span);
 		let heard = 0;
-		for (let i = a; i < b; i++) if (!Number.isNaN(speech[i])) heard++;
-		if (heard < enough || !hasLines(cues, a, b, whole.shift, 2)) continue;
+		let talking = 0;
+		for (let i = a; i < b; i++) if (!Number.isNaN(speech[i])) { heard++; if (speech[i] > 0.5) talking++; }
+		if (heard < enough || talking < talkToJudge || !hasLines(cues, a, b, whole.shift, 2)) continue;
 		tried++;
 		if (Math.abs(quickShift(speech, cues, a, b, -FAR, FAR).shift - whole.shift) <= 2) agree++;
 	}
@@ -460,18 +477,29 @@ function hasLines(cues: TimedCue[], a: number, b: number, delay: number, slack: 
 	return false;
 }
 
-/** Each 3-minute stretch with a minute or more heard (and lines to go by), looked at within 20 s of `overall`. */
+/**
+ * Seconds of detected talking a 3-minute stretch needs before it can judge subtitles. A stretch
+ * of mostly silence or music (an action scene, an opening) with lines in the subtitle file can't
+ * say whether they line up: counted as "unclear" it dragged the share of clear stretches down as
+ * the film went on, and right subtitles of a film with long quiet stretches (Akira) were called
+ * "don't match" after the first few minutes and their timing put back to none (2026-12-26).
+ */
+const TALK_TO_JUDGE = 4;
+
+/** Each 3-minute stretch with a minute or more heard, something said in it, and lines to go by, looked at within 20 s of `overall`. */
 function stretches(speech: Float32Array, cues: TimedCue[], first: number, last: number, overall: number, expand = false) {
 	const span = Math.round(WINDOW / FRAME);
 	const stride = Math.round(STRIDE / FRAME);
 	const enough = Math.round(60 / FRAME);
+	const talkToJudge = Math.round(TALK_TO_JUDGE / FRAME);
 	const points: { t: number; delay: number }[] = [];
 	let tried = 0;
 	for (let a = first; a < last; a += stride) {
 		const b = Math.min(last, a + span);
 		let heard = 0;
-		for (let i = a; i < b; i++) if (!Number.isNaN(speech[i])) heard++;
-		if (heard < enough || !hasLines(cues, a, b, overall, NEAR)) continue;
+		let talking = 0;
+		for (let i = a; i < b; i++) if (!Number.isNaN(speech[i])) { heard++; if (speech[i] > 0.5) talking++; }
+		if (heard < enough || talking < talkToJudge || !hasLines(cues, a, b, overall, NEAR)) continue;
 		tried++;
 		let fit = quickShift(speech, cues, a, b, overall - NEAR, overall + NEAR);
 		if (expand && (!confident(fit) || Math.abs(fit.shift - overall) > NEAR - 2)) {

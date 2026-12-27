@@ -56,6 +56,56 @@ const songs = new Map(captionCounts.map((count, i) => [i, lyricCoverage(Array.fr
 const ranks = lyricCoverageRanks(songs);
 assert.deepEqual([...ranks].filter(([, rank]) => rank).sort((a, b) => b[1] - a[1]), [[15, 2], [12, 1]]);
 assert.ok(!fitDelays(new Float32Array(speech.length).fill(NaN), cues)?.fits);
+{
+	// A film whose middle is a long quiet action scene with lines in the subtitle file but nobody
+	// talking in the sound heard (Akira, 2026-12-26): those stretches can't judge the timing and
+	// mustn't turn a fit into "doesn't match" as more of them are heard.
+	let s = 1;
+	const next = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+	const track = new Float32Array(Math.ceil(1000 / FRAME)).fill(0);
+	const lines = [];
+	const add = (start, end, said) => {
+		lines.push({ start, end, text: 'A spoken line' });
+		if (said) track.fill(1, Math.round((start + 0.7) / FRAME), Math.round((end + 0.7) / FRAME));
+	};
+	for (let t = 110; t < 235; ) { const end = t + 0.8 + next() * 2.5; add(t, end, true); t = end + 0.4 + next() * 4 * 1.6; }
+	for (let t = 250; t < 780; ) { const end = t + 0.8 + next() * 2.5; add(t, end, false); t = end + 0.5 + next() * 5; }
+	for (let t = 800; t < 980; ) { const end = t + 0.8 + next() * 2.5; add(t, end, true); t = end + 0.4 + next() * 4 * 1.6; }
+	for (const upto of [400, 526, 600, 760, 1000]) {
+		const plan = fitDelays(track.subarray(0, Math.round(upto / FRAME)), lines);
+		assert.ok(plan?.fits, `a quiet action scene with subtitle lines must not turn a fit into "doesn't match" at ${upto}s`);
+		assert.ok(Math.abs(plan.steps[0].delay - 0.7) < 0.15);
+	}
+}
+{
+	// A solid minority of clear stretches holds through later unclear ones: Akira had five clear
+	// stretches at the start, then quiet and noisy stretches lowered their share to 31–38%; it
+	// must not read "doesn't fit" or jump to another speed there.
+	let s = 5;
+	const noise = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+	let c = 99;
+	const line = () => (c = (Math.imul(c, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+	const track = new Float32Array(Math.ceil(1250 / FRAME)).fill(0);
+	const lines = [];
+	for (let t = 3; t < 1245; ) {
+		const end = t + 0.8 + line() * 1.8;
+		lines.push({ start: t, end, text: 'A spoken line' });
+		if (t < 160) {
+			const e = Math.min(end, 160);
+			if (e > t) track.fill(1, Math.round((t + 0.7) / FRAME), Math.round((e + 0.7) / FRAME));
+		}
+		t = end + 0.6 + line() * 2.5;
+	}
+	// Later talking with subtitle lines continues, but is unclear (not lined up with the lines).
+	for (let t = 880; t < 1200; t += FRAME) if (noise() < 0.3) track[Math.round(t / FRAME)] = 0.8;
+	for (const upto of [300, 1000, 1080, 1145, 1170]) {
+		const plan = fitDelays(track.subarray(0, Math.round(upto / FRAME)), lines);
+		assert.ok(plan?.fits, `a solid minority of clear stretches must still fit at ${upto}s`);
+		assert.equal(plan.rate, 1, `the clear minority must keep the normal speed at ${upto}s`);
+		assert.equal(plan.steps.length, 1, `the clear minority must not add a cut at ${upto}s`);
+		assert.ok(Math.abs(plan.steps[0].delay - 0.7) < 0.15);
+	}
+}
 const points = Array.from({ length: 28 }, (_, i) => ({ t: 140 * i, off: i % 7 ? 0.1 : 4 }));
 const words = planFromMatches(points);
 assert.equal(words.steps[0].delay, 0.1);
@@ -192,6 +242,21 @@ try {
 	assert.equal(delay, -1.6, 'a covered speech fit applies immediately while the word job is pending');
 	worker.reply({ ...local, steps: [{ from: 0, delay: -1.7 }] }, 700);
 	assert.equal(delay, -1.7, 'a later listening fit can refine the delay');
+	// A solid fit is kept through a momentary "doesn't fit" and a weak fit at a nearly identical
+	// speed (Akira at 16 minutes: 24 against 23.976 fps stepped it for twelve seconds).
+	worker.reply({ ...local, clear: 0.5, steps: [{ from: 0, delay: -1.5 }] }, 705);
+	assert.equal(delay, -1.5);
+	worker.reply({ steps: [], fits: false }, 710);
+	assert.equal(delay, -1.5, 'a solid fit is kept through a momentary don’t-fit');
+	worker.reply({ ...local, rate: 24 / 23.976, clear: 0.5, steps: [{ from: 0, delay: -1.4 }] }, 720);
+	assert.equal(rate, 1);
+	assert.equal(delay, -1.5, 'a weak fit at a nearly identical speed does not replace a solid one');
+	worker.reply({ ...local, rate: 24 / 23.976, clear: 0.8, steps: [{ from: 0, delay: -1.3 }] }, 720);
+	assert.ok(Math.abs(rate - 24 / 23.976) < 1e-6, 'a clearly better fit at another speed is taken');
+	assert.equal(delay, -1.3);
+	worker.reply({ ...local, rate: 1, clear: 1, steps: [{ from: 0, delay: -1.7 }] }, 700);
+	assert.equal(rate, 1);
+	assert.equal(delay, -1.7);
 	sync.useWordTiming({ ...local, steps: [{ from: 0, delay: -1.2 }] });
 	assert.equal(delay, -1.2, 'a covered word fit replaces the listening fit');
 	sync.useWordTiming(null);

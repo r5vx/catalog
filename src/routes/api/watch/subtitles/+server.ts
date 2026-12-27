@@ -79,11 +79,16 @@ export const GET: RequestHandler = async ({ url }) => {
 	// (A download's are asked for by this computer, for someone else maybe: the language comes along.)
 	const language = languageByCode(url.searchParams.get('language'))?.code ?? subtitleLanguage(languagePrefs());
 	const release = { year, showId: selectedId || show?.id, original: show?.original, name: show?.name, language };
-	// An anime film: it plays from Aniwave (Re:Zero's Memory Snow), or AniList knows it and TMDB
-	// agrees it's Japanese animation (AniList alone made The Odyssey, 2026, an anime). TMDB not
-	// answering leaves AniList's word.
-	const filmRomaji = type === 'movie' ? await fetchRomajiTitle(title).catch(() => null) : null;
-	const animeFilm = type === 'movie' && (Boolean(share) || (Boolean(filmRomaji) && (await isAnimeFilm(title, year)) !== false));
+	// An anime film: it plays from Aniwave (Re:Zero's Memory Snow), or TMDB knows it's Japanese
+	// animation (Akira, whose English and romaji names are both "Akira": AniList has no other name
+	// to give, so AniList alone made it no anime and its subtitles did not come on by themselves,
+	// 2026-12-26). AniList's word is only for when TMDB doesn't answer (AniList alone made The
+	// Odyssey, 2026, an anime).
+	const [filmRomaji, tmdbAnime]: [string | null, boolean | null] =
+		type === 'movie'
+			? await Promise.all([fetchRomajiTitle(title).catch(() => null), isAnimeFilm(title, year).catch(() => null)])
+			: [null, null];
+	const animeFilm = type === 'movie' && (Boolean(share) || tmdbAnime === true || (Boolean(filmRomaji) && tmdbAnime === null));
 	const anime = Boolean(show?.anime) || animeFilm;
 
 	// anime.nexus goes by TMDB's numbering; Showbox's can differ (Re:Zero), so the episode is

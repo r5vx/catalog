@@ -16,7 +16,8 @@ type AppWindow = Window & {
 
 /**
  * A phone playing a movie turns to landscape itself, so an installed icon from before the manifest
- * update (or a phone whose Auto-rotate is off) still turns for the video. Ignored where unsupported.
+ * update (or a phone whose Auto-rotate is off) still turns for the video. In a browser's tab this only
+ * works in full screen. Ignored where unsupported (an iPhone or iPad turns only when it's held sideways).
  */
 export async function lockWatchLandscape(): Promise<void> {
 	if (typeof screen === 'undefined' || !screen.orientation?.lock) return;

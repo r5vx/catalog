@@ -205,6 +205,24 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 	return [...official, ...locFilm(id), ...verified, ...ofShow, ...besides(animeCopies), ...freeCopies, ...nfb, ...arte, ...archive, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
 
+/**
+ * The other sources' copies of a film, asked once at a time per title: a film's page preview and
+ * the player opening while it is still going share the same lookups. (The film itself can start
+ * on Showbox's copy without waiting for the slower free sites; see `pendingMovieExtras` below.)
+ */
+const filmExtraAsks = new Map<string, Promise<FileOption[]>>();
+function filmExtras(title: string, year: string, knownId: number): Promise<FileOption[]> {
+	const key = `${title.toLowerCase()}|${year}|${knownId}`;
+	const running = filmExtraAsks.get(key);
+	if (running) return running;
+	const work = filmCopies(title, year, knownId).catch(() => []).finally(() => {
+		// (Kept a moment so a preview's answer and the player's own ask share it.)
+		setTimeout(() => { if (filmExtraAsks.get(key) === work) filmExtraAsks.delete(key); }, 30_000).unref?.();
+	});
+	filmExtraAsks.set(key, work);
+	return work;
+}
+
 async function findOnShowbox(title: string, type: string, year: string) {
 	const results = await searchShowbox(title);
 	if (!results.length) return null;
@@ -242,6 +260,8 @@ interface ResolveCache {
 const resolveCache = new Map<string, ResolveCache>();
 const RESOLVE_TTL = 30 * 60 * 1000;
 const completingResumes = new Map<string, Promise<ResolveCache>>();
+/** Films whose Showbox copy answered first: the full list of other sources is still being put together. */
+const completingMovies = new Map<string, Promise<ResolveCache>>();
 
 /** The title other sources' links were last warmed for. */
 let warming = '';
@@ -357,6 +377,8 @@ const lookingUp = new Map<string, Promise<unknown>>();
  * copy runs, and the player waited behind it (4.17.0 to 4.19.1; a friend's Angel's Egg "took forever", 2026-12-25).
  */
 const watchPressed = new Map<string, AbortController>();
+/** The page's preview lookups by key, so Watch can open at once instead of waiting behind one. */
+const previewLookups = new Map<string, Promise<unknown>>();
 
 export const GET: RequestHandler = async (event) => {
 	const params = event.url.searchParams;
@@ -368,19 +390,25 @@ export const GET: RequestHandler = async (event) => {
 	if (request && params.get('playing') !== '1') stopLikelyAhead();
 	const before = lookingUp.get(key);
 	const pressed = new AbortController();
-	if (params.get('preview') === '1') {
+	const preview = params.get('preview') === '1';
+	if (preview) {
 		// A newer preview takes over from an older one still waiting.
 		watchPressed.get(key)?.abort();
 		watchPressed.set(key, pressed);
 	} else watchPressed.get(key)?.abort();
 	const timing = params.get('timing') === '1' ? new ResolveTiming() : undefined;
-	const queued = before && timing?.begin('queue');
-	const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => {
+	// Watch opening the player doesn't wait behind the page's preview: the preview is called off
+	// above and the player takes over (source lookups in flight are shared).
+	const independent = !preview && params.get('playing') === '1' && before && previewLookups.get(key) === before;
+	const queue = independent ? undefined : before;
+	const queued = queue && timing?.begin('queue');
+	const mine = (queue ?? Promise.resolve()).catch(() => {}).then(() => {
 		queued?.();
 		// Watch (and a Watch button rested on): its Showbox pages go before background checks.
 		return urgently(() => lookUp(event.url, request, timing, pressed.signal));
 	});
 	lookingUp.set(key, mine);
+	if (preview) previewLookups.set(key, mine);
 	let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const response = await Promise.race([
@@ -400,6 +428,7 @@ export const GET: RequestHandler = async (event) => {
 	} finally {
 		clearTimeout(timeoutTimer);
 		if (lookingUp.get(key) === mine) lookingUp.delete(key);
+		if (previewLookups.get(key) === mine) previewLookups.delete(key);
 		if (watchPressed.get(key) === pressed) watchPressed.delete(key);
 	}
 };
@@ -451,12 +480,24 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 	const choosing = (kind: string) => choosingFor(title, kind, year, { id: knownId, last, dub: url.searchParams.get('dub') === '1' });
 	const askedHow = choosing(type);
 	askedHow.catch(() => {});
+	/** Starts the film's likely Showbox link (and the computer's download ahead) as soon as its files are listed. */
+	const readyMovie = (files: FileOption[], share: string) => {
+		if (!wanted() || !share || !files.length) return;
+		void askedHow.then((rule) => {
+			if (!wanted()) return;
+			const own = files.filter((f) => !f.source && nativeCopy(f));
+			const pick = own.length ? bestCopy(own, rule(own)) ?? own[0] : null;
+			if (pick) getReady(pick, share, here, true);
+		}).catch(() => {});
+	};
 	const cacheKey = `${title.toLowerCase()}:${type}:${year}${dated ? ':dated' : ''}`;
 	const runtimeKey = selectedId ? `${cacheKey}:selected:${selectedId}` : knownId ? `${cacheKey}:tmdb:${knownId}` : cacheKey;
 	const cached = resolveCache.get(runtimeKey);
 	const setup = unaskedSetup();
 	const continuationKey = JSON.stringify([runtimeKey, setup, currentProfile()]);
-	const completing = url.searchParams.get('resume_finish') === '1' ? completingResumes.get(continuationKey) : undefined;
+	const completing = url.searchParams.get('resume_finish') === '1'
+		? completingResumes.get(continuationKey) ?? completingMovies.get(continuationKey)
+		: undefined;
 	const reuse = completing ? await timed(timing, 'resume-completion', () => completing) :
 		cached && Date.now() - cached.time < RESOLVE_TTL && cached.setup === setup ? cached : undefined;
 	const resumeCopy = !reuse && warm && type === 'tv' && url.searchParams.get('resume_fast') === '1' &&
@@ -472,6 +513,11 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 	let shareKey = '';
 	let episodeData: unknown | undefined;
 	let movieFileList: unknown[] | undefined;
+	/** A film opening in the player: Showbox's files start it, the other sources' list joins in the background. */
+	const fastMovie = playing && warm && type === 'movie' && !url.searchParams.has('cut_fid') && url.searchParams.get('whole') !== '1';
+	let movieBaseFiles: FileOption[] | undefined;
+	let pendingMovieExtras: Promise<FileOption[]> | undefined;
+	let completingMovie: Promise<ResolveCache> | undefined;
 	let startSeason = 0;
 	/** Seconds until Febbox lists folders again, when it refused Showbox's just now (else 0). */
 	let showboxBusy = 0;
@@ -514,17 +560,27 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 				if ('busy' in listed) showboxBusy = listed.busy;
 				else if (listed.value.episodes.length) { episodeData = listed.value; restored = true; }
 			} else {
-				const [listed, sevenMovies] = await Promise.all([listing(listMovieFiles(shareUrl)), filmCopies(title, year, knownId)]);
+				const extras = filmExtras(title, year, knownId);
+				const listed = await listing(listMovieFiles(shareUrl));
 				if ('busy' in listed) {
 					// Febbox busy: the match stays; 7Movies plays meanwhile, and Showbox's files join
 					// when the player asks again.
+					const sevenMovies = await extras;
 					showboxBusy = listed.busy;
 					if (!sevenMovies.length) return json({ error: 'busy', retryIn: showboxBusy });
 					matchTitle = saved.title;
 					matchType = 'movie';
 					movieFileList = sevenMovies;
 					otherInstead = true;
-				} else if (listed.value.length) { movieFileList = [...listed.value, ...sevenMovies]; restored = true; }
+				} else if (listed.value.length) {
+					movieBaseFiles = listed.value;
+					readyMovie(listed.value, saved.shareKey);
+					if (fastMovie) {
+						movieFileList = [...listed.value];
+						pendingMovieExtras = extras;
+					} else movieFileList = [...listed.value, ...await extras];
+					restored = true;
+				}
 			}
 			if (restored) {
 				matchTitle = saved.title;
@@ -610,7 +666,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 					// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveFilm for later.
 					Promise.resolve(null as FileOption[] | null),
 					// aniwaveFilm(title, year).catch(() => null),
-					filmCopies(title, year, knownId)
+					filmExtras(title, year, knownId)
 				]);
 				void aniwaveFilm;
 				const seen = new Set(sevenMovies.map((f) => f.source).filter(Boolean));
@@ -654,14 +710,23 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 					}
 				} else {
 					// Showbox's files, then 7Movies' (played when Showbox's won't, or picked).
-					const [answer, sevenMovies] = await Promise.all([listing(listMovieFiles(link)), filmCopies(title, year, knownId)]);
+					const extras = filmExtras(title, year, knownId);
+					const answer = await listing(listMovieFiles(link));
+					const files = 'busy' in answer ? [] : answer.value;
 					if ('busy' in answer) {
 						showboxBusy = answer.busy;
 						otherInstead = true;
 					}
-					const files = 'busy' in answer ? [] : answer.value;
-					if (!files.length && !sevenMovies.length) return json(showboxBusy ? { error: 'busy', retryIn: showboxBusy } : { error: 'no_file' });
-					movieFileList = [...files, ...sevenMovies];
+					if (files.length) readyMovie(files, sk);
+					if (files.length && fastMovie) {
+						movieBaseFiles = files;
+						movieFileList = [...files];
+						pendingMovieExtras = extras;
+					} else {
+						const sevenMovies = await extras;
+						if (!files.length && !sevenMovies.length) return json(showboxBusy ? { error: 'busy', retryIn: showboxBusy } : { error: 'no_file' });
+						movieFileList = [...files, ...sevenMovies];
+					}
 				}
 
 				// (Found on Showbox even when its folder was busy: next time skips the search.)
@@ -702,7 +767,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 			// Nor a list made while Showbox's site was refusing: kept, it hid Showbox's copy for half an
 			// hour after the person passed the check (Shrek 2, 2026-12-03).
 			const showboxRefused = !shareKey && refusedLately('Showbox');
-			if (!(episodes as EpisodeList | undefined)?.partial && !standIn && !showboxRefused && unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
+			if (!(episodes as EpisodeList | undefined)?.partial && !pendingMovieExtras && !standIn && !showboxRefused && unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
 			return result;
 		};
 		if (matchType === 'tv' && episodeData && shareKey) {
@@ -765,7 +830,30 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 					if (completingResumes.get(continuationKey) === combined) completingResumes.delete(continuationKey);
 				}, 60_000).unref()).catch(() => {});
 			}
-		} else keep(episodeData);
+		} else {
+			keep(episodeData);
+			if (pendingMovieExtras) {
+				const extras = pendingMovieExtras;
+				const base = movieBaseFiles ?? [];
+				completingMovie = extras.then((sevenMovies) => {
+					const result: ResolveCache = {
+						match: { id: matchId, title: matchTitle, type: matchType, posterUrl: matchPosterUrl },
+						shareKey,
+						episodes: undefined,
+						files: [...base, ...sevenMovies],
+						startSeason,
+						time: Date.now(),
+						setup
+					};
+					if (unaskedSetup() === setup) resolveCache.set(runtimeKey, result);
+					return result;
+				});
+				completingMovies.set(continuationKey, completingMovie);
+				void completingMovie.finally(() => setTimeout(() => {
+					if (completingMovies.get(continuationKey) === completingMovie) completingMovies.delete(continuationKey);
+				}, 60_000).unref()).catch(() => {});
+			}
+		}
 	}
 	const { febboxToken } = readSettings();
 	// This profile's audio language (audioLanguage.ts): wherever Movy has the title, its dubbed copy
@@ -930,14 +1018,26 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 		}
 		// Watch is waiting: the copies found so far are in the resolve cache above; no runtime or release
 		// wait for the page's answer, so Watch starts its own lookup at once.
-		const runtimeMinutes = pressed.aborted ? 0 : await Promise.race([runtimeAsk, new Promise<number>((done) => setTimeout(() => done(0), 800))]);
-		applyLengthCuts(choice.files, runtimeMinutes);
-		const refreshed = movieChoice();
-		if (refreshed) {
-			// Source confirmations made while the lengths were read are new file objects: give
-			// them the cuts their newly cached lengths imply too (Vixsrc's 178.2-minute copy).
-			applyLengthCuts(refreshed.files, runtimeMinutes);
-			choice = refreshed;
+		// Watch is waiting: leave the preview's files as they are (it is no longer looked at; marking
+		// cuts without a runtime would call unlabelled copies "Theatrical" on the shared source objects).
+		// (A player already starting on Showbox's copy doesn't wait on runtime metadata: the
+		// title page's preview labels cuts, and the full list finishes behind the playing video.)
+		if (!pressed.aborted && !completingMovie) {
+			const runtimeMinutes = await Promise.race([
+				runtimeAsk,
+				new Promise<number>((done) => setTimeout(() => done(0), 800)),
+				new Promise<number>((done) => pressed.addEventListener('abort', () => done(0), { once: true }))
+			]);
+			if (!pressed.aborted) {
+				applyLengthCuts(choice.files, runtimeMinutes);
+				const refreshed = movieChoice();
+				if (refreshed) {
+					// Source confirmations made while the lengths were read are new file objects: give
+					// them the cuts their newly cached lengths imply too (Vixsrc's 178.2-minute copy).
+					applyLengthCuts(refreshed.files, runtimeMinutes);
+					choice = refreshed;
+				}
+			}
 		}
 	}
 	const { files, sharpness, defaultFile } = choice;
@@ -958,7 +1058,11 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 	}
 
 	// Allow a short grace period for metadata without delaying video startup on a TMDB outage.
-	const homeRelease = pressed.aborted ? null : await Promise.race([cinemaCheck, new Promise<null>(resolve => setTimeout(() => resolve(null), 750))]);
+	const homeRelease = pressed.aborted || completingMovie ? null : await Promise.race([
+		cinemaCheck,
+		new Promise<null>(resolve => setTimeout(() => resolve(null), 750)),
+		new Promise<null>((resolve) => pressed.addEventListener('abort', () => resolve(null), { once: true }))
+	]);
 	const inCinemas = homeRelease !== null;
 	return json({
 		title: progressTitle,
@@ -973,6 +1077,8 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 		cutKey: choice.cut?.shareKey,
 		warning: movieWarning(files.filter(f => febboxToken || f.source), inCinemas),
 		sharpness,
+		// The other sources are still being listed: the player asks again with resume_finish=1.
+		sourcesPartial: Boolean(completingMovie),
 		hasToken: Boolean(febboxToken),
 		febboxAccount: febboxAccountsName(),
 		files,

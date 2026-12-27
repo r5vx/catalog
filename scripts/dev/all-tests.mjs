@@ -22,7 +22,7 @@ const QUICK = [
 	'archive-match-test.mjs', 'copy-picking-test.mjs', 'credit-roll-test.mjs', 'data-location-test.cjs', 'direct-media-test.mjs', 'discord-presence-test.cjs',
 	'episode-order-test.mjs', 'firetv-adb-test.mjs', 'game-search-test.mjs', 'hls-start-level-test.mjs', 'i18n-missing.mjs', 'known-slips-test.mjs', 'library-backup-test.mjs', 'live-test.mjs', 'manga-test.mjs',
 	'online/owner-settings-test.mjs', 'release-playback-test.mjs', 'replay-feed-test.mjs',
-	'report-context-test.mjs', 'roku-check.mjs', 'source-transforms-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
+	'report-context-test.mjs', 'roku-check.mjs', 'source-transforms-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'audio-types-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
 	'whats-new-card-test.mjs', 'youtube-captions-test.mjs', 'youtube-copy-test.mjs', 'youtube-wall-test.mjs'
 ];
 /** Longest first, so the last ones to finish are short. */

@@ -8,7 +8,8 @@
 import { RATE } from './introFinder';
 import { HEAD, TAIL } from './skipFinder';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
-import { tsStart, TsReader } from './liveCaptionTiming';
+import { tsSoundAt, tsStart, TsReader } from './liveCaptionTiming';
+import { monoBuffer } from './audioChannels';
 
 type Chunk = { at: number; length: number; samples: Float32Array };
 
@@ -18,6 +19,8 @@ export class DownloadedSound {
 	private track: AacTrack | null = null;
 	/** MPEG-TS pieces: their ADTS AAC sound is read out by TsReader (liveCaptionTiming.ts). */
 	private tsReader: TsReader | null = null;
+	/** Where the next piece of the same transport stream is expected to start. */
+	private tsExpected = -1;
 	private chunks: Chunk[] = [];
 	private queue: { at: number; length: number; data: Uint8Array; adts: boolean }[] = [];
 	private busy = false;
@@ -32,16 +35,18 @@ export class DownloadedSound {
 			this.init = data.slice();
 			this.track = aacTrackOf(data);
 			this.tsReader = null;
+			this.tsExpected = -1;
 			return;
 		}
 		const duration = this.durationOf();
 		const start = data.length >= 377 ? tsStart(data) : -1;
 		if (start >= 0) {
-			this.tsReader ??= new TsReader(false);
+			// (After a jump the next piece is elsewhere: a fresh reader, not the PES carried from the old place.)
+			if (!this.tsReader || Math.abs(at - this.tsExpected) > 1.5) this.tsReader = new TsReader(false);
+			this.tsExpected = at + length;
 			const read = this.tsReader.read(start ? data.subarray(start) : data);
 			if (!read.sound) return;
-			let soundAt = at;
-			if (read.firstAudioPts !== null) soundAt = at + (read.sound.start - read.firstAudioPts) / 90000;
+			const soundAt = tsSoundAt(at, read);
 			const nearEnd = Number.isFinite(duration) && duration > 0 && soundAt + length > duration - TAIL - 2;
 			if (soundAt >= HEAD && !nearEnd) return;
 			const chunk = { at: soundAt, length };
@@ -75,12 +80,7 @@ export class DownloadedSound {
 				}
 				try {
 					const sound = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(bytes.buffer);
-					const mono = new Float32Array(sound.length);
-					for (let c = 0; c < sound.numberOfChannels; c++) {
-						const channel = sound.getChannelData(c);
-						for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / sound.numberOfChannels;
-					}
-					this.chunks.push({ at: piece.at, length: sound.duration, samples: mono });
+					this.chunks.push({ at: piece.at, length: sound.duration, samples: monoBuffer(sound) });
 					for (const listener of this.listeners) listener();
 				} catch {
 					// A piece the browser can't decode on its own: skipped.

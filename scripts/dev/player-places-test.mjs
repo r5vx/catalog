@@ -195,6 +195,37 @@ await offlineRun({
 		now = await madeUp.playing(page, 1);
 		check('on a phone: plays', plays(now), now);
 		check('and nothing is wider than its screen', await page.eval('document.documentElement.scrollWidth <= innerWidth'), await page.eval('document.documentElement.scrollWidth'));
+		for (const width of [320, 360, 390, 430]) {
+			await page.size(width, 844, true);
+			await wait(300);
+			const buttons = await page.eval(`[...document.querySelectorAll('.ctrl-row .ctrl-btn')].filter((one) => one.offsetWidth).map((one) => { const box = one.getBoundingClientRect(); return [one.title, Math.round(box.left), Math.round(box.right), Math.round(box.top + box.height / 2)]; })`);
+			check(`every button is on a screen ${width} wide, on one line`, buttons.length === 9 && buttons.every(([, left, right, middle]) => left >= 0 && right <= width && Math.abs(middle - buttons[0][3]) < 3), buttons);
+		}
+		await page.size(390, 844, true);
+
+		// The full screen button turns the phone sideways, and leaving it gives the screen back. (Pretend full screen and a
+		// pretend lock that says no outside it, as Chrome does in a tab: a hidden browser has neither.)
+		await page.eval(`(() => {
+			window.turns = [];
+			let full = null;
+			const now = (what) => { full = what; document.dispatchEvent(new Event('fullscreenchange')); };
+			Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full });
+			Element.prototype.requestFullscreen = async function () { now(this); };
+			document.exitFullscreen = async () => now(null);
+			screen.orientation.lock = async (way) => {
+				turns.push(document.fullscreenElement ? way : 'refused');
+				if (!document.fullscreenElement) throw new DOMException('Only in full screen', 'SecurityError');
+			};
+			screen.orientation.unlock = () => void turns.push('unlock');
+		})()`);
+		const fullScreen = () => page.eval(`document.querySelector('.fs-btn').click()`);
+		await fullScreen();
+		check('the full screen button turns the phone sideways', await until(`Boolean(document.fullscreenElement) && turns.join() === 'landscape'`), await page.eval('turns'));
+		await page.eval(`${marked}.currentTime = 98`);
+		now = await madeUp.playing(page, 2);
+		check('it stays sideways in the next episode', now?.title.includes('E2') && (await page.eval(`Boolean(document.fullscreenElement) && turns.join() === 'landscape'`)), { now, turns: await page.eval('turns') });
+		await fullScreen();
+		check('and turns back when full screen ends', await until(`!document.fullscreenElement && turns.join() === 'landscape,unlock'`), await page.eval('turns'));
 
 		await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
 		await page.send('Emulation.setUserAgentOverride', { userAgent: TV });

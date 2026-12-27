@@ -31,6 +31,14 @@ const KEEP_MS = 15 * 60_000;
 const CACHE_MS = 6 * 60 * 60_000;
 const kept = new Map<string, { at: number; url: string }>();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+// Animegg's pages answer slowly (Cloudflare, often 8-25 s each), so these wait longer than the sites in general.
+const SEARCH_TIMEOUT = 25_000;
+const SERIES_TIMEOUT = 30_000;
+const EPISODE_TIMEOUT = 30_000;
+const EMBED_TIMEOUT = 60_000;
+const SEARCH_WAIT = 18_000;
+const searchInFlight = new Map<string, Promise<SearchEntry[] | null>>();
+const seriesInFlight = new Map<string, Promise<SeriesEpisode[] | null>>();
 
 function cached<T>(key: string): T | undefined {
 	const hit = getOrderCache(key);
@@ -49,31 +57,38 @@ async function searchAnimegg(query: string): Promise<SearchEntry[] | null> {
 	const key = `animegg-search|${query.toLowerCase()}`;
 	const hit = cached<SearchEntry[]>(key);
 	if (hit) return hit;
-	try {
-		const response = await fetch(`${ANIMEGG_ORIGIN}/search/?q=${encodeURIComponent(query)}`, {
-			headers: ANIMEGG_HEADERS,
-			signal: AbortSignal.timeout(6000)
-		});
-		if (!response.ok) return null;
-		const html = await response.text();
-		const entries: SearchEntry[] = [];
-		const seen = new Set<string>();
-		for (const match of html.matchAll(/<a href="\/series\/([a-z0-9-]+)"[^>]*class="mse"[^>]*>([\s\S]*?)<\/a>/gi)) {
-			const slug = match[1];
-			const block = match[2];
-			const title = pageText(/<h2>([\s\S]*?)<\/h2>/i.exec(block)?.[1] ?? '');
-			if (!title || seen.has(slug)) continue;
-			const count = Number(/Episodes:\s*([\d,]+)/i.exec(block)?.[1]?.replace(/,/g, '') ?? 0) || 0;
-			const altRaw = /Alt Titles\s*:\s*([\s\S]*?)<\/div>/i.exec(block)?.[1] ?? '';
-			const alt = pageText(altRaw).split(/\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
-			entries.push({ slug, title, alt, count });
-			seen.add(slug);
+	const running = searchInFlight.get(key);
+	if (running) return running;
+	const work = (async () => {
+		try {
+			const response = await fetch(`${ANIMEGG_ORIGIN}/search/?q=${encodeURIComponent(query)}`, {
+				headers: ANIMEGG_HEADERS,
+				signal: AbortSignal.timeout(SEARCH_TIMEOUT)
+			});
+			if (!response.ok) return null;
+			const html = await response.text();
+			const entries: SearchEntry[] = [];
+			const seen = new Set<string>();
+			for (const match of html.matchAll(/<a href="\/series\/([a-z0-9-]+)"[^>]*class="mse"[^>]*>([\s\S]*?)<\/a>/gi)) {
+				const slug = match[1];
+				const block = match[2];
+				const title = pageText(/<h2>([\s\S]*?)<\/h2>/i.exec(block)?.[1] ?? '');
+				if (!title || seen.has(slug)) continue;
+				const count = Number(/Episodes:\s*([\d,]+)/i.exec(block)?.[1]?.replace(/,/g, '') ?? 0) || 0;
+				const altRaw = /Alt Titles\s*:\s*([\s\S]*?)<\/div>/i.exec(block)?.[1] ?? '';
+				const alt = pageText(altRaw).split(/\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
+				entries.push({ slug, title, alt, count });
+				seen.add(slug);
+			}
+			remember(key, entries);
+			return entries;
+		} catch {
+			return null;
 		}
-		remember(key, entries);
-		return entries;
-	} catch {
-		return null;
-	}
+	})();
+	searchInFlight.set(key, work);
+	void work.then(() => { if (searchInFlight.get(key) === work) searchInFlight.delete(key); });
+	return work;
 }
 
 /** The episodes of one series page, with whether each lists subbed / dubbed. Null when it failed. */
@@ -81,38 +96,45 @@ async function seriesEpisodes(slug: string): Promise<SeriesEpisode[] | null> {
 	const key = `animegg-series|${slug}`;
 	const hit = cached<SeriesEpisode[]>(key);
 	if (hit) return hit;
-	try {
-		const response = await fetch(`${ANIMEGG_ORIGIN}/series/${slug}`, {
-			headers: ANIMEGG_HEADERS,
-			signal: AbortSignal.timeout(6000)
-		});
-		if (!response.ok) return null;
-		const html = await response.text();
-		const list = /<ul[^>]*class="[^"]*newmanga[^"]*"[^>]*>([\s\S]*?)<\/ul>/i.exec(html)?.[1] ?? html;
-		const found = new Map<number, { sub: boolean; dub: boolean }>();
-		for (const item of list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
-			const li = item[1];
-			const link = /href="([^"]*?-episode-(\d+))([^"]*)"/i.exec(li);
-			if (!link) continue;
-			const number = Number(link[2]);
-			if (!Number.isInteger(number) || number < 1) continue;
-			const prev = found.get(number) ?? { sub: false, dub: false };
-			prev.sub ||= /#subbed|btn-subbed|\bSUBBED\b/i.test(li);
-			prev.dub ||= /#dubbed|btn-dubbed|\bDUBBED\b/i.test(li);
-			found.set(number, prev);
+	const running = seriesInFlight.get(key);
+	if (running) return running;
+	const work = (async () => {
+		try {
+			const response = await fetch(`${ANIMEGG_ORIGIN}/series/${slug}`, {
+				headers: ANIMEGG_HEADERS,
+				signal: AbortSignal.timeout(SERIES_TIMEOUT)
+			});
+			if (!response.ok) return null;
+			const html = await response.text();
+			const list = /<ul[^>]*class="[^"]*newmanga[^"]*"[^>]*>([\s\S]*?)<\/ul>/i.exec(html)?.[1] ?? html;
+			const found = new Map<number, { sub: boolean; dub: boolean }>();
+			for (const item of list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
+				const li = item[1];
+				const link = /href="([^"]*?-episode-(\d+))([^"]*)"/i.exec(li);
+				if (!link) continue;
+				const number = Number(link[2]);
+				if (!Number.isInteger(number) || number < 1) continue;
+				const prev = found.get(number) ?? { sub: false, dub: false };
+				prev.sub ||= /#subbed|btn-subbed|\bSUBBED\b/i.test(li);
+				prev.dub ||= /#dubbed|btn-dubbed|\bDUBBED\b/i.test(li);
+				found.set(number, prev);
+			}
+			const episodes = [...found].map(([number, versions]) => ({
+				number,
+				// (A page whose episode rows don't carry version badges is still a subbed listing.)
+				sub: versions.sub || (!versions.sub && !versions.dub),
+				dub: versions.dub
+			})).sort((a, b) => a.number - b.number);
+			if (!episodes.length) return null;
+			remember(key, episodes);
+			return episodes;
+		} catch {
+			return null;
 		}
-		const episodes = [...found].map(([number, versions]) => ({
-			number,
-			// (A page whose episode rows don't carry version badges is still a subbed listing.)
-			sub: versions.sub || (!versions.sub && !versions.dub),
-			dub: versions.dub
-		})).sort((a, b) => a.number - b.number);
-		if (!episodes.length) return null;
-		remember(key, episodes);
-		return episodes;
-	} catch {
-		return null;
-	}
+	})();
+	seriesInFlight.set(key, work);
+	void work.then(() => { if (seriesInFlight.get(key) === work) seriesInFlight.delete(key); });
+	return work;
 }
 
 const keyOf = (name: string) => normalizeTitle(name.replace(/[’‘]/g, "'").replace(/['’]/g, ''));
@@ -125,38 +147,26 @@ function shortQuery(name: string): string {
 }
 
 /**
- * Searches several names in parallel and uses the first answers quickly: a slow query keeps
+ * Searches several names in parallel and uses the first answers: a slow query keeps
  * warming its own cache in the background instead of holding the title page's check.
  */
 async function searchForNames(names: string[]): Promise<{ entries: SearchEntry[]; answered: boolean }> {
 	const queries = [...new Set([...names, ...names.map(shortQuery)].map((q) => q.trim()).filter((q) => q.length >= 2))].slice(0, 5);
 	const searches = queries.map((query) => searchAnimegg(query));
-	let answered = false;
 	const captured: (SearchEntry[] | null)[] = searches.map(() => null);
 	searches.forEach((work, index) => {
-		void work.then((value) => {
-			captured[index] = value;
-			if (value !== null) answered = true;
-		}).catch(() => {});
+		void work.then((value) => { captured[index] = value; }).catch(() => {});
 	});
-	const all = await Promise.race([Promise.all(searches), sleep(1800).then(() => null)]);
-	if (all) {
-		if (all.some((value) => value !== null)) answered = true;
-		return { entries: dedupeEntries(all.flatMap((value) => value ?? [])), answered };
-	}
-	await sleep(60);
-	let entries = dedupeEntries(captured.filter((value): value is SearchEntry[] => Boolean(value)).flat());
-	if (!entries.length) {
-		await Promise.race([
-			Promise.any(searches.map((work) => work.then((value) => {
-				if (value && value.length) { answered = true; return value; }
-				throw new Error('empty');
-			}))).catch(() => null),
-			sleep(2600)
-		]);
-		entries = dedupeEntries(captured.filter((value): value is SearchEntry[] => Boolean(value)).flat());
-	}
-	return { entries, answered };
+	const firstEntries = Promise.any(searches.map((work) => work.then((value) => {
+		if (value && value.length) return value;
+		throw new Error('empty');
+	}))).catch(() => null);
+	const allSettled = Promise.allSettled(searches).then(() => null);
+	await Promise.race([firstEntries, allSettled, sleep(SEARCH_WAIT).then(() => null)]);
+	// (Give a sibling query that answered at the same moment its entries too.)
+	await sleep(120);
+	const answered = captured.some((value) => value !== null);
+	return { entries: dedupeEntries(captured.filter((value): value is SearchEntry[] => Boolean(value)).flat()), answered };
 }
 
 function dedupeEntries(entries: SearchEntry[]): SearchEntry[] {
@@ -204,7 +214,7 @@ export async function animeggStream(shareKey: string, refresh = false): Promise<
 		if (!embed && series) {
 			const episodePage = await fetch(`${ANIMEGG_ORIGIN}/${series.slug}-episode-${series.episode}`, {
 				headers: ANIMEGG_HEADERS,
-				signal: AbortSignal.timeout(20_000)
+				signal: AbortSignal.timeout(EPISODE_TIMEOUT)
 			});
 			if (!episodePage.ok) return { url: '', why: `Animegg answered ${episodePage.status}` };
 			embed = embedFromEpisodePage(await episodePage.text(), series.kind) ?? 0;
@@ -212,7 +222,7 @@ export async function animeggStream(shareKey: string, refresh = false): Promise<
 		}
 		const response = await fetch(`${ANIMEGG_ORIGIN}/embed/${embed}`, {
 			headers: ANIMEGG_HEADERS,
-			signal: AbortSignal.timeout(30_000)
+			signal: AbortSignal.timeout(EMBED_TIMEOUT)
 		});
 		if (!response.ok) return { url: '', why: `Animegg answered ${response.status}` };
 		const source = sourcesOf(await response.text())[0];
@@ -227,27 +237,35 @@ export async function animeggStream(shareKey: string, refresh = false): Promise<
 }
 
 type EpisodeKinds = { available: boolean; sub: boolean; dub: boolean } | null;
+const kindsInFlight = new Map<string, Promise<EpisodeKinds>>();
 
 /** Which players an episode page has: null when the page didn't answer, `available:false` when it has no player. */
 async function episodeKinds(slug: string, episode: number): Promise<EpisodeKinds> {
 	const key = `animegg-episode|${slug}|${episode}`;
 	const cachedKinds = getOrderCache(key);
 	if (cachedKinds) return cachedKinds.value as EpisodeKinds;
-	try {
-		const response = await fetch(`${ANIMEGG_ORIGIN}/${slug}-episode-${episode}`, {
-			headers: ANIMEGG_HEADERS,
-			signal: AbortSignal.timeout(4000)
-		});
-		if (!response.ok) return null;
-		const html = await response.text();
-		const sub = embedFromEpisodePage(html, 'sub') !== null;
-		const dub = embedFromEpisodePage(html, 'dub') !== null;
-		const kinds: EpisodeKinds = sub || dub ? { available: true, sub, dub } : { available: false, sub: false, dub: false };
-		remember(key, kinds);
-		return kinds;
-	} catch {
-		return null;
-	}
+	const running = kindsInFlight.get(key);
+	if (running) return running;
+	const work = (async (): Promise<EpisodeKinds> => {
+		try {
+			const response = await fetch(`${ANIMEGG_ORIGIN}/${slug}-episode-${episode}`, {
+				headers: ANIMEGG_HEADERS,
+				signal: AbortSignal.timeout(EPISODE_TIMEOUT)
+			});
+			if (!response.ok) return null;
+			const html = await response.text();
+			const sub = embedFromEpisodePage(html, 'sub') !== null;
+			const dub = embedFromEpisodePage(html, 'dub') !== null;
+			const kinds: EpisodeKinds = sub || dub ? { available: true, sub, dub } : { available: false, sub: false, dub: false };
+			remember(key, kinds);
+			return kinds;
+		} catch {
+			return null;
+		}
+	})();
+	kindsInFlight.set(key, work);
+	void work.then(() => { if (kindsInFlight.get(key) === work) kindsInFlight.delete(key); });
+	return work;
 }
 
 function filesFor(slug: string, episode: number, sub: boolean, dub: boolean): FileOption[] {
