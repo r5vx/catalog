@@ -125,9 +125,9 @@
 		height: 34px;
 	}
 
-	/* Ten stars take about the room of seven. */
+	/* Ten stars take about the room of seven; each still a full 24-pixel tap target. */
 	.ten .star {
-		width: 22px;
+		width: 24px;
 		height: 24px;
 		padding: 1px 0;
 	}

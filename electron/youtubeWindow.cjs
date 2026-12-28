@@ -9,9 +9,10 @@
  *     the tabs goes back to Catalog (so do Alt+Left and the mouse's back button once there's
  *     nothing left to go back to in YouTube).
  *
- * Ads: the same script as the Fire TV app (android/assets/youtube-tv.js) asks YouTube for videos
- * without ads; a video ad that still comes is covered, muted and run at 16x, and its Skip button is
- * pressed here. F11 fills the screen, Alt+Left / Alt+Right and the mouse's side buttons go back and
+ * Ads: the same script as the Fire TV app (android/assets/youtube-tv.js) takes them out of YouTube's
+ * data before its page reads it; a video ad that still comes is covered, muted and run at 16x, and its
+ * Skip button is pressed here (scripts/dev/youtube-ads-test.cjs). YouTube's own films and shows ("YouTube
+ * Movies") are copy-protected and don't play in an app. F11 fills the screen, Alt+Left / Alt+Right and the mouse's side buttons go back and
  * forward, F5 reloads.
  *
  * Opening fast: once YouTube has been opened, Catalog loads it hidden a little after it starts
@@ -38,6 +39,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { signInWithBrowser } = require('./youtubeSignIn.cjs');
 const { say, sayHtml } = require('./words.cjs');
+const { watchPlayer } = require('./playerWatch.cjs');
 
 const WEBSITE = 'https://www.youtube.com/';
 const CHROME = (process.versions.chrome || '140.0.0.0').split('.')[0];
@@ -481,6 +483,7 @@ function makeTabs(host, { insideCatalog = false, goBackToCatalog = null, onEmpty
 	/** A new tab on `url`; `activate` shows it (otherwise it opens behind, after the one showing). */
 	function open(url = WEBSITE, activate = true, last = false) {
 		const view = new WebContentsView({ webPreferences: WEB_PREFERENCES });
+		watchPlayer('YouTube', view.webContents);
 		view.setBackgroundColor('#0f0f0f');
 		// Give the view real initial bounds even while detached/preloaded so YouTube's home grid
 		// does not initialize with a 0x0 viewport and render an empty feed.

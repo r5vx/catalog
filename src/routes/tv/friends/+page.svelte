@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
 	import TvKeyboard from '$lib/tv/TvKeyboard.svelte';
 	import { letterColor } from '$lib/avatarColor';
 	import { watchAlong, watchMyself } from '$lib/friendLinks';
@@ -31,7 +32,7 @@
 	let note = $state('');
 	let busy = $state(false);
 
-	const watchingNow = $derived(friends.filter((f) => f.watching));
+	const watchingNow = $derived(friends.filter((f) => f.watching && !(f.watching.type === 'manga' && page.data.hideManga)));
 
 	/** Something highlighted again after the screen changes under the remote (it first draws empty, then the friends come). */
 	async function highlight() {
@@ -206,7 +207,7 @@
 					<li>
 						<span class="avatar" style:background={letterColor(friend.name)}>{friend.name.slice(0, 1).toUpperCase()}</span>
 						<span class="name" data-no-translate>{friend.name}</span>
-						{#if friend.watching}<span class="faint">{label(friend.watching)}</span>{/if}
+						{#if friend.watching && !(friend.watching.type === 'manga' && page.data.hideManga)}<span class="faint">{label(friend.watching)}</span>{/if}
 					</li>
 				{/each}
 			</ul>

@@ -4,7 +4,7 @@ import { nativeCopy, ordinaryCopies } from './sourceFallback';
 /** The quality the player reaches for first. */
 export const PREFERRED_QUALITY = '1080p';
 
-type Pickable = { pendingLink?: boolean; quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; burnedIn?: boolean; unverifiedAudio?: boolean;
+type Pickable = { pendingLink?: boolean; lastResort?: boolean; quality: string; size: string; name?: string; source?: string; audio?: string; hevc?: boolean; burnedIn?: boolean; unverifiedAudio?: boolean; part?: number;
 	/** A cut the resolver worked out from its measured length (e.g. Theatrical), when the name has no tag. */
 	cut?: string };
 
@@ -56,7 +56,8 @@ export function bestMeasuredMovie<T extends MovieCopy>(
 	let rank = Infinity;
 	// Apply the same checks to the starting file. Even a high-bitrate CAM is still a CAM.
 	for (const file of [first, ...files]) {
-		if (file.pendingLink || file.unverifiedAudio || file.burnedIn || !playableHere(file)) continue;
+		if (file.pendingLink || file.unverifiedAudio || file.burnedIn || file.part || !playableHere(file)) continue;
+		if (file !== first && file.lastResort) continue;
 		if (isFourK(file) || isCinemaRecording(file.name)) continue;
 		const sample = samples[movieCopyKey(file)];
 		if (!sample || sample.from === 'opening' || !sample.mbps) continue;
@@ -86,6 +87,8 @@ export const isFourK = (file: { quality: string }) => (parseInt(file.quality) ||
  */
 export function pickFile<T extends Pickable>(files: T[], wanted: string, audio = '', fourK: (file: T) => boolean = () => true, movie = false): T | null {
 	files = files.filter(f => nativeCopy(f) && playableHere(f));
+	// A film told in parts on the anime sites (Memories): a whole-film copy plays instead when there is one.
+	if (files.some((f) => !f.part)) files = files.filter((f) => !f.part);
 	const confirmed = files.filter(f => !f.unverifiedAudio);
 	files = ordinaryCopies(confirmed.length ? confirmed : files);
 	if (!files.length) return null;
@@ -96,7 +99,8 @@ export function pickFile<T extends Pickable>(files: T[], wanted: string, audio =
 	const preferred = files.filter(f => matchesAudio(f, audio));
 	if (preferred.length) files = preferred;
 	if (movie) {
-		const ready = files.filter(f => !f.pendingLink && !f.unverifiedAudio && !isCinemaRecording(f.name));
+		// (An upload that's kept for last isn't what's ready: a proper source not asked yet goes before it.)
+		const ready = files.filter(f => !f.pendingLink && !f.lastResort && !f.unverifiedAudio && !isCinemaRecording(f.name));
 		if (ready.length) files = ready;
 	}
 	if (movie && parseInt(wanted) >= 1080) {
@@ -268,6 +272,9 @@ export const isImaxCopy = ({ name, quality }: Pick<Pickable, 'name' | 'quality'>
 
 /** A copy whose name says it's HDR or Dolby Vision ("HDR10+", "DV", "DoVi", "HLG"). */
 export const isHdr = (name: string | undefined) => /(^|[^a-z])(hdr\d*\+?|dv|dovi|dolby.?vision|hlg)([^a-z]|$)/i.test(name ?? '');
+
+/** A copy whose name says its picture is HEVC (x265): harder to decode than H.264 (x264). */
+export const isHevcName = (name: string | undefined) => /(^|[^a-z0-9])(x265|h\.?265|hevc|hvc1|hev1)([^a-z0-9]|$)/i.test(name ?? '');
 
 /** A copy whose name says it has more than one language ("….1080p.dual.mkv", "Dual-Audio", "Multi"). */
 export const bothLanguages = (file: { name?: string }) => /(^|[^a-z])(dual|multi)([^a-z]|$)/i.test(file.name ?? '');

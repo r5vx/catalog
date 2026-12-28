@@ -63,6 +63,9 @@ export const load: PageServerLoad = async () => {
 		// The app icon is the desktop app's (its windows and shortcuts): only offered there.
 		desktopApp: inDesktopApp(),
 		allowAdultFilter: settings.allowAdultFilter === '1',
+		hiddenBrowse: (settings.hiddenBrowse ?? '').split(',').filter(Boolean),
+		hideManga: settings.hideManga === '1',
+		hideAnime: settings.hideAnime === '1',
 		browseHeadingStyle: settings.browseHeadingStyle || 'neon',
 		browseHeadingColor: settings.browseHeadingColor || 'accent'
 	};
@@ -321,6 +324,9 @@ export const actions: Actions = {
 			logoDot: undefined,
 			appIcon: undefined,
 			allowAdultFilter: undefined,
+			hiddenBrowse: undefined,
+			hideManga: undefined,
+			hideAnime: undefined,
 			browseHeadingStyle: undefined,
 			browseHeadingColor: undefined,
 			browseAdult: undefined,

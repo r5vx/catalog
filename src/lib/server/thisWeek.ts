@@ -40,6 +40,8 @@ export type WeekItem = {
 	what: string;
 	overview: string;
 	popularity: number;
+	/** TMDB's Japanese + animated test (hidden when Hide anime everywhere is on). */
+	anime?: boolean;
 };
 
 const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -145,7 +147,8 @@ function fromTmdb(kind: 'movie' | 'tv', r: TmdbListItem, what: string): WeekItem
 		date,
 		what,
 		overview: r.overview ?? '',
-		popularity: r.popularity ?? 0
+		popularity: r.popularity ?? 0,
+		anime: r.original_language === 'ja' && (r.genre_ids?.includes(16) ?? false)
 	};
 }
 
@@ -203,7 +206,7 @@ const byStanding = (items: WeekItem[], most: number) => items.sort((a, b) => b.p
 export function newFilms(types: '4|5' | '2|3'): Promise<WeekItem[] | null> {
 	const region = watchRegion();
 	const cinema = types === '2|3';
-	return kept(`home-films-v1|${types}|${region}`, 6, async () => {
+	return kept(`home-films-v2|${types}|${region}`, 6, async () => {
 		const today = day(new Date());
 		const since = daysAgo(NEW_FILM_DAYS);
 		const [rank, found] = await Promise.all([
@@ -248,7 +251,7 @@ const seasonNow = (id: number) =>
  * in that time (not news or talk shows).
  */
 export function newShows(): Promise<WeekItem[] | null> {
-	return kept('home-shows-v1', 6, async () => {
+	return kept('home-shows-v2', 6, async () => {
 		const today = day(new Date());
 		const since = daysAgo(NEW_SHOW_DAYS);
 		const list = { sort_by: 'popularity.desc', without_genres: '10763,10767', include_adult: 'false' };
@@ -383,7 +386,8 @@ type Episode = { air_date: string | null; season_number: number; episode_number:
  * Library shows still airing (not dropped or finished-and-ended) with an episode out in the last
  * 7 days (`out`) or due in the next 7 (`soon`). One TMDB ask per show, kept 6 hours, a few at once.
  */
-export async function yourShows(shows = followedShows()): Promise<{ out: WeekItem[]; soon: WeekItem[]; failed: boolean }> {
+export async function yourShows(shows?: { id: number; title: string; tmdb: number }[], options: { hideAnime?: boolean } = {}): Promise<{ out: WeekItem[]; soon: WeekItem[]; failed: boolean }> {
+	shows ??= followedShows(options.hideAnime === true);
 	const w = weekWindow();
 	const out: WeekItem[] = [];
 	const soon: WeekItem[] = [];
@@ -437,13 +441,13 @@ export async function yourShows(shows = followedShows()): Promise<{ out: WeekIte
 	return { out, soon, failed };
 }
 
-export async function fromWatchList(): Promise<WeekList> {
+export async function fromWatchList(hideAnime = false): Promise<WeekList> {
 	const w = weekWindow();
-	const followed = new Set(followedShows().map((show) => `tv:${show.tmdb}`));
-	const planned = tvLibrary().filter((item) => item.status === 'planned' && item.source === 'tmdb'
+	const followed = new Set(followedShows(hideAnime).map((show) => `tv:${show.tmdb}`));
+	const planned = tvLibrary().filter((item) => !(hideAnime && item.category === 'anime') && item.status === 'planned' && item.source === 'tmdb'
 		&& /^(movie|tv):\d+$/.test(item.sourceId ?? '') && !followed.has(item.sourceId!)).slice(0, 80);
 	const shows = await yourShows(planned.filter((item) => item.sourceId!.startsWith('tv:'))
-		.map((item) => ({ id: item.id, title: item.title, tmdb: Number(item.sourceId!.slice(3)) })));
+		.map((item) => ({ id: item.id, title: item.title, tmdb: Number(item.sourceId!.slice(3)) })), { hideAnime });
 	const items = [...shows.out, ...shows.soon].map((item) => ({ ...item, href: tmdbHref('tv', Number(item.key.split(':')[2])) }));
 	let failed = shows.failed;
 	const films = planned.filter((item) => item.sourceId!.startsWith('movie:'));

@@ -1,6 +1,7 @@
 import { readLook } from '$lib/look';
 import { readSettings } from '$lib/server/settings';
 import { listCategories, countsByCategory, sharedCatalogCount, listProfiles } from '$lib/server/db/queries';
+import { hiddenCategoryIds, visibleCategories, visibleCounts } from '$lib/server/contentVisibility';
 import { currentProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
 import { discordAvailable, discordPreference } from '$lib/server/discordPresence';
 import { countNotes } from '$lib/server/db/notes';
@@ -41,11 +42,13 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 	const updateCard = whatsNewCard(seen);
 	if (!seen && !updateCard) whatsNewSeen(cookies);
 	const saved = settings.accentColor ?? '';
+	const hideAnime = settings.hideAnime === '1';
+	const hideManga = settings.hideManga === '1';
 
 	if (!browseWarmed) {
 		browseWarmed = true;
 		warmBrowseCache();
-		warmMangaTitles();
+		if (!hideManga) warmMangaTitles();
 		warmTubi();
 		warmNfb();
 		warmArte();
@@ -54,14 +57,17 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 	// The sidebar's tabs and their counts, as the library's own tabs have them.
 	const sideNav = settings.sideNav !== '0';
 	const notesAllowed = currentProfile() === MAIN_PROFILE;
-	const countByCategory = countsByCategory();
+	const allCategories = listCategories();
+	const sideCategories = visibleCategories(allCategories, hideAnime);
+	const hiddenIds = hiddenCategoryIds(allCategories, hideAnime);
+	const countByCategory = visibleCounts(countsByCategory(), hiddenIds);
 	const sideTabs = sideNav
 		? {
-				categories: listCategories(),
+				categories: sideCategories,
 				countByCategory,
-				total: Object.values(countByCategory).reduce((sum, n) => sum + n, 0),
+				total: sideCategories.reduce((sum, category) => sum + (countByCategory[category.id] ?? 0), 0),
 				noteCount: notesAllowed ? countNotes() : 0,
-				mangaCount: mangaReadingCount(),
+				mangaCount: hideManga ? 0 : mangaReadingCount(),
 				// Shared catalogs and online friends together: the people on the Friends tab.
 				friendCount: sharedCatalogCount() + (onlineConnected() ? (friendCountOf(currentProfile()) ?? 0) : 0)
 			}
@@ -91,12 +97,15 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		sectionOrder: (settings.sectionOrder ?? '').split(',').filter(Boolean),
 		hiddenSections: (settings.hiddenSections ?? '').split(',').filter(Boolean),
 		hiddenTabs: (settings.hiddenTabs ?? '').split(',').filter(Boolean),
+		hiddenBrowse: (settings.hiddenBrowse ?? '').split(',').filter(Boolean),
+		hideManga,
+		hideAnime,
 		hiddenTiles: (settings.hiddenTiles ?? '').split(',').filter(Boolean),
 		hiddenHome: (settings.hiddenHome ?? '').split(',').filter(Boolean),
 		homeHero: settings.homeHero ?? 'all',
 		homeHeroSize: settings.homeHeroSize ?? 'large',
 		homeLogos: settings.homeLogos !== '0' && settings.homeLogos !== 'false',
-		titleBackdropSize: settings.titleBackdropSize ?? 'medium',
+		titleBackdropSize: settings.titleBackdropSize ?? 'large',
 		look: readLook(settings.look),
 		tabOrder: (settings.tabOrder ?? '').split(',').filter(Boolean),
 		theme: settings.theme ?? '',

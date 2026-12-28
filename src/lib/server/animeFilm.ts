@@ -39,3 +39,37 @@ export const filmLanguage = (title: string, year: string, id = 0) =>
 /** Null when TMDB didn't answer. */
 export const isAnimeFilm = async (title: string, year: string, id = 0): Promise<boolean | null> =>
 	(await filmLanguage(title, year, id))?.anime ?? null;
+
+/** Being asked now, so a page of the same titles asks once. */
+const askingKeys = new Map<string, Promise<boolean>>();
+/** Longest a page waits for TMDB about one title. The answer is kept when it does come. */
+const KEY_WAIT = 2000;
+
+/**
+ * Whether a title key ("tmdb:tv:123", "tmdb:movie:456", "anilist:789") is anime. Kept a month, so
+ * hiding anime across friend activity, Continue Watching or lists doesn't ask TMDB again.
+ * Unknown keys, a failed lookup or a slow one are not anime (never hide on a guess).
+ */
+export async function isAnimeKey(key?: string | null): Promise<boolean> {
+	if (!key) return false;
+	if (key.startsWith('anilist:')) return true;
+	const match = /^tmdb:(movie|tv):(\d+)$/.exec(key);
+	if (!match) return false;
+	const cacheKey = `is-anime-key|${key}`;
+	const kept = getOrderCache(cacheKey);
+	if (kept && Date.now() - kept.at < 30 * 24 * 60 * 60 * 1000) return kept.value === true;
+	let ask = askingKeys.get(key);
+	if (!ask) {
+		ask = tmdbGet<{ original_language?: string; genres?: { id: number }[] }>(`/${match[1]}/${match[2]}`)
+			.then((detail) => {
+				if (!detail) return false;
+				const anime = detail.original_language === 'ja' && Boolean(detail.genres?.some((genre) => genre.id === 16));
+				saveOrderCache(cacheKey, anime, Date.now());
+				return anime;
+			})
+			.catch(() => false)
+			.finally(() => askingKeys.delete(key));
+		askingKeys.set(key, ask);
+	}
+	return Promise.race([ask, new Promise<boolean>((late) => setTimeout(() => late(false), KEY_WAIT))]);
+}

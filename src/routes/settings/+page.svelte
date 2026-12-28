@@ -4,6 +4,7 @@
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import type { PageData } from './$types';
 	import { Copier, copyText } from '$lib/copyText.svelte';
+	import { FIRE_TV_CODE } from '$lib/tvInstall';
 
 	let { data }: { data: PageData } = $props();
 	const copier = new Copier();
@@ -29,7 +30,7 @@
 			href: '/settings/devices',
 			label: 'TV & phones',
 			value: data.pinSet ? 'PIN locked' : 'Open',
-			detail: 'Fire TV, Roku, phones & access lock',
+			detail: `Fire TV Downloader code ${FIRE_TV_CODE} · Roku, phones & lock`,
 			on: data.pinSet
 		},
 		{

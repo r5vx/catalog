@@ -238,21 +238,25 @@ export async function fetchKnownFor(sourceId: string) {
 					return true;
 				})
 				.slice(0, KNOWN_FOR_DEPTH)
-				.map((c: Record<string, unknown>) => ({
-					title: (c.title as string) ?? (c.name as string) ?? '',
-					year: String((c.release_date as string) ?? (c.first_air_date as string) ?? '').slice(0, 4),
-					character: (c.character as string) || null,
-					// "Original Music Composer", "Director": said when there's no part they played.
-					job: c.character ? null : (jobs.get(`${c.media_type}:${c.id}`)?.join(', ') ?? null),
-					poster: c.poster_path ? `https://image.tmdb.org/t/p/w185${c.poster_path}` : null,
-					// Enough to add it straight to the library from here.
-					source: 'tmdb',
-					sourceId: `${c.media_type === 'tv' ? 'tv' : 'movie'}:${c.id}`,
-					kind: c.media_type === 'tv' ? 'TV' : 'Movie',
-					categorySlug: c.media_type === 'tv' ? 'tv' : 'movies',
-					rating: (c.vote_average as number) || null,
-					votes: (c.vote_count as number) || null
-				}));
+				.map((c: Record<string, unknown>) => {
+					// (Japanese original with TMDB's Animation genre: same test as elsewhere, so Hide anime can leave these out.)
+					const anime = c.original_language === 'ja' && Array.isArray(c.genre_ids) && (c.genre_ids as number[]).includes(16);
+					return {
+						title: (c.title as string) ?? (c.name as string) ?? '',
+						year: String((c.release_date as string) ?? (c.first_air_date as string) ?? '').slice(0, 4),
+						character: (c.character as string) || null,
+						// "Original Music Composer", "Director": said when there's no part they played.
+						job: c.character ? null : (jobs.get(`${c.media_type}:${c.id}`)?.join(', ') ?? null),
+						poster: c.poster_path ? `https://image.tmdb.org/t/p/w185${c.poster_path}` : null,
+						// Enough to add it straight to the library from here.
+						source: 'tmdb',
+						sourceId: `${c.media_type === 'tv' ? 'tv' : 'movie'}:${c.id}`,
+						kind: anime ? 'Anime' : c.media_type === 'tv' ? 'TV' : 'Movie',
+						categorySlug: anime ? 'anime' : c.media_type === 'tv' ? 'tv' : 'movies',
+						rating: (c.vote_average as number) || null,
+						votes: (c.vote_count as number) || null
+					};
+				});
 		}
 
 		// Kept for a week: AniList allows Catalog only thirty questions a minute, for everything.

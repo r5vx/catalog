@@ -52,6 +52,8 @@
 
 {#if shown.length}
 	<ListTitles items={shown} {numbers} onadded={() => void invalidateAll()} />
+{:else if data.hiddenTitles}
+	<p class="muted">The titles in this list are hidden by your settings.</p>
 {:else}
 	<p class="muted">You've watched everything in this list.</p>
 {/if}

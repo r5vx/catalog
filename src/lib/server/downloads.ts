@@ -12,7 +12,8 @@
  *   3. makes them into one ordinary MP4 (mp4Flatten.ts; TS pieces through mux.js first) and
  *      deletes the pieces.
  * One download at a time, in the order asked; one left unfinished carries on when Catalog
- * starts again, from the pieces it has.
+ * starts again, from the pieces it has. One the connection dropped on tries again by itself, a few times
+ * (AGAIN_AFTER), and the next in line goes meanwhile. Tested by scripts/dev/downloads-test.mjs.
  */
 import { createDecipheriv } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
@@ -21,13 +22,14 @@ import { join } from 'node:path';
 import muxjs from 'mux.js';
 import { dataDir } from './db';
 import { addDownload, deleteDownloadRow, findDownload, getDownload, listDownloads, updateDownload, type DownloadRow } from './db/queries';
+import { reportProblem } from './online';
 import { streamLink } from './streamLink';
 import { findReplay, replayAnswer } from './replayAnswer';
 import { languageNameOf } from '$lib/i18n/languages';
 import { fetchCaptions, type CaptionsAsk } from './downloadCaptions';
 import { ownFetch } from './ownFetch';
 import { flattenToMp4, type Series } from './mp4Flatten';
-import { readOpening } from './readOpening';
+import { isWebPage, readOpening } from './readOpening';
 
 export const DOWNLOADS_DIR = join(dataDir, 'downloads');
 const AT_ONCE = 4;
@@ -78,13 +80,16 @@ export function startDownload(ask: DownloadAsk): { id: number; already: boolean 
 
 /** A download stopped (if under way) and deleted with its file. */
 export function removeDownload(id: number): void {
-	if (running?.id === id) running.stop.abort();
+	again.delete(id);
 	deleteDownloadRow(id);
-	rmSync(folderOf(id), { recursive: true, force: true });
+	// (Under way, it still has its file open, which Windows won't delete: queue() does, once it has let go.)
+	if (running?.id === id) running.stop.abort();
+	else rmSync(folderOf(id), { recursive: true, force: true });
 }
 
 /** A failed download tried again, from the pieces it has. */
 export function retryDownload(id: number): void {
+	again.delete(id);
 	updateDownload(id, { state: 'waiting', error: null });
 	queue();
 }
@@ -116,23 +121,54 @@ export function resumeDownloads(): void {
 
 /* ------------------------------------------------------------------ the queue */
 
+/** Minutes until a download that lost its connection tries again: this many times, then it's said to have failed. */
+const AGAIN_AFTER = [1, 5, 20];
+/** `resting` ends by its timer, not by the clock: a busy computer's timer can come a moment before the clock says so, and then nothing would wake it. */
+const again = new Map<number, { tries: number; resting: boolean }>();
+/** What passes: the connection or the video's server away for a moment (not a 404, a missing source or a video that can't be played). */
+const PASSES = /fetch failed|terminated|time.?out|incomplete|requested part|answered (429|5\d\d)|ECONN|ENOTFOUND|EAI_AGAIN|socket|other side closed|reset/i;
+const NEVER = /Not enough space|ENOSPC|locked video/i;
+
 let running: { id: number; stop: AbortController; progress: { done: number; total: number; bytes: number; speed: number } } | null = null;
 
 function queue(): void {
 	if (running) return;
 	const next = listDownloads()
-		.filter((d) => d.state === 'waiting')
+		.filter((d) => d.state === 'waiting' && !again.get(d.id)?.resting)
 		.sort((a, b) => a.id - b.id)[0];
 	if (!next) return;
 	running = { id: next.id, stop: new AbortController(), progress: { done: next.donePieces, total: next.totalPieces, bytes: next.bytes, speed: 0 } };
 	const stop = running.stop.signal;
 	download(next, stop)
+		.then(() => again.delete(next.id))
 		.catch((e) => {
 			if (stop.aborted) return;
-			updateDownload(next.id, { state: 'failed', error: String((e as Error)?.message ?? e) });
+			const why = String((e as Error)?.message ?? e);
+			const { done, total } = running!.progress;
+			const tries = again.get(next.id)?.tries ?? 0;
+			if (tries < AGAIN_AFTER.length && !NEVER.test(why) && PASSES.test(why)) {
+				const rest = { tries: tries + 1, resting: true };
+				again.set(next.id, rest);
+				updateDownload(next.id, { state: 'waiting' });
+				setTimeout(() => {
+					rest.resting = false;
+					queue();
+				}, AGAIN_AFTER[tries] * 60_000).unref?.();
+				return;
+			}
+			again.delete(next.id);
+			updateDownload(next.id, { state: 'failed', error: why });
+			// (A full disk isn't a fault in Catalog.)
+			if (!/Not enough space|ENOSPC/.test(why)) reportProblem('error', `Download failed: ${next.title}`.slice(0, 160), { error: why, source: next.source, quality: next.height, pieces: `${done} of ${total}` });
 		})
 		.finally(() => {
 			running = null;
+			// (Its number may be another one's already.)
+			if (stop.aborted && !getDownload(next.id)) {
+				try {
+					rmSync(folderOf(next.id), { recursive: true, force: true, maxRetries: 5 });
+				} catch {}
+			}
 			queue();
 		});
 }
@@ -142,7 +178,8 @@ function queue(): void {
 type Piece = { url: string; range?: [number, number]; key?: Key; sequence: number };
 type Key = { url: string; iv: Uint8Array | null };
 type Track = { init: Piece | null; pieces: Piece[] };
-type Plan = { plain: string | null; video: Track | null; audio: Track | null; duration: number };
+/** `copy`: what tells this very file from another of the same title (a fresh link may lead to another server's). */
+type Plan = { plain: string | null; video: Track | null; audio: Track | null; duration: number; copy: string };
 
 /** Fetches one of the addresses a playlist names: relay ones of this server, Showbox's directly. */
 async function get(url: string, signal: AbortSignal, range?: [number, number]): Promise<Response> {
@@ -224,15 +261,15 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 	if (!first.ok) throw new Error(`The video's server answered ${first.status}`);
 	// A playlist, or one plain video file (some replays): told by how it starts.
 	const text = await playlistText(first);
-	if (text === null) return { plain: address, video: null, audio: null, duration: 0 };
+	if (text === null) return { plain: address, video: null, audio: null, duration: 0, copy: '' };
 	if (!text.includes('#EXT-X-STREAM-INF')) {
 		const media = mediaPlaylist(text, address);
-		return { plain: null, video: media, audio: null, duration: media.duration };
+		return { plain: null, video: media, audio: null, duration: media.duration, copy: copyOf('', media, null) };
 	}
 
 	// A choice of qualities: the one asked (H.264 before HEVC at the same height), or the best below it.
 	const lines = text.split('\n').map((l) => l.trim());
-	const variants: { url: string; height: number; avc: boolean; audio: string; bandwidth: number }[] = [];
+	const variants: { url: string; height: number; avc: boolean; codecs: string; audio: string; bandwidth: number }[] = [];
 	const audios: { group: string; url: string; lang: string; name: string; isDefault: boolean }[] = [];
 	lines.forEach((line, i) => {
 		if (line.startsWith('#EXT-X-STREAM-INF:')) {
@@ -243,6 +280,7 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 				url: whole(url, address),
 				height: Number(a.RESOLUTION?.split('x')[1] ?? 0),
 				avc: !/hvc1|hev1/i.test(a.CODECS ?? ''),
+				codecs: a.CODECS ?? '',
 				audio: a.AUDIO ?? '',
 				bandwidth: Number(a.BANDWIDTH ?? 0)
 			});
@@ -262,15 +300,19 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 	const video = mediaPlaylist(videoText, variant.url);
 	let audio: Track | null = null;
 	const group = audios.filter((a) => a.group === variant.audio);
+	let audioKind = '';
 	if (variant.audio && group.length) {
 		const [lang, name] = row.audio.split('|');
 		const spoken = (a: (typeof group)[number]) => languageNameOf(a.lang) || languageNameOf(a.name);
 		const pick = group.find((a) => a.lang === lang && a.name === name) ?? group.find((a) => lang && a.lang === lang) ??
 			group.find((a) => lang && spoken(a) === languageNameOf(lang)) ?? group.find((a) => a.isDefault) ?? group[0];
+		audioKind = `${pick.lang} ${pick.name}`;
 		audio = mediaPlaylist(await (await get(pick.url, signal)).text(), pick.url);
 	}
-	return { plain: null, video, audio, duration: video.duration };
+	return { plain: null, video, audio, duration: video.duration, copy: copyOf(`${variant.height} ${variant.bandwidth} ${variant.codecs} ${audioKind}`.trim(), video, audio) };
 }
+
+const copyOf = (kind: string, video: Track, audio: Track | null) => `${kind}|${video.pieces.length}|${audio?.pieces.length ?? 0}|${Math.round((video as Track & { duration: number }).duration)}`;
 
 /* ------------------------------------------------------------------ downloading */
 
@@ -290,6 +332,10 @@ async function fetchPiece(piece: Piece, file: string, signal: AbortSignal): Prom
 	const resp = await get(piece.url, signal, piece.range);
 	if (!resp.ok) throw Object.assign(new Error(`Piece answered ${resp.status}`), { status: resp.status });
 	let bytes = new Uint8Array(await resp.arrayBuffer());
+	// (A server that ignores the part asked for sends the whole file; and a web page is no video. A
+	// proxy that honored the range but answered 200 already sent just the requested bytes.)
+	if (piece.range && resp.status === 200 && bytes.length !== piece.range[1]) bytes = bytes.slice(piece.range[0], piece.range[0] + piece.range[1]);
+	if ((piece.range && bytes.length !== piece.range[1]) || !bytes.length || (!piece.key && isWebPage(bytes))) throw new Error("a piece didn't download");
 	if (piece.key) {
 		const iv = piece.key.iv ?? Buffer.from(piece.sequence.toString(16).padStart(32, '0'), 'hex');
 		const decipher = createDecipheriv('aes-128-cbc', await keyFor(piece.key, signal), iv);
@@ -302,7 +348,44 @@ async function fetchPiece(piece: Piece, file: string, signal: AbortSignal): Prom
 
 const pieceName = (n: number) => String(n).padStart(5, '0');
 
+/** Bytes already kept in a download's folder (partial pieces or a plain part), 0 when it has none. */
+function folderBytes(dir: string): number {
+	let total = 0;
+	try {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) total += folderBytes(path);
+			else if (entry.isFile()) {
+				try { total += statSync(path).size; } catch {}
+			}
+		}
+	} catch {}
+	return total;
+}
+
+/** A fresh link led to another copy: its pieces don't go with those already here. */
+class AnotherCopy extends Error {
+	constructor(readonly plan: Plan) {
+		super();
+	}
+}
+
 async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
+	// (The fresh link that showed the new copy is the one the next try uses: asking for the link
+	// again without `fresh` hands back the cached old one, and it would never get past this.)
+	let next: Plan | undefined;
+	for (let tries = 0; ; tries++) {
+		try {
+			return await downloadCopy(row, signal, next);
+		} catch (problem) {
+			if (!(problem instanceof AnotherCopy) || signal.aborted) throw problem;
+			if (tries >= 2) throw new Error("The video can't be found right now");
+			next = problem.plan;
+		}
+	}
+}
+
+async function downloadCopy(row: DownloadRow, signal: AbortSignal, firstPlan?: Plan): Promise<void> {
 	const dir = folderOf(row.id);
 	mkdirSync(dir, { recursive: true });
 	// Made into its file already, before Catalog closed: nothing left to do.
@@ -316,24 +399,47 @@ async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
 	// comes; not all at once). None found: it goes without.
 	if (row.hasSubtitles && !existsSync(subtitlesOf(row.id))) {
 		const text = await fetchCaptions(row).catch(() => null);
+		if (signal.aborted) return;
 		if (text) writeFileSync(subtitlesOf(row.id), text);
 		else updateDownload(row.id, { hasSubtitles: false });
 	}
 
-	let plan = await planFor(row, signal, false);
+	if (signal.aborted) return;
+	let plan = firstPlan ?? await planFor(row, signal, false);
+	if (signal.aborted) return;
 	const free = freeSpace();
-	// Room for it twice over (its pieces, then the finished file), and some to spare.
-	if (free !== null && row.estimate && free - row.estimate * 2 < MIN_FREE) throw new Error('Not enough space on this computer');
-
-	if (plan.plain) {
-		await downloadWhole(row, plan.plain, signal);
-		return;
-	}
+	// What's already on disk here counts toward the room needed (a retry or resume shouldn't fail its
+	// own space check). Pieces need room for the remaining pieces plus the finished file; a plain file
+	// becomes the finished file where it is.
+	const already = folderBytes(dir);
+	const roomNeeded = plan.plain ? Math.max(0, row.estimate - already) : Math.max(0, row.estimate * 2 - already);
+	if (free !== null && row.estimate && free - roomNeeded < MIN_FREE) throw new Error('Not enough space on this computer');
 
 	const series: { name: 'v' | 'a'; track: (p: Plan) => Track | null }[] = [
 		{ name: 'v', track: (p) => p.video },
 		{ name: 'a', track: (p) => p.audio }
 	];
+	if (plan.plain) {
+		// A fresh link can lead to a plain file after pieces were started: those pieces aren't part of it.
+		for (const s of series) rmSync(join(dir, s.name), { recursive: true, force: true });
+		for (const name of ['v-mp4', 'a-mp4']) rmSync(join(dir, name), { recursive: true, force: true });
+		await downloadWhole(row, plan.plain, signal);
+		return;
+	}
+	// Switching from a plain file to pieces leaves no stale plain part behind.
+	rmSync(`${fileOf(row.id)}.part`, { force: true });
+
+	// Pieces from before are only of use when they're this copy's (they were mixed with another's until 2026-12-27).
+	// A folder with pieces but no copy.txt is from an older Catalog: unknown copy, so start them again.
+	const copyFile = join(dir, 'copy.txt');
+	const before = existsSync(copyFile) ? readFileSync(copyFile, 'utf8') : null;
+	const hasOldPieces = series.some((s) => existsSync(join(dir, s.name)) && readdirSync(join(dir, s.name)).length > 0);
+	if (before !== plan.copy && (before !== null || hasOldPieces)) {
+		for (const s of series) rmSync(join(dir, s.name), { recursive: true, force: true });
+		progress.bytes = 0;
+		updateDownload(row.id, { bytes: 0 });
+	}
+	writeFileSync(copyFile, plan.copy);
 	const jobs: { folder: string; index: number | 'init' }[] = [];
 	for (const s of series) {
 		const track = s.track(plan);
@@ -353,9 +459,22 @@ async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
 	progress.done = jobs.length - todo.length;
 	updateDownload(row.id, { totalPieces: progress.total, donePieces: progress.done, duration: plan.duration });
 
-	// A link that ran out: a fresh one, shared by every piece that found it out.
+	// A link that ran out: a fresh one, shared by every piece that found it out. (A failed refresh
+	// is let go of at once, so the next piece asks again; a good one is shared for half a minute.)
 	let refreshing: Promise<Plan> | null = null;
-	const freshPlan = () => (refreshing ??= planFor(row, signal, true).finally(() => setTimeout(() => (refreshing = null), 30_000)));
+	const freshPlan = (): Promise<Plan> => {
+		if (refreshing) return refreshing;
+		const work: Promise<Plan> = planFor(row, signal, true).then((fresh) => {
+			if (fresh.copy !== plan.copy) throw new AnotherCopy(fresh);
+			return fresh;
+		});
+		refreshing = work;
+		void work.then(
+			() => setTimeout(() => { if (refreshing === work) refreshing = null; }, 30_000).unref?.(),
+			() => { if (refreshing === work) refreshing = null; }
+		);
+		return work;
+	};
 
 	const started = Date.now();
 	let gotThisTime = 0;
@@ -375,6 +494,8 @@ async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
 					break;
 				} catch (e) {
 					if (signal.aborted) throw e;
+					// (Another worker found out that the copy is another one, or gave up.)
+					if (failed) return;
 					if (++tries >= 4) throw new Error(`A piece wouldn't download (${(e as Error).message})`);
 					// Refused (the link's run out) or nothing: a new link, after a moment.
 					await new Promise((r) => setTimeout(r, 2000 * tries));
@@ -412,7 +533,7 @@ async function download(row: DownloadRow, signal: AbortSignal): Promise<void> {
 	const out = fileOf(row.id);
 	const size = flattenToMp4(made, `${out}.part`);
 	renameSync(`${out}.part`, out);
-	for (const name of ['v', 'a', 'v-mp4', 'a-mp4']) rmSync(join(dir, name), { recursive: true, force: true });
+	for (const name of ['v', 'a', 'v-mp4', 'a-mp4', 'copy.txt']) rmSync(join(dir, name), { recursive: true, force: true });
 	updateDownload(row.id, { state: 'done', bytes: size, finished: true });
 }
 
@@ -438,6 +559,23 @@ function fromTs(pieces: string[], folder: string): Series {
 
 /** A video that's one plain file (not pieces): downloaded in parts of 8 MB, carrying on where it stopped. */
 async function downloadWhole(row: DownloadRow, address: string, signal: AbortSignal): Promise<void> {
+	let last = 0;
+	for (let tries = 0; ; ) {
+		try {
+			return await wholeFile(row, address, signal);
+		} catch (problem) {
+			// (One dropped part ended the whole download. Tries are counted anew once it gets further.)
+			if (running!.progress.bytes > last) tries = 0;
+			last = running!.progress.bytes;
+			if (signal.aborted || ++tries >= 4) throw problem;
+			await new Promise((done) => setTimeout(done, 2000 * tries));
+			// (The link may have run out.)
+			if (tries >= 2) address = (await planFor(row, signal, true)).plain ?? address;
+		}
+	}
+}
+
+async function wholeFile(row: DownloadRow, address: string, signal: AbortSignal): Promise<void> {
 	const out = fileOf(row.id);
 	const part = `${out}.part`;
 	const progress = running!.progress;
@@ -447,8 +585,14 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 	if (!Number.isSafeInteger(total) || total <= 0) throw new Error("The video's server won't say how big it is");
 	const STEP = 8 * 1024 ** 2;
 	progress.total = Math.ceil(total / STEP);
-	let have = existsSync(part) ? statSync(part).size : 0;
-	if (have > total) throw new Error('The unfinished file is larger than the video');
+	// What's here from before, when it's of this very file (its size says).
+	const sizeFile = join(folderOf(row.id), 'copy.txt');
+	const same = !existsSync(sizeFile) || readFileSync(sizeFile, 'utf8') === String(total);
+	let have = same && existsSync(part) ? statSync(part).size : 0;
+	if (have > total) have = 0;
+	writeFileSync(sizeFile, String(total));
+	const started = Date.now();
+	const from = have;
 	const fd = openSync(part, have ? 'r+' : 'w');
 	try {
 		while (have < total && !signal.aborted) {
@@ -474,6 +618,7 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 			have += bytes.length;
 			progress.bytes = have;
 			progress.done = Math.ceil(have / STEP);
+			progress.speed = (have - from) / Math.max(1, (Date.now() - started) / 1000);
 			updateDownload(row.id, { donePieces: progress.done, totalPieces: progress.total, bytes: have });
 		}
 	} finally {
@@ -481,6 +626,7 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 	}
 	if (signal.aborted) return;
 	renameSync(part, out);
+	rmSync(sizeFile, { force: true });
 	updateDownload(row.id, { state: 'done', bytes: total, finished: true });
 }
 

@@ -6,7 +6,7 @@
 	 * gameScores.ts's: "anisong|easy|choice", "catasong|rap|typed", "catasong-day|rap|choice",
 	 * "freeze|hard", "freeze-day". Others' bests come from the meeting point's friends list only.
 	 */
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import Avatar from './Avatar.svelte';
 	import StyledName from './StyledName.svelte';
 	import { shownName } from './profanity';
@@ -25,10 +25,11 @@
 		freezeLevels,
 		mine,
 		myName,
-		profile
-	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; mainGenres: string[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string; profile: number } = $props();
+		profile,
+		hideAnime = false
+	}: { anisongLevels: Option[]; genres: { key: string; label: string }[]; mainGenres: string[]; freezeLevels: Option[]; mine: Record<string, number>; myName: string; profile: number; hideAnime?: boolean } = $props();
 
-	let game = $state<'anisong' | 'catasong' | 'freeze'>('anisong');
+	let game = $state<'anisong' | 'catasong' | 'freeze'>(untrack(() => (hideAnime ? 'catasong' : 'anisong')));
 	let answerMode = $state<'choice' | 'typed'>('choice');
 	let daily = $state(false);
 	let anisongLevel = $state('easy');
@@ -93,7 +94,7 @@
 	});
 
 	const hasModes = $derived(game !== 'freeze');
-	const highScores = $derived(recentHighScores(answer?.friends ?? [], anisongLevels, freezeLevels, genreOptions));
+	const highScores = $derived(recentHighScores(answer?.friends ?? [], hideAnime ? [] : anisongLevels, freezeLevels, genreOptions));
 	let feedWidth = $state(0);
 	let feedRows = $state(2);
 	const feedColumns = $derived(Math.max(1, Math.min(5, Math.floor((feedWidth + 10) / 164))));
@@ -171,7 +172,7 @@
 
 	<div class="controls" role="group" aria-label="Leaderboard settings" tabindex="-1" bind:this={controls}>
 		<div class="seg" role="group" aria-label="Game">
-			<button type="button" class:active={game === 'anisong'} onclick={() => (game = 'anisong')}>{ANIME_GAME_NAME}</button>
+			{#if !hideAnime}<button type="button" class:active={game === 'anisong'} onclick={() => (game = 'anisong')}>{ANIME_GAME_NAME}</button>{/if}
 			<button type="button" class:active={game === 'catasong'} onclick={() => (game = 'catasong')}>Catasong</button>
 			<button type="button" class:active={game === 'freeze'} onclick={() => (game = 'freeze')}>Freeze Frame</button>
 		</div>

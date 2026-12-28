@@ -55,6 +55,12 @@ export type Settings = {
 	libraryView?: string;
 	/** Tabs you've hidden (category slugs, "watching", "friends", "orders", "notes"), comma separated. */
 	hiddenTabs?: string;
+	/** Browse tabs hidden by choice (movies, tv, anime, comics, actors), comma separated. */
+	hiddenBrowse?: string;
+	/** '1': manga is hidden everywhere (Browse, Home, search and the library). */
+	hideManga?: string;
+	/** '1': anime is hidden everywhere (Browse, Home, search and the library). */
+	hideAnime?: string;
 	/** The library's stat cards hidden by right-click ('watched' or a category's slug), apart from the sidebar's tabs. */
 	hiddenTiles?: string;
 	hiddenSections?: string;
@@ -269,6 +275,8 @@ export type Settings = {
 	browseHeadingColor?: string;
 	/** '1': Browse lists an anime's films beside it, not only in its Specials tab. */
 	browseFilmsApart?: string;
+	/** '1': Browse's filter leaves out titles already watched (or manga already read). */
+	browseHideWatched?: string;
 };
 
 export function readSettings(): Settings {

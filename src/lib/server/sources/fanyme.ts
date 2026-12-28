@@ -77,12 +77,16 @@ function prop<T>(data: string, name: string, opening: '[' | '{' | 'number'): T |
 	return null;
 }
 
-async function read<T>(path: string, parse: (page: string) => T | null): Promise<T | null> {
+async function read<T>(path: string, parse: (page: string) => T | null, force = false): Promise<T | null> {
 	const key = `fanyme-v4|${path}`;
-	const kept = getOrderCache(key);
-	if (kept && Date.now() - kept.at < 30 * 60_000) return kept.value as T;
-	const already = waiting.get(key);
-	if (already) return already as Promise<T | null>;
+	// `force`: a refresh needs a fresh embed URL and FlixCloud player session (#344); it must not be
+	// answered from the 30-minute page cache.
+	if (!force) {
+		const kept = getOrderCache(key);
+		if (kept && Date.now() - kept.at < 30 * 60_000) return kept.value as T;
+		const already = waiting.get(key);
+		if (already) return already as Promise<T | null>;
+	}
 	const request = (async () => {
 		try {
 			const response = await sourceFetch('Fanyme', FANYME_ORIGIN + path, { timeout: 6000 });
@@ -100,8 +104,9 @@ async function read<T>(path: string, parse: (page: string) => T | null): Promise
 		} catch { /* Retry transport failures and unexpected page formats. */ }
 		noteNoAnswer('Fanyme');
 		return null;
-	})().finally(() => waiting.delete(key));
-	waiting.set(key, request);
+	})();
+	if (!force) waiting.set(key, request);
+	void request.finally(() => { if (waiting.get(key) === request) waiting.delete(key); }).catch(() => {});
 	return request;
 }
 
@@ -157,7 +162,7 @@ export async function fanymeRelations(entry: FanymeEntry) {
 	return Array.isArray(related) ? related.filter(e => validSlug(e?.slug)) : [];
 }
 
-function episodePage(release: string, slug: string) {
+function episodePage(release: string, slug: string, force = false) {
 	return read(`/anime/${release}/episode/${slug}`, html => {
 		const show = prop<Listing>(pageData(html), 'initialAnime', '{');
 		if (show?.slug !== release || !Array.isArray(show.episodes)) return null;
@@ -165,7 +170,7 @@ function episodePage(release: string, slug: string) {
 		if (!episodes.some(e => e.slug === slug && e.servers?.length)) return null;
 		if (episodes.length !== show.episodes.length) noteNoAnswer('Fanyme');
 		return { episodes, anilistId: show.anilistId };
-	});
+	}, force);
 }
 
 function episodeFiles(release: string, episode: FanymeEpisode, anilistId?: number) {
@@ -230,6 +235,8 @@ const FANYME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 export const FANYME_HEADERS = { 'User-Agent': FANYME_UA, Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' };
 const streamCache = new Map<string, { until: number; url: string; key: string }>();
 const asking = new Map<string, Promise<{ url: string; why: string; key?: string }>>();
+/** Each resolve/refresh gets a newer number; only the newest may write streamCache (no stale overwrite). */
+const streamGeneration = new Map<string, number>();
 const MINUTE = 60_000;
 
 export function parseFanymeShareKey(shareKey: string): boolean {
@@ -240,13 +247,16 @@ export async function fanymeStream(shareKey: string, refresh = false): Promise<{
 	const kept = streamCache.get(shareKey);
 	if (kept && !refresh && Date.now() < kept.until) return { url: kept.url, why: '', key: kept.key };
 	const under = asking.get(shareKey);
-	if (under) return under;
-	const result = resolveFanymeStream(shareKey);
+	if (under && !refresh) return under;
+	const generation = (streamGeneration.get(shareKey) ?? 0) + 1;
+	streamGeneration.set(shareKey, generation);
+	const result = resolveFanymeStream(shareKey, refresh, generation);
 	asking.set(shareKey, result);
+	void result.finally(() => { if (asking.get(shareKey) === result) asking.delete(shareKey); }).catch(() => {});
 	return result;
 }
 
-async function resolveFanymeStream(shareKey: string): Promise<{ url: string; why: string; key?: string }> {
+async function resolveFanymeStream(shareKey: string, refresh = false, generation = 0): Promise<{ url: string; why: string; key?: string }> {
 	fLog(`resolveFanymeStream ${shareKey}`);
 	try {
 		let embedUrl: string | undefined;
@@ -268,35 +278,62 @@ async function resolveFanymeStream(shareKey: string): Promise<{ url: string; why
 			fLog(`no embed URL found for ${shareKey}`);
 			return { url: '', why: 'No player URL for this Fanyme entry' };
 		}
+		// A refreshed link must use a fresh FlixCloud player page/session: its AES key link can
+		// expire while the old embed URL still answers (SAKAMOTO DAYS, report #344). Listed keys
+		// (`fanyme:listed:…`) resolve to an episode key first, so they get the fresh page too.
+		let triedFreshPage = false;
+		const freshEmbed = async (force: boolean) => {
+			const parts = /^fanyme:episode:([a-z0-9-]+):([a-z0-9-]+):[a-z0-9]+:(sub|dub)$/.exec(shareKey);
+			const listed = parts ? null : fanymeListing(shareKey);
+			const release = parts?.[1] ?? listed?.release ?? '';
+			const slug = parts?.[2] ?? listed?.episode ?? '';
+			if (!release || !slug) return null;
+			if (force) {
+				if (triedFreshPage) return null;
+				triedFreshPage = true;
+			}
+			fLog(`re-fetching Fanyme page for ${release}/${slug}${force ? ' (fresh)' : ''}`);
+			const page = await episodePage(release, slug, force);
+			const ep = page?.episodes.find(e => e.slug === slug);
+			if (!parts) {
+				// A listed copy: refresh the same language as the listing's first player (sub, else dub).
+				const file = ep ? episodeFiles(release, ep, page?.anilistId)[0] : undefined;
+				const player = file?.shareKey ? fanymePlayer(file.shareKey) : undefined;
+				return (player && 'player' in player && player.player) || null;
+			}
+			const lang = parts[3] as 'sub' | 'dub';
+			const server = ep?.servers?.find(o => o?.subType === lang.toUpperCase() && flixCloudChoice(o.embedUrl, lang));
+			return flixCloudChoice(server?.embedUrl, lang) || null;
+		};
+		let refreshedFromPage = false;
+		if (refresh) {
+			const freshUrl = await freshEmbed(true);
+			if (freshUrl) { embedUrl = freshUrl; refreshedFromPage = true; }
+		}
 		fLog(`opening playerPlaylist for ${embedUrl}`);
 		let result = await playerPlaylist(embedUrl, 'flixcloud', FANYME_HEADERS, AbortSignal.timeout(30_000));
 		fLog(`playerPlaylist result: url=${result.url || '(none)'} error=${result.error || '(none)'}`);
-		if (!result.url && result.error === 'embed not found') {
-			const parts = /^fanyme:episode:([a-z0-9-]+):([a-z0-9-]+):/.exec(shareKey);
-			if (parts) {
-				fLog(`embed 404, re-fetching Fanyme page for ${parts[1]}/${parts[2]}`);
-				const page = await episodePage(parts[1], parts[2]);
-				const ep = page?.episodes.find(e => e.slug === parts[2]);
-				const lang = shareKey.endsWith(':dub') ? 'dub' : 'sub';
-				const server = ep?.servers?.find(o => o?.subType === lang.toUpperCase() && flixCloudChoice(o.embedUrl, lang));
-				const freshUrl = flixCloudChoice(server?.embedUrl, lang);
-				if (freshUrl && freshUrl !== embedUrl) {
-					fLog(`fresh embed URL: ${freshUrl}`);
-					result = await playerPlaylist(freshUrl, 'flixcloud', FANYME_HEADERS, AbortSignal.timeout(30_000));
-					fLog(`retry playerPlaylist result: url=${result.url || '(none)'} error=${result.error || '(none)'}`);
-				} else {
-					fLog(`no fresh embed URL (same or missing)`);
-				}
+		if (!result.url && (result.error === 'embed not found' || (refresh && !refreshedFromPage))) {
+			const freshUrl = await freshEmbed(true);
+			if (freshUrl && freshUrl !== embedUrl) {
+				fLog(`fresh embed URL: ${freshUrl}`);
+				result = await playerPlaylist(freshUrl, 'flixcloud', FANYME_HEADERS, AbortSignal.timeout(30_000));
+				fLog(`retry playerPlaylist result: url=${result.url || '(none)'} error=${result.error || '(none)'}`);
+			} else {
+				fLog(`no fresh embed URL (same or missing)`);
 			}
 		}
 		if (result.url) {
 			trustVideoHost(result.url, 'flixcloud');
 			const key = result.key ?? '';
-			streamCache.set(shareKey, { until: Date.now() + 15 * MINUTE, url: result.url, key });
+			if (generation === 0 || generation === streamGeneration.get(shareKey)) {
+				streamCache.set(shareKey, { until: Date.now() + 15 * MINUTE, url: result.url, key });
+			}
 			return { url: result.url, why: '', key };
 		}
 		return { url: '', why: result.error || 'FlixCloud did not return a readable playlist' };
-	} finally {
-		asking.delete(shareKey);
+	} catch (error) {
+		fLog(`resolveFanymeStream failed: ${error instanceof Error ? error.message : String(error)}`);
+		return { url: '', why: error instanceof Error ? error.message : 'FlixCloud lookup failed' };
 	}
 }

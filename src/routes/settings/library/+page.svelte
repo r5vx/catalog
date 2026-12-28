@@ -7,6 +7,7 @@
 	import SettingToggle from '$lib/SettingToggle.svelte';
 	import Storage from './Storage.svelte';
 	import RestoreBackup from './RestoreBackup.svelte';
+	import ProfileTransfer from './ProfileTransfer.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -204,6 +205,8 @@
 		{/if}
 		{#if data.canRestore}<RestoreBackup />{/if}
 	</section>
+
+	<ProfileTransfer transfer={data.transfer} />
 
 	<section class="card">
 		<div class="head"><h2>Share with someone</h2></div>

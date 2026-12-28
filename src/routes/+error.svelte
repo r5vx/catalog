@@ -2,6 +2,8 @@
 	import Icon from '$lib/Icon.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
+	import { sendProblemReport } from '$lib/problemReport';
 
 	/*
 	 * Any page that isn't there or broke: a big faint number behind, what happened in plain words,
@@ -18,6 +20,11 @@
 	);
 
 	let query = $state('');
+
+	// (The same title as the computer's own report of it, which goes first and has more to say.)
+	onMount(() => {
+		if (page.status >= 500 && page.status !== 503) sendProblemReport(`Server error: ${page.route.id ?? page.url.pathname}`, { error: page.error?.message ?? '', status: page.status, where: 'error page' });
+	});
 
 	function goBack() {
 		if (window.history.length > 1) window.history.back();

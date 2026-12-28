@@ -25,6 +25,19 @@
 	const countId = $props.id();
 	let open = $state(false);
 	let wrap: HTMLDivElement | undefined = $state();
+	let up = $state(false);
+	let flip = $state(false);
+
+	/** Opens upwards when there's no room under it, and left-aligned if a right-aligned list would leave the screen. */
+	function settle(list: HTMLElement) {
+		const box = list.getBoundingClientRect();
+		const button = wrap?.getBoundingClientRect();
+		if (!button) return;
+		if (box.bottom > window.innerHeight - 8 && button.top > Math.min(box.height, window.innerHeight - 24) + 12) up = true;
+		if (box.left < 8) flip = true;
+		const room = up ? button.top - 14 : window.innerHeight - button.bottom - 14;
+		list.style.maxHeight = `${Math.max(120, Math.min(360, room))}px`;
+	}
 
 	const count = $derived(options.filter((o) => isOn(o.value)).length);
 	const groups = $derived(
@@ -48,13 +61,13 @@
 </script>
 
 <div class="multi" bind:this={wrap} use:dropdownKeys={{ open, set: (on) => (open = on) }}>
-	<button type="button" class="dropdown-trigger" aria-label={ariaLabel || undefined} aria-describedby={countId} aria-haspopup="true" aria-expanded={open} onclick={() => (open = !open)}>
+	<button type="button" class="dropdown-trigger" aria-label={ariaLabel || undefined} aria-describedby={countId} aria-haspopup="true" aria-expanded={open} onclick={() => { up = false; flip = false; open = !open; }}>
 		<span id={countId}>{count} of {options.length} {noun}</span>
 		<span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 
 	{#if open}
-		<div class="list" role="group" aria-label={ariaLabel}>
+		<div class="list" class:up class:flip role="group" aria-label={ariaLabel} use:settle>
 			{#each groups as group (group.title)}
 				{#if group.title}<p class="group-title">{group.title}</p>{/if}
 				{#each group.items as option (option.value)}
@@ -91,6 +104,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+	.list.up {
+		top: auto;
+		bottom: calc(100% + 4px);
+	}
+	.list.flip {
+		inset-inline-end: auto;
+		inset-inline-start: 0;
 	}
 
 	.group-title {

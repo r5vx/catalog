@@ -3,6 +3,7 @@
 	import NoAdsMark from '$lib/NoAdsMark.svelte';
 	import BackBar from '$lib/BackBar.svelte';
 	import { save } from '$lib/save.svelte';
+	import { tellPhoneApp } from '$lib/phoneApp';
 
 	/**
 	 * YouTube from the sidebar. Nothing opens until the button is pressed. In the desktop app it opens
@@ -109,7 +110,21 @@
 	<div class="shade" aria-hidden="true"></div>
 
 	<div class="middle">
-		{#if data.canOpen}
+		{#if data.app}
+			<!-- Catalog's iPhone app: its own YouTube, with the same no-ads script. -->
+			<button type="button" class="open" onclick={() => { if (!tellPhoneApp('youtube')) location.href = 'https://m.youtube.com/'; }}>
+				<svg class="mark" viewBox="0 0 68 48" aria-hidden="true">
+					<path
+						d="M66.5 7.5a8.6 8.6 0 0 0-6-6C55.2 0 34 0 34 0S12.8 0 7.5 1.5a8.6 8.6 0 0 0-6 6C0 12.8 0 24 0 24s0 11.2 1.5 16.5a8.6 8.6 0 0 0 6 6C12.8 48 34 48 34 48s21.2 0 26.5-1.5a8.6 8.6 0 0 0 6-6C68 35.2 68 24 68 24s0-11.2-1.5-16.5z"
+						fill="#ff0033"
+					/>
+					<path d="M27 34.3 45 24 27 13.7z" fill="#fff" />
+				</svg>
+				<span class="open-words">Open YouTube</span>
+				<span class="no-ads"><NoAdsMark />No ads</span>
+			</button>
+			<p class="state">The pink circle beside YouTube's logo brings you back here.</p>
+		{:else if data.canOpen}
 			<button type="button" class="open" onclick={open}>
 				<svg class="mark" viewBox="0 0 68 48" aria-hidden="true">
 					<path

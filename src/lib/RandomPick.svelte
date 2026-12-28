@@ -31,6 +31,9 @@
 		{ value: 'anime', label: 'Anime' },
 		{ value: 'comics', label: 'Manga & Webtoons' }
 	];
+	/** The kinds that can be picked: hidden manga/anime aren't offered at all. */
+	const allowedKinds = $derived(KINDS.filter((option) =>
+		!(option.value === 'anime' && page.data.hideAnime) && !(option.value === 'comics' && page.data.hideManga)));
 
 	let open = $state(false);
 	let phase = $state<Phase>('idle');
@@ -77,13 +80,14 @@
 
 	async function openWindow() {
 		open = true;
-		// On Browse → Everything (!cat or cat === 'all'), default to all 4 categories;
+		// On Browse → Everything (!cat or cat === 'all'), default to all offered categories;
 		// on a specific tab, ensure that tab is included; otherwise restore last selection.
+		const offered = allowedKinds.map((option) => option.value);
 		const here: Kind | null = cat === 'tv' || cat === 'anime' || cat === 'movies' || cat === 'comics' ? cat : null;
-		const last = saved?.kinds?.length ? saved.kinds : (['movies'] as Kind[]);
+		const last = (saved?.kinds?.length ? saved.kinds : (['movies'] as Kind[])).filter((kind) => offered.includes(kind));
 		kinds = !cat || cat === 'all'
-			? (['movies', 'tv', 'anime', 'comics'] as Kind[])
-			: here && !last.includes(here) ? [here] : [...last];
+			? [...offered]
+			: here && offered.includes(here) && !last.includes(here) ? [here] : last.length ? [...last] : [...offered].slice(0, 1);
 		deep = saved?.deep ?? false;
 		quick = saved?.quick ?? false;
 		leaveOutLibrary = !(saved?.library ?? false);
@@ -125,7 +129,7 @@
 		if (kinds.includes(value)) {
 			if (kinds.length === 1) return;
 			kinds = kinds.filter((k) => k !== value);
-		} else kinds = KINDS.map((option) => option.value).filter((k) => k === value || kinds.includes(k));
+		} else kinds = allowedKinds.map((option) => option.value).filter((k) => k === value || kinds.includes(k));
 		keep();
 	}
 
@@ -332,7 +336,7 @@
 				<!-- One or more: it picks from all the ones on. -->
 				{#if !fixedKind}
 				<div class="kinds" role="group" aria-label="What kind">
-					{#each KINDS as option (option.value)}
+					{#each allowedKinds as option (option.value)}
 						<button type="button" class="kind" class:on={kinds.includes(option.value)} aria-pressed={kinds.includes(option.value)} onclick={() => toggleKind(option.value)}>
 							{t(option.label)}
 						</button>

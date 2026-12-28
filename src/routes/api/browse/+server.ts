@@ -4,6 +4,8 @@ import { existingSourceKeysWithIds } from '$lib/server/db/queries';
 import { watchRegion } from '$lib/server/metadata/providers';
 import { addonListPage, isAddonShelf } from '$lib/server/sources/addons';
 import { comicBrowsePage, comicFilters, mangaForEverything } from '$lib/server/comicsBrowse';
+import { readSettings } from '$lib/server/settings';
+import { browseSeen, filterSeenManga, filterSeenTitles } from '$lib/server/browseSeen';
 import type { RequestHandler } from './$types';
 
 const VALID_SORTS = ['vote_count', 'vote_average', 'popularity', 'release_date_desc', 'release_date_asc'];
@@ -12,10 +14,15 @@ export const GET: RequestHandler = async ({ url }) => {
 	const category = url.searchParams.get('cat') ?? '';
 	const mode: BrowseMode = url.searchParams.get('mode') === 'popular' ? 'popular' : 'trending';
 	const page = Math.min(Math.max(Number(url.searchParams.get('page')) || 1, 1), 500);
+	const settings = readSettings();
+	const hideManga = settings.hideManga === '1';
+	const hideAnime = settings.hideAnime === '1';
+	const seen = settings.browseHideWatched === '1' ? browseSeen() : null;
 
 	if (category === 'comics') {
+		if (hideManga) return json({ results: [], page, owned: [] });
 		const results = await comicBrowsePage(comicFilters(url), { quick: url.searchParams.get('quick') === '1' });
-		return results ? json(results) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
+		return results ? json({ ...results, results: filterSeenManga(results.results, seen) }) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
 	}
 
 	if (category === 'actors') {
@@ -33,7 +40,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (isAddonShelf(category)) {
 		const results = await addonListPage(category, page);
 		if (results === null) return json({ results: [], page, owned: [] }, { status: 502 });
-		return json({ results, page, owned: existingSourceKeysWithIds() });
+		const visible = hideAnime ? results.filter((item) => item.categorySlug !== 'anime') : results;
+		return json({ results: filterSeenTitles(visible, seen), page, owned: existingSourceKeysWithIds(), next: results.length > 0 });
 	}
 
 	if (category !== 'manga' && !BROWSE_CATEGORIES.includes(category as (typeof BROWSE_CATEGORIES)[number])) {
@@ -55,13 +63,17 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// The manga among Everything's films and shows, under their filters (the tab of its own is `comics`).
 	if (category === 'manga') {
+		if (hideManga) return json({ results: [], page, owned: [] });
 		const results = await mangaForEverything(mode, page, filters);
-		return results ? json(results) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
+		return results ? json({ ...results, results: filterSeenManga(results.results, seen) }) : json({ message: "Couldn't load manga & webtoons." }, { status: 502 });
 	}
 
+	if (hideAnime && category === 'anime') return json({ results: [], page, owned: [] });
+	const raw = await browsePage(category, mode, page, watchRegion(), filters);
 	return json({
-		results: await browsePage(category, mode, page, watchRegion(), filters),
+		results: filterSeenTitles(raw, seen),
 		page,
-		owned: existingSourceKeysWithIds()
+		owned: existingSourceKeysWithIds(),
+		next: raw.length > 0
 	});
 };

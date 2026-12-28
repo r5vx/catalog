@@ -8,6 +8,7 @@ import { onMount } from 'svelte';
 import { countryByName } from './i18n/places';
 import { translateLine } from './i18n/translate';
 import { isOnNow, liveKept, sportLabel, type GameScore, type LiveChannel, type LiveGame, type LiveGuide, type Sport, type TeamArt } from './live';
+import { sendProblemReport } from './problemReport';
 import { save } from './save.svelte';
 import { hasEveryWord } from './searchKey';
 
@@ -92,6 +93,8 @@ export class LiveTv {
 		if (this.#left) return;
 		if (guide) this.#show({ ...guide, ...this.#changed });
 		this.failed = !this.guide;
+		// (Asked every 15 s: four times is a minute without a schedule.)
+		if (this.failed && this.#tries === 3 && navigator.onLine) sendProblemReport("Live TV: the schedule didn't come", { error: 'No answer for a minute' });
 		// A site is still being asked, or there are no games at all, which is never the real schedule: not in ten minutes.
 		if (guide?.games.length && !guide.more) this.#tries = 0;
 		else if (this.#tries++ < TRIES) this.#again = setTimeout(() => void this.load(), AGAIN_MS);

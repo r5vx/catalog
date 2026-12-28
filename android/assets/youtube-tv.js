@@ -15,8 +15,8 @@
  *    with it, the video started at once.
  *
  * The computer's YouTube window (electron/youtubeWindow.cjs) runs this too, on YouTube's normal
- * website, where nothing of YouTube's data is changed (see "ads on the website" below for why): ad
- * tiles are hidden, and a video ad is covered, muted and hurried past.
+ * website: its ad data is taken out before the page reads it as well, and ad tiles are hidden as a
+ * safety net for any ad that still comes.
  *
  * If YouTube changes how it sends ads, this is the file to change. The TV app has to be rebuilt
  * (npm run tv) for a change here to reach the TVs.
@@ -99,17 +99,14 @@
 	}
 
 	/* ---------------------------------------------------------------- ads on the website */
-	// The computer's YouTube window is YouTube's normal website. Its videos are asked for with
-	// `params: "eAFgAQ"` (from AdGuard's YouTube rules, 2026-11-05), and YouTube then answers with no ads
-	// at all: 8 of 8 videos in 0.8-1.0 s, Despacito included (it had an ad on every fresh visit
-	// before). Asked that way YouTube also starts the video muted and adds an "Are you still watching?"
-	// prompt; both are taken off the answer. A video YouTube refuses when asked that way is asked
-	// again the normal way, once. Nothing else of YouTube's data is touched: taking the ads OUT of an
-	// answer makes YouTube's video server hold every video back ~5.5 s (proven 2026-11-05: it answers
-	// "come back in 4000 ms" and counts down if asked sooner).
+	// The computer's YouTube window is YouTube's normal website. Its player data is pruned below
+	// before the page reads it (the same ad keys as YouTube's TV app); measured 2026-12-27: a video
+	// clicked in the page starts in about a second, no ad seen. Only the very first video of a profile
+	// YouTube has never seen takes 7 to 16 s, with or without this. The old `params: "eAFgAQ"` request trick is NOT used: YouTube now
+	// detects it and kills playback ~1 minute in.
 	// Safety net when an ad comes anyway (Shorts, a refusal): it's covered in black, muted and run at
 	// 16x, and the window presses Skip with a real click (youtubeWindow.cjs); YouTube's server still
-	// sends the video ~5 s after the ad starts. Ad tiles are hidden from view, not removed.
+	// sends the video a few seconds after the ad starts. Ad tiles are hidden from view, not removed.
 	// Phones get YouTube's mobile website through Catalog's own address (src/lib/server/youtubePhone.ts),
 	// which marks the page before this runs.
 	var onYouTube = /(^|\.)youtube\.com$/.test(location.hostname) || window.__catalogProxied === 1;
@@ -212,10 +209,12 @@
 	}
 
 
-	/* ---------------------------------------------------------------- ads (TV app) */
-	// YouTube's TV app (the Fire TV, the Roku's hidden player): the ads are taken out of its data
-	// before its page reads it (the TV app doesn't hold videos back for it).
-	if (!asTv) return;
+	/* ---------------------------------------------------------------- ads in YouTube's data */
+	// YouTube's TV app (the Fire TV, the Roku's hidden player) and its normal website (the computer's
+	// YouTube window, phone proxy): the ads are taken out of its data before its page reads it.
+	// (Not Studio, consent and other YouTube pages: their data isn't a viewer's and may need its own fields.)
+	var viewerSite = window.__catalogProxied === 1 || /^(?:(?:www|m|music)\.)?youtube\.com$/i.test(location.hostname);
+	if (!asTv && !(onYouTube && viewerSite)) return;
 	var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
 	var AD_ITEMS = ['adSlotRenderer', 'tvMastheadRenderer', 'promotedSparklesWebRenderer', 'adBreakServiceRenderer',
 		'bannerPromoRenderer', 'statementBannerRenderer', 'brandVideoShelfRenderer', 'brandVideoSingletonRenderer',
@@ -253,10 +252,13 @@
 		}
 		for (var key in o) prune(o[key], depth + 1);
 	}
+	var AD_HINT = /adPlacements|adSlots|playerAds|adBreakHeartbeatParams|adSlotRenderer|tvMastheadRenderer|promotedSparklesWebRenderer|adBreakServiceRenderer|bannerPromoRenderer|statementBannerRenderer|brandVideoShelfRenderer|brandVideoSingletonRenderer|promotedVideoRenderer|compactPromotedVideoRenderer|searchPyvRenderer|movingThumbnailAdRenderer/;
 	var parse = JSON.parse;
-	JSON.parse = function () {
+	JSON.parse = function (text) {
 		var out = parse.apply(this, arguments);
-		try { prune(out, 0); } catch (e) {}
+		if (typeof text !== 'string' || AD_HINT.test(text)) {
+			try { prune(out, 0); } catch (e) {}
+		}
 		return out;
 	};
 	// The website's first page comes with its data written into the page itself
@@ -275,10 +277,12 @@
 		} catch (e) {}
 	});
 	if (window.Response && Response.prototype.json) {
-		var json = Response.prototype.json;
 		Response.prototype.json = function () {
-			return json.call(this).then(function (out) {
-				try { prune(out, 0); } catch (e) {}
+			return this.text().then(function (text) {
+				var out = parse(text);
+				if (AD_HINT.test(text)) {
+					try { prune(out, 0); } catch (e) {}
+				}
 				return out;
 			});
 		};

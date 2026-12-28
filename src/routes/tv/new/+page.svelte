@@ -27,6 +27,7 @@
 		{ key: 'shows', label: 'New shows and seasons' },
 		{ key: 'anime', label: 'Anime this week' }
 	];
+	const visibleSections = $derived(sections.filter((section) => !(section.key === 'anime' && page.data.hideAnime)));
 	let lists = $state<Partial<Record<Name, List>>>({});
 	let selected = $state<string | null>(null);
 	let continueTiles = $state<Tile[]>([]);
@@ -36,12 +37,12 @@
 	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	const all = $derived(Object.values(lists).flatMap((list) => list?.items ?? []));
 	const heroBuckets = $derived<readonly ('streaming' | 'shows' | 'cinemas' | 'anime')[]>(
-		homeHero === 'anime' ? ['anime']
+		homeHero === 'anime' && !page.data.hideAnime ? ['anime']
 		: homeHero === 'movies' ? ['streaming', 'cinemas']
 		: homeHero === 'shows' ? ['shows']
 		: homeHero === 'cinemas' ? ['cinemas']
 		: homeHero === 'streaming' ? ['streaming']
-		: ['streaming', 'shows', 'cinemas', 'anime']
+		: page.data.hideAnime ? ['streaming', 'shows', 'cinemas'] : ['streaming', 'shows', 'cinemas', 'anime']
 	);
 	const hero = $derived(mixWeekly(heroBuckets.map(key =>
 		[...(lists[key]?.items ?? [])].sort((a, b) => b.popularity - a.popularity)), 6));
@@ -53,7 +54,7 @@
 		if (homeLogos) readLogosAhead(Object.values(heroLogos));
 	});
 	const featuredLogo = $derived(featured && homeLogos ? heroLogos[featured.key] : undefined);
-	const pending = $derived(sections.some((section) => !lists[section.key]));
+	const pending = $derived(visibleSections.some((section) => !lists[section.key]));
 
 	$effect(() => {
 		const incoming = data.lists;
@@ -150,7 +151,7 @@
 				</TvRow>
 			{/if}
 			{#if data.wrapped}<TvRow label="{data.wrapped.year} Wrapped"><WrappedCard offer={data.wrapped} tv /></TvRow>{/if}
-			{#each sections as section (section.key)}
+			{#each visibleSections as section (section.key)}
 				{@const result = lists[section.key]}
 				{#if !result}
 					<section class="loading"><h2>{section.label}</h2><p>Loading…</p></section>

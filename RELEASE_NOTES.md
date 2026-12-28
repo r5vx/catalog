@@ -12,6 +12,54 @@ without both.
 
 ## Unreleased
 
+## 4.19.4 — 2026-12-28 — Less noise, more control
+
+### New
+
+- **Browse:** Right-click a tab to hide it, or choose your tabs in Settings → Personalization → Browse.
+- **Manga and anime:** Two switches in the same place hide manga or anime everywhere, on TVs and Rokus too. Friends' profiles, lists and what they're watching, and the Add page's search, leave them out too.
+- **Wrapped:** A longer look back at your year: your longest single sitting (hours, episodes and date), biggest binge, the show you keep going back to, the one you waited longest for, and a year-in-review persona — with the year on every card.
+- **Your own profile:** Export your profile from a shared Catalog and import it on your own computer, or add it as another profile here. It brings your library, progress, ratings, lists, likes, hiding and settings. Online users moving out can also save a recovery code in Settings → Online to keep their account, friends, lists and profile without the family's join code.
+- **Fire TV:** The Downloader code (**5785169**) is always shown in Settings → TV and phones, with a Copy button and the short steps, and on the Settings overview.
+
+### Improved
+
+- **Twitch:** The ad a channel opens with is covered by the stream's own recording, with sound, instead of up to a minute of black. It gives way as soon as the live picture plays, and pauses with the player. Channels that keep no recordings still wait.
+- **YouTube:** Ads are taken out before a video starts, instead of being covered and skipped.
+- **Player**
+  - When Showbox is slow to answer, another copy starts after a few seconds, and Showbox's join Sources when they come. One title's Showbox trouble no longer makes another look unavailable.
+  - Internet Archive's uploads of newer movies and shows come after the other sources, which are sharper, even when an upload measures sharper.
+  - A video that stops loading gets a fresh link first, and a slow one is given time instead of being cut off. A ready picture that stops moving is nudged and rebuilt by itself, and playing at 0.25× no longer looks frozen.
+  - A movie never moves to a copy recorded in a cinema.
+- **Downloads:** A lost connection doesn't end a download. It tries again by itself, and the next one goes on meanwhile. A video that has gone or won't play says so at once instead of retrying for half an hour.
+- **Friends:** The posters under "watched lately" start on Large.
+- **Title pages:** The picture behind the title starts on Large.
+- **Problem reports:** More kinds of problems report themselves, such as failed downloads and updates, clicks that didn't save, and trouble in YouTube and Twitch. A burst of the same server error sends one report.
+- **Phones:** Menus, dropdowns and filter panels now stay on screen. A film's **Add to library** menu and the Add page's card menus open upward near the bottom, Browse and library filters become bottom sheets, and the player's Sources and Settings fit inside the screen. The printable list scrolls sideways as a readable table instead of squeezing its columns.
+- **Browse filter:** A new **Hide watched / read** switch in Browse's Filter leaves out titles you have already watched (Completed, Rewatching or Caught up) and manga marked Completed or Caught up. It applies to shelves, search, manga and Load more, and stays on between visits.
+- **Subtitles:** On a HiAnime English dub, captions made for the dub are offered first and turn on by default; when HiAnime only returns the sub's own translation again, it isn't passed off as dub captions and no longer turns on by itself. A dub that never had its own captions no longer turns on the sub's automatically. Switching to another copy (a whole film to one of its parts, or to another source) now loads that copy's usual captions instead of leaving the previous copy's subtitle showing.
+- **Anime films in parts:** Films told in several parts (like Memories, three segments) list each part on HiAnime, AniPM, Animegg and AnimeSuge as its own labelled copy (Part 1, 2, 3; Japanese audio and the dubs each site has). The Sources menu writes **Part 1**, **Part 2** and **Part 3** on each copy (and in the player's copy bar), in part order, so the parts no longer look like repeated copies. A whole-film copy (Showbox, 7Movies, Movy, Internet Archive) is still chosen first by itself instead of starting on just Part 1, and uses a full-film subtitle instead of one segment's. Each part's captions list shows that part's own files (not the whole film's), and its revised English translation — the one the 2021 dub was made from and timed to each part — comes first and turns on by itself for every site's part, instead of the whole film's older subtitle.
+- **Player**
+  - Stream info now shows the player's own notes only. Showbox's sign-in chatter, cookie names and raw download replies are left out (they stay in problem reports), and a repeated error is said once.
+  - A copy whose picture keeps failing to decode (HEVC/x265) hands over at the same spot to a plain H.264 copy when there is one, and HEVC files are skipped on devices that can't decode them. On a phone, a copy with only another language's sound no longer moves to a 4K HDR stand-in while a plain copy is listed.
+  - Showbox's daily file links are no longer spent fetching every other quality of the episode or measuring the next episode's Showbox file ahead, so its "limit of 10 files" is far less likely.
+
+### Fixed
+
+- **Subtitles:** Switching to a film's part copy, or between parts or sources, now brings up that copy's own captions (the revised translation for that part) by itself instead of keeping the previous copy's subtitle. A whole-film copy no longer defaults to a single segment's subtitle (such as `Ep.3 Cannon Fodder`).
+- **Title pages:** The "episodes left" line no longer disappears for a moment when you pick another season.
+- **Twitch:** "Duplicate tab" no longer opens an empty tab.
+- **Downloads**
+  - Parts of two different copies can't end up in one file anymore, and a fresh link that leads to another copy starts over on that copy.
+  - "Try again" works after a download stopped near its end, and removing one that's running clears its files.
+- **Manga and anime:** Hiding them everywhere now also leaves them out of a friend's profile and catalog, public and sent lists, "watching now", person pages, the Add page's search, notifications, Wrapped, the New page and the whole catalog when every Browse section is hidden. A list whose titles are all hidden can still be shared and says why it looks empty.
+- **Sources:** AniPM's and Fanyme's copies start again when their first address refuses.
+- **Fire TV:** Updating the TV app from Settings no longer stays on “Installing…” forever. A stalled install times out and is tried through Android’s own installer session, package verification is paused only for that install and put back, and a dropped status check no longer freezes the page on “Installing…”.
+- **Mac:** Rive’s security check and lookups stay truly hidden instead of opening windows that showed the verification page and then started playing the film. The other unseen helper windows (AllAnime, Febbox) are kept hidden on macOS too, and an automatic Cloudflare check that fails to click itself now gives up quietly on macOS instead of showing its window.
+- **Phones and the iPhone app:** A blank page while Tailscale or Catalog is still coming up now retries by itself, then shows the no-connection page or the reach notice. Coming back to the app reloads it instead of leaving it white.
+- **YouTube:** Inside the iPhone app, its page opens the app's own YouTube instead of saying YouTube isn't on the iPhone yet.
+- **Phones:** Ten-star ratings and the Preview button on Settings → Personalization are easier to tap on a small screen.
+
 ## 4.19.3 — 2026-12-27 — Faster starts, better subtitle timing and sideways full screen
 
 ### Improved

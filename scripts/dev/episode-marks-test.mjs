@@ -125,8 +125,22 @@ await offlineRun({
 			await until(`document.querySelectorAll('.episodes li[data-episode]').length > 5`);
 			await wait(700);
 		};
-		const pickSeason = async (name) => {
-			await page.eval(`[...document.querySelectorAll('.episodes .chip')].find((one) => one.textContent.trim().startsWith('${name}')).click()`);
+		const pickSeason = async (name, checkLeft = false) => {
+			const leftStayed = await page.eval(`(async () => {
+				// Make the season's request take longer than the two frames, so the line is checked while it is really loading.
+				const real = window.fetch;
+				window.fetch = (input, init) => /\\/api\\/(tv\\/season|watch\\/progress)/.test(String(input))
+					? new Promise((resolve, reject) => setTimeout(() => real(input, init).then(resolve, reject), 700))
+					: real(input, init);
+				try {
+					[...document.querySelectorAll('.episodes .chip')].find((one) => one.textContent.trim().startsWith('${name}')).click();
+					await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+					return Boolean(document.querySelector('.episodes .left')?.textContent.trim());
+				} finally {
+					window.fetch = real;
+				}
+			})()`);
+			if (checkLeft) check('what is left stays while the next season loads', leftStayed === true, leftStayed);
 			await wait(1200);
 		};
 		/** A line of an episode's menu, by a right-click, or by its ⋯ button. */
@@ -150,7 +164,7 @@ await offlineRun({
 		check('up to here, by the ⋯ button', same(await ticked(), [1, 2, 3, 4]) && seen().length === 4, await ticked());
 		const shown = () => page.eval(`[...document.querySelectorAll('.progress .pick')].map((one) => parseInt(one.querySelector('.select-trigger')?.textContent.match(/\\d+/)?.[0]))`);
 		check('"up to" moves on with it, on the page too', same(reached(), [1, 4]) && same(await shown(), [1, 4]), [reached(), await shown()]);
-		await pickSeason('Season 2');
+		await pickSeason('Season 2', true);
 		await fromEpisode(3, 'Mark watched up to here');
 		check('up to here in season 2', same(await ticked(), [1, 2, 3]) && same(reached(), [2, 3]), [await ticked(), reached()]);
 		await pickSeason('Season 1');

@@ -132,6 +132,41 @@ export function warmHianimeStream(mal: number, episode: number, kind: HianimeKin
 	void hianimeStream(mal, episode, kind);
 }
 
+const dubCaptionsKnown = new Map<string, { at: number; own: boolean }>();
+
+/**
+ * Whether HiAnime's dub player has captions of its own for this episode. Its sub and dub players
+ * often hand back the very same English file (the translation made for the Japanese audio:
+ * Frieren, Memories), and some dubs give only a signs track; neither is a dub caption. Only a
+ * different, full-length track counts (Attack on Titan's dub: "[NARRATOR] ...").
+ */
+export async function hianimeHasDubCaptions(mal: number, episode: number): Promise<boolean> {
+	const key = `${mal}:${episode}`;
+	const kept = dubCaptionsKnown.get(key);
+	if (kept && Date.now() - kept.at < HOUR) return kept.own;
+	let own = false;
+	try {
+		const [sub, dub] = await Promise.all([hianimeStream(mal, episode, 'sub'), hianimeStream(mal, episode, 'dub')]);
+		const subFile = sub?.tracks?.[0]?.file ?? '';
+		const dubFile = dub?.tracks?.[0]?.file ?? '';
+		if (dubFile) {
+			const read = async (url: string) => {
+				if (!url) return '';
+				const resp = await fetch(url, { headers: HIANIME_HEADERS, signal: AbortSignal.timeout(8000) });
+				return resp.ok ? (await resp.text()).replace(/\r/g, '').trim() : '';
+			};
+			const [subText, dubText] = await Promise.all([read(subFile), read(dubFile)]);
+			const dubCues = (dubText.match(/-->/g) ?? []).length;
+			const subCues = (subText.match(/-->/g) ?? []).length;
+			own = dubCues >= 20 && (subCues < 20 || (dubText !== subText && dubCues >= subCues * 0.5));
+		}
+	} catch {
+		own = false;
+	}
+	dubCaptionsKnown.set(key, { at: Date.now(), own });
+	return own;
+}
+
 /**
  * Whether HiAnime has this MyAnimeList entry (and its dub), by asking for its first episode.
  * Kept 12 hours in the library, so an episode list asks once per season and version.
@@ -221,13 +256,16 @@ async function siteAnswers(): Promise<boolean> {
 }
 
 /** One episode's copies on HiAnime: Japanese audio (subtitles are Catalog's own) and the dub, as it has them. */
-export function hianimeCopies(mal: number, episode: number, has: { sub: boolean; dub: boolean }): FileOption[] {
+export function hianimeCopies(mal: number, episode: number, has: { sub: boolean; dub: boolean }, parts = 1): FileOption[] {
 	const list: FileOption[] = [];
+	const multi = parts > 1 ? { part: episode } : {};
 	if (has.sub) {
-		list.push({ fid: -6, quality: '1080p', name: 'HiAnime · Japanese audio', size: '', source: 'HiAnime', audio: 'Japanese', shareKey: hianimeShareKey(mal, episode, 'sub') });
+		const name = parts > 1 ? `HiAnime · Part ${episode} · Japanese audio` : 'HiAnime · Japanese audio';
+		list.push({ fid: -6, quality: '1080p', name, size: '', source: 'HiAnime', audio: 'Japanese', shareKey: hianimeShareKey(mal, episode, 'sub'), ...multi });
 	}
 	if (has.dub) {
-		list.push({ fid: -7, quality: '1080p', name: 'HiAnime · English dub', size: '', source: 'HiAnime', audio: 'English', shareKey: hianimeShareKey(mal, episode, 'dub') });
+		const name = parts > 1 ? `HiAnime · Part ${episode} · English dub` : 'HiAnime · English dub';
+		list.push({ fid: -7, quality: '1080p', name, size: '', source: 'HiAnime', audio: 'English', shareKey: hianimeShareKey(mal, episode, 'dub'), ...multi });
 	}
 	return list;
 }

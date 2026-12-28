@@ -6,6 +6,8 @@ import { addonShelves } from '$lib/server/sources/addons';
 import { comicBrowsePage, comicFilters, firstMangaForEverything } from '$lib/server/comicsBrowse';
 import { mangaMatches } from '$lib/server/mangaTitles';
 import { readSettings } from '$lib/server/settings';
+import { hiddenBrowseSections } from '$lib/browseSections';
+import { browseSeen, filterSeenManga, filterSeenMixed, filterSeenTitles, mangaIsSeen, titleIsSeen, type BrowseSeen } from '$lib/server/browseSeen';
 import type { PageServerLoad } from './$types';
 
 const CATEGORIES = ['movies', 'tv', 'anime'];
@@ -20,14 +22,22 @@ function withinTime<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
 const VALID_SORTS = ['vote_count', 'vote_average', 'popularity', 'release_date_desc', 'release_date_asc'];
 
 export const load: PageServerLoad = ({ url }) => {
+	const settings = readSettings();
+	const hideManga = settings.hideManga === '1';
+	const hideAnime = settings.hideAnime === '1';
+	const hideWatched = settings.browseHideWatched === '1';
+	const seen = hideWatched ? browseSeen() : null;
+	// (`hiddenBrowse`, what was hidden by choice, comes with the layout: the tabs' menu saves that one.)
+	const notShown = hiddenBrowseSections((settings.hiddenBrowse ?? '').split(',').filter(Boolean), hideManga, hideAnime);
+	const askedCat = url.searchParams.get('cat') ?? '';
+	const cat = (notShown as readonly string[]).includes(askedCat) ? '' : askedCat;
 	const q = (url.searchParams.get('q') ?? '').trim();
-	const cat = url.searchParams.get('cat') ?? '';
 	const isActors = cat === 'actors';
 	const isComics = cat === 'comics';
 	const comics = isComics ? comicFilters(url) : null;
 	// Silently warm MangaDex Trending & All-time popular page 1 in the background so switching to
 	// Manga & Webtoons (or changing sort) hits the 15-minute server cache immediately.
-	if (!q) {
+	if (!q && !hideManga) {
 		const adultNow = browseShowsAdult();
 		void comicBrowsePage({ query: '', genre: '', genres: [], excludeGenres: [], tags: [], excludeTags: [], kind: '', status: '', yearFrom: 0, yearTo: 0, sort: '', page: 1, adult: adultNow }).catch(() => {});
 		void comicBrowsePage({ query: '', genre: '', genres: [], excludeGenres: [], tags: [], excludeTags: [], kind: '', status: '', yearFrom: 0, yearTo: 0, sort: 'popular', page: 1, adult: adultNow }).catch(() => {});
@@ -61,15 +71,19 @@ export const load: PageServerLoad = ({ url }) => {
 
 	return {
 		q, cat: isComics || isActors ? cat : category, mode, yearFrom: yearFrom ?? null, yearTo: yearTo ?? null,
-		sort: sort ?? null, actorRole, actorSort, actorLang, genre: genre ?? null, genres, excludeGenres, tmdbEnabled: hasTmdbKey(), adult: browseShowsAdult(), allowAdultFilter: readSettings().allowAdultFilter === '1', browseHeadingStyle: readSettings().browseHeadingStyle || 'neon', browseHeadingColor: readSettings().browseHeadingColor || 'accent', groupFilms: browseGroupsFilms(),
-		content: comics ? comicsFor(comics) : isActors ? peopleFor(q, actorRole, actorSort, actorLang) : titlesFor(q, category, mode, region, filters),
+		sort: sort ?? null, actorRole, actorSort, actorLang, genre: genre ?? null, genres, excludeGenres, tmdbEnabled: hasTmdbKey(), adult: browseShowsAdult(), allowAdultFilter: settings.allowAdultFilter === '1', browseHeadingStyle: settings.browseHeadingStyle || 'neon', browseHeadingColor: settings.browseHeadingColor || 'accent', groupFilms: browseGroupsFilms(),
+		notShown, hideManga, hideAnime, hideWatched,
+		content: comics ? comicsFor(comics, seen) : isActors ? peopleFor(q, actorRole, actorSort, actorLang) : titlesFor(q, category, mode, region, filters, hideManga, hideAnime, seen),
 		comics
 	};
 };
 
-async function comicsFor(filters: ReturnType<typeof comicFilters>) {
+async function comicsFor(filters: ReturnType<typeof comicFilters>, seen: BrowseSeen | null) {
 	const page = await comicBrowsePage(filters);
-	return { kind: 'comics' as const, shelf: page ? { ...page, key: 'comics', label: '' } : null };
+	return {
+		kind: 'comics' as const,
+		shelf: page ? { ...page, results: filterSeenManga(page.results, seen), key: 'comics', label: '' } : null
+	};
 }
 
 async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending' | 'popular', lang: string) {
@@ -106,28 +120,50 @@ async function peopleFor(q: string, role: PersonRoleFilter | '', sort: 'trending
 	return { kind: 'people' as const, people, trending };
 }
 
-async function titlesFor(q: string, category: string, mode: BrowseMode, region: string, filters?: BrowseFilters) {
+async function titlesFor(q: string, category: string, mode: BrowseMode, region: string, filters?: BrowseFilters, hideManga = false, hideAnime = false, seen: BrowseSeen | null = null) {
 	const { title, year } = parseTitle(q);
 
 	// Everything has manga in it too: the best known from the list Catalog comes with, so no search waits
 	// for a manga site (each one did, 4.15.0 to 4.16.0). The page adds the rarer ones once you've stopped typing.
-	const [found, manga] = q
+	const [foundAll, mangaRaw] = q
 		? await Promise.all([
 			withinTime(searchAll(title, { year, limit: 60, fuzzy: true }), 15_000, []),
-			category ? [] : mangaMatches(title, { adult: browseShowsAdult() }).catch(() => [])
+			category || hideManga ? [] : mangaMatches(title, { adult: browseShowsAdult() }).catch(() => [])
 		])
 		: [[], []];
-	const results = category ? found.filter((one) => one.categorySlug === category) : withManga(found, manga, title, year);
+	const manga = seen ? mangaRaw.filter(({ card }) => !mangaIsSeen(seen, card)) : mangaRaw;
+	const found = (hideAnime ? foundAll.filter((one) => one.categorySlug !== 'anime') : foundAll)
+		.filter((one) => !seen || !titleIsSeen(seen, one));
+	const results = category ? found.filter((one) => one.categorySlug === category) : hideManga ? found : withManga(found, manga, title, year);
 
 	// Rows from Stremio addons' lists come after TMDB's (sources/addons.ts), when nothing narrows
 	// the page (their lists can't be filtered by year or genre) and the tab is one they have.
 	const addonRows = !q && !filters && category !== 'anime' ? addonShelves(category as '' | 'movies' | 'tv') : Promise.resolve([]);
-	const [tmdbShelves, mangaRow, fromAddons] = await Promise.all([
+	const [tmdbShelvesAll, mangaRowRaw, fromAddons] = await Promise.all([
 		q ? [] : withinTime(browseShelves(category || undefined, mode, region, filters), 15_000, []),
-		q || category ? null : withinTime(firstMangaForEverything(mode, filters).catch(() => null), 3_000, null),
+		q || category || hideManga ? null : withinTime(firstMangaForEverything(mode, filters).catch(() => null), 3_000, null),
 		withinTime(addonRows, 15_000, [])
 	]);
-	const shelves = [...tmdbShelves, ...(mangaRow?.results.length ? [{ ...mangaRow, key: 'manga', label: '' }] : []), ...fromAddons];
+	const keepIfMore = <T extends { results: unknown[] }>(shelf: T, hadAny: boolean): T & { next?: boolean } => {
+		const kept: T & { next?: boolean } = { ...shelf };
+		if (!shelf.results.length && hadAny && seen) kept.next = true;
+		return kept;
+	};
+	const tmdbShelves = (hideAnime ? tmdbShelvesAll.filter((shelf) => shelf.key !== 'anime') : tmdbShelvesAll)
+		.map((shelf) => keepIfMore({ ...shelf, results: filterSeenTitles(shelf.results, seen) }, shelf.results.length > 0))
+		.filter((shelf) => shelf.results.length || shelf.next);
+	const mangaRow = mangaRowRaw ? { ...mangaRowRaw, results: filterSeenManga(mangaRowRaw.results, seen) } : null;
+	const visibleAddonShelves = fromAddons
+		.map((shelf) => {
+			const base = hideAnime ? shelf.results.filter((item) => item.categorySlug !== 'anime') : shelf.results;
+			return keepIfMore({ ...shelf, results: filterSeenTitles(base, seen) }, base.length > 0);
+		})
+		.filter((shelf) => shelf.results.length || shelf.next);
+	const shelves = [
+		...tmdbShelves,
+		...(!hideManga && mangaRow && (mangaRow.results.length || mangaRow.next) ? [{ ...mangaRow, key: 'manga', label: '' }] : []),
+		...visibleAddonShelves
+	];
 
-	return { kind: 'titles' as const, results, shelves };
+	return { kind: 'titles' as const, results: filterSeenMixed(results, seen), shelves };
 }

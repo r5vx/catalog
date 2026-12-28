@@ -1,6 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { continueWatchingList, plannedTitles } from '$lib/server/db/queries';
+import { visibleContinueWatching } from '$lib/server/continueWatching';
 import { listDownloads } from '$lib/server/downloads';
+import { contentVisibility } from '$lib/server/contentVisibility';
 import type { RequestHandler } from './$types';
 
 /**
@@ -9,6 +11,7 @@ import type { RequestHandler } from './$types';
  * title once, none already downloaded.
  */
 export const GET: RequestHandler = async () => {
+	const visibility = contentVisibility();
 	const have = new Set(listDownloads().map((d) => d.title.toLowerCase()));
 	const seen = new Set<string>();
 	const out: { title: string; type: 'movie' | 'tv'; year: string; poster: string | null; why: string }[] = [];
@@ -18,7 +21,9 @@ export const GET: RequestHandler = async () => {
 		seen.add(key);
 		out.push(item);
 	};
-	for (const item of continueWatchingList()) {
+	// (The plain list: this only offers titles, and the poster repairs could hold it up a second
+	// and a half when there is nothing to hide.)
+	for (const item of await visibleContinueWatching(continueWatchingList(), visibility.hideAnime)) {
 		if (item.type !== 'movie' && item.type !== 'tv') continue;
 		if (item.href) continue;
 		const title = item.title.replace(/ \(\d{4}\)$/, '');
@@ -30,7 +35,7 @@ export const GET: RequestHandler = async () => {
 			why: item.type === 'tv' ? `Watching · S${item.season}E${item.episode}` : 'Part-way through'
 		});
 	}
-	for (const item of plannedTitles(24)) {
+	for (const item of plannedTitles(24, visibility.hideAnime)) {
 		add({ title: item.title, type: item.type, year: item.year ? String(item.year) : '', poster: item.poster, why: 'Want to watch' });
 	}
 	return json({ suggestions: out });

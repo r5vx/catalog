@@ -80,10 +80,16 @@
 		return inviteWaitLeft(friendId) > 0;
 	};
 
+	/** Hidden manga watching counts as no watching at all, for grouping and sorting too (the server hides anime). */
+	const visibleFriends = $derived(
+		page.data.hideManga
+			? friends.map((friend) => (friend.watching?.type === 'manga' ? { ...friend, watching: null } : friend))
+			: friends
+	);
 	/** Watching now first, then everyone else, by name. */
 	// Watching first, then the ones around (online, away, do not disturb), then the rest.
 	const around = (f: Friend) => (f.watching ? 2 : f.state && f.state !== 'offline' ? 1 : 0);
-	const ordered = $derived([...friends].sort((a, b) => around(b) - around(a) || a.name.localeCompare(b.name)));
+	const ordered = $derived([...visibleFriends].sort((a, b) => around(b) - around(a) || a.name.localeCompare(b.name)));
 	const online = $derived(ordered.filter((f) => around(f)));
 	/** Two groups when there are friends in both; a heading over one group says nothing new. */
 	const groups = $derived(

@@ -17,10 +17,10 @@
 	} = $props();
 
 	/** How big the backdrop is, and whether names are drawn as their logo: the same on every title's page, and changed from the header's right-click menu. */
-	let backdropSize = $derived<string>(page.data.titleBackdropSize ?? 'medium');
+	let backdropSize = $derived<string>(page.data.titleBackdropSize ?? 'large');
 	let logos = $derived<boolean>(page.data.homeLogos !== false);
 	async function change(what: { titleBackdropSize: string } | { homeLogos: boolean }) {
-		if (!(await saveAndShow('/api/tabs', what))) [backdropSize, logos] = [page.data.titleBackdropSize ?? 'medium', page.data.homeLogos !== false];
+		if (!(await saveAndShow('/api/tabs', what))) [backdropSize, logos] = [page.data.titleBackdropSize ?? 'large', page.data.homeLogos !== false];
 	}
 	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
 	function openMenu(event: MouseEvent) {

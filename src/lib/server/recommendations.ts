@@ -33,6 +33,7 @@ import { getOrderCache, saveOrderCache } from './db/queries';
 import { libraryFinder } from './ownTitle';
 import { currentProfile, MAIN_PROFILE } from './profile';
 import { sameShowByName } from './metadata/franchise';
+import { contentVisibility } from './contentVisibility';
 
 export type Suggestion = {
 	source: 'tmdb' | 'anilist';
@@ -51,6 +52,8 @@ export type Suggestion = {
 	entryId?: number;
 	/** A looser match, shown only after "Show more". */
 	more?: boolean;
+	/** Japanese and animated (or from AniList): hidden when Hide anime everywhere is on. */
+	anime?: boolean;
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -352,6 +355,7 @@ async function forTmdb(type: 'movie' | 'tv', id: number): Promise<Suggestion[]> 
 			year: p.year,
 			posterUrl: p.poster,
 			kind: type === 'movie' ? 'Movie' : 'TV',
+			anime: p.language === 'ja' && p.genres.includes(ANIMATION),
 			...(score >= 10 ? { why: 'Same series' } : maker ? { why: type === 'movie' ? 'Same director' : 'Same creator' } : {}),
 			...(more ? { more: true } : {})
 		}))
@@ -411,7 +415,8 @@ async function forAnime(by: { id?: number; search?: string }): Promise<Suggestio
 			title: m.title.english || m.title.romaji || '',
 			year: m.startDate?.year ?? null,
 			posterUrl: m.coverImage?.large ?? null,
-			kind: FORMAT[m.format ?? ''] ?? 'Anime'
+			kind: FORMAT[m.format ?? ''] ?? 'Anime',
+			anime: true
 		}));
 }
 
@@ -460,8 +465,12 @@ export function startMoreLikeThis(source: string, sourceId: string, title = ''):
  * 'anilist' '21'); `title` helps an anime listed under TMDB be found on AniList.
  */
 export async function moreLikeThis(source: string, sourceId: string, title = ''): Promise<Suggestion[]> {
+	// ("Hide anime everywhere" is applied below; recs6 also carries whether each TMDB suggestion is anime.)
+	if (contentVisibility().hideAnime) {
+		if (source === 'anilist') return [];
+	}
 	// (recs5 since 2026-12-06: source-material tags no longer count and ecchi is left out.)
-	const key = `recs5|${source}|${sourceId}`;
+	const key = `recs6|${source}|${sourceId}`;
 	const kept = getOrderCache(key);
 	const life = (kept?.value as { stopgap?: boolean } | undefined)?.stopgap ? 60 * 60_000 : 30 * DAY;
 	// Kept a month: what's like a title hardly changes, and whether each is watched is looked
@@ -486,6 +495,8 @@ export async function moreLikeThis(source: string, sourceId: string, title = '')
 		list = await work;
 	}
 
+	const hideAnime = contentVisibility().hideAnime;
+	if (hideAnime) list = (list ?? []).filter((s) => !s.anime && s.source !== 'anilist');
 	const seen = new Set<string>();
 	const find = libraryFinder();
 	return (list ?? [])

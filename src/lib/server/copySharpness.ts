@@ -291,7 +291,9 @@ export async function measureAhead(files: Copy[], share = '', sampled = new Set<
 	const queue = files.flatMap((file) => {
 		const key = movieCopyKey(file);
 		const shareKey = file.shareKey ?? share;
-		if (!file.fid || !shareKey || file.pendingLink || file.hevc || sampled.has(key)) return [];
+		// Showbox's files aren't measured here: each link is one of Febbox's few downloads a day on
+		// that account (its "limit of 10 files", report #353). They're measured as they play.
+		if (!file.fid || !shareKey || file.pendingLink || file.hevc || !file.source || sampled.has(key)) return [];
 		sampled.add(key);
 		return keptSharpness([key])[key] ? [] : [{ key, shareKey, fid: file.fid }];
 	});

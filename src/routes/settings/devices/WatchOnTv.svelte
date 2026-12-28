@@ -57,6 +57,7 @@
 	}
 
 	const copier = new Copier();
+	const codeCopier = new Copier();
 
 	let showSteps = $state(false);
 	let fixingNetwork = $state(false);
@@ -151,9 +152,21 @@
 					<p class="muted">Install or update the Fire TV app from this computer.</p>
 				</div>
 			</div>
+			<div class="downloader-box">
+				<div class="downloader-head">
+					<span class="kicker">Downloader code</span>
+					<p class="muted">On the Fire TV, open Downloader and type this code.</p>
+				</div>
+				<div class="downloader-row">
+					<strong class="downloader-code tabular" data-no-translate>{FIRE_TV_CODE}</strong>
+					<button type="button" class="btn copy-code" onclick={() => codeCopier.copy(FIRE_TV_CODE)}>
+						{codeCopier.done ? 'Copied' : 'Copy code'}
+					</button>
+				</div>
+			</div>
 			<FireTvInstall />
 			<button type="button" class="link" aria-expanded={showSteps} onclick={() => (showSteps = !showSteps)}>
-				{showSteps ? 'Hide' : 'Use Downloader instead'}
+				{showSteps ? 'Hide steps' : 'How to use Downloader'}
 			</button>
 			{#if showSteps}
 				<ol class="steps">
@@ -373,6 +386,48 @@
 	.logo :global(svg) {
 		width: 22px;
 		height: 22px;
+	}
+
+	.downloader-box {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px 18px;
+		padding: 14px 16px;
+		border-radius: 14px;
+		border: 1px solid var(--rule);
+		background: var(--sunk);
+	}
+
+	.downloader-head {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.downloader-head .muted {
+		font-size: var(--text-sm);
+	}
+
+	.downloader-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+
+	.downloader-code {
+		font-family: var(--mono);
+		font-size: clamp(1.45rem, 4vw, 1.9rem);
+		font-weight: 700;
+		letter-spacing: 0.09em;
+		line-height: 1;
+	}
+
+	.copy-code {
+		min-height: 40px;
 	}
 
 	.steps {

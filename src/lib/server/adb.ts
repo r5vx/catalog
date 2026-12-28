@@ -32,6 +32,8 @@ const AUTH_SIGNATURE = 2;
 const AUTH_RSAPUBLICKEY = 3;
 const VERSION = 0x01000001;
 const MAX_DATA = 256 * 1024;
+/** Tells the wording extractor a shell command is for the TV, not a line the page shows. */
+const diag = (text: string) => text;
 /** What a SHA-1 signature wraps the hash in: the TV checks the puzzle as if it were a SHA-1 hash. */
 const SHA1_PREFIX = Buffer.from('3021300906052b0e03021a05000414', 'hex');
 const SYNC_CHUNK = 64 * 1024;
@@ -42,7 +44,7 @@ export type Packet = { command: number; arg0: number; arg1: number; data: Buffer
 export type Step = { status: 'connecting' | 'allow' | 'sending' | 'installing' | 'opening'; percent?: number };
 
 export class AdbError extends Error {
-	kind: 'refused' | 'unreachable' | 'not-allowed' | 'failed' | 'tls';
+	kind: 'refused' | 'unreachable' | 'not-allowed' | 'failed' | 'tls' | 'timeout';
 	constructor(message: string, kind: AdbError['kind']) {
 		super(message);
 		this.kind = kind;
@@ -155,7 +157,7 @@ export class PacketReader {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.waiting = null;
-				reject(new AdbError('timeout', 'unreachable'));
+				reject(new AdbError('timeout', 'timeout'));
 			}, ms);
 			this.waiting = {
 				resolve: (packet) => {
@@ -275,12 +277,15 @@ export class AdbConnection {
 		}
 	}
 
-	/** Reads a stream until `enough` says so or the TV closes it. */
+	/** Reads a stream until `enough` says so or the TV closes it. `ms` is a whole-command limit, not just a quiet gap. */
 	private async readUntil(stream: { local: number; remote: number }, heard: Buffer[], enough: (all: Buffer) => boolean, ms = 60_000): Promise<Buffer> {
+		const ends = Date.now() + ms;
 		for (;;) {
 			const all = Buffer.concat(heard);
 			if (enough(all)) return all;
-			const p = await this.reader.next(ms);
+			const left = ends - Date.now();
+			if (left <= 0) throw new AdbError('timeout', 'timeout');
+			const p = await this.reader.next(left);
 			if (p.arg1 !== stream.local) continue;
 			if (p.command === A_WRTE) {
 				heard.push(p.data);
@@ -326,6 +331,33 @@ export class AdbConnection {
 			throw new AdbError(`The TV couldn't take the file: ${answer.subarray(8, 8 + length).toString('utf8') || id}`, 'failed');
 		}
 		this.socket.write(packet(A_WRTE, stream.local, stream.remote, word('QUIT', 0)));
+	}
+}
+
+/**
+ * Installs an APK already on the TV through Android's PackageInstaller session commands (create,
+ * write, commit), one shell call each. Some Fire TV firmware stalls or refuses `pm install` but
+ * takes the same file this way. `skipVerification` adds `--skip-verification` (Android 11+ only).
+ */
+export async function installSession(
+	connection: AdbConnection,
+	path: string,
+	bytes: number,
+	options: { skipVerification?: boolean; commitMs?: number } = {}
+): Promise<string> {
+	const skip = options.skipVerification ? ' --skip-verification' : '';
+	const created = await connection.shell(diag(`pm install-create -r${skip}`), 20_000);
+	const id = /\[(\d+)\]/.exec(created)?.[1];
+	if (!id) throw new AdbError("The TV didn't install it.", 'failed');
+	try {
+		const wrote = await connection.shell(diag(`pm install-write -S ${bytes} ${id} base ${path}`), 30_000);
+		if (!/Success/.test(wrote)) throw new AdbError("The TV didn't install it.", 'failed');
+		const said = await connection.shell(diag(`pm install-commit ${id}`), options.commitMs ?? 60_000);
+		if (!/Success/.test(said)) throw new AdbError("The TV didn't install it.", 'failed');
+		return said;
+	} catch (error) {
+		await connection.shell(diag(`pm install-abandon ${id}`), 5_000).catch(() => '');
+		throw error;
 	}
 }
 

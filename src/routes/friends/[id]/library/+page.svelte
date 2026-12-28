@@ -86,7 +86,7 @@
 		<button type="button" role="tab" aria-selected={kind === ''} class:on={kind === ''} onclick={() => (kind = '')}>{t('All')}</button>
 		<button type="button" role="tab" aria-selected={kind === 'movie'} class:on={kind === 'movie'} onclick={() => (kind = 'movie')}>{t('Movies')}</button>
 		<button type="button" role="tab" aria-selected={kind === 'tv'} class:on={kind === 'tv'} onclick={() => (kind = 'tv')}>{t('Shows')}</button>
-		<button type="button" role="tab" aria-selected={kind === 'anime'} class:on={kind === 'anime'} onclick={() => (kind = 'anime')}>{t('Anime')}</button>
+		{#if !page.data.hideAnime}<button type="button" role="tab" aria-selected={kind === 'anime'} class:on={kind === 'anime'} onclick={() => (kind = 'anime')}>{t('Anime')}</button>{/if}
 	</div>
 	{#if statuses}
 		<SelectMenu

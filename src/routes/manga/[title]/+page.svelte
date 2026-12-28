@@ -22,6 +22,7 @@
 	import WholeMangaDownload from '$lib/WholeMangaDownload.svelte';
 	import { wholeManga } from '$lib/wholeManga.svelte';
 	import { copyText } from '$lib/copyText.svelte';
+	import { fitOnScreen } from '$lib/fitOnScreen';
 
 	const SOURCE_DOMAINS: Record<MangaSource, string> = {
 		weebcentral: 'https://weebcentral.com',
@@ -66,6 +67,42 @@
 	let inLibrary = $state(false);
 	let libraryBusy = $state(false);
 	let libraryMenu = $state(false);
+	let libraryEl: HTMLDetailsElement | undefined = $state();
+	let choicesEl: HTMLDivElement | undefined = $state();
+	let libraryMenuUp = $state(false);
+	let libraryMenuRight = $state(false);
+	// Keep the status menu on screen (opens upwards near the bottom, and closes on a tap outside).
+	$effect(() => {
+		if (!libraryMenu) {
+			libraryMenuUp = libraryMenuRight = false;
+			return;
+		}
+		const onDown = (event: PointerEvent) => {
+			if (libraryEl && !libraryEl.contains(event.target as Node)) libraryMenu = false;
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape') return;
+			libraryMenu = false;
+			(libraryEl?.querySelector('summary') as HTMLElement | null)?.focus();
+		};
+		window.addEventListener('pointerdown', onDown, true);
+		window.addEventListener('keydown', onKey);
+		void tick().then(() => {
+			if (!libraryMenu || !choicesEl || !libraryEl) return;
+			libraryMenuUp = libraryMenuRight = false;
+			const box = choicesEl.getBoundingClientRect();
+			const button = libraryEl.querySelector('summary')?.getBoundingClientRect();
+			if (!button) return;
+			libraryMenuUp = box.bottom > window.innerHeight - 8 && button.top > Math.min(box.height, window.innerHeight - 24) + 12;
+			libraryMenuRight = button.left + box.width > window.innerWidth - 8;
+			const room = libraryMenuUp ? button.top - 14 : window.innerHeight - button.bottom - 14;
+			choicesEl.style.maxHeight = `${Math.max(100, Math.min(320, room))}px`;
+		});
+		return () => {
+			window.removeEventListener('pointerdown', onDown, true);
+			window.removeEventListener('keydown', onKey);
+		};
+	});
 	/** The status picked for it (Reading, Completed…); null: none picked. */
 	let libraryStatus = $state<string | null>(null);
 	$effect(() => {
@@ -503,7 +540,7 @@
 								<span class="caret" aria-hidden="true"><Caret /></span>
 							</button>
 							{#if panel === 'pick'}
-								<div class="picker-panel" role="dialog" aria-label="Pick a chapter">
+								<div class="picker-panel" role="dialog" aria-label="Pick a chapter" use:fitOnScreen={0.62}>
 									<input
 										bind:this={pickerInput}
 										bind:value={pickerQuery}
@@ -549,7 +586,7 @@
 								<span>Read up to</span>
 							</button>
 							{#if panel === 'upTo'}
-								<form class="picker-panel upto-panel" aria-label="Read up to a chapter"
+								<form class="picker-panel upto-panel" aria-label="Read up to a chapter" use:fitOnScreen={0.62}
 									onsubmit={(event) => { event.preventDefault(); void readUpTo(detail, Number(upToValue), null); }}>
 									<label>
 										<span>Chapter</span>
@@ -566,7 +603,7 @@
 								{#if wholeManga.busy && wholeManga.title === data.title}<span>{wholeManga.done} of {wholeManga.total}</span>{:else}<span>Download all</span>{/if}
 							</button>
 							{#if panel === 'all'}
-								<div class="picker-panel" role="dialog" aria-label="Download all chapters">
+								<div class="picker-panel" role="dialog" aria-label="Download all chapters" use:fitOnScreen={0.62}>
 									<WholeMangaDownload manga={{ title: data.title, year: data.year, edition: data.edition, metaId: data.metaId, source, chapters: detail.chapters.map(({ id, label }) => ({ id, label })) }} />
 								</div>
 							{/if}
@@ -771,12 +808,12 @@
 					{/if}
 				{/await}
 			{/if}
-			<details class="library-menu" bind:open={libraryMenu}>
+			<details class="library-menu" bind:this={libraryEl} bind:open={libraryMenu}>
 				<summary class="btn action-chip anime-link" class:is-hidden={inLibrary}>
 					{#if inLibrary}<Icon name="check" size="1em" /> <span>{shownStatus(item)}</span>{:else}<Icon name="plus" size={15} /> <span>Add to library</span>{/if}
 					<span class="caret" aria-hidden="true"><Caret /></span>
 				</summary>
-				<div class="choices" aria-label="Library status">
+				<div class="choices" class:up={libraryMenuUp} class:right={libraryMenuRight} bind:this={choicesEl} aria-label="Library status">
 					{#each MANGA_STATUSES as option (option.value)}
 						<button type="button" class:on={inLibrary && libraryStatus === option.value} disabled={libraryBusy} onclick={() => setLibraryStatus(option.value, item, cover)}>{option.label}</button>
 					{/each}
@@ -1369,7 +1406,9 @@
 	.library-menu summary { list-style: none; cursor: pointer; }
 	.library-menu summary::-webkit-details-marker { display: none; }
 	.library-menu .caret { font-size: 0.7em; opacity: 0.7; margin-left: 2px; }
-	.choices { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 11rem; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--rule-firm); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+	.choices { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 11rem; max-height: min(320px, calc(100dvh - 24px)); overflow-y: auto; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--rule-firm); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+	.choices.up { top: auto; bottom: calc(100% + 6px); }
+	.choices.right { left: auto; right: 0; }
 	.choices button { text-align: left; padding: 8px 12px; border-radius: 8px; color: inherit; font: inherit; font-size: var(--text-sm); background: none; border: 0; cursor: pointer; }
 	.choices button:hover, .choices button:focus-visible { background: var(--accent-bg); color: var(--accent); }
 	.choices button.on { color: var(--accent); font-weight: 600; }

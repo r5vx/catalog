@@ -5,6 +5,7 @@ import { safeBack } from '$lib/back';
 import { searchKey } from '$lib/searchKey';
 import { showKey, titleFinder } from '$lib/titleFinder';
 import { error } from '@sveltejs/kit';
+import { contentVisibility } from '$lib/server/contentVisibility';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -62,8 +63,9 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		job?: string | null;
 		jobs?: string[];
 	};
+	const hideAnime = contentVisibility().hideAnime;
 	const collapsedMap = new Map<string, KnownCredit>();
-	for (const credit of rawKnownFor as KnownCredit[]) {
+	for (const credit of (rawKnownFor as KnownCredit[]).filter((one) => !(hideAnime && (one.source === 'anilist' || one.categorySlug === 'anime')))) {
 		const isAnime = credit.source === 'anilist' || credit.categorySlug === 'anime';
 		const key = isAnime ? `anime:${showKey(credit.title) || searchKey(credit.title)}` : `${credit.source}:${credit.sourceId}`;
 		const prev = collapsedMap.get(key);
@@ -93,11 +95,13 @@ export const load: PageServerLoad = async ({ params, url }) => {
 
 	// What the library has of theirs: the titles whose cast lists them, and the ones their own credits name (a small
 	// part isn't in the cast kept here, and a director or composer never is).
-	const yours: (ReturnType<typeof entriesWithPerson>[number] & { job?: string | null })[] = resolved.id ? entriesWithPerson(resolved.id) : [];
+	const yours: (ReturnType<typeof entriesWithPerson>[number] & { job?: string | null })[] = (resolved.id ? entriesWithPerson(resolved.id) : [])
+		.filter((entry) => !(hideAnime && entry.categorySlug === 'anime'));
 	const has = new Set(yours.map((entry) => entry.id));
 	const inLibrary = titleFinder(libraryTitles(), true);
 	const knownFor = [...collapsedMap.values()].filter((credit) => {
 		const mine = inLibrary(credit);
+		if (mine && hideAnime && mine.categorySlug === 'anime') return false;
 		if (mine && !has.has(mine.id)) {
 			has.add(mine.id);
 			const { source: _site, sourceId: _number, ...entry } = mine;

@@ -30,7 +30,9 @@ title.run('movie:808', 'Shrek', 2001, 'movies', `${year}-11-08 02:00:00`);
 title.run('movie:101299', 'The Hunger Games: Catching Fire', 2013, 'movies', `${year}-11-02 03:10:00`);
 title.run('tv:87108', 'Chernobyl', 2019, 'tv', `${year}-12-01 05:00:00`);
 const place = db.prepare(`INSERT INTO watch_progress (profile, title, type, season, episode, "current_time", duration, updated_at, tmdb_id, release_year) VALUES (901, 'Chernobyl', 'tv', 1, ?, 3900, 3960, ?, 87108, '2019')`);
-for (let e = 1; e <= 5; e++) place.run(e, `${year}-11-${20 + e} 0${e}:10:00`);
+// Three episodes on one day (a binge), across three different days (kept coming back).
+const when = [`${year}-11-20 12:10:00`, `${year}-11-21 12:10:00`, `${year}-11-21 13:10:00`, `${year}-11-21 14:10:00`, `${year}-11-25 12:10:00`];
+for (let e = 1; e <= 5; e++) place.run(e, when[e - 1]);
 db.close();
 
 let passed = 0;
@@ -103,7 +105,7 @@ await offlineRun({
 		await page.drag(900, 700, 500);
 		await wait(500);
 		check('a swipe goes on', (await at()) === 'count', await at());
-		await press('ArrowRight', 14);
+		for (let i = 0; i < 24 && (await at()) !== 'end'; i++) await press('ArrowRight');
 		await wait(2500);
 		check('ends on the summary', (await at()) === 'end', await at());
 		// (toDataURL throws when a picture from another site locked the canvas.)
@@ -131,6 +133,17 @@ await offlineRun({
 			const shown = await page.eval(`document.querySelector('.wrapped').innerText`);
 			check(`${name}: ${text === name ? 'their own' : 'too little to show'}`, shown.includes(text), shown.slice(0, 80));
 		}
+		// Ann's whole evening (three episodes, back to back) and three-day return show on their own slides.
+		await page.cookie('catalog_profile', '901', base);
+		await page.nav(`${base}/wrapped?year=${year}`);
+		await there('.wrapped .slide');
+		for (let i = 0; i < 20 && (await at()) !== 'session'; i++) await press('ArrowRight');
+		const sitting = await page.eval(`({ text: document.querySelector('.slide.is-session')?.innerText ?? '', year: document.querySelector('.year-tag')?.innerText ?? '' })`);
+		check('Ann: a longest-sitting slide, clearly for the year', (await at()) === 'session' && /Chernobyl/.test(sitting.text) && sitting.year === `${year} Wrapped`, sitting);
+		for (let i = 0; i < 20 && (await at()) !== 'comfort'; i++) await press('ArrowRight');
+		check('Ann: a kept-coming-back slide', (await at()) === 'comfort' && /Chernobyl/.test(await page.eval(`document.querySelector('.slide.is-comfort')?.innerText ?? ''`)), await at());
+		for (let i = 0; i < 20 && (await at()) !== 'persona'; i++) await press('ArrowRight');
+		check('Ann: a viewing personality slide', (await at()) === 'persona' && (await page.eval(`document.querySelectorAll('.slide.is-persona .persona li').length`)) === 3, await at());
 		check('no errors on any page', !page.problems.length, page.problems.slice(0, 2).join(' | '));
 	}
 });

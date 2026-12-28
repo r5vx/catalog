@@ -4,6 +4,7 @@
  * back what it had already changed. A title taken out of the library has its Undo on that line.
  */
 import { invalidateAll } from '$app/navigation';
+import { sendProblemReport } from '$lib/problemReport';
 
 type Notice = { problem: string } | { removed: string; undo: string; back?: () => void };
 export const notice = $state<{ last: Notice | null }>({ last: null });
@@ -25,7 +26,11 @@ export async function save<T = Record<string, unknown>>(path: string, change: ob
 	}).catch(() => null);
 	const answer = response?.ok ? await response.json().catch(() => ({})) : null;
 	const worked = answer && answer.type !== 'failure' && answer.type !== 'error';
-	if (!worked) notice.last = { problem: response ? problem : "Catalog didn't answer. Try again." };
+	if (!worked) {
+		notice.last = { problem: response ? problem : "Catalog didn't answer. Try again." };
+		// (Not no answer at all, which couldn't be told either; not one refused on purpose; and a 5xx the computer reports itself.)
+		if (response && response.status < 500 && ![401, 403, 409, 429].includes(response.status)) sendProblemReport(`A click didn't work: ${path.split(/[?#]/)[0].replace(/\d{2,}/g, '#')}`, { error: problem, status: response.status, method });
+	}
 	else if (notice.last && 'problem' in notice.last) notice.last = null;
 	return worked ? answer : null;
 }

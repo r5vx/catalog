@@ -6,9 +6,11 @@ import { mangaChapterTitles, mangaFranchise, mangaHeroArt, mangaMetadata } from 
 import { mangaLibraryStatus, mangaProgress } from '$lib/server/mangaProgress';
 import { isHiddenFromFriends, onlineSwitches } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
+import { readSettings } from '$lib/server/settings';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
+	if (readSettings().hideManga === '1') redirect(307, '/browse');
 	setHeaders({ 'cache-control': 'private, no-store' });
 	const title = params.title;
 	if (!title.trim() || title.length > 180) error(400, 'Invalid manga title');

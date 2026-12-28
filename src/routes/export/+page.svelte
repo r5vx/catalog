@@ -193,6 +193,10 @@
 	@media screen and (max-width: 560px) {
 		section {
 			overflow-x: auto;
+			-webkit-overflow-scrolling: touch;
+		}
+		table {
+			min-width: 560px;
 		}
 
 		th:first-child,

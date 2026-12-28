@@ -15,7 +15,7 @@ const within = <T>(work: Promise<T>, ms: number, fallback: T) =>
  * This week (src/lib/server/thisWeek.ts). Every list comes in on its own as it's ready (streamed),
  * so the page opens at once; lists are kept for hours, so mostly they're there straight away.
  */
-export async function loadThisWeek(tv = false) {
+export async function loadThisWeek(tv = false, options: { hideAnime?: boolean } = {}) {
 	const owned = existingSourceKeysWithIds();
 	const library = tvLibrary();
 	const tmdbReady = hasTmdbKey();
@@ -28,7 +28,7 @@ export async function loadThisWeek(tv = false) {
 		|| (!watched.has(item.key) && !watched.has(titleKey(item.title, item.year)) && !played.names.has(item.title.trim().toLowerCase()))) ?? null;
 	// One in the library opens its entry ("tmdb:movie:123", "anilist:456").
 	const mark = (items: WeekItem[] | null) =>
-		(items ?? []).map((i) => {
+		(items ?? []).filter((i) => !options.hideAnime || i.anime !== true).map((i) => {
 			const [source, ...parts] = i.key.split(':');
 			const sourceId = source === 'anilist' ? parts[0] : parts.slice(0, 2).join(':');
 			const id = ownedId(owned, { source, sourceId, title: i.title, year: i.year });
@@ -39,24 +39,26 @@ export async function loadThisWeek(tv = false) {
 		const items = await within(work, 15_000, null);
 		return { items: mark(items), failed: items === null };
 	};
-	const anime = within<WeekList | null>(animeThisWeek(), 15_000, null).then((result) => ({
-		items: mark(result?.items ?? null),
-		failed: result === null || result.failed
-	}));
+	const anime = options.hideAnime
+		? Promise.resolve({ items: [], failed: false })
+		: within<WeekList | null>(animeThisWeek(), 15_000, null).then((result) => ({
+			items: mark(result?.items ?? null),
+			failed: result === null || result.failed
+		}));
 	const streaming = list(tmdbReady ? newFilms('4|5').then(unwatched) : Promise.resolve([]));
 	const cinemas = list(tmdbReady ? newFilms('2|3') : Promise.resolve([]));
 	const shows = list(tmdbReady ? newShows() : Promise.resolve([]));
 	// (Not what you've finished or dropped: everyone else is watching it, but you're done with it.)
 	const done = new Set(library.filter((item) => ['completed', 'dropped'].includes(item.status)).map((item) => (item.source === 'tmdb' ? `tmdb:${item.sourceId}` : titleKey(item.title, item.year))));
 	const popular = list(tmdbReady ? popularNow().then(unwatched).then((items) => items?.filter((item) => !done.has(item.key) && !done.has(titleKey(item.title, item.year))).slice(0, 24) ?? null) : Promise.resolve([]));
-	const watchList = within<WeekList>(tmdbReady ? fromWatchList() : Promise.resolve({ items: [], failed: false }), 15_000, { items: [], failed: true })
+	const watchList = within<WeekList>(tmdbReady ? fromWatchList(options.hideAnime === true) : Promise.resolve({ items: [], failed: false }), 15_000, { items: [], failed: true })
 		.then((result) => ({ ...result, items: mark(unwatched(result.items)) }));
-	const continueWatching = continueWatchingWithPosters().then(async (items) => Promise.all(items.map(async (item) => ({
+	const continueWatching = continueWatchingWithPosters({ hideAnime: options.hideAnime === true }).then(async (items) => Promise.all(items.map(async (item) => ({
 		...item,
 		link: tv ? await continueTitleLink(item) : null
 	}))));
 	const yours = (tmdbReady
-		? within(yourShows(), 12_000, { out: [], soon: [], failed: true })
+		? within(yourShows(undefined, { hideAnime: options.hideAnime === true }), 12_000, { out: [], soon: [], failed: true })
 		: Promise.resolve({ out: [], soon: [], failed: false })).then((result) => ({
 			...result,
 			out: mark(result.out),

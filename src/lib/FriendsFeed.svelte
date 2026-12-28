@@ -15,7 +15,7 @@
 	 * last DAYS days, so one person adding a pile of titles at once can't fill it. With people picked,
 	 * theirs show whole. The size and the people picked are kept (/api/tabs).
 	 */
-	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie' | 'manga'; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number };
+	type Item = { key: string; title: string; year: string; type: 'tv' | 'movie' | 'manga' | 'anime'; poster: string; rating: number | null; at: number; season?: number; episode?: number; fromSeason?: number; fromEpisode?: number; anime?: boolean };
 	type FromFriend = { id: string; name: string; avatar: number; items: Item[] };
 
 	const PER_FRIEND = 3;
@@ -28,7 +28,7 @@
 		{ value: 'large', label: 'Large' }
 	];
 
-	let { start = null, startSize = 'medium', startPeople = [] }: { start?: unknown; startSize?: string; startPeople?: string[] } = $props();
+	let { start = null, startSize = 'large', startPeople = [] }: { start?: unknown; startSize?: string; startPeople?: string[] } = $props();
 	let friends = $state<FromFriend[]>(untrack(() => ((start as { friends?: FromFriend[] } | null)?.friends ?? [])));
 
 	const t = (text: string) => wording(page.data.altMode, text);
@@ -37,7 +37,14 @@
 	let people = $state<string[]>(untrack(() => startPeople));
 
 	/** Friends with something to show, by name; the ones picked that are still among them. */
-	const withItems = $derived(friends.filter((friend) => friend.items.length).sort((a, b) => a.name.localeCompare(b.name)));
+	const hideManga = $derived(Boolean(page.data.hideManga));
+	const hideAnime = $derived(Boolean(page.data.hideAnime));
+	const visibleItems = (items: Item[]) => items.filter((item) => {
+		if (item.type === 'manga' || item.key.startsWith('manga:')) return !hideManga;
+		if (!hideAnime) return true;
+		return item.type !== 'anime' && !item.key.startsWith('anilist:') && !item.anime;
+	});
+	const withItems = $derived(friends.map((friend) => ({ ...friend, items: visibleItems(friend.items) })).filter((friend) => friend.items.length).sort((a, b) => a.name.localeCompare(b.name)));
 	const picked = $derived(people.filter((id) => withItems.some((friend) => friend.id === id)));
 
 	function setSize(next: string) {
@@ -52,13 +59,13 @@
 
 	const feed = $derived.by(() => {
 		if (picked.length) {
-			return friends
+			return withItems
 				.filter((friend) => picked.includes(friend.id))
 				.flatMap((friend) => friend.items.map((item) => ({ ...item, friend })))
 				.sort((a, b) => b.at - a.at);
 		}
 		const since = Date.now() - DAYS * 86_400_000;
-		return friends
+		return withItems
 			.flatMap((friend) =>
 				friend.items
 					.filter((item) => item.at >= since)
@@ -77,6 +84,8 @@
 	const ago = (at: number) => watchedDay(at, t);
 
 	onMount(() => {
+		// The server proxy removes hidden kinds too; the client filter above also covers what came
+		// with the page from a cache made before the switch was turned on.
 		fetch('/api/online/c/activity?manga=1')
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => {

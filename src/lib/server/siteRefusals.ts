@@ -56,7 +56,7 @@ export async function isCloudflareRefusal(response: Response): Promise<boolean> 
 	return /Just a moment|Attention Required|cf-chl|challenge-platform/i.test(text.slice(0, 5000));
 }
 
-function reportRefusal(source: string): void {
+function reportRefusal(source: string, why = ''): void {
 	if (process.env.CATALOG_INVENTORY === '1') return;
 	const title = reportContext.getStore()?.title;
 	// Only report when a user actually requested a title; background source-health probes
@@ -67,12 +67,12 @@ function reportRefusal(source: string): void {
 	const lastReported = refusedReported.get(reportKey) ?? 0;
 	if (now - lastReported >= REFUSAL_REPORT_GAP) {
 		refusedReported.set(reportKey, now);
-		reportProblem('source refused', `${source} refused: ${title}`.slice(0, 160), { source });
+		reportProblem('source refused', `${source} refused: ${title}`.slice(0, 160), { source, ...(why ? { why: why.slice(0, 300) } : {}) });
 	}
 }
 
 /** Notes that a source's site refused just now (see above). */
-export function noteRefusal(source: string, afterRecovery = false): void {
+export function noteRefusal(source: string, afterRecovery = false, why = ''): void {
 	refused.set(source, Date.now());
 	// Sources with automatic browser-session recovery (7Movies, Showbox) always get refused on their
 	// initial plain-fetch probe before seamlessly switching to the browser session — only report them
@@ -82,7 +82,7 @@ export function noteRefusal(source: string, afterRecovery = false): void {
 	// owner as a problem report (two a day from friends, 2026-12-10).
 	if (CHECK_PAGES[source]) return;
 	if (afterRecovery || !FETCH_VIA_PAGE[source]) {
-		reportRefusal(source);
+		reportRefusal(source, why);
 	}
 }
 
@@ -189,7 +189,7 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 
 	const answer = await electronSitePage(url, false, urgentReads.getStore() === true);
 	// Waited too long behind newer reads (main.cjs): no answer, but not a refusal either.
-	if (answer?.error === 'busy') return new Response('', { status: 503 });
+	if (answer?.error === 'busy') return new Response('', { status: 503, headers: { 'x-catalog-busy': '1' } });
 	if (!answer || (!answer.status && answer.error)) return null;
 	if (answer.challenged) {
 		viaSession.delete(source);

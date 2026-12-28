@@ -14,16 +14,20 @@
 import { db } from './db';
 import { getOrderCache, listProfiles } from './db/queries';
 import { currentProfile, MAIN_PROFILE } from './profile';
+import { contentVisibility } from './contentVisibility';
 import { readSettings, updateSettings } from './settings';
 import { isHiddenFromFriends } from './online';
 import { fetchDetails } from './metadata/details';
+import { isAnimeKey } from './animeFilm';
+import { titleLanguage } from './likelyCopy';
+import { mapLimit } from './friendVisibility';
 import { homeBackdropFor } from './thisWeek';
 import { genresByEntry, importDays, tasteOf, timeOf, watchedDay } from './profileStats';
 import { localDay, watchedHours } from './watchDays';
 import { runtime as lengthText, WATCHED_SQL } from '$lib/constants';
 import { releaseParts } from '$lib/release';
 import { shortDay } from '$lib/dates';
-import { FIRST_WRAPPED_YEAR, wrappedSeason, type Wrapped, type WrappedArt, type WrappedOffer, type WrappedTitle } from '$lib/wrapped';
+import { FIRST_WRAPPED_YEAR, hourName, wrappedSeason, type Wrapped, type WrappedArt, type WrappedOffer, type WrappedTitle } from '$lib/wrapped';
 
 /** Fewer titles and episodes than this in a year, and there's nothing to look back on. */
 const ENOUGH = 5;
@@ -158,6 +162,9 @@ type Item = WrappedTitle & {
 	episodes: number;
 	plays: Play[];
 	hours: Hour[];
+	rewatches: number;
+	/** The day it was added to the library ("2026-09-20"), when that's known. */
+	added: string | null;
 	first: string;
 	last: string;
 };
@@ -208,7 +215,8 @@ function itemsIn(year: number, profile: number, plays: Play[]): Item[] {
 			key, title: row.title, year: row.year, poster: row.poster, entry: row.id, film,
 			kind: row.category === 'anime' ? 'anime' : film ? 'movie' : 'tv',
 			rating: row.rating, length: film ? (row.runtime ?? 0) * 60 : 0,
-			finished: '', seconds: 0, episodes: 0, plays: [], hours: [], first: '', last: ''
+			finished: '', seconds: 0, episodes: 0, plays: [], hours: [], rewatches: row.rewatches ?? 0,
+			added: row.added ? String(row.added).slice(0, 10) : null, first: '', last: ''
 		};
 		items.set(key, item);
 		return item;
@@ -232,7 +240,7 @@ function itemsIn(year: number, profile: number, plays: Play[]): Item[] {
 			const key = play.tmdbId ? `tmdb:${play.type}:${play.tmdbId}` : `name:${plain(title)}|${released}`;
 			item = items.get(key) ?? {
 				key, title, year: Number(released) || null, poster: play.poster || null, entry: null, film: play.type === 'movie',
-				kind: play.type === 'movie' ? 'movie' : 'tv', rating: null, length: 0, finished: '', seconds: 0, episodes: 0, plays: [], hours: [], first: '', last: ''
+				kind: play.type === 'movie' ? 'movie' : 'tv', rating: null, length: 0, finished: '', seconds: 0, episodes: 0, plays: [], hours: [], rewatches: 0, added: null, first: '', last: ''
 			};
 			items.set(key, item);
 		}
@@ -367,12 +375,17 @@ function mangaIn(year: number, profile: number): Wrapped['manga'] {
 /** The year for the current profile, or null when there's too little of it. */
 export async function wrappedFor(year: number): Promise<Wrapped | null> {
 	const profile = currentProfile();
+	const hidden = contentVisibility();
 	const plays = playsIn(year, profile);
-	const items = itemsIn(year, profile, plays);
-	const manga = mangaIn(year, profile);
-	const episodes = sum(items.map((item) => item.episodes));
-	if (items.length + episodes + (manga?.chapters ?? 0) < ENOUGH || !items.length) return null;
+	let items = itemsIn(year, profile, plays);
+	const manga = hidden.hideManga ? null : mangaIn(year, profile);
+	const enough = () => items.length + sum(items.map((item) => item.episodes)) + (manga?.chapters ?? 0) >= ENOUGH && items.length > 0;
+	if (!enough()) return null;
 	const facts = await factsOf(items);
+	// (TMDB says which titles played outside the library are anime, so this has to come after factsOf.)
+	if (hidden.hideAnime) items = items.filter((item) => item.kind !== 'anime');
+	if (!enough()) return null;
+	const episodes = sum(items.map((item) => item.episodes));
 
 	const sports = plays.filter((play) => play.type === 'replay');
 	const timeOn = (kind: Item['kind']) => minutes(sum(items.filter((item) => item.kind === kind).map((item) => item.seconds)));
@@ -422,6 +435,133 @@ export async function wrappedFor(year: number): Promise<Wrapped | null> {
 	const posters = (list: Item[]) => list.flatMap((item) => (item.poster ? [item.poster] : []));
 	const shows = items.filter((item) => !item.film);
 
+	// What surprised us in the year: a one-day binge, a comfort watch, a long wait, and three quick words about how they watch.
+	const daysWith = (item: Item) => new Set(item.hours.filter((hour) => hour.seconds > 1).map((hour) => hour.day)).size;
+	// The longest sitting: back-to-back active hours (nothing played in an hour between ends it),
+	// whatever was watched, with the title that took most of that sitting.
+	const session = (() => {
+		type Bucket = { at: number; day: string; seconds: number; items: Map<Item, number> };
+		const buckets = new Map<string, Bucket>();
+		for (const item of items) {
+			for (const hour of item.hours) {
+				if (hour.seconds <= 0) continue;
+				const key = `${hour.day}|${hour.hour}`;
+				const at = Date.parse(`${hour.day}T00:00:00Z`) + hour.hour * 3_600_000;
+				const one = buckets.get(key) ?? { at, day: hour.day, seconds: 0, items: new Map<Item, number>() };
+				one.seconds += hour.seconds;
+				one.items.set(item, (one.items.get(item) ?? 0) + hour.seconds);
+				buckets.set(key, one);
+			}
+		}
+		const ordered = [...buckets.values()].sort((a, b) => a.at - b.at);
+		type Run = { item: Item; seconds: number; from: string; to: string; days: Set<string> };
+		let best: Run | null = null;
+		let run: Bucket[] = [];
+		let last = 0;
+		const settle = () => {
+			if (!run.length) return;
+			const seconds = sum(run.map((one) => one.seconds));
+			if (seconds >= 90 * 60) {
+				const totals = new Map<Item, number>();
+				for (const bucket of run) for (const [item, value] of bucket.items) totals.set(item, (totals.get(item) ?? 0) + value);
+				const [item] = [...totals].sort((a, b) => b[1] - a[1])[0];
+				if (!best || seconds > best.seconds) best = { item, seconds, from: run[0].day, to: run[run.length - 1].day, days: new Set(run.map((one) => one.day)) };
+			}
+			run = [];
+		};
+		for (const bucket of ordered) {
+			if (run.length && bucket.at - last > 3_600_000) settle();
+			if (!run.length) run = [bucket];
+			else run.push(bucket);
+			last = bucket.at;
+		}
+		settle();
+		if (!best) return null;
+		const chosen: Run = best;
+		let sessionEpisodes = 0;
+		for (const play of chosen.item.plays) if (play.type === 'tv' && play.done && chosen.days.has(mostOf(play.hours))) sessionEpisodes++;
+		return { title: shown(chosen.item), minutes: Math.round(chosen.seconds / 60), from: chosen.from, to: chosen.to, episodes: sessionEpisodes };
+	})();
+
+	let binge: Wrapped['binge'] = null;
+	let bingeItem: Item | null = null;
+	let bingeEpisodes = 0;
+	for (const item of items) {
+		const perDay = new Map<string, number>();
+		for (const play of item.plays) {
+			if (play.type !== 'tv' || !play.done) continue;
+			const day = mostOf(play.hours);
+			if (day) perDay.set(day, (perDay.get(day) ?? 0) + 1);
+		}
+		for (const [day, count] of perDay) {
+			if (count >= 3 && (count > bingeEpisodes || (count === bingeEpisodes && item.seconds > (bingeItem?.seconds ?? 0)))) {
+				bingeItem = item;
+				bingeEpisodes = count;
+				binge = { title: shown(item), episodes: count, day };
+			}
+		}
+	}
+	const mostRewatched = items.filter((item) => item.rewatches > 0).sort((a, b) => b.rewatches - a.rewatches || b.seconds - a.seconds)[0];
+	const mostReturned = [...items].filter((item) => item.seconds >= A_GLANCE).sort((a, b) => daysWith(b) - daysWith(a) || b.seconds - a.seconds)[0];
+	const rewatchTimes = mostRewatched ? mostRewatched.rewatches + 1 : 0;
+	const comfort: Wrapped['comfort'] = mostRewatched
+		? { title: shown(mostRewatched), note: `Watched ${rewatchTimes} times` }
+		: mostReturned && daysWith(mostReturned) >= 3
+			? { title: shown(mostReturned), note: `Watched on ${daysWith(mostReturned)} different days` }
+			: null;
+	let wait: Wrapped['wait'] = null;
+	for (const item of items) {
+		if (!item.added || !item.first || !/^\d{4}-\d{2}-\d{2}$/.test(item.added) || !/^\d{4}-\d{2}-\d{2}$/.test(item.first)) continue;
+		const waited = Math.round((Date.parse(`${item.first}T12:00:00Z`) - Date.parse(`${item.added}T12:00:00Z`)) / 86_400_000);
+		if (Number.isFinite(waited) && waited >= 60 && (!wait || waited > wait.days)) wait = { title: shown(item), since: item.added, days: waited };
+	}
+	const totalMinutes = sum(hours);
+	const contentMinutes = split.movie + split.tv + split.anime;
+	const share = (value: number, total = totalMinutes) => (total > 0 ? value / total : 0);
+	const peakHour = hours.indexOf(Math.max(...hours));
+	const nightShare = share(hours[22] + hours[23] + hours[0] + hours[1] + hours[2]);
+	const morningShare = share(hours[5] + hours[6] + hours[7] + hours[8] + hours[9]);
+	const weekendShare = share(weekdays[0] + weekdays[6], sum(weekdays));
+	const animeShare = share(split.anime, contentMinutes);
+	const filmShare = share(split.movie, contentMinutes);
+	const seriesShare = share(split.tv + split.anime, contentMinutes);
+	const daysSpan = Math.max(1, Math.round((Date.parse(`${last}-01T12:00:00Z`) - Date.parse(`${first}-01T12:00:00Z`)) / 86_400_000) + 1);
+	const timeLabel = nightShare >= 0.3 || ((peakHour >= 22 || peakHour <= 2) && nightShare >= 0.15) ? 'Night owl'
+		: morningShare >= 0.3 || ((peakHour >= 5 && peakHour <= 9) && morningShare >= 0.15) ? 'Early bird'
+			: peakHour >= 17 && peakHour <= 22 ? 'Evening viewer' : 'Daytime watcher';
+	const habitLabel = binge ? 'Binge-watcher'
+		: weekendShare >= 0.45 ? 'Weekend warrior'
+			: days.length >= 150 || days.length >= daysSpan * 0.5 ? 'Daily watcher' : 'Slow burn';
+	const genreTotal = sum([...genres.values()]);
+	const topGenre = [...genres].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+	const genreLabels: Record<string, string> = {
+		Comedy: 'Comedy soul', Action: 'Adrenaline chaser', Adventure: 'Adrenaline chaser',
+		Horror: 'Thrill seeker', Thriller: 'Thrill seeker', Mystery: 'Thrill seeker', Crime: 'Thrill seeker',
+		'Science Fiction': 'World builder', Fantasy: 'World builder', Romance: 'Hopeless romantic',
+		Animation: 'Animation fan', Family: 'Animation fan', Documentary: 'Truth seeker', Drama: 'Drama devotee'
+	};
+	const tasteLabel = animeShare >= 0.5 ? 'Anime devotee'
+		: filmShare >= 0.6 ? 'Film buff'
+			: (topGenre && genreLabels[topGenre[0]])
+				?? (genres.size >= 5 && topGenre && topGenre[1] / Math.max(1, genreTotal) <= 0.3 ? 'Genre explorer' : seriesShare >= 0.6 ? 'Series loyalist' : 'Genre explorer');
+	const persona: Wrapped['persona'] = {
+		time: { label: timeLabel, note: `Most watching around ${hourName(peakHour)}` },
+		habit: {
+			label: habitLabel,
+			note: binge ? `${binge.episodes} episodes in one day`
+				: weekendShare >= 0.45 ? `${Math.round(weekendShare * 100)}% of your time on weekends`
+					: `Watched on ${days.length} days`
+		},
+		taste: {
+			label: tasteLabel,
+			note: tasteLabel === 'Anime devotee' ? `${Math.round(animeShare * 100)}% of your time in anime`
+				: tasteLabel === 'Film buff' ? `${Math.round(filmShare * 100)}% of your time in films`
+					: tasteLabel === 'Series loyalist' ? `${Math.round(seriesShare * 100)}% of your time in shows`
+						: tasteLabel === 'Genre explorer' ? `${genres.size} different genres`
+							: `Top genre: ${topGenre?.[0] ?? ''}`
+		}
+	};
+
 	return {
 		year,
 		name: listProfiles().find((one) => one.id === profile)?.name ?? '',
@@ -461,7 +601,12 @@ export async function wrappedFor(year: number): Promise<Wrapped | null> {
 		hours: hours.map(Math.round),
 		weekdays: weekdays.map(Math.round),
 		marks: marksOf(items),
-		manga
+		manga,
+		session,
+		binge,
+		comfort,
+		wait,
+		persona
 	};
 }
 
@@ -474,7 +619,7 @@ function mostOf(hours: Hour[]): string {
 
 /** Wide pictures and title logos for the titles shown large (TMDB's, kept a day as everywhere). */
 export async function wrappedArt(w: Wrapped): Promise<WrappedArt> {
-	const large = [w.mostWatched[0], w.rated[0], w.biggest?.titles[0], w.marks.find((one) => one.mark === 'Latest watched'), w.mostWatched[1]];
+	const large = [w.mostWatched[0], w.rated[0], w.biggest?.titles[0], w.marks.find((one) => one.mark === 'Latest watched'), w.mostWatched[1], w.binge?.title, w.session?.title, w.comfort?.title, w.wait?.title];
 	const titles = new Map(large.flatMap((one) => (one && /^(tmdb|anilist):/.test(one.key) ? [[one.key, one] as const] : [])));
 	const art: WrappedArt = {};
 	await Promise.all(
@@ -492,12 +637,17 @@ export async function wrappedArt(w: Wrapped): Promise<WrappedArt> {
 function countIn(year: number, profile: number): number {
 	const day = `${year}-%`;
 	const span = [new Date(year, 0, 1), new Date(year + 1, 0, 1)].map((d) => d.toISOString().slice(0, 19).replace('T', ' '));
-	const played = db.prepare('SELECT COUNT(*) AS n FROM watch_progress WHERE profile = ? AND duration > 60 AND updated_at >= ? AND updated_at < ?').get(profile, ...span) as { n: number };
+	const hideAnime = contentVisibility().hideAnime;
+	const played = db.prepare(`SELECT COUNT(*) AS n FROM watch_progress w WHERE w.profile = ? AND w.duration > 60 AND w.updated_at >= ? AND w.updated_at < ?
+		${hideAnime ? (profile === MAIN_PROFILE
+			? "AND NOT EXISTS (SELECT 1 FROM entries e JOIN categories c ON c.id = e.category_id WHERE c.slug = 'anime' AND e.title = w.title)"
+			: "AND NOT EXISTS (SELECT 1 FROM profile_titles p WHERE p.profile = w.profile AND p.category = 'anime' AND p.title = w.title)") : ''}`)
+		.get(profile, ...span) as { n: number };
 	const finished = db
 		.prepare(
 			profile === MAIN_PROFILE
-				? `SELECT COUNT(*) AS n FROM entries WHERE status IN ${WATCHED_SQL} AND finished_on LIKE ?`
-				: `SELECT COUNT(*) AS n FROM profile_titles WHERE status IN ${WATCHED_SQL} AND updated_at LIKE ? AND profile = ?`
+				? `SELECT COUNT(*) AS n FROM entries e ${hideAnime ? 'JOIN categories c ON c.id = e.category_id' : ''} WHERE e.status IN ${WATCHED_SQL} AND e.finished_on LIKE ? ${hideAnime ? "AND c.slug != 'anime'" : ''}`
+				: `SELECT COUNT(*) AS n FROM profile_titles WHERE status IN ${WATCHED_SQL} AND updated_at LIKE ? AND profile = ? ${hideAnime ? "AND category != 'anime'" : ''}`
 		)
 		.get(...(profile === MAIN_PROFILE ? [day] : [day, profile])) as { n: number };
 	return played.n + finished.n;
@@ -530,19 +680,39 @@ export function hideWrapped(year: number, hide: boolean): void {
 }
 
 /** What Home shows in December and early January: null when it isn't time, there's too little, or it was taken off. */
-export function wrappedOffer(now = new Date()): WrappedOffer | null {
+export async function wrappedOffer(now = new Date()): Promise<WrappedOffer | null> {
 	const year = wrappedSeason(now);
 	const profile = currentProfile();
 	if (year === null || wrappedHidden(year) || countIn(year, profile) < ENOUGH) return null;
+	const hidden = contentVisibility();
+	const noAnime = hidden.hideAnime;
 	const finished = db
 		.prepare(
 			profile === MAIN_PROFILE
-				? `SELECT poster_url AS poster FROM entries WHERE status IN ${WATCHED_SQL} AND finished_on LIKE ? AND poster_url <> '' ORDER BY finished_on DESC, id DESC LIMIT 16`
-				: `SELECT poster_url AS poster FROM profile_titles WHERE status IN ${WATCHED_SQL} AND updated_at LIKE ? AND poster_url <> '' AND profile = ? ORDER BY updated_at DESC LIMIT 16`
+				? `SELECT e.poster_url AS poster FROM entries e LEFT JOIN categories c ON c.id = e.category_id
+					WHERE e.status IN ${WATCHED_SQL} AND e.finished_on LIKE ? AND e.poster_url <> '' ${noAnime ? "AND c.slug != 'anime'" : ''}
+					ORDER BY e.finished_on DESC, e.id DESC LIMIT 16`
+				: `SELECT poster_url AS poster FROM profile_titles WHERE status IN ${WATCHED_SQL} AND updated_at LIKE ? AND poster_url <> '' AND profile = ? ${noAnime ? "AND category != 'anime'" : ''} ORDER BY updated_at DESC LIMIT 16`
 		)
 		.all(...(profile === MAIN_PROFILE ? [`${year}-%`] : [`${year}-%`, profile])) as { poster: string }[];
-	const played = db
-		.prepare(`SELECT poster_url AS poster FROM watch_progress WHERE profile = ? AND poster_url <> '' AND type IN ('movie', 'tv') AND updated_at LIKE ? GROUP BY title ORDER BY MAX(updated_at) DESC LIMIT 16`)
-		.all(profile, `${year}-%`) as { poster: string }[];
+	let played = db
+		.prepare(`SELECT w.poster_url AS poster, w.title, w.type, w.tmdb_id AS tmdbId, w.release_year AS year FROM watch_progress w WHERE w.profile = ? AND w.poster_url <> '' AND w.type IN ('movie', 'tv') AND w.updated_at LIKE ?
+			${noAnime ? (profile === MAIN_PROFILE
+				? "AND NOT EXISTS (SELECT 1 FROM entries e JOIN categories c ON c.id = e.category_id WHERE c.slug = 'anime' AND e.title = w.title)"
+				: "AND NOT EXISTS (SELECT 1 FROM profile_titles p WHERE p.profile = w.profile AND p.category = 'anime' AND p.title = w.title)") : ''}
+			GROUP BY w.title ORDER BY MAX(w.updated_at) DESC LIMIT 16`)
+		.all(profile, `${year}-%`) as { poster: string; title: string; type: string; tmdbId: number | null; year: string | number | null }[];
+	if (noAnime && played.length) {
+		// (Watched outside the library: ask TMDB, kept a month per title, so those anime don't show on the card.)
+		const isAnime = await mapLimit(played, 8, async (row) => {
+			if (row.tmdbId) return isAnimeKey(`tmdb:${row.type}:${row.tmdbId}`).catch(() => false);
+			const known = await Promise.race([
+				titleLanguage(row.title, row.type, String(row.year ?? '')).catch(() => null),
+				new Promise<null>((late) => setTimeout(() => late(null), 1500))
+			]);
+			return known?.anime === true;
+		});
+		played = played.filter((_, i) => !isAnime[i]);
+	}
 	return { year, posters: [...new Set([...finished, ...played].map((row) => row.poster))].slice(0, 16) };
 }

@@ -6,8 +6,8 @@ import { imdbEpisodeOf, malChainEpisodeOf, tmdbSeasonOf } from '$lib/server/epis
 import { subtitleEpisodeMatches } from '$lib/server/subtitleEpisode';
 import { nexusSubtitlesFor, tmdbEpisodeOfAniwave, episodesBefore, aniwaveExtra } from '$lib/server/sources';
 import { aniwaveStream, aniwaveSubIsClean, parseAniwaveShareKey } from '$lib/server/sources/aniwave';
-import { hianimeStream, parseHianimeShareKey } from '$lib/server/sources/hianime';
-import { toshoSubtitles, toshoFilmSubtitles, keepSeasonSubtitles, releaseHasEnglishDub, type ToshoSubtitle } from '$lib/server/sources/animetosho';
+import { hianimeStream, hianimeHasDubCaptions, parseHianimeShareKey } from '$lib/server/sources/hianime';
+import { toshoSubtitles, toshoFilmSubtitles, toshoFilmPartSubtitles, keepSeasonSubtitles, releaseHasEnglishDub, type ToshoSubtitle } from '$lib/server/sources/animetosho';
 import { fetchRomajiTitle } from '$lib/server/metadata/anilist';
 import { languagePrefs } from '$lib/server/audioLanguage';
 import { languageByCode, subtitleLanguage } from '$lib/i18n/languages';
@@ -52,10 +52,17 @@ export const GET: RequestHandler = async ({ url }) => {
 	const dub = url.searchParams.get('audio') === 'dub';
 	const share = parseAniwaveShareKey(url.searchParams.get('share') ?? '');
 	const ref = parseAniwaveShareKey(url.searchParams.get('ref') ?? '');
-	const hianimeShare = parseHianimeShareKey(url.searchParams.get('share') ?? '');
+	const shareParam = url.searchParams.get('share') ?? '';
+	const hianimeShare = parseHianimeShareKey(shareParam);
+	// A film told in parts on an anime site (Memories: Part 1-3 on HiAnime, AniPM, AnimeSuge,
+	// Animegg): which part is playing, so that part's subtitles are offered and no other's.
+	const partMatch = hianimeShare?.episode
+		?? /^(?:anipm:(?:(?:anilist|settlar):)?\d+|animesuge:\d+):(\d+):(?:sub|dub)$/.exec(shareParam)?.[1]
+		?? /^animegg:series:[^:]+:(\d+):(?:sub|dub)$/.exec(shareParam)?.[1];
+	const filmPart = type === 'movie' ? Number(partMatch) || 0 : 0;
 	// A Nyaa file's own subtitle tracks (sources/nyaa.ts), first and on by themselves: they're made
 	// for that very file, so they're never retimed.
-	const nyaaShare = url.searchParams.get('share') ?? '';
+	const nyaaShare = shareParam;
 	// Xumo Play's captions for its copy (sources/xumo.ts) the same way: timed to that very copy.
 	const inFileSoon = parseNyaaShareKey(nyaaShare)
 		? within(nyaaFileSubtitles(nyaaShare).catch(() => []), 25_000, [])
@@ -88,7 +95,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		type === 'movie'
 			? await Promise.all([fetchRomajiTitle(title).catch(() => null), isAnimeFilm(title, year).catch(() => null)])
 			: [null, null];
-	const animeFilm = type === 'movie' && (Boolean(share) || tmdbAnime === true || (Boolean(filmRomaji) && tmdbAnime === null));
+	const animeFilm = type === 'movie' && (Boolean(share) || Boolean(hianimeShare) || /^(?:anipm|animesuge|animegg):/.test(shareParam) || tmdbAnime === true || (Boolean(filmRomaji) && tmdbAnime === null));
 	const anime = Boolean(show?.anime) || animeFilm;
 
 	// anime.nexus goes by TMDB's numbering; Showbox's can differ (Re:Zero), so the episode is
@@ -114,9 +121,14 @@ export const GET: RequestHandler = async ({ url }) => {
 	// The other sites are asked straight away, alongside.
 	const playerTracksSoon = share?.kind === 'ssub'
 		? aniwaveStream(share.id, share.episode, 'ssub').then((s) => s?.tracks ?? [])
-		: hianimeShare?.kind === 'sub'
-			? hianimeStream(hianimeShare.mal, hianimeShare.episode, 'sub').then((s) => s?.tracks ?? [])
+		: hianimeShare
+			? hianimeStream(hianimeShare.mal, hianimeShare.episode, hianimeShare.kind).then((s) => s?.tracks ?? [])
 			: Promise.resolve([]);
+	// HiAnime's dub player often hands back the sub's own English file (Frieren, Memories), which
+	// isn't a caption for the dub. Only a distinct, full track counts (hianimeHasDubCaptions).
+	const hianimeOwnDubSoon = dub && hianimeShare?.kind === 'dub'
+		? hianimeHasDubCaptions(hianimeShare.mal, hianimeShare.episode).catch(() => false)
+		: Promise.resolve(false);
 	// Subtitle sites mostly number episodes the TMDB way (Bleach S6E13 is episode 122 there), so a
 	// show the player numbers its own way is asked for under both.
 	const othersSoon = extra?.film
@@ -143,6 +155,8 @@ export const GET: RequestHandler = async ({ url }) => {
 	// which number seasons the way the player does; the rest of the season's are kept on this PC
 	// in the background.
 	let tosho: ToshoSubtitle[] = [];
+	/** Tracks picked for one part of a film told in parts: the film's newest translation, matching the dub. */
+	let partTosho = new Set<string>();
 	if (extra?.film) {
 		tosho = await within(toshoFilmSubtitles([extra.name]), 8000, []);
 	} else if (show && anime && season && episode) {
@@ -159,7 +173,23 @@ export const GET: RequestHandler = async ({ url }) => {
 		const left = tmdb && seasonSize ? Math.max(0, seasonSize - tmdb.episode) : undefined;
 		keepSeasonSubtitles(title, names, releaseSeason, releaseEpisode, overall, left);
 	} else if (animeFilm) {
-		tosho = await within(toshoFilmSubtitles([...new Set([title, ...(filmRomaji ? [filmRomaji] : [])])]), 8000, []);
+		const filmNames = [...new Set([title, ...(filmRomaji ? [filmRomaji] : [])])];
+		// With the year too: a film's title ("Memories") is also the name of episodes of other
+		// shows, and AnimeTosho's newest 75 answers push its own releases out.
+		const withYear = year ? filmNames.map((n) => `${n} ${year}`) : [];
+		const toshoNames = [...new Set([...withYear, ...filmNames])];
+		if (filmPart > 0) {
+			// A film in parts (Memories' three segments): each part's own subtitle file from a
+			// multi-file release (Sav1or's has the revised translation the dub was made from),
+			// not the whole film's old translation.
+			const parts = await within(toshoFilmPartSubtitles(toshoNames, filmPart), 15000, []);
+			partTosho = new Set(parts.map((t) => t.url));
+			// Only if there's no per-part file: a whole-film file can't be timed to one part.
+			const single = parts.length ? [] : await within(toshoFilmSubtitles(toshoNames), 8000, []);
+			tosho = [...parts, ...single.filter((s) => !partTosho.has(s.url))];
+		} else {
+			tosho = await within(toshoFilmSubtitles(toshoNames), 10000, []);
+		}
 	}
 	const nexusAnswer = nexusForDub ? await nexusForDub
 		: tosho.some((s) => s.label === 'English') ? [] : await getNexus();
@@ -174,7 +204,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		fromKitsunekko = await within(kitsunekkoSubtitles(names, reordered ? overall : episode, overall).catch(() => []), 10_000, []);
 	}
 
-	const [playerTracks, kept] = await Promise.all([playerTracksSoon, othersSoon]);
+	const [playerTracks, kept, hianimeOwnDub] = await Promise.all([playerTracksSoon, othersSoon, hianimeOwnDubSoon]);
 	const metadataSlot = tmdb ?? (show && season && episode && show.seasons.some((s) => s.number === season && s.count >= episode)
 		? { season, episode }
 		: null);
@@ -195,10 +225,30 @@ export const GET: RequestHandler = async ({ url }) => {
 	// was 22 s out for its first 20 minutes; the BluRay and WEB ones fit throughout.
 	// (And screeners sent out before release: Deadpool 2's "HQ DVDScr" was second in its list.)
 	const fromCinema = (s: Option) => isCinemaRecording(s.fileName);
-	const others: Option[] = kept
+	// Which part of a film told in parts a subtitle file names: "Ep.3", "Memories2", "Stink Bomb"...
+	// A whole-film file (0) doesn't fit one part (Memories' segments are separate videos on the anime sites).
+	const namedPart = (name: string): number => {
+		const m = /\bS\d{1,2}E(\d{1,3})\b/i.exec(name) ?? /\b(?:Ep|Episode)\.?\s*0?(\d{1,3})\b/i.exec(name) ?? /\bMemories\s*[-_.]?\s*0?([1-9])(?!\d)/i.exec(name);
+		if (m) return Number(m[1]);
+		if (/memories/i.test(title)) {
+			if (/magnetic[ ._-]*rose/i.test(name)) return 1;
+			if (/stink[ ._-]*bomb/i.test(name)) return 2;
+			if (/cannon[ ._-]*fod/i.test(name)) return 3;
+		}
+		return 0;
+	};
+	const otherFiles: Option[] = kept
 		.filter(matchesEpisode)
+		.filter((s) => filmPart <= 0 || namedPart(s.fileName) === filmPart)
 		.map((s) => ({ ...s, default: undefined }))
 		.sort((a, b) => Number(fromCinema(a)) - Number(fromCinema(b)));
+	// A whole-film copy of a film told in parts (Memories on 7Movies): a file naming just one
+	// part ("Ep.3 Cannon Fodder", "Memories1 - Magnetic Rose") is not the whole film, so leave
+	// those out when whole-film files are there (they used to be picked first, showing the
+	// third segment's lines over the start of the film).
+	const wholeFilmOnly = type === 'movie' && filmPart <= 0 &&
+		otherFiles.some((s) => !namedPart(s.fileName) && s.language === 'English');
+	const others: Option[] = wholeFilmOnly ? otherFiles.filter((s) => !namedPart(s.fileName)) : otherFiles;
 
 	const nexus = nexusAnswer === 'check' ? [] : nexusAnswer;
 	const english = (label: string) => /^english/i.test(label);
@@ -230,7 +280,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			language: 'English',
 			fileName: t.label,
 			source: 'AnimeTosho',
-			dubTrack: t.label === 'English CC'
+			// The revised translation of a film told in parts is the one the English dub follows.
+			dubTrack: t.label === 'English CC' || (dub && partTosho.has(t.url))
 		}));
 
 	const fromPlayer: Option[] = playerTracks.map((t, i) => ({
@@ -239,8 +290,12 @@ export const GET: RequestHandler = async ({ url }) => {
 		lang: t.label.toLowerCase(),
 		language: ANIWAVE_LANGUAGES[t.label.toUpperCase()] ?? t.label,
 		fileName: `${hianimeShare ? 'HiAnime' : 'Aniwave'} ${t.label}`,
-		source: hianimeShare ? 'HiAnime' : 'Aniwave'
+		source: hianimeShare ? 'HiAnime' : 'Aniwave',
+		// Only HiAnime's own dub captions (not the sub's file served again, nor a signs-only track).
+		dubTrack: Boolean(dub && hianimeShare?.kind === 'dub' && hianimeOwnDub)
 	}));
+	/** The revised translation of the part of a film told in parts: it goes first and on, on sub and dub. */
+	const partBest = filmPart > 0 ? fromTosho.filter((s) => partTosho.has(s.url)) : [];
 
 	// Only when nothing official was found by itself: passing anime.nexus's check (like a
 	// sign-in) gets its subtitles, offered first since they're the best there is then.
@@ -255,17 +310,20 @@ export const GET: RequestHandler = async ({ url }) => {
 	const madeForJapanese = (s: Option) => s.language === 'English' && /(^|[^a-z])(japanese|jpn)([^a-z]|$)/i.test(s.fileName);
 	const japaneseRelease = anime && !dub ? others.filter(madeForJapanese) : [];
 
-	// CC or SDH only describes the captions; it doesn't say which audio they follow.
-	const officialCaptions = [...fromNexus, ...fromTosho].filter((s) => s.dubTrack);
+	// CC or SDH only describes the captions; it doesn't say which audio they follow. The ones
+	// marked dubTrack do: HiAnime's own dub captions, a film part's revised translation, or a
+	// named English CC track. They go first on the dub and the first turns on by itself.
+	const officialCaptions = [...partBest, ...[...fromNexus, ...fromTosho, ...fromPlayer].filter((s) => s.dubTrack && !partBest.includes(s))];
 	const markedCaptions = dub ? others.filter((s) =>
 		s.language === 'English' && /\b(?:CC|SDH)\b/i.test(s.fileName) &&
 		releaseHasEnglishDub(s.fileName) && !madeForJapanese(s)) : [];
 	for (const s of markedCaptions) s.dubTrack = true;
 	const rest = others.filter((s) => !markedCaptions.includes(s) && !japaneseRelease.includes(s));
+	const otherPlayer = fromPlayer.filter((s) => !(dub && s.dubTrack));
 
 	// Aniwave's own subtitle server often doesn't answer, so its files go last.
-	const list: Option[] = [...askCheck, ...japaneseRelease, ...(dub ? officialCaptions : []), ...markedCaptions,
-		...[...fromTosho, ...fromNexus].filter((s) => !dub || !s.dubTrack), ...fromKitsunekko.filter(matchesEpisode), ...rest, ...fromPlayer];
+	const list: Option[] = [...partBest, ...askCheck, ...japaneseRelease, ...(dub ? officialCaptions.filter((s) => !partBest.includes(s)) : []), ...markedCaptions,
+		...[...fromTosho, ...fromNexus].filter((s) => (!dub || !s.dubTrack) && !partBest.includes(s)), ...fromKitsunekko.filter(matchesEpisode), ...rest, ...otherPlayer];
 
 	// Anime in Japanese: subtitles on from the start, the best English there is. (The player
 	// moves on to the next English one if this one won't download.)
@@ -282,6 +340,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (anime && !dub && !burnedIn) {
 		const usable = list.filter((s) => !s.check);
 		const pick =
+			partBest[0] ??
 			japaneseRelease[0] ??
 			usable.find((s) => (s.source === 'anime.nexus' || s.source === 'AnimeTosho') && s.fileName === 'English') ??
 			usable.find((s) => s.language === 'English' && s.source !== 'Aniwave') ??

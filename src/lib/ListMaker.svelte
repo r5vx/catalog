@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import Icon from '$lib/Icon.svelte';
+	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { scale } from 'svelte/transition';
@@ -85,6 +86,7 @@
 			looking = false;
 			looked = true;
 			// (Manga after the films, once the typing has stopped: its sites are slower, and allow fewer questions.)
+			if (page.data.hideManga) return;
 			mangaTimer = setTimeout(async () => {
 				const more = await ask('/api/manga/search', q);
 				if (mine !== turn) return;

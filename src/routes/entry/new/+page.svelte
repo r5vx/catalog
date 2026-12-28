@@ -55,6 +55,24 @@
 	/** The card whose Add menu is open. */
 	let menuFor = $state<string | null>(null);
 
+	/** Keeps a card's Add menu on screen: opens above its button when there's no room below. */
+	function fitAddMenu(node: HTMLElement) {
+		const button = node.parentElement?.querySelector<HTMLButtonElement>('button.add');
+		if (!button) return;
+		const place = () => {
+			node.classList.remove('up');
+			const b = button.getBoundingClientRect();
+			const box = node.getBoundingClientRect();
+			const below = window.innerHeight - b.bottom - 10;
+			const above = b.top - 10;
+			if (box.height > below && above > below) node.classList.add('up');
+			node.style.maxHeight = `${Math.max(120, Math.min(420, above > below ? above : below))}px`;
+		};
+		place();
+		window.addEventListener('resize', place);
+		return { destroy() { window.removeEventListener('resize', place); } };
+	}
+
 	let timer: ReturnType<typeof setTimeout>;
 	let sequence = 0;
 	let box = $state<HTMLInputElement | null>(null);
@@ -115,8 +133,10 @@
 	async function runSearch() {
 		const mine = ++sequence;
 		const q = encodeURIComponent(query);
-		// Manga come from AniList on their own: a slow answer never holds up films and shows.
-		void fetch(`/api/manga/search?q=${q}`, { headers: { Accept: 'application/json' } })
+		// Manga come from AniList on their own: a slow answer never holds up films and shows. Hidden
+		// manga aren't asked for at all (the endpoint refuses too).
+		if (data.hideManga) manga = [];
+		else void fetch(`/api/manga/search?q=${q}`, { headers: { Accept: 'application/json' } })
 			.then((r) => (r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : null))
 			.then((payload) => {
 				if (mine === sequence) manga = payload?.results ?? [];
@@ -259,7 +279,7 @@
 		</div>
 	{:else}
 		<p class="faint hint" aria-live="polite">
-			{#if nothing}Nothing found for that.{:else}Movies, shows, anime and manga.{/if}
+			{#if nothing}Nothing found for that.{:else}{data.hideAnime && data.hideManga ? 'Movies and shows.' : data.hideAnime ? 'Movies, shows and manga.' : data.hideManga ? 'Movies, shows and anime.' : 'Movies, shows, anime and manga.'}{/if}
 		</p>
 	{/if}
 </section>
@@ -323,7 +343,7 @@
 							{/if}
 						</button>
 						{#if menuFor === result.key}
-							<div class="add-menu" role="menu">
+							<div class="add-menu" role="menu" use:fitAddMenu>
 								<div class="where" role="radiogroup" aria-label="Where {result.title} goes">
 									{#each data.categories as category (category.id)}
 										<button type="button" role="radio" aria-checked={categoryIdFor(result) === category.id} class:on={categoryIdFor(result) === category.id}
@@ -377,7 +397,7 @@
 							{/if}
 						</button>
 						{#if menuFor === item.key}
-							<div class="add-menu" role="menu">
+							<div class="add-menu" role="menu" use:fitAddMenu>
 								{#each MANGA_STATUSES as option (option.value)}
 									<button type="button" role="menuitem" class="status" onclick={() => pickManga(item, option.value)}>{option.label}</button>
 								{/each}
@@ -751,10 +771,13 @@
 	/* The Add menu: where it goes, then the status (clicking one adds it). */
 	.add-menu {
 		position: absolute;
+		z-index: 5;
 		top: calc(100% + 6px);
 		left: 0;
 		width: 100%;
 		min-width: 160px;
+		max-height: min(420px, calc(100dvh - 24px));
+		overflow-y: auto;
 		display: grid;
 		gap: 2px;
 		padding: 6px;
@@ -762,6 +785,10 @@
 		border-radius: 12px;
 		background: var(--surface);
 		box-shadow: 0 18px 42px rgb(0 0 0 / 0.4);
+	}
+	:global(.add-menu.up) {
+		top: auto;
+		bottom: calc(100% + 6px);
 	}
 
 	.where {

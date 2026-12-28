@@ -53,6 +53,7 @@ export async function madeUpShow({ work, answers }) {
 	};
 	let lastSound = '';
 	let pause = 0;
+	let held = () => false;
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url, 'http://x');
 		response.setHeader('access-control-allow-origin', '*');
@@ -70,6 +71,8 @@ export async function madeUpShow({ work, answers }) {
 		if (!/^\/[\w.]+$/.test(url.pathname) || !existsSync(file)) return response.writeHead(404).end();
 		if (/^\/(ja|en)_\d+\.ts$/.test(url.pathname)) lastSound = url.pathname.slice(1, 3);
 		if (pause && file.endsWith('.ts')) await wait(pause);
+		// (Never answered, as a site that takes the question and goes quiet.)
+		if (held(url)) return;
 		response.setHeader('content-type', file.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl');
 		response.end(readFileSync(file));
 	});
@@ -83,7 +86,9 @@ export async function madeUpShow({ work, answers }) {
 		forgetSound: () => void (lastSound = ''),
 		/** Every piece of video takes this long to come, so what's further on isn't loaded yet. */
 		slow: (ms) => void (pause = ms),
-		close: () => server.close(),
+		/** Addresses this says yes to get no answer at all, until it's called again. */
+		hold: (which) => void (held = which ?? (() => false)),
+		close: () => { server.closeAllConnections(); server.close(); },
 		/** From the next page opened on, the player's questions come here. */
 		into: (page) => page.send('Page.addScriptToEvaluateOnNewDocument', {
 			source: `(() => {

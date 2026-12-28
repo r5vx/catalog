@@ -3,6 +3,8 @@ import { withNicknames } from '$lib/server/friendNicknames';
 import { cloud, onlineConnected } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import { getOrderCache, saveOrderCache } from '$lib/server/db/queries';
+import { contentVisibility } from '$lib/server/contentVisibility';
+import { hiddenFriendItem, mapLimit, visibleFriendItems } from '$lib/server/friendVisibility';
 import type { RequestHandler } from './$types';
 
 /**
@@ -37,8 +39,30 @@ export const GET: RequestHandler = async () => {
 	if (!res.data) error(503, res.error);
 	const cleared = new Set(clearedIds(profile));
 	const visible = (Array.isArray(res.data.items) ? res.data.items : []).filter((item) => !cleared.has(Number(item.id)));
-	const items = visible.map((item) => ({ ...item, href: insideCatalog(item.href), poster: httpsPicture(item.poster) }));
-	return json(withNicknames(profile, { ...res.data, items, unread: visible.filter((item) => !item.seen).length }));
+	const visibility = contentVisibility();
+	// A friend's recommendation of a hidden anime/manga (or a reply on one) stays out of Home.
+	// (Asked together: one at a time, a slow TMDB held up the whole list by two seconds a title.)
+	const checked = await mapLimit(visible, 8, async (item): Promise<Record<string, unknown> | null> => {
+		const tkey = typeof item.tkey === 'string' ? item.tkey : '';
+		if (visibility.hideAnime || visibility.hideManga) {
+			if (tkey && (await hiddenFriendItem({ key: tkey }, visibility))) return null;
+		}
+		let poster = httpsPicture(item.poster);
+		// A sent list's card uses its first poster: show the first one that isn't hidden instead.
+		const listId = item.kind === 'list' && tkey.startsWith('list:') ? tkey.slice(5) : '';
+		const fromId = typeof (item.from as { id?: unknown } | undefined)?.id === 'string' ? ((item.from as { id: string }).id) : '';
+		if ((visibility.hideAnime || visibility.hideManga) && /^[a-z0-9]{8,24}$/.test(listId) && fromId) {
+			const answer = await cloud<{ items?: { key?: string; type?: string; poster?: string }[] }>(`/v1/people/${fromId}/lists/${listId}`, { profile, timeout: 4_000 }).catch(() => null);
+			const items = answer?.ok ? answer.data?.items : null;
+			if (Array.isArray(items)) {
+				const shown = await visibleFriendItems(items, visibility);
+				poster = shown.map((one) => one.poster ?? '').find((one) => /^https:\/\//.test(one)) ?? null;
+			}
+		}
+		return { ...item, href: insideCatalog(item.href), poster };
+	});
+	const items = checked.filter((item): item is Record<string, unknown> => item !== null);
+	return json(withNicknames(profile, { ...res.data, items, unread: items.filter((item) => !item.seen).length }));
 };
 
 export const POST: RequestHandler = async ({ request }) => {

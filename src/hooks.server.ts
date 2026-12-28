@@ -17,7 +17,7 @@ import { clearOldStrips } from '$lib/server/previewStrips';
 import { dropOldLookups, keepWithinLimit, tellAppItsShare, tidyVideos } from '$lib/server/storage';
 import { moveOffAniList } from '$lib/server/offAniList';
 import { scheduleNewEpisodeChecks } from '$lib/server/newEpisodes';
-import { startOnline, noteInUse, whileInUse, noteHere, reportProblem } from '$lib/server/online';
+import { startOnline, noteInUse, whileInUse, noteHere, reportProblem, reportAnswer } from '$lib/server/online';
 import { reportDevice, reportScreen } from '$lib/server/reportScreen';
 import { reportContext, reportMedia } from '$lib/server/reportContext';
 import { scheduleNextAirs } from '$lib/server/nextAirs';
@@ -186,6 +186,8 @@ const PUBLIC_PATHS = ['/phone', '/manifest.webmanifest', '/sw.js', '/offline.htm
 const isPublic = (path: string) => PUBLIC_PATHS.includes(path) || path.startsWith('/icon');
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** An API error wording, not a screen line (kept out of the translation dictionaries). */
+const diag = (text: string) => text;
 
 /**
  * Our own cross-site check, replacing the built-in one.
@@ -371,6 +373,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 				}
 			}))
 		);
+		if (response.status >= 500) reportAnswer(e.route.id ?? e.url.pathname, response, { ...reportScreen(e.request), ...reportMedia(e.url), page: e.url.pathname });
 		// How long this computer took over a page's data, for a TV's slow-page report (problemReport.ts
 		// watchSlowPages): it tells a slow computer from a slow Wi-Fi.
 		if (e.isDataRequest) {
@@ -419,6 +422,23 @@ export const handle: Handle = async ({ event, resolve }) => {
 		let next = event.url.pathname.replace(/\/__data\.json$/, '') + event.url.search;
 		if (next === '/' && readSettings().openOn !== 'library') next = '/new';
 		redirect(303, `/profiles?next=${encodeURIComponent(next)}`);
+	}
+
+	// "Hide manga everywhere": its APIs (search, library, progress, download, page proxies) answer
+	// as hidden too, not only the pages that call them (the Add page used to keep searching manga).
+	// (After the PIN and profile checks: a signed-out client learns nothing of the switches.)
+	if (settingsNow.hideManga === '1' && /^\/api\/manga(?:\/|$)/.test(event.url.pathname)) {
+		return new Response(JSON.stringify({ error: diag('Manga is hidden.') }), {
+			status: 403,
+			headers: { 'Content-Type': 'application/json; charset=utf-8' }
+		});
+	}
+	// Guess the Anime's rounds, names and audio too.
+	if (settingsNow.hideAnime === '1' && /^\/api\/catasong\/anime(?:\/|$)/.test(event.url.pathname)) {
+		return new Response(JSON.stringify({ error: diag('Anime is hidden.') }), {
+			status: 403,
+			headers: { 'Content-Type': 'application/json; charset=utf-8' }
+		});
 	}
 
 	return resolveWith(event);

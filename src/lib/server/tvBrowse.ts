@@ -4,6 +4,7 @@
  */
 import { tvLibrary } from './db/queries';
 import { browseShelves } from './metadata';
+import { contentVisibility } from './contentVisibility';
 
 export const NAMES: Record<string, string> = { movies: 'Movies', tv: 'TV Shows', anime: 'Anime' };
 
@@ -57,6 +58,7 @@ export const GENRES: Record<string, [number, string][]> = {
 export function browseFor(cat: string) {
 	const name = NAMES[cat];
 	if (!name) return null;
+	if (cat === 'anime' && contentVisibility().hideAnime) return null;
 	const library = tvLibrary().filter((item) => item.category === cat);
 	const byKind = Promise.all(
 		GENRES[cat].map(([genre, label]) =>

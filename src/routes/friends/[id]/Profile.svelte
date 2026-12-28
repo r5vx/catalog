@@ -135,12 +135,12 @@
 		else topError = "Couldn't reach the server";
 		topLoading = false;
 	}
-	const TOP_KINDS: { kind: TopKind; label: string }[] = [
+	const TOP_KINDS = $derived<{ kind: TopKind; label: string }[]>([
 		{ kind: '', label: 'All' },
 		{ kind: 'movie', label: 'Movies' },
 		{ kind: 'tv', label: 'Shows' },
-		{ kind: 'anime', label: 'Anime' }
-	];
+		...(page.data.hideAnime ? [] : [{ kind: 'anime' as const, label: 'Anime' }])
+	]);
 
 	const added = (title: string) => (note = `${title}: ${t('added to Want to watch')}`);
 	/* ---------------------------------------------------------- editing your own */
@@ -149,6 +149,23 @@
 	let bio = $state('');
 	let pickedColor = $state('');
 	let favorites = $state<Titled[]>([]);
+	/** Yours that anime or manga being hidden leaves out here: they count towards the eight, and are saved along. */
+	const hiddenFavorites = $derived(person.hiddenFavorites ?? []);
+	const hiddenFavoriteSlots = $derived(person.hiddenFavoriteSlots ?? []);
+	const mostFavorites = $derived(8 - hiddenFavorites.length);
+	/** Puts the hidden ones back where they were among the visible ones (new visible ones take the free places). */
+	function favoritesToSave(shown: Titled[], hidden: Titled[], slots: number[]): Titled[] {
+		if (!hidden.length) return shown;
+		if (slots.length !== hidden.length) return [...shown, ...hidden];
+		const out: Titled[] = [];
+		let s = 0, h = 0;
+		for (let i = 0; i < shown.length + hidden.length; i++) {
+			if (h < hidden.length && slots[h] <= i) out.push(hidden[h++]);
+			else if (s < shown.length) out.push(shown[s++]);
+			else if (h < hidden.length) out.push(hidden[h++]);
+		}
+		return out;
+	}
 	let search = $state('');
 	let found = $state<Titled[]>([]);
 	let saving = $state(false);
@@ -846,7 +863,7 @@
 	}
 
 	function addFavorite(item: Titled) {
-		if (favorites.length >= 8 || favorites.some((one) => one.key === item.key)) return;
+		if (favorites.length >= mostFavorites || favorites.some((one) => one.key === item.key)) return;
 		favorites = [...favorites, item];
 		search = '';
 		found = [];
@@ -889,7 +906,7 @@
 			body: JSON.stringify({
 				bio,
 				color: pickedColor,
-				favorites,
+				favorites: favoritesToSave(favorites, hiddenFavorites, hiddenFavoriteSlots),
 				nameStyle: nameStyleToSave(draftToSave),
 				// (Left out when it didn't change, so the picture isn't sent again.)
 				...(newBanner ? { banner: newBanner } : bannerRemoved ? { banner: '' } : {}),
@@ -1136,7 +1153,7 @@
 				{#each EDIT_TABS as tab (tab.id)}
 					<button type="button" role="tab" class:on={editTab === tab.id} aria-selected={editTab === tab.id} onclick={() => (editTab = tab.id)}>
 						{t(tab.label)}
-						{#if tab.id === 'favorites'}<span class="tab-count">{favorites.length}/8</span>{/if}
+						{#if tab.id === 'favorites'}<span class="tab-count">{favorites.length + hiddenFavorites.length}/8</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -1566,7 +1583,7 @@
 
 			{#if editTab === 'favorites'}
 			<section class="edit-section">
-				<span class="label">{t('Favorites')} ({favorites.length}/8)</span>
+				<span class="label">{t('Favorites')} ({favorites.length + hiddenFavorites.length}/8)</span>
 				<ul class="picked">
 					{#each favorites as item (item.key)}
 						<li>
@@ -1576,7 +1593,7 @@
 						</li>
 					{/each}
 				</ul>
-				{#if favorites.length < 8}
+				{#if favorites.length < mostFavorites}
 					<input type="search" value={search} oninput={(e) => lookFor(e.currentTarget.value)} onkeydown={(e) => { if (e.key === 'Enter' && found[0]) addFavorite(found[0]); }} placeholder={t('Find a movie or show to add')} aria-label="Find a favorite" />
 					{#if found.length}
 						<ul class="found">

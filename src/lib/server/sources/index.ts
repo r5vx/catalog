@@ -11,7 +11,7 @@
  * Only anime is looked up (TMDB: Japanese, animation).
  */
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
-import { fetchRomajiTitle, fetchAnimeFilmMalId } from '../metadata/anilist';
+import { fetchRomajiTitle, fetchAnimeFilm } from '../metadata/anilist';
 import { isAnimeFilm } from '../animeFilm';
 import { searchAnipm, anipmBootstrap, anipmSpecial, anipmCopies, hasAnipmAudio, type AnipmBootstrap, type AnipmItem } from './anipm';
 import { fanymeFiles as keptFanymeSpecials, fanymeShowId } from '../../fanyme';
@@ -506,11 +506,20 @@ export async function aniwaveFilm(title: string, year: string): Promise<FileOpti
  * Null when AniList doesn't know it as an anime film or HiAnime doesn't have episode 1.
  */
 export async function hianimeFilm(title: string, year: string): Promise<FileOption[] | null> {
-	const mal = await fetchAnimeFilmMalId(title, year).catch(() => null);
-	if (!mal) return null;
+	const entry = await fetchAnimeFilm(title, year).catch(() => null);
+	if (!entry) return null;
+	const mal = entry.id;
 	const [sub, dub] = await Promise.all([hianimeHas(mal, 'sub'), hianimeHas(mal, 'dub')]);
 	if (!sub && !dub) return null;
-	const files = hianimeCopies(mal, 1, { sub, dub });
+	// A film told in parts (Memories: three segments) is that many episodes on HiAnime.
+	const [subCount, dubCount] = entry.episodes > 1
+		? await Promise.all([sub ? hianimeEpisodeCount(mal, 'sub', entry.episodes) : 0, dub ? hianimeEpisodeCount(mal, 'dub', entry.episodes) : 0])
+		: [sub ? 1 : 0, dub ? 1 : 0];
+	const files: FileOption[] = [];
+	const parts = Math.max(subCount, dubCount);
+	for (let part = 1; part <= parts; part++) {
+		files.push(...hianimeCopies(mal, part, { sub: part <= subCount, dub: part <= dubCount }, parts));
+	}
 	return files.length ? files : null;
 }
 
@@ -609,7 +618,11 @@ export async function anipmFilm(title: string, year: string): Promise<FileOption
 	if (!entry) return null;
 	const boot = await anipmSpecial(entry.id, entry.source);
 	if (!boot) return null;
-	const files = anipmCopies(entry.id, 1, boot.episodeAudio?.get(1) ?? boot.availability, entry.source, boot.betaSlug);
+	// A film told in parts (Memories: 3 segments, 3 episodes on AniPM): each part is its own copy.
+	const episodes = boot.episodes.filter((n) => n >= 1);
+	const parts = episodes.length > 1 ? episodes : [1];
+	const files: FileOption[] = [];
+	for (const ep of parts) files.push(...anipmCopies(entry.id, ep, boot.episodeAudio?.get(ep) ?? boot.availability, entry.source, boot.betaSlug, parts.length));
 	return files.length ? files : null;
 }
 
@@ -627,12 +640,18 @@ export async function animesugeFilm(title: string, year: string): Promise<FileOp
 	const showId = await animesugeShowId(entry.slug);
 	if (!showId) return null;
 	const eps = await animesugeEpisodes(showId);
-	const episode = eps.size === 1 && eps.has(0) ? 0 : 1;
-	const dataIds = eps.get(episode);
-	if (!dataIds) return null;
-	const servers = await animesugeServers(dataIds);
-	if (!servers.sub && !servers.dub) return null;
-	return animesugeCopies(showId, episode, { sub: Boolean(servers.sub), dub: Boolean(servers.dub) });
+	const numbered = [...eps.keys()].filter((n) => n > 0).sort((a, b) => a - b);
+	// A film told in parts (Memories: 3 segments, 3 episodes): each part is its own copy.
+	const parts = numbered.length > 1 ? numbered : [eps.size === 1 && eps.has(0) ? 0 : 1];
+	const files: FileOption[] = [];
+	for (const ep of parts) {
+		const dataIds = eps.get(ep);
+		if (!dataIds) continue;
+		const servers = await animesugeServers(dataIds);
+		if (!servers.sub && !servers.dub) continue;
+		files.push(...animesugeCopies(showId, ep, { sub: Boolean(servers.sub), dub: Boolean(servers.dub) }, parts.length));
+	}
+	return files.length ? files : null;
 }
 
 /**

@@ -135,6 +135,7 @@ const keptBefore = (ids, days) => Object.fromEntries(ids.map((id) => [`manga-met
 	const progress = loadTs('src/lib/server/mangaProgress.ts', {
 		'./db': { db },
 		'./profile': { currentProfile: () => 0 },
+		'../constants': { WATCHED_SQL: "('completed', 'rewatching', 'caught_up')" },
 		'../manga': manga,
 		'./mangaCatalog': { mangaCopyLookups: (title) => (sites.push(title), []), mangaCover: async () => undefined },
 		'./mangaIdentity': mangaIdentity,
@@ -157,6 +158,11 @@ const keptBefore = (ids, days) => Object.fromEntries(ids.map((id) => [`manga-met
 	read('Finished', 12, false);
 	assert.equal(await status('Finished'), 'completed', 'and looking at it again changes nothing');
 	assert.ok(wanted.some(([title, id]) => title === 'One Piece' && id === 1));
+	progress.addManga('Finished', 2000, undefined, 2, 'completed');
+	progress.addManga('Next One', 2001, undefined, 3, 'planned');
+	const readKeys = progress.mangaReadKeys();
+	assert.ok(readKeys.names.has('finished') && readKeys.ids.has(2), 'finished manga are known as read');
+	assert.ok(!readKeys.names.has('next one') && !readKeys.ids.has(3), 'want-to-read manga are not');
 }
 assert.equal(manga.readToTheEnd({ chapter: 'number:12', finished: 1 }, undefined), false, 'still coming out: caught up at most');
 assert.equal(manga.readToTheEnd({ chapter: 'label:extra', finished: 1 }, 12), false);
@@ -183,7 +189,8 @@ assert.equal(manga.readToTheEnd(undefined, 12), false);
 			'$lib/server/mangaMetadata': { mangaChapterTitles: async () => ({}), mangaFranchise: async () => [], mangaHeroArt: async () => null, mangaMetadata: async () => null },
 			'$lib/server/mangaProgress': { mangaLibraryStatus: () => null, mangaProgress: () => history },
 			'$lib/server/online': { isHiddenFromFriends: () => false, onlineSwitches: () => ({}) },
-			'$lib/server/profile': { currentProfile: () => 0 }
+			'$lib/server/profile': { currentProfile: () => 0 },
+			'$lib/server/settings': { readSettings: () => ({}) }
 		});
 		const went = await load({ params: { title: 'Some Manga' }, url: new URL(`http://x/manga/Some%20Manga?resume=1${query}`), setHeaders: () => {} }).then(() => null, (said) => said);
 		return went?.location ? new URL(went.location, 'http://x').searchParams.get('chapter') : went;
@@ -218,7 +225,8 @@ assert.equal(manga.readToTheEnd(undefined, 12), false);
 			'$lib/server/mangaMetadata': { mangaChapterTitles: async () => ({}), mangaFranchise: async () => [], mangaHeroArt: async () => null, mangaMetadata: async () => null },
 			'$lib/server/mangaProgress': { mangaLibraryStatus: () => null, mangaProgress: () => history },
 			'$lib/server/online': { isHiddenFromFriends: () => false, onlineSwitches: () => ({}) },
-			'$lib/server/profile': { currentProfile: () => 0 }
+			'$lib/server/profile': { currentProfile: () => 0 },
+			'$lib/server/settings': { readSettings: () => ({}) }
 		});
 		const went = await load({ params: { title: 'Some Manga' }, url: new URL(`http://x/manga/Some%20Manga?resume=1${query}`), setHeaders: () => {} }).then(() => null, (said) => said);
 		return went?.location ? new URL(went.location, 'http://x').searchParams.get('chapter') : went;

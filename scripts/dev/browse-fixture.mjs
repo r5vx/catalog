@@ -9,20 +9,39 @@ const titles = new Map();
 globalThis.fetch = async (input, options) => {
 	const url = new URL(typeof input === 'object' && 'url' in input ? input.url : input);
 	if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return fetchLocal(input, options);
-	if (url.hostname === 'graphql.anilist.co' && JSON.parse(options?.body ?? '{}').query?.includes('media(type: MANGA')) {
-		const { variables = {} } = JSON.parse(options.body);
-		if (variables.search === 'Fixture outage') return new Response(null, { status: 503 });
-		const second = variables.page === 2;
-		const page = { media: [{
-			id: second ? 56 : 55, title: { english: second ? 'Fixture Next Manga' : 'Fixture Manga' }, synonyms: [], startDate: { year: 2016 },
-			coverImage: {}, genres: [], countryOfOrigin: 'JP', isAdult: false
-		}], pageInfo: { hasNextPage: !second && !variables.search } };
-		return Response.json({ data: { Page: page, trending: page, popular: page, newest: page, manhwa: page } });
+	if (url.hostname === 'graphql.anilist.co') {
+		const { query = '', variables = {} } = JSON.parse(options?.body ?? '{}');
+		if (query.includes('media(type: MANGA')) {
+			if (variables.search === 'Fixture outage') return new Response(null, { status: 503 });
+			const second = variables.page === 2;
+			const page = { media: [{
+				id: second ? 56 : 55, title: { english: second ? 'Fixture Next Manga' : 'Fixture Manga' }, synonyms: [], startDate: { year: 2016 },
+				coverImage: {}, genres: [], countryOfOrigin: 'JP', isAdult: false
+			}], pageInfo: { hasNextPage: !second && !variables.search } };
+			return Response.json({ data: { Page: page, trending: page, popular: page, newest: page, manhwa: page } });
+		}
+		if (query.includes('recommendations(')) {
+			return Response.json({ data: { Media: {
+				id: Number(variables.id) || 21,
+				title: { english: 'Fixture Anime Source', romaji: null },
+				recommendations: { nodes: [{
+					rating: 90,
+					mediaRecommendation: {
+						id: 9901, title: { english: 'Fixture Anime Rec', romaji: null }, startDate: { year: 2021 },
+						format: 'TV', coverImage: { large: '/fixture.jpg' }, isAdult: false, genres: ['Action']
+					}
+				}] }
+			} } });
+		}
+		return new Response(null, { status: 503 });
 	}
 	if (url.hostname !== 'api.themoviedb.org') return new Response(null, { status: 503 });
 
 	const page = Number(url.searchParams.get('page')) || 1;
-	if (url.pathname === '/3/search/multi') return Response.json({ results: [movie(11, 'Fixture Film')] });
+	if (url.pathname === '/3/search/multi') return Response.json({ results: [movie(11, 'Fixture Film'), {
+		id: 77, name: 'Fixture Anime', media_type: 'tv', first_air_date: '2020-01-01', vote_count: 420,
+		popularity: 10, vote_average: 7, genre_ids: [16], original_language: 'ja', poster_path: '/fixture.jpg'
+	}] });
 	if (/^\/3\/movie\/\d+\/credits$/.test(url.pathname)) {
 		return Response.json({ cast: [{ id: 42, name: 'Fixture Actor' }] });
 	}

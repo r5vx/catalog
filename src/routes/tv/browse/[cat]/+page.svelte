@@ -13,6 +13,7 @@ import TvScreen from '$lib/tv/TvScreen.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const kinds = $derived(KINDS.filter((kind) => data.kinds.includes(kind.cat)));
 
 	const rows = $derived<TileRow[]>(
 		data.isManga
@@ -38,7 +39,7 @@ import TvScreen from '$lib/tv/TvScreen.svelte';
 		{#snippet top()}
 			<!-- One Browse in the menu, the three kinds here (owner, 2026-12-03: the TV's menu was too long). -->
 			<div class="kinds" data-tv-row>
-				{#each KINDS as kind (kind.cat)}
+				{#each kinds as kind (kind.cat)}
 					<a href="/tv/browse/{kind.cat}" class="kind" data-tv-item aria-current={page.params.cat === kind.cat ? 'page' : undefined}>{kind.label}</a>
 				{/each}
 			</div>

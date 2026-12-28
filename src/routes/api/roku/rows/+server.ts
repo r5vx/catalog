@@ -8,6 +8,7 @@ import { browseShelves } from '$lib/server/metadata';
 import { rokuSay } from '$lib/server/rokuWords';
 import { continueTitleLink } from '$lib/server/tvLinks';
 import { browseFor } from '$lib/server/tvBrowse';
+import { contentVisibility } from '$lib/server/contentVisibility';
 import { bigPicture, fromContinue, fromLibrary, fromResult, menuOf, type Tile, type TileRow } from '$lib/tv/tiles';
 import type { RequestHandler } from './$types';
 
@@ -20,13 +21,14 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = async ({ url }) => {
 	const screen = url.searchParams.get('screen') ?? 'home';
+	const { hideAnime } = contentVisibility();
 	let rows: TileRow[] = [];
 	let later: Promise<TileRow[]> = Promise.resolve([]);
 	let wait = 6000;
 
 	if (screen === 'home') {
-		const library = withNextAir(tvLibrary());
-		const continuing = await continueWatchingWithPosters();
+		const library = withNextAir(tvLibrary()).filter((item) => !(hideAnime && item.category === 'anime'));
+		const continuing = await continueWatchingWithPosters({ hideAnime });
 		const links = await Promise.all(continuing.map(continueTitleLink));
 		const overviewOf = (title: string) => library.find((item) => item.title.toLowerCase() === title.toLowerCase())?.overview ?? null;
 		rows = [
@@ -46,11 +48,11 @@ export const GET: RequestHandler = async ({ url }) => {
 			{ label: 'Watch again', tiles: library.filter((item) => isWatched(item.status)).slice(0, 40).map(fromLibrary) }
 		];
 		later = browseShelves()
-			.then((shelves) => shelves.map((shelf) => ({ label: shelf.label, tiles: shelf.results.map(fromResult) })))
+			.then((shelves) => shelves.filter((shelf) => !(hideAnime && shelf.key === 'anime')).map((shelf) => ({ label: shelf.label, tiles: shelf.results.map(fromResult) })))
 			.catch(() => []);
 	} else if (screen === 'library') {
 		const status = url.searchParams.get('status') ?? '';
-		const library = withNextAir(tvLibrary());
+		const library = withNextAir(tvLibrary()).filter((item) => !(hideAnime && item.category === 'anime'));
 		rows = [{ label: '', tiles: library.filter((item) => hasStatus(item, status)).map(fromLibrary) }];
 	} else {
 		const found = browseFor(screen);

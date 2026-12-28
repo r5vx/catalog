@@ -36,9 +36,10 @@
 
 	/* ------------------------------------------------------------ the slides */
 
-	type Name = 'cover' | 'time' | 'count' | 'show' | 'rated' | 'genres' | 'people' | 'months' | 'day' | 'hours' | 'marks' | 'manga' | 'end';
+	type Name = 'cover' | 'time' | 'count' | 'show' | 'session' | 'binge' | 'rated' | 'genres' | 'people' | 'months' | 'day' | 'comfort' | 'hours' | 'wait' | 'persona' | 'marks' | 'manga' | 'end';
 	/** Seconds each stays up by itself (the last one stays). */
-	const SECONDS: Record<Name, number> = { cover: 6.5, time: 7, count: 7, show: 8, rated: 8, genres: 7, people: 8, months: 9, day: 8, hours: 7, marks: 8, manga: 7, end: Infinity };
+	const SECONDS: Record<Name, number> = { cover: 6.5, time: 7, count: 7, show: 8, session: 8, binge: 8, rated: 8, genres: 7, people: 8, months: 9, day: 8, comfort: 8, hours: 7, wait: 8, persona: 9, marks: 8, manga: 7, end: Infinity };
+	const sameBinge = $derived(Boolean(w?.binge && w.session && w.binge.title.key === w.session.title.key && w.binge.day >= w.session.from && w.binge.day <= w.session.to));
 	const slides = $derived.by((): Name[] => {
 		if (!w) return [];
 		const has: Record<Name, boolean> = {
@@ -46,12 +47,17 @@
 			time: w.minutes.all >= 60,
 			count: true,
 			show: w.mostWatched.length > 0,
+			session: Boolean(w.session),
+			binge: Boolean(w.binge) && !sameBinge,
 			rated: w.rated.length >= 3,
 			genres: w.genres.length >= 3,
 			people: w.people.length >= 3,
 			months: w.months.length > 1,
 			day: Boolean(w.biggest?.titles.length),
+			comfort: Boolean(w.comfort),
 			hours: w.hours.reduce((all, n) => all + n, 0) >= 300,
+			wait: Boolean(w.wait),
+			persona: true,
 			marks: w.marks.length >= 3,
 			manga: Boolean(w.manga),
 			end: true
@@ -101,7 +107,16 @@
 		return found ? { small: found, large: largeHomeBackdrop(found) ?? found } : null;
 	};
 	const pictureFor = (name: Name | undefined) =>
-		backdropOf(name === 'show' ? w?.mostWatched[0] : name === 'genres' ? (w?.mostWatched[1] ?? w?.rated[0]) : name === 'day' ? w?.biggest?.titles[0] : name === 'hours' ? (w?.marks.find((one) => one.mark === 'Latest watched') ?? w?.rated[0]) : undefined);
+		backdropOf(name === 'show' ? w?.mostWatched[0]
+			: name === 'genres' ? (w?.mostWatched[1] ?? w?.rated[0])
+				: name === 'day' ? w?.biggest?.titles[0]
+					: name === 'hours' ? (w?.marks.find((one) => one.mark === 'Latest watched') ?? w?.rated[0])
+						: name === 'session' ? w?.session?.title
+							: name === 'binge' ? w?.binge?.title
+							: name === 'comfort' ? w?.comfort?.title
+								: name === 'wait' ? w?.wait?.title
+									: name === 'persona' ? (w?.mostWatched[0] ?? w?.comfort?.title)
+										: undefined);
 	$effect(() => {
 		const next = pictureFor(slides[at + 1]);
 		if (next) new Image().src = matchMedia('(min-width: 900px)').matches && !isTv() ? next.large : next.small;
@@ -357,6 +372,37 @@
 							</ol>
 						{/if}
 					</div>
+				{:else if slide === 'session' && w.session}
+					{@render backdrop('session')}
+					<div class="veil side"></div>
+					<div class="words">
+						<p class="over" {@attach rise(150)}>Longest sitting of {data.year}</p>
+						<div class="feature">
+							<span class="feature-poster" {@attach rise(250, '6vh')}>{@render poster(w.session.title, '20vw')}</span>
+							<div class="feature-words">
+								<h2 class="big-title" data-no-translate {@attach rise(350)}>{w.session.title.title}</h2>
+								<p class="huge feature-number" {@attach rise(450)}>{runtime(w.session.minutes)}</p>
+								<p class="sub" {@attach rise(600)}>
+									{#if w.session.episodes}<span>{w.session.episodes} {plural(w.session.episodes, 'episode', 'episodes')} in one sitting</span>{/if}
+									<span>{w.session.from === w.session.to ? shortDay(w.session.from) : `${shortDay(w.session.from)} – ${shortDay(w.session.to)}`}</span>
+								</p>
+							</div>
+						</div>
+					</div>
+				{:else if slide === 'binge' && w.binge}
+					{@render backdrop('binge')}
+					<div class="veil side"></div>
+					<div class="words">
+						<p class="over" {@attach rise(150)}>Biggest binge</p>
+						<div class="feature">
+							<span class="feature-poster" {@attach rise(250, '6vh')}>{@render poster(w.binge.title, '20vw')}</span>
+							<div class="feature-words">
+								<h2 class="big-title" data-no-translate {@attach rise(350)}>{w.binge.title.title}</h2>
+								<p class="huge feature-number" {@attach rise(450)}><span {@attach countUp(w.binge.episodes, 450)}>{w.binge.episodes}</span> <small>{plural(w.binge.episodes, 'episode', 'episodes')}</small></p>
+								<p class="sub" {@attach rise(600)}><span>in one day</span><span>{shortDay(w.binge.day)}</span></p>
+							</div>
+						</div>
+					</div>
 				{:else if slide === 'rated'}
 					<div class="words centered">
 						<p class="over" {@attach rise(100)}>Highest rated</p>
@@ -442,6 +488,15 @@
 							<p class="run" {@attach rise(1300)}><span class="over">Longest run</span> <strong>{w.run.days} days in a row</strong> <span>{shortDay(w.run.from)} – {shortDay(w.run.to)}</span></p>
 						{/if}
 					</div>
+				{:else if slide === 'comfort' && w.comfort}
+					<div class="words centered">
+						<p class="over" {@attach rise(120)}>You kept coming back</p>
+						<div class="single">
+							<span class="single-poster" {@attach rise(250, '6vh')}>{@render poster(w.comfort.title, '22vw')}</span>
+							<h2 class="big-title" data-no-translate {@attach rise(400)}>{w.comfort.title.title}</h2>
+							<p class="sub" {@attach rise(550)}><span class="strong">{w.comfort.note}</span></p>
+						</div>
+					</div>
 				{:else if slide === 'hours'}
 					{@render backdrop('hours')}
 					<div class="veil heavy"></div>
@@ -454,6 +509,30 @@
 							{/each}
 						</div>
 						<div class="hour-names">{#each [0, 6, 12, 18] as hour (hour)}<span>{hourName(hour)}</span>{/each}</div>
+					</div>
+				{:else if slide === 'wait' && w.wait}
+					<div class="words centered">
+						<p class="over" {@attach rise(120)}>Worth the wait</p>
+						<div class="single">
+							<span class="single-poster" {@attach rise(250, '6vh')}>{@render poster(w.wait.title, '22vw')}</span>
+							<h2 class="big-title" data-no-translate {@attach rise(400)}>{w.wait.title.title}</h2>
+							<p class="huge wait-number" {@attach rise(500)}><span {@attach countUp(w.wait.days, 450)}>{w.wait.days}</span> <small>days later</small></p>
+							<p class="sub" {@attach rise(650)}><span>In your library since {w.wait.since.slice(0, 4)}</span></p>
+						</div>
+					</div>
+				{:else if slide === 'persona'}
+					{@render backdrop('persona')}
+					<div class="veil heavy"></div>
+					<div class="words centered">
+						<p class="over" {@attach rise(100)}>Your viewing personality</p>
+						<ul class="persona">
+							{#each [w.persona.time, w.persona.habit, w.persona.taste] as part, i (i)}
+								<li {@attach rise(220 + i * 220, '6vh')}>
+									<strong>{part.label}</strong>
+									<span>{part.note}</span>
+								</li>
+							{/each}
+						</ul>
 					</div>
 				{:else if slide === 'marks'}
 					<div class="words centered">
@@ -500,6 +579,7 @@
 		<div class="bars" aria-hidden="true">
 			{#each slides as name, i (name)}<span><b style:transform="scaleX({i < at ? 1 : i > at ? 0 : name === 'end' ? 1 : Math.min(1, gone)})"></b></span>{/each}
 		</div>
+		<div class="year-tag" aria-hidden="true">{data.year} Wrapped</div>
 		<div class="corner">
 			{#if slide !== 'end'}
 				<button type="button" aria-label={paused ? 'Play' : 'Pause'} onclick={() => (paused = !paused)}>
@@ -553,6 +633,16 @@
 	}
 	.bars span { flex: 1; height: max(3px, calc(var(--u) * 0.22)); border-radius: 9px; overflow: hidden; background: rgb(255 255 255 / 26%); }
 	.bars b { display: block; height: 100%; background: #fff; transform-origin: left; }
+	.year-tag {
+		position: absolute;
+		top: calc(var(--u) * 3.1);
+		inset-inline-start: var(--edge);
+		font-size: calc(var(--u) * 1.35);
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		color: rgb(255 255 255 / 58%);
+		pointer-events: none;
+	}
 	.corner { position: absolute; top: calc(var(--u) * 2.4); right: calc(var(--u) * 1.4); display: flex; gap: calc(var(--u) * 0.4); }
 	.corner button { display: grid; place-items: center; width: max(40px, calc(var(--u) * 3)); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: none; color: rgb(255 255 255 / 75%); cursor: pointer; }
 	.corner button:hover, .corner button:focus-visible { background: rgb(255 255 255 / 16%); color: #fff; }
@@ -621,6 +711,29 @@
 	.others .poster { flex: none; width: calc(var(--u) * 5.4); }
 	.other-words { display: grid; gap: 0.2em; min-width: 0; font-size: calc(var(--u) * 1.45); color: rgb(255 255 255 / 78%); }
 	.other-words strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; color: #fff; line-height: 1.2; }
+
+	/* ------------------------------------------------------------ biggest binge */
+	.feature { display: flex; align-items: center; gap: calc(var(--u) * 3.4); width: 100%; margin-top: calc(var(--u) * 2.2); }
+	.feature-poster { flex: none; width: calc(var(--u) * 18); }
+	.feature-words { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+	.feature .big-title { max-width: 12em; }
+	.feature-number { margin-top: calc(var(--u) * 1.4); font-size: calc(var(--u) * 10); }
+	.feature .sub { margin-top: calc(var(--u) * 0.8); }
+
+	/* ------------------------------------------------------------ one title, kept close */
+	.single { display: grid; justify-items: center; gap: calc(var(--u) * 1.2); margin-top: calc(var(--u) * 2.2); max-width: 100%; }
+	.single-poster { width: calc(var(--u) * 13.5); }
+	.single .big-title { font-size: calc(var(--u) * 4.2); max-width: 15em; }
+	.single .sub { margin-top: 0; justify-content: center; }
+	.wait-number { font-size: calc(var(--u) * 7.2); margin-top: calc(var(--u) * 0.6); }
+	.wait-number small { font-family: var(--body); font-size: calc(var(--u) * 2.1); letter-spacing: 0; font-weight: 700; color: rgb(255 255 255 / 82%); }
+
+	/* ------------------------------------------------------------ viewing personality */
+	.persona { display: grid; gap: calc(var(--u) * 1.8); width: min(100%, calc(var(--u) * 72)); margin-top: calc(var(--u) * 2.6); text-align: left; }
+	.persona li { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.25fr); align-items: baseline; gap: calc(var(--u) * 2); padding-bottom: calc(var(--u) * 1.4); border-bottom: 1px solid rgb(255 255 255 / 16%); }
+	.persona li:last-child { border-bottom: 0; padding-bottom: 0; }
+	.persona strong { font-family: var(--digits); font-size: calc(var(--u) * 4.4); font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
+	.persona span { font-size: calc(var(--u) * 1.8); color: rgb(255 255 255 / 76%); }
 
 	/* ------------------------------------------------------------ highest rated */
 	.podium { display: flex; align-items: flex-end; justify-content: center; gap: calc(var(--u) * 2); margin-top: calc(var(--u) * 1.6); }
@@ -695,6 +808,7 @@
 	/* ------------------------------------------------------------ held upright: a phone */
 	@media (max-aspect-ratio: 1/1) {
 		.words { inset: calc(var(--u) * 8) var(--edge) calc(var(--u) * 4); }
+		.year-tag { top: calc(var(--u) * 4.6); font-size: calc(var(--u) * 1.5); }
 		.veil.side { background: linear-gradient(0deg, rgb(10 11 15 / 97%) 0%, rgb(10 11 15 / 88%) 46%, rgb(10 11 15 / 25%) 78%, rgb(10 11 15 / 45%)); }
 		.is-show .words, .is-day .words { justify-content: flex-end; }
 		.wall { inset: -8% -60%; }
@@ -722,6 +836,19 @@
 		.face { width: auto; }
 		.face.first { grid-column: 1 / -1; justify-self: center; width: calc(var(--u) * 22); text-align: center; }
 		.face strong { font-size: calc(var(--u) * 1.5); }
+		.feature { flex-direction: column; align-items: flex-start; gap: calc(var(--u) * 2); margin-top: calc(var(--u) * 1.8); }
+		.feature-poster { width: calc(var(--u) * 14); }
+		.feature .big-title { max-width: 100%; font-size: calc(var(--u) * 5.2); }
+		.feature-number { margin-top: calc(var(--u) * 1); font-size: calc(var(--u) * 8.5); }
+		.single { margin-top: calc(var(--u) * 1.4); gap: calc(var(--u) * 0.8); }
+		.single-poster { width: calc(var(--u) * 14); }
+		.single .big-title { font-size: calc(var(--u) * 4); }
+		.wait-number { font-size: calc(var(--u) * 6.6); }
+		.wait-number small { font-size: calc(var(--u) * 2); }
+		.persona { gap: calc(var(--u) * 1.4); margin-top: calc(var(--u) * 2); }
+		.persona li { grid-template-columns: 1fr; gap: calc(var(--u) * 0.5); padding-bottom: calc(var(--u) * 1); }
+		.persona strong { font-size: calc(var(--u) * 3.6); }
+		.persona span { font-size: calc(var(--u) * 1.9); }
 		.is-day .big-title { font-size: calc(var(--u) * 9.5); }
 		.day-titles { gap: calc(var(--u) * 1); width: 100%; }
 		.day-titles li { font-size: calc(var(--u) * 1.3); }

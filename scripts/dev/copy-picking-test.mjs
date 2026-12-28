@@ -134,4 +134,27 @@ assert.equal(film([showbox, vidfast], rates([showbox, 3.2], [vidfast, 6.3])), vi
 assert.equal(film([showbox, spanish], rates([showbox, 3.2], [spanish, 6.3])), showbox, 'never another language for being sharper');
 assert.equal(film([showbox, vidfast], rates([vidfast, 1.6])), showbox, 'a weak copy measured first doesn’t beat an unmeasured one');
 assert.equal(film([showbox, vidfast], rates([vidfast, 6.3])), vidfast);
+// The Internet Archive's upload of a newer film waits for all the others, also one not asked yet (Fight Club, 2026-12-27).
+const { uploadsLast } = await import('../../src/lib/archiveMatch.ts');
+const upload = { fid: -91, quality: '', name: 'Fight Club', size: '', source: 'Internet Archive', shareKey: 'archive:tmdb:550' };
+const unasked = { fid: -4, quality: 'HD', name: '7Movies', size: '', source: '7Movies', shareKey: 'vidrift:movie:550:0:0:avc', pendingLink: true };
+assert.equal(film(uploadsLast([upload, vidfast], 1999), {}).source, 'Vidfast');
+assert.equal(film(uploadsLast([upload, unasked], 1999), {}).source, '7Movies');
+assert.equal(film(uploadsLast([upload], 1999), {}).source, 'Internet Archive', 'when there is nothing else');
+assert.equal(film(uploadsLast([upload, vidfast], 1940), {}).source, 'Internet Archive', 'an old film may start on it');
+// A last-resort upload stays last even when its bitrate measures sharper.
+const uploadLast = { ...upload, lastResort: true };
+assert.equal(film([uploadLast, vidfast], rates([uploadLast, 9], [vidfast, 3])), vidfast, 'measured sharpness never promotes a last-resort upload');
+const subLast = { ...sub, lastResort: true };
+assert.equal(sharpestCopy(showbox, [showbox, subLast], rates([showbox, 1.9], [subLast, 9])), showbox, 'nor on a show');
+assert.deepEqual(toMeasure([showbox, subLast], { languages: ['Japanese'], original: 'Japanese' }), [showbox], 'and it is not measured');
+// A film told in parts (Memories): a whole-film copy plays by default, not Part 1 (the 40-minute segment),
+// and parts aren't measured ahead or taken over for sharpness while a whole-film copy is listed.
+const part1 = { fid: -6, quality: '1080p', name: 'HiAnime · Part 1 · Japanese audio', size: '', source: 'HiAnime', shareKey: 'hianime:1462:1:sub', audio: 'Japanese', part: 1 };
+const wholeFilm = { fid: -4, quality: 'HD', name: '7Movies', size: '', source: '7Movies', shareKey: 'vidrift:movie:42994:0:0:avc' };
+const japaneseFilm = (files, samples = {}) => bestCopy(files, { languages: ['Japanese'], original: 'Japanese', movie: true, samples });
+assert.equal(japaneseFilm([part1, wholeFilm]), wholeFilm, 'a whole-film copy is chosen over Part 1 of a film told in parts');
+assert.equal(japaneseFilm([part1]), part1, 'a part still plays when it is all there is');
+assert.deepEqual(toMeasure([part1], { languages: ['Japanese'], original: 'Japanese' }), [], 'a part is not measured ahead');
+assert.equal(japaneseFilm([part1, wholeFilm], { 'hianime:1462:1:sub': { mbps: 9, height: 1080, from: 'played' } }), wholeFilm, 'a sharp part never takes over from the whole film');
 console.log('The language a title starts in, and its sharpest copy in it: passed.');

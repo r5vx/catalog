@@ -61,14 +61,17 @@
 	}
 
 	const ownNotes = $derived(page.data.notesAllowed !== false);
+	const hideManga = $derived(Boolean(page.data.hideManga));
+	const hideAnime = $derived(Boolean(page.data.hideAnime));
 	const allTabs = $derived<Tab[]>([
 		// Home first, at the very top, then All (owner, 2026-11-23).
 		{ key: 'new', href: '/new', label: 'Home', count: null },
 		{ key: 'all', href: link(''), label: pm ? p('All') : 'All', count: total + mangaCount },
 		...categories
+			.filter((c) => !(hideAnime && c.slug === 'anime'))
 			.filter((c) => (countByCategory[c.id] ?? 0) > 0 || active === c.slug || pinned.includes(c.slug))
 			.map((c) => ({ key: c.slug, href: link(c.slug), label: c.name, count: countByCategory[c.id] ?? 0 })),
-		...(mangaCount > 0 || active === 'manga' || pinned.includes('manga')
+		...(!hideManga && (mangaCount > 0 || active === 'manga' || pinned.includes('manga'))
 			? [{ key: 'manga', href: link('manga'), label: 'Manga & Webtoons', count: mangaCount }]
 			: []),
 		{ key: 'friends', href: link('friends'), label: pm ? p('Friends') : 'Friends', count: friendCount || null },
@@ -88,7 +91,8 @@
 		if (mangaCount === 0 && active !== 'manga' && !pinned.includes('manga') && !out.includes('manga')) {
 			out.push('manga');
 		}
-		return out;
+		// (Hidden everywhere: only its switch in Settings brings it back, so there's no line here that does nothing.)
+		return out.filter((key) => !(hideAnime && key === 'anime') && !(hideManga && key === 'manga'));
 	});
 
 	// Drag a tab to move it. The order is saved in settings; a tab it doesn't mention

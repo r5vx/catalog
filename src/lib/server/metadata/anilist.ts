@@ -201,17 +201,21 @@ query ($search: String) {
       idMal
       title { romaji english }
       startDate { year }
+      episodes
     }
   }
 }`;
 
+export type AnimeFilmEntry = { id: number; episodes: number };
+
 /**
- * MyAnimeList id of an anime film (or one-off OVA/special) by title and optional year.
- * Kept for a month.
+ * MyAnimeList id and episode count of an anime film (or one-off OVA/special) by title and optional
+ * year. Kept for a month. Some films are told in several parts on the sites (Memories is three
+ * segments in one film and three episodes on HiAnime): `episodes` says how many.
  */
-export const fetchAnimeFilmMalId = (title: string, year = ''): Promise<number | null> =>
-	kept<number>(`anilist-film-mal|${title.toLowerCase()}|${year}`, A_MONTH, async () => {
-		type FilmRow = { idMal: number | null; title: { romaji: string | null; english: string | null }; startDate: { year: number | null } };
+export const fetchAnimeFilm = (title: string, year = ''): Promise<AnimeFilmEntry | null> =>
+	kept<AnimeFilmEntry | number>(`anilist-film-entry2|${title.toLowerCase()}|${year}`, A_MONTH, async () => {
+		type FilmRow = { idMal: number | null; title: { romaji: string | null; english: string | null }; startDate: { year: number | null }; episodes: number | null };
 		const answer = await askAniList<{ Page?: { media?: FilmRow[] } }>(FILM_MAL_QUERY, { search: title }, { ms: 8000 });
 		if (!answer) return null;
 		const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -222,5 +226,5 @@ export const fetchAnimeFilmMalId = (title: string, year = ''): Promise<number | 
 				!(Number(year) && m.startDate.year && Math.abs(m.startDate.year - Number(year)) > 1)
 		);
 		// (0 is kept too: it has none.)
-		return hit?.idMal ?? 0;
-	}).then((id) => id || null);
+		return hit?.idMal ? { id: hit.idMal, episodes: Math.max(1, Math.trunc(Number(hit.episodes) || 1)) } : 0;
+	}).then((entry) => (typeof entry === 'object' && entry ? entry : null));

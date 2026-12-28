@@ -27,7 +27,7 @@
 	import BackBar from '$lib/BackBar.svelte';
 	import { money } from '$lib/format';
 	import { fullDate, shortDay } from '$lib/dates';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { PageData } from './$types';
 	import { warmUpTitle, warmWhenResting } from '$lib/watch';
 	import MovieOptions from '$lib/MovieOptions.svelte';
@@ -83,6 +83,42 @@
 	}
 
 	let libraryMenu = $state(false);
+	let libraryEl: HTMLDetailsElement | undefined = $state();
+	let choicesEl: HTMLDivElement | undefined = $state();
+	let libraryMenuUp = $state(false);
+	let libraryMenuRight = $state(false);
+	// Keep the status menu on screen: a phone near the bottom opens it upwards, and a tap outside closes it.
+	$effect(() => {
+		if (!libraryMenu) {
+			libraryMenuUp = libraryMenuRight = false;
+			return;
+		}
+		const onDown = (event: PointerEvent) => {
+			if (libraryEl && !libraryEl.contains(event.target as Node)) libraryMenu = false;
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape') return;
+			libraryMenu = false;
+			libraryEl?.querySelector('summary')?.focus();
+		};
+		window.addEventListener('pointerdown', onDown, true);
+		window.addEventListener('keydown', onKey);
+		void tick().then(() => {
+			if (!libraryMenu || !choicesEl || !libraryEl) return;
+			libraryMenuUp = libraryMenuRight = false;
+			const box = choicesEl.getBoundingClientRect();
+			const button = libraryEl.querySelector('summary')?.getBoundingClientRect();
+			if (!button) return;
+			libraryMenuUp = box.bottom > window.innerHeight - 8 && button.top > Math.min(box.height, window.innerHeight - 24) + 12;
+			libraryMenuRight = button.left + box.width > window.innerWidth - 8;
+			const room = libraryMenuUp ? button.top - 14 : window.innerHeight - button.bottom - 14;
+			choicesEl.style.maxHeight = `${Math.max(100, Math.min(320, room))}px`;
+		});
+		return () => {
+			window.removeEventListener('pointerdown', onDown, true);
+			window.removeEventListener('keydown', onKey);
+		};
+	});
 	/** Someone else's profile: what it is on their own list (null: not on it), and its number there. */
 	let listStatus = $state(untrack(() => data.listStatus));
 	let listId = $state(untrack(() => data.listId));
@@ -195,9 +231,9 @@
 						<Icon name="check" size="1em" inline /> Added · <a href="/entry/{addedId}{data.back ? `?back=${encodeURIComponent(data.back)}` : ''}">Open in library <Icon name="arrow-right" size="1em" inline /></a>
 					</span>
 				{:else}
-					<details class="library-menu" bind:open={libraryMenu}>
+					<details class="library-menu" bind:this={libraryEl} bind:open={libraryMenu}>
 						<summary class="title-action">{#if !listStatus}<Icon name="plus" />{/if}{listStatus ? `Status · ${listLabel}` : 'Add to library'} <span class="caret" aria-hidden="true"><Caret /></span></summary>
-						<div class="choices" aria-label="Library status">
+						<div class="choices" class:up={libraryMenuUp} class:right={libraryMenuRight} bind:this={choicesEl} aria-label="Library status">
 							{#each statusesToAdd(data.watchType === 'movie') as option (option.value)}
 								<button type="button" disabled={addBusy} onclick={() => addToLibrary(option.value)}>{option.label}</button>
 							{/each}
@@ -361,6 +397,8 @@
 		align-items: center;
 		justify-content: center;
 		gap: 6px;
+		min-height: 42px;
+		box-sizing: border-box;
 		padding: 8px 20px;
 		background: var(--good);
 		color: var(--paper);
@@ -397,7 +435,9 @@
 
 
 	.library-menu { position:relative; }
-	.choices { position:absolute; z-index:4; top:calc(100% + 6px); left:0; min-width:11rem; display:grid; gap:2px; padding:6px; border:1px solid var(--rule-firm); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
+	.choices { position:absolute; z-index:4; top:calc(100% + 6px); left:0; min-width:11rem; max-height:min(320px, calc(100dvh - 24px)); overflow-y:auto; display:grid; gap:2px; padding:6px; border:1px solid var(--rule-firm); border-radius:12px; background:var(--surface); box-shadow:var(--shadow); }
+	.choices.up { top:auto; bottom:calc(100% + 6px); }
+	.choices.right { left:auto; right:0; }
 	.choices button { text-align:left; padding:8px 12px; border-radius:8px; color:inherit; font:inherit; font-size:var(--text-sm); background:none; border:0; cursor:pointer; }
 	.choices button:hover, .choices button:focus-visible { background:var(--accent-bg); color:var(--accent); }
 	.choices button.off { color:var(--menu-danger); }

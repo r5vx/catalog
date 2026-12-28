@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { listCategories } from '$lib/server/db/queries';
+import { listCategories, listProfiles } from '$lib/server/db/queries';
 import { missingCount } from '$lib/server/backfill';
 import { mayBackUp, openAllNotes } from '$lib/server/noteLock';
 import { pinWait, tryPin } from '$lib/server/pinTries';
@@ -50,6 +50,14 @@ export const load: PageServerLoad = async (event) => ({
 	canMoveData: canMoveData(event),
 	// Only where Catalog runs, as its owner (api/restore says no to anyone else).
 	canRestore: onThisComputer(event) && currentProfile() === MAIN_PROFILE,
+	// Moving one profile to a Catalog of its own: the owner on this computer may pick any profile;
+	// anyone else saves only their own. Bringing one in is for the owner on this computer.
+	transfer: {
+		me: currentProfile(),
+		canPickAny: onThisComputer(event) && currentProfile() === MAIN_PROFILE,
+		canImport: onThisComputer(event) && currentProfile() === MAIN_PROFILE,
+		profiles: (onThisComputer(event) && currentProfile() === MAIN_PROFILE ? listProfiles() : listProfiles().filter((one) => one.id === currentProfile())).map(({ id, name }) => ({ id, name }))
+	},
 	// Locked pages are in a full backup, so it asks for the PIN when this device hasn't opened them.
 	backupNeedsPin: !mayBackUp(event.cookies),
 

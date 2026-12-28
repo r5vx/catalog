@@ -256,28 +256,31 @@ export function parseAnimesugeShareKey(key: string): { showId: number; ep: numbe
 	return { showId: Number(m[1]), ep: Number(m[2]), kind: m[3] as 'sub' | 'dub' };
 }
 
-export function animesugeCopies(showId: number, ep: number, avail: { sub: boolean; dub: boolean }): FileOption[] {
+export function animesugeCopies(showId: number, ep: number, avail: { sub: boolean; dub: boolean }, parts = 1): FileOption[] {
 	const out: FileOption[] = [];
+	const multi = parts > 1 ? { part: ep } : {};
 	if (avail.sub) {
 		out.push({
 			fid: -21,
 			quality: '1080p',
-			name: 'AnimeSuge · Japanese audio',
+			name: parts > 1 ? `AnimeSuge · Part ${ep} · Japanese audio` : 'AnimeSuge · Japanese audio',
 			size: '',
 			source: 'AnimeSuge',
 			audio: 'Japanese',
-			shareKey: animesugeShareKey(showId, ep, 'sub')
+			shareKey: animesugeShareKey(showId, ep, 'sub'),
+			...multi
 		});
 	}
 	if (avail.dub) {
 		out.push({
 			fid: -22,
 			quality: '1080p',
-			name: 'AnimeSuge · English dub',
+			name: parts > 1 ? `AnimeSuge · Part ${ep} · English dub` : 'AnimeSuge · English dub',
 			size: '',
 			source: 'AnimeSuge',
 			audio: 'English',
-			shareKey: animesugeShareKey(showId, ep, 'dub')
+			shareKey: animesugeShareKey(showId, ep, 'dub'),
+			...multi
 		});
 	}
 	return out;

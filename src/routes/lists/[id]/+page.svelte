@@ -35,8 +35,8 @@
 	let name = $state(untrack(() => data.list.name));
 	let about = $state(untrack(() => data.list.about));
 	const toEdit = untrack(() => page.url.searchParams.has('edit'));
-	/** Open to change. A new or empty one opens like that. */
-	let making = $state(untrack(() => !data.list.id || !data.titles.length || toEdit));
+	/** Open to change. A new or empty one opens like that (one whose titles are all hidden isn't empty). */
+	let making = $state(untrack(() => !data.list.id || !data.hasTitles || toEdit));
 	/** Where the typing starts. */
 	let startAt = $state<'name' | 'search'>(untrack(() => (data.list.id && !toEdit ? 'search' : 'name')));
 
@@ -58,7 +58,7 @@
 			madeId = '';
 			name = data.list.name;
 			about = data.list.about;
-			making = !now || !data.titles.length;
+			making = !now || !data.hasTitles;
 			startAt = now ? 'search' : 'name';
 			removed = null;
 			note = '';
@@ -290,7 +290,7 @@
 		{:else}
 			<button type="button" class="btn btn-primary" onclick={() => openToChange('search')}><Icon name="plus" size={15} /> Add titles</button>
 		{/if}
-		<button type="button" class="btn" disabled={!titles.length} onclick={openSend}>{@render plane()}Send to friends</button>
+		<button type="button" class="btn" disabled={!data.hasTitles} onclick={openSend}>{@render plane()}Send to friends</button>
 		{#if !making}<button type="button" class="btn" onclick={() => openToChange('name')}>Edit</button>{/if}
 		{#if id}
 			<button type="button" class="btn dots" aria-label="More options" title="More options" onclick={openMenu}>
@@ -331,6 +331,11 @@
 	{:else}
 		<p class="muted">You've watched everything in this list.</p>
 	{/if}
+{:else if data.hasTitles}
+	<div class="nothing">
+		<h2>All titles are hidden</h2>
+		<p class="muted">Titles in this list are hidden by your settings. Change them in Settings → Personalization to see them again.</p>
+	</div>
 {:else}
 	<div class="nothing">
 		<h2>Nothing in it yet</h2>

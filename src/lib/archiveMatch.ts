@@ -13,6 +13,15 @@ export const name = (value: string) => value.normalize('NFKC').toLowerCase().tri
 export const titleKey = (title: string) => name(title).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export const excerpt = /\b(?:trailers?|teasers?|clips?|excerpts?|previews?|featurettes?|samples?|reviews?|commentar(?:y|ies)|behind the scenes|making of|interviews?|podcasts?)\b/i;
 
+/** From before 1964: mostly out of copyright, so the Internet Archive is where it belongs, often in the best copy there is. */
+export const oldEnoughForArchive = (year: number) => year > 0 && year < 1964;
+
+/** The copies with the Internet Archive's uploads of a newer title at the end, marked: they're played when nothing else is left. */
+export function uploadsLast<T extends { source?: string }>(files: T[], year: number): (T & { lastResort?: boolean })[] {
+	const upload = (file: T) => file.source === 'Internet Archive' && !oldEnoughForArchive(year);
+	return [...files.filter((file) => !upload(file)), ...files.filter(upload).map((file) => ({ ...file, lastResort: true }))];
+}
+
 export function filmDurationMatches(runtime: number, seconds: number): boolean {
 	if (!(runtime > 0) || !Number.isFinite(seconds) || seconds <= 0) return false;
 	// TMDB rounds shorts to whole minutes, even when the original is only a few frames long.

@@ -373,12 +373,20 @@ function isFebboxCookie(cookie) {
  */
 const twitchSessions = new WeakSet();
 const { installTwitchAdFilter } = require('./twitchAds.cjs');
+const { watchPlayer, noteWith } = require('./playerWatch.cjs');
+noteWith(noteMainError);
 /** MIT-licensed vaft (android/assets/twitch-vaft.js): stops Twitch's stitched video ads. */
 const twitchVaftScript = fs.readFileSync(path.join(__dirname, '../android/assets/twitch-vaft.js'), 'utf8');
+/** What runs in Twitch's page before its own scripts: the recording that plays over an opening ad, then the blocker. */
+const { twitchPageScript } = require('./twitchAds.cjs');
+const twitchScript = twitchPageScript(twitchVaftScript);
+/** Pages a Twitch tab may show. */
+const isTwitchPage = (url) => /^https:\/\/(?:[a-z0-9-]+\.)*twitch\.tv(?:\/|$)/i.test(url);
 app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-attach-webview', (_e, webPreferences, params) => {
 		if (/^persist:twitch-\d+$/.test(params.partition)) {
-			if (params.src !== 'https://www.twitch.tv/') { _e.preventDefault(); return; }
+			// (Any Twitch page: only its home page was let in, so "Duplicate tab" opened an empty one.)
+			if (!isTwitchPage(params.src)) { _e.preventDefault(); return; }
 			const partition = session.fromPartition(params.partition);
 			installTwitchAdFilter(partition);
 			twitchSessions.add(partition);
@@ -404,10 +412,11 @@ function attachTwitchGuests(host) {
 			guest.debugger.attach('1.3');
 			guest.debugger.sendCommand('Page.enable').catch(() => {});
 			guest.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-				source: "try { localStorage.setItem('twitchAdSolutions_hideAdOverlay', 'true'); } catch {}\n" + twitchVaftScript
+				source: twitchScript
 			}).catch(() => {});
 		} catch {}
-		const allowed = (url) => /^https:\/\/(?:[a-z0-9-]+\.)*twitch\.tv(?:\/|$)/i.test(url);
+		watchPlayer('Twitch', guest);
+		const allowed = isTwitchPage;
 		guest.setWindowOpenHandler(({ url }) => {
 			if (allowed(url)) guest.loadURL(url).catch(() => {});
 			return { action: 'deny' };
@@ -1078,6 +1087,17 @@ function autoSolveSiteCheck(name, url) {
  */
 const sessionAutoSolves = new Map();
 
+/**
+ * Window options for a helper that must work unseen. Windows and Linux park a shown window well
+ * off-screen so its page still draws; macOS brings off-screen shown windows on screen (and into
+ * the Dock/Mission Control), where a Rive lookup showed its verification page and then the title
+ * playing. There it stays a real hidden window (`backgroundThrottling:false` keeps its timers
+ * going, and the CDP script tells the site its page is visible).
+ */
+function unseenWindow(x = -32000, y = -32000) {
+	return process.platform === 'darwin' ? { show: false } : { show: true, x, y };
+}
+
 function autoSolveSession(name, url, partitionName) {
 	const already = sessionAutoSolves.get(name);
 	if (already) return already;
@@ -1149,7 +1169,7 @@ function autoSolveSession(name, url, partitionName) {
 
 		try {
 			win = new BrowserWindow({
-				show: true, x: -32000, y: -32000, width: 1280, height: 800,
+				...unseenWindow(), width: 1280, height: 800,
 				webPreferences: { partition: partitionName, contextIsolation: true, nodeIntegration: false, images: true, backgroundThrottling: false }
 			});
 			win.webContents.setAudioMuted(true);
@@ -2275,7 +2295,7 @@ function riveSession() {
 function createRiveWindow() {
 	riveSession();
 	const win = new BrowserWindow({
-		show: true, x: -32000, y: -32000, width: 1280, height: 800,
+		...unseenWindow(), width: 1280, height: 800,
 		webPreferences: { partition: 'persist:rive', contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
 	});
 	win.webContents.setAudioMuted(true);
@@ -2732,7 +2752,7 @@ async function findOnMkissaNow(pageUrl, onStop) {
 		onStop(() => finish({ url: '', error: 'cancelled' }));
 		try {
 			win = new BrowserWindow({
-				show: true, x: -32000, y: -32000, width: 1280, height: 800, title: 'AllAnime',
+				...unseenWindow(), width: 1280, height: 800, title: 'AllAnime',
 				webPreferences: { partition: 'persist:mkissa', contextIsolation: false, nodeIntegration: false, backgroundThrottling: false }
 			});
 			win.setMenuBarVisibility(false);
@@ -3556,23 +3576,30 @@ function startServer(restarted = false) {
 				if (refused) videoInfo = 'refused:' + playerHtml.substring(0, 120);
 				if (!capturedUrl && !refused) {
 					hidden = new BrowserWindow({
-						show: true,
-						x: -9999, y: -9999,
+						...unseenWindow(-9999, -9999),
 						width: 1280,
 						height: 720,
-						// It has to be shown to play the Febbox page, but it's an off-screen helper:
-						// without this every Showbox link lookup adds another Catalog button to the
-						// Windows taskbar (the "bunch of Catalog tabs popping up" reports, 2026-12-21).
+						// Off-screen on Windows/Linux, truly hidden on macOS; it still plays the Febbox page
+						// (backgroundThrottling off and the visibility override below tell it that it is seen).
+						// skipTaskbar keeps every Showbox link lookup out of the Windows taskbar.
 						skipTaskbar: true,
 						webPreferences: {
 							session: ses,
 							nodeIntegration: false,
 							contextIsolation: true,
-							autoplayPolicy: 'no-user-gesture-required'
+							autoplayPolicy: 'no-user-gesture-required',
+							backgroundThrottling: false
 						}
 					});
 					hidden.setSkipTaskbar(true);
 					hidden.webContents.setAudioMuted(true);
+					try {
+						hidden.webContents.debugger.attach('1.3');
+						hidden.webContents.debugger.sendCommand('Page.enable').catch(() => {});
+						hidden.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+							source: "Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});"
+						}).catch(() => {});
+					} catch {}
 					const hiddenId = hidden.webContents.id;
 					let onCaptured = null;
 

@@ -32,7 +32,7 @@ function keep(line) {
 }
 
 /** Styles, drawings, queries and what one program says to another. */
-const CODE = /\b(serif|monospace|cursive|NOCASE|NULL|ASC|DESC|LIKE|GLOB|HTTP\/1|Bearer|SAPISID\w*)\b|(rgb|hsl|gradient|bezier|mix|shadow|scale|translate)\(|\((([a-z]+-)+[a-z]+|orientation|pointer|hover): |^(-?[a-z]+-)*[a-z]+: ?[a-z-]+$|^(font-family|background-image|filter|color|animation): |^M-?\d+ |\dpx\b|Xpx\b|Xrem\b|\bAS [a-zA-Z]+(,|$)|^[a-z0-9_]+(, ?\.?[a-z0-9_\[]+)+$|^(application|text)\/|^event: |-[A-Z][a-z]+[A-Z]\w+|^(pm|am|rm|xattr) -?\w+ |:String$|wdt:|^(strftime|datetime|julianday)\(/;
+const CODE = /\b(serif|monospace|cursive|NOCASE|NULL|ASC|DESC|LIKE|GLOB|NOT IN|HTTP\/1|Bearer|SAPISID\w*)\b|(rgb|hsl|gradient|bezier|mix|shadow|scale|translate)\(|\((([a-z]+-)+[a-z]+|orientation|pointer|hover): |^(-?[a-z]+-)*[a-z]+: ?[a-z-]+$|^(font-family|background-image|filter|color|animation): |^M-?\d+ |\dpx\b|Xpx\b|Xrem\b|\bAS [a-zA-Z]+(,|$)|^[a-z0-9_]+(, ?\.?[a-z0-9_\[]+)+$|^(application|text)\/|^event: |-[A-Z][a-z]+[A-Z]\w+|^(pm|am|rm|xattr) -?\w+ |:String$|wdt:|^(strftime|datetime|julianday)\(/;
 
 /** Whether a text in the code is something to read, not a code word, an address or a query. */
 function worded(text) {
@@ -80,7 +80,10 @@ function says(code, also) {
 }
 
 /** Calls whose words are for the computer, or for the player's log. */
-const FOR_CODE = /^(notePlayerEvent|fetch|querySelector(All)?|closest|matches|(add|remove)EventListener|(get|set|remove|toggle|has)Attribute|(get|set|remove)Item|createElement|getElementById|prepare|exec|startsWith|endsWith|includes|indexOf|split|join|replace(All)?|match(All)?|test|log|warn|error_|info|debug|noteMainError|has|contains|setProperty|getPropertyValue|animate|createHash|digest)$/;
+const FOR_CODE = /^(notePlayerEvent|noteLoading|diag|appendDebug|fLog|noteWhy|fetch|querySelector(All)?|closest|matches|(add|remove)EventListener|(get|set|remove|toggle|has)Attribute|(get|set|remove)Item|createElement|getElementById|prepare|exec|startsWith|endsWith|includes|indexOf|split|join|replace(All)?|match(All)?|test|log|warn|error_|info|debug|noteMainError|has|contains|setProperty|getPropertyValue|animate|createHash|digest)$/;
+
+/** Everything given to these goes into a problem report, which only the owner reads. */
+const REPORTS = /^(sendProblemReport|reportProblem|reportUpdate)$/;
 
 /** What a copy's link said, kept for problem reports: `debug: '…'`, `debugInfo = …`. */
 const forReports = (code, part) => part !== 'key' && part !== 'left' && /^(debug|why|debugInfo)$/.test((code.type === 'Property' ? code.key : code.type === 'AssignmentExpression' ? code.left : null)?.name ?? '');
@@ -102,6 +105,7 @@ function readCode(code) {
 		const name = code.callee.name ?? code.callee.property?.name ?? '';
 		readCode(code.callee);
 		// (`log.info(…)`, `console.warn(…)`.)
+		if (REPORTS.test(name)) return;
 		const own = ['console', 'log'].includes(code.callee.object?.name) || FOR_CODE.test(name);
 		return code.arguments.filter((one) => !own || !['Literal', 'TemplateLiteral'].includes(one.type)).forEach(readCode);
 	}

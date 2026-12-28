@@ -13,7 +13,8 @@ import {
 	FebboxRefused,
 	bestMatch,
 	isBadCompanionMatch,
-	resolveSlugId
+	resolveSlugId,
+	type ShowboxAsk
 } from '$lib/server/showbox';
 import { ambiguousRelease } from '$lib/server/seriesIdentity';
 import { bestCopy, siteOf, toMeasure, WEAK_MBPS } from '$lib/copyChoice';
@@ -64,6 +65,7 @@ import { plexFilm, withPlex } from '$lib/server/sources/plex';
 import { plutoFilm, withPluto } from '$lib/server/sources/pluto';
 import { officialMovies } from '$lib/server/sources/official';
 import { archiveMovies } from '$lib/server/sources/archive';
+import { uploadsLast } from '$lib/archiveMatch';
 import { discoveredFilmCopies } from '$lib/server/sources/freeFilms';
 import { locFilm } from '$lib/server/sources/libraryOfCongress';
 import { nfbFilm } from '$lib/server/sources/nfb';
@@ -74,6 +76,7 @@ import { isAnimeFilm } from '$lib/server/animeFilm';
 import { ensureMinutes, keptMinutes, keptSharpness, measureAhead } from '$lib/server/copySharpness';
 import { downloadLikelyAhead, neverAhead, readyShowboxStart, stopLikelyAhead } from '$lib/server/downloadAheadAsk';
 import { streamLink } from '$lib/server/streamLink';
+import { atMost } from '$lib/server/atMost';
 import { ResolveTiming, timed } from '$lib/server/resolveTiming';
 import type { RequestHandler } from './$types';
 
@@ -119,13 +122,26 @@ function applyLengthCuts(files: { fid: number; shareKey?: string; name?: string;
 }
 
 /**
+ * How long Watch waits for Showbox altogether before another source plays, and when that source is got ready. Its
+ * search, its Cloudflare check, the title's other names, its link and Febbox's list each had their own limit and came
+ * one after another, before any other source was asked: over a minute of loading (Chernobyl, report 348, 2026-12-27).
+ * What was left unfinished goes on and is kept, and the player adds Showbox's files when it asks again.
+ */
+const SHOWBOX_WAIT = 12_000;
+const STAND_IN_AFTER = 6000;
+/** Seconds until the player asks again for what Showbox was too slow with. */
+const ASK_AGAIN = 15;
+const LATE = Symbol('late');
+
+/**
  * A Showbox folder listing, or how long until Febbox will list again. Febbox's host refuses
  * listings for a while after too many (febboxList.ts); that's "busy", never "no files" — taking it
  * for "no files" is what made Spider-Man: Brand New Day's Showbox files vanish and stay gone.
  */
-async function listing<T>(work: Promise<T>): Promise<{ value: T } | { busy: number }> {
+async function listing<T>(asked: Promise<T | typeof LATE>): Promise<{ value: T } | { busy: number }> {
 	try {
-		return { value: await work };
+		const value = await asked;
+		return value === LATE ? { busy: ASK_AGAIN } : { value };
 	} catch (e) {
 		if (e instanceof FebboxRefused) return { busy: Math.max(5, e.retryInSeconds) };
 		throw e;
@@ -199,8 +215,9 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
 	const besides = (found: FileOption[]) => found.filter((f) => !ofShow.some((other) => other.source === f.source));
 	const freeCopies = withPluto(withPlex(withTubi(withXumo(unasked(what), xumo), tubi), plex), pluto);
 	const verified = discovered.filter(f => ![...official, ...archive].some(other => other.shareKey === f.shareKey || (other.source === 'Internet Archive' && other.source === f.source)));
-	// Archive uploads are the last resort: they are user uploads (often slow or the wrong
-	// transfer), so a real source's copy comes first. NFB and ARTE are proper publishers' copies;
+	// Archive uploads are the last resort: they are user uploads (often slow, small or the wrong
+	// transfer), so a real source's copy comes first. (uploadsLast() puts all of them there; Fight Club started on
+	// one in 480p, report 340, 2026-12-27.) NFB and ARTE are proper publishers' copies;
 	// the Library of Congress's scans are next after the official lists.
 	return [...official, ...locFilm(id), ...verified, ...ofShow, ...besides(animeCopies), ...freeCopies, ...nfb, ...arte, ...archive, ...(anime && nyaaOn() ? nyaaCopy(what) : [])];
 }
@@ -223,8 +240,8 @@ function filmExtras(title: string, year: string, knownId: number): Promise<FileO
 	return work;
 }
 
-async function findOnShowbox(title: string, type: string, year: string) {
-	const results = await searchShowbox(title);
+async function findOnShowbox(title: string, type: string, year: string, watcher?: ShowboxAsk) {
+	const results = await searchShowbox(title, watcher);
 	if (!results.length) return null;
 	return bestMatch(results, title, type, year, await ambiguousRelease(title, type, year));
 }
@@ -402,10 +419,14 @@ export const GET: RequestHandler = async (event) => {
 	const independent = !preview && params.get('playing') === '1' && before && previewLookups.get(key) === before;
 	const queue = independent ? undefined : before;
 	const queued = queue && timing?.begin('queue');
-	const mine = (queue ?? Promise.resolve()).catch(() => {}).then(() => {
+	// (Behind a Watch button's own lookup for a while at most: one that hangs isn't worth waiting for.)
+	const playingNow = params.get('playing') === '1';
+	const showboxBy = playingNow ? Date.now() + SHOWBOX_WAIT : undefined;
+	const turn = queue && playingNow ? atMost(SHOWBOX_WAIT, queue) : queue ?? Promise.resolve();
+	const mine = turn.catch(() => {}).then(() => {
 		queued?.();
 		// Watch (and a Watch button rested on): its Showbox pages go before background checks.
-		return urgently(() => lookUp(event.url, request, timing, pressed.signal));
+		return urgently(() => lookUp(event.url, request, timing, pressed.signal, showboxBy));
 	});
 	lookingUp.set(key, mine);
 	if (preview) previewLookups.set(key, mine);
@@ -433,7 +454,7 @@ export const GET: RequestHandler = async (event) => {
 	}
 };
 
-async function lookUp(url: URL, request: number, timing: ResolveTiming | undefined, pressed: AbortSignal): Promise<Response> {
+async function lookUp(url: URL, request: number, timing: ResolveTiming | undefined, pressed: AbortSignal, showboxBy = Date.now() + SHOWBOX_WAIT): Promise<Response> {
 	const { title, year } = releaseParts(url.searchParams.get('title') ?? '', url.searchParams.get('year') ?? '');
 	const type = url.searchParams.get('type') ?? '';
 	// For series the player picks the episode itself, then asks for that stream.
@@ -521,6 +542,32 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 	let startSeason = 0;
 	/** Seconds until Febbox lists folders again, when it refused Showbox's just now (else 0). */
 	let showboxBusy = 0;
+	/** What may have to play instead, looked up once per name: a Showbox title and the name asked for can differ. */
+	const standInAsks = new Map<string, Promise<Awaited<ReturnType<typeof fromOtherSources>>>>();
+	const showFromOthers = (name: string) => {
+		let asked = standInAsks.get(name);
+		if (!asked) {
+			// (A failure here is "nothing else has it", never an error over the title: its busy answer
+			// lets the player ask again a few seconds later.)
+			asked = fromOtherSources(name, year, timing, selectedId).catch(() => null);
+			standInAsks.set(name, asked);
+		}
+		return asked;
+	};
+	/** Something of Showbox's; LATE when its time is up. While it's slow, what may have to play instead is looked up. */
+	const fromShowbox = async <T>(work: Promise<T>): Promise<T | typeof LATE> => {
+		if (!playing) return work;
+		const left = showboxBy - Date.now();
+		const standIn = setTimeout(() => {
+			if (type === 'movie') void filmExtras(title, year, knownId);
+			else if (type === 'tv') showFromOthers(title).catch(() => {});
+		}, left - SHOWBOX_WAIT + STAND_IN_AFTER);
+		try {
+			return await atMost<T, typeof LATE>(Math.max(0, left), work, LATE);
+		} finally {
+			clearTimeout(standIn);
+		}
+	};
 	/**
 	 * Another source's episode list stood in for Showbox's this time (its folder came back empty
 	 * or busy). Said in the answer, so the TV's kept list isn't replaced with it: Bleach's 18
@@ -556,12 +603,12 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 			const shareUrl = `https://www.febcloud.com/share/${saved.shareKey}`;
 			if (saved.type === 'tv') {
 				discovery = discoverEpisodes(saved.title, year, saved.showboxId, timing, selectedId);
-				const listed = await timed(timing, 'febbox-list', () => listing(listEpisodes(shareUrl)));
+				const listed = await timed(timing, 'febbox-list', () => listing(fromShowbox(listEpisodes(shareUrl))));
 				if ('busy' in listed) showboxBusy = listed.busy;
 				else if (listed.value.episodes.length) { episodeData = listed.value; restored = true; }
 			} else {
 				const extras = filmExtras(title, year, knownId);
-				const listed = await listing(listMovieFiles(shareUrl));
+				const listed = await listing(fromShowbox(listMovieFiles(shareUrl)));
 				if ('busy' in listed) {
 					// Febbox busy: the match stays; 7Movies plays meanwhile, and Showbox's files join
 					// when the player asks again.
@@ -592,7 +639,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 			} else if (saved.type === 'tv') {
 				// Busy, or an empty folder (which can be the host acting up too): the match is kept,
 				// and another source plays it in the meantime if it has it.
-				const other = await fromOtherSources(saved.title, year, timing, selectedId);
+				const other = await showFromOthers(saved.title);
 				if (other) {
 					matchTitle = other.title;
 					matchType = 'tv';
@@ -609,49 +656,62 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 		}
 
 		if (!restored && !otherInstead) {
-			let match = await timed(timing, 'showbox-search', () => findOnShowbox(title, type, year));
+			/** Showbox's entry for it and its folder, by any of its names. */
+			const search = async (watcher: ShowboxAsk) => {
+				let from = 0;
+				let match = await timed(timing, 'showbox-search', () => findOnShowbox(title, type, year, watcher));
 
-			if (!match) {
-				const seasonPart = title.match(/\s+(season|s)\s*(\d+)\s*$/i);
-				const partPart = title.match(/\s+(part)\s*(\d+)\s*$/i);
-				if (seasonPart || partPart) {
-					const cleaned = title.replace(/\s+(season|part|s)\s*\d+\s*$/i, '').trim();
-					if (cleaned.length >= 2) {
-						const forceType = seasonPart ? 'tv' : type;
-						match = await timed(timing, 'showbox-search-qualified', () => findOnShowbox(cleaned, forceType, year));
-						if (match && seasonPart) startSeason = Number(seasonPart[2]);
+				if (!match) {
+					const seasonPart = title.match(/\s+(season|s)\s*(\d+)\s*$/i);
+					const partPart = title.match(/\s+(part)\s*(\d+)\s*$/i);
+					if (seasonPart || partPart) {
+						const cleaned = title.replace(/\s+(season|part|s)\s*\d+\s*$/i, '').trim();
+						if (cleaned.length >= 2) {
+							const forceType = seasonPart ? 'tv' : type;
+							match = await timed(timing, 'showbox-search-qualified', () => findOnShowbox(cleaned, forceType, year, watcher));
+							if (match && seasonPart) from = Number(seasonPart[2]);
+						}
 					}
 				}
-			}
 
-			if (!match && !dated) {
-				const altTitles: string[] = [];
-				const tmdbType = type === 'movie' ? 'movie' as const : 'tv' as const;
-				const [tmdbAlts, romaji] = await Promise.all([
-					timed(timing, 'tmdb-alternative-titles', () => fetchAlternativeTitles(title, tmdbType)),
-					type === 'tv' || !type ? timed(timing, 'anilist-romaji', () => fetchRomajiTitle(title)) : null
-				]);
-				altTitles.push(...tmdbAlts);
-				if (romaji && !altTitles.includes(romaji)) altTitles.push(romaji);
-				const origWords = new Set(title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1));
-				for (const alt of altTitles) {
-					const candidate = await findOnShowbox(alt, type, year);
-					if (!candidate || (candidate.type === 'tv' && expandedSeriesName(title, candidate.title))) continue;
-					const matchWords = candidate.title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
-					const altWords = alt.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
-					const related = matchWords.some(w => origWords.has(w)) || altWords.some(w => origWords.has(w));
-					if (related) { match = candidate; break; }
+				if (!match && !dated) {
+					const altTitles: string[] = [];
+					const tmdbType = type === 'movie' ? 'movie' as const : 'tv' as const;
+					const [tmdbAlts, romaji] = await Promise.all([
+						timed(timing, 'tmdb-alternative-titles', () => fetchAlternativeTitles(title, tmdbType)),
+						type === 'tv' || !type ? timed(timing, 'anilist-romaji', () => fetchRomajiTitle(title)) : null
+					]);
+					altTitles.push(...tmdbAlts);
+					if (romaji && !altTitles.includes(romaji)) altTitles.push(romaji);
+					const origWords = new Set(title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1));
+					for (const alt of altTitles) {
+						const candidate = await findOnShowbox(alt, type, year, watcher);
+						if (!candidate || (candidate.type === 'tv' && expandedSeriesName(title, candidate.title))) continue;
+						const matchWords = candidate.title.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
+						const altWords = alt.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(w => w.length > 1);
+						const related = matchWords.some(w => origWords.has(w)) || altWords.some(w => origWords.has(w));
+						if (related) { match = candidate; break; }
+					}
 				}
-			}
 
+				if (match && !match.id && match.slug) match.id = await resolveSlugId(match.slug, match.type, watcher);
+				const matched = match;
+				const link = matched?.id ? await timed(timing, 'showbox-share', () => getFebboxLink(matched.id, matched.type, watcher)) : null;
+				return { match, link, sk: link && extractShareKey(link), from };
+			};
+			const silence: ShowboxAsk = { silent: false };
+			const searched = await fromShowbox(search(silence));
+			// (Nothing found because it didn't answer is no "Showbox hasn't got it" either.)
+			const late = searched === LATE || (!searched.sk && silence.silent);
+			const { link, sk, from } = late ? { link: null, sk: null, from: 0 } : searched;
 			// A search hit with no usable share isn't a source. Try other providers for the requested release.
-			const hadShowboxHit = Boolean(match);
-			const fallbackType = type || match?.type;
-			if (match && !match.id && match.slug) match.id = await resolveSlugId(match.slug, match.type);
-			const matched = match;
-			const link = matched?.id ? await timed(timing, 'showbox-share', () => getFebboxLink(matched.id, matched.type)) : null;
-			const sk = link && extractShareKey(link);
-			if (!sk) match = null;
+			const hit = late ? null : searched.match;
+			const hadShowboxHit = Boolean(hit);
+			const fallbackType = type || hit?.type;
+			const match = sk ? hit : null;
+			if (from) startSeason = from;
+			// (Not kept as the title's list: Showbox may well have it.)
+			if (late) { showboxBusy = ASK_AGAIN; otherInstead = true; }
 			// Not found because Showbox's site answered with Cloudflare's check (siteRefusals.ts): said
 			// as such, not as "unavailable" (Wednesday, 2026-12-03).
 			const missing = hadShowboxHit ? 'no_link' : refusedLately('Showbox') ? 'refused' : 'not_found';
@@ -659,10 +719,11 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 				// A film Showbox doesn't have: an anime one from HiAnime/KickAssAnime/Aniwave,
 				// any from 7Movies/Movy/Vidfast/Rive/Vixsrc/free sources.
 				const [hi, kaa, pm, suge, ani, sevenMovies] = await Promise.all([
-					hianimeFilm(title, year).catch(() => null),
-					kaaFilm(title, year).catch(() => null),
-					anipmFilm(title, year).catch(() => null),
-					animesugeFilm(title, year).catch(() => null),
+					// (One of these sites hanging held up the film from everywhere else.)
+					atMost(8000, hianimeFilm(title, year).catch(() => null), null),
+					atMost(8000, kaaFilm(title, year).catch(() => null), null),
+					atMost(8000, anipmFilm(title, year).catch(() => null), null),
+					atMost(8000, animesugeFilm(title, year).catch(() => null), null),
 					// Aniwave disabled while aniwaves.ru is down/parked — keep aniwaveFilm for later.
 					Promise.resolve(null as FileOption[] | null),
 					// aniwaveFilm(title, year).catch(() => null),
@@ -672,13 +733,16 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 				const seen = new Set(sevenMovies.map((f) => f.source).filter(Boolean));
 				const extraAnime = [...(hi ?? []), ...(kaa ?? []), ...(pm ?? []), ...(suge ?? []), ...(ani ?? [])].filter((f) => !seen.has(f.source));
 				const film = [...extraAnime, ...sevenMovies];
-				if (!film.length) return json({ error: missing });
+				if (!film.length) return json(late ? { error: 'busy', retryIn: ASK_AGAIN } : { error: missing });
 				matchTitle = title;
 				matchType = 'movie';
 				movieFileList = film;
 			} else if (!match) {
-				const other = await fromOtherSources(title, year, timing, selectedId);
-				if (!other) return json({ error: missing });
+				// (A silent Showbox and no type to tell a film from a show: ask again rather than
+				// look a film up as a show.)
+				if (late && !fallbackType) return json({ error: 'busy', retryIn: ASK_AGAIN });
+				const other = await showFromOthers(title);
+				if (!other) return json(late ? { error: 'busy', retryIn: ASK_AGAIN } : { error: missing });
 				matchTitle = other.title;
 				matchType = 'tv';
 				episodeData = other.episodes;
@@ -694,13 +758,13 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 
 				if (match.type === 'tv') {
 					discovery = discoverEpisodes(matchTitle, year, matchId, timing, selectedId);
-					const answer = await timed(timing, 'febbox-list', () => listing(listEpisodes(link)));
+					const answer = await timed(timing, 'febbox-list', () => listing(fromShowbox(listEpisodes(link))));
 					if ('busy' in answer) showboxBusy = answer.busy;
 					const listed = 'busy' in answer ? { seasons: [], episodes: [], qualities: [] } : answer.value;
 					episodeData = listed;
 					if (!listed.episodes.length) {
 						// Same as above: another source plays it while Showbox's folder is busy or empty.
-						const other = await fromOtherSources(match.title, year, timing, selectedId);
+						const other = await showFromOthers(match.title);
 						if (!other) return json(showboxBusy ? { error: 'busy', retryIn: showboxBusy } : { error: 'no_file' });
 						matchTitle = other.title;
 						episodeData = other.episodes;
@@ -711,7 +775,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 				} else {
 					// Showbox's files, then 7Movies' (played when Showbox's won't, or picked).
 					const extras = filmExtras(title, year, knownId);
-					const answer = await listing(listMovieFiles(link));
+					const answer = await listing(fromShowbox(listMovieFiles(link)));
 					const files = 'busy' in answer ? [] : answer.value;
 					if ('busy' in answer) {
 						showboxBusy = answer.busy;
@@ -891,7 +955,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 			const files = ep.files.filter(f => nativeCopy(f) && f.source !== 'Vidfast' && f.source !== 'Rive' && f.source !== 'Vixsrc' && f.source !== 'HydraHD' && !(cached && candidate && (f.source === 'Movy' || f.source === '7Movies') && sourceHasNot(f.source, candidate)) && !vidriftCopyBroken(f) &&
 				(f.source || !deadShowboxFile(ep.shareKey ?? shareKey, f.fid)));
 			const riveWhat = candidate ? { ...candidate, type: candidate.type } : null;
-			return { ...ep, files: withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : []), ...(riveWhat ? confirmedHydrahd(riveWhat) : [])] : files) };
+			return { ...ep, files: uploadsLast(withDub(candidate ? [...files, ...confirmedVidfast(candidate), ...(riveWhat ? confirmedRive(riveWhat) : []), ...(riveWhat ? confirmedVixsrc(riveWhat) : []), ...(riveWhat ? confirmedHydrahd(riveWhat) : [])] : files), Number(ep.airDate?.slice(0, 4) || year)) };
 		}) };
 		await placesHere;
 		const { at: startAt, episode: target } = opensOn(epData.episodes, progressTitle, startSeason, asked, inLibrary);
@@ -970,7 +1034,7 @@ async function lookUp(url: URL, request: number, timing: ResolveTiming | undefin
 			(f.source || !deadShowboxFile(shareKey, f.fid)));
 		const unanswered = (f: FileOption) => listedUnasked(f) && !sourceHas(f.source!, film);
 		const confirmed = filmId ? [...confirmedVidfast(film), ...confirmedRive(film), ...confirmedVixsrc(film), ...confirmedHydrahd(film)] : [];
-		const files = withDub([...known.filter(f => !unanswered(f)), ...confirmed, ...known.filter(unanswered).map(f => ({ ...f, pendingLink: true }))]);
+		const files = uploadsLast(withDub([...known.filter(f => !unanswered(f)), ...confirmed, ...known.filter(unanswered).map(f => ({ ...f, pendingLink: true }))]), Number(year));
 		if (!files.length) return null;
 		const available = files.filter(f => febboxToken || f.source);
 		const own = available.length ? available : files;

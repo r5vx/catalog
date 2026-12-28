@@ -15,11 +15,14 @@ import { wrappedOffer } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => {
-	const data = await loadThisWeek();
-	const { cinemas, streaming, shows, anime } = data.lists;
 	const settings = readSettings();
+	const hideManga = settings.hideManga === '1';
+	const hideAnime = settings.hideAnime === '1';
+	const data = await loadThisWeek(false, { hideAnime });
+	const { cinemas, streaming, shows, anime } = data.lists;
 	const saved = settings.homeHero;
-	const mode: HomeHeroMode = isHomeHeroMode(saved) ? saved : 'all';
+	let mode: HomeHeroMode = isHomeHeroMode(saved) ? saved : 'all';
+	if ((mode === 'anime' && hideAnime) || (mode === 'comics' && hideManga)) mode = 'all';
 	const picked =
 		mode === 'anime' ? [anime]
 		: mode === 'movies' ? [cinemas, streaming]
@@ -28,7 +31,7 @@ export const load: PageServerLoad = async () => {
 		: mode === 'streaming' ? [streaming]
 		: mode === 'comics' ? []
 		: [cinemas, streaming, shows, anime];
-	const manga = (mode === 'comics' || !settings.hiddenHome?.split(',').includes('comics') ? featuredManga() : Promise.resolve([]))
+	const manga = (!hideManga && (mode === 'comics' || !settings.hiddenHome?.split(',').includes('comics')) ? featuredManga() : Promise.resolve([]))
 		.then(items => {
 			const seen = new Set<number>();
 			return items.filter(item => !seen.has(item.id) && seen.add(item.id));
@@ -96,15 +99,19 @@ export const load: PageServerLoad = async () => {
 	const heroLogos = settings.homeLogos === '0'
 		? Promise.resolve({} as Record<string, string>)
 		: initialArt ? Promise.resolve(initialArt.logos) : heroArtWork.then((a) => a.logos);
-	const readingWork = continueReading();
-	const yoursWithManga = withMangaUpdates(data.yours, readingWork);
+	const readingWork = hideManga ? Promise.resolve([]) : continueReading();
+	const yoursWithManga = hideManga ? data.yours : withMangaUpdates(data.yours, readingWork);
 	return {
 		...data,
+		// (The resolved slideshow mode: a hidden anime/comics mode falls back to Everything for the page too.)
+		homeHero: mode,
 		// December and early January: a look back at the year.
-		wrapped: wrappedOffer(),
+		wrapped: await wrappedOffer(),
 		yours: yoursWithManga,
 		hiddenTokens: hiddenTokensFor(currentProfile()),
 		continueReading: readingWork,
+		hideManga,
+		hideAnime,
 		mangaItems,
 		mangaHeroItems,
 		initialHeroBackdrops: initialArt?.backdrops ?? {},

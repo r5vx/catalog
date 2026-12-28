@@ -92,6 +92,7 @@ test('Continue Watching warms and resumes the saved Alice release or requests a 
 		'$lib/server/continueWatching': { continueWatchingWithPosters: async () => [saved, { ...saved, needsRelease: true }, { ...saved, title: 'Nobody knows', type: 'movie', tmdbId: 0 }] },
 		'$lib/server/tvLinks': { continueTitleLink: item => item.needsRelease || !item.tmdbId ? null : { source: 'tmdb', id: 'tv:97267' } },
 		'$lib/server/metadata': { browseShelves: async () => [] },
+		'$lib/server/contentVisibility': { contentVisibility: () => ({ hideManga: false, hideAnime: false }) },
 		'$lib/server/tvBrowse': {}, '$lib/tv/tiles': tiles
 	};
 	const rows = route('rows', mocks);

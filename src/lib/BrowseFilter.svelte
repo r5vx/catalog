@@ -15,16 +15,21 @@
 		{count ? `${count} filter${count === 1 ? '' : 's'}` : 'Filter'} <span class="caret" aria-hidden="true"><Caret /></span>
 	</button>
 	{#if open}
-		<div class="browse-filter-panel">
+		<div class="browse-filter-panel" role="dialog" aria-label="Filter">
 			{@render children()}
 			{#if count}<button type="button" class="browse-filter-clear" onclick={clear}>Clear all</button>{/if}
 		</div>
+		<!-- (After the panel so dropdownKeys still finds the panel next to its button.) -->
+		<button type="button" class="browse-filter-backdrop" aria-label="Close" tabindex="-1" onclick={() => (open = false)}></button>
 	{/if}
 </div>
 
 <style>
 	.browse-filter-wrap {
 		position: relative;
+	}
+	.browse-filter-backdrop {
+		display: none;
 	}
 
 	.browse-filter-panel {
@@ -64,6 +69,27 @@ font-size: var(--text-sm);
 	@media (max-width: 560px) {
 		.browse-filter-wrap {
 			position: static;
+		}
+		.browse-filter-backdrop {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 80;
+			padding: 0;
+			border: 0;
+			background: rgb(0 0 0 / 45%);
+		}
+		.browse-filter-panel {
+			position: fixed;
+			left: 12px;
+			right: 12px;
+			top: auto;
+			bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+			z-index: 81;
+			width: auto;
+			max-width: none;
+			max-height: min(76dvh, calc(100dvh - 24px));
+			border-radius: 16px;
 		}
 	}
 </style>

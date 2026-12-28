@@ -48,6 +48,20 @@ export type Wrapped = {
 	weekdays: number[];
 	marks: (WrappedTitle & { mark: 'First watched' | 'Latest watched' | 'Oldest title' | 'Longest movie' | 'Newest title'; note: string })[];
 	manga: { chapters: number; series: { title: string; cover: string | null; chapters: number }[] } | null;
+	/** One show watched episode after episode in a single day (3+ episodes), when there was one. */
+	binge: { title: WrappedTitle; episodes: number; day: string } | null;
+	/** The longest unbroken stretch of watching in the year (back-to-back hours), when it was 90 minutes or more. */
+	session: { title: WrappedTitle; minutes: number; from: string; to: string; episodes: number } | null;
+	/** A title they came back to again and again: rewatched, or watched on several different days. */
+	comfort: { title: WrappedTitle; note: string } | null;
+	/** A title that waited in the library the longest before finally being watched this year. */
+	wait: { title: WrappedTitle; since: string; days: number } | null;
+	/** Three quick words about how they watch and what they watch. */
+	persona: {
+		time: { label: string; note: string };
+		habit: { label: string; note: string };
+		taste: { label: string; note: string };
+	};
 };
 
 /** Wide pictures and title logos, by a title's key. */

@@ -33,6 +33,14 @@ function log(msg) {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const VISIBLE_TO_PAGE =
+	"Object.defineProperty(document,'visibilityState',{get:()=>'visible',configurable:true});" +
+	"Object.defineProperty(document,'hidden',{get:()=>false,configurable:true});";
+/** Hidden windows on macOS must still tell Cloudflare's widget that the page is visible. */
+function showToPage(wc) {
+	try { wc.debugger.attach('1.3'); } catch {}
+	try { wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: VISIBLE_TO_PAGE }).catch(() => {}); } catch {}
+}
 let activeCleanup = null;
 function closeTurnstile() {
 	if (activeCleanup) {
@@ -165,10 +173,12 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 	const started = Date.now();
 	log('window opening, ' + Math.round(timeoutMs / 1000) + ' s allowed');
 
+	// macOS brings an off-screen shown window on screen: keep the automatic one truly hidden there.
+	const unseenOnMac = process.platform === 'darwin';
 	const win = new BrowserWindow({
 		width: 420, height: 300,
-		show: true,
-		...(autoSolve ? { x: -9999, y: -9999, skipTaskbar: true } : { center: true, alwaysOnTop: true }),
+		show: !autoSolve || !unseenOnMac,
+		...(autoSolve ? (unseenOnMac ? { skipTaskbar: true } : { x: -9999, y: -9999, skipTaskbar: true }) : { center: true, alwaysOnTop: true }),
 		title: say('AllAnime check'),
 		autoHideMenuBar: true,
 		resizable: false,
@@ -177,12 +187,14 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 			session: ses,
 			nodeIntegration: false,
 			contextIsolation: true,
-			sandbox: true
+			sandbox: true,
+			backgroundThrottling: false
 		}
 	});
 	win.setMenuBarVisibility(false);
 
 	const wc = win.webContents;
+	showToPage(wc);
 	const cleanup = () => { activeCleanup = null; try { if (!win.isDestroyed()) win.destroy(); } catch {} };
 	activeCleanup = cleanup;
 	wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
@@ -276,11 +288,19 @@ async function solveTurnstile(targetUrl, timeoutMs = 120000, parentWin = null, a
 				await attemptAutoClick(wc, autoClickAttempts);
 				autoClickAttempts++;
 			}
-			if (state.interactive && !state.token && (!autoSolve || autoClickAttempts >= MAX_AUTO_CLICKS) && !win.isDestroyed() && win.getPosition()[0] < -1000) {
+			const stillHidden = unseenOnMac ? !win.isVisible() : win.getPosition()[0] < -1000;
+			if (state.interactive && !state.token && (!autoSolve || autoClickAttempts >= MAX_AUTO_CLICKS) && !win.isDestroyed() && stillHidden) {
+				if (unseenOnMac && autoSolve) {
+					// Never pop a background check up on macOS: fail this attempt instead of showing the window.
+					log('auto-click: all ' + MAX_AUTO_CLICKS + ' attempts failed; check kept hidden on macOS');
+					cleanup();
+					return gaveUp('auto-click failed; check kept hidden on macOS');
+				}
 				log('auto-click: all ' + MAX_AUTO_CLICKS + ' attempts failed in simple path, showing window');
 				win.setSkipTaskbar(false);
 				win.setAlwaysOnTop(true);
 				win.center();
+				if (unseenOnMac) win.show();
 			}
 
 			if (state.token) {
@@ -358,6 +378,15 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 		const y = Math.max(48, Math.round((ch - totalH) / 2));
 		headerView.setBounds({ x, y, width: w, height: HEADER_H });
 		view.setBounds({ x, y: y + HEADER_H, width: w, height: bodyH });
+	};
+
+	/** Auto-solving in a separate window: off-screen on Windows/Linux, never shown on macOS. */
+	const hideWhileSolving = () => {
+		if (process.platform === 'darwin') return;
+		if (!canEmbed && win && !win.isDestroyed()) {
+			win.setPosition(-9999, -9999);
+			win.show();
+		}
 	};
 
 	const setVisible = (next) => {
@@ -516,38 +545,38 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 
 	// Capture MKissa / AllAnime's signed GraphQL episode JSON directly via CDP Network.getResponseBody
 	// so allanime.ts can decode sourceUrls and play the direct stream immediately without waiting on
-	// any third-party embed player or modal popup.
+	// any third-party embed player or modal popup. Attach before the first load so the visibility
+	// override is in the first document too (needed now that macOS uses a hidden window).
 	const cdpPending = new Map();
-	wc.on('did-start-loading', () => {
-		if (cdpAttached || closed || wc.isDestroyed()) return;
-		try {
-			wc.debugger.attach('1.3');
-			cdpAttached = true;
-			wc.debugger.sendCommand('Network.enable').catch(() => {});
-			wc.debugger.on('message', async (_e, method, params) => {
-				if (closed || capturedEpisodeData) return;
-				if (method === 'Network.responseReceived') {
-					const u = params?.response?.url || '';
-					if (/api\.(mkissa\.net|allanime\.day)\/api/i.test(u) && /showId/i.test(u)) {
-						cdpPending.set(params.requestId, u);
-					}
-				} else if (method === 'Network.loadingFinished' && cdpPending.has(params.requestId)) {
-					cdpPending.delete(params.requestId);
-					try {
-						const res = await wc.debugger.sendCommand('Network.getResponseBody', { requestId: params.requestId });
-						const text = res?.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : (res?.body || '');
-						if (text && text.includes('sourceUrls')) {
-							const parsed = JSON.parse(text);
-							if (parsed?.data?.episode?.sourceUrls?.length) {
-								capturedEpisodeData = parsed.data;
-								log('captured episode sourceUrls (' + parsed.data.episode.sourceUrls.length + ' sources) after ' + Math.round((Date.now() - started) / 1000) + ' s');
-							}
-						}
-					} catch {}
+	try {
+		wc.debugger.attach('1.3');
+		cdpAttached = true;
+		wc.debugger.sendCommand('Page.enable').catch(() => {});
+		wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: VISIBLE_TO_PAGE }).catch(() => {});
+		wc.debugger.sendCommand('Network.enable').catch(() => {});
+		wc.debugger.on('message', async (_e, method, params) => {
+			if (closed || capturedEpisodeData) return;
+			if (method === 'Network.responseReceived') {
+				const u = params?.response?.url || '';
+				if (/api\.(mkissa\.net|allanime\.day)\/api/i.test(u) && /showId/i.test(u)) {
+					cdpPending.set(params.requestId, u);
 				}
-			});
-		} catch {}
-	});
+			} else if (method === 'Network.loadingFinished' && cdpPending.has(params.requestId)) {
+				cdpPending.delete(params.requestId);
+				try {
+					const res = await wc.debugger.sendCommand('Network.getResponseBody', { requestId: params.requestId });
+					const text = res?.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : (res?.body || '');
+					if (text && text.includes('sourceUrls')) {
+						const parsed = JSON.parse(text);
+						if (parsed?.data?.episode?.sourceUrls?.length) {
+							capturedEpisodeData = parsed.data;
+							log('captured episode sourceUrls (' + parsed.data.episode.sourceUrls.length + ' sources) after ' + Math.round((Date.now() - started) / 1000) + ' s');
+						}
+					}
+				} catch {}
+			}
+		});
+	} catch {}
 
 	wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
 		if (isMain) log('episode page failed to load: ' + code + ' ' + desc + ' ' + url);
@@ -568,7 +597,7 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 			if (autoSolve) {
 				solving = true;
 				applyBounds();
-				if (!canEmbed && win && !win.isDestroyed()) { win.setPosition(-9999, -9999); win.show(); }
+				hideWhileSolving();
 			} else {
 				setVisible(true);
 			}
@@ -596,7 +625,7 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 				if (autoSolve && !visible && !solving) {
 					solving = true;
 					applyBounds();
-					if (!canEmbed && win && !win.isDestroyed()) { win.setPosition(-9999, -9999); win.show(); }
+					hideWhileSolving();
 				} else if (!autoSolve && !visible) {
 					setVisible(true);
 				}
@@ -611,6 +640,12 @@ async function openEpisodePageForHuman(electron, ses, episodeUrl, timeoutMs, fai
 					await attemptAutoClick(wc, autoClickAttempts);
 					autoClickAttempts++;
 				} else if (autoSolve && autoClickAttempts >= MAX_AUTO_CLICKS && !visible) {
+					if (process.platform === 'darwin') {
+						// macOS: a background lookup must never show a window or overlay by itself.
+						log('auto-click: all ' + MAX_AUTO_CLICKS + ' attempts failed; check kept hidden on macOS');
+						cleanup();
+						return failed('auto-click failed; check kept hidden on macOS');
+					}
 					log('auto-click: all ' + MAX_AUTO_CLICKS + ' attempts failed, showing popup for manual click');
 					setVisible(true);
 				}

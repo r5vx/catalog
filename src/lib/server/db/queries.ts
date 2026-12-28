@@ -260,18 +260,20 @@ export function completedByCategory(): Record<number, number> {
  * the last three watched titles with a poster, overall (`all`) and in each category, newest first
  * (by the day it was finished, else when it was last changed).
  */
-export function recentlyWatchedPosters(): { all: string[]; byCategory: Record<number, string[]> } {
+export function recentlyWatchedPosters(hiddenCategoryIds: ReadonlySet<number> = new Set()): { all: string[]; byCategory: Record<number, string[]> } {
 	const order = `COALESCE(finished_on, '') DESC, updated_at DESC`;
 	const watched = `status IN ${WATCHED_SQL} AND poster_url IS NOT NULL AND poster_url != ''`;
-	const all = db.prepare(`SELECT poster_url AS poster FROM ${libraryTable()} WHERE ${watched} ORDER BY ${order} LIMIT 3`).all() as { poster: string }[];
+	const hidden = [...hiddenCategoryIds];
+	const notHidden = hidden.length ? ` AND category_id NOT IN (${hidden.map(() => '?').join(',')})` : '';
+	const all = db.prepare(`SELECT poster_url AS poster FROM ${libraryTable()} WHERE ${watched}${notHidden} ORDER BY ${order} LIMIT 3`).all(...hidden) as { poster: string }[];
 	const rows = db
 		.prepare(
 			`SELECT categoryId, poster FROM (
 				SELECT category_id AS categoryId, poster_url AS poster, ROW_NUMBER() OVER (PARTITION BY category_id ORDER BY ${order}) AS n
-				FROM ${libraryTable()} WHERE ${watched}
+				FROM ${libraryTable()} WHERE ${watched}${notHidden}
 			) WHERE n <= 3 ORDER BY categoryId, n`
 		)
-		.all() as { categoryId: number; poster: string }[];
+		.all(...hidden) as { categoryId: number; poster: string }[];
 	const byCategory: Record<number, string[]> = {};
 	for (const row of rows) (byCategory[row.categoryId] ??= []).push(row.poster);
 	return { all: all.map((row) => row.poster), byCategory };
@@ -381,6 +383,29 @@ export function existingSourceKeysWithIds(): Record<string, number> {
 
 	// The same title and year from the other site (an AniList result for a TMDB entry): ownedId() in titleKey.ts.
 	const titled = db.prepare(`SELECT abs(id) AS id, source, title, year FROM ${libraryTable()} WHERE year IS NOT NULL`).all() as { id: number; source: string; title: string; year: number }[];
+	for (const row of titled) for (const site of ['tmdb', 'anilist']) if (site !== row.source) map[copyKey(site, row.title, row.year)] ??= row.id;
+	return map;
+}
+
+/** Like existingSourceKeysWithIds, but only titles already watched (Completed, Rewatching, Caught up). */
+export function watchedSourceKeys(): Record<string, number> {
+	const rows = db
+		.prepare(`SELECT abs(id) AS id, source, source_id AS sourceId FROM ${libraryTable()} WHERE source_id IS NOT NULL AND status IN ${WATCHED_SQL}`)
+		.all() as { id: number; source: string; sourceId: string }[];
+	const map: Record<string, number> = {};
+	for (const row of rows) map[`${row.source}:${row.sourceId}`] = row.id;
+	const roots = db
+		.prepare(`
+			SELECT abs(e.id) AS id, r.root FROM ${libraryTable()} e
+			JOIN anime_roots r ON r.id = CAST(e.source_id AS INTEGER)
+			WHERE e.source = 'anilist' AND r.root != r.id AND e.status IN ${WATCHED_SQL}
+			ORDER BY abs(e.id)
+		`)
+		.all() as { id: number; root: number }[];
+	for (const row of roots) map[`anilist:${row.root}`] ??= row.id;
+	const titled = db
+		.prepare(`SELECT abs(id) AS id, source, title, year FROM ${libraryTable()} WHERE year IS NOT NULL AND status IN ${WATCHED_SQL}`)
+		.all() as { id: number; source: string; title: string; year: number }[];
 	for (const row of titled) for (const site of ['tmdb', 'anilist']) if (site !== row.source) map[copyKey(site, row.title, row.year)] ??= row.id;
 	return map;
 }
@@ -1272,6 +1297,8 @@ export type ContinueItem = WatchProgress & {
 	releaseYear?: string;
 	savedCopy?: string;
 	savedPoster?: string;
+	/** The library's category for this title, when it's in the library ("anime", "movies", "tv"). */
+	categorySlug?: string | null;
 };
 
 export function rememberProgressIdentity(title: string, type: string, season: number, episode: number, tmdbId: number, year: string) {
@@ -1350,13 +1377,13 @@ export function upNextEpisodeShare(title: string, year: string, season: number, 
  * back when a later episode can be played, at that episode, marked new (`newEpisode`) until
  * that's dismissed; it comes back even after Remove, as long as the new episode turned up later.
  */
-type OwnedTitle = { id: number; title: string; year: number | null; source: string; sourceId: string | null; status: string; poster: string | null };
+type OwnedTitle = { id: number; title: string; year: number | null; source: string; sourceId: string | null; status: string; poster: string | null; categorySlug: string | null };
 
 /** The library's titles, or another profile's own list. */
 const ownedTitles = (profile: number): OwnedTitle[] =>
 	(profile === MAIN_PROFILE
-		? db.prepare('SELECT id, title, year, source, source_id AS sourceId, status, poster_url AS poster FROM entries').all()
-		: db.prepare('SELECT id, title, year, source, source_id AS sourceId, status, poster_url AS poster FROM profile_titles WHERE profile = ?').all(profile)) as OwnedTitle[];
+		? db.prepare('SELECT e.id, e.title, e.year, e.source, e.source_id AS sourceId, e.status, e.poster_url AS poster, c.slug AS categorySlug FROM entries e LEFT JOIN categories c ON c.id = e.category_id').all()
+		: db.prepare('SELECT id, title, year, source, source_id AS sourceId, status, poster_url AS poster, category AS categorySlug FROM profile_titles WHERE profile = ?').all(profile)) as OwnedTitle[];
 
 /** What follows a show's name when the rest only says which season: " Season 2", ": The Final Season", " II". */
 const ONLY_A_SEASON = /^[\s:,–-]*(?:(?:the )?final season|season \d+|\d+(?:st|nd|rd|th) season|part \d+|cour \d+|[ivx]{1,4}|\d{1,2})\b/;
@@ -1434,7 +1461,7 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 		const replays = new Map(recentReplays().map((r) => [r.title, r]));
 		return rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, savedCopy, savedPoster, ...row }) => {
 			const owned = ownedAs(row, mine);
-			const found = { ...row, done: row.done === 1, posterUrl: savedPoster || ownedAs(row, library)?.poster || null, entryId: owned?.id ?? null, entryStatus: owned?.status ?? null };
+			const found = { ...row, done: row.done === 1, posterUrl: savedPoster || ownedAs(row, library)?.poster || null, entryId: owned?.id ?? null, entryStatus: owned?.status ?? null, categorySlug: owned?.categorySlug ?? null };
 			const item = includeEvidence ? { ...found, savedCopy, savedPoster } : found;
 			if (item.type === 'replay') {
 				const replay = replays.get(item.title);
@@ -2104,14 +2131,16 @@ export function caughtUpShows(): { title: string; year: string }[] {
  * dropped, the ones being followed first (watching, caught up, rewatching, paused, planned), then
  * finished ones by when they were last touched. At most 80, as each costs TMDB an ask.
  */
-export function followedShows(): { id: number; title: string; tmdb: number }[] {
+export function followedShows(hideAnime = false): { id: number; title: string; tmdb: number }[] {
 	return (
 		db
 			.prepare(`
-				SELECT abs(id) AS id, title, CAST(substr(source_id, 4) AS INTEGER) AS tmdb FROM ${libraryTable()}
-				WHERE source = 'tmdb' AND source_id LIKE 'tv:%' AND status != 'dropped'
-				ORDER BY CASE status WHEN 'watching' THEN 0 WHEN 'caught_up' THEN 0 WHEN 'rewatching' THEN 1
-					WHEN 'paused' THEN 2 WHEN 'planned' THEN 3 ELSE 4 END, updated_at DESC
+				SELECT abs(e.id) AS id, e.title, CAST(substr(e.source_id, 4) AS INTEGER) AS tmdb FROM ${libraryTable()} e
+				JOIN categories c ON c.id = e.category_id
+				WHERE e.source = 'tmdb' AND e.source_id LIKE 'tv:%' AND e.status != 'dropped'
+					${hideAnime ? "AND c.slug != 'anime'" : ''}
+				ORDER BY CASE e.status WHEN 'watching' THEN 0 WHEN 'caught_up' THEN 0 WHEN 'rewatching' THEN 1
+					WHEN 'paused' THEN 2 WHEN 'planned' THEN 3 ELSE 4 END, e.updated_at DESC
 				LIMIT 80
 			`)
 			.all() as { id: number; title: string; tmdb: number }[]
@@ -2125,10 +2154,10 @@ export function libraryFilmIds(): number[] {
 }
 
 /** Titles marked Want to watch (this profile's), newest first: suggestions on an empty Downloads page. */
-export function plannedTitles(limit = 12): { title: string; year: number | null; poster: string | null; type: 'movie' | 'tv' }[] {
+export function plannedTitles(limit = 12, hideAnime = false): { title: string; year: number | null; poster: string | null; type: 'movie' | 'tv' }[] {
 	const rows = db.prepare(`SELECT e.title, e.year, e.poster_url AS poster, e.source_id AS sourceId, c.slug AS category
 		FROM ${libraryTable()} e JOIN categories c ON c.id = e.category_id
-		WHERE e.status = 'planned' ORDER BY e.updated_at DESC LIMIT ?`).all(limit) as {
+		WHERE e.status = 'planned' ${hideAnime ? "AND c.slug != 'anime'" : ''} ORDER BY e.updated_at DESC LIMIT ?`).all(limit) as {
 		title: string; year: number | null; poster: string | null; sourceId: string | null; category: string;
 	}[];
 	return rows.map((r) => ({

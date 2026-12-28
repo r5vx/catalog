@@ -6,7 +6,7 @@
 //   node scripts/dev/firetv-adb-test.mjs
 import net, { createServer } from 'node:net';
 import { createPublicKey, publicDecrypt, constants, randomBytes } from 'node:crypto';
-import { AdbConnection, AdbError, newAdbKey, packet, sha1 } from '../../src/lib/server/adb.ts';
+import { AdbConnection, AdbError, installSession, newAdbKey, packet, sha1 } from '../../src/lib/server/adb.ts';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -39,8 +39,8 @@ function decodeKey(data) {
 	return { key: createPublicKey({ key: { kty: 'RSA', n: toB64Url(n), e: toB64Url(BigInt(e)) }, format: 'jwk' }), words, goodInv, goodRr, e, name: name.join(' '), length: raw.length };
 }
 
-/** A pretend Fire TV. `allow`: whether Allow gets pressed. */
-function pretendTv({ allow = true } = {}) {
+/** A pretend Fire TV. `allow`: whether Allow gets pressed. `hangPm`: a plain `pm install` never answers. */
+function pretendTv({ allow = true, hangPm = false } = {}) {
 	const trusted = [];
 	const seen = { headersOk: true, key: null, file: null, path: '', commands: [], signatureChecks: [] };
 	const server = createServer((socket) => {
@@ -97,7 +97,27 @@ function pretendTv({ allow = true } = {}) {
 				if (service.startsWith('shell:')) {
 					const command = service.slice(6);
 					seen.commands.push(command);
-					const out = command.startsWith('pm install') ? 'Success\n' : command.startsWith('am start') ? 'Starting: Intent { cmp=app.catalog.tv/.MainActivity }\n' : '';
+					if (command === 'noisy') {
+						// Never finishes, and keeps talking: an idle timeout would keep resetting forever.
+						const timer = setInterval(() => {
+							if (socket.destroyed) return clearInterval(timer);
+							send(C.WRTE, remote, a0, Buffer.from('tick\n'));
+						}, 40);
+						socket.once('close', () => clearInterval(timer));
+						return;
+					}
+					if (command.startsWith('pm install ') && hangPm) return;
+					const out = command.startsWith('pm install-create')
+						? 'Success: created install session [1]\n'
+						: command.startsWith('pm install-write')
+							? 'Success: streamed 20 bytes\n'
+							: command.startsWith('pm install-commit')
+								? 'Success\n'
+								: command.startsWith('pm install ')
+									? 'Success\n'
+									: command.startsWith('am start')
+										? 'Starting: Intent { cmp=app.catalog.tv/.MainActivity }\n'
+										: '';
 					if (out) send(C.WRTE, remote, a0, Buffer.from(out));
 					else send(C.CLSE, remote, a0);
 					streams.get(remote).closeAfterOkay = Boolean(out);
@@ -241,6 +261,44 @@ try {
 } catch (error) {
 	check('debugging off: says so', error instanceof AdbError && error.kind === 'refused', `${error.kind}: ${error.message}`);
 }
+
+// A command that keeps printing and never closes still ends at its whole-command limit.
+const noisyTv = await pretendTv();
+const noisy = await AdbConnection.connect('127.0.0.1', noisyTv.port, key, () => {}, 5000);
+const began = Date.now();
+try {
+	await noisy.shell('noisy', 300);
+	check('a command that never stops printing still ends', false);
+} catch (error) {
+	const took = Date.now() - began;
+	check('a command that never stops printing still ends', error instanceof AdbError && error.kind === 'timeout' && took < 2000, `${error.kind} after ${took} ms`);
+}
+noisy.close();
+noisyTv.close();
+
+// A plain pm install that never answers times out; a PackageInstaller session installs the file instead.
+const stuck = await pretendTv({ hangPm: true });
+const firstTry = await AdbConnection.connect('127.0.0.1', stuck.port, key, () => {}, 5000);
+let stalled = false;
+try {
+	await firstTry.shell('pm install -r /data/local/tmp/catalog-tv.apk', 250);
+} catch (error) {
+	stalled = error instanceof AdbError && error.kind === 'timeout';
+}
+check('a pm install that never answers times out', stalled);
+firstTry.close();
+const secondTry = await AdbConnection.connect('127.0.0.1', stuck.port, key, () => {}, 5000);
+const session = await installSession(secondTry, '/data/local/tmp/catalog-tv.apk', 50, { skipVerification: true, commitMs: 1000 });
+check(
+	'a PackageInstaller session installs when pm install stalls',
+	/Success/.test(session) &&
+		stuck.seen.commands.includes('pm install-create -r --skip-verification') &&
+		stuck.seen.commands.some((c) => c.startsWith('pm install-write -S 50 1 base /data/local/tmp/catalog-tv.apk')) &&
+		stuck.seen.commands.includes('pm install-commit 1'),
+	stuck.seen.commands.join(' | ')
+);
+secondTry.close();
+stuck.close();
 
 console.log(failed ? `${failed} FAILED` : 'all passed');
 process.exit(failed ? 1 : 0);

@@ -20,7 +20,7 @@ mkdirSync(folder, { recursive: true });
 for (const end of ['', '-wal', '-shm']) rmSync(library + end, { force: true });
 copyFileSync(from, library);
 const db = new DatabaseSync(library);
-db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key LIKE 'febbox%' OR key LIKE 'debrid%' OR key IN ('ownerSessionHash', 'stremioAddons', 'inventoryOn', 'omdbApiKey', 'randomPrefs', 'uiLanguage')");
+db.exec("DELETE FROM settings WHERE key LIKE 'online%' OR key LIKE 'febbox%' OR key LIKE 'debrid%' OR key IN ('ownerSessionHash', 'stremioAddons', 'inventoryOn', 'omdbApiKey', 'randomPrefs', 'uiLanguage', 'hideManga', 'hideAnime', 'hiddenBrowse')");
 db.exec("DELETE FROM entries WHERE source_id = 'movie:11'");
 // (What the owner has been shown would come before the made-up answers.)
 db.exec('DELETE FROM watch_order_cache');
@@ -59,6 +59,7 @@ await offlineRun({
 			await until("document.querySelector('.scroll-sentinel')");
 			await run("document.querySelector('.scroll-sentinel').scrollIntoView({ block: 'end' })");
 		};
+		const tabNames = () => run("[...document.querySelectorAll('.cat-tab')].map((one) => one.textContent.trim())");
 		async function check(label, test) {
 			try {
 				await test();
@@ -66,6 +67,9 @@ await offlineRun({
 			} catch (error) {
 				failed++;
 				console.log(`FAIL ${label}: ${error.message}`);
+			} finally {
+				// A failed hiding check must not leave the next device's checks with manga or anime still hidden.
+				await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hideManga: false, hideAnime: false, hiddenBrowse: [] }) }).catch(() => {});
 			}
 		}
 
@@ -266,6 +270,110 @@ await offlineRun({
 			await click('.card [title="Add to Want to watch"]');
 			await until("document.querySelector('.card.mine .added[href]') !== null");
 			assert.notEqual(await link(), first);
+		});
+		await check('Browse sections can be hidden, by right-click and by settings, and a hidden tab falls back to Everything', async () => {
+			const tabs = () => run("[...document.querySelectorAll('.cat-tab')].map((one) => one.textContent.trim())");
+			await open('/browse');
+			assert.ok((await tabs()).includes('Actors'));
+			await run(`(() => { const b = [...document.querySelectorAll('.cat-tab')].find((one) => one.textContent.trim() === 'Actors'); const box = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 2, clientY: box.top + 2 })); })()`);
+			await until("[...document.querySelectorAll('.ctx-menu button')].some((one) => one.textContent.includes('Hide \u201cActors\u201d'))");
+			await run("[...document.querySelectorAll('.ctx-menu button')].find((one) => one.textContent.includes('Hide \u201cActors\u201d')).click()");
+			await until("![...document.querySelectorAll('.cat-tab')].some((one) => one.textContent.trim() === 'Actors')");
+			await open('/browse');
+			assert.ok(!(await tabs()).includes('Actors'), 'hidden after reopening');
+			await open('/browse?cat=actors');
+			assert.equal(await run("document.querySelector('.cat-tab[aria-pressed=true]')?.textContent.trim()"), 'Everything', 'a hidden section opens Everything');
+			await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hiddenBrowse: [] }) });
+			await open('/browse');
+			assert.ok((await tabs()).includes('Actors'), 'shown again');
+		});
+		await check('hiding manga removes it from Browse tabs, search, direct links and the API', async () => {
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Manga'));
+			await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hideManga: true }) });
+			await open('/browse');
+			assert.ok(!(await tabNames()).includes('Manga & Webtoons'));
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Film'));
+			assert.equal(await run(shows('Fixture Manga')), false, 'manga out of Everything search');
+			const found = await fetch(`${base}/api/search?q=Fixture`).then((r) => r.json());
+			assert.ok(!found.results.some((one) => one.source === 'manga' || one.categorySlug === 'comics' || one.kind === 'Manga'), 'manga out of /api/search');
+			const comics = await fetch(`${base}/api/browse?cat=comics`).then((r) => r.json());
+			assert.deepEqual(comics.results, []);
+			assert.equal((await fetch(`${base}/api/manga/search?q=Fixture`)).status, 403, 'manga search API is closed while hidden');
+			assert.equal((await fetch(`${base}/api/browse/random?kind=comics`)).status, 400, 'Random does not offer manga while hidden');
+			await page.nav(`${base}/manga/Fixture`);
+			await until("location.pathname === '/browse'");
+			await open('/browse?cat=comics');
+			assert.equal(await run("document.querySelector('.cat-tab[aria-pressed=true]')?.textContent.trim()"), 'Everything');
+			await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hideManga: false }) });
+		});
+		await check('hiding anime removes it from Browse, Everything search and /api/search', async () => {
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Anime'));
+			const recsBefore = await fetch(`${base}/api/recommendations?source=anilist&id=21`).then((r) => r.json());
+			assert.ok(Array.isArray(recsBefore) && recsBefore.length > 0, 'AniList recommendations before hiding');
+			await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hideAnime: true }) });
+			await open('/browse');
+			assert.ok(!(await tabNames()).includes('Anime'));
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Film'));
+			assert.equal(await run(shows('Fixture Anime')), false, 'anime out of Everything search');
+			const found = await fetch(`${base}/api/search?q=Fixture`).then((r) => r.json());
+			assert.ok(!found.results.some((one) => one.categorySlug === 'anime'), 'anime out of /api/search');
+			await open('/browse?cat=anime');
+			assert.equal(await run("document.querySelector('.cat-tab[aria-pressed=true]')?.textContent.trim()"), 'Everything');
+			assert.equal((await fetch(`${base}/api/roku/rows?screen=anime`)).status, 404, 'the TV/Roku Anime screen is gone while hidden');
+			assert.deepEqual(await fetch(`${base}/api/recommendations?source=anilist&id=21`).then((r) => r.json()), [], 'no anime recommendations while hidden');
+			assert.equal((await fetch(`${base}/api/catasong/anime?do=names`)).status, 403, 'Guess the Anime is closed while hidden');
+			await fetch(`${base}/api/tabs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hideAnime: false }) });
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Anime'));
+		});
+		await check('Hide watched / read in the filter leaves out watched titles and read manga', async () => {
+			const db = new DatabaseSync(library);
+			const now = new Date().toISOString();
+			const category = db.prepare('SELECT id FROM categories LIMIT 1').get().id;
+			db.prepare("INSERT INTO entries (category_id, title, year, status, source, source_id, created_at, updated_at) VALUES (?, 'Fixture shelf 0 page 1', 2016, 'completed', 'tmdb', 'movie:1001', ?, ?)").run(category, now, now);
+			db.prepare("INSERT OR REPLACE INTO manga_added (profile, series, title, cover, metadata, status, added_at) VALUES (0, ?, 'Fixture Manga', NULL, 55, 'completed', ?)").run(JSON.stringify(['fixture manga', 2016, '']), Date.now());
+			db.close();
+			try {
+				await open('/browse?cat=movies');
+				await until(shows('Fixture shelf 0 page 1'));
+				const checkBox = `(() => {
+					const label = [...document.querySelectorAll('.browse-filter-panel label')].find((one) => one.textContent.includes('Hide watched / read'));
+					const box = label?.querySelector('input'); if (!box) return false; box.click(); return true;
+				})()`;
+				await click('.browse-filter-wrap .dropdown-trigger');
+				assert.equal(await run(checkBox), true, 'the toggle is in the Browse filter');
+				for (let i = 0; i < 80 && !(await fetch(`${base}/api/browse-watched`).then((r) => r.json()).then((x) => x.on)); i++) await wait(100);
+				await open('/browse?cat=movies');
+				await until(`document.querySelector('.shelf') !== null`);
+				assert.equal(await run(shows('Fixture shelf 0 page 1')), false, 'a watched film is left out');
+				const page1 = await fetch(`${base}/api/browse?cat=movies&page=1`).then((r) => r.json());
+				assert.equal(page1.results.some((one) => one.title === 'Fixture shelf 0 page 1'), false, 'and out of the next-page API');
+				assert.equal(page1.next, true, 'more pages are still asked for');
+				const page2 = await fetch(`${base}/api/browse?cat=movies&page=2`).then((r) => r.json());
+				assert.ok(page2.results.some((one) => one.title === 'Fixture shelf 0 page 2'), 'an unwatched film still comes next');
+				await open('/browse?cat=comics');
+				await until(`document.querySelector('.shelf') !== null`);
+				assert.equal(await run(shows('Fixture Manga')), false, 'a manga marked completed is left out');
+				const comics = await fetch(`${base}/api/browse?cat=comics&page=1`).then((r) => r.json());
+				assert.equal(comics.results.some((one) => one.key === 'manga:55'), false, 'and out of the manga API');
+				await click('.browse-filter-wrap .dropdown-trigger');
+				await run(checkBox);
+				for (let i = 0; i < 80 && (await fetch(`${base}/api/browse-watched`).then((r) => r.json()).then((x) => x.on)); i++) await wait(100);
+				await open('/browse?cat=comics');
+				await until(shows('Fixture Manga'));
+				await open('/browse?cat=movies');
+				await until(shows('Fixture shelf 0 page 1'));
+			} finally {
+				await fetch(`${base}/api/browse-watched`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) }).catch(() => {});
+				const clean = new DatabaseSync(library);
+				clean.prepare("DELETE FROM entries WHERE source = 'tmdb' AND source_id = 'movie:1001'").run();
+				clean.prepare("DELETE FROM manga_added WHERE profile = 0 AND series = ?").run(JSON.stringify(['fixture manga', 2016, '']));
+				clean.close();
+			}
 		});
 		await check('no errors on the pages', async () => assert.deepEqual(page.problems, []));
 	}

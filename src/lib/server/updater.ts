@@ -132,6 +132,9 @@ function installWhenQuiet() {
 
 setInterval(installWhenQuiet, 5 * 60 * 1000).unref?.();
 
+/** An update that didn't work goes to the owner. (Asked for here: online.ts needs this file for the version.) */
+const reportUpdate = (error: string) => void import('./online').then(({ reportProblem }) => reportProblem('error', 'Update failed', { error, system: process.platform })).catch(() => {});
+
 // Registered once, on first import. `hooks.server.ts` imports this file so it
 // happens at boot rather than whenever someone opens Settings — otherwise the
 // result of the check made at launch would arrive with nobody listening.
@@ -140,8 +143,13 @@ process.on('message', (message: unknown) => {
 	if (note?.type === 'update-state' && note.state) {
 		if (note.state.status === 'ready' && state.status !== 'ready') readyAt = Date.now();
 		state = note.state;
+		// (Not the line being down, or GitHub: those pass.)
+		if (state.status === 'error' && !/net::|ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT|time.?out|socket|\b(403|429|5\d\d)\b/i.test(state.message ?? '')) reportUpdate(state.message ?? '');
 	}
-	if (note?.type === 'update-failed') failed = (note as { version?: string }).version ?? null;
+	if (note?.type === 'update-failed') {
+		failed = (note as { version?: string }).version ?? null;
+		reportUpdate(`${failed ?? 'the new version'} was installed, but Catalog is still the old one`);
+	}
 	if (note?.type === 'move-state') move = (note as { state: MoveState }).state;
 });
 

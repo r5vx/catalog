@@ -2,6 +2,9 @@ import { json } from '@sveltejs/kit';
 import { cloud, onlineConnected, serverKeepsAll } from '$lib/server/online';
 import { currentProfile } from '$lib/server/profile';
 import { isFriendAnime } from '$lib/server/friendAnime';
+import { isAnimeKey } from '$lib/server/animeFilm';
+import { contentVisibility } from '$lib/server/contentVisibility';
+import { mapLimit, visibleFriendItems } from '$lib/server/friendVisibility';
 import type { RequestHandler } from './$types';
 
 /**
@@ -34,20 +37,29 @@ export const GET: RequestHandler = async ({ params, url }) => {
 	const q = (url.searchParams.get('q') ?? '').trim();
 	const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
 	const statuses = await serverKeepsAll();
+	const visibility = contentVisibility();
 
 	const base = new URLSearchParams({ sort });
 	if (statuses && status) base.set('status', status);
 	if (q) base.set('q', q);
+	base.set('type', kind === 'movie' ? 'movie' : kind === 'tv' || kind === 'anime' ? 'tv' : '');
 
-	if (kind !== 'tv' && kind !== 'anime') {
-		if (kind === 'movie') base.set('type', 'movie');
+	// A hidden kind is empty, never fetched.
+	if (kind === 'anime' && visibility.hideAnime) return json({ items: [], total: 0, statuses });
+
+	// Films and everything pass straight through (paged by the meeting point); Shows/Anime
+	// (and anything when anime is hidden) need the whole list, told apart here, then paged.
+	const simple = !visibility.hideAnime && kind !== 'tv' && kind !== 'anime';
+	if (simple) {
+		if (!base.get('type')) base.delete('type');
 		base.set('offset', String(offset));
 		const page = await ask(id, base);
-		return page ? json({ ...page, statuses }) : json({ error: "Couldn't open that library" }, { status: 502 });
+		if (!page) return json({ error: "Couldn't open that library" }, { status: 502 });
+		// (A friend's library has no manga, so hiding manga changes neither its pages nor how many there are.)
+		return json({ ...page, statuses });
 	}
 
-	// Shows or anime: every show (and anime) of theirs, told apart, then this page of it.
-	base.set('type', 'tv');
+	if (!base.get('type')) base.delete('type');
 	const listKey = `${currentProfile()}|${id}|${base}`;
 	let kept = lists.get(listKey);
 	if (!kept || Date.now() - kept.at > 3 * 60_000) {
@@ -59,16 +71,23 @@ export const GET: RequestHandler = async ({ params, url }) => {
 			items.push(...page.items);
 			if (page.items.length < PAGE) break;
 		}
-		// A list that marks anime itself (a newer Catalog) is trusted; an older one's is looked up.
-		const marked = items.some((item) => item.anime);
-		const unknown = marked ? [] : items.filter((item) => item.anime === undefined);
-		for (let at = 0; at < unknown.length; at += 8) {
-			await Promise.all(unknown.slice(at, at + 8).map(async (item) => (item.anime = await isFriendAnime(item.key))));
-		}
+		// A list that marks anime itself (a newer Catalog) is trusted; an older one's is looked up (movies too:
+		// anime films exist). Bounded, so a big old library doesn't flood TMDB or wait chunk after chunk.
+		const unknown = items.filter((item) => item.anime === undefined);
+		await mapLimit(unknown, 12, async (item) => {
+			item.anime = /^tmdb:movie:/.test(item.key) ? await isAnimeKey(item.key) : await isFriendAnime(item.key);
+		});
 		if (lists.size > 30) lists.clear();
 		kept = { at: Date.now(), items };
 		lists.set(listKey, kept);
 	}
-	const wanted = kept.items.filter((item) => Boolean(item.anime) === (kind === 'anime'));
+	let wanted: Item[];
+	if (kind === 'tv' || kind === 'anime') {
+		wanted = kept.items.filter((item) => Boolean(item.anime) === (kind === 'anime'));
+		if (visibility.hideAnime) wanted = wanted.filter((item) => !item.anime);
+	} else {
+		// Everything or just films with anime hidden: the movie source has no anime flag yet.
+		wanted = await visibleFriendItems(kept.items, visibility);
+	}
 	return json({ items: wanted.slice(offset, offset + PAGE), total: wanted.length, statuses });
 };

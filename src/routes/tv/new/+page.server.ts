@@ -9,10 +9,14 @@ import { wrappedOffer } from '$lib/server/wrapped';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async () => {
-	const data = await loadThisWeek(true);
+	const settings = readSettings();
+	const hideManga = settings.hideManga === '1';
+	const hideAnime = settings.hideAnime === '1';
+	const data = await loadThisWeek(true, { hideAnime });
 	const { cinemas, streaming, shows, anime } = data.lists;
-	const saved = readSettings().homeHero;
-	const mode: HomeHeroMode = isHomeHeroMode(saved) ? saved : 'all';
+	const saved = settings.homeHero;
+	let mode: HomeHeroMode = isHomeHeroMode(saved) ? saved : 'all';
+	if ((mode === 'anime' && hideAnime) || (mode === 'comics' && hideManga)) mode = 'all';
 	const picked =
 		mode === 'anime' ? [anime]
 		: mode === 'movies' ? [cinemas, streaming]
@@ -42,9 +46,14 @@ export const load: PageServerLoad = async () => {
 	const heroLogos = initialArt ? Promise.resolve(initialArt.logos) : heroArtWork.then((a) => a.logos);
 	return {
 		...data,
-		wrapped: wrappedOffer(),
+		homeHero: mode,
+		wrapped: await wrappedOffer(),
 		// New manga chapters, as on the computer's Home.
-		yours: withMangaUpdates(data.yours),
+		yours: hideManga ? data.yours : withMangaUpdates(data.yours),
+		mangaItems: Promise.resolve([]),
+		mangaHeroItems: Promise.resolve([]),
+		hideManga,
+		hideAnime,
 		initialHeroBackdrops: initialArt?.backdrops ?? {},
 		initialHeroLogos: initialArt?.logos ?? {},
 		heroBackdrops,

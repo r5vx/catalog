@@ -1,4 +1,6 @@
-import { error } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
+import { readSettings } from '$lib/server/settings';
+import { hiddenBrowseSections } from '$lib/browseSections';
 import { browseFor } from '$lib/server/tvBrowse';
 import { comicBrowsePage } from '$lib/server/comicsBrowse';
 import { browseShowsAdult } from '$lib/server/metadata';
@@ -15,6 +17,13 @@ const mangaBaseFilters = () => ({
 
 /** Movies, TV Shows, Anime or Manga & Webtoons on the TV. */
 export const load: PageServerLoad = async ({ params }) => {
+	const settings = readSettings();
+	// The sections hidden on the computer's Browse are hidden here too; the menu opens the first one left.
+	const hidden: string[] = hiddenBrowseSections((settings.hiddenBrowse ?? '').split(','), settings.hideManga === '1', settings.hideAnime === '1')
+		.map((section) => (section === 'comics' ? 'manga' : section));
+	const kinds = ['movies', 'tv', 'anime', 'manga'].filter((kind) => !hidden.includes(kind));
+	// (Even when every kind is hidden: a hidden page must not be reachable by its address.)
+	if (hidden.includes(params.cat)) redirect(307, kinds.length ? `/tv/browse/${kinds[0]}` : '/tv');
 	if (params.cat === 'manga') {
 		const back = '/tv/browse/manga';
 		const reading: Tile[] = (await mangaLibraryEntries()).map((m) => ({
@@ -43,6 +52,7 @@ export const load: PageServerLoad = async ({ params }) => {
 			comicBrowsePage({ ...mangaBaseFilters(), genre: 'Romance', sort: 'popular' }).then((r) => ({ label: 'Romance', tiles: toTiles(r?.results ?? []) })).catch(() => ({ label: 'Romance', tiles: [] as Tile[] }))
 		]).then((rows) => rows.filter((r) => r.tiles.length > 0));
 		return {
+			kinds,
 			name: 'Manga & Webtoons',
 			isManga: true as const,
 			library: [],
@@ -53,5 +63,5 @@ export const load: PageServerLoad = async ({ params }) => {
 	}
 	const found = browseFor(params.cat);
 	if (!found) error(404, 'Nothing here.');
-	return { ...found, isManga: false as const, mangaReading: [] as Tile[], mangaShelves: Promise.resolve([] as TileRow[]) };
+	return { ...found, kinds, isManga: false as const, mangaReading: [] as Tile[], mangaShelves: Promise.resolve([] as TileRow[]) };
 };

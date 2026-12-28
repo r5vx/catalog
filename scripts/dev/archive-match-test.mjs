@@ -2,7 +2,7 @@
 // Internet Archive uploads are found by title search; these guard against another film with the
 // same first words or the same name from another year being offered as the film.
 import assert from 'node:assert/strict';
-import { archiveSearchTitleMatches, archiveYear, filmDurationMatches, looseTitleMatch, matchesArchiveTitle } from '../../src/lib/archiveMatch.ts';
+import { oldEnoughForArchive, archiveSearchTitleMatches, archiveYear, filmDurationMatches, looseTitleMatch, matchesArchiveTitle } from '../../src/lib/archiveMatch.ts';
 
 const film = (title, release_date, runtime, original_title = title) => ({ title, original_title, release_date, runtime });
 
@@ -59,5 +59,8 @@ assert.equal(filmDurationMatches(1, 3.08), true);
 assert.equal(filmDurationMatches(0, 300), false);
 assert.equal(filmDurationMatches(120, 6904), true);
 assert.equal(filmDurationMatches(94, 5760), true, 'Retribution would pass by length alone');
+
+// Uploads come first only of what's old enough to belong there (Fight Club and Chernobyl started in 480p, 2026-12-27).
+assert.deepEqual([1926, 1940, 1963, 1964, 1999, 2019, 0, NaN].map(oldEnoughForArchive), [true, true, true, false, false, false, false, false]);
 
 console.log('archive-match-test: all assertions passed');

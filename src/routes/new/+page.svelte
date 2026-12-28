@@ -30,6 +30,7 @@
 	/* Sections hidden by right-clicking their heading (or in Settings → Personalization → Home). */
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
 	const homeHero = $derived<HomeHeroMode>(isHomeHeroMode(page.data.homeHero) ? page.data.homeHero : 'all');
+	const heroModes = $derived(HOME_HERO_MODES.filter((m) => !(m.key === 'anime' && page.data.hideAnime) && !(m.key === 'comics' && page.data.hideManga)));
 	const homeHeroSize = $derived<HomeHeroSize>(isHomeHeroSize(page.data.homeHeroSize) ? page.data.homeHeroSize : 'large');
 	const homeLogos = $derived<boolean>(page.data.homeLogos !== false);
 	let sectionAt = $state<{ x: number; y: number } | null>(null);
@@ -42,7 +43,7 @@
 		event.preventDefault();
 		sectionItems = [
 			{ heading: 'Home slideshow' },
-			...HOME_HERO_MODES.map((m) => ({
+			...heroModes.map((m) => ({
 				label: m.label,
 				picked: homeHero === m.key,
 				run: () => void saveHeroMode(m.key)
@@ -246,7 +247,7 @@
 {/await}
 
 {#await data.continueReading then reading}
-{#if reading.length && !hiddenHome.includes('reading')}
+{#if reading.length && !page.data.hideManga && !hiddenHome.includes('reading')}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<section class="block" oncontextmenu={(e) => sectionMenu(e, 'reading')}><h2>Continue reading</h2><div class="continue-list">
 		{#each reading as item (item.key)}
@@ -315,7 +316,7 @@
 {#if !hiddenHome.includes('shows')}{@render row('shows', 'New shows and seasons', data.lists.shows, { what: true })}{/if}
 {#if !hiddenHome.includes('cinemas')}{@render row('cinemas', 'Movies in cinemas', data.lists.cinemas)}{/if}
 
-{#if !hiddenHome.includes('anime')}
+{#if !page.data.hideAnime && !hiddenHome.includes('anime')}
 {#await data.lists.anime}
 	<section class="block"><h2>Anime this week</h2><div class="week loading"></div></section>
 {:then result}
@@ -352,7 +353,7 @@
 {/await}
 {/if}
 
-{#if !hiddenHome.includes('comics')}
+{#if !page.data.hideManga && !hiddenHome.includes('comics')}
 	{@render row('comics', 'Trending Manga & Webtoons', data.mangaItems.then(items => ({ items, failed: false })))}
 {/if}
 

@@ -26,6 +26,7 @@
 	import { initialsOf, letterColor } from '$lib/avatarColor';
 	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
 	import { mangaGenres, mangaSorts, mangaStatuses, mangaTagName, mangaTags, mangaTitleKey } from '$lib/manga';
+	import { BROWSE_TABS, BROWSE_SECTIONS, browseSectionName } from '$lib/browseSections';
 	import { addManga as saveManga, addTitle, removeManga, removeTitle, saveAndShow } from '$lib/save.svelte';
 	import { withBack } from '$lib/back';
 	import { onReachBottom } from '$lib/infiniteScroll';
@@ -44,19 +45,13 @@
 	import RandomPick from '$lib/RandomPick.svelte';
 	import { p, pRandom } from '$lib/altText';
 	import { ownedId } from '$lib/titleKey';
+	import { sendProblemReport } from '$lib/problemReport';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	const pm = $derived(page.data.altMode);
 
-	const TABS = [
-		{ value: '', label: 'Everything' },
-		{ value: 'movies', label: 'Movies' },
-		{ value: 'tv', label: 'TV Shows' },
-		{ value: 'anime', label: 'Anime' },
-		{ value: 'comics', label: 'Manga & Webtoons' },
-		{ value: 'actors', label: 'Actors' }
-	];
+	const tabsShown = $derived(BROWSE_TABS.filter((tab) => !tab.value || !(data.notShown as string[]).includes(tab.value)));
 
 	const SORTS = [
 		{ value: '', label: 'Trending' },
@@ -128,7 +123,36 @@
 	}
 
 	function preloadComics() {
-		if (data.cat !== 'comics' && !data.q) void preloadData(paramUrl('cat', 'comics')).catch(() => {});
+		if (!data.hideManga && data.cat !== 'comics' && !data.q) void preloadData(paramUrl('cat', 'comics')).catch(() => {});
+	}
+
+	/** Hide a Browse section (or bring chosen ones back) from its right-click menu. */
+	async function setHiddenBrowse(next: string[]) {
+		ctxMenu = null;
+		const hidden = [...new Set(next)];
+		const left = data.cat && hidden.includes(data.cat);
+		if (await saveAndShow('/api/tabs', { hiddenBrowse: hidden })) {
+			if (left) await goto(paramUrl('cat', ''), { replaceState: true });
+		} else await invalidateAll();
+	}
+	function hideBrowseTab(value: string) {
+		void setHiddenBrowse([...(data.hiddenBrowse ?? []), value]);
+	}
+	function showBrowseTab(value: string) {
+		void setHiddenBrowse((data.hiddenBrowse ?? []).filter((key) => key !== value));
+	}
+	function browseTabsMenu(event: MouseEvent, tab: string | null) {
+		const hidden = data.hiddenBrowse ?? [];
+		const items: MenuItem[] = [];
+		const quoted = (name: string) => `“${name}”`;
+		if (tab && tab !== '') items.push({ label: `Hide ${quoted(browseSectionName(tab))}`, run: () => hideBrowseTab(tab) });
+		const restorable = BROWSE_SECTIONS.filter((key) => hidden.includes(key) && !(key === 'comics' && data.hideManga) && !(key === 'anime' && data.hideAnime));
+		if (restorable.length) {
+			if (items.length) items.push('-');
+			for (const key of restorable) items.push({ label: `Show ${quoted(browseSectionName(key))}`, run: () => showBrowseTab(key) });
+		}
+		items.push('-', { label: 'Browse sections settings', run: () => void goto('/settings/personalization') });
+		ctxMenu = { at: menuAt(event, items.length), items };
 	}
 
 	function setParams(pairs: Record<string, string>) {
@@ -402,10 +426,17 @@
 				resolvedQ = nextQ;
 				contentPending = false;
 			},
-			() => {
+			(reason) => {
 				if (cancelled) return;
 				contentFailed = true;
 				contentPending = false;
+				sendProblemReport('Browse', {
+					error: "Browse couldn't load",
+					category: nextCat || 'all',
+					query: nextQ.slice(0, 120),
+					why: (reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason)).slice(0, 300),
+					page: location.pathname + location.search
+				});
 			}
 		);
 		return () => {
@@ -426,7 +457,7 @@
 	$effect(() => {
 		const q = resolvedQ;
 		mangaLooking = false;
-		if (resolvedCat || contentPending || q.length < 2 || untrack(() => mangaFound?.q) === q) return;
+		if (data.hideManga || resolvedCat || contentPending || q.length < 2 || untrack(() => mangaFound?.q) === q) return;
 		const request = new AbortController();
 		mangaLooking = true;
 		const timer = setTimeout(async () => {
@@ -464,7 +495,7 @@
 
 	// A change of category or trending/all-time replaces the shelves entirely,
 	// so anything loaded on top of the old ones has to go with them.
-	const shelfView = $derived(JSON.stringify([data.q, data.cat, data.mode, data.sort, data.yearFrom, data.yearTo, data.genre, data.genres, data.excludeGenres, data.adult, data.groupFilms, comics]));
+	const shelfView = $derived(JSON.stringify([data.q, data.cat, data.mode, data.sort, data.yearFrom, data.yearTo, data.genre, data.genres, data.excludeGenres, data.adult, data.groupFilms, data.hideWatched, comics]));
 
 	/** Browse's 18+ switch (off unless turned on): ecchi and erotic anime in the shelves too. Search always finds them. */
 	let savingAdult = $state(false);
@@ -479,6 +510,14 @@
 		savingAdult = true;
 		await saveAndShow('/api/browse-films', { on });
 		savingAdult = false;
+	}
+
+	/** Leave out titles already watched and manga already read. */
+	let savingSeen = $state(false);
+	async function setHideWatched(on: boolean) {
+		savingSeen = true;
+		await saveAndShow('/api/browse-watched', { on });
+		savingSeen = false;
 	}
 
 	$effect(() => {
@@ -610,7 +649,9 @@
 
 			// Anime runs out of what's trending quickly; then it carries on with the all-time list,
 			// from its first page (it went on at trending's page number, so the best-known were skipped).
-			for (let round = 0; round < 2 && fresh.length === 0; round++) {
+			// With Hide watched / read on, a whole batch can be hidden: fetch on until something shows.
+			const rounds = data.hideWatched ? 6 : 2;
+			for (let round = 0; round < rounds && fresh.length === 0; round++) {
 				const numbers = Array.from({ length: PAGES_PER_CLICK }, (_, i) => currentPage + 1 + i);
 				const pages = await Promise.all(numbers.map((n) => pageOf(n, mode)));
 				if (request.signal.aborted || view !== shelfView) return;
@@ -624,6 +665,8 @@
 				if (fresh.length === 0 && shelf.key === 'anime' && mode === 'trending' && !data.sort) {
 					mode = 'popular';
 					currentPage = 0;
+				} else if (fresh.length === 0 && next === true && data.hideWatched) {
+					continue;
 				} else break;
 			}
 
@@ -635,8 +678,17 @@
 			if (next === false || (!fresh.length && next !== true)) {
 				ended = { ...ended, [shelf.key]: true };
 			}
-		} catch {
-			if (!request.signal.aborted && view === shelfView) failed = { ...failed, [shelf.key]: true };
+		} catch (error) {
+			if (!request.signal.aborted && view === shelfView) {
+				failed = { ...failed, [shelf.key]: true };
+				sendProblemReport('Browse', {
+					error: "Browse couldn't load more",
+					category: shelf.key,
+					pageNo: at[shelf.key] ?? shelf.page,
+					why: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 300),
+					page: location.pathname + location.search
+				});
+			}
 		} finally {
 			if (pendingPages.get(shelf.key) === request) {
 				pendingPages.delete(shelf.key);
@@ -716,14 +768,15 @@
 	{/snippet}
 	{#snippet toolbar()}
 
-<nav class="tabs">
+<nav class="tabs" oncontextmenu={(event) => { event.preventDefault(); browseTabsMenu(event, null); }}>
 	<div class="cat-tabs">
-		{#each TABS as tab (tab.value)}
+		{#each tabsShown as tab (tab.value)}
 			<button
 				type="button"
 				class="cat-tab"
 				class:active={data.cat === tab.value}
 				aria-pressed={data.cat === tab.value}
+				oncontextmenu={(event) => { if (tab.value) { event.preventDefault(); event.stopPropagation(); browseTabsMenu(event, tab.value); } }}
 				onpointerenter={tab.value === 'comics' ? preloadComics : undefined}
 				onfocus={tab.value === 'comics' ? preloadComics : undefined}
 				onclick={() => setParam('cat', tab.value)}
@@ -870,6 +923,10 @@
 							Hide franchise anime movies
 						</label>
 					{/if}
+					<label class="browse-adult" title="Leave out titles you have already watched or read">
+						<input type="checkbox" checked={data.hideWatched} disabled={savingSeen} onchange={(e) => setHideWatched(e.currentTarget.checked)} />
+						Hide watched / read
+					</label>
 		</BrowseFilter>
 		{/if}
 

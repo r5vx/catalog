@@ -715,7 +715,8 @@ export async function combineEpisodes(
 				for (const f of files) qualities.add(f.quality);
 			}
 
-			// Curated Internet Archive direct MP4 copies: placed ahead of unverified embed probes.
+			// Internet Archive's copies: ahead of unverified embed probes. (Of a newer show they're small uploads, and the
+			// player's list puts them last: uploadsLast(). Chernobyl started on 345 MB an hour, in 480p, 2026-12-27.)
 			for (const [key, files] of archive) {
 				const [season, episode] = key.split('-').map(Number);
 				const listed = episodes.find((e) => e.season === season && e.episode === episode);

@@ -66,7 +66,7 @@
 			hot: '#ffb547',
 			deep: '#ff5e3a'
 		}
-	]);
+	].filter((game) => !(data.hideAnime && game.href === '/catasong/anime')));
 </script>
 
 <svelte:head>
@@ -98,7 +98,7 @@
 </div>
 
 {#key data.leaderboard.profile}
-	<GamesLeaderboard {...data.leaderboard} />
+	<GamesLeaderboard {...data.leaderboard} hideAnime={data.hideAnime} />
 {/key}
 
 

@@ -22,9 +22,9 @@
 		return days <= 0 ? 'opened Catalog today' : days === 1 ? 'opened Catalog yesterday' : `opened Catalog ${days} days ago`;
 	};
 
-	async function look(address?: string) {
+	async function look(address?: string, keepMessage = false) {
 		looking = true;
-		job = null;
+		if (!keepMessage) job = null;
 		try {
 			const r = await fetch(address ? `/api/firetv-install?address=${encodeURIComponent(address)}` : '/api/firetv-install');
 			const found = r.ok ? ((await r.json()) as { tvs: FireTv[] }).tvs : [];
@@ -41,22 +41,57 @@
 		job = { status: 'connecting', percent: 0, message: '' };
 		try {
 			const r = await fetch('/api/firetv-install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: chosen.address }) });
-			const id = r.ok ? ((await r.json()) as { job: string }).job : '';
+			if (!r.ok) {
+				const answer = (await r.json().catch(() => null)) as { message?: string } | null;
+				job = { status: 'error', percent: 0, message: answer?.message ?? "Couldn't start." };
+				return;
+			}
+			const id = ((await r.json().catch(() => null)) as { job?: string } | null)?.job ?? '';
 			if (!id) {
-				job = { status: 'error', percent: 0, message: (await r.json().catch(() => null))?.message ?? "Couldn't start." };
+				job = { status: 'error', percent: 0, message: "Couldn't start." };
 				return;
 			}
 			// Asked every second until it's done (the TV may wait for Allow up to a minute and a half).
+			// One dropped answer doesn't end the wait: only a missing job or a long silence does.
+			let misses = 0;
 			for (;;) {
 				await new Promise((resolve) => setTimeout(resolve, 1000));
-				const now = await fetch(`/api/firetv-install?job=${encodeURIComponent(id)}`)
-					.then((x) => (x.ok ? x.json() : null))
-					.catch(() => null);
-				if (!now) break;
+				let answer: Response | null = null;
+				try {
+					answer = await fetch(`/api/firetv-install?job=${encodeURIComponent(id)}`);
+				} catch {}
+				if (!answer || answer.status === 404 || answer.status === 410) {
+					if (answer || ++misses >= 8) {
+						job = { status: 'error', percent: job?.percent ?? 0, message: 'Lost touch with Catalog while it was installing. Check the TV, then try again.' };
+						break;
+					}
+					continue;
+				}
+				if (!answer.ok) {
+					if (++misses >= 8) {
+						job = { status: 'error', percent: job?.percent ?? 0, message: 'Lost touch with Catalog while it was installing. Check the TV, then try again.' };
+						break;
+					}
+					continue;
+				}
+				let now: Job | null = null;
+				try {
+					now = (await answer.json()) as Job;
+				} catch {}
+				if (!now || typeof now.status !== 'string') {
+					if (++misses >= 8) {
+						job = { status: 'error', percent: job?.percent ?? 0, message: 'Lost touch with Catalog while it was installing. Check the TV, then try again.' };
+						break;
+					}
+					continue;
+				}
+				misses = 0;
 				job = now;
 				if (now.status === 'done' || now.status === 'error') break;
 			}
-			if (job?.status === 'done') await look();
+			if (job?.status === 'done') await look(undefined, true).catch(() => {});
+		} catch {
+			job = { status: 'error', percent: 0, message: "Couldn't start." };
 		} finally {
 			working = false;
 		}

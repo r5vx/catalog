@@ -18,6 +18,8 @@ import { isWatched } from '$lib/constants';
 import { mangaTitleKey } from '$lib/manga';
 import { titleFinder } from '$lib/titleFinder';
 import { watchTypeOf } from '$lib/watchType';
+import { contentVisibility } from './contentVisibility';
+import { hiddenFriendItem, mapLimit } from './friendVisibility';
 import { LISTS_MOST, LIST_ABOUT_MOST, LIST_KEY, LIST_NAME_MOST, LIST_TITLES_MOST, type ListCardInfo, type ListedTitle, type ListIdea, type ListTitle } from '$lib/lists';
 
 type ListRow = { id: string; name: string; about: string; ranked: number; shared: number; updated: number };
@@ -77,20 +79,30 @@ const card = (row: ListRow, titles: ListedTitle[]): ListCardInfo => ({
 	posters: titles.map((t) => t.poster).filter(Boolean).slice(0, 5)
 });
 
+/** A list's titles looked up, leaving out manga/anime when those are hidden everywhere. */
+async function visibleListTitles(titles: ListTitle[], look: (title: ListTitle) => ListedTitle): Promise<ListedTitle[]> {
+	const listed = titles.map(look);
+	const visibility = contentVisibility();
+	if (!visibility.hideManga && !visibility.hideAnime) return listed;
+	const hidden = await mapLimit(listed, 8, (one) => hiddenFriendItem({ key: one.key, type: one.type }, visibility));
+	return listed.filter((_, i) => !hidden[i]);
+}
+
 /** This profile's lists, the one changed last first. */
-export function myLists(): ListCardInfo[] {
+export async function myLists(): Promise<ListCardInfo[]> {
 	const rows = db.prepare(`SELECT ${FIELDS} FROM my_lists WHERE profile = ? AND deleted_at IS NULL ORDER BY updated_at DESC`).all(currentProfile()) as ListRow[];
 	if (!rows.length) return [];
 	const look = libraryLookup();
-	return rows.map((row) => card(row, titlesOf(row.id).map(look)));
+	return Promise.all(rows.map(async (row) => card(row, await visibleListTitles(titlesOf(row.id), look))));
 }
 
-/** One of this profile's lists with its titles, or null. */
-export function myList(id: string): { list: ListCardInfo; titles: ListedTitle[] } | null {
+/** One of this profile's lists with its titles, or null. `hiddenTitles`: how many its hide settings leave out. */
+export async function myList(id: string): Promise<{ list: ListCardInfo; titles: ListedTitle[]; hiddenTitles: number } | null> {
 	const row = listRow(id);
 	if (!row) return null;
-	const titles = titlesOf(id).map(libraryLookup());
-	return { list: card(row, titles), titles };
+	const all = titlesOf(id);
+	const titles = await visibleListTitles(all, libraryLookup());
+	return { list: card(row, titles), titles, hiddenTitles: all.length - titles.length };
 }
 
 /** Every list by name, and whether each has this title ("Add to a list"). */
@@ -106,12 +118,13 @@ export function listsForTitle(key: string): { id: string; name: string; count: n
 }
 
 /** This profile's own titles to make a list from: favorites and the best rated first, then the latest. Not what's only planned. */
-export function libraryIdeas(): ListIdea[] {
+export function libraryIdeas(hideAnime = false): ListIdea[] {
 	type Row = { source: string; sourceId: string; title: string; year: number | null; poster: string | null; category: string; episodes: number | null };
 	const rows = db
 		.prepare(
 			`SELECT e.source, e.source_id AS sourceId, e.title, e.year, e.poster_url AS poster, c.slug AS category, e.episodes_total AS episodes
 			 FROM ${libraryTable()} e JOIN categories c ON c.id = e.category_id WHERE e.source_id IS NOT NULL AND e.status != 'planned'
+				${hideAnime ? "AND c.slug != 'anime'" : ''}
 			 ORDER BY e.favorite DESC, COALESCE(e.rating, 0) DESC, COALESCE(e.finished_on, e.updated_at) DESC`
 		)
 		.all() as Row[];
@@ -218,12 +231,18 @@ export function takeFromList(id: string, key: string): boolean {
 	return true;
 }
 
-/** Puts the titles in this order. Any not named (added meanwhile on another page) keep theirs, after them. */
+/**
+ * Puts the titles in this order. Any not named (added meanwhile on another page, or an anime or manga the page
+ * doesn't show because they're hidden) stay right after the title they came after.
+ */
 export function orderList(id: string, keys: string[]): boolean {
 	if (!listRow(id)) return false;
-	const asked = new Map(keys.map((key, i) => [key, i]));
 	const now = titlesOf(id).map((t) => t.key);
-	const next = [...now].sort((a, b) => (asked.get(a) ?? keys.length + now.indexOf(a)) - (asked.get(b) ?? keys.length + now.indexOf(b)));
+	const next = [...new Set(keys)].filter((key) => now.includes(key));
+	const asked = new Set(next);
+	now.forEach((key, i) => {
+		if (!asked.has(key)) next.splice(i ? next.indexOf(now[i - 1]) + 1 : 0, 0, key);
+	});
 	together(() => {
 		const place = db.prepare('UPDATE my_list_titles SET place = ? WHERE list = ? AND key = ?');
 		next.forEach((key, i) => place.run(i, id, key));

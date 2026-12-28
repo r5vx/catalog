@@ -9,8 +9,8 @@
  * small answers, and nothing shows on the screen. What each one said is in <scratch folder>/<test>/said.log.
  *
  * Not in here: line-room-test (7 minutes), showbox-busy-test (4, makes its own videos), a11y-check (every page in every
- * size), quality-promotion-test (needs two videos), youtube-startup-test (asks the real YouTube), and online/, which
- * needs two Catalogs and a local friends server.
+ * size), quality-promotion-test (needs two videos), youtube-startup-test, youtube-ads-test and twitch-recording-test (the
+ * real sites), and online/, which needs two Catalogs and a local friends server.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -19,17 +19,17 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const QUICK = [
-	'archive-match-test.mjs', 'copy-picking-test.mjs', 'credit-roll-test.mjs', 'data-location-test.cjs', 'direct-media-test.mjs', 'discord-presence-test.cjs',
-	'episode-order-test.mjs', 'firetv-adb-test.mjs', 'game-search-test.mjs', 'hls-start-level-test.mjs', 'i18n-missing.mjs', 'known-slips-test.mjs', 'library-backup-test.mjs', 'live-test.mjs', 'manga-test.mjs',
+	'archive-match-test.mjs', 'copy-picking-test.mjs', 'credit-roll-test.mjs', 'data-location-test.cjs', 'direct-media-test.mjs', 'discord-presence-test.cjs', 'downloads-test.mjs',
+	'episode-order-test.mjs', 'firetv-adb-test.mjs', 'game-search-test.mjs', 'hls-start-level-test.mjs', 'i18n-missing.mjs', 'known-slips-test.mjs', 'library-backup-test.mjs', 'live-test.mjs', 'mac-windows-test.mjs', 'manga-test.mjs',
 	'online/owner-settings-test.mjs', 'release-playback-test.mjs', 'replay-feed-test.mjs',
-	'report-context-test.mjs', 'roku-check.mjs', 'source-transforms-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'audio-types-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
+	'report-context-test.mjs', 'roku-check.mjs', 'source-transforms-test.mjs', 'stream-info-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'audio-types-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
 	'whats-new-card-test.mjs', 'youtube-captions-test.mjs', 'youtube-copy-test.mjs', 'youtube-wall-test.mjs'
 ];
 /** Longest first, so the last ones to finish are short. */
 const BUILT = [
 	'server-stops-test.mjs', 'relay-native-test.mjs', 'features-test.mjs', 'closing-test.mjs', 'menus-test.mjs', 'copy-choice-test.mjs', 'captions-setting-test.mjs', 'look-test.mjs', 'title-page-test.mjs', 'wrapped-test.mjs', 'player-places-test.mjs',
-	'manga-reader-test.mjs', 'recent-pictures-test.mjs', 'watch-overtakes-test.mjs',
-	'rooms-test.mjs', 'comments-test.mjs', 'profile-test.mjs', 'friend-requests-test.mjs', 'browse-test.mjs', 'live-page-test.mjs', 'tv-test.mjs', 'home-test.mjs', 'phone-taps-test.mjs', 'notes-editor-test.mjs', 'seen-all-test.mjs', 'restore-test.mjs', 'doors-test.mjs', 'episode-marks-test.mjs'
+	'manga-reader-test.mjs', 'recent-pictures-test.mjs', 'watch-overtakes-test.mjs', 'slow-showbox-test.mjs', 'stuck-video-test.mjs', 'hiding-test.mjs', 'told-problems-test.mjs', 'phone-ui-test.mjs',
+	'rooms-test.mjs', 'comments-test.mjs', 'profile-test.mjs', 'friend-requests-test.mjs', 'profile-transfer-test.mjs', 'browse-test.mjs', 'live-page-test.mjs', 'tv-test.mjs', 'home-test.mjs', 'hianime-film-test.mjs', 'part-copy-test.mjs', 'phone-taps-test.mjs', 'notes-editor-test.mjs', 'seen-all-test.mjs', 'restore-test.mjs', 'doors-test.mjs', 'episode-marks-test.mjs'
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -62,7 +62,8 @@ function run(file, more = []) {
 		env: {
 			...process.env,
 			CATALOG_DB: join(folder, 'nothing.db'),
-			CATALOG_TEST_PORT: String(7100 + at * 10), // (5600 on reached 6000, which no browser opens.)
+			// (5600 on reached 6000, which no browser opens; 7680 is Windows Update's own.)
+			CATALOG_TEST_PORT: String(7100 + at * 10 + (at >= 57 ? 20 : 0)),
 			CATALOG_TEST_EDGE_PORT: String(9600 + at),
 			CATALOG_TEST_MEETING_PORT: String(8900 + at),
 			CATALOG_TEST_PICTURES: join(work, 'pictures'),

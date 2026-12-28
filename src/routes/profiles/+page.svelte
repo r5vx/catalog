@@ -117,6 +117,7 @@
 	{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 
 	<p class="note">Remembered on this device. Tap your picture at the top of the library to change it.</p>
+	<p class="note"><a href="/settings/library?tab=backup">Move this profile to its own Catalog</a></p>
 </main>
 
 {#if at}<ContextMenu {at} items={menuItems} close={() => (at = null)} />{/if}
@@ -292,5 +293,9 @@
 		font-size: var(--text-sm);
 		color: var(--ink-faint);
 		text-align: center;
+	}
+
+	.note a {
+		color: var(--accent);
 	}
 </style>

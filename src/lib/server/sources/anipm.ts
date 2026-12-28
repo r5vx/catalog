@@ -6,7 +6,7 @@
 import type { FileOption } from '../showbox';
 import { electronMovyFind } from '../electron-fetch';
 import { trustVideoHost } from '../relayHosts';
-import { noteRefusal, REFUSING_STATUS } from '../siteRefusals';
+import { answeredAgain, noteRefusal, REFUSING_STATUS } from '../siteRefusals';
 import { noteNoAnswer } from '../noAnswer';
 
 const ANIPM_BETA_ORIGIN = 'https://beta.cno.to';
@@ -23,6 +23,8 @@ export const ANIPM_DOMAINS = [
 ] as const;
 
 let activeSite: string = ANIPM_DOMAINS[0];
+/** Report wording, not screen text. */
+const noteWhy = (text: string) => text;
 let lastFailoverAt = 0;
 let failoverWork: Promise<string | null> | null = null;
 const EMBED_ORIGIN = 'https://embed.settlar.io';
@@ -70,34 +72,55 @@ const searchCache = new Map<string, { until: number; items: AnipmItem[] }>();
 const bootCache = new Map<string, { until: number; data: AnipmBootstrap }>();
 const streamCache = new Map<string, { until: number; url: string }>();
 
-async function tryDomainJson<T>(origin: string, path: string, timeoutMs = 8000): Promise<{ ok: true; data: T } | { ok: false; clientError?: boolean; refused?: boolean }> {
+type DomainFailure = { ok: false; clientError?: boolean; refused?: boolean; why?: string };
+async function tryDomainJson<T>(origin: string, path: string, timeoutMs = 8000, signal?: AbortSignal): Promise<{ ok: true; data: T } | DomainFailure> {
+	const control = new AbortController();
+	const timer = setTimeout(() => control.abort(), timeoutMs);
+	const stop = () => control.abort();
+	if (signal) {
+		if (signal.aborted) stop();
+		else signal.addEventListener('abort', stop, { once: true });
+	}
 	try {
 		const resp = await fetch(`${origin}${path}`, {
 			headers: { 'User-Agent': UA, Accept: 'application/json', Referer: `${origin}/` },
-			signal: AbortSignal.timeout(timeoutMs)
+			signal: control.signal
 		});
 		if (!resp.ok) {
-			return { ok: false, clientError: resp.status === 404 || resp.status === 400, refused: REFUSING_STATUS.has(resp.status) };
+			return { ok: false, clientError: resp.status === 404 || resp.status === 400, refused: REFUSING_STATUS.has(resp.status), why: `HTTP ${resp.status}` };
 		}
 		const ct = resp.headers.get('content-type') ?? '';
-		if (ct && !/json/i.test(ct)) return { ok: false };
+		if (ct && !/json/i.test(ct)) return { ok: false, why: `not JSON (${ct.slice(0, 40)})` };
 		return { ok: true, data: (await resp.json()) as T };
-	} catch {
-		return { ok: false };
+	} catch (error) {
+		return { ok: false, why: error instanceof Error ? error.message : String(error) };
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener('abort', stop);
 	}
 }
 
 async function findWorkingMirror(failedOrigin: string): Promise<string | null> {
-	for (const mirror of ANIPM_DOMAINS) {
-		if (mirror === failedOrigin) continue;
-		const probe = await tryDomainJson<{ items?: unknown[] }>(mirror, '/api/anime/search?q=naruto', 6000);
-		if (probe.ok) {
-			console.warn(`[anipm] ${failedOrigin} failed — switched to backup domain ${mirror}`);
-			activeSite = mirror;
-			return mirror;
-		}
+	// Probe the mirrors together: one unreachable domain must not spend the whole lookup timeout.
+	// The first good answer wins and the other probes are aborted; the answer must be a real search
+	// result, not a fast error page that happens to be JSON.
+	const candidates = ANIPM_DOMAINS.filter((mirror) => mirror !== failedOrigin);
+	const control = new AbortController();
+	try {
+		const mirror = await Promise.any(candidates.map(async (one) => {
+			const probe = await tryDomainJson<{ items?: unknown[] }>(one, '/api/anime/search?q=naruto', 6000, control.signal);
+			if (!probe.ok) throw new Error(probe.why || 'no answer');
+			if (!Array.isArray(probe.data?.items) || !probe.data.items.length) throw new Error(noteWhy('search answer had no items'));
+			return one;
+		}));
+		control.abort();
+		console.warn(`[anipm] ${failedOrigin} failed - switched to backup domain ${mirror}`);
+		activeSite = mirror;
+		return mirror;
+	} catch {
+		control.abort();
+		return null;
 	}
-	return null;
 }
 
 // Title checks and Watch can request the same search or episode at once.
@@ -114,8 +137,9 @@ function anipmJson<T>(path: string): Promise<T | null> {
 async function requestJson<T>(path: string): Promise<T | null> {
 	const tried = activeSite;
 	const first = await tryDomainJson<T>(tried, path, 10_000);
-	if (first.ok) return first.data;
+	if (first.ok) { answeredAgain('AniPM'); return first.data; }
 	if (first.clientError) return null;
+	const failures = [noteWhy(`${tried}: ${first.why || 'unknown'}`)];
 
 	// Active domain failed (down, TLS/DNS error, Cloudflare, or parked HTML):
 	// share one in-flight failover across concurrent calls so parallel requests don't trip noteRefusal().
@@ -128,14 +152,17 @@ async function requestJson<T>(path: string): Promise<T | null> {
 		}
 		await failoverWork;
 	}
-	let refused = first.refused;
+	let refused = first.refused === true;
 	if (activeSite !== tried) {
 		const retry = await tryDomainJson<T>(activeSite, path, 8000);
-		if (retry.ok) return retry.data;
+		if (retry.ok) { answeredAgain('AniPM'); return retry.data; }
 		if (retry.clientError) return null;
-		refused = retry.refused;
+		failures.push(noteWhy(`${activeSite}: ${retry.why || 'unknown'}`));
+		// The first site refusing still counts when the mirror fails with a network error, so the
+		// refusal report and its failure detail are not lost.
+		refused = refused || retry.refused === true;
 	}
-	if (refused) noteRefusal('AniPM');
+	if (refused) noteRefusal('AniPM', false, failures.join(' | '));
 	else noteNoAnswer('AniPM');
 	return null;
 }
@@ -270,29 +297,33 @@ export function anipmCopies(
 	ep: number,
 	avail: AudioOptions,
 	source: 'anilist' | 'settlar' = 'settlar',
-	betaSlug?: string
+	betaSlug?: string,
+	parts = 1
 ): FileOption[] {
 	const out: FileOption[] = [];
+	const multi = parts > 1 ? { part: ep } : {};
 	if (avail.sub) {
 		out.push({
 			fid: -19,
 			quality: '1080p',
-			name: 'AniPM · Japanese audio',
+			name: parts > 1 ? `AniPM · Part ${ep} · Japanese audio` : 'AniPM · Japanese audio',
 			size: '',
 			source: 'AniPM',
 			audio: 'Japanese',
-			shareKey: anipmShareKey(id, ep, 'sub', source)
+			shareKey: anipmShareKey(id, ep, 'sub', source),
+			...multi
 		});
 	}
 	if (avail.dub) {
 		out.push({
 			fid: -20,
 			quality: '1080p',
-			name: 'AniPM · English dub',
+			name: parts > 1 ? `AniPM · Part ${ep} · English dub` : 'AniPM · English dub',
 			size: '',
 			source: 'AniPM',
 			audio: 'English',
-			shareKey: anipmShareKey(id, ep, 'dub', source)
+			shareKey: anipmShareKey(id, ep, 'dub', source),
+			...multi
 		});
 	}
 	if (betaSlug) {

@@ -15,13 +15,15 @@
 	const stars = $derived((page.data.ratingStars as number | undefined) ?? 5);
 
 	type Site = { id: ListSite; name: string; by: 'user' | 'file'; what: string; help: string };
-	const SITES: Site[] = [
+	const ALL_SITES: Site[] = [
 		{ id: 'mal', name: 'MyAnimeList', by: 'user', what: 'Anime', help: 'Your username on MyAnimeList. The list needs to be public (it is unless you changed it).' },
 		{ id: 'anilist', name: 'AniList', by: 'user', what: 'Anime', help: 'Your username on AniList. The list needs to be public.' },
 		{ id: 'kitsu', name: 'Kitsu', by: 'user', what: 'Anime', help: 'Your username on Kitsu.' },
 		{ id: 'letterboxd', name: 'Letterboxd', by: 'file', what: 'Movies', help: "On Letterboxd: Settings → Import & Export → Export your data. Open the file it gives you and pick ratings.csv (or watched.csv for everything, rated or not)." },
 		{ id: 'imdb', name: 'IMDb', by: 'file', what: 'Movies and shows', help: 'On IMDb: Your ratings → the three dots → Export. Pick the file it gives you.' }
 	];
+	/** Anime-only sites are hidden with Hide anime everywhere; the others stay. */
+	const SITES = $derived(ALL_SITES.filter((s) => !(data.hideAnime && s.what === 'Anime')));
 
 	let site = $state<Site | null>(null);
 	let user = $state('');

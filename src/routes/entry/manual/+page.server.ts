@@ -2,6 +2,7 @@ import { listCategories, insertEntry } from '$lib/server/db/queries';
 import { parseEntryForm } from '$lib/server/form';
 import { today } from '$lib/server/entries';
 import { currentProfile, MAIN_PROFILE } from '$lib/server/profile';
+import { contentVisibility, visibleCategories } from '$lib/server/contentVisibility';
 import { fail, redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
@@ -13,7 +14,7 @@ const ownersOnly = () => {
 export const load: PageServerLoad = async () => {
 	ownersOnly();
 	return {
-		categories: listCategories(),
+		categories: visibleCategories(listCategories(), contentVisibility().hideAnime),
 		// You usually add something the day you watch it, so today is pre-filled.
 		// Clear the box if that is not true.
 		defaults: { finishedOn: today() }

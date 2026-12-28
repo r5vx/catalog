@@ -28,6 +28,7 @@
 	import { page } from '$app/state';
 	import { FONTS, TEXT_SIZES, CORNERS, POSTER_SIZES, applyLook, customFontValue, type Look, type CustomFont } from '$lib/look';
 	import { HOME_HERO_MODES, HOME_HERO_SIZES, HOME_SECTIONS, isHomeHeroMode, isHomeHeroSize, type HomeHeroMode, type HomeHeroSize } from '$lib/homeSections';
+	import { BROWSE_SECTIONS, browseSectionName } from '$lib/browseSections';
 	import { save, saveAndShow } from '$lib/save.svelte';
 	import { keepPicture } from '$lib/keepPicture';
 	import RecentPictures from '$lib/RecentPictures.svelte';
@@ -68,6 +69,32 @@
 	async function setAllowAdultFilter(on: boolean) {
 		allowAdultFilter = on;
 		if (!(await save('/api/browse-adult', { allow: on }))) allowAdultFilter = !on;
+	}
+	let hideManga = $state(untrack(() => Boolean(data.hideManga)));
+	let hideAnime = $state(untrack(() => Boolean(data.hideAnime)));
+	let hiddenBrowse = $state<string[]>(untrack(() => [...(data.hiddenBrowse ?? [])]));
+	const browseSectionOptions = BROWSE_SECTIONS.map((key) => ({ value: key, label: browseSectionName(key) }));
+	async function chooseBrowseSection(key: string, on: boolean) {
+		const before = hiddenBrowse;
+		const nextHidden = on ? hiddenBrowse.filter((one) => one !== key) : [...new Set([...hiddenBrowse, key])];
+		const patch: { hiddenBrowse: string[]; hideManga?: boolean; hideAnime?: boolean } = { hiddenBrowse: nextHidden };
+		// (Optimistic, so two quick toggles each build on the last one instead of on the loaded list.)
+		hiddenBrowse = nextHidden;
+		if (on && key === 'comics' && hideManga) { hideManga = false; patch.hideManga = false; }
+		if (on && key === 'anime' && hideAnime) { hideAnime = false; patch.hideAnime = false; }
+		if (!(await saveAndShow('/api/tabs', patch))) {
+			hiddenBrowse = before;
+			if (patch.hideManga === false) hideManga = true;
+			if (patch.hideAnime === false) hideAnime = true;
+		}
+	}
+	async function chooseHideManga(on: boolean) {
+		hideManga = on;
+		if (!(await saveAndShow('/api/tabs', { hideManga: on }))) hideManga = !on;
+	}
+	async function chooseHideAnime(on: boolean) {
+		hideAnime = on;
+		if (!(await saveAndShow('/api/tabs', { hideAnime: on }))) hideAnime = !on;
 	}
 
 	const HEADING_STYLES = [
@@ -177,8 +204,8 @@
 	/* ----------------------------------------------------------- Home's sections and the library's cards */
 	const hiddenHome = $derived<string[]>(page.data.hiddenHome ?? []);
 	const hiddenTiles = $derived<string[]>(page.data.hiddenTiles ?? []);
-	const tileChoices = $derived([{ key: 'watched', label: 'Watched' }, ...((data.categories ?? []) as { slug: string; name: string }[]).map((c) => ({ key: c.slug, label: c.name }))]);
-	const heroModeOptions = HOME_HERO_MODES.map((m) => ({ value: m.key, label: m.label }));
+	const tileChoices = $derived([{ key: 'watched', label: 'Watched' }, ...((data.categories ?? []) as { slug: string; name: string }[]).filter((c) => !(hideAnime && c.slug === 'anime')).map((c) => ({ key: c.slug, label: c.name }))]);
+	const heroModeOptions = $derived(HOME_HERO_MODES.filter((m) => !(m.key === 'anime' && hideAnime) && !(m.key === 'comics' && hideManga)).map((m) => ({ value: m.key, label: m.label })));
 	const heroSizeOptions = HOME_HERO_SIZES.map((m) => ({ value: m.key, label: m.label }));
 	const headingStyleOptions = HEADING_STYLES.map((o) => ({ value: o.id, label: o.label }));
 	const badgeOptions = [
@@ -191,7 +218,7 @@
 	];
 	const tileOptions = $derived(tileChoices.map((one) => ({ value: one.key, label: one.label })));
 	const homeSectionOptions = $derived([
-		...HOME_SECTIONS.map((one) => ({ value: one.key, label: one.label })),
+		...HOME_SECTIONS.filter((one) => !(hideAnime && one.key === 'anime') && !(hideManga && (one.key === 'comics' || one.key === 'reading'))).map((one) => ({ value: one.key, label: one.label })),
 		...(data.wrapped ? [{ value: 'wrapped', label: `${data.wrapped.year} Wrapped` }] : [])
 	]);
 	const homeSectionOn = (key: string) => (key === 'wrapped' ? Boolean(data.wrapped?.shown) : !hiddenHome.includes(key));
@@ -1487,6 +1514,11 @@
 			<SelectMenu align="right" ariaLabel="Browse tab heading style" value={browseHeadingStyle} options={headingStyleOptions} onchange={setBrowseHeadingStyle} />
 		</SettingRow>
 		<SettingToggle title="Allow 18+ content (erotica & adult titles) in Browse." checked={allowAdultFilter} onchange={setAllowAdultFilter} />
+		<SettingRow title="Sections" hint="Tabs shown on Browse. Right-click a Browse tab to hide it too.">
+			<MultiSelectMenu ariaLabel="Browse sections" options={browseSectionOptions} isOn={(key) => !hiddenBrowse.includes(key) && !(key === 'comics' && hideManga) && !(key === 'anime' && hideAnime)} onchange={(key, on) => void chooseBrowseSection(key, on)} />
+		</SettingRow>
+		<SettingToggle title="Hide manga everywhere" hint="Manga & Webtoons are left out of Browse, Home, search and the library." checked={hideManga} onchange={chooseHideManga} />
+		<SettingToggle title="Hide anime everywhere" hint="Anime is left out of Browse, Home, search and the library." checked={hideAnime} onchange={chooseHideAnime} />
 	</div>
 </section>
 
@@ -2112,9 +2144,11 @@
 	.pack-preview:focus-visible {
 		opacity: 1;
 	}
-	@media (hover: none) {
+	/* Touch screens and small windows: always shown, big enough to tap without aiming. */
+	@media (hover: none), (max-width: 700px) {
 		.pack-preview {
 			opacity: 1;
+			padding: 5px 11px;
 		}
 	}
 

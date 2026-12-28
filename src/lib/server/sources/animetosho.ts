@@ -165,23 +165,47 @@ function isSeasonPack(release: Release, season: number): boolean {
 }
 
 /**
- * The episode's own page inside a season pack, found among the pack's files by "s02e03" in its
- * name, or "-03-" when that's the only file it could be. Kept for a week.
+ * The files inside a release with several of them (a season pack, a film told in parts), as the
+ * /file/ paths its page links. Kept for a week.
  */
-async function episodeInPack(release: Release, season: number, episode: number): Promise<Copy | null> {
-	const key = `tosho-pack|${release.id}`;
+async function packFiles(releaseId: number): Promise<string[] | null> {
+	const key = `tosho-pack|${releaseId}`;
 	let files = saved<string[]>(key, 7 * 24 * HOUR);
 	if (!files) {
-		const html = await getPage(`/view/${release.id}`);
+		const html = await getPage(`/view/${releaseId}`);
 		if (html === null) return null;
 		files = [...new Set([...html.matchAll(/href="(\/file\/[^"]+\.\d+)"/g)].map((m) => m[1]))];
 		// (A page with no files on it wasn't the pack's page: not remembered, as in tracksOf.)
 		if (files.length) saveOrderCache(key, files, Date.now());
 	}
-	const named = new RegExp(`s0?${season}e0?${episode}(?!\d)`, 'i');
+	return files;
+}
+
+const VIDEO_FILE = /[-.](?:mkv|mp4|avi|m4v|webm)$/i;
+
+/** The file for one part of a film told in parts: by its episode/part number in the name, else their order. */
+function filmPartFile(files: string[], part: number): string | null {
+	const names = files.filter((p) => VIDEO_FILE.test(p.replace(/\.\d+$/, '')));
+	const base = (p: string) => (p.split('/').pop() ?? p).replace(/\.\d+$/, '');
+	const tries = [
+		new RegExp(`s0?1e0?${part}(?!\\d)`, 'i'),
+		new RegExp(`(?:^|[-._])episode[-._]?0?${part}(?=[-._]|$)`, 'i'),
+		new RegExp(`(?:^|[-._])0?${part}(?=[-._])`)
+	];
+	for (const re of tries) {
+		const hit = names.find((p) => re.test(base(p)));
+		if (hit) return hit;
+	}
+	return names[part - 1] ?? null;
+}
+
+async function episodeInPack(release: Release, season: number, episode: number): Promise<Copy | null> {
+	const files = await packFiles(release.id);
+	if (!files) return null;
+	const named = new RegExp(`s0?${season}e0?${episode}(?!\\d)`, 'i');
 	let page = files.find((f) => named.test(f));
 	if (!page) {
-		const numbered = files.filter((f) => new RegExp(`(?:^|[-_])0?${episode}(?:v\d)?[-_.]`).test(f.replace(/^\/file\//, '')));
+		const numbered = files.filter((f) => new RegExp(`(?:^|[-_])0?${episode}(?:v\\d)?[-_.]`).test(f.replace(/^\/file\//, '')));
 		if (numbered.length === 1) page = numbered[0];
 	}
 	return page ? { page, title: `${release.title} — S${pad(season)}E${pad(episode)}` } : null;
@@ -304,20 +328,44 @@ export async function toshoFilmSubtitles(names: string[]): Promise<ToshoSubtitle
 		if (!names.some((n) => wordsOf(n).every((w) => has.has(w)))) continue;
 		copies.set(r.id, r);
 	}
-	const lists = await Promise.all(
-		[...copies.values()]
-			.sort((a, b) => rank(b.title) - rank(a.title))
-			.slice(0, 3)
-			.map((r) => englishTracks({ page: `/view/${r.id}`, title: r.title }))
-	);
-	return (
-		lists.find((english) => english.some((t) => t.label === 'English CC')) ??
-		lists.find((english) => english.some((t) => t.label === 'English')) ??
-		lists.find((english) => english.length) ??
-		[]
-	);
+	// Movie releases often carry only picture subtitles (PGS): work through the best-ranked
+	// copies until one has text English, rather than spending the whole budget on the first few.
+	let signs: ToshoSubtitle[] | null = null;
+	for (const r of [...copies.values()].sort((a, b) => rank(b.title) - rank(a.title)).slice(0, 8)) {
+		const tracks = await englishTracks({ page: `/view/${r.id}`, title: r.title });
+		if (tracks.some((t) => !/signs/i.test(t.label) && /^English/i.test(t.label))) return tracks;
+		if (tracks.length && !signs) signs = tracks;
+	}
+	return signs ?? [];
 }
 
+/**
+ * The English text subtitles for one part of a film told in parts (Memories' three segments,
+ * which HiAnime lists as episodes 1-3): from a release whose files are named for the part
+ * (Sav1or's US Blu-ray release carries the revised translation the English dub was made from),
+ * the episode-file one first, else any release. Kept a week with each file's tracks.
+ */
+export async function toshoFilmPartSubtitles(names: string[], part: number): Promise<ToshoSubtitle[]> {
+	if (!(part >= 1)) return [];
+	const copies = new Map<number, Release>();
+	for (const r of (await Promise.all(names.map(search))).flat()) {
+		if ((r.num_files ?? 1) <= 1) continue;
+		if (/\bS\d{1,2}E\d{1,3}\b/i.test(r.title) || /\s-\s\d{1,3}(?:v\d)?[\s[(]/.test(r.title)) continue;
+		const has = new Set(wordsOf(r.title));
+		if (!names.some((n) => wordsOf(n).every((w) => has.has(w)))) continue;
+		copies.set(r.id, r);
+	}
+	const ranked = [...copies.values()].sort((a, b) => rank(b.title) - rank(a.title));
+	for (const r of ranked.slice(0, 6)) {
+		const files = await packFiles(r.id);
+		const page = files ? filmPartFile(files, part) : null;
+		if (!page) continue;
+		const tracks = await englishTracks({ page, title: `${r.title} · Part ${part}` });
+		const best = tracks.find((t) => t.label === 'English CC') ?? tracks.find((t) => t.label === 'English');
+		if (best) return [best];
+	}
+	return [];
+}
 /** Subtitles that are text; picture-based ones (Blu-ray PGS, DVD VobSub) can't be shown. */
 const TEXT = /, (ASS|SSA|SRT|VTT)\]/i;
 

@@ -280,11 +280,11 @@ function scrub(value: unknown, depth = 0): unknown {
  * A problem sent to the owner by itself: a video that stopped to load, subtitles that wouldn't
  * match. One per title and kind every ten minutes. Nothing when reports are switched off.
  */
-export function reportProblem(kind: string, title: string, details: Record<string, unknown>): void {
-	if (!onlineConnected() || !onlineSwitches().reports) return;
+export function reportProblem(kind: string, title: string, details: Record<string, unknown>): boolean {
+	if (!onlineConnected() || !onlineSwitches().reports) return false;
 	const key = `${kind}|${title}`;
 	const now = Date.now();
-	if (now - (reported.get(key) ?? 0) < REPORT_AGAIN_AFTER) return;
+	if (now - (reported.get(key) ?? 0) < REPORT_AGAIN_AFTER) return false;
 	reported.set(key, now);
 	if (reported.size > 500) for (const [k, at] of reported) if (now - at > REPORT_AGAIN_AFTER) reported.delete(k);
 	let version = '';
@@ -292,6 +292,36 @@ export function reportProblem(kind: string, title: string, details: Record<strin
 		version = appVersion();
 	} catch {}
 	void cloud('/v1/reports', { body: { kind, title, body: scrub({ version, at: new Date().toISOString(), details: { ...reportContext.getStore(), ...details } }) } });
+	return true;
+}
+
+/*
+ * Answers that say "that didn't work" on purpose (a json with a 5xx, a page's error(502)) never came to handleError, so
+ * nobody heard of them. Not the ones another part reports better (the player its lookups and pieces), or that are only
+ * one picture or a piece of video on its way through; nor the server's own, which can't be reached to tell it; nor a 503,
+ * a site that's busy for a few seconds ("Try again").
+ */
+const TOLD_ELSEWHERE = /^\/(api\/(online|notifications|lists|import\/list|watch|roku\/(hls|play)|live\/direct|manga\/(cover|toonkotsu|mangadot|atsumaru)|catasong\/audio|games\/movie)|friends)(\/|$)/;
+const MOST_ANSWERS = 10;
+let answersToday = { day: '', sent: 0 };
+
+export function reportAnswer(route: string, response: Response, details: Record<string, unknown>): void {
+	if (response.status < 500 || response.status === 503 || TOLD_ELSEWHERE.test(route)) return;
+	if (!onlineConnected() || !onlineSwitches().reports) return;
+	const today = new Date().toDateString();
+	if (answersToday.day !== today) answersToday = { day: today, sent: 0 };
+	// (handleError's own report has this title too: one of the two goes out.)
+	const title = `Server error: ${route}`.slice(0, 160);
+	if (answersToday.sent >= MOST_ANSWERS || Date.now() - (reported.get(`error|${title}`) ?? 0) < REPORT_AGAIN_AFTER) return;
+	const said = /json|text\/plain/.test(response.headers.get('content-type') ?? '') ? response.clone().text().catch(() => '') : Promise.resolve('');
+	void said.then((text) => {
+		// (One at a time here: a storm of the same 5xx sends once and spends one of the day's ten,
+		// and nothing at all is spent while reports are off.)
+		const day = new Date().toDateString();
+		if (answersToday.day !== day) answersToday = { day, sent: 0 };
+		if (answersToday.sent >= MOST_ANSWERS) return;
+		if (reportProblem('error', title, { ...details, status: response.status, error: text.slice(0, 300) })) answersToday.sent++;
+	});
 }
 
 /**

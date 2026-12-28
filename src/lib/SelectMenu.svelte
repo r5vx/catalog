@@ -66,12 +66,24 @@
 		return () => window.removeEventListener('pointerdown', onDown, true);
 	});
 
-	/** Opens upwards by itself when there's no room under it, and starts at the picked one in a long list. */
+	/** Opens upwards/clamped sideways when there's no room, and starts at the picked one in a long list. */
 	let up = $state(false);
+	let flip = $state(false);
 	function settle(list: HTMLElement) {
-		const box = list.getBoundingClientRect();
 		const button = wrap?.getBoundingClientRect();
-		if (button && box.bottom > window.innerHeight - 8 && button.top > box.height + 12) up = true;
+		if (!button) return;
+		const width = list.getBoundingClientRect().width;
+		const alignRight = align === 'right';
+		let useRight = alignRight;
+		if (useRight && button.right - width < 8 && button.left + width <= window.innerWidth - 8) useRight = false;
+		else if (!useRight && button.left + width > window.innerWidth - 8 && button.right - width >= 8) useRight = true;
+		flip = useRight !== alignRight;
+		const aboveRoom = button.top - 12;
+		const belowRoom = window.innerHeight - button.bottom - 12;
+		const full = Math.min(list.scrollHeight, 320, Math.round(window.innerHeight * 0.55));
+		if (direction !== 'up' && full > belowRoom && aboveRoom > belowRoom) up = true;
+		const room = direction === 'up' || up ? aboveRoom : belowRoom;
+		list.style.maxHeight = `${Math.max(80, Math.min(320, Math.round(window.innerHeight * 0.55), room))}px`;
 		const picked = list.querySelector<HTMLElement>('[aria-selected="true"]');
 		if (picked) list.scrollTop = picked.offsetTop - list.clientHeight / 2 + picked.offsetHeight / 2;
 	}
@@ -92,6 +104,7 @@
 		onclick={(e) => {
 			e.stopPropagation();
 			up = false;
+			flip = false;
 			open = !open;
 		}}
 	>
@@ -100,7 +113,7 @@
 	</button>
 
 	{#if open}
-		<div class="select-list" class:up={direction === 'up' || up} class:right={align === 'right'} role="listbox" id={listId} aria-label={ariaLabel || undefined} use:settle>
+		<div class="select-list" class:up={direction === 'up' || up} class:right={(align === 'right') !== flip} role="listbox" id={listId} aria-label={ariaLabel || undefined} use:settle>
 			{#each options as opt, i}
 				{#if opt.group && opt.group !== options[i - 1]?.group}<span class="select-group" role="presentation">{opt.group}</span>{/if}
 				<button

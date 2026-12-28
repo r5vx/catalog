@@ -141,7 +141,16 @@
 		});
 		return () => (stale = true);
 	});
-	const left = $derived(list.continuing && list.continuing.season > 0 && !finishedEntry ? leftOf(list.continuing, list.listed, known) : null);
+	const leftNow = $derived(list.continuing && list.continuing.season > 0 && !finishedEntry ? leftOf(list.continuing, list.listed, known) : null);
+	// Keep the line steady while another season's episodes load (it used to blink away on every season click), and while the
+	// list is put together anew because the sources' own came.
+	let heldLeft = $state<{ episodes: number; minutes: number | null } | null>(null);
+	$effect(() => {
+		if (leftNow) heldLeft = leftNow;
+		else if (!start || (!list.loading && !list.continuing)) heldLeft = null;
+	});
+	const countable = $derived(!list.continuing || (known.has(list.continuing.season) && known.has(lastSeason)));
+	const left = $derived(leftNow ?? (list.loading || (!countable && !finishedEntry) ? heldLeft : null));
 
 	// The episode being watched, scrolled into view along the row (once it's there, not as episodes are ticked).
 	$effect(() => {

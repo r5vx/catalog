@@ -68,6 +68,7 @@ await offlineRun({
 		answers();
 		await page.nav(`${base}/title/tmdb/movie:1142149`);
 		await until(`document.querySelectorAll('.source-checks .src-link').length >= 2`);
+		check('the title background defaults to large', (await page.eval("document.querySelector('.title-top')?.dataset.backdropSize")) === 'large', await page.eval("document.querySelector('.title-top')?.dataset.backdropSize"));
 		check('a black logo is shown in white', await until(`document.querySelector('.title-logo')?.dataset.logoFix === 'white'`), await page.eval(`document.querySelector('.title-logo')?.outerHTML`));
 		await wait(800);
 		await page.shot(join(work, 'dark.png'));

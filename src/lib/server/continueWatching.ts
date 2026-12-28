@@ -3,6 +3,9 @@ import { releaseParts, sameName, tmdbIdFromCopy } from '../release';
 import { resumeHref } from '../tv/tiles';
 import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet, type TmdbItem } from './metadata/tmdb';
+import { isAnimeKey } from './animeFilm';
+import { titleLanguage } from './likelyCopy';
+import { mapLimit } from './friendVisibility';
 
 async function repairRelease(item: ContinueItem): Promise<ContinueItem> {
 	if (item.type !== 'movie' && item.type !== 'tv') return item;
@@ -38,7 +41,7 @@ async function repairRelease(item: ContinueItem): Promise<ContinueItem> {
  * or one Showbox's poster didn't come through for). Saved TMDB answers make this instant after
  * the first time; it never holds the page up more than a second and a half.
  */
-export async function continueWatchingWithPosters() {
+export async function continueWatchingWithPosters(options: { hideAnime?: boolean } = {}) {
 	// Anything just finished or taken off Continue Watching lets go of its kept subtitles.
 	forgetFinishedSubtitles();
 	const list = continueWatchingList(true);
@@ -58,8 +61,25 @@ export async function continueWatchingWithPosters() {
 		),
 		new Promise((resolve) => setTimeout(resolve, 1500))
 	]);
-	return list.map((item) => {
+	const cards = list.map((item) => {
 		const { savedCopy, savedPoster, ...card } = completed.get(item) ?? item;
 		return card;
 	});
+	return visibleContinueWatching(cards, options.hideAnime === true);
+}
+
+/** Continue Watching without the anime, for the screens that only need the list (no poster repairs). */
+export async function visibleContinueWatching<T extends ContinueItem>(cards: T[], hideAnime: boolean): Promise<T[]> {
+	if (!hideAnime) return cards;
+	const visible = await mapLimit(cards, 8, async (card) => {
+		if (card.categorySlug === 'anime') return false;
+		if (card.categorySlug || card.type === 'replay') return true;
+		if (card.type !== 'movie' && card.type !== 'tv') return true;
+		if (card.tmdbId) return !(await isAnimeKey(`tmdb:${card.type}:${card.tmdbId}`));
+		// (Known by its name only. Two seconds at most, then it's shown: the answer is kept for next time.)
+		const { title, year } = releaseParts(card.title, card.releaseYear ?? '');
+		const known = await Promise.race([titleLanguage(title, card.type, year).catch(() => null), new Promise<null>((late) => setTimeout(() => late(null), 2000))]);
+		return known?.anime !== true;
+	});
+	return cards.filter((_, i) => visible[i]);
 }

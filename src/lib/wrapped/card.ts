@@ -120,7 +120,7 @@ export async function drawCard(canvas: HTMLCanvasElement, all: Wrapped, accent: 
 	// What's kept from friends stays off it: this picture is for showing them.
 	const open = <T extends WrappedTitle>(titles: T[]) => titles.filter((one) => !one.hidden);
 	const secret = new Set(all.months.flatMap((month) => month.titles.filter((one) => one.hidden).map((one) => one.poster)));
-	const w = { ...all, posters: all.posters.filter((src) => !secret.has(src)), mostWatched: open(all.mostWatched), rated: open(all.rated), marks: open(all.marks) };
+	const w = { ...all, posters: all.posters.filter((src) => !secret.has(src)), mostWatched: open(all.mostWatched), rated: open(all.rated), marks: open(all.marks), binge: all.binge && !all.binge.title.hidden ? all.binge : null, session: all.session && !all.session.title.hidden ? all.session : null };
 	await Promise.race([document.fonts.load(`800 100px ${LETTERS}`, '2026'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
 	// Drawn out of sight, then shown whole.
 	const sheet = document.createElement('canvas');
@@ -169,6 +169,8 @@ export async function drawCard(canvas: HTMLCanvasElement, all: Wrapped, accent: 
 	// Three facts along the bottom.
 	const busiest = [...w.months].sort((a, b) => b.titles.length - a.titles.length)[0];
 	const facts = [
+		{ label: 'Longest sitting', value: w.session ? say(runtime(w.session.minutes) ?? '') : '' },
+		{ label: 'Biggest binge', value: w.binge ? `${say(`${w.binge.episodes} episodes`)} · ${w.binge.title.title}` : '' },
 		{ label: 'Top genre', value: w.genres[0] && !lists.slice(0, 2).some((list) => list.heading === 'Top genres') ? say(w.genres[0].name) : '' },
 		{ label: 'Seen most', value: w.people[0]?.name ?? '' },
 		{ label: 'Biggest day', value: w.biggest ? say(shortDay(w.biggest.day)) : '' },

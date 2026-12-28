@@ -11,6 +11,7 @@
 	import { chat } from '$lib/chat.svelte';
 	import { dayAndTime } from '$lib/dates';
 	import { save } from '$lib/save.svelte';
+	import { Copier } from '$lib/copyText.svelte';
 
 	/** A line in the alternate wording when it's on (Settings → Personalization → Code), else as it is. */
 	const t = (text: string) => wording(page.data.altMode, text);
@@ -58,6 +59,16 @@
 	let linkCode = $state('');
 	let otherCode = $state('');
 	let linkProblem = $state('');
+	/** A lasting code to take this Online account to a computer of one's own. */
+	let recoveryCode = $state('');
+	let recoveryProblem = $state('');
+	let recoveryCopier = new Copier();
+	async function showRecovery() {
+		recoveryProblem = '';
+		const answer = await cloud('link/recovery', 'POST', {});
+		if (answer.ok && typeof answer.data?.code === 'string') recoveryCode = answer.data.code;
+		else recoveryProblem = answer.data?.error ?? "Couldn't make a recovery code";
+	}
 	let deleting = $state(false);
 	let deleteProblem = $state('');
 	let deleted = $state(false);
@@ -452,6 +463,23 @@
 				</div>
 
 				<div class="block">
+					<h3 class="label">Moving to your own computer?</h3>
+					<p class="faint small">Save a recovery code before you go. On your own computer, install Catalog and choose “Sign in with a recovery code or a code from another computer” in Settings → Online. It keeps this Online account, your friends, lists and profile without needing the family's join code.</p>
+					{#if recoveryCode}
+						<div class="row recovery">
+							<code class="code tabular" data-no-translate>{recoveryCode}</code>
+							<button type="button" class="btn" onclick={() => recoveryCopier.copy(recoveryCode)}>
+								{recoveryCopier.done ? 'Copied' : 'Copy code'}
+							</button>
+						</div>
+						<p class="faint small">Keep it private: anyone with it can sign in as you. It works more than once.</p>
+					{:else}
+						<div><button type="button" class="btn" onclick={showRecovery}>Show my recovery code</button></div>
+					{/if}
+					{#if recoveryProblem}<p class="msg bad">{recoveryProblem}</p>{/if}
+				</div>
+
+				<div class="block">
 					<h3 class="label">Sync</h3>
 					<div class="setting-list">
 						<SettingToggle title={t('Sync Continue watching across my computers')} checked={status.sync} onchange={setSync}>
@@ -614,6 +642,16 @@
 		border-radius: var(--radius);
 		background: var(--surface);
 		min-width: 0;
+	}
+
+	.recovery {
+		align-items: center;
+		flex-wrap: wrap;
+	}
+
+	.recovery .code {
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
 	}
 
 	.card-head {

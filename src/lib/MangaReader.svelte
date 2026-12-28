@@ -11,6 +11,7 @@
 	import { ChapterDownload } from '$lib/chapterDownload.svelte';
 	import WholeMangaDownload from '$lib/WholeMangaDownload.svelte';
 	import { keepMangaChapter, onPhoneApp } from '$lib/phoneKeep.svelte';
+	import { sendProblemReport } from '$lib/problemReport';
 	import { mangaHref, mangaSources, type MangaChapter, type MangaPage, type MangaSource } from '$lib/manga';
 
 	let { title, year, scope, metaId, back, directReturn = false, cover, copyId, source, longStrip, chapterTitles = {}, reader }: {
@@ -436,7 +437,10 @@
 	}
 
 	function lost(index: number) {
-		if (!failed.includes(index)) failed.push(index);
+		if (failed.includes(index)) return;
+		failed.push(index);
+		// (One is a hiccup, and has its own Retry.)
+		if (failed.length === 3 && navigator.onLine) sendProblemReport(`Manga pages don't load: ${source}`, { error: 'Three pages of a chapter stayed empty', source, pages: reader.pages.length });
 	}
 	function retryPage(index: number) {
 		retries[index] = (retries[index] ?? 0) + 1;

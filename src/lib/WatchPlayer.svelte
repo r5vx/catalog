@@ -6,7 +6,7 @@
 	import { youtubeCaptionId, youtubeCaptionOptions } from '$lib/youtubeCaptionOptions';
 	import { releaseParts } from '$lib/release';
 	import MoreButton from '$lib/MoreButton.svelte';
-	import { fitOnScreen } from '$lib/fitOnScreen';
+	import { fitOnScreen, fixedMenu } from '$lib/fitOnScreen';
 	import { page } from '$app/state';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll, replaceState } from '$app/navigation';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
@@ -20,7 +20,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	import { p, pRandom } from '$lib/altText';
 	import { nativeCopy, automaticEpisodeBudget, episodeChecks, matchesEpisodeCheck, episodeFailure, mayDownload, mergeLateEpisodes, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { animeInEnglish, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, showsCuts, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isImaxCopy, matchesAudio, movieCopyKey as copyKey, pickFile, playableHere } from '$lib/watch';
+	import { animeInEnglish, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, showsCuts, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isHevcName, isImaxCopy, matchesAudio, movieCopyKey as copyKey, pickFile, playableHere } from '$lib/watch';
+	import { streamInfoText } from '$lib/streamInfo';
 	import { audioWanted, bestCopy, inWantedAudio, isSharpest, ownLanguage, siteOf, speaks, toMeasure, WEAK_MBPS, type Choosing, type LastCopy } from '$lib/copyChoice';
 	import { cappedStartLevel } from '$lib/hlsStart';
 	import { isTv, tvPlayer } from '$lib/tv';
@@ -293,6 +294,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		burnedIn?: boolean;
 		/** HEVC video: left out where it can't be played. */
 		hevc?: boolean;
+		/** One part of a film told in parts (Memories' 1..3 on the anime sites); absent for a whole-film copy. */
+		part?: number;
 	}
 
 	/**
@@ -424,9 +427,11 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** Qualities from different sources say "1080P" or "1080p"; show them all as "1080p". */
 	const qualityText = (q?: string) => (q || 'HD').replace(/^(\d+)\s*P$/i, '$1p');
 
+	/** "Part 2" for a part of a film told in parts (Memories on the anime sites), else ''. */
+	const partPrefix = (f: FileOption) => (f.part ? `Part ${f.part}` : '');
 	function fileRowLabel(f: FileOption, grouped: boolean): string {
 		if (grouped && f.audio) {
-			const parts = [qualityText(f.quality)];
+			const parts = [partPrefix(f), qualityText(f.quality)].filter(Boolean);
 			if (f.burnedIn) parts.push('burned-in subs');
 			if (f.size) parts.push(f.size);
 			return parts.join(' · ');
@@ -451,6 +456,9 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				const qa = qualityRank(a.quality);
 				const qb = qualityRank(b.quality);
 				if (qa !== qb) return qb - qa;
+				const pa = a.part ?? 0;
+				const pb = b.part ?? 0;
+				if (pa !== pb) return pa - pb;
 				const ma = knownMbps(a);
 				const mb = knownMbps(b);
 				if (ma !== mb) return mb - ma;
@@ -463,14 +471,17 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		return out;
 	});
 
-	/** "1080p · 2.1 GB", or for another source's file "Japanese audio" / "English dub". */
+	/** "1080p · 2.1 GB", or for another source's file "Japanese audio" / "English dub"; "Part 2 · …" for a film in parts. */
 	function fileLabel(f: FileOption): string {
-		if (f.audio === 'English') return 'English dub';
-		if (f.audio) return f.burnedIn ? `${f.audio} audio · burned-in subs` : `${f.audio} audio`;
-		const sound = soundLabel(f);
-		const quality = qualityText(f.quality);
-		const plain = f.hevc ? `${quality} · HEVC` : f.size ? `${quality} · ${f.size}` : quality;
-		return sound ? `${plain} · ${sound}` : plain;
+		const base = (() => {
+			if (f.audio === 'English') return 'English dub';
+			if (f.audio) return f.burnedIn ? `${f.audio} audio · burned-in subs` : `${f.audio} audio`;
+			const sound = soundLabel(f);
+			const quality = qualityText(f.quality);
+			const plain = f.hevc ? `${quality} · HEVC` : f.size ? `${quality} · ${f.size}` : quality;
+			return sound ? `${plain} · ${sound}` : plain;
+		})();
+		return [partPrefix(f), base].filter(Boolean).join(' · ');
 	}
 
 	/*
@@ -579,12 +590,14 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		no1080Seen.add(file.fid);
 		try { localStorage.setItem(NO_1080 + file.fid, String(Date.now())); } catch {}
 		const plain = pickFile(
-			currentFiles.filter((f) => !f.source && f.fid !== file.fid && fourKOk(f) && !knownForeign(f)),
+			currentFiles.filter((f) => !f.source && f.fid !== file.fid && fourKOk(f) && !knownForeign(f) &&
+				// Never swap a proper copy for a cinema recording (Dune: Part Three, report #341).
+				(isCinemaRecording(file.name) || !isCinemaRecording(f.name)) && canReplaceCut(file, f)),
 			'1080p', wantedAudio()[0], () => false
 		);
-		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `${isFourK(file) ? '4K' : '"1080p"'} file has no 1080p${plain?.quality === '1080p' ? ': another 1080p file' : ''}`;
+		appendDebug(`${isFourK(file) ? '4K' : '"1080p"'} file has no 1080p${plain?.quality === '1080p' ? ': another 1080p file' : ''}`);
 		if (!plain || plain.quality !== '1080p') return false;
-		setTimeout(() => changeToFile(plain, true), 0);
+		setTimeout(() => changeToFile(plain, 'planned'), 0);
 		return true;
 	}
 
@@ -600,7 +613,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const heard = file ? copyAudio[copyKey(file)] : undefined;
 		if (!file || file.audio || !heard?.length || handPickedSwitch === episodeSwitch || liveMode || replayMode || !knownForeign(file)) return false;
 		foreignHeard = heard.join(', ');
-		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `only in ${foreignHeard}`;
+		appendDebug(`only in ${foreignHeard}; wanted ${wantedAudio()[0] || 'another language'}`);
 		return moveToLanguage();
 	}
 
@@ -614,14 +627,18 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 * nothing comes back here from changeToFile.
 	 */
 	function moveToLanguage(): boolean {
-		const next = pickFor(currentFiles.filter((f) => f !== activeFile && !knownEmpty(f) && !knownForeign(f) && !triedForLanguage.has(copyKey(f))));
+		const others = currentFiles.filter((f) => f !== activeFile && !knownEmpty(f) && !knownForeign(f) && !triedForLanguage.has(copyKey(f)));
+		// A 4K Showbox file is only a stand-in for 1080p when there's no 1080p copy at all: don't
+		// leave a playing copy for one (often HDR) while a plain copy is listed (report #352).
+		const plain = preferredQuality === '1080p' ? others.filter((f) => f.source || !isFourK(f)) : others;
+		const next = pickFor(plain.length ? plain : others);
 		if (!next) {
 			showQualityToast(foreignHeard === 'English' && showType === 'tv' ? ONLY_THE_DUB : `Only copies in ${foreignHeard} so far`);
 			return false;
 		}
 		triedForLanguage.add(copyKey(next));
 		showQualityToast(`That copy was only in ${foreignHeard}. ${next.source ? `Trying ${next.source}…` : 'Trying another copy…'}`);
-		setTimeout(() => changeToFile(next, true), 0);
+		setTimeout(() => changeToFile(next, 'planned'), 0);
 		return true;
 	}
 
@@ -800,7 +817,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			// A desktop can promote seamlessly to a second video; a TV can't afford two videos at
 			// once, so near the start it reloads the same place on the better server instead.
 			if (tvMode) {
-				if (playedTo() < 120 && !inCompany() && (await changeToFile(better, true))) {
+				if (playedTo() < 120 && !inCompany() && (await changeToFile(better, 'planned'))) {
 					showQualityToast('Switched to a sharper copy on Movy');
 					return;
 				}
@@ -808,7 +825,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			if (activeFile !== before) return;
 		} else if (playedTo() < 120 && !inCompany()) {
 			// (A copy of another length is at another moment at the same time, which is nothing near the start.)
-			if (await changeToFile(better, true)) showQualityToast('Switched to a sharper copy on Movy');
+			if (await changeToFile(better, 'planned')) showQualityToast('Switched to a sharper copy on Movy');
 			return;
 		}
 		showQualityToast(`Movy has a sharper copy (${copySharp[copyKey(better)]?.mbps ?? 0} Mbps) under Sources`);
@@ -911,7 +928,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (activeFile !== file) return;
 		const best = sharperKnown(file, currentFiles);
 		if (!best) return;
-		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `Showbox copy ${now.mbps} Mbps: ${best.f.source} ${best.s.mbps} Mbps`;
+		appendDebug(`Showbox copy ${now.mbps} Mbps: ${best.f.source} ${best.s.mbps} Mbps`);
 		if (await promoteCopy(file, best.f)) return;
 		if (activeFile !== file) return;
 		showQualityToast(`${best.f.source} has a sharper copy (${best.s.mbps} Mbps) under Sources`);
@@ -1038,9 +1055,11 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const best = Math.max(0, ...heights);
 		const file = activeFile;
 		if (!file || file.source || (parseInt(file.quality) || 0) < 720 || !best || best > 480) return false;
-		// (In the same language: never the dub in its place.)
+		// (In the same language: never the dub in its place; same cut, so changeToFile accepts it.)
 		const language = soundOf(file) || ownAudio();
-		const better = pickFor(currentFiles.filter((f) => f.source && hasSound(f, language)));
+		const better = pickFor(currentFiles.filter((f) => f.source && hasSound(f, language)
+			&& (isCinemaRecording(file.name) || !isCinemaRecording(f.name)) && canReplaceCut(file, f)));
+		appendDebug(`Showbox ${file.quality} file only streams ${best}p${better ? `: switching to ${better.source} ${better.quality}` : ''}`);
 		// Why: Febbox's daily allowance (then every file is 360p for now), or this one file. Asked
 		// alongside; the switch doesn't wait for it.
 		fetch('/api/watch/febbox-flow')
@@ -1062,7 +1081,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				showQualityToast(better ? `Showbox only has ${best}p of this one: playing ${better.source} in HD instead` : `Showbox only has ${best}p of this one`);
 			});
 		if (!better) return false;
-		setTimeout(() => changeToFile(better, true), 0);
+		setTimeout(() => changeToFile(better, 'planned'), 0);
 		return true;
 	}
 
@@ -1164,7 +1183,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const how = choosing();
 		const kept = keptSite();
 		// (7Movies has two copies: the one picked, where it was noted. A kept AllAnime gives way to a copy that starts at once: it may ask for a check.)
-		const same = files.filter((f) => kept && (f.source ?? '') === kept.source && !!f.burnedIn === kept.burnedIn && (kept.hevc === undefined || !!f.hevc === kept.hevc));
+		let same = files.filter((f) => kept && (f.source ?? '') === kept.source && !!f.burnedIn === kept.burnedIn && (kept.hevc === undefined || !!f.hevc === kept.hevc));
+		if (same.some((f) => !f.part)) same = same.filter((f) => !f.part);
 		if (same.length && !(kept?.source === 'AllAnime' && files.some((f) => f.source !== 'AllAnime' && f.source !== 'Nyaa'))) {
 			return kept?.source ? same[0] : keptShowboxCopy(same) ?? pickFile(same, preferredQuality, '', how.has1080, how.movie);
 		}
@@ -1229,13 +1249,16 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 
 	function keepSource(file: FileOption, site = true) {
 		try {
+			// A part of a film told in parts (Memories' Part 2 on HiAnime) isn't made the source that
+			// plays by itself next time: the whole film (or its first part if there's no whole copy) is.
+			const wantSite = site && !file.part;
 			if (file.source) {
-				localStorage.setItem(keptSourceKey(), JSON.stringify({ source: file.source, audio: file.audio ?? '', burnedIn: !!file.burnedIn, hevc: !!file.hevc, site }));
+				localStorage.setItem(keptSourceKey(), JSON.stringify({ source: file.source, audio: file.audio ?? '', burnedIn: !!file.burnedIn, hevc: !!file.hevc, site: wantSite }));
 				return;
 			}
 			const own = currentFiles.filter((f) => !f.source && f.quality === file.quality);
 			const larger = own.every((f) => bytesOf(f.size) <= bytesOf(file.size));
-			const kept: KeptSource = { source: '', audio: '', burnedIn: false, showbox: { quality: file.quality, name: nameKind(file.name), larger, fid: file.fid }, site };
+			const kept: KeptSource = { source: '', audio: '', burnedIn: false, showbox: { quality: file.quality, name: nameKind(file.name), larger, fid: file.fid }, site: wantSite };
 			localStorage.setItem(keptSourceKey(), JSON.stringify(kept));
 		} catch {}
 	}
@@ -1321,13 +1344,19 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		try {
 			const at = videoFromShare(copy.shareKey) ? await channelStartAt() : 0;
 			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(shareOf(copy))}&fid=${copy.fid}${streamContext(at)}`, { signal: AbortSignal.timeout(GIVE_UP_AFTER) });
-			const answer: { url: string; debug?: string; drm?: { licenseUrl: string } } = resp.ok ? await resp.json() : { url: '' };
+			let answer: { url: string; debug?: string; drm?: { licenseUrl: string } };
+			if (resp.ok) answer = await resp.json();
+			else {
+				const text = (await resp.text().catch(() => '')).trim().replace(/\s+/g, ' ').slice(0, 160);
+				answer = { url: '', debug: `stream link failed (HTTP ${resp.status})${text ? ': ' + text : ''}` };
+			}
 			if (resp.ok) linkAnswers.set(copyId(copy), { at: Date.now(), found: Boolean(answer.url) });
 			if (answer.url && copy.source) sourcesThatPlayed.add(`${mainShareKey}|${copy.source}`);
 			if (answer.drm) drmConfigs.set(shareOf(copy), answer.drm);
 			return answer;
-		} catch {
-			return { url: '' };
+		} catch (error) {
+			const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			return { url: '', debug: timeout ? `stream link timed out after ${Math.round(GIVE_UP_AFTER / 1000)} s` : `stream link failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 200) };
 		}
 	}
 	/** A source gave nothing: "couldn't play", or why it couldn't when it's the site (server/reachable.ts): down, or not to be reached from here. */
@@ -1497,8 +1526,26 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 
 	let loading = $state(true);
 	let loadingStatus = $state('');
+	/** Plain-English stage for problem reports (never the playful loadingStatus). */
+	let loadingStage = $state('');
+	let loadingSince = 0;
+	/** Diagnostic wording for reports (not translated as screen text). */
+	const diag = (text: string) => text;
+	function noteLoading(stage: string) {
+		loadingStage = stage;
+		loadingSince = performance.now();
+	}
 	let problem = $state('');
 	let debugInfo = $state('');
+	/** What Stream info shows: the same notes, without Showbox's raw provider chatter (streamInfo.ts). */
+	const shownDebugInfo = $derived(streamInfoText(debugInfo));
+	/** Adds a note once: a repeated fatal error (three decoder failures in a row) is not said three times. */
+	function appendDebug(note: string) {
+		const text = note.trim();
+		if (!text) return;
+		const parts = debugInfo ? debugInfo.split(' | ') : [];
+		if (!parts.includes(text)) debugInfo = debugInfo ? `${debugInfo} | ${text}` : text;
+	}
 	let streamUrl = $state('');
 	let videoTitle = $state('');
 	/** The title alone, without the episode after it ("Bleach S1E4"). */
@@ -1864,7 +1911,6 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let stallReloaded = false;
 	let lastBytesAt = 0;
 	let mediaRecoveredAt = 0;
-	let pendingQualityPrefetch: number[] = [];
 	let nextPrefetchKey = '';
 	let resolveFailed = $state(false);
 
@@ -2281,6 +2327,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** When the picture decoder failed (last 2 minutes), and whether a lower quality was offered for it this video. */
 	let decoderErrors: number[] = [];
 	let decoderOffered = false;
+	/** The copy the decoder errors were counted for: a switch starts the count over. */
+	let decoderFor = '';
 	/** "Keep loading" was picked for this video: not asked again. */
 	let slowOfferDeclined = false;
 
@@ -3176,6 +3224,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			stopLoopSent = false;
 			decoderErrors = [];
 			decoderOffered = false;
+			decoderFor = '';
 			stuckReported = false;
 			tvHearingOff = false;
 			subSync?.reset();
@@ -3596,36 +3645,81 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	onDestroy(() => clearTimeout(jumpCheck));
 
 	/*
-	 * The picture not moving for 25 s while it should be playing, however that came about: the stall
-	 * watch's own steps (a fresh link, a rebuilt player) start its count again each time, so a video
-	 * stuck for good through them was never reported (tested 2026-11-23). Only the picture's place is
-	 * watched here; a pause of yours, the first loading screen (it has its own report) and the end
-	 * don't count.
+	 * How long the video has stood still while it should be playing, however that came about. The stall watch
+	 * counts from its own last step, and each step (loading restarted, a fresh link, a rebuilt player) starts it
+	 * again, so a video stuck for good through all of them was never reported (tested 2026-11-23, and again
+	 * 2026-12-27). Here only playing starts the count again, or nobody waiting: paused, hidden (a Fire TV with its
+	 * screen off, report #339), the first loading screen (it has its own report) or the end.
+	 *
+	 * Sent once a fresh link has had 10 s to help, or after 45 s whatever was tried.
 	 */
-	let stillSince = 0;
+	const STILL_EVERY = 2000;
+	let stillFor = 0;
 	let stillAt = -1;
+	/** The same, with the picture ready to play on: nothing's missing, the player itself is stuck. */
+	let readyStillFor = 0;
+	let readySteps = 0;
 	onMount(() => {
+		let checked = performance.now();
 		const timer = setInterval(() => {
 			const v = videoEl;
 			const now = performance.now();
-			if (!v || userPaused || loading || !streamUrl || v.ended || problem || sportsMode) {
-				stillSince = now;
-				stillAt = v?.currentTime ?? -1;
+			// (A sleeping computer's or a busy TV's late tick counts as one.)
+			const passed = Math.min(now - checked, 2 * STILL_EVERY);
+			checked = now;
+			const moved = v ? v.currentTime - stillAt : 0;
+			stillAt = v?.currentTime ?? -1;
+			const nobodyWaits = !v || userPaused || document.hidden || loading || loadingEpisode || !streamUrl || v.ended || Boolean(problem) || sportsMode;
+			// (Played on, not a jump and not a player put back at its place after a fresh link. At 0.25x
+			// a full tick moves only 0.5 s, and a 0.1 s unstick step at 0x mustn't look like moving either.)
+			const expected = v ? (passed / 1000) * Math.max(0.25, v.playbackRate) : 0;
+			const movedOn = moved > Math.min(0.6, expected * 0.4) && moved < 2 + (passed / 1000) * 4;
+			if (nobodyWaits || movedOn) {
+				stillFor = readyStillFor = readySteps = 0;
 				return;
 			}
-			if (Math.abs(v.currentTime - stillAt) > 0.2) {
-				stillAt = v.currentTime;
-				stillSince = now;
-			} else if (stillSince && now - stillSince > 1_000 && !v.paused && !v.ended && !stalledOut && !stallTimer) {
-				// The picture stopped while it should be playing without a 'waiting' event (a Fire TV
-				// decoder stall, reports 325 and 327): start the stall watch so it can step past the
-				// freeze or rebuild the decoder instead of sitting still until the half-minute log.
-				watchForStall();
+			// (Being changed over, or stopped by the system: neither waiting nor playing.)
+			if (!v || v.paused || changingQuality || refreshingStream) return;
+			stillFor += passed;
+			if (v.readyState >= 3 && !v.seeking) {
+				readyStillFor += passed;
+				unstickReady(v);
+			} else {
+				readyStillFor = 0;
+				// The picture stopped with no 'waiting' event (a Fire TV, reports 325 and 327): the stall watch takes it from here.
+				if (stillFor > 1000 && !stalledOut && !stallTimer) watchForStall();
 			}
-			if (stillSince && now - stillSince > 25_000) reportStuck(now - stillSince);
-		}, 2000);
+			if (stillFor > 45_000 || (stillFor > 25_000 && streamRefreshes > 0 && now - lastRefreshAt > 10_000)) reportStuck(stillFor);
+		}, STILL_EVERY);
 		return () => clearInterval(timer);
 	});
+
+	/**
+	 * Everything is there and it still doesn't move. The stall watch lets go as soon as a video is ready, so nothing
+	 * was tried at all (reports 325 and 327). A small step after 6 s, the decoder rebuilt after 10, then a fresh link:
+	 * slower than the stall watch's, as a TV can take a few seconds to begin with all of it loaded.
+	 */
+	function unstickReady(v: HTMLVideoElement) {
+		if (readySteps === 0 && readyStillFor > 6000) {
+			readySteps = 1;
+			notePlayerEvent('ready but not moving: stepped 0.1 s on');
+			v.currentTime += 0.1;
+		} else if (readySteps === 1 && readyStillFor > 10_000 && hlsInstance) {
+			readySteps = 2;
+			mediaRecoveredAt = performance.now();
+			notePlayerEvent('ready but not moving: decoder rebuilt');
+			const at = v.currentTime;
+			reloadingByItself('picture decoder rebuilt', at);
+			v.addEventListener('canplay', () => { if (!userPaused) v.play().catch(() => {}); }, { once: true });
+			hlsInstance.recoverMediaError();
+			if (at > 0) v.currentTime = at;
+			watchForStall();
+		} else if (readySteps < 3 && readyStillFor > (hlsInstance ? 20_000 : 10_000)) {
+			readySteps = 3;
+			notePlayerEvent('ready but not moving: a fresh link');
+			refreshStream();
+		}
+	}
 
 	/** `how`: it played again, it was still stopped after 30 s, or the video was left or changed. */
 	function stopEnded(how: 'played' | 'still' | 'left') {
@@ -4404,16 +4498,34 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 * before a video has its link; once it has one, a start that never plays is in the stop log.
 	 */
 	const STUCK_AFTER = 60_000;
+	/** When the current loading spell began (seconds for the whole wait, not just the latest stage). */
+	let loadingStartedAt = 0;
 	$effect(() => {
-		if (!loading && !loadingEpisode) return;
+		const busy = loading || loadingEpisode;
+		if (!busy) {
+			loadingStartedAt = 0;
+			return;
+		}
+		if (!loadingStartedAt) loadingStartedAt = performance.now();
+		const started = loadingStartedAt;
 		const timer = setTimeout(
 			() =>
 				untrack(() => {
 					if ((!loading && !loadingEpisode) || problem) return;
+					const now = performance.now();
 					sendProblemReport(videoTitle || startParams.get('title') || 'A video', {
 						error: 'Still loading after a minute',
-						waitingOn: loadingStatus || (loadingEpisode ? "the episode's link" : 'the first answer'),
+						waitingOn: loadingStage || (loadingEpisode ? "the episode's link" : 'the first answer'),
+						loadingSeconds: Math.round((now - started) / 100) / 10,
+						stageSeconds: loadingSince ? Math.round((now - loadingSince) / 100) / 10 : null,
+						hidden: typeof document !== 'undefined' ? document.hidden : null,
+						online: navigator.onLine,
+						loading,
+						loadingEpisode,
 						source: activeFile ? (activeFile.source ?? 'Showbox') : '',
+						copy: activeFile?.name ?? '',
+						quality: activeQuality,
+						events: playerEvents.filter((e) => now - e.at < 30_000).slice(-12).map((e) => `${Math.round((e.at - now) / 100) / 10}s ${e.what}`),
 						why: debugInfo.slice(0, 800),
 						kind: liveMode ? 'live' : replayMode ? 'replay' : downloadMode ? 'download' : 'video'
 					});
@@ -5787,7 +5899,7 @@ async function togglePiP() {
 			return;
 		}
 		lowQualityRetried.add(activeFile.fid);
-		debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `low quality (${height}p): fresh link`;
+		appendDebug(`low quality (${height}p): fresh link`);
 		refreshStream();
 	}
 
@@ -5867,15 +5979,21 @@ async function togglePiP() {
 		reloadingByItself('fresh link', savedTime);
 		try {
 			const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${fid}&refresh=1${streamContext(savedTime)}`);
-			if (!resp.ok) throw new Error();
+			if (!resp.ok) {
+				const text = (await resp.text().catch(() => '')).trim().replace(/\s+/g, ' ').slice(0, 160);
+				throw new Error(`HTTP ${resp.status}${text ? ': ' + text : ''}`);
+			}
 			const result = await resp.json();
-			if (!result.url) throw new Error();
+			if (!result.url) throw new Error(result.debug ? String(result.debug).slice(0, 200) : diag('no link returned'));
 			if (result.debug) debugInfo = result.debug;
 			seekAfterLoad = savedTime;
 			loadPaused = userPaused;
 			streamUrl = result.url;
 			streamNonce++;
-		} catch {
+		} catch (error) {
+			const why = error instanceof Error ? error.message : String(error);
+			appendDebug(diag(`fresh link failed: ${why}`).slice(0, 400));
+			notePlayerEvent(`fresh link failed: ${why}`);
 			clearStallWatch();
 			stalledOut = true;
 			problem = "Couldn't get a fresh link for this video.";
@@ -5943,6 +6061,8 @@ async function togglePiP() {
 	let stuckReported = false;
 	function reportStuck(stuckFor: number) {
 		if (stuckReported || !videoEl) return;
+		// Backgrounded or paused by the viewer/TV is not a broken stream (report #339).
+		if (typeof document !== 'undefined' && (document.hidden || userPaused)) return;
 		stuckReported = true;
 		const v = videoEl;
 		const ranges: string[] = [];
@@ -5962,8 +6082,17 @@ async function togglePiP() {
 			source: activeFile ? (activeFile.source ?? 'Showbox') : '',
 			copy: activeFile?.name ?? '',
 			quality: activeQuality,
-			level: hlsInstance ? `${hlsInstance.currentLevel}/${hlsInstance.loadLevel} of ${hlsInstance.levels.length}` : 'no hls',
-			events: playerEvents.slice(-15).map((e) => `${Math.round((e.at - now) / 100) / 10}s ${e.what}`),
+			level: hlsInstance ? `${hlsInstance.currentLevel}/${hlsInstance.loadLevel} of ${hlsInstance.levels.length}` : dashInstance ? 'dash' : 'no hls',
+			hidden: typeof document !== 'undefined' ? document.hidden : null,
+			userPaused,
+			loadingEpisode,
+			changingQuality,
+			refreshingStream,
+			streamRefreshes,
+			player: hlsInstance
+				? (hlsInstance.levels.length ? 'hls' : diag('hls (no manifest yet)'))
+				: dashInstance ? 'dash' : diag('plain media'),
+			events: playerEvents.filter((e) => now - e.at < 30_000).slice(-15).map((e) => `${Math.round((e.at - now) / 100) / 10}s ${e.what}`),
 			why: debugInfo.slice(0, 800)
 		});
 	}
@@ -5994,10 +6123,29 @@ async function togglePiP() {
 		}
 
 		const now = performance.now();
+		if (streamRefreshes > 0 && now - lastRefreshAt > 120_000) streamRefreshes = 0;
 		const stuckFor = now - stallSince;
-		if (stuckFor > 20_000) reportStuck(stuckFor);
 		// Silence on the wire, not slowness: a slow download still delivers bytes.
+		// (Direct Archive/Library of Congress files can take 20-30 s to say hello; report only when
+		// nothing is arriving and the retry had its chance, and only after 20 s for HLS.)
 		const quietFor = now - Math.max(lastBytesAt, stallSince);
+		const reportAfter = hlsInstance ? 20_000 : 45_000;
+		// One silent recovery first (a fresh link): only report when it was already tried and the
+		// fresh link is stuck too (reports #340, #345, #347 were all sent before the retry ran).
+		const canRecover = Boolean(activeFile?.fid && shareOf(activeFile)) && !liveMode && !replayMode && !downloadMode && !changingQuality;
+		const refreshedRecently = streamRefreshes > 0 && now - lastRefreshAt <= 120_000;
+		const quietEnough = hlsInstance ? quietFor > 5000 : quietFor > 8000;
+		// The Library of Congress direct MP4 can be evicted from Cloudflare's edge: when nothing
+		// arrives in a few seconds, move straight to its always-available HLS playlist.
+		if (!hlsInstance && activeFile?.source === 'Library of Congress' && quietFor > 6000 && streamRefreshes === 0 && canRecover) {
+			notePlayerEvent('Library of Congress file slow to start: using its playlist');
+			refreshStream();
+			return;
+		}
+		// A stream that trickles bytes without ever becoming playable still deserves a report after a
+		// minute (otherwise quietFor never grows and neither the report nor a retry below fires).
+		const trickledOut = stuckFor > 60_000 && videoEl.readyState < 3 && (refreshedRecently || stuckFor > 90_000);
+		if (!refreshingStream && ((stuckFor > reportAfter && quietEnough && (refreshedRecently || !canRecover)) || trickledOut)) reportStuck(stuckFor);
 
 		// Stuck with plenty loaded ahead: the picture's decoder stalled, not the download (Warrior on
 		// Movy, a friend 2026-11-18: 138 s loaded, stopped 6.7 s until the nudge, which used to wait
@@ -6061,7 +6209,13 @@ async function togglePiP() {
 			hlsInstance.startLoad(videoEl.currentTime);
 			return;
 		}
-		if ((stallReloaded && quietFor > 12_000) || (!hlsInstance && stuckFor > 20_000)) {
+		// A plain file still receiving bytes isn't stuck: wait for silence (a slow Archive/LoC start
+		// can take up to ~30 s to say hello; Library of Congress has its faster playlist swap above).
+		// Once it has played, a 12 s silence is a real stall and gets a fresh link.
+		// (Once it has played, a file that keeps trickling bytes without a playable picture is stuck too:
+		// don't wait for silence forever. Before it plays, slow first bytes still get their time.)
+		const plainNeedsRetry = !hlsInstance && (streamHasPlayed ? quietFor > 12_000 || stuckFor > 45_000 : stuckFor > 30_000 && quietFor > 15_000);
+		if ((stallReloaded && quietFor > 12_000) || plainNeedsRetry) {
 			clearStallWatch();
 			refreshStream();
 		}
@@ -6214,8 +6368,9 @@ async function togglePiP() {
 		const mine = { key: measuredAs(next), done: false };
 		nextMeasured = mine;
 		await askKept(next.files);
-		// (One at a time: the video playing comes first.)
-		for (const file of keptSite() ? [] : toMeasure(candidates(next.files), choosing()).slice(0, 6)) {
+		// (One at a time: the video playing comes first. Showbox's next file isn't asked just to be
+		// measured: every link spends Febbox's daily allowance of files, report #353.)
+		for (const file of keptSite() ? [] : toMeasure(candidates(next.files), choosing()).filter((f) => f.source).slice(0, 6)) {
 			if (nextMeasured !== mine) return;
 			await measureCopies([file], 1, next.shareKey || mainShareKey);
 		}
@@ -6320,22 +6475,6 @@ async function togglePiP() {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ share_key: share, fids: [file.fid] })
-		}).catch(() => {});
-	}
-
-	/** Links for the other qualities, held back until playback is settled so they never compete with it. */
-	function queueQualityPrefetch(files: FileOption[], activeFid: number) {
-		pendingQualityPrefetch = files.filter((f) => f.fid !== activeFid && !f.source).map((f) => f.fid);
-	}
-
-	function flushQualityPrefetch() {
-		if (!pendingQualityPrefetch.length || !shareKey || currentTime < 45) return;
-		const fids = pendingQualityPrefetch;
-		pendingQualityPrefetch = [];
-		fetch('/api/watch/prefetch', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ share_key: shareKey, fids })
 		}).catch(() => {});
 	}
 
@@ -6553,10 +6692,11 @@ async function togglePiP() {
 	function copyInstead(plainOnly = false): FileOption | null {
 		const now = activeFile;
 		if (!now) return null;
+		const hevc = (f: FileOption) => Boolean(f.hevc) || isHevcName(f.name);
 		const alike = currentFiles.filter(
 			(f) =>
 				copyId(f) !== copyId(now) && canReplaceCut(now, f) &&
-				(!plainOnly || !isHdr(f.name)) &&
+				(!plainOnly || (!isHdr(f.name) && !hevc(f))) &&
 				!copiesLeft.has(copyId(f)) &&
 				!knownEmpty(f) &&
 				(f.audio ?? '') === (now.audio ?? '') &&
@@ -6564,7 +6704,13 @@ async function togglePiP() {
 				// Showbox not while Febbox's daily allowance is used up.
 				(f.source || !febboxOut())
 		);
-		const pool = ordinaryCopies(alike.filter(f => !needsHandoff(f)));
+		let pool = ordinaryCopies(alike.filter(f => !needsHandoff(f)));
+		// Never a 4K HDR stand-in for a copy that wasn't HDR while a plain copy is left, and a
+		// plain H.264 copy before an HEVC one (the decoder just failed).
+		const plain = pool.filter(f => !isHdr(f.name) || isHdr(now.name));
+		if (plain.length) pool = plain;
+		const avc = pool.filter(f => !hevc(f));
+		if (avc.length) pool = avc;
 		return pool.find(f => f.source === now.source) ?? pool[0] ?? null;
 	}
 
@@ -6666,7 +6812,6 @@ async function togglePiP() {
 			noteCaughtUp();
 		}
 		if (storyOver) filmFinished();
-		flushQualityPrefetch();
 		prefetchNextEpisode();
 		readyLandings();
 		autoSkipCheck();
@@ -7670,6 +7815,14 @@ async function togglePiP() {
 				}
 				if (tooLong && key === subsKey && subsAuto && activeSubUrl !== tooLong.url && (await loadSub(tooLong))) subsAuto = true;
 			}
+		} else if (!autoMatch && subtitlesOn && !activeFile?.burnedIn && !/^(?:upload|youtube-asr):/.test(activeSubUrl) &&
+			(!activeSubUrl || !febboxSubs.some((s) => s.url === activeSubUrl))) {
+			// The copy changed to one with its own subtitle list (a film to one of its parts, or another
+			// source): the file showing isn't in this list any more. Take its default for that language.
+			const lang = activeSubLanguage || profileSubtitle || 'English';
+			const same = febboxSubs.filter((s) => !s.check && s.language === lang);
+			const pick = same.find((s) => s.default) ?? (hearingDub() ? same.find((s) => s.dubTrack) : undefined) ?? same[0];
+			if (pick && pick.url !== activeSubUrl) await loadSub(pick);
 		}
 	}
 
@@ -8067,6 +8220,7 @@ async function togglePiP() {
 		// on behind), so a slow hidden-window lookup no longer holds Loading for half a minute.
 		streamUrl = '';
 		loading = true;
+		noteLoading(`checking the live channel ${liveNow.name || liveNow.id}`);
 		let direct = false;
 		try {
 			const probe = await fetch(`/api/live/direct?ch=${encodeURIComponent(key)}`, { method: 'HEAD', signal: AbortSignal.timeout(4500) }).catch(() => null);
@@ -8075,6 +8229,7 @@ async function togglePiP() {
 		if (liveNow.id !== wanted || livePluto) return;
 		streamUrl = direct ? `/api/live/direct?ch=${encodeURIComponent(key)}` : playlist;
 		loading = false;
+		loadingStage = '';
 	}
 
 	/** The game it was opened for (its other channels), and whether that or the channel is saved. */
@@ -8109,11 +8264,15 @@ async function togglePiP() {
 		if (version !== null) params.set('v', String(version));
 		if (again) params.set('again', '1');
 		// Loading until its address is known (the search page showed meanwhile).
-		if (!streamUrl) loading = true;
+		if (!streamUrl) {
+			loading = true;
+			noteLoading(`finding the replay ${videoTitle}`);
+		}
 		const answer = await fetch(`/api/live/replay?${params}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
 		loading = false;
+		loadingStage = '';
 		if (!answer?.url) {
 			problem = answer?.error ?? "This replay can't be found right now.";
 			// (With the video still open, Retry is beside the message; without one the page has its own.)
@@ -8151,10 +8310,12 @@ async function togglePiP() {
 	/** A download: its file, its subtitles, and where it was left. */
 	async function playDownload() {
 		const id = startParams.get('download');
+		noteLoading(`opening the download ${id ?? ''}`);
 		const d = await fetch(`/api/downloads/${id}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
 		loading = false;
+		loadingStage = '';
 		if (!d || d.state !== 'done') {
 			problem = d ? "That download isn't ready yet." : "Couldn't find that download.";
 			return;
@@ -8723,7 +8884,7 @@ async function togglePiP() {
 				const lvlInfo = hls.levels.map((l: { height: number; width?: number; codecSet?: string; videoCodec?: string }) =>
 					`${l.width ? `${l.width}×${l.height}` : `${l.height}p`}/${l.codecSet || l.videoCodec || '?'}`
 				).join(', ');
-				debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `hls: ${hls.levels.length} lvl (${lvlInfo}), ${hls.subtitleTracks.length} sub tracks`;
+				appendDebug(`hls: ${hls.levels.length} lvl (${lvlInfo}), ${hls.subtitleTracks.length} sub tracks`);
 				slowStops = [];
 				slowOffer = null;
 				slowOfferDeclined = false;
@@ -8831,7 +8992,7 @@ async function togglePiP() {
 					}
 					return;
 				}
-				debugInfo = (debugInfo ? debugInfo + ' | ' : '') + 'fatal: ' + errDetail;
+				appendDebug(`fatal: ${errDetail}`);
 				// A piece the server won't give: the episode's other copy plays on (see above). Only when
 				// it said so (404 or a server error): a piece that was just slow (a timeout) gets a fresh
 				// link below. Re:Zero S2E25 on Showbox switched copies "missing a part" when paused, while
@@ -8867,15 +9028,38 @@ async function togglePiP() {
 				}
 				// A decode hiccup isn't fixed by a new link (that's what made the family TV go through
 				// "Reloading", fresh links and other sources, all failing the same way): hls.js rebuilds
-				// the decoder in place, then again with the sound's format swapped, and then this
-				// quality is the trouble, so a lower one is offered (never picked by itself).
+				// the decoder in place, then again with the sound's format swapped. A copy that keeps
+				// failing its picture (an x265 file's HEVC levels; Memories, report #356) gives way to a
+				// plain H.264 copy at the same spot; only with none of those is a lower quality offered.
 				if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
 					const now = performance.now();
+					const forCopy = activeFile ? copyId(activeFile) : '';
+					if (decoderFor !== forCopy) {
+						decoderFor = forCopy;
+						decoderErrors = [];
+						decoderOffered = false;
+					}
 					decoderErrors = decoderErrors.filter((t) => now - t < 120_000);
 					decoderErrors.push(now);
 					mediaRecoveredAt = now;
 					const tries = decoderErrors.length;
 					notePlayerEvent(`picture decoder failed (${errDetail}), ${tries} in 2 minutes`);
+					// A level hls.js shouldn't have picked (no H.264 codec said): the playable one instead.
+					const failedLevel = hls.loadLevel >= 0 ? hls.loadLevel : hls.currentLevel;
+					if (tries === 1 && failedLevel >= 0 && !playableLevels.includes(failedLevel) && playableLevels.length) {
+						const safe = cappedStartLevel(hls.levels, playableLevels, preferredQuality);
+						if (safe !== failedLevel) {
+							notePlayerEvent(`level ${failedLevel} can't be decoded here: playing level ${safe}`);
+							setHlsLevel(safe);
+							reloadingByItself(diag('changed to a playable picture level after an error'), videoEl?.currentTime ?? 0);
+							hls.recoverMediaError();
+							return;
+						}
+					}
+					if (tries >= 2 && !liveMode && !replayMode && !downloadMode && copyInstead(true)) {
+						void moveToAnotherCopy(diag(`picture decoder failed (${errDetail})`), 'This copy has picture trouble');
+						return;
+					}
 					if (tries === 2) hls.swapAudioCodec();
 					if (tries >= 3 && !decoderOffered) {
 						decoderOffered = true;
@@ -9001,6 +9185,40 @@ async function togglePiP() {
 					restoreCopy();
 				}
 			}), { signal: mediaEvents.signal });
+			// A plain file that fails before any fallback works used to go unreported until the stall watch.
+			// A fresh link is tried first (like the HLS error path); only a copy with nothing to
+			// refresh shows the problem. Hidden/paused errors wait until the screen is back.
+			let plainErrorTimer: ReturnType<typeof setTimeout> | undefined;
+			const plainError = () => {
+				if (!current() || !video.error || video.readyState > 0 || problem || refreshingStream || hlsInstance || oldPicture || changingQuality) return;
+				// Live, replays and downloads have their own next-channel/version logic.
+				if (sportsMode || downloadMode) return;
+				if (document.hidden || userPaused) {
+					// Wait for the screen or playback to come back instead of polling forever in the background.
+					const wake = () => {
+						if (document.hidden || userPaused) return;
+						clearTimeout(plainErrorTimer);
+						plainErrorTimer = setTimeout(plainError, 2500);
+					};
+					document.addEventListener('visibilitychange', wake, { once: true, signal: mediaEvents.signal });
+					video.addEventListener('play', wake, { once: true, signal: mediaEvents.signal });
+					return;
+				}
+				const detail = diag(`media error ${video.error.code}: ${video.error.message || 'unknown'}`);
+				appendDebug(detail);
+				notePlayerEvent(`could not play the file (${detail})`);
+				if (activeFile?.fid && shareOf(activeFile)) {
+					refreshStream();
+					return;
+				}
+				problem = LOAD_PROBLEM;
+				loadProblemAt = video.currentTime || 0;
+			};
+			video.addEventListener('error', () => {
+				clearTimeout(plainErrorTimer);
+				plainErrorTimer = setTimeout(plainError, 2500);
+				mediaEvents.signal.addEventListener('abort', () => clearTimeout(plainErrorTimer), { once: true });
+			}, { signal: mediaEvents.signal });
 			hlsAudioTracks = [];
 			if (crossSite) {
 				const nativeFallback = () => {
@@ -9334,13 +9552,16 @@ async function togglePiP() {
 	async function resolve(title: string, type: string, year: string, tmdb?: string) {
 		({ title, year } = releaseParts(title, year));
 		loading = true;
+		noteLoading(`searching for the title "${title}"`);
 		loadingStatus = pm ? pRandom() : 'Searching for title…';
 		problem = '';
 		debugInfo = '';
 		needsLogin = false;
 		resolveFailed = false;
 		stalledOut = false;
+		stuckReported = false;
 		streamRefreshes = 0;
+		let retrying = false;
 		// Another title: a delay timed by hand, the copy played and the sound track picked were for the one before (its
 		// saved place says again).
 		if (lastResolveArgs?.title !== title) {
@@ -9426,17 +9647,21 @@ async function togglePiP() {
 			}
 
 			const resp = await fetch(`/api/watch/resolve?${params}`, { signal: AbortSignal.timeout(90_000) });
-			if (!resp.ok) throw new Error();
+			if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 			const data = await resp.json();
 
 			if (data.error === 'busy' && busyTries < 6) {
 				// Showbox found it, but Febbox won't list its files for a moment (and no other source
 				// has it): asked again when Febbox allows, rather than giving up.
 				busyTries++;
+				noteLoading(`Showbox is busy; retrying the title lookup in ${data.retryIn} s`);
 				loadingStatus = `Showbox is busy: trying again in ${data.retryIn} s…`;
 				clearTimeout(resolveRetryTimer);
+				retrying = true;
 				resolveRetryTimer = setTimeout(() => {
-					if (lastResolveArgs === args && !streamUrl) resolve(title, type, year, tmdb);
+					if (lastResolveArgs !== args) return;
+					if (!streamUrl) resolve(title, type, year, tmdb);
+					else { loading = false; loadingStatus = ''; loadingStage = ''; }
 				}, data.retryIn * 1000);
 				return;
 			}
@@ -9446,10 +9671,14 @@ async function togglePiP() {
 					problem = 'Showbox is busy right now. Try again in a few minutes.';
 				} else if (data.error === 'refused' && refusedTries < 3) {
 					refusedTries++;
+					noteLoading(`Showbox security check; retrying the title lookup in 20 s`);
 					loadingStatus = `Showbox's security check is being handled, trying again in 20 s…`;
 					clearTimeout(resolveRetryTimer);
+					retrying = true;
 					resolveRetryTimer = setTimeout(() => {
-						if (lastResolveArgs === args && !streamUrl) resolve(title, type, year, tmdb);
+						if (lastResolveArgs !== args) return;
+						if (!streamUrl) resolve(title, type, year, tmdb);
+						else { loading = false; loadingStatus = ''; loadingStage = ''; }
 					}, 20_000);
 					return;
 				} else if (data.error === 'not_found' || data.error === 'no_file') {
@@ -9479,6 +9708,7 @@ async function togglePiP() {
 			libLastSeason = data.libraryEntry?.lastSeason ?? 0;
 			libLastEpisode = data.libraryEntry?.lastEpisode ?? 0;
 			watchPosterUrl = data.posterUrl ?? '';
+			noteLoading(data.episodes ? 'title found; waiting for the episode list and its sources' : 'title found; choosing a copy and its stream link');
 			loadingStatus = pm ? pRandom() : (data.episodes ? 'Loading episodes…' : 'Getting stream…');
 
 			if (data.files) movieFiles = data.files;
@@ -9546,6 +9776,7 @@ async function togglePiP() {
 						(!data.resumeFid || preferred.fid === data.resumeFid) &&
 						!lowOnly(preferred.fid) && !isGlitchy(preferred) && !knownEmpty(preferred) && !knownForeign(preferred)) {
 						videoTitle = `${data.title} S${ep.season}E${ep.episode}`;
+						noteLoading(`resuming S${ep.season}E${ep.episode} from the saved copy (${preferred.source ?? 'Showbox'} ${preferred.quality})`);
 						loadingStatus = pm ? p('alt:resuming') : `Resuming S${ep.season}E${ep.episode}…`;
 						early = { key: copyId(preferred), answer: askCopy(preferred) };
 						const answer = await Promise.race([early.answer, finished.then(() => null)]);
@@ -9560,7 +9791,7 @@ async function togglePiP() {
 							return;
 						}
 					}
-					if (!await finished) throw new Error();
+					if (!await finished) throw new Error(diag('saved copy sources did not finish'));
 					if (lastResolveArgs !== args || mine !== episodeSwitch || ep !== activeEpisode) return;
 				}
 				if (ep) {
@@ -9588,6 +9819,7 @@ async function togglePiP() {
 					needsLogin = true;
 					return;
 				}
+				noteLoading(`finding a stream link for ${file.source ?? 'Showbox'} ${file.quality} (S${ep.season}E${ep.episode})`);
 				loadingStatus = needsResume
 					? (pm ? p('alt:resuming') : `Resuming S${ep.season}E${ep.episode}…`)
 					: (pm ? pRandom() : 'Getting stream…');
@@ -9634,6 +9866,7 @@ async function togglePiP() {
 			if (film && (film.source || film.fid !== data.fid || (hasCuts && !data.streamUrl) || (isImaxCopy(film) && !data.streamUrl && data.hasToken))) {
 				activeQuality = film.quality;
 				activeChoice = film;
+				noteLoading(`finding a stream link for ${film.source ?? 'Showbox'} ${film.quality}`);
 				const got = await linkFor(currentFiles, film);
 				if (got.url) {
 					activeQuality = got.file.quality;
@@ -9641,7 +9874,7 @@ async function togglePiP() {
 					streamUrl = got.url;
 					if (startedSharper && got.file === startedSharper.f) {
 						showQualityToast(`Playing ${got.file.source}'s copy: sharper than Showbox's (${startedSharper.s.mbps} Mbps)`);
-						debugInfo = (debugInfo ? debugInfo + ' | ' : '') + `started on the sharper copy (${startedSharper.s.mbps} Mbps)`;
+						appendDebug(`started on the sharper copy (${startedSharper.s.mbps} Mbps)`);
 					}
 				} else if (film.source) problem = cantPlay(film.source, got.debug);
 				else problem = cantPlay('Showbox', got.debug);
@@ -9683,14 +9916,23 @@ async function togglePiP() {
 					problem = NO_SOURCE;
 				}
 			}
-		} catch {
+		} catch (error) {
+			const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+			appendDebug(diag(`title load failed: ${why}`).slice(0, 400));
+			notePlayerEvent(`title load failed: ${why}`);
 			problem = "Couldn't load that title.";
 			resolveFailed = true;
 		} finally {
-			loading = false;
-			loadingStatus = '';
-			fetchWatchedEpisodes();
-			if (shareKey) queueQualityPrefetch(currentFiles, activeFileFid);
+			// A superseded lookup must not clear the newer one's loading state or stage (for the 60 s
+			// report), and a busy/refused retry keeps its loading screen and stage until it runs.
+			if (lastResolveArgs === args) {
+				if (!retrying) {
+					loading = false;
+					loadingStatus = '';
+					loadingStage = '';
+				}
+				fetchWatchedEpisodes();
+			}
 		}
 	}
 
@@ -9736,11 +9978,15 @@ async function togglePiP() {
 		timingNoteLeft = 6_000;
 	}
 
+	/** How often Catalog has changed the copy of what's playing. */
+	let copyChanges = { of: '', times: 0 };
+
 	/**
 	 * True when the copy's link came and it's loading, false when it had none; undefined when it didn't try or something
-	 * else took over. `byItself`: Catalog switched (Showbox held to low quality), not you: nothing is remembered.
+	 * else took over. `byItself`: Catalog switched, not you: nothing is remembered. 'planned': one of its own rules did (the
+	 * wrong language, a "1080p" file that isn't, Showbox held to 360p), not a copy that broke.
 	 */
-	async function changeToFile(file: FileOption, byItself = false): Promise<boolean | undefined> {
+	async function changeToFile(file: FileOption, byItself: boolean | 'planned' = false): Promise<boolean | undefined> {
 		if (byItself && activeFile && !canReplaceCut(activeFile, file)) return false;
 		// (Other sources' copies share one fid across episodes: the episode before's isn't this one's.)
 		if (!file || needsHandoff(file) || (streamUrl && activeChoice && copyId(file) === copyId(activeChoice) && !oldPicture && !changingQuality)) return;
@@ -9761,10 +10007,14 @@ async function togglePiP() {
 		}
 		// A copy changed by Catalog, not you: sent as a report with why (the player's last events), once a
 		// title, so "it keeps changing the file" says which rule did it (a friend's Erased, 2026-12-06).
-		// (Not one of Movy's servers for another: that's meant to happen, askMovyServers.)
-		if (byItself && activeFile && !liveMode && !movyServer(file)) {
+		// (Not one of Movy's servers for another, or a rule doing its work: those are meant to happen, and came in as
+		// problems all the same: Akira's and Bleach's, reports 342 and 346, 2026-12-27. A title changed three times is one.)
+		const change = `${videoTitle}|${activeEpisode?.season ?? 0}|${activeEpisode?.episode ?? 0}`;
+		if (byItself) copyChanges = { of: change, times: copyChanges.of === change ? copyChanges.times + 1 : 1 };
+		if (byItself && activeFile && !liveMode && !movyServer(file) && (byItself !== 'planned' || copyChanges.times === 3)) {
 			sendProblemReport(videoTitle || 'A video', {
 				error: 'Changed copy by itself',
+				times: copyChanges.times,
 				from: `${activeFile.source ?? 'Showbox'} ${activeFile.name ?? ''} ${activeFile.quality}`.trim(),
 				to: `${file.source ?? 'Showbox'} ${file.name ?? ''} ${file.quality}`.trim(),
 				events: playerEvents.slice(-10).map((e) => e.what),
@@ -9827,7 +10077,6 @@ async function togglePiP() {
 				activeQuality = file.quality;
 				activeChoice = file;
 				acceptCopy = acceptSelection;
-				if (fresh) fetchSubtitles();
 				// "… couldn't play this one" from a try before: this one has a link.
 				problem = '';
 				// (What's said about this copy, not about one tried before.)
@@ -9867,9 +10116,11 @@ async function togglePiP() {
 				} else showQualityToast(said);
 				return false;
 			}
-		} catch {
+		} catch (error) {
 			if (stale()) return;
 			prevStreamUrl = '';
+			const why = error instanceof Error ? error.message : String(error);
+			appendDebug(diag(`copy switch failed: ${why}`).slice(0, 400));
 			if (fresh) problem = "Couldn't switch the quality.";
 			else showQualityToast("Couldn't switch to that one.");
 			return false;
@@ -9935,6 +10186,7 @@ async function togglePiP() {
 
 		activeEpisode = ep;
 		loadingEpisode = true;
+		noteLoading(`preparing copies of S${ep.season}E${ep.episode}`);
 		const probes = checkEpisodeCopies(activeEpisode);
 		if (ep.season !== activeSeason) activeSeason = ep.season;
 		problem = '';
@@ -9954,6 +10206,7 @@ async function togglePiP() {
 		if (mine !== episodeSwitch) return;
 		if (!file || (!loggedIn && !file.source)) {
 			loadingEpisode = false;
+			loadingStage = '';
 			problem = episodeProblem([], ep);
 			return;
 		}
@@ -9980,6 +10233,7 @@ async function togglePiP() {
 		noSubs();
 
 		try {
+			noteLoading(`finding a stream link for ${file.source ?? 'Showbox'} ${file.quality} (S${ep.season}E${ep.episode})`);
 			const data = await linkFor(ep.files, file, probes);
 			// Another episode was picked meanwhile: that one carries on, this answer is dropped.
 			if (mine !== episodeSwitch) return;
@@ -9997,13 +10251,18 @@ async function togglePiP() {
 				problem = episodeProblem(data.tried, ep, data.timedOut);
 				if (data.debug) debugInfo = data.debug;
 			}
-		} catch {
-			if (mine === episodeSwitch) problem = "Couldn't load the episode.";
+		} catch (error) {
+			if (mine === episodeSwitch) {
+				const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+				appendDebug(diag(`episode load failed: ${why}`).slice(0, 400));
+				notePlayerEvent(`episode load failed: ${why}`);
+				problem = "Couldn't load the episode.";
+			}
 		} finally {
 			if (mine === episodeSwitch) {
 				loadingEpisode = false;
+				loadingStage = '';
 				fetchWatchedEpisodes();
-				if (shareKey) queueQualityPrefetch(ep.files, file.fid);
 			}
 		}
 	}
@@ -10019,10 +10278,11 @@ async function togglePiP() {
 		problem = '';
 		try {
 			const resp = await fetch(`/api/watch/search?q=${encodeURIComponent(q)}`);
-			if (!resp.ok) throw new Error();
+			if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 			results = await resp.json();
 			searched = true;
-		} catch {
+		} catch (error) {
+			appendDebug(diag(`search failed: ${error instanceof Error ? error.message : String(error)}`).slice(0, 300));
 			problem = "The search didn't work. Try again in a moment.";
 		} finally {
 			searching = false;
@@ -10212,7 +10472,7 @@ async function togglePiP() {
 			<Icon name="chevron-down" size={14} class={['file-arrow', showFilePicker && 'open']} />
 		</button>
 		{#if showFilePicker}
-			<div class="popup popup-files" use:fitOnScreen={0.55}>
+			<div class="popup popup-files" use:fixedMenu>
 				{#if cameraWarning}<p class="file-warning" role="status">{cameraWarning}</p>{/if}
 				{#each groupedFiles as group, gi (group.key)}
 					<p class="popup-label" class:popup-group-sep={gi > 0}>{groupedFiles.length > 1 ? group.label : 'Sources'}</p>
@@ -10287,7 +10547,7 @@ async function togglePiP() {
 						{/if}
 					</button>
 					{#if showFilePicker && liveGame}
-						<div class="popup popup-files" use:fitOnScreen>
+						<div class="popup popup-files" use:fixedMenu>
 							<p class="popup-label">Channels showing it</p>
 							{#each liveGame.channels as channel}
 								<button class="popup-item" class:active={liveNow.id === channel.id} onclick={() => switchLiveChannel(channel)}>
@@ -10319,7 +10579,7 @@ async function togglePiP() {
 						{/if}
 					</button>
 					{#if showFilePicker}
-						<div class="popup popup-files" use:fitOnScreen>
+						<div class="popup popup-files" use:fixedMenu>
 							<p class="popup-label">Versions</p>
 							{#each replayVersions as label, at (at)}
 								{#if label}
@@ -11097,12 +11357,12 @@ async function togglePiP() {
 								<p class="popup-label">Resolution</p>
 								<p class="popup-item active"><span class="popup-check"><Icon name="check" size={14} /></span>{qualityName(videoEl?.videoHeight ?? 0, videoEl?.videoWidth)}<span class="popup-sub">{videoResolution}</span></p>
 							{/if}
-							{#if debugInfo}
+							{#if shownDebugInfo}
 								<hr class="popup-divider" />
 								<p class="popup-label">Stream info
-									<button type="button" class="copy-debug-btn" onclick={() => infoCopier.copy(debugInfo)}>{infoCopier.done ? 'Copied' : 'Copy'}</button>
+									<button type="button" class="copy-debug-btn" onclick={() => infoCopier.copy(shownDebugInfo)}>{infoCopier.done ? 'Copied' : 'Copy'}</button>
 								</p>
-								<p class="popup-item popup-info file-name-info" data-no-translate>{debugInfo}</p>
+								<p class="popup-item popup-info file-name-info" data-no-translate>{shownDebugInfo}</p>
 							{/if}
 							{#if activeFile}
 								<hr class="popup-divider" />
@@ -11431,10 +11691,10 @@ async function togglePiP() {
 			{:else if replayMode}
 				<button type="button" class="btn" onclick={() => startReplay(null)}>Try again</button>
 			{/if}
-			{#if debugInfo}
+			{#if shownDebugInfo}
 				<details class="debug-details">
 					<summary>Details</summary>
-					<pre class="debug-pre">{debugInfo}</pre>
+					<pre class="debug-pre">{shownDebugInfo}</pre>
 				</details>
 			{/if}
 		</div>
@@ -11842,7 +12102,7 @@ async function togglePiP() {
 	/* --------------------------------------------------------- popups (settings / captions) */
 	/* No background blur over the video anywhere here: on a Mac it stopped menus redrawing while
 	   subtitles changed underneath (they vanished until the mouse went over them). Own layer too. */
-	.popup { transform: translateZ(0); position: absolute; bottom: 60px; right: 16px; background: rgba(18, 18, 18, 0.96); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 8px 0; min-width: 190px; max-width: min(420px, 50vw); max-height: 400px; overflow-y: auto; z-index: 20; }
+	.popup { transform: translateZ(0); position: absolute; bottom: 60px; right: 16px; background: rgba(18, 18, 18, 0.96); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 8px 0; min-width: 190px; max-width: min(420px, calc(100vw - 16px)); max-height: 400px; max-height: min(400px, calc(100dvh - 180px)); overflow-y: auto; z-index: 20; }
 	.popup-label { display: flex; align-items: center; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.4); margin: 0; padding: 8px 16px 4px; }
 	.checking-label { gap: 7px; }
 	.spin-inline { display: inline-block; width: 10px; height: 10px; border: 1.5px solid rgba(255,255,255,0.4); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
@@ -11935,6 +12195,7 @@ async function togglePiP() {
 
 	/* A rotated phone: the same one-line top bar, so it never stacks over the controls or list. */
 	@media (pointer: coarse) and (max-height: 600px) {
+		.popup:not(.popup-files) { max-height: min(400px, calc(100dvh - 150px)); }
 		.player-bar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: 5px; padding: 5px 8px 10px; }
 		.player-bar::-webkit-scrollbar { display: none; }
 		.player-title { flex: 1 1 80px; font-size: 0.84rem; }
@@ -11953,6 +12214,7 @@ async function togglePiP() {
 	}
 
 	@media (max-width: 560px) {
+		.popup:not(.popup-files) { max-width: calc(100vw - 16px); max-height: min(400px, calc(100dvh - 150px)); }
 		.player-title { order: 0; width: auto; flex: 1 1 70px; font-size: 0.84rem; }
 		.add-btn { margin-left: 0; flex: 0 0 auto; text-align: center; }
 		.player-body { flex-direction: column; }

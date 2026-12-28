@@ -1,4 +1,4 @@
-import { listCategories, listEntries, countsByCategory, completedCount, completedByCategory, recentlyWatchedPosters, sharedCatalogCount, listSharedCatalogs } from '$lib/server/db/queries';
+import { listCategories, listEntries, countsByCategory, completedByCategory as completedByCategoryCounts, recentlyWatchedPosters, sharedCatalogCount, listSharedCatalogs } from '$lib/server/db/queries';
 import { libraryTitles } from '$lib/server/db/people';
 import { friendsSnapshot, onlineConnected } from '$lib/server/online';
 import { countNotes } from '$lib/server/db/notes';
@@ -14,6 +14,8 @@ import type { EntryCard } from '$lib/server/db/types';
 import { savedView } from '$lib/server/libraryView';
 import { wrappedOffer } from '$lib/server/wrapped';
 import { hiddenTokensFor } from '$lib/server/online';
+import { hiddenCategoryIds, visibleCategories, visibleCounts } from '$lib/server/contentVisibility';
+import { visibleFriendActivity, visibleWatching } from '$lib/server/friendVisibility';
 import type { PageServerLoad } from './$types';
 
 /**
@@ -106,13 +108,19 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 
 	const sort = SORTS.find((s) => s.value === sortKey) ?? SORTS[0];
 
-	const categories = listCategories();
+	const settings = readSettings();
+	const hideManga = settings.hideManga === '1';
+	const hideAnime = settings.hideAnime === '1';
+	const allCategories = listCategories();
+	const categories = visibleCategories(allCategories, hideAnime);
+	const hiddenIds = hiddenCategoryIds(allCategories, hideAnime);
 	const activeCategory = categories.find((c) => c.slug === cat);
+	if ((cat === 'manga' && hideManga) || (cat === 'anime' && hideAnime)) redirect(303, '/?library=1');
 	// Wrapped's card is Home's: here only for someone who opens on the library instead.
-	const wrapped = readSettings().openOn === 'library' && !cat && !q ? wrappedOffer() : null;
+	const wrapped = readSettings().openOn === 'library' && !cat && !q ? await wrappedOffer() : null;
 
-	const allManga = await mangaLibraryEntries();
-	const mangaItems = (cat === '' || cat === 'manga') && !tagIds.length
+	const allManga = hideManga ? [] : await mangaLibraryEntries();
+	const mangaItems = !hideManga && (cat === '' || cat === 'manga') && !tagIds.length
 		? allManga.filter((m) =>
 			nameMatches(m.title, q) &&
 			(!status || m.status === status) &&
@@ -122,7 +130,7 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		: [];
 
 	// Caught-up shows carry their next episode's air date (their card's countdown).
-	const dbEntries = cat === 'friends' || cat === 'manga' ? [] : withNextAir(listEntries({
+	const listedEntries = cat === 'friends' || cat === 'manga' ? [] : listEntries({
 		search: q,
 		categoryId: activeCategory?.id ?? null,
 		status,
@@ -131,7 +139,9 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		yearTo,
 		sortColumn: sort.column,
 		sortDir: sort.dir
-	}));
+	});
+	// (listEntries cards carry categoryId/categoryName, not a slug: filter by the anime category id.)
+	const dbEntries = withNextAir(hideAnime ? listedEntries.filter((entry) => !hiddenIds.has(entry.categoryId)) : listedEntries);
 	// (On the Manga tab, a sort manga have nothing for leaves them as they come: last read first.)
 	const sorted = cat === 'manga' && !mangaItems.some((m) => m[SORT_FIELD[sort.column]] != null)
 		? mangaItems
@@ -141,11 +151,38 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		? sorted.map((card) => ({ card, rank: nameRank(card.title, q) })).sort((a, b) => a.rank - b.rank).map(({ card }) => card)
 		: sorted;
 
-	const countByCategory = countsByCategory();
-	const total = Object.values(countByCategory).reduce((sum, n) => sum + n, 0);
+	const countByCategory = visibleCounts(countsByCategory(), hiddenIds);
+	const total = categories.reduce((sum, category) => sum + (countByCategory[category.id] ?? 0), 0);
+	const completedByCategory = visibleCounts(completedByCategoryCounts(), hiddenIds);
+	const completed = categories.reduce((sum, category) => sum + (completedByCategory[category.id] ?? 0), 0);
 	const mangaPosters = allManga.map((m) => m.posterUrl).filter((u): u is string => Boolean(u)).slice(0, 3);
 	const mangaCompleted = allManga.filter((m) => m.status === 'completed').length;
-	const basePosters = recentlyWatchedPosters();
+	const basePosters = recentlyWatchedPosters(hiddenIds);
+	let friendsStart = null;
+	if (cat === 'friends') {
+		const snapshot = friendsSnapshot(currentProfile());
+		let activity = snapshot.activity;
+		if ((hideManga || hideAnime) && activity) {
+			activity = await visibleFriendActivity(activity as { friends?: unknown }, { hideManga, hideAnime });
+		}
+		// The kept answer can be old: hide manga/anime "watching now" before the page is drawn, too.
+		let friends = snapshot.friends;
+		if ((hideManga || hideAnime) && friends && Array.isArray((friends as { friends?: unknown }).friends)) {
+			const keptFriends = (friends as { friends: { watching?: Parameters<typeof visibleWatching>[0] }[] }).friends;
+			const shown = await Promise.all(keptFriends.map(async (friend) => friend.watching
+				? { ...friend, watching: await visibleWatching(friend.watching, { hideManga, hideAnime }) }
+				: friend));
+			friends = { ...(friends as object), friends: shown };
+		}
+		friendsStart = {
+			online: onlineConnected(),
+			friends,
+			activity,
+			files: listSharedCatalogs(),
+			feedSize: settings.friendsFeedSize ?? 'large',
+			feedPeople: (settings.friendsFeedPeople ?? '').split(',').filter(Boolean)
+		};
+	}
 
 	return {
 		wrapped,
@@ -153,9 +190,9 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		categories,
 		countByCategory,
 		total,
-		completed: completedCount(),
+		completed,
 		hiddenTokens: hiddenTokensFor(currentProfile()),
-		completedByCategory: completedByCategory(),
+		completedByCategory,
 		mangaStats: { total: allManga.length, completed: mangaCompleted, posters: mangaPosters },
 		// The last few watched posters behind each stat tile (src/lib/LibraryHeader.svelte).
 		tilePosters: basePosters,
@@ -172,9 +209,9 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		rememberView: remember,
 		friendCount: sharedCatalogCount(),
 		/** Your own titles, which the Friends tab marks in a friend's file. */
-		myTitles: cat === 'friends' ? libraryTitles().map(({ id, title, year, source, sourceId, categorySlug, status }) => ({ id, title, year, source, sourceId, categorySlug, status })) : [],
+		myTitles: cat === 'friends' ? libraryTitles().filter((one) => !(hideAnime && one.categorySlug === 'anime')).map(({ id, title, year, source, sourceId, categorySlug, status }) => ({ id, title, year, source, sourceId, categorySlug, status })) : [],
 		// The Friends tab shows straight away: friends' files from here, and the last answers about
 		// friends online (asked again by the page). Read only; nothing is asked of the meeting point here.
-		friendsStart: cat === 'friends' ? { online: onlineConnected(), ...friendsSnapshot(currentProfile()), files: listSharedCatalogs(), feedSize: readSettings().friendsFeedSize ?? 'medium', feedPeople: (readSettings().friendsFeedPeople ?? '').split(',').filter(Boolean) } : null
+		friendsStart
 	};
 };

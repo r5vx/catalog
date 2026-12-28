@@ -1,6 +1,7 @@
 import { db } from './db';
 import { currentProfile } from './profile';
 import { mangaChapterLabel, mangaHref, mangaTitleKey, readToTheEnd, type MangaSource } from '../manga';
+import { WATCHED_SQL } from '../constants';
 import { mangaCopyLookups, mangaCover } from './mangaCatalog';
 import { catalogMangaCover, mangaDexCover } from './mangaIdentity';
 import { mangaDetailsSoon } from './mangaMetadata';
@@ -258,6 +259,22 @@ export function mangaInLibraryKeys(): Set<string> {
 		} catch {}
 	}
 	return keys;
+}
+
+/** Manga marked finished (Completed, Caught up): their title keys and AniList numbers, for hiding read manga. */
+export function mangaReadKeys(): { names: Set<string>; ids: Set<number> } {
+	const rows = db
+		.prepare(`SELECT series, metadata FROM manga_added WHERE profile=? AND status IN ${WATCHED_SQL}`)
+		.all(currentProfile()) as { series: string; metadata: number | null }[];
+	const names = new Set<string>();
+	const ids = new Set<number>();
+	for (const row of rows) {
+		try {
+			names.add((JSON.parse(row.series) as [string])[0]);
+		} catch {}
+		if (row.metadata !== null) ids.add(row.metadata);
+	}
+	return { names, ids };
 }
 
 /** For marking a manga that's in the library where it's listed elsewhere: their names (mangaTitleKey) and AniList numbers. */

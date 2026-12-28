@@ -18,6 +18,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 	/// Catalog couldn't be reached, so its no-connection page (kept on the phone) is showing.
 	private var showingOffline = false
 	private var keptOfflinePage = false
+	/// A load that has neither finished nor failed (Tailscale still coming up, Catalog restarting).
+	private var catalogWatchdog: DispatchWorkItem?
+	/// Automatic tries after a blank or failed answer, before the no-connection page is shown.
+	private var catalogRetries = 0
 
 	private var catalogColor: UIColor = Look.surface
 	private var youtubeColor: UIColor = .systemBackground
@@ -85,9 +89,79 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
 	private func loadCatalog() {
 		guard let address = Store.address else { return }
+		catalogWatchdog?.cancel()
+		catalogRetries = 0
 		catalogFailed = false
 		hideNotice()
 		catalog.load(URLRequest(url: address))
+		watchCatalog()
+	}
+
+	/// A white page or a load that never ends is retried, then shown as the no-connection page.
+	/// (Tailscale Serve answers a blank 502 while Catalog is starting; a weak Tailscale link can
+	/// leave a request hanging. Both used to leave the app on a white screen until it was reopened.)
+	private func watchCatalog() {
+		catalogWatchdog?.cancel()
+		let task = DispatchWorkItem { [weak self] in
+			guard let self = self, !self.youtubeShowing, !self.showingOffline else { return }
+			if self.catalog.isLoading {
+				self.recoverCatalog()
+				return
+			}
+			self.catalogLooksBlank { [weak self] blank in
+				if blank { self?.recoverCatalog() }
+			}
+		}
+		catalogWatchdog = task
+		DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: task)
+	}
+
+	private func stopWatchingCatalog() {
+		catalogWatchdog?.cancel()
+		catalogWatchdog = nil
+	}
+
+	private func catalogLooksBlank(_ done: @escaping (Bool) -> Void) {
+		catalog.evaluateJavaScript("(function () { var b = document.body; return !b || !b.innerText || !b.innerText.trim(); })()") { value, _ in
+			let blank = (value as? Bool) ?? ((value as? Int) == 1)
+			done(blank)
+		}
+	}
+
+	private func recoverCatalog() {
+		stopWatchingCatalog()
+		guard !youtubeShowing, let address = Store.address else { return }
+		catalogRetries += 1
+		if catalogRetries <= 2 {
+			let pause: TimeInterval = catalogRetries == 1 ? 1.5 : 4
+			showingOffline = false
+			catalogFailed = false
+			DispatchQueue.main.asyncAfter(deadline: .now() + pause) { [weak self] in
+				guard let self = self, !self.youtubeShowing else { return }
+				self.catalog.load(URLRequest(url: address))
+				self.watchCatalog()
+			}
+			return
+		}
+		catalogRetries = 0
+		if let page = Store.offlinePage, let home = Store.home(of: address) {
+			showingOffline = true
+			hideNotice()
+			catalog.loadSimulatedRequest(URLRequest(url: home.appendingPathComponent("offline.html")), responseHTML: page)
+		} else {
+			showingOffline = false
+			showCatalogNotice(address)
+		}
+	}
+
+	private func showCatalogNotice(_ address: URL) {
+		showNotice(
+			"Couldn't reach Catalog at \(address.absoluteString).\n\nIs Catalog open on the computer, and is this phone on the same Wi-Fi, or is Tailscale on?",
+			retry: { [weak self] in self?.loadCatalog() },
+			otherTitle: "Another address",
+			other: { [weak self] in self?.showSetup(first: false) },
+			youtubeToo: true
+		)
 	}
 
 	/// The first-time screen (and "Connect to another computer" from Settings → Phones).
@@ -161,14 +235,31 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 	@objc private func cameBack() {
 		matchColor(of: catalog)
 		if let youtube = youtube { matchColor(of: youtube) }
-		guard showingOffline, let address = Store.address else { return }
-		// (Not while a kept video is open: going back to Catalog would stop it.)
-		catalog.evaluateJavaScript("document.querySelector('.player.open') ? 1 : 0") { [weak self] value, _ in
-			if (value as? Int) == 1 { return }
-			Store.check(address) { reachable in
-				guard let self = self, reachable, self.showingOffline else { return }
+		guard !youtubeShowing else { return }
+		// Back from the Tailscale app or another screen: if Catalog wasn't reachable before, try as
+		// soon as it is now (the notice and the no-connection page both go straight to the page again).
+		if notice != nil, let address = Store.address {
+			Store.check(address) { [weak self] reachable in
+				guard let self = self, reachable, self.notice != nil, !self.youtubeShowing else { return }
 				self.loadCatalog()
 			}
+			return
+		}
+		if showingOffline, let address = Store.address {
+			// (Not while a kept video is open: going back to Catalog would stop it.)
+			catalog.evaluateJavaScript("document.querySelector('.player.open') ? 1 : 0") { [weak self] value, _ in
+				if (value as? Int) == 1 { return }
+				Store.check(address) { reachable in
+					guard let self = self, reachable, self.showingOffline else { return }
+					self.loadCatalog()
+				}
+			}
+			return
+		}
+		// A blank page left over from a failed start: load it again instead of waiting for a restart.
+		catalogLooksBlank { [weak self] blank in
+			guard let self = self, blank, !self.youtubeShowing, self.notice == nil, !self.showingOffline else { return }
+			self.loadCatalog()
 		}
 	}
 
@@ -222,10 +313,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 		if problem.domain == NSURLErrorDomain && problem.code == NSURLErrorCancelled { return }
 		if problem.domain == "WebKitErrorDomain" && problem.code == 102 { return }
 		if web === catalog {
+			stopWatchingCatalog()
 			if youtubeShowing {
 				catalogFailed = true
 				return
 			}
+			catalogRetries = 0
 			if let page = Store.offlinePage, let address = Store.address, let home = Store.home(of: address) {
 				showingOffline = true
 				hideNotice()
@@ -234,14 +327,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 				catalog.loadSimulatedRequest(URLRequest(url: home.appendingPathComponent("offline.html")), responseHTML: page)
 				return
 			}
-			let place = Store.address?.absoluteString ?? "the computer"
-			showNotice(
-				"Couldn't reach Catalog at \(place).\n\nIs Catalog open on the computer, and is this phone on the same Wi-Fi, or is Tailscale on?",
-				retry: { [weak self] in self?.loadCatalog() },
-				otherTitle: "Another address",
-				other: { [weak self] in self?.showSetup(first: false) },
-				youtubeToo: true
-			)
+			showingOffline = false
+			showCatalogNotice(Store.address ?? URL(string: "http://127.0.0.1")!)
 		} else if youtubeShowing {
 			showNotice(
 				"YouTube couldn't be reached.",
@@ -333,6 +420,18 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 		if kind.hasPrefix("attachment") || !navigationResponse.canShowMIMEType {
 			Store.note("download asked by an answer: \(navigationResponse.response.url?.path ?? "?")")
 			return .download
+		}
+		// Tailscale Serve answers its own blank 502/503 while Catalog is starting or restarting, and
+		// a plain-text 404 when its Serve address isn't set up: neither is a page of Catalog's.
+		if let answer = answer {
+			// Catalog's own error pages are HTML (and worth showing); Tailscale's proxy errors are blank/plain.
+			let html = (answer.mimeType ?? "").lowercased().hasPrefix("text/html")
+			let plainNotFound = answer.statusCode == 404 && (answer.mimeType ?? "").lowercased().hasPrefix("text/plain")
+			if (answer.statusCode >= 500 && !html) || plainNotFound {
+				Store.note("Catalog answered \(answer.statusCode) for \(answer.url?.path ?? "?")")
+				DispatchQueue.main.async { [weak self] in self?.recoverCatalog() }
+				return .cancel
+			}
 		}
 		return .allow
 	}
@@ -468,19 +567,39 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 	}
 
 	func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-		if webView === catalog || youtubeShowing { hideNotice() }
-		matchColor(of: webView)
-		if webView === catalog && webView.url?.path != "/offline.html" {
+		if webView === catalog {
+			stopWatchingCatalog()
+			if webView.url?.path == "/offline.html" {
+				matchColor(of: webView)
+				return
+			}
 			// Catalog itself answered: a fresh copy of its no-connection page, once each time the app opens.
 			showingOffline = false
+			hideNotice()
+			matchColor(of: webView)
 			if !keptOfflinePage, let address = Store.address {
 				keptOfflinePage = true
 				Store.keepOfflinePage(from: address)
 			}
+			catalogLooksBlank { [weak self] blank in
+				guard let self = self, !self.youtubeShowing, !self.showingOffline else { return }
+				if blank {
+					self.recoverCatalog()
+				} else {
+					self.catalogRetries = 0
+				}
+			}
+			return
 		}
+		if youtubeShowing { hideNotice() }
+		matchColor(of: webView)
 	}
 
 	func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+		couldNotLoad(webView, error)
+	}
+
+	func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
 		couldNotLoad(webView, error)
 	}
 

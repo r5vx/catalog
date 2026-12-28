@@ -79,7 +79,7 @@ const paid = (file: MovieCopy) => /^(debrid|addon):/.test(file.shareKey ?? '');
 
 /** Never picked for being sharp: not checked yet, subtitles in the picture, a cinema recording, 4K made smaller, YouTube, a torrent, or a site that may ask for a check. */
 const passedOver = (file: MovieCopy) =>
-	Boolean(file.pendingLink || file.burnedIn) || !playableHere(file) || isFourK(file) || isCinemaRecording(file.name) || youtubeCopy(file) || file.source === 'AllAnime' || file.source === 'Nyaa';
+	Boolean(file.pendingLink || file.burnedIn || file.lastResort || file.part) || !playableHere(file) || isFourK(file) || isCinemaRecording(file.name) || youtubeCopy(file) || file.source === 'AllAnime' || file.source === 'Nyaa';
 
 /** A copy's measured Mbps: 0 when it's 720p or less (never better for its Mbps), null when it isn't known. `unsaid`: the height to go by when neither its video nor its source says. */
 function rateOf(file: MovieCopy, samples: Samples, unsaid = 0): number | null {

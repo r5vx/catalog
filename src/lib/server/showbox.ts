@@ -1,12 +1,12 @@
 import { febboxListing, FebboxRefused } from './febboxList';
 export { FebboxRefused };
-import { sourceFetch, hurryRead } from './siteRefusals';
+import { sourceFetch, hurryRead, refusedLately } from './siteRefusals';
 import { electronFetch, electronGetVideoUrl } from './electron-fetch';
 import { withoutQualifier } from './metadata/types';
 import { expandedSeriesName } from '../release';
 import { onFebboxAccountChange } from './settings';
 import { accountsToUse, noteHeldBack, type FebboxAccount } from './febboxAccounts';
-import { isImaxCopy, movieCut } from '../watch';
+import { isHevcName, isImaxCopy, movieCut } from '../watch';
 import { febboxLinkEnds, keepShowboxPlaylist } from './showboxKept';
 
 // (showbox.media sends everything to www. since 2026-12; the search box's POST lost its words
@@ -22,9 +22,14 @@ const BASE = 'https://www.showbox.media';
 const searchKept = new Map<string, { results: ShowboxResult[]; at: number }>();
 const slugKept = new Map<string, number>();
 const linkKept = new Map<string, { link: string; at: number }>();
-const searchAsking = new Map<string, Promise<ShowboxResult[]>>();
-const slugAsking = new Map<string, Promise<number>>();
-const linkAsking = new Map<string, Promise<string | null>>();
+/** One lookup's share of whether Showbox stayed silent (rather than answered "nothing"). */
+export type ShowboxAsk = { silent: boolean };
+/** A shared lookup's watchers and whether it has stayed silent at any point, so late joiners hear of it too. */
+type Asked = { watchers: Set<ShowboxAsk>; silent: boolean };
+type Shared<T> = Asked & { work: Promise<T> };
+const searchAsking = new Map<string, Shared<ShowboxResult[]>>();
+const slugAsking = new Map<string, Shared<number>>();
+const linkAsking = new Map<string, Shared<string | null>>();
 const SEARCH_KEEP = 15 * 60_000;
 const LINK_KEEP = 24 * 60 * 60_000;
 
@@ -101,7 +106,21 @@ export interface ShowboxResult {
 	slug?: string;
 }
 
-async function rawSearch(keyword: string): Promise<ShowboxResult[]> {
+/**
+ * When Showbox doesn't answer (nothing in time, or an error of its own): finding nothing then doesn't mean it hasn't
+ * got the title. (Its security check is another matter: siteRefusals.ts.) Marked on the lookup's own watchers, so
+ * another title's Showbox failure at the same moment isn't mistaken for this one's.
+ */
+const silent = (answer: Response) =>
+	answer.headers.get('x-catalog-busy') === '1' ||
+	(answer.status >= 500 && (answer.status !== 503 || !refusedLately('Showbox')));
+const markSilent = (asked?: Asked) => {
+	if (!asked) return;
+	asked.silent = true;
+	for (const one of asked.watchers) one.silent = true;
+};
+
+async function rawSearch(keyword: string, asked?: Asked): Promise<ShowboxResult[]> {
 	try {
 		// (Through the desktop app's session once the site refuses and its check was passed by hand: siteRefusals.ts.)
 		const resp = await sourceFetch('Showbox', `${BASE}/search/autocomplate2`, {
@@ -110,6 +129,7 @@ async function rawSearch(keyword: string): Promise<ShowboxResult[]> {
 			body: `keyword=${encodeURIComponent(keyword)}`
 		});
 
+		if (silent(resp)) markSilent(asked);
 		if (!resp.ok) return [];
 
 		const html = await resp.text();
@@ -143,11 +163,12 @@ async function rawSearch(keyword: string): Promise<ShowboxResult[]> {
 
 		return results;
 	} catch {
+		markSilent(asked);
 		return [];
 	}
 }
 
-async function rawSearchPage(keyword: string): Promise<ShowboxResult[]> {
+async function rawSearchPage(keyword: string, asked?: Asked): Promise<ShowboxResult[]> {
 	try {
 		const resp = await sourceFetch('Showbox', `${BASE}/search?keyword=${encodeURIComponent(keyword)}`, {
 			headers: {
@@ -156,6 +177,7 @@ async function rawSearchPage(keyword: string): Promise<ShowboxResult[]> {
 				Accept: 'text/html'
 			}
 		});
+		if (silent(resp)) markSilent(asked);
 		if (!resp.ok) return [];
 
 		const html = await resp.text();
@@ -189,31 +211,42 @@ async function rawSearchPage(keyword: string): Promise<ShowboxResult[]> {
 
 		return results;
 	} catch {
+		markSilent(asked);
 		return [];
 	}
 }
 
-export async function resolveSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
+export async function resolveSlugId(slug: string, type: 'movie' | 'tv', watcher?: ShowboxAsk): Promise<number> {
 	const key = `${type}/${slug}`;
 	const kept = slugKept.get(key);
 	if (kept) return kept;
-	return shared(slugAsking, key, async () => {
-		const id = await askSlugId(slug, type);
+	return shared(slugAsking, key, async (asked) => {
+		const id = await askSlugId(slug, type, asked);
 		if (id) slugKept.set(key, id);
 		return id;
-	});
+	}, watcher);
 }
 
 /** A lookup already under way for the same thing (the title page's read-ahead, then Watch) is joined. */
-function shared<T>(asking: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> {
-	const already = asking.get(key);
-	if (already) return already;
-	const work = ask().finally(() => asking.delete(key));
-	asking.set(key, work);
-	return work;
+function shared<T>(asking: Map<string, Shared<T>>, key: string, ask: (asked: Asked) => Promise<T>, watcher?: ShowboxAsk): Promise<T> {
+	let entry = asking.get(key);
+	if (!entry) {
+		const watchers = new Set<ShowboxAsk>();
+		if (watcher) watchers.add(watcher);
+		const created = { watchers, silent: false } as Shared<T>;
+		entry = created;
+		asking.set(key, created);
+		created.work = ask(created).finally(() => {
+			if (asking.get(key) === created) asking.delete(key);
+		});
+	} else if (watcher) {
+		entry.watchers.add(watcher);
+		if (entry.silent) watcher.silent = true;
+	}
+	return entry.work;
 }
 
-async function askSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
+async function askSlugId(slug: string, type: 'movie' | 'tv', asked?: Asked): Promise<number> {
 	try {
 		const resp = await sourceFetch('Showbox', `${BASE}/${type}/${slug}`, {
 			headers: {
@@ -222,6 +255,7 @@ async function askSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
 				Accept: 'text/html'
 			}
 		});
+		if (silent(resp)) markSilent(asked);
 		if (!resp.ok) return 0;
 
 		const html = await resp.text();
@@ -233,6 +267,7 @@ async function askSlugId(slug: string, type: 'movie' | 'tv'): Promise<number> {
 
 		return 0;
 	} catch {
+		markSilent(asked);
 		return 0;
 	}
 }
@@ -254,19 +289,19 @@ export function hurryShowboxSearch(query: string): void {
 	hurryRead(`${BASE}/search?keyword=${encodeURIComponent(withoutQualifier(query))}`);
 }
 
-export async function searchShowbox(query: string): Promise<ShowboxResult[]> {
+export async function searchShowbox(query: string, watcher?: ShowboxAsk): Promise<ShowboxResult[]> {
 	const key = withoutQualifier(query).toLowerCase();
 	const kept = searchKept.get(key);
 	if (kept && Date.now() - kept.at < SEARCH_KEEP) return kept.results.map((r) => ({ ...r }));
-	const results = await shared(searchAsking, key, async () => {
-		const found = await askShowbox(query);
+	const results = await shared(searchAsking, key, async (asked) => {
+		const found = await askShowbox(query, asked);
 		if (found.length) searchKept.set(key, { results: found.map((r) => ({ ...r })), at: Date.now() });
 		return found;
-	});
+	}, watcher);
 	return results.map((r) => ({ ...r }));
 }
 
-async function askShowbox(query: string): Promise<ShowboxResult[]> {
+async function askShowbox(query: string, asked?: Asked): Promise<ShowboxResult[]> {
 	query = withoutQualifier(query);
 	const seenTitles = new Set<string>();
 	const merged: ShowboxResult[] = [];
@@ -280,8 +315,8 @@ async function askShowbox(query: string): Promise<ShowboxResult[]> {
 	};
 
 	const [autocomplete, page] = await Promise.all([
-		rawSearch(query),
-		rawSearchPage(query)
+		rawSearch(query, asked),
+		rawSearchPage(query, asked)
 	]);
 	addResults(autocomplete);
 	addResults(page);
@@ -304,7 +339,7 @@ async function askShowbox(query: string): Promise<ShowboxResult[]> {
 		tries.push(words.slice(0, 2).join(' '));
 		if (words.length > 2) tries.push(words.slice(-2).join(' '));
 	}
-	const answers = await Promise.all(tries.map(rawSearch));
+	const answers = await Promise.all(tries.map((one) => rawSearch(one, asked)));
 	for (const answer of answers) {
 		addResults(answer);
 		if (merged.length > 0) return sortByRelevance(merged, query);
@@ -317,22 +352,24 @@ function sortByRelevance(results: ShowboxResult[], query: string): ShowboxResult
 	return results.sort((a, b) => searchRelevance(b.title, query) - searchRelevance(a.title, query));
 }
 
-export async function getFebboxLink(id: number, type: 'movie' | 'tv'): Promise<string | null> {
+export async function getFebboxLink(id: number, type: 'movie' | 'tv', watcher?: ShowboxAsk): Promise<string | null> {
 	const typeNum = type === 'movie' ? 1 : 2;
 	const kept = linkKept.get(`${type}/${id}`);
 	if (kept && Date.now() - kept.at < LINK_KEEP) return kept.link;
-	return shared(linkAsking, `${type}/${id}`, () => askFebboxLink(id, type, typeNum));
+	return shared(linkAsking, `${type}/${id}`, (asked) => askFebboxLink(id, type, typeNum, asked), watcher);
 }
 
-async function askFebboxLink(id: number, type: 'movie' | 'tv', typeNum: number): Promise<string | null> {
+async function askFebboxLink(id: number, type: 'movie' | 'tv', typeNum: number, asked?: Asked): Promise<string | null> {
 	try {
 		const response = await sourceFetch('Showbox', `${BASE}/index/share_link?id=${id}&type=${typeNum}`);
+		if (silent(response)) markSilent(asked);
 		if (!response.ok) return null;
 		const text = await response.text();
 		const link = shareLinkIn(text);
 		if (link) linkKept.set(`${type}/${id}`, { link, at: Date.now() });
 		return link;
 	} catch {
+		markSilent(asked);
 		return null;
 	}
 }
@@ -405,6 +442,8 @@ export interface FileOption {
 	audio?: string;
 	/** Listed by ID, still waiting for a provider answer on this title. */
 	pendingLink?: boolean;
+	/** An upload that plays when nothing else is left (uploadsLast()). */
+	lastResort?: boolean;
 	/** A candidate track to verify before it appears in Sources. */
 	unverifiedAudio?: boolean;
 	/** The language of a copy in the film's usual sound (no dub, so no `audio`), when the source says. Only for the player's list. */
@@ -415,6 +454,8 @@ export interface FileOption {
 	burnedIn?: boolean;
 	/** HEVC video, which not every TV or computer can play: skipped where it can't. */
 	hevc?: boolean;
+	/** One part of a film told in parts (Memories' 1..3 on the anime sites); absent for a whole-film copy. */
+	part?: number;
 }
 
 export interface EpisodeInfo {
@@ -518,7 +559,7 @@ export async function listEpisodes(
 			const key = `${seasonNum}-${ep}`;
 
 			const list = epFiles.get(key) ?? [];
-			list.push({ fid: file.fid, quality, name: file.name, size: file.size });
+			list.push({ fid: file.fid, quality, name: file.name, size: file.size, ...(isHevcName(file.name) ? { hevc: true } : {}) });
 			epFiles.set(key, list);
 		}
 
@@ -559,7 +600,8 @@ export async function listMovieFiles(shareUrl: string): Promise<FileOption[]> {
 			fid: f.fid,
 			quality: f.name.match(QUALITY_PATTERN)?.[1] ?? '',
 			name: f.name,
-			size: f.size
+			size: f.size,
+			...(isHevcName(f.name) ? { hevc: true } : {})
 		}))
 		.sort((a, b) => Number(isImaxCopy(b)) - Number(isImaxCopy(a)) || compareShowboxFiles(a, b));
 }

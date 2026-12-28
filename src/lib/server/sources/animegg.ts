@@ -268,18 +268,21 @@ async function episodeKinds(slug: string, episode: number): Promise<EpisodeKinds
 	return work;
 }
 
-function filesFor(slug: string, episode: number, sub: boolean, dub: boolean): FileOption[] {
+function filesFor(slug: string, episode: number, sub: boolean, dub: boolean, parts = 1): FileOption[] {
 	const files: FileOption[] = [];
+	const multi = parts > 1 ? { part: episode } : {};
 	if (sub) {
 		files.push({
 			fid: -62, source: 'Animegg', audio: 'Japanese', quality: 'HD', size: '',
-			name: 'Animegg · Japanese audio', shareKey: `animegg:series:${slug}:${episode}:sub`
+			name: parts > 1 ? `Animegg · Part ${episode} · Japanese audio` : 'Animegg · Japanese audio',
+			shareKey: `animegg:series:${slug}:${episode}:sub`, ...multi
 		});
 	}
 	if (dub) {
 		files.push({
 			fid: -63, source: 'Animegg', audio: 'English', quality: 'HD', size: '',
-			name: 'Animegg · English audio', shareKey: `animegg:series:${slug}:${episode}:dub`
+			name: parts > 1 ? `Animegg · Part ${episode} · English audio` : 'Animegg · English audio',
+			shareKey: `animegg:series:${slug}:${episode}:dub`, ...multi
 		});
 	}
 	return files;
@@ -395,12 +398,18 @@ export async function animeggFilm(title: string, year = ''): Promise<FileOption[
 	const entry = matches.find((one) => !/\bdub\b/i.test(one.title)) ?? matches[0];
 	const episodes = await seriesEpisodes(entry.slug);
 	if (!episodes?.length) return [];
-	const episode = episodes.find((ep) => ep.number === 1) ?? episodes[0];
-	const kinds = await episodeKinds(entry.slug, episode.number);
-	if (kinds && !kinds.available) return [];
+	// A film told in parts (Memories: 3 segments, 3 episodes): each part is its own copy.
+	const numbered = episodes.filter((ep) => ep.number > 0).sort((a, b) => a.number - b.number);
+	const list = numbered.length > 1 ? numbered : [episodes.find((ep) => ep.number === 1) ?? episodes[0]];
+	const files: FileOption[] = [];
+	for (const episode of list) {
+		const kinds = await episodeKinds(entry.slug, episode.number);
+		if (kinds && !kinds.available) continue;
+		files.push(...(kinds
+			? filesFor(entry.slug, episode.number, kinds.sub, kinds.dub, list.length)
+			: filesFor(entry.slug, episode.number, episode.sub, episode.dub, list.length)));
+	}
 	// (A year on the search entry isn't shown by Animegg; the title match settles the film.)
 	void year;
-	return kinds
-		? filesFor(entry.slug, episode.number, kinds.sub, kinds.dub)
-		: filesFor(entry.slug, episode.number, episode.sub, episode.dub);
+	return files;
 }

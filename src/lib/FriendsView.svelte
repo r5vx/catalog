@@ -6,6 +6,7 @@
 	import { watchTypeOf } from '$lib/watchType';
 	import MoreButton from '$lib/MoreButton.svelte';
 	import { goto, invalidateAll, beforeNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { isWatched, statusLabel, sortBadge } from '$lib/constants';
 	import { onMount, tick, untrack } from 'svelte';
 	import { p } from '$lib/altText';
@@ -56,6 +57,14 @@
 	let friends = $state<Friend[]>(untrack(() => files ?? []));
 	let activeFriend = $state<number | null>(null);
 	let titles = $state<SharedTitle[]>([]);
+	/** Shared titles left after the Hide manga / Hide anime switches. */
+	const visibleTitles = $derived(titles.filter((t) => {
+		const mango = /manga|webtoon|comics/i.test(t.category) || Boolean(t.sourceId?.startsWith('manga:'));
+		const anime = !mango && (/anime/i.test(t.category) || t.source === 'anilist' || Boolean(t.sourceId?.startsWith('anilist:')));
+		if (mango) return !page.data.hideManga;
+		if (anime) return !page.data.hideAnime;
+		return true;
+	}));
 	let loadingFriend = $state(false);
 	let problem = $state('');
 
@@ -154,10 +163,10 @@
 		}
 	}
 
-	const categories = $derived([...new Set(titles.map((t) => t.category))]);
+	const categories = $derived([...new Set(visibleTitles.map((t) => t.category))]);
 
 	const rows = $derived.by(() => {
-		const kept = titles
+		const kept = visibleTitles
 			.map((title) => {
 				const entry = mineOf(title);
 				return { ...title, entry: entry?.id ?? null, seen: isWatched(entry?.status) };
@@ -185,7 +194,7 @@
 		});
 	});
 
-	const overlap = $derived(titles.filter((title) => !onTheirWatchlist(title) && isWatched(mineOf(title)?.status)).length);
+	const overlap = $derived(visibleTitles.filter((title) => !onTheirWatchlist(title) && isWatched(mineOf(title)?.status)).length);
 
 	async function loadFriends() {
 		try {
@@ -300,7 +309,7 @@
 	const active = $derived(friends.find((f) => f.id === activeFriend));
 	/** The day their file was opened here. */
 	const sharedOn = $derived(active ? shortDate(active.importedAt) : '');
-	const clickable = $derived(titles.some((title) => title.source && title.sourceId));
+	const clickable = $derived(visibleTitles.some((title) => title.source && title.sourceId));
 </script>
 
 {#if friends.length === 0 && !activeFriend}
@@ -326,7 +335,7 @@
 					onclick={() => loadFriend(friend.id)}
 				>
 					<span data-no-translate>{friend.name}</span>
-					<span class="friend-count">{friend.titlesCount}</span>
+					<span class="friend-count">{activeFriend === friend.id ? visibleTitles.length : friend.titlesCount}</span>
 				</button>
 			{/each}
 
@@ -358,9 +367,9 @@
 
 	{#if loadingFriend}
 		<p class="muted">Loading…</p>
-	{:else if activeFriend && titles.length > 0}
+	{:else if activeFriend && visibleTitles.length > 0}
 		<p class="muted tabular friend-stats">
-			{titles.length} titles · {overlap} you've also seen · shared {sharedOn}
+			{visibleTitles.length} titles · {overlap} you've also seen · shared {sharedOn}
 		</p>
 		{#if !clickable}
 			<p class="msg" role="status">
@@ -455,6 +464,8 @@
 				{/each}
 			</ul>
 		{/if}
+	{:else if activeFriend && titles.length}
+		<p class="muted">The titles in this catalog are hidden by your settings.</p>
 	{:else if activeFriend}
 		<p class="muted">This catalog is empty.</p>
 	{:else}

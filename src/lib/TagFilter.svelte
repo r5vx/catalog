@@ -104,7 +104,7 @@
 	</button>
 
 	{#if open}
-		<div class="panel">
+		<div class="panel" role="dialog" aria-label="Filter">
 			{#if onyearchange}
 				<div class="year-row">
 					<input
@@ -181,6 +181,8 @@
 				</button>
 			{/if}
 		</div>
+		<!-- (After the panel so dropdownKeys still finds the panel next to its button.) -->
+		<button type="button" class="filter-backdrop" aria-label="Close" tabindex="-1" onclick={() => (open = false)}></button>
 	{/if}
 </div>
 
@@ -208,6 +210,9 @@
 <style>
 	.wrap {
 		position: relative;
+	}
+	.filter-backdrop {
+		display: none;
 	}
 
 	.panel {
@@ -297,6 +302,32 @@
 
 	.arrow.down {
 		transform: none;
+	}
+	@media (max-width: 560px) {
+		.filter-backdrop {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 80;
+			padding: 0;
+			border: 0;
+			background: rgb(0 0 0 / 45%);
+		}
+		.panel {
+			position: fixed;
+			left: 12px;
+			right: 12px;
+			top: auto;
+			bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+			z-index: 81;
+			width: auto;
+			max-width: none;
+			max-height: min(78dvh, calc(100dvh - 24px));
+			overflow-y: auto;
+		}
+		.list {
+			max-height: min(320px, 46dvh);
+		}
 	}
 
 	.row {

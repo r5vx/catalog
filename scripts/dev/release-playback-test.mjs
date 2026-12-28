@@ -549,7 +549,7 @@ globalThis.fetch = async (input) => {
 			linkFor: async () => ({ url: '' }), cantPlay: () => 'failed', showQualityToast() {},
 			setTimeout: fn => (timeout = fn), clearTimeout: () => { timeout = null; },
 			notePlayerEvent() {}, fmt: String, timeNewCopy: () => saved.push('timed'),
-			rememberPick: file => saved.push(file.shareKey)
+			rememberPick: file => saved.push(file.shareKey), videoTitle: 'A show', copyChanges: { of: '', times: 0 }
 		};
 		const { changeToFile, copyReady } = runInNewContext(ts.transpile(handlers, {
 			target: ts.ScriptTarget.ES2022

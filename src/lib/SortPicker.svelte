@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import Caret from '$lib/Caret.svelte';
 	import { dropdownKeys } from '$lib/menuKeys';
@@ -32,6 +33,26 @@
 
 	let open = $state(false);
 	let panel = $state<HTMLDivElement | null>(null);
+	let optionsEl = $state<HTMLDivElement | null>(null);
+	let up = $state(false);
+
+	// Keep the whole list in view: opens upwards near the bottom, with only the room it has.
+	$effect(() => {
+		if (!open) {
+			up = false;
+			return;
+		}
+		void tick().then(() => {
+			if (!open || !optionsEl || !panel) return;
+			up = false;
+			const box = optionsEl.getBoundingClientRect();
+			const button = panel.querySelector('.dropdown-trigger')?.getBoundingClientRect();
+			if (!button) return;
+			if (box.bottom > window.innerHeight - 8 && button.top > Math.min(box.height, window.innerHeight - 24) + 12) up = true;
+			const room = up ? button.top - 14 : window.innerHeight - button.bottom - 14;
+			optionsEl.style.maxHeight = `${Math.max(120, Math.min(window.innerHeight * 0.7, room))}px`;
+		});
+	});
 
 	/** The group holding the current choice starts open. */
 	const currentGroup = $derived(SORTS.find((one) => one.value === value)?.group ?? 'yours');
@@ -68,7 +89,7 @@
 	</button>
 
 	{#if open}
-		<div class="panel">
+		<div class="panel" class:up bind:this={optionsEl}>
 			{#each groups as group (group.key)}
 				{@const showing = isOpen(group.key)}
 				<button
@@ -126,6 +147,10 @@
 		border-radius: var(--radius);
 		box-shadow: var(--shadow);
 		padding: 6px;
+	}
+	.panel.up {
+		top: auto;
+		bottom: calc(100% + 6px);
 	}
 
 	.group {

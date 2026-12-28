@@ -120,7 +120,7 @@ await offlineRun({
 		const wanted = ['Theme', 'Color', 'Background', 'Logo', 'App icon', 'Start page', 'Layout', 'Navigation menu', 'Home', 'Text and shape', 'Ratings', 'Library cards', 'Browse', 'Sorting', 'Reset everything to default'];
 		check('Personalization has all its parts', wanted.every((one) => headings.includes(one)), wanted.filter((one) => !headings.includes(one)));
 		const rows = await page.eval(`[...document.querySelectorAll('.panel .setting .title')].map((h) => h.textContent.trim())`);
-		const settings = ['Slideshow', 'Slideshow size', 'Custom image titles', 'Sections', 'Text size', 'Corners', 'Poster size', 'Status badges', 'Less movement (no animations or sliding)', 'Rating stars', 'Cards', 'Heading style', 'Allow 18+ content (erotica & adult titles) in Browse.', 'Yours', 'Scores', 'The title itself', 'Themed title bar', 'Title bar color'];
+		const settings = ['Slideshow', 'Slideshow size', 'Custom image titles', 'Sections', 'Text size', 'Corners', 'Poster size', 'Status badges', 'Less movement (no animations or sliding)', 'Rating stars', 'Cards', 'Heading style', 'Allow 18+ content (erotica & adult titles) in Browse.', 'Hide manga everywhere', 'Hide anime everywhere', 'Yours', 'Scores', 'The title itself', 'Themed title bar', 'Title bar color'];
 		check('and all its settings', settings.every((one) => rows.includes(one)), settings.filter((one) => !rows.includes(one)));
 
 		/* ---- dropdowns from the keyboard */

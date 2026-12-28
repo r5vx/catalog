@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Socket } from 'node:net';
-import { AdbConnection, AdbError, newAdbKey, type Step } from './adb';
+import { AdbConnection, AdbError, installSession, newAdbKey, type Step } from './adb';
 import { readSettings, updateSettings } from './settings';
 import { TV_APP_VERSION } from '$lib/tvInstall';
 import { homeAddresses, isHomeAddress } from './rokuInstall';
@@ -174,9 +174,75 @@ function explain(error: unknown): string {
 		if (error.kind === 'unreachable') return "Couldn't reach that TV. Make sure it's on and on the same Wi-Fi as this computer.";
 		if (error.kind === 'not-allowed') return 'The TV didn\'t allow it. Try again and press Allow on the TV (tick "Always allow from this computer" so it won\'t ask again).';
 		if (error.kind === 'tls') return 'This TV only offers wireless debugging with a pairing code, which Catalog can\'t use. Turn on ADB debugging instead.';
+		if (error.kind === 'timeout') return "Couldn't reach that TV. Make sure it's on and on the same Wi-Fi as this computer.";
 		return error.message;
 	}
 	return String((error as Error)?.message ?? error);
+}
+
+/** Tells the wording extractor a shell command is for the TV, not a line the page shows. */
+const diag = (text: string) => text;
+
+/** How long one install command may take on a TV (the app is small; a TV that takes longer has stopped). */
+const INSTALL_MS = 75_000;
+const VERIFIER_KEYS = ['verifier_verify_adb_installs', 'package_verifier_enable'];
+type VerifierSaved = { key: string; was: string }[];
+
+/** Why a TV refused an install, when it named an Android install error; null when it printed no such thing. */
+function failureMessage(said: string): string | null {
+	const why = /\[(INSTALL_[A-Z_]+)/.exec(said)?.[1] ?? '';
+	if (!why) return null;
+	if (why === 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') return 'A different copy of the Catalog app is on that TV. Uninstall it on the TV first, then try again.';
+	return `The TV didn't install it (${why}).`;
+}
+
+/**
+ * Package verification (Google's or Amazon's) can hold an ADB sideload open with no error at all.
+ * Turn it off for this install only, and put back what was there afterwards.
+ */
+async function verifierOff(connection: AdbConnection): Promise<VerifierSaved> {
+	const saved: VerifierSaved = [];
+	for (const key of VERIFIER_KEYS) {
+		try {
+			const was = (await connection.shell(diag(`settings get global ${key}`), 8_000)).trim();
+			saved.push({ key, was });
+			if (was !== '0') await connection.shell(diag(`settings put global ${key} 0`), 8_000);
+		} catch {
+			// (Some TVs don't let the shell change it; the install still gets its turn.)
+		}
+	}
+	return saved;
+}
+
+async function verifierBack(connection: AdbConnection, saved: VerifierSaved): Promise<void> {
+	for (const { key, was } of saved) {
+		try {
+			if (!was || was === 'null') await connection.shell(diag(`settings delete global ${key}`), 6_000);
+			else if (was !== '0') await connection.shell(diag(`settings put global ${key} ${was}`), 6_000);
+		} catch {
+			// (Best effort: the TV may have gone to sleep.)
+		}
+	}
+}
+
+/** Android's API level, for `pm` options that only newer TVs take (0 when it didn't say). */
+async function sdkOf(connection: AdbConnection): Promise<number> {
+	try {
+		return Number((await connection.shell(diag('getprop ro.build.version.sdk'), 8_000)).trim()) || 0;
+	} catch {
+		return 0;
+	}
+}
+
+/** The Catalog app's versionCode on the TV, or null when it isn't there / didn't answer. */
+async function installedVersion(connection: AdbConnection): Promise<number | null> {
+	try {
+		const out = await connection.shell(diag('dumpsys package app.catalog.tv'), 15_000);
+		const found = /versionCode=(\d+)/.exec(out);
+		return found ? Number(found[1]) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Starts installing on one Fire TV; the job's id, to ask how it's going (`installJob`). */
@@ -192,17 +258,51 @@ export function startFireTvInstall(address: string): string {
 			return;
 		}
 		let connection: AdbConnection | null = null;
+		let verifierSaved: VerifierSaved = [];
+		const open = () => AdbConnection.connect(address, ADB_PORT, adbKey(), (step) => Object.assign(job, step));
 		try {
-			connection = await AdbConnection.connect(address, ADB_PORT, adbKey(), (step) => Object.assign(job, step));
+			connection = await open();
 			const name = nameFrom(connection.banner);
 			Object.assign(job, { status: 'sending', percent: 0 });
 			await connection.push(file, APK_PATH, (sent) => (job.percent = Math.round((sent / file.length) * 100)));
 			Object.assign(job, { status: 'installing', percent: 100 });
-			const said = await connection.shell(`pm install -r ${APK_PATH}`, 120_000);
-			await connection.shell(`rm -f ${APK_PATH}`).catch(() => '');
+			verifierSaved = await verifierOff(connection);
+			const sdk = await sdkOf(connection);
+			let said = '';
+			let stalled: unknown = null;
+			try {
+				said = await connection.shell(`pm install -r ${APK_PATH}`, INSTALL_MS);
+			} catch (error) {
+				stalled = error;
+			}
 			if (!/Success/.test(said)) {
-				const why = /\[(INSTALL_[A-Z_]+)/.exec(said)?.[1] ?? said.trim().split('\n').pop() ?? '';
-				throw new Error(why === 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' ? 'A different copy of the Catalog app is on that TV. Uninstall it on the TV first, then try again.' : `The TV didn't install it${why ? ` (${why})` : ''}.`);
+				const failed = failureMessage(said);
+				if (failed) throw new Error(failed);
+				// No clear refusal: the TV may have stopped answering, or actually installed it. Check on a
+				// fresh connection, and if it isn't there use a PackageInstaller session (some Fire OS
+				// versions stall or refuse a plain `pm install`).
+				if (stalled || !said.trim()) {
+					const old = connection;
+					connection = null;
+					old.close();
+					connection = await open();
+					await verifierBack(connection, verifierSaved);
+					verifierSaved = [];
+					if ((await installedVersion(connection)) !== TV_APP_VERSION) verifierSaved = await verifierOff(connection);
+				}
+				if ((await installedVersion(connection)) !== TV_APP_VERSION) {
+					try {
+						const done = await installSession(connection, APK_PATH, file.length, { skipVerification: sdk >= 30, commitMs: INSTALL_MS });
+						const failedCode = failureMessage(done);
+						if (failedCode) throw new Error(failedCode);
+						if (!/Success/.test(done)) throw new Error("The TV didn't install it.");
+					} catch (error) {
+						if (error instanceof AdbError && error.kind === 'timeout') {
+							throw new Error("The TV didn't finish installing. Keep it on and on this screen, then try again, or use Downloader instead.");
+						}
+						throw error;
+					}
+				}
 			}
 			Object.assign(job, { status: 'opening' });
 			await connection.shell(`am start -n ${APP}`, 20_000).catch(() => '');
@@ -211,9 +311,17 @@ export function startFireTvInstall(address: string): string {
 			updateSettings({ fireTvKnown: JSON.stringify(all) });
 			Object.assign(job, { status: 'done', message: `Installed on ${name}. Catalog is opening on the TV.` });
 		} catch (error) {
-			Object.assign(job, { status: 'error', message: explain(error) });
+			if (job.status === 'installing' && error instanceof AdbError && error.kind === 'timeout') {
+				Object.assign(job, { status: 'error', message: "The TV didn't finish installing. Keep it on and on this screen, then try again, or use Downloader instead." });
+			} else {
+				Object.assign(job, { status: 'error', message: explain(error) });
+			}
 		} finally {
-			connection?.close();
+			if (connection) {
+				await verifierBack(connection, verifierSaved);
+				await connection.shell(`rm -f ${APK_PATH}`, 10_000).catch(() => '');
+				connection.close();
+			}
 		}
 	})();
 	return id;
