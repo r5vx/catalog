@@ -14,8 +14,8 @@
 	import { sendProblemReport } from '$lib/problemReport';
 	import { mangaHref, mangaSources, type MangaChapter, type MangaPage, type MangaSource } from '$lib/manga';
 
-	let { title, year, scope, metaId, back, directReturn = false, cover, copyId, source, longStrip, chapterTitles = {}, reader }: {
-		title: string; year?: number; scope?: string; metaId?: number; back: string; directReturn?: boolean; cover: Promise<string | undefined>; copyId: string; source: MangaSource; longStrip: boolean;
+	let { title, year, scope, metaId, lang = '', back, directReturn = false, cover, copyId, source, longStrip, chapterTitles = {}, reader }: {
+		title: string; year?: number; scope?: string; metaId?: number; lang?: string; back: string; directReturn?: boolean; cover: Promise<string | undefined>; copyId: string; source: MangaSource; longStrip: boolean;
 		chapterTitles?: Record<string, string>;
 		reader: { chapter: MangaChapter; key: string; pages: MangaPage[]; start: number; previous?: string; next?: string;
 			chapters: { id: string; label: string }[];
@@ -50,7 +50,7 @@
 	/** (An iPhone has no full screen for a page.) */
 	let canFullscreen = $state(false);
 	let panel = $state<'none' | 'settings' | 'controls' | 'chapters' | 'comments' | 'download' | 'report'>('none');
-	const download = new ChapterDownload(() => ({ title, year, edition: scope, metaId, source, chapter: reader.chapter, chapters: reader.chapters, pages: reader.pages }));
+	const download = new ChapterDownload(() => ({ title, year, edition: scope, metaId, lang: lang || undefined, source, chapter: reader.chapter, chapters: reader.chapters, pages: reader.pages }));
 	/** Phones: the tool rail folded away until asked for. */
 	let railOpen = $state(false);
 	let dragging = $state(false);
@@ -75,7 +75,7 @@
 	let savedCover = $state<string>();
 	let savedNote = $state(false);
 
-	const href = (s?: MangaSource, chapter?: string) => withBack(mangaHref(title, year, s, chapter, scope, metaId), back);
+	const href = (s?: MangaSource, chapter?: string) => withBack(mangaHref(title, year, s, chapter, scope, metaId, lang || undefined), back);
 	const exitHref = $derived(directReturn ? back : href(source));
 	const autoScrollLabel = $derived(mode === 'strip' ? `One screen every ${stripSeconds} s` : `Next page every ${pageSeconds} s`);
 	function toggleFullscreen() {
@@ -148,7 +148,7 @@
 		void fetch('/api/manga', {
 			method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ title, year, scope, metaId, cover: savedCover, label: reader.chapter.label, pageCount: reader.pages.length,
-				chapter: reader.key, source, edition: copyId, page: current, finished: done })
+				chapter: reader.key, source, edition: copyId, page: current, finished: done, lang: lang || undefined })
 		}).then(r => r.ok, () => false).then(ok => (savedNote = ok));
 	}
 
@@ -551,6 +551,7 @@
 			if (year) args.set('year', String(year));
 			if (scope) args.set('edition', scope);
 			if (metaId) args.set('meta', String(metaId));
+			if (lang) args.set('lang', lang);
 			const result = await fetch('/api/manga?' + args, { signal: controller.signal }).catch(() => null);
 			if (!result?.ok || controller.signal.aborted) return;
 			const data = (await result.json()) as { firstPage?: string; pages?: string[] };
@@ -923,7 +924,7 @@
 				</div>
 			{/if}
 			{#if download.which === 'all' && download.format !== 'picture'}
-				<WholeMangaDownload manga={{ title, year, edition: scope, metaId, source, chapters: reader.chapters }} />
+				<WholeMangaDownload manga={{ title, year, edition: scope, metaId, lang: lang || undefined, source, chapters: reader.chapters }} />
 			{:else}
 			<div class="setting-row">
 				<span>Save to</span>

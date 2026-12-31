@@ -1,9 +1,5 @@
-import type { PageServerLoad } from './$types';
-
 /**
- * The word timer's page is cross-origin isolated, so Whisper can use several of the computer's
- * threads (one otherwise). Only this page: nothing else in Catalog changes.
+ * The word timer no longer needs cross-origin isolation: Whisper runs in one single-thread Web
+ * Worker (src/lib/captionWorker.ts), which doesn't need SharedArrayBuffer. Cross-origin isolation
+ * also stopped ordinary workers on a COEP page in Electron 38 (see /caption-maker).
  */
-export const load: PageServerLoad = ({ setHeaders }) => {
-	setHeaders({ 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' });
-};

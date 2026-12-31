@@ -71,6 +71,9 @@ export const load: PageServerLoad = async (event) => ({
 	songs: { ...songsKeptSize(), friends: friendSongsKept() }
 });
 
+/** Storage's switches are for the owner's library (a family profile can't change what's kept on this computer). */
+const storageDenied = () => (currentProfile() !== MAIN_PROFILE ? fail(403, { error: 'Only the owner profile can change this.' }) : null);
+
 /** The full backup's PIN, then Storage's forms. */
 export const actions: Actions = {
 	backup: async (event) => {
@@ -88,6 +91,8 @@ export const actions: Actions = {
 	},
 
 	limit: async ({ request }) => {
+		const denied = storageDenied();
+		if (denied) return denied;
 		const mb = Number((await request.formData()).get('mb'));
 		if (!LIMITS.some((l) => l.mb === mb)) return fail(400, { error: 'Pick one of the sizes.' });
 		updateSettings({ storageLimitMb: String(mb) });
@@ -98,6 +103,8 @@ export const actions: Actions = {
 	},
 
 	downloads: async ({ request }) => {
+		const denied = storageDenied();
+		if (denied) return denied;
 		const gb = Number((await request.formData()).get('gb'));
 		if (!(DOWNLOAD_LIMITS_GB as readonly number[]).includes(gb)) return fail(400, { error: 'Pick one of the sizes.' });
 		updateSettings({ downloadsAheadGb: String(gb) });
@@ -107,6 +114,8 @@ export const actions: Actions = {
 	},
 
 	friendSongs: async ({ request }) => {
+		const denied = storageDenied();
+		if (denied) return denied;
 		const on = (await request.formData()).get('on') === '1';
 		updateSettings({ friendSongsAhead: on ? '1' : '0' });
 		applyFriendSongsSetting();
@@ -114,6 +123,8 @@ export const actions: Actions = {
 	},
 
 	clear: async () => {
+		const denied = storageDenied();
+		if (denied) return denied;
 		clearKept();
 		cachedReport = null;
 		return { cleared: true };

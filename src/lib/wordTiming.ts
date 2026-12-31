@@ -83,32 +83,43 @@ export function stretchesToHear(cues: Cue[], duration: number, parts = 8, span =
 }
 
 /**
- * Each subtitle starting near what was heard whose first three words were heard in a row, within
- * 20 s of it: [when the subtitle starts, how far off it is]. `heard` is on the video's clock.
+ * Each subtitle whose first three words were heard in a row somewhere in this stretch:
+ * [when the subtitle starts, how far off it is]. `heard` is on the video's clock.
+ *
+ * The match may be up to three minutes from where the listening hint put the line: a hint can
+ * be wrong by more than 20 s (a different cut, or a bad listening guess), and then the old 20 s
+ * window found no words at all. A three-word run said in this stretch for a line three minutes
+ * away (the same common phrase said elsewhere) is not this line. `hint` chooses between repeats.
  */
+const WORD_SHIFT = 180; // seconds
 export function matchWords(cues: Cue[], heard: HeardWord[], from: number, to: number, hint?: DelayPlan | null): Point[] {
 	const said = heard.map((h) => ({ w: words(h.w)[0] ?? '', at: h.at })).filter((h) => h.w);
 	const points: Point[] = [];
 	for (const cue of cues) {
 		const timing = cueTiming(hint ?? null, cue.start);
 		const expected = timing ? cue.start * timing.rate + timing.delay : cue.start;
-		if (expected < from - 20 || expected > to + 20) continue;
+		if (expected < from - WORD_SHIFT || expected > to + WORD_SHIFT) continue;
 		const own = words(cue.text);
 		if (own.length < 3) continue;
 		// Said close together (no pause after the first word): Whisper puts a first word followed by a
 		// pause early ("I'm … trying to make a living": "I'm" a second before the line), so those don't count.
 		let found = -1;
+		let closest = Infinity;
 		for (let i = 0; i + 2 < said.length; i++) {
 			const h = said[i];
+			const away = Math.abs(h.at - expected);
 			if (
+				away < WORD_SHIFT &&
 				h.w === own[0] &&
 				said[i + 1].w === own[1] &&
 				said[i + 2].w === own[2] &&
-				Math.abs(h.at - expected) < 20 &&
 				said[i + 1].at - h.at < 0.5 &&
 				said[i + 2].at - h.at < 0.9 &&
-				(found < 0 || Math.abs(h.at - expected) < Math.abs(said[found].at - expected))
-			) found = i;
+				away < closest
+			) {
+				found = i;
+				closest = away;
+			}
 		}
 		if (found >= 0) points.push({ t: cue.start, off: said[found].at - cue.start });
 	}

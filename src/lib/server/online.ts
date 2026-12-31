@@ -63,6 +63,11 @@ export async function cloud<T = unknown>(
 ): Promise<OnlineAnswer<T>> {
 	const who = saved();
 	if (!who && !options.open && !options.admin) return { ok: false, status: 0, data: null, error: "This Catalog isn't online yet" };
+	// A device still picking a profile has no number yet: never send a negative profile (the
+	// Worker would clamp it to 0, the owner's account).
+	if (options.profile !== undefined && (!Number.isInteger(options.profile) || options.profile < 0)) {
+		return { ok: false, status: 0, data: null, error: 'No profile picked' };
+	}
 	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 	if (who && !options.open) {
 		headers.Authorization = `Bearer ${who.house}.${who.key}`;
@@ -625,7 +630,8 @@ export async function shareSeen(): Promise<void> {
 		let ok = true;
 		// (The server writes only what changed. `all`, with the first part, tells it which titles left
 		// the list, which it can't tell by itself when the list comes in more than one part.)
-		const all = items.length > 300 ? items.map((i) => i.key) : undefined;
+		// (At exactly 300 too: the server now treats a 300-item reset as the whole list, but older ones didn't.)
+		const all = items.length >= 300 ? items.map((i) => i.key) : undefined;
 		for (let at = 0; (at < items.length || at === 0) && ok; at += 300) {
 			const body = { reset: at === 0, add: items.slice(at, at + 300), ...(at === 0 && all ? { all } : {}) };
 			ok = (await cloud('/v1/seen', { method: 'PUT', profile, body, timeout: 30_000 })).ok;
@@ -1020,13 +1026,37 @@ export function forgetOnlineAccount(profile: number): void {
 	meKept.delete(profile);
 	meAsked.delete(profile);
 	friendsKept.delete(profile);
+	friendCountAsked.delete(profile);
+	latelyKept.delete(profile);
 	forgetProfileAnswers(profile);
 	forgetSyncPlaces(profile);
 }
 
 export function keepMe(profile: number, account: unknown): void {
 	const a = account as Partial<Me> | null;
-	if (a && typeof a.id === 'string' && /^[A-Z0-9]{16}$/.test(a.id)) meKept.set(profile, { id: a.id, name: String(a.name ?? ''), avatar: Number(a.avatar ?? 0) || 0 });
+	if (!(a && typeof a.id === 'string' && /^[A-Z0-9]{16}$/.test(a.id))) return;
+	const next: Me = { id: a.id, name: String(a.name ?? ''), avatar: Number(a.avatar ?? 0) || 0 };
+	const before = meKept.get(profile);
+	if (before && before.id !== next.id) {
+		// This profile is now someone else online (another Google account, or linked anew): nothing kept
+		// or already sent for the old account may count as the new one's. Start over and send it all.
+		forgetOnlineAccount(profile);
+		seenSent.delete(profile);
+		activitySent.delete(profile);
+		lookSent.delete(profile);
+		said.delete(profile);
+		toldHere.delete(profile);
+		playingNow.delete(profile);
+		pauseSynced.delete(profile);
+		lastSync.delete(profile);
+		void serialSharing(async () => {
+			await shareSeen();
+			await shareActivity();
+		}).catch(() => {});
+		void shareAppLook().catch(() => {});
+		void import('./listsOnline').then((m) => m.listsSoon(profile, 300)).catch(() => {});
+	}
+	meKept.set(profile, next);
 }
 export const keptMe = (profile: number): Me | null => (onlineConnected() ? (meKept.get(profile) ?? null) : null);
 

@@ -76,7 +76,10 @@ export function savedAddons(): Addon[] {
 
 const keyOf = (base: string) => createHash('sha1').update(base).digest('hex').slice(0, 8);
 
-/** The install link as https, without manifest.json: stremio://x/y/manifest.json → https://x/y. */
+/**
+ * The install link as https, without manifest.json: stremio://x/y/manifest.json → https://x/y.
+ * A query after manifest.json is kept (some addons carry their settings there).
+ */
 export function addonBase(link: string): string | null {
 	let text = link.trim();
 	if (text.startsWith('stremio://')) text = `https://${text.slice('stremio://'.length)}`;
@@ -84,12 +87,21 @@ export function addonBase(link: string): string | null {
 		const url = new URL(text);
 		if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
 		url.hash = '';
-		url.search = '';
-		return url.href.replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+		const path = url.pathname.replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+		return `${url.origin}${path}${url.search}`;
 	} catch {
 		return null;
 	}
 }
+
+/** An address of an addon's for a request; a query kept from its install link goes after `.json`, as Stremio asks. */
+function addonUrl(base: string, path: string): string {
+	const cut = base.indexOf('?');
+	return cut < 0 ? `${base}${path}` : `${base.slice(0, cut)}${path}${base.slice(cut)}`;
+}
+
+/** An id in a request path, its colons kept ("tt0903747:1:1", "tmdb:123"), as addons expect them. */
+const addonId = (id: string) => id.split(':').map(encodeURIComponent).join(':');
 
 type Resource = string | { name?: string; types?: string[]; idPrefixes?: string[] };
 type ManifestCatalog = {
@@ -117,7 +129,7 @@ export async function readAddon(link: string): Promise<{ addon: Addon } | { erro
 	if (!base) return { error: "That isn't an addon link. It ends in manifest.json." };
 	let manifest: Manifest;
 	try {
-		const response = await fetch(`${base}/manifest.json`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+		const response = await fetch(addonUrl(base, '/manifest.json'), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
 		if (!response.ok) return { error: `The addon answered ${response.status}.` };
 		manifest = await response.json();
 	} catch {
@@ -280,7 +292,7 @@ const streamRequests = new Map<string, Promise<AddonStream[] | null>>();
 export async function addonStreams(addon: Addon, what: What): Promise<AddonStream[] | null> {
 	const id = await streamIdOf(addon, what);
 	if (!id) return null;
-	const url = `${addon.base}/stream/${what.type === 'tv' ? 'series' : 'movie'}/${encodeURIComponent(id)}.json`;
+	const url = addonUrl(addon.base, `/stream/${what.type === 'tv' ? 'series' : 'movie'}/${addonId(id)}.json`);
 	const under = streamRequests.get(url);
 	if (under) return under;
 	const result = (async () => {
@@ -323,7 +335,11 @@ export function addonStream(shareKey: string, fresh = false): Promise<AddonAnswe
 	if (under) return under;
 	const result = find(addon, what, debrid)
 		.then((answer) => {
-			if (answer.url || answer.why.startsWith('No ')) known.set(key, { ...answer, at: Date.now() });
+			if (answer.url || answer.why.startsWith('No ')) {
+				if (known.size >= 400 && !known.has(key)) known.delete(known.keys().next().value as string);
+				known.delete(key);
+				known.set(key, { ...answer, at: Date.now() });
+			}
 			return answer;
 		})
 		.finally(() => asking.delete(key));
@@ -331,7 +347,14 @@ export function addonStream(shareKey: string, fresh = false): Promise<AddonAnswe
 	return result;
 }
 
-const isPlaylist = (url: string) => /\.m3u8($|\?)/i.test(new URL(url).pathname + new URL(url).search);
+const isPlaylist = (url: string) => {
+	try {
+		const parsed = new URL(url);
+		return /\.m3u8($|\?)/i.test(parsed.pathname + parsed.search);
+	} catch {
+		return false;
+	}
+};
 
 async function find(addon: Addon, what: What & { quality: Wanted }, debrid: ReturnType<typeof debridSetting>): Promise<AddonAnswer> {
 	const streams = await addonStreams(addon, what);
@@ -384,7 +407,7 @@ const listPages = new Map<string, { at: number; results: SearchResult[] }>();
 async function catalogMetas(addon: Addon, catalog: AddonCatalog, skip: number): Promise<Meta[] | null> {
 	const extra = skip > 0 ? `/skip=${skip}` : '';
 	try {
-		const response = await fetch(`${addon.base}/catalog/${catalog.type}/${encodeURIComponent(catalog.id)}${extra}.json`, {
+		const response = await fetch(addonUrl(addon.base, `/catalog/${catalog.type}/${addonId(catalog.id)}${extra}.json`), {
 			headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
 			signal: AbortSignal.timeout(20_000)
 		});
@@ -466,6 +489,8 @@ export async function addonListPage(key: string, page: number): Promise<SearchRe
 		seen.add(r.key);
 		return true;
 	});
+	for (const [k, kept] of listPages) if (Date.now() - kept.at >= 60 * MINUTE) listPages.delete(k);
+	if (listPages.size >= 200) listPages.delete(listPages.keys().next().value as string);
 	listPages.set(cacheKey, { at: Date.now(), results });
 	return results;
 }

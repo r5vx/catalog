@@ -14,7 +14,9 @@ export const GET: RequestHandler = async ({ url }) => {
 };
 
 export const POST: RequestHandler = async ({ request }) => {
-	const { id, name } = await request.json();
+	const body = (await request.json().catch(() => null)) as { id?: unknown; name?: unknown } | null;
+	const id = body?.id;
+	const name = body?.name;
 	if (typeof id !== 'string' || !VALID_ID.test(id) || typeof name !== 'string' || !name.trim()) {
 		return error(400, 'Missing id or name');
 	}
@@ -23,8 +25,9 @@ export const POST: RequestHandler = async ({ request }) => {
 };
 
 export const DELETE: RequestHandler = async ({ request }) => {
-	const { id } = await request.json();
-	if (typeof id !== 'string') return error(400, 'Missing id');
+	const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
+	const id = body?.id;
+	if (typeof id !== 'string' || !VALID_ID.test(id)) return error(400, 'Missing id');
 	removeWatchOrder(id);
 	return json({ ok: true });
 };
@@ -34,7 +37,8 @@ export const DELETE: RequestHandler = async ({ request }) => {
  * in the library. { skip: "movie:1726:1", skipped } skips a title, or brings it back.
  */
 export const PATCH: RequestHandler = async ({ request }) => {
-	const { extra, watched, skip, skipped } = await request.json();
+	const body = (await request.json().catch(() => null)) as { extra?: unknown; watched?: unknown; skip?: unknown; skipped?: unknown } | null;
+	const { extra, watched, skip, skipped } = body ?? {};
 	if (typeof skip === 'string') {
 		if (!/^(movie|tv):\d+:\d+$/.test(skip)) return error(400, 'Bad title');
 		setTitleSkipped(skip, Boolean(skipped));

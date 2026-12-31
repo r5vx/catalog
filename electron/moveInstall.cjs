@@ -18,7 +18,7 @@
  * The library, profiles, TVs and settings live in %APPDATA%\Catalog, which neither touches.
  * Each step is written to update.log.
  */
-const { net } = require('electron');
+const { app, net } = require('electron');
 const { startHiddenFile } = require('./hiddenPowerShell.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -97,8 +97,11 @@ async function moveToThisAccount({ log, say, quit }) {
 		const bytes = Buffer.from(await download.arrayBuffer());
 		if (crypto.createHash('sha512').update(bytes).digest('base64') !== sha512) throw new Error('the installer came damaged');
 
-		const work = path.join(os.tmpdir(), 'catalog-move');
-		fs.mkdirSync(work, { recursive: true });
+		// A private, per-run folder inside Catalog's own data folder (not the shared temp folder,
+		// where another local account could plant or swap the scripts an elevated PowerShell runs).
+		const privateRoot = app.getPath('userData');
+		fs.mkdirSync(privateRoot, { recursive: true });
+		const work = fs.mkdtempSync(path.join(privateRoot, 'move-'));
 		const installer = path.join(work, 'Catalog-Setup.exe');
 		const elevated = path.join(work, 'remove-all-users.ps1');
 		const helper = path.join(work, 'move.ps1');
@@ -106,7 +109,7 @@ async function moveToThisAccount({ log, say, quit }) {
 		fs.writeFileSync(elevated, ELEVATED);
 		fs.writeFileSync(helper, HELPER);
 
-		const logFile = path.join(require('electron').app.getPath('userData'), 'update.log');
+		const logFile = path.join(privateRoot, 'update.log');
 		log(`move: moving from ${dir} to just this account (${newExePath()}) with ${file}`);
 		// Started so it keeps going once Catalog has closed, and never `detached` (PowerShell started that
 		// way quits without running: electron/hiddenPowerShell.cjs).

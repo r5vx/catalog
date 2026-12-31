@@ -12,7 +12,7 @@ import { currentProfile, MAIN_PROFILE } from '../profile';
 import { libraryTable } from './libraryTable';
 import { isWatched, PROFILE_COLORS, WATCHED_SQL } from '../../constants';
 import { isAfter, type Place } from '../../progress';
-import type { RecentReplay, Sport } from '../../live';
+import { livePosterUrl, watchHref, type LiveGame, type RecentReplay, type Sport } from '../../live';
 import type { Replay } from '../sources/replays';
 
 /**
@@ -1299,6 +1299,8 @@ export type ContinueItem = WatchProgress & {
 	savedPoster?: string;
 	/** The library's category for this title, when it's in the library ("anime", "movies", "tv"). */
 	categorySlug?: string | null;
+	/** A live card's live_saved key (`game:...` or `channel:...`), so two channels with one name stay separate. */
+	liveKey?: string;
 };
 
 export function rememberProgressIdentity(title: string, type: string, season: number, episode: number, tmdbId: number, year: string) {
@@ -1409,10 +1411,55 @@ function ownedAs(item: { title: string; type: string; tmdbId?: number; releaseYe
 	return fits.find((one) => seasonOf(name, one.title.toLowerCase()) || seasonOf(one.title.toLowerCase(), name));
 }
 
-export function continueWatchingList(includeEvidence = false): ContinueItem[] {
+/** A live channel or game stays in Continue Watching this long after it was last played. */
+const LIVE_CONTINUE_KEEP = 24 * 60 * 60 * 1000;
+
+/** Live channels and games watched lately, as Continue Watching cards (they reopen at the live edge). */
+function liveContinueItems(): ContinueItem[] {
+	const now = Date.now();
+	const out: ContinueItem[] = [];
+	for (const one of recentLiveContinue()) {
+		const at = Date.parse(`${one.savedAt.replace(' ', 'T')}Z`);
+		if (Number.isFinite(at) && now - at > LIVE_CONTINUE_KEEP) continue;
+		if (!liveContinueFresh(one.savedAt)) continue;
+		// A live card always opens its channel at the live edge (the game still comes along for
+		// its other channels), never a countdown for a game watched early via "Watch now".
+		const params = new URLSearchParams({ live: String(one.channel.id), name: one.channel.name });
+		if (one.game) params.set('game', one.game.id);
+		const posterUrl = livePosterUrl(one.game);
+		out.push({
+			title: one.title,
+			type: 'live',
+			liveKey: one.key,
+			season: 0,
+			episode: 0,
+			currentTime: 0,
+			duration: 0,
+			subUrl: '',
+			subDelay: 0,
+			subFileName: '',
+			subRate: 1,
+			done: false,
+			updatedAt: one.savedAt,
+			posterUrl,
+			entryId: null,
+			entryStatus: null,
+			categorySlug: null,
+			newEpisode: false,
+			href: `/watch?${params}`
+		});
+	}
+	return out;
+}
+
+export function continueWatchingList(includeEvidence = false, options: { includeLive?: boolean } = {}): ContinueItem[] {
 	// The owner's list is the library; anyone else's is their own titles.
 	const profile = currentProfile();
+	const includeLive = options.includeLive !== false;
 	try {
+		const live = includeLive ? liveContinueItems() : [];
+		// Without live cards, take enough watch rows that a filtered list still fills 20.
+		const rowLimit = includeLive ? 20 : 32;
 		const rows = db
 			.prepare(`
 				SELECT w.title, w.type, w.season, w.episode, w.currentTime, w.duration, w.done,
@@ -1448,18 +1495,18 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 					)
 					AND NOT (c.title IS NOT NULL AND c.new_season IS NULL AND NOT again AND ${SEEN})
 					ORDER BY updatedAt DESC
-					LIMIT 20
+					LIMIT ${rowLimit}
 				) w
 				ORDER BY w.updatedAt DESC
 			`)
 				.all({ profile }) as unknown as (Omit<ContinueItem, 'posterUrl' | 'entryId' | 'entryStatus' | 'done'> & { done: number; newSeason: number | null; newEpisodeNumber: number | null; dismissed: number | null })[];
-		if (!rows.length) return [];
+		if (!rows.length) return live.slice(0, 20);
 		const mine = ownedTitles(profile);
 		// (Posters come from the library, whoever is watching.)
 		const library = profile === MAIN_PROFILE ? mine : ownedTitles(MAIN_PROFILE);
 		// A replay opens itself again (Live TV's, by its id), with the picture it was watched with.
 		const replays = new Map(recentReplays().map((r) => [r.title, r]));
-		return rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, savedCopy, savedPoster, ...row }) => {
+		const played = rows.flatMap(({ newSeason, newEpisodeNumber, dismissed, savedCopy, savedPoster, ...row }) => {
 			const owned = ownedAs(row, mine);
 			const found = { ...row, done: row.done === 1, posterUrl: savedPoster || ownedAs(row, library)?.poster || null, entryId: owned?.id ?? null, entryStatus: owned?.status ?? null, categorySlug: owned?.categorySlug ?? null };
 			const item = includeEvidence ? { ...found, savedCopy, savedPoster } : found;
@@ -1475,6 +1522,8 @@ export function continueWatchingList(includeEvidence = false): ContinueItem[] {
 					: { ...item, newEpisode: false }
 			];
 		});
+		// Live channels and games take their turn by when they were last played, among the rest.
+		return [...played, ...live].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 20);
 	} catch (e) {
 		console.error('[continueWatchingList]', e);
 		return [];
@@ -1906,7 +1955,7 @@ export function deleteProfileTitle(id: number): void {
 
 /* ------------------------------------------------------------------ live TV */
 
-export type LiveSavedKind = 'channel' | 'game' | 'recent' | 'sports' | 'team' | 'replay';
+export type LiveSavedKind = 'channel' | 'game' | 'recent' | 'sports' | 'team' | 'replay' | 'live';
 export type LiveSaved = { kind: LiveSavedKind; key: string; name: string; data: string | null; savedAt: string };
 
 /** The current profile's saved channels and games, and channels watched lately, newest first. */
@@ -1996,14 +2045,103 @@ export function recentReplays(): (RecentReplay & { watchedAt: string })[] {
 	});
 }
 
-/** A channel was played: first among the ones watched lately (the last 12 are kept). */
-export function noteLiveWatched(channel: number, name: string): void {
+/** What a live game card in Continue Watching needs to show and reopen. */
+export type LiveContinueGame = Pick<LiveGame, 'id' | 'title' | 'sport' | 'league' | 'start' | 'channels' | 'poster' | 'art'>;
+export type LiveContinue = { key: string; title: string; channel: { id: number; name: string }; game: LiveContinueGame | null; savedAt: string };
+
+/**
+ * A channel was played: first among the ones watched lately (the last 12 are kept), and in
+ * Continue Watching for a day as a live card. A game is one card (on whichever of its channels
+ * it was played); a channel on its own is one card per channel.
+ */
+export function noteLiveWatched(channel: number, name: string, game?: LiveContinueGame | null): void {
 	saveLive('recent', String(channel), name);
 	db.prepare(`
 		DELETE FROM live_saved WHERE profile = ? AND kind = 'recent' AND key NOT IN (
 			SELECT key FROM live_saved WHERE profile = ? AND kind = 'recent' ORDER BY saved_at DESC, rowid DESC LIMIT 12
 		)
 	`).run(currentProfile(), currentProfile());
+	const cleanName = String(name || `Channel ${channel}`).slice(0, 160);
+	let cleanGame: LiveContinueGame | null = game && typeof game.id === 'string' && game.id && typeof game.title === 'string' && game.title
+		? {
+				id: game.id.slice(0, 200),
+				title: game.title.slice(0, 200),
+				sport: (game.sport ?? 'other') as Sport,
+				league: String(game.league ?? '').slice(0, 120),
+				start: Number(game.start) || 0,
+				channels: (Array.isArray(game.channels) ? game.channels : [])
+					.filter((one) => Number.isInteger(one?.id) && one.id > 0)
+					.map((one) => ({ id: one.id, name: String(one.name || `Channel ${one.id}`).slice(0, 120) }))
+					.slice(0, 24),
+				...(game.poster ? { poster: String(game.poster).slice(0, 1000) } : {}),
+				...(() => {
+					if (!game.art) return {};
+					try {
+						return JSON.stringify(game.art).length <= 4000 ? { art: game.art } : {};
+					} catch {
+						return {};
+					}
+				})()
+			}
+		: null;
+	// A game without a single valid channel is just the plain channel card (never a game: id
+	// card with no channels to play or fail over to).
+	if (cleanGame && !cleanGame.channels.length) cleanGame = null;
+	const key = cleanGame && cleanGame.channels.length ? `game:${cleanGame.id}` : `channel:${channel}`;
+	// (A game card replaces the bare channel card for the channel it was started on.)
+	if (cleanGame && cleanGame.channels.some((one) => one.id === channel)) unsaveLive('live', `channel:${channel}`);
+	saveLive('live', key, cleanGame?.title || cleanName, JSON.stringify({ channel: { id: channel, name: cleanName }, game: cleanGame }));
+	db.prepare(`
+		DELETE FROM live_saved WHERE profile = ? AND kind = 'live' AND key NOT IN (
+			SELECT key FROM live_saved WHERE profile = ? AND kind = 'live' ORDER BY saved_at DESC, rowid DESC LIMIT 12
+		)
+	`).run(currentProfile(), currentProfile());
+}
+
+/** Live channels and games played lately that can show in Continue Watching, newest first. */
+export function recentLiveContinue(): LiveContinue[] {
+	const rows = plainAll<{ key: string; name: string; data: string | null; savedAt: string }>(
+		db.prepare("SELECT key, name, data, saved_at AS savedAt FROM live_saved WHERE profile = ? AND kind = 'live' ORDER BY saved_at DESC, rowid DESC LIMIT 12").all(currentProfile())
+	);
+	const out: LiveContinue[] = [];
+	for (const row of rows) {
+		try {
+			const data = JSON.parse(row.data ?? '{}') as { channel?: { id?: unknown; name?: unknown }; game?: LiveContinueGame | null };
+			const channel = data?.channel;
+			const id = Number(channel?.id);
+			if (!channel || !Number.isInteger(id) || id <= 0) continue;
+			const game = data?.game && typeof data.game.id === 'string' && data.game.id && typeof data.game.title === 'string' && data.game.title ? data.game : null;
+			const name = String(channel.name ?? row.name ?? `Channel ${id}`);
+			out.push({
+				key: row.key,
+				title: game?.title || row.name || name,
+				channel: { id, name },
+				game,
+				savedAt: row.savedAt
+			});
+		} catch {}
+	}
+	return out;
+}
+
+/** Taken off Continue Watching: the live card with this key (or title, for older callers). */
+export function forgetLiveContinue(keyOrTitle: string): void {
+	const profile = currentProfile();
+	// Prefer an exact key match: a title fallback must not delete every card sharing a name.
+	const byKey = db.prepare("SELECT 1 FROM live_saved WHERE profile = ? AND kind = 'live' AND key = ?").get(profile, keyOrTitle);
+	if (byKey) db.prepare("DELETE FROM live_saved WHERE profile = ? AND kind = 'live' AND key = ?").run(profile, keyOrTitle);
+	else db.prepare("DELETE FROM live_saved WHERE profile = ? AND kind = 'live' AND name = ?").run(profile, keyOrTitle);
+}
+
+/** Whether a live Continue card's saved_at is still within the 24 h keep window. */
+const liveContinueFresh = (savedAt: string) => {
+	const at = Date.parse(`${savedAt.replace(' ', 'T')}Z`);
+	return !Number.isFinite(at) || Date.now() - at <= LIVE_CONTINUE_KEEP;
+};
+
+/** A game's kept details from a live Continue Watching card (when it has left the schedule). */
+export function liveContinueGame(id: string): LiveContinueGame | null {
+	return recentLiveContinue().find((one) => one.game?.id === id && liveContinueFresh(one.savedAt))?.game ?? null;
 }
 
 /**

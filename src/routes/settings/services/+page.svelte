@@ -440,7 +440,7 @@
 	<section>
 		<div class="head">
 			<h2>Manga sources</h2>
-			<span class="pill completed">4 built-in</span>
+			<span class="pill completed">5 built-in</span>
 		</div>
 
 		<p class="muted">
@@ -452,6 +452,7 @@
 			<li><span class="wish-name">Atsumaru</span> <span class="muted">atsu.moe · Manga and manhwa</span></li>
 			<li><span class="wish-name">MangaDot</span> <span class="muted">mangadot.net · Manga, manhwa and manhua</span></li>
 			<li><span class="wish-name">Toonkotsu</span> <span class="muted">toonkotsu.com · Manga and webtoons</span></li>
+			<li><span class="wish-name">MangaDex</span> <span class="muted">mangadex.org · Manga, manhwa and manhua in many languages</span></li>
 		</ul>
 	</section>
 

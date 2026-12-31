@@ -55,13 +55,14 @@ export const cdnLiveTv = gameSite({
 				const channels = (game.channels ?? []).flatMap(({ channel_name, url }) => {
 					const channel = channel_name?.trim();
 					if (!channel) return [];
-					return [{ id: number(channel, url || `https://cdnlivetv.tv/api/v1/channels/player/?name=${encodeURIComponent(channel)}&${ACCOUNT}`), name: channel }];
+					const player = url ? new URL(url, 'https://cdnlivetv.is').href : `https://cdnlivetv.tv/api/v1/channels/player/?name=${encodeURIComponent(channel)}&${ACCOUNT}`;
+					return [{ id: number(channel, player), name: channel }];
 				});
 				if (!game.gameID || !title || !start || !channels.length || game.status === 'CANC') continue;
 				const league = game.tournament?.trim() ?? '';
 				games.set(game.gameID, {
 					id: `cdn-${game.gameID}`,
-					sport: SPORTS[name] ?? sportOf(`${league} ${title}`) ?? 'other',
+					sport: sportOf(`${league} ${title}`) ?? (name === 'NCAA' ? undefined : SPORTS[name]) ?? sportOf(name) ?? 'other',
 					league,
 					title,
 					start,

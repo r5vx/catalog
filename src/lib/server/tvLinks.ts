@@ -4,7 +4,7 @@ import { tmdbShow } from './combinedEpisodes';
 import { tmdbGet } from './metadata/tmdb';
 
 export function continueTitleLink(item: ContinueItem) {
-	if (item.type === 'replay' || item.needsRelease) return null;
+	if (item.type === 'replay' || item.type === 'live' || item.needsRelease) return null;
 	if (item.tmdbId && (item.type === 'movie' || item.type === 'tv')) return { source: 'tmdb', id: `${item.type}:${item.tmdbId}` };
 	const { title, year } = releaseParts(item.title);
 	const release = year || item.releaseYear;

@@ -6,7 +6,7 @@ import { myLists } from '$lib/server/myLists';
 import { onlineConnected } from '$lib/server/online';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ depends }) => {
+export const load: PageServerLoad = async ({ depends, locals }) => {
 	depends('catalog:lists');
 	const mine = myWatchOrders();
 	warmFranchiseSuggestions();
@@ -32,7 +32,7 @@ export const load: PageServerLoad = async ({ depends }) => {
 	);
 
 	return {
-		...libraryHeaderData(),
+		...libraryHeaderData(locals.notesAllowed),
 		// Your own lists, above the franchises (friends' are asked for by the page).
 		lists: await myLists(),
 		online: onlineConnected(),

@@ -60,7 +60,7 @@ export const onDemand = gameSite({
 				const title = stream.name?.trim();
 				const league = String(stream.league ?? '').trim();
 				const start = Number(stream.starts_at) * 1000;
-				if (!stream.id || !title || !(start > 0)) continue;
+				if (!stream.id || !title) continue;
 				const sources = (stream.sources ?? []).flatMap(({ id, name, embed }) =>
 					name && embed ? [{ id: number(`${stream.id}|${id ?? name}`, new URL(embed, SITE).href), name: name.trim() }] : []
 				);
@@ -70,7 +70,7 @@ export const onDemand = gameSite({
 						const channel = server(name) ? title : name;
 						channels.push({ id, name: `${channel} (OnDemand)`, sport: sportOf(`${channel} ${league}`) ?? 'tv', country: countryOf(channel) });
 					}
-				} else if (sources.length) {
+				} else if (sources.length && start > 0) {
 					games.push({
 						id: `od-${stream.id}`,
 						sport: SPORTS[stream.category_name ?? category] ?? sportOf(`${league} ${title}`) ?? 'other',
@@ -83,7 +83,7 @@ export const onDemand = gameSite({
 				}
 			}
 		}
-		if (!games.length) throw new Error('no streams in the answer');
+		if (!games.length && !channels.length) throw new Error('no streams in the answer');
 		return { games, channels };
 	}
 });

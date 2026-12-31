@@ -82,7 +82,7 @@ function inOrder(cards: EntryCard[], sort: (typeof SORTS)[number]): EntryCard[] 
 	});
 }
 
-export const load: PageServerLoad = async ({ url, request, isDataRequest, cookies }) => {
+export const load: PageServerLoad = async ({ url, request, isDataRequest, cookies, locals }) => {
 	// The TV app opens the TV layout (big rows for the remote) unless it's been switched off.
 	// It starts at "Who's watching?", every time the TV app opens (like Netflix), unless this TV
 	// remembers its profile (picked there with "Remember this profile on this TV").
@@ -196,7 +196,7 @@ export const load: PageServerLoad = async ({ url, request, isDataRequest, cookie
 		mangaStats: { total: allManga.length, completed: mangaCompleted, posters: mangaPosters },
 		// The last few watched posters behind each stat tile (src/lib/LibraryHeader.svelte).
 		tilePosters: basePosters,
-		noteCount: currentProfile() === MAIN_PROFILE ? countNotes() : 0,
+		noteCount: locals.notesAllowed ? countNotes() : 0,
 		// The ones filtered by; the rest come when the Filter menu opens (2,842 of them, and the two lists
 		// only the Friends tab uses, were half of what this page sent on every visit, 2026-12-12).
 		tags: tagsById(tagIds),

@@ -63,6 +63,8 @@ try {
 			check('one friend, no requests left', after.friends.length === 1 && after.requests.length === 0, after);
 			check('their cards are gone from Home', !(await api('/api/notifications')).items.some((c) => c.kind === 'friend'));
 
+			const robinId = after.me.id;
+
 			// This one types theirs.
 			await press('Add a friend');
 			await wait(900);
@@ -93,9 +95,38 @@ try {
 			// (Whichever of the two was declined asks again; Ann is let in, so someone is watching something.)
 			await ann.ask('friends/add', { code: mine.code });
 			await api('/api/online/c/friends/answer', { from: ann.id, yes: true });
+
+			// Friends' recommendations and replies stay in the Friends page history after Home clears them.
+			await ann.ask('recommendations', { to: robinId, tkey: 'tmdb:movie:603', title: 'The Matrix', href: '/title/tmdb/movie%3A603', note: 'Watch this' });
+			await api('/api/comments', { tkey: 'tmdb:movie:603', body: 'Robin started this' });
+			const thread = await ann.ask(`comments?tkey=${encodeURIComponent('tmdb:movie:603')}`);
+			const parent = thread.comments.find((one) => one.body === 'Robin started this');
+			const voteBody = { title: 'The Matrix', poster: '', href: '/title/tmdb/movie%3A603' };
+			await ann.ask(`comments/${parent.id}/vote`, voteBody);
+			const liked = await api('/api/notifications?all=1');
+			const like = liked.items.find((one) => one.kind === 'like');
+			check('a like on your comment notifies you', like?.note === 'Robin started this' && like?.title === 'The Matrix' && like?.href === '/title/tmdb/movie%3A603' && like?.from?.name === 'Ann', liked);
+			await ann.ask(`comments/${parent.id}/vote`, voteBody);
+			const unliked = await api('/api/notifications?all=1');
+			check('taking the like back removes its notification', !unliked.items.some((one) => one.kind === 'like'), unliked);
+			await ann.ask(`comments/${parent.id}/vote`, voteBody);
+			await ann.ask('comments', { tkey: 'tmdb:movie:603', body: 'Reply from Ann', parentId: parent.id, title: 'The Matrix', href: '/title/tmdb/movie%3A603' });
+			const keptBefore = await api('/api/notifications?all=1');
+			const rec = keptBefore.items.find((one) => one.kind === 'recommend' && one.note === 'Watch this');
+			const reply = keptBefore.items.find((one) => one.kind === 'reply' && one.note === 'Reply from Ann');
+			const keptLike = keptBefore.items.find((one) => one.kind === 'like' && one.note === 'Robin started this');
+			check('history lists recommendation, reply and like before clearing, not marked cleared', rec?.cleared === false && reply?.cleared === false && keptLike?.cleared === false, keptBefore);
+			check('clear all on Home', (await api('/api/notifications', { clear: true })).ok === true);
+			const home = await api('/api/notifications');
+			const history = await api('/api/notifications?all=1');
+			check('cleared cards leave Home', !home.items.some((one) => one.id === rec?.id || one.id === reply?.id || one.id === keptLike?.id), home);
+			check('cleared cards stay in Friends history, marked cleared', history.items.some((one) => one.id === rec?.id && one.cleared === true) && history.items.some((one) => one.id === reply?.id && one.cleared === true) && history.items.some((one) => one.id === keptLike?.id && one.cleared === true), history);
+
 			await ben.ask('friends/add', { code: mine.code });
 			await api('/api/online/c/friends/add', { code: (await person('Fay')).code });
 			await open();
+			const fullText = await text();
+			check('Friends page shows the cleared recommendation, reply and like', /From friends & replies/.test(fullText) && /The Matrix/.test(fullText) && /Watch this/.test(fullText) && /Reply from Ann/.test(fullText) && /liked your comment on/.test(fullText) && /Cleared from Home/.test(fullText), fullText);
 			await page.shot(join(folder, 'full.png'));
 			for (const theme of ['light', 'sepia']) {
 				await page.eval(`document.documentElement.dataset.theme = '${theme}'`);
@@ -113,6 +144,53 @@ try {
 				for (let i = 0; i < 60 && !(await ok()); i++) await wait(250);
 				return ok();
 			};
+			// Right-click a card in the Friends history and delete it permanently.
+			await page.size?.(1440, 900);
+			const openedMenu = await page.eval(`(() => {
+				const card = [...document.querySelectorAll('.history .card')].find((el) => el.innerText.includes('Watch this'));
+				if (!card) return false;
+				card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 240, button: 2 }));
+				return true;
+			})()`);
+			await until(() => page.eval("Boolean([...document.querySelectorAll('.ctx-menu button')].find((b) => b.innerText.trim() === 'Delete permanently'))"), 'the card right-click menu');
+			check('right-click opens Delete permanently', openedMenu);
+			check('delete permanently from the right-click menu', await press('Delete permanently'));
+			await wait(1000);
+			const afterCardDelete = await api('/api/notifications?all=1');
+			check('right-click delete removes the card from Friends and the server', !afterCardDelete.items.some((one) => one.id === rec?.id) && !/Watch this/.test(await text()), afterCardDelete);
+			// The trash button on a card deletes it permanently too.
+			const clickedTrash = await page.eval(`(() => {
+				const card = [...document.querySelectorAll('.history .card')].find((el) => el.innerText.includes('liked your comment on'));
+				const button = card?.querySelector('.delete-btn');
+				button?.click();
+				return Boolean(button);
+			})()`);
+			check('visible trash button on a Friends history card', clickedTrash);
+			await wait(1000);
+			const afterTrash = await api('/api/notifications?all=1');
+			check('trash delete removes the like notification from the server', !afterTrash.items.some((one) => one.id === keptLike?.id), afterTrash);
+			await ann.ask('recommendations', { to: robinId, tkey: 'tmdb:movie:604', title: 'The Reloaded', href: '/title/tmdb/movie%3A604', note: 'Another pick' });
+			await open();
+			check('a new recommendation appears in Friends history with Mark all read', await until(async () => /The Reloaded/.test(await text()) && /Mark all read/.test(await text())), await text());
+			check('Mark all read in Friends history', await press('Mark all read'));
+			await wait(800);
+			const readBack = (await api('/api/notifications?all=1')).items.find((one) => one.title === 'The Reloaded');
+			check('marked read at the meeting point and still not cleared', readBack?.seen === true && readBack?.cleared === false, readBack);
+			await ann.ask('recommendations', { to: robinId, tkey: 'tmdb:movie:605', title: 'Home Delete', href: '/title/tmdb/movie%3A605', note: 'Remove me' });
+			await page.nav(`${base}/new`);
+			check('a new recommendation is on Home', await until(async () => /Remove me/.test(await text()), 'the Home notice'));
+			const openedHomeMenu = await page.eval(`(() => {
+				const card = [...document.querySelectorAll('.notif-card')].find((el) => el.innerText.includes('Remove me'));
+				if (!card) return false;
+				card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 2 }));
+				return true;
+			})()`);
+			await until(() => page.eval("Boolean([...document.querySelectorAll('.ctx-menu button')].find((b) => b.innerText.trim() === 'Delete permanently'))"), 'the Home notice menu');
+			check('right-click on a Home notice opens Delete permanently', openedHomeMenu);
+			check('delete permanently from Home', await press('Delete permanently'));
+			await wait(1000);
+			const afterHomeDelete = await api('/api/notifications?all=1');
+			check('Home right-click delete removes the notification on the server', !afterHomeDelete.items.some((one) => one.title === 'Home Delete') && !/Remove me/.test(await text()), afterHomeDelete);
 			await (await person('Gus')).ask('friends/add', { code: mine.code });
 			await page.nav(`${base}/new`);
 			const asksOnHome = async () => /Gus\s+wants to be friends/.test(await text());

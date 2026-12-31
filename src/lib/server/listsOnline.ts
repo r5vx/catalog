@@ -100,19 +100,20 @@ async function shareLists(profile: number): Promise<boolean> {
 	const seen = here.filter((l) => !l.deleted && (isOpen(l) || there.get(l.id)?.guests?.length)).map((l) => forFriends(profile, l)).filter((l) => l.items.length);
 	const seenIds = new Set(seen.map((l) => l.id));
 	// (One the server has that isn't here at all came from the person's other computer, and stays.)
+	// (The server takes 90 removals and 20 lists in one PUT: send removals in chunks too, or taking
+	// back more than 90 lists at once leaves the rest online.)
 	const remove = here.filter((l) => there.has(l.id) && !seenIds.has(l.id)).map((l) => l.id);
 	const send = seen.filter((l) => there.get(l.id)?.rev !== l.rev);
-	let first = true;
-	while (first ? remove.length || send.length : send.length) {
+	while (remove.length || send.length) {
 		const part: ForFriends[] = [];
 		for (let size = 0; send.length && part.length < 20 && size < 500_000; ) {
 			const next = send.shift()!;
 			part.push(next);
 			size += JSON.stringify(next).length;
 		}
-		const sent = await cloud('/v1/lists', { method: 'PUT', profile, body: { lists: part, ...(first ? { remove } : {}) }, timeout: 30_000 });
+		const gone = remove.splice(0, 90);
+		const sent = await cloud('/v1/lists', { method: 'PUT', profile, body: { lists: part, ...(gone.length ? { remove: gone } : {}) }, timeout: 30_000 });
 		if (!sent.ok) return false;
-		first = false;
 	}
 	return true;
 }
@@ -149,6 +150,74 @@ export async function takeListBack(profile: number, id: string, friend: string) 
 /** A friend's list, as its page shows it: one open to every friend, or one they sent here. */
 export async function friendList(profile: number, account: string, id: string) {
 	return cloud<{ list: ListCardInfo; items: ListTitle[] }>(`/v1/people/${account}/lists/${id}`, { profile });
+}
+
+/* ------------------------------------------------------------ deleted profiles */
+
+/** Deleted profiles whose shared lists still need taking off the server (ids, kept in settings until done). */
+function withdrawQueue(): number[] {
+	try {
+		const list = JSON.parse(readSettings().onlineListWithdraw ?? '[]');
+		return Array.isArray(list) ? list.filter((id) => Number.isInteger(id)) : [];
+	} catch {
+		return [];
+	}
+}
+
+function setWithdrawQueue(ids: number[]): void {
+	updateSettings({ onlineListWithdraw: ids.length ? JSON.stringify(ids) : undefined });
+}
+
+function forgetListState(profile: number): void {
+	const all = state();
+	if (!all[String(profile)]) return;
+	delete all[String(profile)];
+	updateSettings({ onlineListState: JSON.stringify(all) });
+}
+
+const withdrawing = new Set<number>();
+
+/**
+ * Takes every list of a profile that was deleted here off the server (friends lose its cards, and
+ * nothing of it is left for the house's account there). Queued in settings when the server can't
+ * be reached, and retried until it has gone.
+ */
+export async function withdrawLists(profile: number): Promise<boolean> {
+	if (!Number.isInteger(profile) || profile === 0) return true;
+	if (!withdrawQueue().includes(profile)) setWithdrawQueue([...withdrawQueue(), profile]);
+	if (withdrawing.has(profile) || !onlineConnected()) return false;
+	withdrawing.add(profile);
+	let done = false;
+	try {
+		const info = await onlineServerInfo();
+		if (!info) return false;
+		if (info.lists !== 1) {
+			done = true;
+			return true;
+		}
+		for (let round = 0; round < 50; round++) {
+			const answer = await cloud<{ lists: There[] }>('/v1/lists/mine', { profile, timeout: 30_000 });
+			if (!answer.ok || !answer.data) return false;
+			const ids = answer.data.lists.map((l) => l.id);
+			if (!ids.length) {
+				done = true;
+				break;
+			}
+			for (let i = 0; i < ids.length; i += 90) {
+				const remove = ids.slice(i, i + 90);
+				const put = await cloud('/v1/lists', { method: 'PUT', profile, body: { lists: [], remove }, timeout: 30_000 });
+				if (!put.ok) return false;
+				for (const id of remove) sent.delete(id);
+			}
+		}
+		return done;
+	} finally {
+		withdrawing.delete(profile);
+		if (done) {
+			setWithdrawQueue(withdrawQueue().filter((id) => id !== profile));
+			forgetListState(profile);
+		}
+	}
 }
 
 /* ------------------------------------------------------------ between one person's computers */
@@ -207,6 +276,7 @@ export function startListsOnline(): void {
 	started = true;
 	for (const { id } of listProfiles()) waiting.add(id);
 	whileInUse(() => {
+		for (const profile of withdrawQueue()) if (!withdrawing.has(profile)) void withdrawLists(profile);
 		for (const profile of [...waiting]) void sendLists(profile);
 	}, 2 * 60_000, 25_000);
 }

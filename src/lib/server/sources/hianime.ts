@@ -122,7 +122,8 @@ export function hianimeStream(mal: number, episode: number, kind: HianimeKind, f
 	const result = ask(mal, episode, kind).catch(() => null);
 	known.set(key, { at: Date.now(), result });
 	result.then((r) => {
-		if (!r) known.delete(key);
+		// (Only when this failed answer is still the one kept: a fresh call may have replaced it.)
+		if (!r && known.get(key)?.result === result) known.delete(key);
 	});
 	return result;
 }

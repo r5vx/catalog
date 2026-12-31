@@ -35,7 +35,7 @@ export const GET: RequestHandler = async () => {
 					return [];
 				}
 			}),
-		// Where to watch's country, if it has channels: the Channels list starts filtered to it.
-		homeCountry: channels.some((c) => c.country === home) ? home : ''
+		// Where to watch's country, if it has channels: the Channels list starts filtered to it (else every country).
+		homeCountry: home && channels.some((c) => c.country === home) ? home : ''
 	} satisfies LiveGuide);
 };

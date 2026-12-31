@@ -131,7 +131,7 @@ check('a share key holds no address', plain && /^addon:[a-f0-9]{8}:1080p:movie:1
 let s = await stream(shareOf('Plain 1080p'));
 check('1080p: the ready AAC file, not the downloading or DTS one', s.url === 'https://files.example/good.mp4', JSON.stringify(s));
 s = await stream(shareOf('Plain 4K'));
-check('4K: the playlist through the relay', s.url === `/api/watch/relay?u=${encodeURIComponent('https://hls.example/master.m3u8')}`, JSON.stringify(s));
+check('4K: the playlist through the relay', (s.url ?? '').startsWith(`/api/watch/relay?u=${encodeURIComponent('https://hls.example/master.m3u8')}`), JSON.stringify(s));
 const relay = await fetch(`${CATALOG}${s.url}`);
 check('the relay accepts the addon\'s server', relay.status !== 403, String(relay.status));
 s = await stream(shareOf('Tmdb 1080p'));

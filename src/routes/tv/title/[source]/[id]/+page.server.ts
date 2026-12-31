@@ -37,7 +37,7 @@ export const load: PageServerLoad = async ({ params }) => {
 	// made a slow TMDB/AniList answer add up four times before the TV could show its page.
 	const [dated, show, heroArt, local] = await Promise.all([
 		ambiguousRelease(details.title, type, String(details.year ?? '')),
-		type === 'tv' ? showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : Promise.resolve(null),
+		type === 'tv' ? showSeasons(source, id, entry?.title ?? details.title, details.year).catch(() => null) : Promise.resolve(null),
 		homeBackdropFor({ key: heroKey, title: details.title ?? '', year: details.year, backdrop: details.backdropUrl ?? null }).catch(() => null),
 		localizedTitle(source, id, details.overview)
 	]);

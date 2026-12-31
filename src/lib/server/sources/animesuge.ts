@@ -303,7 +303,7 @@ export async function animesugeStream(shareKey: string, fresh = false): Promise<
 	const embedUrl = em?.result?.url;
 	if (!embedUrl) return { url: '', why: 'AnimeSuge did not return a player address' };
 
-	const found = await electronMovyFind(embedUrl, undefined, 'animeembed', `${SITE}/`);
+	const found = await electronMovyFind(embedUrl, AbortSignal.timeout(30_000), 'animeembed', `${SITE}/`).catch(() => ({ url: '', error: 'timed out' }));
 	if (!found.url) return { url: '', why: found.error || 'AnimeSuge did not return a video stream' };
 	trustVideoHost(found.url, 'animesuge');
 	streamCache.set(shareKey, { until: Date.now() + 10 * MINUTE, url: found.url });

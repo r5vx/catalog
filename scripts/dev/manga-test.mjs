@@ -44,7 +44,7 @@ function details(answer, kept = {}) {
 		'../manga': manga,
 		'../homeBackdrop': homeBackdrop,
 		'./kept': loadTs('src/lib/server/kept.ts', { './db/queries': queries }),
-		'./metadata/anilistNodes': loadTs('src/lib/server/metadata/anilistNodes.ts'),
+		'./metadata/anilistNodes': loadTs('src/lib/server/metadata/anilistNodes.ts', { '../noAnswer': { noteNoAnswer: () => {} } }),
 		'./metadata/types': types,
 		'./metadata/tmdb': { hasTmdbKey: () => false, tmdbGet: async () => null },
 		'./mangaIdentity': mangaIdentity,

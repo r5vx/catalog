@@ -39,7 +39,7 @@ const COUNTRIES: Country[] = [
 	{ name: 'Portugal', regions: 'pt', called: /\bportugal\b/, ending: /^pt$/, of: /\bportuguese\b|\bprimeira liga\b/ },
 	{ name: 'France', regions: 'fr', called: /\bfrance\b/, ending: /^fr$/, of: /\bfrench\b|\bligue [12]\b/ },
 	{ name: 'Italy', regions: 'it', called: /\bitaly\b/, ending: /^it$/, of: /\bitalian\b|\bcoppa italia\b/ },
-	{ name: 'Germany', regions: 'de', called: /\bgermany\b/, ending: /^de$/, of: /\bgerman\b|\bbundesliga\b|\bdfb\b|\bdel\b/ },
+	{ name: 'Germany', regions: 'de', called: /\bgermany\b/, ending: /^de$/, of: /\bgerman\b|\bbundesliga\b|\bdfb\b|^del\b/ },
 	{ name: 'Austria', regions: 'at', called: /\baustria\b/, of: /\baustrian\b/ },
 	{ name: 'Switzerland', regions: 'ch', called: /\bswitzerland\b/, of: /\bswiss\b/ },
 	{ name: 'Netherlands', regions: 'nl', called: /\bnetherlands?\b/, ending: /^nl$/, of: /\bdutch\b|\beredivisie\b/ },
@@ -156,7 +156,10 @@ export function countriesOfLeague(league: string): string[] {
 
 /** Whether a side of a game is that country's own team ("Canada U20", "Netherlands W"). */
 export function isNationalTeam(side: string, country: string): boolean {
-	const called = COUNTRIES.find((one) => one.name === country)?.called;
+	const entry = COUNTRIES.find((one) => one.name === country);
 	const name = plain(side).replace(/\b(w|women|u ?-?\d\d)\b/g, '').replace(/\s+/g, ' ').trim();
-	return Boolean(called && name.replace(called, '').trim() === '' && name);
+	if (!name) return false;
+	if (entry?.called && name.replace(entry.called, '').trim() === '') return true;
+	// The UK's teams play under their home nations' names more often than "United Kingdom".
+	return country === 'UK' && /\b(england|scotland|wales|northern ireland)\b/.test(name) && name.replace(/\b(england|scotland|wales|northern ireland)\b/g, '').trim() === '';
 }

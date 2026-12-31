@@ -10,7 +10,7 @@
  *   node scripts/restore.mjs --from X         # use a downloaded backup
  */
 import { DatabaseSync } from 'node:sqlite';
-import { constants, copyFileSync, readFileSync, existsSync, renameSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, cpSync, readFileSync, existsSync, renameSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { dbPath, backupDir } from './paths.mjs';
 import { BACKUP_TABLES } from '../src/lib/server/backupTables.ts';
@@ -224,6 +224,23 @@ try {
 	}
 	renameSync(rebuilt, target);
 	console.log(`\nRestored ${backup.entries.length} entries into ${target}`);
+
+	// Note images and custom fonts are files, not rows: when they sit beside library.json (as they do
+	// in backups/), bring them along into the data folder too. Existing files are left alone.
+	const fromDir = dirname(resolve(sourceFile));
+	const toDir = dirname(resolve(target));
+	for (const folder of ['media', 'fonts']) {
+		const from = join(fromDir, folder);
+		const to = join(toDir, folder);
+		if (!existsSync(from) || resolve(from) === resolve(to)) continue;
+		try {
+			mkdirSync(to, { recursive: true });
+			cpSync(from, to, { recursive: true, force: false, errorOnExist: false });
+			console.log(`Copied ${folder}/ beside ${target}`);
+		} catch (error) {
+			console.warn(`Couldn't copy ${folder}/: ${error.message}`);
+		}
+	}
 } catch (error) {
 	console.error(`Restore failed: ${error.message}`);
 	process.exitCode = 1;

@@ -2,6 +2,7 @@ import { filmHit } from '../release';
 import { nativeCopy } from '../sourceFallback';
 import { ambiguousRelease } from './seriesIdentity';
 import { publisherMatches } from './sources/official';
+import { youtubeMoviesSoon } from './sources/youtubeMovies';
 import { archiveMovies, archiveSeriesFiles, hasArchiveSeries } from './sources/archive';
 import { discoveredFilmCopies } from './sources/freeFilms';
 import { cachedListing } from './sources/videoListing';
@@ -16,7 +17,7 @@ import { channelFiles } from './sources/channels';
  * under way is shared — the title page starts it while the page loads, and the button's own
  * request just picks it up.
  */
-import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, extractShareKey, listMovieFiles, hurryShowboxSearch, type ShowboxResult } from './showbox';
+import { searchShowbox, bestMatch, resolveSlugId, getFebboxLink, extractShareKey, listMovieFiles, hurryShowboxSearch, type ShowboxResult, type ShowboxAsk } from './showbox';
 import { fetchAlternativeTitles } from './metadata/tmdb';
 import { fetchRomajiTitle } from './metadata/anilist';
 import { tmdbShow } from './combinedEpisodes';
@@ -25,7 +26,7 @@ import { checkVidrift, vidriftCopies } from './sources/vidrift';
 import { measureAhead } from './copySharpness';
 import { expandedSeriesName } from '../release';
 import { animeggFilm, animeggSeriesFiles } from './sources/animegg';
-import { movyCopy, movyServers, movyShareKey, onMovy, type Wanted } from './sources/movy';
+import { movyCopy, movyInventoryCheck, movyServers, movyShareKey, onMovy, type Wanted } from './sources/movy';
 import { confirmedVidfast, vidfastShareKey, vidfastStream } from './sources/vidfast';
 import { confirmedRive, checkRive } from './sources/rive';
 import { confirmedVixsrc, vixsrcCatalogHas, vixsrcShareKey, vixsrcStream } from './sources/vixsrc';
@@ -77,7 +78,8 @@ function noted(list: SourceCheck[], name: string, check: Promise<boolean>, skipp
 			if (yes) entry.state = 'yes';
 			else if (skipped()) entry.state = 'skipped';
 			else if (refusedLately(name)) entry.state = 'refused';
-			else entry.state = noAnswerSince(name, since) ? 'unanswered' : 'no';
+			else if (noAnswerSince(name, since) || noAnswerSince('TMDB', since) || noAnswerSince('AniList', since)) entry.state = 'unanswered';
+			else entry.state = 'no';
 			return yes;
 		});
 }
@@ -120,12 +122,17 @@ function hurryShowbox(key: string, title: string): void {
 
 async function onShowbox(title: string, type: string, year: string, key = availabilityKey(title, type, year)): Promise<boolean> {
 	// Side by side: the search no longer waits on TMDB's answer about the title's release.
-	const [strict, results] = await Promise.all([ambiguousRelease(title, type, year), searchShowbox(title)]);
+	const asked: ShowboxAsk = { silent: false };
+	const [strict, results] = await Promise.all([ambiguousRelease(title, type, year), searchShowbox(title, asked)]);
 	const match = results.length ? bestMatch(results, title, type, year, strict) : null;
 	if (match) {
 		showboxFound.set(key, match);
 		if (onScreen(key)) readyForWatch(key);
 		return true;
+	}
+	if (asked.silent) {
+		noteNoAnswer('Showbox');
+		return false;
 	}
 
 	if (strict) return false;
@@ -138,14 +145,17 @@ async function onShowbox(title: string, type: string, year: string, key = availa
 	const altTitles = [...new Set([...alternatives, ...(romaji ? [romaji] : [])])];
 	const wordsOf = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter((w) => w.length > 1);
 	const origWords = new Set(wordsOf(title));
-	return firstYes(
+	const altAsked: ShowboxAsk = { silent: false };
+	const yes = await firstYes(
 		altTitles.map(async (alt) => {
-			const candidate = await searchShowbox(alt);
+			const candidate = await searchShowbox(alt, altAsked);
 			const best = candidate.length > 0 ? bestMatch(candidate, alt, type, year, strict) : null;
 			if (!best || (best.type === 'tv' && expandedSeriesName(title, best.title))) return false;
 			return wordsOf(best.title).some((w) => origWords.has(w)) || wordsOf(alt).some((w) => origWords.has(w));
 		})
 	);
+	if (!yes && altAsked.silent) noteNoAnswer('Showbox');
+	return yes;
 }
 
 /** Use Watch's alias and season mapping. A missing pilot can still leave later seasons. */
@@ -172,7 +182,9 @@ async function onKaa(title: string, type: string, year: string, selectedId: numb
 	if (type === 'movie') return Boolean(await kaaFilm(title, year));
 	const show = await seriesFor(title, year, selectedId);
 	if (!show?.anime) return false;
-	return (await kaaFiles(show, title, 8000, () => noteNoAnswer('KickAssAnime'))).size > 0;
+	// A cold show (search + details + several episode pages) easily takes longer than
+	// 8 s; timing out there turned real titles into "no answer" (and rested the lane).
+	return (await kaaFiles(show, title, 25_000, () => noteNoAnswer('KickAssAnime'))).size > 0;
 }
 
 async function onAnipm(title: string, type: string, year: string, selectedId: number): Promise<boolean> {
@@ -248,7 +260,7 @@ async function onAnimegg(list: SourceCheck[], title: string, type: string, year:
 	const since = Date.now();
 	try {
 		if (type === 'movie') {
-			const copies = await waitForListing('Animegg', animeggFilm(title, year), 45_000);
+			const copies = await waitForListing('Animegg', animeggFilm(title, year), 50_000);
 			if (copies?.length) {
 				entry.state = 'yes';
 				if (selectedId) entry.tmdb = `movie:${selectedId}`;
@@ -257,7 +269,7 @@ async function onAnimegg(list: SourceCheck[], title: string, type: string, year:
 		} else {
 			const show = await seriesFor(title, year, selectedId);
 			if (show?.anime) {
-				const copies = await animeggSeriesFiles(show, title, 45_000, () => noteNoAnswer('Animegg'));
+				const copies = await animeggSeriesFiles(show, title, 50_000, () => noteNoAnswer('Animegg'));
 				if (copies.size) {
 					Object.assign(entry, { state: 'yes', tmdb: `tv:${show.id}`, pilotListed: copies.has('1-1') });
 					return true;
@@ -280,7 +292,7 @@ async function onAnidream(title: string, type: string, year: string, selectedId:
 	if (type === 'movie') return Boolean(await anidreamFilm(title, year));
 	const show = await seriesFor(title, year, selectedId);
 	if (!show?.anime) return false;
-	return (await anidreamFiles(show, title, 8000, () => noteNoAnswer('AniDream'))).size > 0;
+	return (await anidreamFiles(show, title, 12_000, () => noteNoAnswer('AniDream'))).size > 0;
 }
 
 function seriesFor(title: string, year: string, selectedId = 0) {
@@ -345,7 +357,7 @@ async function on7Movies(list: SourceCheck[], { key, lookup }: ReleaseCheck): Pr
 	try {
 		const what = await lookup;
 		const answer = what ? await checkVidrift(what) : 'skipped';
-		entry.state = answer === 'no answer' ? 'unanswered' : answer;
+		entry.state = answer === 'no answer' || answer === 'rate limited' || answer === 'unconfirmed' ? 'unanswered' : answer;
 		if (answer === 'yes' && what && onScreen(key)) {
 			measureAhead(vidriftCopies(what.type === 'tv' ? what : { ...what, season: 0, episode: 0 }));
 		}
@@ -583,7 +595,18 @@ function startCheck(key: string, title: string, type: string, year: string, sele
 			const exact = await publisherMatches(title, year, type, selectedId ? `${type}:${selectedId}` : undefined);
 			const linked = exact.find(w => cachedListing(w.videoId) !== 'unavailable');
 			if (linked) publisher.tmdb = linked.tmdb;
-			else if (type !== 'movie') {
+			else if (type === 'movie') {
+				const what = await release.lookup;
+				if (what) {
+					const found = (await youtubeMoviesSoon(title, year, what.id)).filter(w => cachedListing(w.videoId) !== 'unavailable');
+					if (found.some(w => !w.drm)) publisher.tmdb = `movie:${what.id}`;
+					else if (found.some(w => w.drm)) {
+						// Listed on YouTube Movies, but copy-protected: openable on YouTube, not playable by Catalog.
+						publisher.tmdb = `movie:${what.id}`;
+						publisher.externalOnly = true;
+					}
+				}
+			} else {
 				const show = await seriesFor(title, year, selectedId);
 				if (show && (await channelFiles(show, 15_000)).size) publisher.tmdb = `tv:${show.id}`;
 			}
@@ -679,8 +702,8 @@ function trackChecks(key: string, list: SourceCheck[], checks: Promise<boolean>[
 	const answeredAt = (yes: boolean) => {
 		const at = Math.min(Date.now(), cachedAt);
 		if (yes) return at;
-		if (noAnswerSince('TMDB', since)) return Math.min(at, Date.now() - SOURCES_FRESH + 20_000);
-		if (list.some(s => s.state === 'unanswered')) return Math.min(at, Date.now() - SOURCES_FRESH + 60_000);
+		if (noAnswerSince('TMDB', since) || noAnswerSince('AniList', since)) return Math.min(at, Date.now() - SOURCES_FRESH + 20_000);
+		if (list.some(s => s.state === 'unanswered' || s.state === 'refused')) return Math.min(at, Date.now() - SOURCES_FRESH + 60_000);
 		return at;
 	};
 	// The sources' progress stays until every one has answered, and a minute more for the page;
@@ -723,14 +746,16 @@ export function availabilityNow(title: string, type: string, year: string, selec
 		const cached = live ?? (kept && Date.now() - kept.at < SOURCES_FRESH ? kept.value as SourceCheck[] : undefined);
 		if (cached && !staleVidfast(key, cached) && !staleRive(key, cached) && !staleVixsrc(key, cached) && !staleHydrahd(key, cached)) {
 			const sources = opening ? retryUnanswered(key, title, type, year, selectedId, cached, known.at) : cached;
-			return { available: Boolean(known.value), sources, inCinemas };
+			const checking = sources.some(s => s.state === 'checking');
+			return { available: known.value === true ? true : checking ? null : false, sources, inCinemas };
 		}
 		// Known, but which sources have it isn't (or is old): asked again, each shown as it goes,
 		// while the button keeps the answer it had.
 	}
 	startCheck(key, title, type, year, selectedId);
 	const sources = progress.get(key) ?? [];
-	const available = sources.some(watchableSource) ? true : !sources.length || sources.some(s => s.state === 'checking') ? null : false;
+	const checking = sources.some(s => s.state === 'checking');
+	const available = sources.some(watchableSource) ? true : !sources.length || checking ? null : false;
 	return { available, sources, inCinemas };
 }
 
@@ -765,7 +790,7 @@ function inCinemasFor(key: string, title: string, type: string, year: string, se
  */
 // Aniwave temporarily omitted while aniwaves.ru is down/parked (keep aniwave.ts for later).
 export const INVENTORY_SOURCES = ['Showbox', '7Movies', 'Movy', 'Vidfast', 'Rive', 'Vixsrc', 'HydraHD', 'Tubi', 'Xumo Play', 'Plex', 'Pluto TV', 'Internet Archive', 'Library of Congress', 'NFB', 'ARTE', 'YouTube', 'HiAnime', 'KickAssAnime', 'AniPM', 'AniDream', 'Fanyme', 'Animegg', 'AnimeSuge'] as const;
-export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready' | 'no answer';
+export type InventoryAnswer = 'yes' | 'no' | 'listed' | 'refused' | 'skip' | 'not ready' | 'no answer' | 'rate limited' | 'unconfirmed';
 
 export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: number, title: string, year: string, anime: boolean, imdb = '', original = ''): Promise<InventoryAnswer> {
 	const show = () => seriesFor(title, year, id);
@@ -773,6 +798,9 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	if (source === 'Rive') {
 		const slot = kind === 'tv' ? 1 : 0;
 		return (await checkRive({ type: kind, id, season: slot, episode: slot })).state;
+	}
+	if (source === 'Movy') {
+		return movyInventoryCheck(kind === 'movie' ? { type: 'movie', id, season: 0, episode: 0 } : { type: 'tv', id, season: 1, episode: 1 }, title, year, imdb, original);
 	}
 	const animeOnly = source === 'Aniwave' || source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AnimeSuge' || source === 'Fanyme' || source === 'AniDream' || source === 'Animegg';
 	if (animeOnly && !anime) return 'skip';
@@ -832,7 +860,15 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 			case 'YouTube': {
 				const exact = await publisherMatches(title, year, kind, `${kind}:${id}`);
 				if (exact.some((w) => cachedListing(w.videoId) !== 'unavailable')) return true;
-				if (kind === 'movie') return false;
+				if (kind === 'movie') {
+					const found = (await youtubeMoviesSoon(title, year, id).catch(() => [])).filter((w) => cachedListing(w.videoId) !== 'unavailable');
+					if (found.some((w) => !w.drm)) return true;
+					if (found.some((w) => w.drm)) {
+						locked = true;
+						return false;
+					}
+					return false;
+				}
 				const found = await show();
 				return Boolean(found && (await channelFiles(found, 15_000)).size);
 			}
@@ -848,22 +884,29 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 				return Boolean(series && (await fanymeFiles(series, title, 8000, () => noteNoAnswer('Fanyme'))).size);
 			}
 			case 'Animegg': {
-				if (kind === 'movie') return Boolean((await waitForListing('Animegg', animeggFilm(title, year), 8000))?.length);
+				if (kind === 'movie') return Boolean((await waitForListing('Animegg', animeggFilm(title, year), 50_000))?.length);
 				const series = await tmdbShow(title, year, id);
-				return Boolean(series && (await animeggSeriesFiles(series, title, 8000, () => noteNoAnswer('Animegg'))).size);
+				return Boolean(series && (await animeggSeriesFiles(series, title, 50_000, () => noteNoAnswer('Animegg'))).size);
 			}
 		}
 		throw new Error(`unknown source ${source}`);
 	};
 	const began = Date.now();
-	const yes = await ask();
+	let yes = false;
+	try {
+		yes = await ask();
+	} catch {
+		// A failed lookup (rate limit, broken page, timeout) is not a "no".
+		noteNoAnswer(source);
+		return 'no answer';
+	}
 	if (yes) return 'yes';
 	// On the source, but only copy-protected: counted for the source, not for Catalog.
 	if (locked) return 'listed';
 	if (refusedLately(source)) return 'refused';
-	// Its site, or TMDB where the check leans on it, didn't answer meanwhile: that's no "no" either.
-	const leansOnTmdb = kind === 'tv' || source === 'NFB' || source === 'ARTE' || source === 'Internet Archive';
-	if (noAnswerSince(source, began) || (leansOnTmdb && noAnswerSince('TMDB', began))) return 'no answer';
+	// Its site, or the metadata lookups nearly every check leans on (TMDB's names and disambiguation, AniList's
+	// anime film entries for anime sites), didn't answer meanwhile: that's no "no" either.
+	if (noAnswerSince(source, began) || noAnswerSince('TMDB', began) || noAnswerSince('AniList', began)) return 'no answer';
 	// Failed on the way, or too slow: not a "no", so it's asked again later (Home Alone, 2026-12-13).
 	return sourceUnsure(source, { type: kind, id, season: 1, episode: 1 }) ? 'no answer' : 'no';
 }

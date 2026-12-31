@@ -18,7 +18,7 @@
 	import { seasonsWord } from '$lib/seasonsWord';
 	import EpisodeRatings from '$lib/EpisodeRatings.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
-	import { statusesToAdd, statusLabel } from '$lib/constants';
+	import { isWatched, statusesToAdd, statusLabel } from '$lib/constants';
 	import { mangaHref } from '$lib/manga';
 	import { withBack } from '$lib/back';
 	import { addTitle, removeTitle } from '$lib/save.svelte';
@@ -70,7 +70,10 @@
 		libraryMenu = false;
 		// Someone else's profile: on their own list (it has no entry page).
 		if (data.ownList) [listStatus, listId] = [status, id];
-		else addedId = id;
+		else {
+			addedId = id;
+			ownedStatus = status;
+		}
 	}
 
 	/** Someone else's profile: off their own list. (The library's own titles are removed on their entry page.) */
@@ -122,13 +125,15 @@
 	/** Someone else's profile: what it is on their own list (null: not on it), and its number there. */
 	let listStatus = $state(untrack(() => data.listStatus));
 	let listId = $state(untrack(() => data.listId));
+	/** This library's status for the title, when it is in the library (for "you watched this"). */
+	let ownedStatus = $state(untrack(() => data.ownedStatus));
 	const listLabel = $derived(statusLabel(listStatus ?? ''));
 
 	// (A film only in cinemas is looked for too; its button warns of cinema recordings.)
 	const check = new TitleCheck(() => (details.unreleased ? null : { title: details.title ?? '', type: data.watchType, year: details.year, tmdb: watchTmdb }));
 	$effect(() => {
 		void data.sourceId; void data.source;
-		addedId = null; libraryMenu = false; listStatus = data.listStatus; listId = data.listId;
+		addedId = null; libraryMenu = false; listStatus = data.listStatus; listId = data.listId; ownedStatus = data.ownedStatus;
 		sourcePosition = undefined; playerSeasons = null;
 	});
 
@@ -199,7 +204,7 @@
 				metascore={scores?.metascore ?? null}
 				contentRating={scores?.contentRating ?? null}
 			/>
-			<FriendsSeen source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} />
+			<FriendsSeen source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} watched={isWatched(data.ownList ? listStatus : ownedStatus)} />
 
 			<div class="title-actions">
 				{#if details.inCinemas && check.available === false}
@@ -278,7 +283,7 @@
 	/>
 
 	{#if data.watchType === 'tv' && !details.unreleased}
-		<EpisodeRatings source={data.source} sourceId={data.sourceId} title={details.title ?? ''} />
+		<EpisodeRatings source={data.source} sourceId={data.sourceId} title={details.title ?? ''} year={details.year} />
 	{/if}
 
 	<section class="about-card">

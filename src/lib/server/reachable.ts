@@ -25,8 +25,9 @@ export const SITES: Record<string, string> = {
 	Kitsunekko: 'https://kitsunekko.net/robots.txt',
 	cdnlivetv: 'https://cdnlivetv.tv/robots.txt',
 	TheTVApp: 'https://thetvapp.plus/robots.txt',
-	StreamFree: 'https://streamfree.top/robots.txt',
+	StreamFree: 'https://strmfree.pk/robots.txt',
 	OnDemand: 'https://ondemand.st/robots.txt',
+	TDTChannels: 'https://www.tdtchannels.com/lists/tv.json',
 	'Xumo Play': 'https://valencia-app-mds.xumo.com/v2/proxy/channels/list/10006.json',
 	Plex: 'https://plex.tv/api/v2/ping',
 	'Pluto TV': 'https://boot.pluto.tv/v4/start?appName=web&appVersion=9',
@@ -64,7 +65,8 @@ export const SITES: Record<string, string> = {
 	'Weeb Central': 'https://weebcentral.com/robots.txt',
 	MangaDot: 'https://mangadot.net/robots.txt',
 	Toonkotsu: 'https://toonkotsu.com/robots.txt',
-	Atsumaru: 'https://atsu.moe/robots.txt'
+	Atsumaru: 'https://atsu.moe/robots.txt',
+	MangaDex: 'https://api.mangadex.org/manga?limit=1'
 };
 const known = new Map<string, { at: number; state: SiteState }>();
 const asking = new Map<string, Promise<SiteState>>();

@@ -17,7 +17,8 @@
 	import TitlePrimaryAction from '$lib/TitlePrimaryAction.svelte';
 	import Synopsis from '$lib/Synopsis.svelte';
 	import MangaReader from '$lib/MangaReader.svelte';
-	import { chapterToResume, mangaChapterKey, mangaHref, mangaSources, mangaTagName, readToTheEnd, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
+	import SelectMenu from '$lib/SelectMenu.svelte';
+	import { chapterToResume, mangaChapterKey, mangaDexLanguageName, mangaHref, mangaSources, mangaTagName, readToTheEnd, type MangaChapter, type MangaMetadata, type MangaRelatedCard, type MangaSource } from '$lib/manga';
 	import type { PageProps } from './$types';
 	import WholeMangaDownload from '$lib/WholeMangaDownload.svelte';
 	import { wholeManga } from '$lib/wholeManga.svelte';
@@ -28,7 +29,8 @@
 		weebcentral: 'https://weebcentral.com',
 		mangadot: 'https://mangadot.net',
 		toonkotsu: 'https://toonkotsu.com',
-		atsumaru: 'https://atsu.moe'
+		atsumaru: 'https://atsu.moe',
+		mangadex: 'https://mangadex.org'
 	};
 
 	let { data }: PageProps = $props();
@@ -135,6 +137,7 @@
 				if (yearVal) args.set('year', String(yearVal));
 				if (scopeVal) args.set('edition', scopeVal);
 				if (metaIdVal) args.set('meta', String(metaIdVal));
+				if (data.lang) args.set('lang', data.lang);
 				const res = await fetch('/api/manga?' + args, { signal: controller.signal }).catch(() => null);
 				if (!res?.ok || controller.signal.aborted) return;
 				const payload = (await res.json()) as { firstPage?: string; pages?: string[] };
@@ -260,7 +263,8 @@
 		}
 		return marks;
 	}
-	const link = (source?: MangaSource, chapter?: string) => withBack(mangaHref(data.title, data.year, source, chapter, data.edition, data.metaId), data.back);
+	const link = (source?: MangaSource, chapter?: string, language?: string) =>
+		withBack(mangaHref(data.title, data.year, source, chapter, data.edition, data.metaId, language ?? data.lang), data.back);
 	const downloadUrl = (source: MangaSource, chapterId: string) =>
 		'/api/manga/download?' + new URLSearchParams({
 			title: data.title,
@@ -268,7 +272,8 @@
 			chapter: chapterId,
 			...(data.year ? { year: String(data.year) } : {}),
 			...(data.edition ? { edition: data.edition } : {}),
-			...(data.metaId ? { meta: String(data.metaId) } : {})
+			...(data.metaId ? { meta: String(data.metaId) } : {}),
+			...(data.lang ? { lang: data.lang } : {})
 		}).toString();
 	const resume = $derived(data.history.length ? link(data.history[0].source) + (link(data.history[0].source).includes('?') ? '&' : '?') + 'resume=1' : null);
 	/** Every chapter there is has been read: the button opens the newest one again, and says so. */
@@ -426,7 +431,7 @@
 
 {#if data.reader}
 	{#key data.source + ':' + data.reader.chapter.id}
-		<MangaReader title={data.title} year={data.year} scope={data.edition} metaId={data.metaId} back={data.back} directReturn={data.directReturn} cover={data.cover}
+		<MangaReader title={data.title} year={data.year} scope={data.edition} metaId={data.metaId} lang={data.lang} back={data.back} directReturn={data.directReturn} cover={data.cover}
 			copyId={data.copyId} source={data.source} longStrip={data.longStrip} {chapterTitles} reader={data.reader} />
 	{/key}
 {:else}
@@ -442,7 +447,7 @@
 				<RecommendButton
 					tkey={data.metaId ? `manga:al:${data.metaId}` : `manga:${data.title.toLowerCase()}`}
 					title={data.title}
-					href={mangaHref(data.title, data.year, undefined, undefined, data.edition, data.metaId)}
+					href={mangaHref(data.title, data.year, undefined, undefined, data.edition, data.metaId, data.lang || undefined)}
 					poster={item?.cover ?? null}
 				/>
 			</div>
@@ -533,6 +538,17 @@
 				<div class="chapter-heading">
 					<h2 id="chapters" title={chCount.totalEntries !== chCount.count ? `${chCount.count} chapters, ${chCount.totalEntries} with extras` : undefined}>Chapters <span>{chCount.count}</span></h2>
 					<div class="tools">
+						{#if source === 'mangadex' && detail.title.languages && detail.title.languages.length > 1}
+							<div class="picker-wrap manga-lang">
+								<SelectMenu
+									options={detail.title.languages.map((code) => ({ value: code, label: mangaDexLanguageName(code) }))}
+									value={detail.title.lang ?? data.lang ?? 'en'}
+									ariaLabel="Language"
+									align="right"
+									onchange={(code) => void goto(link('mangadex', undefined, code))}
+								/>
+							</div>
+						{/if}
 						<div class="picker-wrap">
 							<button type="button" class="btn action-chip picker-trigger" class:on={panel === 'pick'} aria-expanded={panel === 'pick'} onclick={togglePicker}>
 								<Icon name="search" size={14} />
@@ -604,7 +620,7 @@
 							</button>
 							{#if panel === 'all'}
 								<div class="picker-panel" role="dialog" aria-label="Download all chapters" use:fitOnScreen={0.62}>
-									<WholeMangaDownload manga={{ title: data.title, year: data.year, edition: data.edition, metaId: data.metaId, source, chapters: detail.chapters.map(({ id, label }) => ({ id, label })) }} />
+									<WholeMangaDownload manga={{ title: data.title, year: data.year, edition: data.edition, metaId: data.metaId, lang: detail.title.lang ?? (data.lang || undefined), source, chapters: detail.chapters.map(({ id, label }) => ({ id, label })) }} />
 								</div>
 							{/if}
 						</div>
@@ -853,7 +869,7 @@
 			{#await data.sourceChecks}
 				{#if activeSource}
 					<ul class="source-checks" aria-label="Sources">
-						<li class="yes active"><span aria-hidden="true"><Icon name="check" size="1em" inline /></span> {mangaSources[activeSource]}</li>
+						<li class="yes active pending"><span aria-hidden="true"><Icon name="check" size="1em" inline /></span> {mangaSources[activeSource]}</li>
 						<li class="quiet"><span class="spin" aria-hidden="true"></span> Checking more…</li>
 					</ul>
 				{/if}
@@ -998,6 +1014,8 @@
 		background: color-mix(in srgb, var(--good) 16%, var(--surface));
 		font-weight: 600;
 	}
+	/* The source being shown while the others are still checked: a pill like the rest (not the button inside one). */
+	.source-checks li.yes.pending { padding: 4px 11px; white-space: nowrap; }
 	.source-btn {
 		display: inline-flex;
 		align-items: center;

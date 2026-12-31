@@ -35,7 +35,7 @@ const label = (hash) => byHash.get(hash)?.title?.split('\n')[0] ?? hash;
 /* ---------------------------------------------------------------- the pretend services */
 
 /** Which hashes each pretend service has ready; what was asked of it. */
-const state = { cached: new Set(), asked: [], deleted: [], checked: [] };
+const state = { cached: new Set(), asked: [], deleted: [], checked: [], adActive: new Set() };
 const torrents = new Map();
 let nextId = 1;
 const fileList = (hash) => {
@@ -54,8 +54,23 @@ const json = (res, body, status = 200) => {
 	res.end(JSON.stringify(body));
 };
 const bodyOf = (req) => new Promise((done) => {
-	let raw = '';
-	req.on('data', (d) => (raw += d)).on('end', () => done(new URLSearchParams(raw)));
+	const chunks = [];
+	req.on('data', (d) => chunks.push(d)).on('end', () => {
+		const raw = Buffer.concat(chunks).toString('utf8');
+		const type = String(req.headers['content-type'] ?? '');
+		if (!type.startsWith('multipart/form-data')) return done(new URLSearchParams(raw));
+		// TorBox's create endpoint takes multipart/form-data.
+		const form = new URLSearchParams();
+		const boundary = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(type);
+		const cut = boundary?.[1] ?? boundary?.[2];
+		for (const part of cut ? raw.split(`--${cut}`) : []) {
+			const at = part.indexOf('\r\n\r\n');
+			if (at < 0) continue;
+			const name = /name="([^"]+)"/.exec(part.slice(0, at))?.[1];
+			if (name) form.append(name, part.slice(at + 4).replace(/\r\n$/, ''));
+		}
+		done(form);
+	});
 });
 const hashOfMagnet = (m) => (m ?? '').match(/btih:([a-f0-9]{40})/i)?.[1]?.toLowerCase() ?? '';
 
@@ -116,13 +131,15 @@ const pretend = createServer(async (req, res) => {
 			return json(res, { success: true, data: hashes.filter((h) => state.cached.has(h)).map((hash) => ({ hash, name: label(hash) })) });
 		}
 		if (p === '/tb/torrents/createtorrent') {
+			if (!String(req.headers['content-type'] ?? '').startsWith('multipart/form-data')) return json(res, { success: false, error: 'MISSING_REQUIRED_OPTION', detail: 'magnet required' }, 422);
+			if (form.get('add_only_if_cached') !== 'true') return json(res, { success: false, error: 'INVALID_OPTION', detail: 'cached-only add expected' }, 400);
 			const id = nextId++;
 			torrents.set(String(id), { hash: hashOfMagnet(form.get('magnet')) });
 			return json(res, { success: true, data: { torrent_id: id, hash: '', auth_id: '' } });
 		}
 		if (p === '/tb/torrents/mylist') {
 			const t = torrents.get(url.searchParams.get('id'));
-			return json(res, { success: true, data: { id: Number(url.searchParams.get('id')), files: fileList(t.hash).map((f, i) => ({ id: i, name: `Folder/${f.name}`, short_name: f.name, size: f.size })) } });
+			return json(res, { success: true, data: { id: Number(url.searchParams.get('id')), download_finished: true, download_present: true, files: fileList(t.hash).map((f, i) => ({ id: i, name: `Folder/${f.name}`, short_name: f.name, size: f.size })) } });
 		}
 		if (p === '/tb/torrents/requestdl') {
 			if (url.searchParams.get('token') !== GOOD) return json(res, { success: false, detail: 'bad token' }, 401);
@@ -137,14 +154,21 @@ const pretend = createServer(async (req, res) => {
 		if (url.searchParams.get('agent') !== 'catalog') return json(res, { status: 'error', error: { code: 'AUTH_MISSING_AGENT', message: 'agent missing' } });
 		if (bearer !== GOOD) return json(res, { status: 'error', error: { code: 'AUTH_BAD_APIKEY', message: 'The auth apikey is invalid' } });
 		if (p === '/ad/v4/user') return json(res, { status: 'success', data: { user: { username: 'tester', isPremium: true, premiumUntil: 1798761600 } } });
+		if (p === '/ad/v4.1/magnet/status') {
+			// The list before an upload says which magnets were already the user's (never deleted by a probe).
+			return json(res, { status: 'success', data: { magnets: [...state.adActive].map((id) => ({ id: Number(id), statusCode: state.cached.has(torrents.get(id).hash) ? 4 : 1 })) } });
+		}
 		if (p === '/ad/v4/magnet/upload') {
 			const hash = hashOfMagnet(form.get('magnets[]'));
 			const id = nextId++;
 			torrents.set(String(id), { hash });
+			state.adActive.add(String(id));
 			return json(res, { status: 'success', data: { magnets: [{ id, hash, ready: state.cached.has(hash) }] } });
 		}
 		if (p === '/ad/v4/magnet/delete') {
-			state.deleted.push(torrents.get(url.searchParams.get('id')).hash);
+			const gone = url.searchParams.get('id');
+			state.deleted.push(torrents.get(gone).hash);
+			state.adActive.delete(gone);
 			return json(res, { status: 'success', data: { message: 'deleted' } });
 		}
 		if (p === '/ad/v4/magnet/files') {
@@ -229,7 +253,7 @@ check('none with silent sound (TrueHD, DTS, DDP, AC3, Atmos)', asked.every((n) =
 check('no REMUX', asked.every((n) => !/remux/i.test(n)));
 check('only 1080p/720p for the 1080p copy', state.checked.every((h) => /1080p|720p/i.test(byHash.get(h)?.name ?? '')));
 check('AAC/Opus (or YTS/YIFY) first', /aac|opus|yts|yify|\dch/i.test(asked[0] ?? ''), asked[0]);
-const flagged = (h) => (byHash.get(h)?.title.match(/\p{Regional_Indicator}{2}/gu) ?? []).some((f) => f !== '🇬🇧' && f !== '🇯🇵');
+const flagged = (h) => (byHash.get(h)?.title.match(/\p{Regional_Indicator}{2}/gu) ?? []).some((f) => f !== '🇬🇧' && f !== '🇺🇸' && f !== '🇯🇵');
 const firstFlagged = state.checked.findIndex(flagged);
 check('other-language releases only after every English one', firstFlagged === -1 || state.checked.slice(firstFlagged).every(flagged), `first at ${firstFlagged} of ${state.checked.length}`);
 check('it played the first ready one', got.debug && got.url.includes(encodeURIComponent(byHash.get(state.checked[0])?.behaviorHints?.filename ?? '~')), got.debug);

@@ -130,13 +130,13 @@ writeFileSync(
 
 Written automatically. You should not need to edit anything in here.
 
-- **library.json** — everything you've watched, every profile's list and progress, notes and manga, as readable text.
-- **snapshots/** — the last ${KEEP_SNAPSHOTS} copies of the database itself.
-  To restore: close Catalog, copy one over \`${source}\`, reopen.
-- **fonts/** — custom fonts you added. Put this folder inside Catalog's data folder when moving to another computer.
+- **library.json** - everything you've watched, every profile's list and progress, notes, manga and preferences, as readable text.
+- **snapshots/** - the last ${KEEP_SNAPSHOTS} copies of the database itself.
+  To restore: close Catalog, delete \`library.db-wal\` and \`library.db-shm\` if they are there (stale ones would be replayed into the restored file), copy one over \`${source}\`, reopen.
+- **media/** - note images and pictures you added, copied beside the backup.
+- **fonts/** - custom fonts you added.
 
-To restore from library.json instead, run \`npm run restore\` in the project
-folder.
+When moving to another computer, copy \`media/\` and \`fonts/\` into Catalog's data folder beside \`library.db\` too. To restore from library.json instead, run \`npm run restore\` in the project folder; it copies the \`media/\` and \`fonts/\` folders beside it (or beside the backup folder) when they are there.
 `,
 	'utf8'
 );

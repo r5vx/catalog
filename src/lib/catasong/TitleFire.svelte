@@ -7,7 +7,7 @@
 	];
 </script>
 
-<svg class="title-fire" viewBox="0 0 260 96" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" class="title-fire" viewBox="0 0 260 96" aria-hidden="true">
 	<defs>
 		<linearGradient id="title-flame" x2="0" y2="1">
 			<stop stop-color="#a40025" stop-opacity=".4" />

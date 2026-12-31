@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { json } from '@sveltejs/kit';
-import { VALID_SONG_ID, findSong, friendSongsKept, isMySong, tellSongWindow } from '$lib/server/profileSongs';
+import { VALID_SONG_ID, findSong, friendSongsKept, isMySong, searchedSong, tellSongWindow } from '$lib/server/profileSongs';
+import { currentProfile } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
 
 /**
@@ -58,8 +59,13 @@ export const POST: RequestHandler = async ({ params, url }) => {
 	const id = params.id;
 	if (!VALID_SONG_ID.test(id)) return json({ ok: false }, { status: 400 });
 	if (findSong(id)) return json({ ok: true, cached: true });
+	// "Mine" is only this profile's own song, or one it just searched for and is trying out: `?mine=1`
+	// on any other YouTube id doesn't make it ours (it used to let any id be fetched on demand).
+	const wantsMine = url.searchParams.get('mine') === '1';
+	const mine = isMySong(id) || (wantsMine && searchedSong(currentProfile(), id));
+	if (wantsMine && !mine) return json({ ok: true, cached: false, caching: false });
 	// A friend's song, with friends' songs turned off in Settings → Storage: not kept.
-	if (url.searchParams.get('mine') !== '1' && !isMySong(id) && !friendSongsKept()) return json({ ok: true, cached: false, caching: false });
+	if (!mine && !friendSongsKept()) return json({ ok: true, cached: false, caching: false });
 	const asked = tellSongWindow({ action: 'cache', videoId: id });
 	return json({ ok: true, cached: false, caching: asked });
 };

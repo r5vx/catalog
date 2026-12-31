@@ -26,8 +26,11 @@ const PIECE = 1000;
 const piece = (copy, n) => Buffer.alloc(PIECE, `${copy}${String(n).padStart(3, '0')} `);
 const playlist = (copy, count) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${Array.from({ length: count }, (_, n) => `#EXTINF:6,\n/${copy}/${n}`).join('\n')}\n#EXT-X-ENDLIST`;
 const WHOLE = Buffer.alloc(20 * 1024 ** 2, 'whole file ');
+const OTHER = Buffer.alloc(WHOLE.length, 'other copy!');
 let answer = () => null;
 let asked = [];
+let mixedAttempts = 0;
+let flakyAttempts = 0;
 const server = createServer((request, response) => {
 	asked.push(request.url);
 	const special = answer(request.url, request.headers.range);
@@ -35,9 +38,45 @@ const server = createServer((request, response) => {
 	if (typeof special === 'number') return void response.writeHead(special).end();
 	const [, copy, what] = request.url.split('/');
 	if (what === 'list') return void response.end(playlist(copy, copy === 'b' ? 12 : 10));
+	if (copy === 'mixed') {
+		// First try: ignores Range, sends part of another copy as a 200, then drops.
+		if (mixedAttempts++ === 0) {
+			response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(WHOLE.length) });
+			response.write(OTHER.subarray(0, OTHER.length / 2), () => setTimeout(() => response.destroy(), 5));
+			return;
+		}
+		// Later tries: behave like a normal range server serving WHOLE.
+		const [from, to] = /(\d+)-(\d+)/.exec(request.headers.range ?? '')?.slice(1).map(Number) ?? [0, WHOLE.length - 1];
+		return void response.writeHead(206, { 'content-range': `bytes ${from}-${Math.min(to, WHOLE.length - 1)}/${WHOLE.length}` }).end(WHOLE.subarray(from, to + 1));
+	}
+	if (copy === 'flaky') {
+		// planFor's opening check (no Range): just enough bytes to see it isn't a playlist.
+		if (!request.headers.range) {
+			response.writeHead(200, { 'content-type': 'video/mp4' });
+			response.end(WHOLE.subarray(0, 64));
+			return;
+		}
+		// Every try ignores Range, streams a little further than the last, then drops: still a restart.
+		flakyAttempts++;
+		const count = Math.min(10 * 1024 * 1024, flakyAttempts * 1024 * 1024);
+		response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(WHOLE.length) });
+		response.write(WHOLE.subarray(0, count), () => setTimeout(() => response.destroy(), 5));
+		return;
+	}
 	if (copy === 'whole') {
 		const [from, to] = /(\d+)-(\d+)/.exec(request.headers.range ?? '')?.slice(1).map(Number) ?? [0, WHOLE.length - 1];
 		return void response.writeHead(206, { 'content-range': `bytes ${from}-${Math.min(to, WHOLE.length - 1)}/${WHOLE.length}` }).end(WHOLE.subarray(from, to + 1));
+	}
+	if (copy === 'plain') {
+		// Like many debrid links: ignores Range and always sends the whole file with a 200.
+		return void response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(WHOLE.length) }).end(WHOLE);
+	}
+	if (copy === 'chunked') {
+		// And one that sends it in chunks with no length ahead.
+		response.writeHead(200, { 'content-type': 'video/mp4' });
+		response.write(WHOLE.subarray(0, 1024));
+		response.end(WHOLE.subarray(1024));
+		return;
 	}
 	response.end(piece(copy, Number(what)));
 });
@@ -148,6 +187,36 @@ try {
 	id = begin('Whole', (folder) => { writeFileSync(join(folder, 'video.mp4.part'), Buffer.alloc(WHOLE.length + 5)); });
 	assert.equal((await settled(id)).state, 'done', rows.get(id).error);
 	assert.ok(readFileSync(downloads.fileOf(id)).equals(WHOLE));
+
+	// One plain file from a server that ignores Range (a debrid link): streamed from one 200 response.
+	answer = () => null;
+	link = () => ({ url: `${base}/plain/file` });
+	id = begin('Whole, no ranges');
+	assert.equal((await settled(id)).state, 'done', rows.get(id).error);
+	assert.ok(readFileSync(downloads.fileOf(id)).equals(WHOLE));
+	assert.equal(rows.get(id).bytes, WHOLE.length);
+
+	// The same without a length ahead (chunked).
+	link = () => ({ url: `${base}/chunked/file` });
+	id = begin('Whole, chunked');
+	assert.equal((await settled(id)).state, 'done', rows.get(id).error);
+	assert.ok(readFileSync(downloads.fileOf(id)).equals(WHOLE));
+	assert.equal(rows.get(id).bytes, WHOLE.length);
+
+	// A 200 stream that dropped partway left an unmarked partial; a later 206 retry must not resume it,
+	// or the file would be half another copy and half this one.
+	mixedAttempts = 0;
+	link = () => ({ url: `${base}/mixed/file` });
+	id = begin('Whole, 200 drop then ranges');
+	assert.equal((await settled(id)).state, 'done', rows.get(id).error);
+	assert.ok(readFileSync(downloads.fileOf(id)).equals(WHOLE), 'a 200 partial is not resumed by a later 206');
+
+	// One that always ignores Range and drops, each time a little further: retries must still give up.
+	flakyAttempts = 0;
+	link = () => ({ url: `${base}/flaky/file` });
+	id = begin('Whole, always dropping 200');
+	assert.equal((await settled(id)).state, 'failed');
+	assert.ok(flakyAttempts <= 20, `a restarting 200 stream must stop retrying (${flakyAttempts} download tries)`);
 
 	// Removed while it's going: nothing of it stays.
 	answer = () => null;

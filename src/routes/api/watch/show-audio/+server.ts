@@ -17,6 +17,14 @@ export const POST: RequestHandler = async ({ request }) => {
 	const body = (await request.json().catch(() => null)) as { title?: string; audio?: string } | null;
 	const title = String(body?.title ?? '');
 	const audio = languageNameOf(String(body?.audio ?? ''));
-	if (title.trim() && audio) keepShowAudio(title, audio);
+	try {
+		if (title.trim() && audio) keepShowAudio(title, audio);
+	} catch (error) {
+		// The chosen sound track is already playing; a full disk must not turn remembering it
+		// into a failed request (and a problem report) of its own. (SQLite says FULL its own way.)
+		const problem = error as { code?: string; errcode?: number; message?: string };
+		const full = problem?.code === 'ENOSPC' || problem?.errcode === 13 || /database or disk is full|SQLITE_FULL/i.test(problem?.message ?? '');
+		if (!full) throw error;
+	}
 	return json({ ok: true });
 };

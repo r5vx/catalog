@@ -64,16 +64,21 @@ export function readStrip(key: string): Strip {
 
 /** Adds pictures to a strip (base64 JPEGs by second). Returns how many it has now. */
 export function addToStrip(key: string, frames: Record<string, string>): number {
-	mkdirSync(dir, { recursive: true });
 	let strip: Strip = { key, frames: {} };
 	try {
-		strip = JSON.parse(readFileSync(fileFor(key), 'utf8')) as Strip;
-	} catch {}
-	for (const [t, jpeg] of Object.entries(frames)) {
-		// Small pictures only (a few KB each); anything else isn't one of ours.
-		if (/^\d+(\.\d+)?$/.test(t) && typeof jpeg === 'string' && jpeg.length < 60_000) strip.frames[t] = jpeg;
+		mkdirSync(dir, { recursive: true });
+		try {
+			strip = JSON.parse(readFileSync(fileFor(key), 'utf8')) as Strip;
+		} catch {}
+		for (const [t, jpeg] of Object.entries(frames)) {
+			// Small pictures only (a few KB each); anything else isn't one of ours.
+			if (/^\d+(\.\d+)?$/.test(t) && typeof jpeg === 'string' && jpeg.length < 60_000) strip.frames[t] = jpeg;
+		}
+		writeFileSync(fileFor(key), JSON.stringify(strip));
+	} catch (error) {
+		// Preview pictures are a convenience: a full disk must not turn saving them into a player error.
+		if ((error as NodeJS.ErrnoException)?.code !== 'ENOSPC') throw error;
 	}
-	writeFileSync(fileFor(key), JSON.stringify(strip));
 	return Object.keys(strip.frames).length;
 }
 

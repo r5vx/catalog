@@ -346,7 +346,7 @@
 		}
 		const range = selection.getRangeAt(0).cloneRange();
 		linkCard = null;
-		const typed = await askText({ title: 'Link', value: existing?.getAttribute('href') ?? '', placeholder: 'https://', confirmLabel: 'Save' });
+		const typed = await askText({ title: 'Link', value: existing?.getAttribute('href') ?? '', placeholder: 'https://', confirmLabel: 'Save', maxLength: 2000 });
 		if (!typed?.trim()) return;
 		await tick();
 		const href = hrefFor(typed);

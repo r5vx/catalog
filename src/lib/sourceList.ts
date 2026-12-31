@@ -11,7 +11,7 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 		sources: [
 			{ name: 'Showbox', domain: 'showbox.media', color: '#409f9b', about: 'Movies and shows (via Febbox)' },
 			{ name: '7Movies', domain: 'vidrift.net', color: '#4c8de4', about: 'Movies and shows' },
-			{ name: 'Movy', domain: 'movy.sx', color: '#ab65ed', about: 'Movies and shows' },
+			{ name: 'Movy', domain: 'movy.sc', color: '#ab65ed', about: 'Movies and shows' },
 			{ name: 'Vidfast', domain: 'vidfast.vc', color: '#3aade2', about: 'Movies and shows' },
 			{ name: 'Rive', domain: 'rivestream.st', color: '#e0507a', about: 'Movies and shows' },
 			{ name: 'Vixsrc', domain: 'vixsrc.to', color: '#22c55e', about: 'Movies and shows' },
@@ -57,7 +57,8 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'Weeb Central', domain: 'weebcentral.com', color: '#e85d9a', about: 'Manga and manhwa' },
 			{ name: 'Atsumaru', domain: 'atsu.moe', color: '#7c8cff', about: 'Manga and manhwa' },
 			{ name: 'MangaDot', domain: 'mangadot.net', color: '#38bdf8', about: 'Manga, manhwa and manhua' },
-			{ name: 'Toonkotsu', domain: 'toonkotsu.com', color: '#f59e0b', about: 'Manga and webtoons' }
+			{ name: 'Toonkotsu', domain: 'toonkotsu.com', color: '#f59e0b', about: 'Manga and webtoons' },
+			{ name: 'MangaDex', domain: 'mangadex.org', color: '#ff6740', about: 'Manga, manhwa and manhua in many languages' }
 		]
 	},
 	{
@@ -77,8 +78,9 @@ export const SOURCE_GROUPS: SourceGroup[] = [
 			{ name: 'DaddyLive', domain: 'thedaddy.li', color: '#e75954', about: 'Live sports channels' },
 			{ name: 'cdnlivetv', domain: 'cdnlivetv.tv', color: '#4d9be0', about: 'Live sports channels' },
 			{ name: 'TheTVApp', domain: 'thetvapp.plus', color: '#9b6be3', about: 'Live sports' },
-			{ name: 'StreamFree', domain: 'streamfree.top', color: '#3fb8a5', about: 'Live sports' },
+			{ name: 'StreamFree', domain: 'strmfree.pk', color: '#3fb8a5', about: 'Live sports' },
 			{ name: 'OnDemand', domain: 'ondemand.st', color: '#d6a13c', about: 'Live sports channels' },
+			{ name: 'TDTChannels', domain: 'tdtchannels.com', color: '#e44d3a', about: 'Live TV channels from Spain and around the world' },
 			{ name: 'Football replays', domain: 'nfl-video.com', color: '#426bb0', about: 'NFL game replays' },
 			{ name: 'Basketball replays', domain: 'basketball-video.com', color: '#f38a46', about: 'NBA game replays' },
 			{ name: 'Soccer replays', domain: 'soccerfull.net', color: '#62a75f', about: 'Soccer match replays' }

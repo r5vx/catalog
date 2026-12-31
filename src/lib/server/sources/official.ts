@@ -7,6 +7,7 @@ import world from './world-works.json';
 import { getOrderCache, saveOrderCache } from '../db/queries';
 import type { FileOption } from '../showbox';
 import { cachedListing } from './videoListing';
+import { youtubeMoviesSoon } from './youtubeMovies';
 
 export interface OfficialWork {
 	videoId: string; title: string; type: string; channel: string; uploadTitle: string;
@@ -153,5 +154,11 @@ export function officialFile(w: OfficialWork): FileOption {
 }
 export async function officialMovies(title: string, year: string, tmdbId: number) {
 	const rows = await publisherMatches(title, year, 'movie', `movie:${tmdbId}`);
-	return rows.filter(w => cachedListing(w.videoId) !== 'unavailable').map(officialFile);
+	const usable: OfficialWork[] = rows;
+	if (!usable.some(w => cachedListing(w.videoId) !== 'unavailable')) {
+		const fresh = await youtubeMoviesSoon(title, year, tmdbId).catch(() => []);
+		// DRM-protected YouTube Movies uploads can't play in Catalog (no Widevine): never offer them as copies.
+		usable.push(...fresh.filter((w) => !w.drm));
+	}
+	return usable.filter(w => cachedListing(w.videoId) !== 'unavailable').map(officialFile);
 }

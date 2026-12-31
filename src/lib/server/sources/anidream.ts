@@ -7,6 +7,7 @@
  */
 import { toJSON } from 'seroval';
 import { trustVideoHost } from '../relayHosts';
+import { noteNoAnswer } from '../noAnswer';
 import type { FileOption } from '../showbox';
 
 const ORIGIN = 'https://anidream.to';
@@ -39,7 +40,8 @@ function decode(node: any, seen = new Map<number, unknown>()): any {
 		case 1: return node.s;
 		case 2: return [null, undefined, true, false][Number(node.s)] ?? null;
 		case 3: return BigInt(node.s);
-		case 4: return new RegExp(node.s, node.f);
+		case 4: return seen.get(Number(node.i));
+		case 6: return new RegExp(node.c ?? '', node.m ?? '');
 		case 5: return new Date(node.s);
 		case 9: {
 			const array: unknown[] = [];
@@ -58,7 +60,33 @@ function decode(node: any, seen = new Map<number, unknown>()): any {
 	}
 }
 
+const CALL_GAP_MS = 400;
+let callTail: Promise<void> = Promise.resolve();
+let lastCallAt = 0;
+let coolUntil = 0;
+
+/** One request at a time, spaced apart, waiting out an upstream "try again in N seconds" cooldown. */
+function takeCallTurn(): Promise<void> {
+	const mine = callTail.then(async () => {
+		for (;;) {
+			const left = Math.max(lastCallAt + CALL_GAP_MS, coolUntil) - Date.now();
+			if (left <= 0) break;
+			await new Promise((resolve) => setTimeout(resolve, Math.min(left, 1000)));
+		}
+		lastCallAt = Date.now();
+	});
+	callTail = mine.catch(() => {});
+	return mine;
+}
+
+function noteRateLimit(text: string): void {
+	const match = /try again in (\d+)\s*(second|minute)/i.exec(text);
+	const wait = match ? Number(match[1]) * (match[2].toLowerCase().startsWith('min') ? 60_000 : 1000) : 30_000;
+	coolUntil = Math.max(coolUntil, Date.now() + wait);
+}
+
 async function call<T>(hash: string, data: unknown, timeout = 8000): Promise<T> {
+	await takeCallTurn();
 	const payload = encodeURIComponent(JSON.stringify(toJSON({ data })));
 	const response = await fetch(`${ORIGIN}/_serverFn/${hash}?payload=${payload}`, {
 		headers: {
@@ -70,9 +98,26 @@ async function call<T>(hash: string, data: unknown, timeout = 8000): Promise<T> 
 		},
 		signal: AbortSignal.timeout(timeout)
 	});
-	if (!response.ok) throw new Error(`AniDream answered HTTP ${response.status}`);
-	const wrapper = decode(await response.json()) as { result?: unknown; error?: unknown };
-	if (wrapper.error) throw new Error(typeof wrapper.error === 'string' ? wrapper.error : JSON.stringify(wrapper.error));
+	const text = await response.text();
+	if (!response.ok) {
+		const limited = response.status === 429 || /too many requests/i.test(text);
+		if (limited) noteRateLimit(text);
+		throw new Error(limited ? 'AniDream is rate-limiting lookups; trying again shortly' : `AniDream answered HTTP ${response.status}`);
+	}
+	let wrapper: { result?: unknown; error?: unknown };
+	try {
+		wrapper = decode(JSON.parse(text)) as { result?: unknown; error?: unknown };
+	} catch {
+		throw new Error(`AniDream answered HTTP ${response.status}`);
+	}
+	if (wrapper.error) {
+		const message = typeof wrapper.error === 'string' ? wrapper.error : JSON.stringify(wrapper.error);
+		if (/too many requests|rate limit/i.test(message)) {
+			noteRateLimit(message);
+			throw new Error('AniDream is rate-limiting lookups; trying again shortly');
+		}
+		throw new Error(message);
+	}
 	return wrapper.result as T;
 }
 
@@ -84,11 +129,20 @@ export async function searchAnidream(query: string): Promise<AnidreamEntry[]> {
 	const key = query.toLowerCase();
 	const kept = searchCache.get(key);
 	if (kept && Date.now() - kept.at < 30 * MINUTE) return kept.items;
-	const answer = await call<{ items?: AnidreamEntry[] }>(SEARCH, { type: 'ANIME', q: query, page: 1, limit: 30, isAdult: false });
-	if (!Array.isArray(answer?.items)) return [];
-	const items = answer.items.filter((entry) => Number.isSafeInteger(entry?.id) && entry.id > 0);
-	searchCache.set(key, { at: Date.now(), items });
-	return items;
+	try {
+		const answer = await call<{ items?: AnidreamEntry[] }>(SEARCH, { type: 'ANIME', q: query, page: 1, limit: 30, isAdult: false });
+		if (!Array.isArray(answer?.items)) {
+			noteNoAnswer('AniDream');
+			return [];
+		}
+		const items = answer.items.filter((entry) => Number.isSafeInteger(entry?.id) && entry.id > 0);
+		searchCache.set(key, { at: Date.now(), items });
+		return items;
+	} catch {
+		// One failed query must not reject the whole placement search batch.
+		noteNoAnswer('AniDream');
+		return [];
+	}
 }
 
 /** AniDream's episode range endpoint rejects a span wider than 100 numbers ("A range is at most 100 numbers"). */

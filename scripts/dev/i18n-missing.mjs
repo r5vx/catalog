@@ -55,11 +55,11 @@ function translated(line) {
 }
 
 /** The owner's own pages; and names as Live TV's sites write them, with why one didn't answer (for diagnostics). Countries are shown through places.ts. */
-const ENGLISH_ONLY = /settings\/owner\/|ServerUse|api\/diagnostics|server\/(liveCountries|liveSite|sameGame|teamNames)|sources\/(cdnlivetv|daddylive|ondemand|streamfree|thetvapp)/;
+const ENGLISH_ONLY = /settings\/owner\/|ServerUse|api\/diagnostics|server\/(liveCountries|liveSite|sameGame|teamNames|youtubeTranscript|livePlaylist|asr)|sources\/(cdnlivetv|daddylive|ondemand|streamfree|tdtchannels|thetvapp)/;
 /** Said in a saved file's name only: "Title - Chapter 5 (2 pages missing).cbz", "… (1 of 2).jpg". */
 const IN_A_FILES_NAME = new Set(['({x} page missing)', '({x} pages missing)', '{x} ({y}{z} of {w})']);
 /** The friends server's answers to what no page asks, or only the owner's. */
-const NO_PAGE_ASKS = new Set(['A socket only', 'Ask whom?', 'Confirm which account to delete', 'Enough reports for today', 'Missing recommendation details', 'Missing tkey', 'No address', 'No such report', 'Not the owner', 'Read what?', 'Say what?', "That date can't be a join date", 'To whom?', 'Too big, or no key', 'Watching what?']);
+const NO_PAGE_ASKS = new Set(['A socket only', 'Ask whom?', 'Confirm which account to delete', 'Enough reports for today', 'Missing recommendation details', 'Missing tkey', 'No address', 'No profile picked', 'No such report', 'Not the owner', 'Pick who is watching first.', 'Read what?', 'Say what?', "That date can't be a join date", 'To whom?', 'Too big, or no key', 'Watching what?']);
 /** What a room is told (watchTogether.svelte.ts, WAITS): on screen it's a whole line, "{t} is switching copies…". */
 const TOLD_TO_A_ROOM = new Set(['is loading the video', 'is switching copies', 'is switching to the sharpest copy', 'is on another page']);
 // ("arrow-down" is an icon's name.)

@@ -5,7 +5,7 @@ import { saveFile } from './saveFile';
 
 type Chapter = { id: string; label: string };
 type Reading = {
-	title: string; year?: number; edition?: string; metaId?: number; source: MangaSource;
+	title: string; year?: number; edition?: string; metaId?: number; lang?: string; source: MangaSource;
 	/** The one open, and all there are in reading order. */
 	chapter: Chapter; chapters: Chapter[]; pages: MangaPage[];
 };
@@ -77,8 +77,8 @@ export class ChapterDownload {
 		page.url.startsWith('/') ? page.url : `${ADDRESS}?${this.#asked({ chapter: this.#reading().chapter.id, page: String(index) })}`;
 
 	#asked(more: Record<string, string>) {
-		const { title, source, year, edition, metaId } = this.#reading();
-		return new URLSearchParams({ title, source, ...(year && { year: String(year) }), ...(edition && { edition }), ...(metaId && { meta: String(metaId) }), ...more });
+		const { title, source, year, edition, metaId, lang } = this.#reading();
+		return new URLSearchParams({ title, source, ...(year && { year: String(year) }), ...(edition && { edition }), ...(metaId && { meta: String(metaId) }), ...(lang && { lang }), ...more });
 	}
 
 	get = async () => {
@@ -95,7 +95,7 @@ export class ChapterDownload {
 	};
 
 	async #asFiles(format: 'cbz' | 'zip') {
-		const { title, source, year, edition, metaId } = this.#reading();
+		const { title, source, year, edition, metaId, lang } = this.#reading();
 		const all = this.chosen.map((chapter) => chapter.id);
 		this.said = all.length === 1 ? 'Preparing the chapter…' : `Preparing ${all.length} chapters…`;
 		let said = '';
@@ -106,7 +106,7 @@ export class ChapterDownload {
 				const answer = await worked(await fetch(ADDRESS, {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ title, source, chapters, format, saveDir: this.folder, year, edition, metaId })
+					body: JSON.stringify({ title, source, chapters, format, saveDir: this.folder, year, edition, metaId, lang })
 				}), NO_PAGES);
 				const file = (await answer.json()) as { savedPath: string; pageCount: number; missing: number };
 				pages += file.pageCount;

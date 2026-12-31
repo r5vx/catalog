@@ -113,11 +113,17 @@ function safeFilename(raw: string): string {
 	return raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'chapter';
 }
 
-type Wanted = { title: string; source: unknown; year?: number; edition?: string; metaId?: number };
+type Wanted = { title: string; source: unknown; year?: number; edition?: string; metaId?: number; lang?: unknown };
 
-async function copyOf({ title, source, year, edition, metaId }: Wanted) {
+/** A MangaDex locale ("es-la", "pt-br") from a link; anything else is the profile's own choice. */
+const langCode = (value: unknown) => {
+	const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+	return /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/.test(raw) ? raw : undefined;
+};
+
+async function copyOf({ title, source, year, edition, metaId, lang }: Wanted) {
 	if (!title || !isMangaSource(source)) error(400, 'Missing chapter parameters');
-	const copy = await mangaCopyOn(source, title, year, edition, mangaMetadata(title, year, metaId)).catch(() => undefined);
+	const copy = await mangaCopyOn(source, title, year, edition, mangaMetadata(title, year, metaId), langCode(lang)).catch(() => undefined);
 	if (!copy) error(404, 'Manga source not found');
 	return copy;
 }
@@ -218,7 +224,8 @@ export const GET: RequestHandler = async (event) => {
 		source: given.get('source'),
 		year: Number(given.get('year')) || undefined,
 		edition: given.get('edition') || undefined,
-		metaId: Number(given.get('meta')) || undefined
+		metaId: Number(given.get('meta')) || undefined,
+		lang: given.get('lang') ?? undefined
 	};
 	const chapters = (given.get('chapters') ?? given.get('chapter') ?? '').split(',').map((id) => id.trim()).filter(Boolean);
 

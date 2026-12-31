@@ -40,6 +40,10 @@ export function plainTeam(name: string): string {
 
 /** The two sides of "A vs B" (or "A v B", "A @ B", with or without "UFC 310: " before it); null for anything else. */
 export function sidesOf(title: string): [string, string] | null {
-	const sides = title.replace(/^[^:]*:\s*/, '').split(/\s+(?:vs\.?|v\.?|@)\s+/i);
-	return sides.length === 2 && sides[0].trim() && sides[1].trim() ? [sides[0].trim(), sides[1].trim()] : null;
+	const clean = (side: string) => side.replace(/^[^:]*:\s*/, '').replace(/\s*:.*$/, '').trim();
+	for (const text of [title, title.replace(/^[^:]*:\s*/, '')]) {
+		const sides = text.split(/\s+(?:vs\.?|v\.?|@)\s+/i).map(clean);
+		if (sides.length === 2 && sides[0] && sides[1]) return [sides[0], sides[1]];
+	}
+	return null;
 }

@@ -15,6 +15,9 @@ export const ANIPM_DOMAINS = [
 	'https://ani.nz',
 	'https://ani.vg',
 	'https://ani.pm',
+	// The site's own lite and beta front ends answer from the same API when the public mirrors refuse.
+	'https://lite.anipm.pk',
+	'https://beta.cno.to',
 	'https://anipm.net',
 	'https://anipm.org',
 	'https://anipm.xyz',
@@ -356,7 +359,7 @@ export async function anipmStream(shareKey: string, fresh = false): Promise<{ ur
 	const sess = await anipmJson<{ embedUrl?: string }>(`/api/anime/settlar/session?${q.toString()}`);
 	if (!sess?.embedUrl) return { url: '', why: 'AniPM could not start a stream session' };
 
-	const found = await electronMovyFind(sess.embedUrl, undefined, 'animeembed', `${activeSite}/`);
+	const found = await electronMovyFind(sess.embedUrl, AbortSignal.timeout(30_000), 'animeembed', `${activeSite}/`).catch(() => ({ url: '', error: 'timed out' }));
 	if (!found.url) return { url: '', why: found.error || 'AniPM did not return a video stream' };
 	trustVideoHost(found.url, 'anipm');
 	streamCache.set(shareKey, { until: Date.now() + 10 * MINUTE, url: found.url });

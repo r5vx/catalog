@@ -41,7 +41,7 @@ const wait = async (ms) => {
 	looks.shift()?.();
 };
 const youtube = loadTs('src/lib/server/youtube.ts', {
-	'./db': { dataDir }, 'node:fs': fs, 'node:path': path, 'node:fs/promises': files, 'node:timers/promises': { setTimeout: wait }
+	'./db': { dataDir }, './youtubeTranscript': { youtubeTranscriptTracks: async () => null }, 'node:fs': fs, 'node:path': path, 'node:fs/promises': files, 'node:timers/promises': { setTimeout: wait }
 });
 const { GET } = loadTs('src/routes/api/youtube/hls/[id]/[file]/+server.ts', { '$lib/youtubeDevice': { catalogDesktop: () => true }, '$lib/server/youtube': youtube });
 const ask = async (file) => {

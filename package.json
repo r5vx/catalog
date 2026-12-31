@@ -1,7 +1,7 @@
 {
 	"name": "catalog",
 	"private": true,
-	"version": "4.19.4",
+	"version": "4.20.0",
 	"type": "module",
 	"description": "Your personal library of everything you've watched.",
 	"main": "electron/main.cjs",
@@ -35,6 +35,7 @@
 		"parse-torrent": "^11.0.24",
 		"qrcode-generator": "^1.4.4",
 		"seroval": "1.9.4",
+		"sherpa-onnx-node": "2.0.4",
 		"tesseract.js": "^7.0.0",
 		"webtorrent": "^3.0.21",
 		"xz-decompress": "^0.2.2"
@@ -118,7 +119,9 @@
 		"asarUnpack": [
 			"node_modules/tesseract.js/**",
 			"node_modules/tesseract.js-core/**",
-			"node_modules/@tesseract.js-data/**"
+			"node_modules/@tesseract.js-data/**",
+			"node_modules/sherpa-onnx-node/**",
+			"node_modules/sherpa-onnx-*/*"
 		]
 	}
 }

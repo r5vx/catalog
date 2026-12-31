@@ -8,7 +8,7 @@
 	 */
 	import Fold from '$lib/Fold.svelte';
 
-	let { source, sourceId, title }: { source: string; sourceId: string; title: string } = $props();
+	let { source, sourceId, title, year = null }: { source: string; sourceId: string; title: string; year?: number | string | null } = $props();
 
 	type Episode = { episode: number; title: string; rating: number | null };
 	type Ratings = { from: 'IMDb' | 'TMDB'; seasons: { number: number; episodes: Episode[] }[] };
@@ -21,6 +21,7 @@
 		phase = 'loading';
 		try {
 			const params = new URLSearchParams({ source, id: sourceId, title });
+			if (year) params.set('year', String(year));
 			const resp = await fetch(`/api/episode-ratings?${params}`);
 			if (resp.ok) ratings = await resp.json();
 		} catch {}

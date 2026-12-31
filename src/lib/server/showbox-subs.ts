@@ -63,18 +63,27 @@ interface OSResult {
 	SubSumCD?: string;
 }
 
-async function queryOS(path: string): Promise<OSResult[]> {
-	try {
-		const resp = await fetchSubtitle(`${OS_REST}/${path}`, {
-			headers: { 'User-Agent': UA },
-			redirect: 'manual',
-			signal: AbortSignal.timeout(12000)
-		});
-		if (!resp.ok) return [];
-		return resp.json();
-	} catch {
-		return [];
-	}
+type ProviderResult = { options: SubtitleOption[]; ok: boolean };
+const osAsks = new Map<string, Promise<{ rows: OSResult[]; ok: boolean }>>();
+function queryOS(path: string): Promise<{ rows: OSResult[]; ok: boolean }> {
+	const under = osAsks.get(path);
+	if (under) return under;
+	const job = (async () => {
+		try {
+			const resp = await fetchSubtitle(`${OS_REST}/${path}`, {
+				headers: { 'User-Agent': UA },
+				redirect: 'manual',
+				signal: AbortSignal.timeout(12000)
+			});
+			if (!resp.ok) return { rows: [], ok: false };
+			const rows = await resp.json();
+			return { rows: Array.isArray(rows) ? rows as OSResult[] : [], ok: true };
+		} catch {
+			return { rows: [], ok: false };
+		}
+	})().finally(() => osAsks.delete(path));
+	osAsks.set(path, job);
+	return job;
 }
 
 
@@ -106,17 +115,17 @@ async function queryGestdown(
 	release: SubtitleRelease,
 	season?: number,
 	episode?: number
-): Promise<SubtitleOption[]> {
-	if (type !== 'tv' || !season || !episode) return [];
+): Promise<ProviderResult> {
+	if (type !== 'tv' || !season || !episode) return { options: [], ok: true };
 	try {
 		const q = title.replace(/[^a-zA-Z0-9 ]/g, ' ').trim();
 		const resp = await fetchSubtitle(`${GESTDOWN_API}/shows/search/${encodeURIComponent(q)}`, {
 			signal: AbortSignal.timeout(8000)
 		});
-		if (!resp.ok) return [];
+		if (!resp.ok) return { options: [], ok: false };
 		const data = await resp.json();
 		const shows = data?.shows;
-		if (!Array.isArray(shows) || shows.length === 0) return [];
+		if (!Array.isArray(shows) || shows.length === 0) return { options: [], ok: true };
 
 		// Only a show by the same name, not just the first answer: "ERASED" was given the subtitles of
 		// "Erased: WW2's Heroes of Color" (a friend's report, 2026-11-19). A name in brackets after it
@@ -126,26 +135,33 @@ async function queryGestdown(
 		const matches = shows.filter((s: { name?: string }) => want && plain(s.name ?? '') === want);
 		const show = matches.find((s: { name: string }) => release.year && releaseParts(s.name).year === release.year)
 			?? (matches.length === 1 && (!release.year || !releaseParts(matches[0].name).year) ? matches[0] : null);
-		if (!show) return [];
+		if (!show) return { options: [], ok: true };
+		const language = release.language ?? 'en';
+		const gestLang = ({ en: 'english', es: 'spanish', fr: 'french', de: 'german', pt: 'portuguese', it: 'italian', ja: 'japanese', ko: 'korean', zh: 'chinese', ar: 'arabic', ru: 'russian', hi: 'hindi', tl: 'filipino' } as Record<string, string>)[language] ?? 'english';
 		const subResp = await fetchSubtitle(
-			`${GESTDOWN_API}/subtitles/get/${show.id}/${season}/${episode}/english`,
+			`${GESTDOWN_API}/subtitles/get/${show.id}/${season}/${episode}/${gestLang}`,
 			{ signal: AbortSignal.timeout(8000) }
 		);
-		if (!subResp.ok) return [];
+		if (!subResp.ok) return { options: [], ok: false };
 		const subData = await subResp.json();
 		const subs = subData?.matchingSubtitles;
-		if (!Array.isArray(subs)) return [];
-
-		return subs.slice(0, 10).map((s: any, i: number) => ({
-			id: `addic7ed-${i}`,
-			url: `${GESTDOWN_API}${s.downloadUri}`,
-			lang: 'eng',
-			language: 'English',
-			fileName: `${show.name} S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')} ${s.version || ''}`.trim(),
-			source: 'Addic7ed'
-		}));
+		if (!Array.isArray(subs)) return { options: [], ok: false };
+		// Addic7ed/Gestdown files are European releases (spa/por), not OpenSubtitles' Latin-American/Brazil codes.
+		const gestCodes: Record<string, string> = { en: 'eng', es: 'spa', fr: 'fre', de: 'ger', pt: 'por', it: 'ita', hi: 'hin', ja: 'jpn', ko: 'kor', zh: 'chi', ar: 'ara', ru: 'rus', tl: 'tgl' };
+		const code = gestCodes[language] ?? 'eng';
+		return {
+			ok: true,
+			options: subs.slice(0, 10).map((s: any, i: number) => ({
+				id: `addic7ed-${i}`,
+				url: `${GESTDOWN_API}${s.downloadUri}`,
+				lang: code,
+				language: langName(code),
+				fileName: `${show.name} S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')} ${s.version || ''}`.trim(),
+				source: 'Addic7ed'
+			}))
+		};
 	} catch {
-		return [];
+		return { options: [], ok: false };
 	}
 }
 
@@ -164,9 +180,10 @@ async function fromOpenSubtitles(
 	release: SubtitleRelease,
 	season?: number,
 	episode?: number
-): Promise<SubtitleOption[]> {
+): Promise<ProviderResult> {
 	const seen = new Set<string>();
 	const subs: SubtitleOption[] = [];
+	let failed = false;
 
 	const matchesEpisode = (s: OSResult) =>
 		type !== 'tv' || !season || !episode ||
@@ -240,7 +257,8 @@ async function fromOpenSubtitles(
 		const path = `${ep}${what}${se}`;
 		const lists = await Promise.all([...['eng', ...OS_CODES[release.language ?? 'en']].map((code) => queryOS(`${path}/sublanguageid-${code}`)), queryOS(path)]);
 		for (const list of lists) {
-			for (const s of collectResults(list, byId)) addResult(s);
+			if (!list.ok) failed = true;
+			for (const s of collectResults(list.rows, byId)) addResult(s);
 			addJoined();
 		}
 	};
@@ -248,22 +266,25 @@ async function fromOpenSubtitles(
 	if (imdbId) await ask(`imdbid-${imdbId.replace(/^tt/, '')}`, true);
 
 	if (subs.length === 0) {
-		const titlesToTry = [title];
-		const engTitle = type === 'tv' ? release.name : await fetchEnglishTitle(title, type);
-		if (engTitle && engTitle !== title) titlesToTry.push(engTitle);
-
-		for (const t of titlesToTry) {
-			const spaced = t.toLowerCase().replace(/[-_]/g, ' ').replace(/[^a-z0-9 ]/g, '').trim().replace(/\s+/g, '+');
-			const spaceless = t.toLowerCase().replace(/[^a-z0-9]/g, '');
-			const variants: string[] = [];
-			if (spaced) variants.push(spaced);
-			if (spaceless && spaced.includes('+')) variants.push(spaceless);
-
-			for (const terms of variants) await ask(`query-${terms}`);
-			if (subs.length > 0) break;
+		const askTitles = async (titles: string[]) => {
+			for (const t of titles) {
+				const spaced = t.toLowerCase().replace(/[-_]/g, ' ').replace(/[^a-z0-9 ]/g, '').trim().replace(/\s+/g, '+');
+				const spaceless = t.toLowerCase().replace(/[^a-z0-9]/g, '');
+				const variants: string[] = [];
+				if (spaced) variants.push(spaced);
+				if (spaceless && spaced.includes('+')) variants.push(spaceless);
+				for (const terms of variants) await ask(`query-${terms}`);
+				if (subs.length > 0) return;
+			}
+		};
+		await askTitles([title]);
+		if (subs.length === 0) {
+			// Only look the movie up by its English name when the title search found nothing.
+			const engTitle = type === 'tv' ? release.name : await fetchEnglishTitle(title, type).catch(() => null);
+			if (engTitle && engTitle.toLowerCase() !== title.toLowerCase()) await askTitles([engTitle]);
 		}
 	}
-	return subs;
+	return { options: subs, ok: !failed };
 }
 
 /** OpenSubtitles first, then Addic7ed; no repeats, and only so many per language (more in English and the profile's own). */
@@ -306,20 +327,36 @@ export async function fetchSubtitlesForTitle(
 	if (known && Date.now() - known.at < 60 * 60 * 1000) return known.list;
 
 	try {
-		const imdbId = type === 'tv'
-			? release.showId ? (await tmdbGet<{ imdb_id?: string }>(`/tv/${release.showId}/external_ids`))?.imdb_id ?? null : null
-			: await fetchImdbId(title, type) ?? await fetchImdbId(title, 'tv');
+		// Start the providers at once; IMDb ids are a bonus and must not make a slow TMDB hold up the list.
+		const gestWork = queryGestdown(title, type, release, season, episode).catch(() => ({ options: [], ok: false }));
+		const lookupImdb = async (): Promise<string | null> => {
+			if (type === 'tv') return release.showId ? (await tmdbGet<{ imdb_id?: string }>(`/tv/${release.showId}/external_ids`))?.imdb_id ?? null : null;
+			return await fetchImdbId(title, type) ?? await fetchImdbId(title, 'tv');
+		};
+		let imdbTimer: ReturnType<typeof setTimeout> | undefined;
+		const imdbId = await Promise.race([
+			lookupImdb().catch(() => null),
+			new Promise<null>((resolve) => {
+				imdbTimer = setTimeout(() => resolve(null), 1200);
+				imdbTimer.unref?.();
+			})
+		]).finally(() => clearTimeout(imdbTimer));
 
 		// (SubDL was dropped 2026-10-20: it needed a key and added little.)
-		const answered: (SubtitleOption[] | null)[] = [null, null];
+		const answered: (ProviderResult | null)[] = [null, null];
 		const asking = [
 			fromOpenSubtitles(title, type, imdbId, release, season, episode),
-			queryGestdown(title, type, release, season, episode)
-		].map((p, i) => p.catch(() => []).then((list) => (answered[i] = list)));
+			gestWork
+		].map((p, i) => p.catch(() => ({ options: [], ok: false })).then((result) => (answered[i] = result)));
 
-		const all = Promise.all(asking).then((lists) => {
-			const list = mergeSubtitles(lists, release.language);
-			complete.set(key, { list, at: Date.now() });
+		const all = Promise.all(asking).then((results) => {
+			const list = mergeSubtitles(results.map((one) => one.options), release.language);
+			// Only a complete answer is kept for an hour: a provider outage/rate limit must not hide
+			// subtitles until the cache expires.
+			if (results.every((one) => one.ok)) {
+				if (complete.size >= 200) complete.delete(complete.keys().next().value!);
+				complete.set(key, { list, at: Date.now() });
+			}
 			return list;
 		});
 		// OpenSubtitles has the most; once it has answered, the others get 2.5 seconds more.
@@ -329,7 +366,7 @@ export async function fetchSubtitlesForTitle(
 			afterOpenSubtitles,
 			new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
 		]);
-		return inTime ?? mergeSubtitles(answered.map((list) => list ?? []), release.language);
+		return inTime ?? mergeSubtitles(answered.map((one) => one?.options ?? []), release.language);
 	} catch {
 		return [];
 	}
@@ -338,16 +375,16 @@ export async function fetchSubtitlesForTitle(
 const SUB_EXTS = ['.srt', '.ass', '.ssa', '.vtt', '.sub'];
 
 /** 2 = names this season and episode, 1 = names this episode, 0 = another episode or no telling. */
-function episodeScore(name: string, season?: number, episode?: number): number {
-	if (!episode) return 0;
+function episodeMark(name: string, season?: number, episode?: number): { score: number; marked: boolean } {
+	if (!episode) return { score: 0, marked: false };
 	const base = name.split('/').pop() ?? name;
 	const se = base.match(/s(\d{1,2})[ ._-]*e(\d{1,3})/i) ?? base.match(/\b(\d{1,2})x(\d{2,3})\b/i);
-	if (se) return +se[2] === episode && (!season || +se[1] === season) ? 2 : 0;
+	if (se) return { score: +se[2] === episode && (!season || +se[1] === season) ? 2 : 0, marked: true };
 	const ep =
 		base.match(/(?:\be|\bep|episode)[ ._-]*(\d{1,3})\b/i) ??
 		base.match(/^(\d{1,3})[ ._-]/) ?? //  "02 Breaking Brad.en.srt"
 		base.match(/[ ._-](\d{2,3})[ ._\-[(]/);
-	return ep && +ep[1] === episode ? 1 : 0;
+	return ep ? { score: +ep[1] === episode ? 1 : 0, marked: true } : { score: 0, marked: false };
 }
 
 function inflate(raw: Buffer, method: number, lang?: string): string {
@@ -366,7 +403,7 @@ function extractFromZip(buf: Buffer, season?: number, episode?: number, lang?: s
 	for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
 		if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
 	}
-	if (eocd < 0) return extractFromZipScan(buf, lang);
+	if (eocd < 0) return extractFromZipScan(buf, lang, season, episode);
 
 	const files: { name: string; method: number; size: number; at: number }[] = [];
 	let p = buf.readUInt32LE(eocd + 16);
@@ -383,16 +420,24 @@ function extractFromZip(buf: Buffer, season?: number, episode?: number, lang?: s
 
 	// Text formats first: a ".sub" is often a Blu-ray/DVD picture subtitle, with no text to show.
 	const format = (name: string) => SUB_EXTS.findIndex((ext) => name.toLowerCase().endsWith(ext));
-	const pick = files
-		.map((f, i) => ({ f, score: episodeScore(f.name, season, episode), i }))
-		.sort((a, b) => b.score - a.score || format(a.f.name) - format(b.f.name) || a.i - b.i)[0].f;
+	const ranked = files
+		.map((f, i) => {
+			const mark = episodeMark(f.name, season, episode);
+			return { f, score: mark.score, marked: mark.marked, i };
+		})
+		.sort((a, b) => b.score - a.score || format(a.f.name) - format(b.f.name) || a.i - b.i);
+	// An episode was asked for and the files name other episodes: don't silently show one of them.
+	// Multi-language files for a single episode with no episode marker in their names are still fine.
+	if (episode && files.length > 1 && ranked[0].score === 0 && ranked.some((one) => one.marked)) return '';
+	const pick = ranked[0].f;
 	const dataStart = pick.at + 30 + buf.readUInt16LE(pick.at + 26) + buf.readUInt16LE(pick.at + 28);
 	const text = inflate(buf.subarray(dataStart, dataStart + pick.size), pick.method, lang);
 	// Pictures, not text (binary): nothing that can be shown.
 	return text.includes('\0') ? '' : text;
 }
 
-function extractFromZipScan(buf: Buffer, lang?: string): string {
+function extractFromZipScan(buf: Buffer, lang?: string, season?: number, episode?: number): string {
+	const found: { text: string; score: number; marked: boolean }[] = [];
 	let offset = 0;
 	while (offset + 30 < buf.length) {
 		if (buf.readUInt32LE(offset) !== 0x04034b50) break;
@@ -403,13 +448,19 @@ function extractFromZipScan(buf: Buffer, lang?: string): string {
 		const name = buf.toString('utf-8', offset + 30, offset + 30 + nameLen);
 		const dataStart = offset + 30 + nameLen + extraLen;
 
-		if (SUB_EXTS.some((ext) => name.toLowerCase().endsWith(ext)) && compSize > 0) {
+		if (SUB_EXTS.some((ext) => name.toLowerCase().endsWith(ext)) && compSize > 0 && (method === 0 || method === 8)) {
 			const raw = buf.subarray(dataStart, dataStart + compSize);
-			if (method === 0 || method === 8) return inflate(raw, method, lang);
+			const text = inflate(raw, method, lang);
+			if (text) {
+				const mark = episodeMark(name, season, episode);
+				found.push({ text, score: mark.score, marked: mark.marked });
+			}
 		}
 		offset = dataStart + compSize;
 	}
-	return '';
+	if (!found.length) return '';
+	if (episode && found.length > 1 && !found.some((one) => one.score > 0) && found.some((one) => one.marked)) return '';
+	return (found.find((one) => one.score > 0) ?? found[0]).text;
 }
 
 /**

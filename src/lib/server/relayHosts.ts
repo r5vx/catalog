@@ -5,7 +5,7 @@
  * Madagascar), and the servers named inside a playlist from one of those. Each remembers which
  * source it's for, since that decides the headers it's asked with. Kept while Catalog runs.
  */
-export type RelayKind = 'vidrift' | 'aniwave' | 'movy' | 'live' | 'hianime' | 'vidfast' | 'addon' | 'febbox' | 'allanime' | 'kaa' | 'xumo' | 'plex' | 'pluto' | 'rive' | 'vixsrc' | 'hydrahd' | 'anipm' | 'animesuge' | 'loc' | 'nfb' | 'arte' | 'flixcloud' | 'animegg' | 'tubi';
+export type RelayKind = 'vidrift' | 'rigel' | 'aniwave' | 'movy' | 'live' | 'hianime' | 'vidfast' | 'addon' | 'febbox' | 'allanime' | 'kaa' | 'xumo' | 'plex' | 'pluto' | 'rive' | 'vixsrc' | 'hydrahd' | 'anipm' | 'animesuge' | 'loc' | 'nfb' | 'arte' | 'flixcloud' | 'animegg' | 'tubi' | 'archive';
 
 const hosts = new Map<string, RelayKind>();
 // A shared CDN may need a different Referer for each provider. Only use a
@@ -54,9 +54,12 @@ const FEBBOX_VIDEO = /(^|\.)shegu\.net$/i;
 
 export function trustedVideoHost(url: URL, copy = ''): RelayKind | null {
 	if (url.protocol !== 'https:') return null;
+	const known = hosts.get(url.host);
+	// Rigel's host must be asked with no Referer, whichever copy is playing.
+	if (known === 'rigel') return 'rigel';
 	if (copy) {
 		const provider = copy.split(':', 1)[0] as RelayKind;
 		if (providers.get(url.host)?.has(provider)) return provider;
 	}
-	return hosts.get(url.host) ?? (FEBBOX_VIDEO.test(url.hostname) ? 'febbox' : null);
+	return known ?? (FEBBOX_VIDEO.test(url.hostname) ? 'febbox' : null);
 }

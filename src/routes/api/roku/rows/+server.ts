@@ -28,7 +28,9 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	if (screen === 'home') {
 		const library = withNextAir(tvLibrary()).filter((item) => !(hideAnime && item.category === 'anime'));
-		const continuing = await continueWatchingWithPosters({ hideAnime });
+		// (Live channels and games have no Roku player yet: they stay off the Roku's row, and don't
+		// take up the 20 places of the row either.)
+		const continuing = await continueWatchingWithPosters({ hideAnime, includeLive: false });
 		const links = await Promise.all(continuing.map(continueTitleLink));
 		const overviewOf = (title: string) => library.find((item) => item.title.toLowerCase() === title.toLowerCase())?.overview ?? null;
 		rows = [

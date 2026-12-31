@@ -95,7 +95,7 @@ await offlineRun({
 		await page.shot(join(work, 'light.png'));
 
 		/* ---- where each link goes */
-		for (const [name, want] of [['Movy', 'https://www.movy.sx/movie/1142149'], ['7Movies', 'https://7movies.ac/movie/1142149']]) {
+		for (const [name, want] of [['Movy', 'https://www.movy.sc/movie/1142149'], ['7Movies', 'https://7movies.la/movie/1142149']]) {
 			const at = `${base}/api/sources/open?source=${name}&title=The+Girl+Who+Cried+Pearls&type=movie&year=2025&tmdb=movie:1142149`;
 			const told = await fetch(`${at}&where=1`).then((r) => r.json());
 			const sent = await fetch(at, { redirect: 'manual' });

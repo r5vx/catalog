@@ -27,8 +27,18 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const range = request.headers.get('range');
 	let link = await file(id);
 	if (!link) return toPlaylist(id);
-	const ask = () =>
-		fetch(link!.url, { headers: { ...link!.headers, ...(range && { Range: range }) }, redirect: 'follow', signal: AbortSignal.timeout(30_000) }).catch(() => null);
+	const ask = async () => {
+		// The timeout covers connecting/headers only: once found, the body must keep streaming past 30 s.
+		const control = new AbortController();
+		const timer = setTimeout(() => control.abort(), 30_000);
+		try {
+			return await fetch(link!.url, { headers: { ...link!.headers, ...(range && { Range: range }) }, redirect: 'follow', signal: control.signal });
+		} catch {
+			return null;
+		} finally {
+			clearTimeout(timer);
+		}
+	};
 	let found = await ask();
 	if (!found?.ok || !found.body) {
 		daddyLive.trouble(id);

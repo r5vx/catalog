@@ -12,6 +12,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, rmSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +88,10 @@ if (existsSync(join(root, '.git'))) {
 }
 
 step(STEPS[1]);
+
+// The web build loads the server code, which opens the library and adds any new columns: give it
+// a throwaway library so building an update never touches the live one (as release.mjs does).
+process.env.CATALOG_DB = join(tmpdir(), 'catalog-build', 'library.db');
 
 const web = await run('npm', ['run', 'build']);
 if (web.code !== 0) fail('The build failed. Nothing was changed.');

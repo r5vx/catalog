@@ -81,7 +81,11 @@ const SAME_GAME_MS = 8 * 60 * 60_000;
 
 /** Which of these is the game: the one that starts nearest to it. (One known only to be on now: the one that is.) */
 function nearest(game: LiveGame, played: Played[] = []): Played | undefined {
-	const apart = (one: Played) => (game.guessed && one.state === 'in' ? 0 : Math.abs((one.start || game.start) - game.start));
+	const apart = (one: Played) => {
+		// A guessed live game must not match ESPN's finished game and vanish from On now.
+		if (game.guessed && one.state === 'post') return Infinity;
+		return game.guessed && one.state === 'in' ? 0 : Math.abs((one.start || game.start) - game.start);
+	};
 	return played.filter((one) => apart(one) < SAME_GAME_MS).sort((a, b) => apart(a) - apart(b))[0];
 }
 

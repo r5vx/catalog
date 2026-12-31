@@ -76,6 +76,16 @@ try {
 					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
 					pending.delete(m.id);
 				}
+				if (m.type === 'site-fetch-binary-result') {
+					pending.get(m.id)!({
+						status: (m.status as number) ?? 0,
+						bytes: Buffer.from(typeof m.bodyBase64 === 'string' ? m.bodyBase64 : '', 'base64'),
+						contentType: typeof m.contentType === 'string' ? m.contentType : '',
+						challenged: Boolean(m.challenged),
+						error: m.error as string | undefined
+					});
+					pending.delete(m.id);
+				}
 				if (m.type === 'site-page-result') {
 					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined });
 					pending.delete(m.id);
@@ -85,7 +95,7 @@ try {
 					pending.delete(m.id);
 				}
 				if (m.type === 'site-page-fetch-result') {
-					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined, contentType: typeof m.contentType === 'string' ? m.contentType : undefined });
+					pending.get(m.id)!({ status: (m.status as number) ?? 0, body: (m.body as string) ?? '', challenged: Boolean(m.challenged), error: m.error as string | undefined, contentType: typeof m.contentType === 'string' ? m.contentType : undefined, headers: m.headers && typeof m.headers === 'object' ? m.headers as Record<string, string> : undefined });
 					pending.delete(m.id);
 				}
 				if (m.type === 'site-clearance-cookies-result') {
@@ -408,6 +418,28 @@ export function electronSiteFetch(
 	});
 }
 
+/**
+ * A binary lookup through the desktop app's browser session (the same cookies as electronSiteFetch),
+ * for covers and pages whose site only lets the browser session read them. Null outside the app.
+ */
+export function electronSiteFetchBytes(
+	url: string,
+	options?: { method?: string; headers?: Record<string, string>; body?: string }
+): Promise<{ status: number; bytes: Buffer; contentType: string; challenged: boolean; error?: string } | null> {
+	if (typeof process.send !== 'function') return Promise.resolve(null);
+	const id = String(++counter);
+	return new Promise((resolve) => {
+		pending.set(id, resolve);
+		process.send!({ type: 'site-fetch-binary', id, url, options });
+		setTimeout(() => {
+			if (pending.has(id)) {
+				pending.delete(id);
+				resolve({ status: 0, bytes: Buffer.alloc(0), contentType: '', challenged: false, error: 'timeout' });
+			}
+		}, 28_000);
+	});
+}
+
 
 /**
  * Shows a site's own page in a window on the computer for the person there to pass its security
@@ -461,7 +493,7 @@ export function electronSitePage(url: string, autoSolve = false, urgent = false)
  * For sites that block direct API navigation but let same-origin XHR through.
  * Own queue, doesn't block the page-load queue. Desktop app only.
  */
-export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?: Record<string, string>, method?: string, body?: string, autoSolve?: boolean, binary?: boolean): Promise<{ status: number; body: string; challenged: boolean; error?: string; contentType?: string } | null> {
+export function electronSitePageFetch(baseUrl: string, apiUrl: string, headers?: Record<string, string>, method?: string, body?: string, autoSolve?: boolean, binary?: boolean): Promise<{ status: number; body: string; challenged: boolean; error?: string; contentType?: string; headers?: Record<string, string> } | null> {
 	if (typeof process.send !== 'function') return Promise.resolve(null);
 	const id = String(++counter);
 	return new Promise((resolve) => {

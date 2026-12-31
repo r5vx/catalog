@@ -264,13 +264,13 @@ function findM3u8(html: string): string | null {
 	// The player page now puts its manifest in an Astro island with HTML entities and a
 	// protocol-relative address ("//bl.krussdomi.com/playlist/.../master.m3u8&quot;").
 	const decoded = html.replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&amp;/g, '&');
-	const plain = decoded.match(/(?:https?:)?\/\/[^\s"'<>&]+\.m3u8(?:\?[^\s"'<>&]*)?/i)?.[0];
+	const plain = decoded.match(/(?:https?:)?\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?/i)?.[0];
 	if (plain) return plain.startsWith('//') ? `https:${plain}` : plain;
 	const b64 = decoded.match(/atob\(["']([A-Za-z0-9+/=]+)["']\)/);
 	if (b64) {
 		try {
 			const innerText = Buffer.from(b64[1], 'base64').toString();
-			const inner = innerText.match(/https?:\/\/[^\s"'<>&]+\.m3u8(?:\?[^\s"'<>&]*)?/i);
+			const inner = innerText.match(/https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?/i);
 			if (inner) return inner[0];
 		} catch {}
 	}

@@ -59,13 +59,23 @@ let listed: Listed[] = [];
 /** The very first list is still on its way. */
 let listing = false;
 let listTrouble = '';
+let listTriedAt = 0;
 
 /** The 24/7 channels, sports ones first, then A–Z. Kept for 12 hours; an older list is answered at once and renewed behind. */
 async function channelList(): Promise<void> {
+	if (listing) return;
+	// A failed list is not retried by every guide poll: wait a minute, then try again.
+	if (!listed.length && Date.now() - listTriedAt < 60_000) return;
 	listing = !listed.length;
-	const fresh = await kept('live-channels', 12, readChannels, (list) => list.length > 0, { behind: 24 * 365 });
-	listed = (fresh ?? listed).filter((channel) => !ADULT_CHANNEL.test(channel.name));
-	listing = false;
+	listTriedAt = Date.now();
+	try {
+		const fresh = await kept('live-channels', 12, readChannels, (list) => list.length > 0, { behind: 24 * 365 });
+		listed = (fresh ?? listed).filter((channel) => !ADULT_CHANNEL.test(channel.name));
+	} catch (e) {
+		listTrouble = `channels: ${why(e)}`;
+	} finally {
+		listing = false;
+	}
 }
 
 async function readChannels(): Promise<Listed[]> {
@@ -122,7 +132,9 @@ function readSchedule(html: string): LiveGame[] {
 			const american = AMERICAN.test(category);
 			let latest = -1;
 			let later = 0;
-			for (const event of part.matchAll(/data-time="(\d{1,2}):(\d{2})"[\s\S]*?schedule__eventTitle">([^<]*)<[\s\S]*?schedule__channels">([\s\S]*?)<\/div>/g)) {
+			for (const chunk of part.split(/(?=data-time=")/).slice(1)) {
+				const event = /^data-time="(\d{1,2}):(\d{2})"[\s\S]*?schedule__eventTitle">([^<]*)<[\s\S]*?schedule__channels">([\s\S]*?)<\/div>/.exec(chunk);
+				if (!event) continue;
 				const minutes = Number(event[1]) * 60 + Number(event[2]);
 				if (latest >= 0 ? minutes < latest - 6 * 60 : american && minutes < 6 * 60) later = DAY;
 				latest = Math.max(latest, minutes);
@@ -196,17 +208,29 @@ const links = new LiveLinks(async (id, last) => {
 	if (renewed) return renewed;
 	const at = playerFor.get(id) ?? 0;
 	const fromPlayer = (player: number) =>
-		electronLiveCapture(`${site}/${PLAYERS[player % PLAYERS.length]}/stream-${id}.php`, `${site}/watch.php?id=${id}`, undefined, 7000).then(playable);
+		electronLiveCapture(`${site}/${PLAYERS[player % PLAYERS.length]}/stream-${id}.php`, `${site}/watch.php?id=${id}`, undefined, 6000).then(playable);
 	// The next player server joins after 2.5 s, or as soon as this one fails: a channel that moved
 	// starts quickly, while a working server still answers alone.
 	const first = fromPlayer(at).catch(() => null);
 	const second = Promise.race([first.then((found) => !found), sleep(2500, true)]).then((wanted) => (wanted ? fromPlayer(at + 1) : null));
 	// The site's rebuilt page plays some of the 24/7 channels, by name, in 5 to 7 s when it works.
-	// It limits how often it's asked and sometimes plays adverts: a second chance, not waited for longer.
+	// It limits how often it's asked and sometimes plays adverts: a last chance, not launched while the
+	// old player servers are answering.
 	const name = listed.find((channel) => channel.id === id)?.name;
 	if (!listed.length) void channelList().catch(() => {});
-	const rebuilt = name ? electronLiveCapture('https://daddylive.day/channel', 'https://daddylive.day/', name).then(playable) : null;
-	return firstFound([first, second, rebuilt && Promise.race([rebuilt, sleep(13_000, null)])]);
+	let anyFound!: (value: boolean) => void;
+	const foundOne = new Promise<boolean>((resolve) => { anyFound = resolve; });
+	let waiting = 2;
+	const settled = (found: LiveLink | null) => { if (found) anyFound(true); else if (--waiting === 0) anyFound(false); };
+	first.then(settled, () => settled(null));
+	second.then(settled, () => settled(null));
+	const rebuilt = name ? (async () => {
+		const early = await Promise.race([foundOne, sleep(3500, 'wait' as const)]);
+		if (early === true) return null;
+		if (early === 'wait' && await Promise.race([foundOne, sleep(0, false)])) return null;
+		return Promise.race([electronLiveCapture('https://daddylive.day/channel', 'https://daddylive.day/', name).then(playable), sleep(10_000, null)]);
+	})() : null;
+	return firstFound([first, second, rebuilt]);
 });
 
 const sleep = <T>(ms: number, then: T) => new Promise<T>((done) => setTimeout(done, ms, then).unref?.());
@@ -234,7 +258,12 @@ async function playable(found: { url: string; headers: Record<string, string> } 
 	// Some of the old player servers answer "forbidden" to anything but their own page: no link
 	// then, so the next one is tried, rather than one whose every piece would fail.
 	const text = await askSite(link.url, { headers: link.headers, timeout: 6000 }).then((resp) => resp.text()).catch(() => '');
-	return text.includes('#EXTM3U') ? link : null;
+	if (!text.includes('#EXTM3U')) return null;
+	const firstPiece = text.split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('#'));
+	// A sealed playlist's encrypted lines look like long base64 with no path punctuation; without the
+	// key they cannot be relayed, so treat the link as unplayable and try the next player.
+	if (!link.key && firstPiece && firstPiece.length >= 24 && !/[\/.:?#&=]/.test(firstPiece)) return null;
+	return link;
 }
 
 /**

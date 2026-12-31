@@ -11,7 +11,17 @@
  * `create` makes the table when restoring into a new library. `skip`: columns left out, because they
  * only mean something on the computer they were kept on (which copy and subtitle file last played).
  */
-export type BackupTable = { key: string; table: string; skip?: string[]; create: string };
+export type BackupTable = { key: string; table: string; skip?: string[]; where?: string; create: string };
+
+/**
+ * Choice keys kept in watch_order_cache (beside lookups, which aren't backed up): each profile's
+ * language and audio choices, look visibility, show audio/subtitle picks, game picks, cleared
+ * notifications and hand-added channel links. All are left out of cache trimming too (storage.ts).
+ */
+export const PROFILE_CHOICE_KINDS = [
+	'language-prefs', 'audio-language', 'look-private', 'show-audio', 'show-subs', 'channel-links', 'glitchy', 'game-cycle1', 'notifications-cleared'
+];
+const PROFILE_CHOICE_WHERE = PROFILE_CHOICE_KINDS.map((kind) => `key GLOB '${kind}|*'`).join(' OR ');
 
 export const BACKUP_TABLES: BackupTable[] = [
 	{
@@ -82,6 +92,12 @@ export const BACKUP_TABLES: BackupTable[] = [
 		key: 'watchedExtras',
 		table: 'watched_extras',
 		create: `CREATE TABLE watched_extras (source_id TEXT PRIMARY KEY, watched_at TEXT NOT NULL DEFAULT (datetime('now')))`
+	},
+	{
+		// "Seen all of it?" answered for a finished show (extrasSeen.ts): asked only once.
+		key: 'extrasAnswered',
+		table: 'extras_answered',
+		create: `CREATE TABLE extras_answered (entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, answered_at TEXT NOT NULL)`
 	},
 	{
 		key: 'skippedTitles',
@@ -173,6 +189,13 @@ export const BACKUP_TABLES: BackupTable[] = [
 		)`
 	},
 	{
+		// The profile's own choices kept in watch_order_cache: only these keys, never the lookups.
+		key: 'profileChoices',
+		table: 'watch_order_cache',
+		where: PROFILE_CHOICE_WHERE,
+		create: `CREATE TABLE watch_order_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, saved_at INTEGER NOT NULL)`
+	},
+	{
 		// Which one-time fixes this library has had (db/index.ts), so they don't run again on what's restored.
 		key: 'oneTimeFixes',
 		table: 'one_time_fixes',
@@ -183,12 +206,12 @@ export const BACKUP_TABLES: BackupTable[] = [
 type Reader = { prepare(sql: string): { all(): unknown[] } };
 
 /** A table's rows for the backup, with the columns this library has: none if it's too old to have the table. */
-export function backupRows(db: Reader, { table, skip = [] }: BackupTable): Record<string, unknown>[] {
+export function backupRows(db: Reader, { table, skip = [], where }: BackupTable): Record<string, unknown>[] {
 	const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[])
 		.map((column) => column.name)
 		.filter((name) => !skip.includes(name));
 	if (!columns.length) return [];
 	// (Quoted: SQLite reads a bare current_time as the time of day.)
-	const rows = db.prepare(`SELECT ${columns.map((name) => `"${name}"`).join(', ')} FROM ${table}`).all() as Record<string, unknown>[];
+	const rows = db.prepare(`SELECT ${columns.map((name) => `"${name}"`).join(', ')} FROM ${table}${where ? ` WHERE ${where}` : ''}`).all() as Record<string, unknown>[];
 	return rows.map((row) => ({ ...row }));
 }

@@ -72,3 +72,56 @@ export function withCreditRoll(segments: SkipSegment[], rollFrom: number | null,
 	if (before) return segments.map((s) => (s === before ? { ...s, end: duration } : s));
 	return [...segments, { type: 'credits' as const, start: rollFrom, end: duration }].sort((a, b) => a.start - b.start);
 }
+
+/** What comparing two episodes' sound finds (skipFinder.ts `Found`). */
+export type FoundPart = { type: 'intro' | 'credits'; start: number; end: number };
+
+/** A credits part at least this long is a whole closing song, not a short shared tail. */
+export const WHOLE_CREDITS = 60;
+
+/** Whether a sound-found credits part is a whole closing song rather than a short shared tail. */
+export function wholeCredits(found: FoundPart[] | null): boolean {
+	const credits = found?.find((f) => f.type === 'credits');
+	return Boolean(credits && credits.end - credits.start >= WHOLE_CREDITS);
+}
+
+/**
+ * A copy's intro and credits after one more neighbouring episode has been compared: a kind it
+ * lacks is added, and of two of a kind the longer one wins. The next episode's songs are not
+ * always this one's: on Bleach E143 (KickAssAnime), E144 has a new opening and ending song, so
+ * comparing with it found only the 38 s production credit roll at the very end — and the old
+ * finder stopped at the first credits part it had, never comparing with E142, which shares the
+ * 89 s ending song (and E143's intro). Kept for both episodes.
+ */
+export function betterFound<T extends FoundPart>(current: T[], more: T[]): T[] {
+	const length = (f: FoundPart) => f.end - f.start;
+	const pick = (type: FoundPart['type']): T[] => {
+		const have = current.find((f) => f.type === type);
+		const add = more.find((f) => f.type === type);
+		if (!have) return add ? [add] : [];
+		if (!add) return [have];
+		return [length(add) > length(have) + 1 ? add : have];
+	};
+	return [...pick('intro'), ...pick('credits')].sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Whether a credits part falls in the closing credits window at the end of the video.
+ * A closing song is usually followed only by a short next-episode preview; some releases put an
+ * extra skit and a production credit roll after it too (Bleach on KickAssAnime: 97 s after the
+ * ending song). Inside this many seconds of the end, the TV's Next Episode button can start at the
+ * credits and move on ten seconds into them (auto-skip goes at once). A credits part ending
+ * earlier leaves room for a scene after it (She-Hulk E2's animated credits end 198 s before its
+ * end), which plays first; Skip Credits only jumps past the credits.
+ *
+ * A credits part in the extended part of the window (further than CLASSIC_CREDITS_TAIL before the
+ * end) is only closing when no story dialogue is still to come: the player checks the subtitles
+ * with `storyAfterCues` (skipStory.ts). An episode whose ending song is followed by a post-credits
+ * scene (Re:ZERO S3) must not move on at the song.
+ */
+export const CLOSING_CREDITS_TAIL = 120;
+/** Within this of the end, a credits part is closing credits without further checking. */
+export const CLASSIC_CREDITS_TAIL = 20;
+export function closingCredits(seg: { type: string; end: number }, duration: number): boolean {
+	return seg.type === 'credits' && duration > 0 && seg.end >= duration - CLOSING_CREDITS_TAIL;
+}

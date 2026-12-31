@@ -1,18 +1,20 @@
 <script lang="ts">
 	/**
 	 * "Ann and 3 others watched this", on a title's page: which of your friends have watched it, and
-	 * "Ben is watching this" for friends partway through (owner, 2026-11-18). Both kinds at once:
-	 * "Ann watched this · Ben is watching".
+	 * "Ben is watching this" for friends partway through (owner, 2026-11-18). When you have watched it
+	 * too, the line says so: "You and Ann watched this". Both kinds at once:
+	 * "Ann watched this · Ben is watching this".
 	 * Friends online (src/lib/server/online.ts `shareSeen` sends each person's watched titles; the
 	 * meeting point answers for your friends only), and friends who shared their library as a file
 	 * (src/lib/server/sharedSeen.ts), which needs nothing online. Click it for everyone and what
-	 * they rated it. Shows nothing when no friend has watched it.
+	 * they rated it. Shows nothing when no friend has watched or is watching it.
 	 */
 	import Avatar from '$lib/Avatar.svelte';
+	import { friendsSeenLine } from '$lib/friendsSeen';
 
-	/** `tv`: on a TV's title screen, only the line (nothing to click), in the screen's own text size. */
-	type Props = { source: string; sourceId: string; title: string; year?: number | null; tv?: boolean };
-	let { source, sourceId, title, year = null, tv = false }: Props = $props();
+	/** `tv`: on a TV's title screen, only the line (nothing to click), in the screen's own text size. `watched`: your own status is watched. */
+	type Props = { source: string; sourceId: string; title: string; year?: number | null; tv?: boolean; watched?: boolean };
+	let { source, sourceId, title, year = null, tv = false, watched = false }: Props = $props();
 
 	type Friend = { id: string; name: string; avatar: number; rating: number | null; watching?: boolean };
 	/** Friends online, and friends whose shared library file is kept here (the library's Friends). */
@@ -49,17 +51,7 @@
 		return () => (current = false);
 	});
 
-	/** "Ann", "Ann and Ben", "Ann and 3 others". */
-	const who = (names: string[]) =>
-		names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]} and ${names.length - 1} others`;
-	const line = $derived.by(() => {
-		const done = friends.filter((f) => !f.watching).map((f) => f.name);
-		const going = friends.filter((f) => f.watching).map((f) => f.name);
-		const one = (names: string[]) => names.length === 1;
-		if (!going.length) return `${who(done)} watched this`;
-		if (!done.length) return `${who(going)} ${one(going) ? 'is' : 'are'} watching this`;
-		return `${who(done)} watched this · ${who(going)} ${one(going) ? 'is' : 'are'} watching`;
-	});
+	const line = $derived(friendsSeenLine(watched, friends));
 	// Ratings are out of 10; a whole number shows without ".0".
 	const rated = (rating: number) => `${Number.isInteger(rating) ? rating : rating.toFixed(1)}/10`;
 </script>

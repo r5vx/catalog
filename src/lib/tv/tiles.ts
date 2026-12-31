@@ -37,15 +37,16 @@ type Started = {
 	entryId: number | null;
 	link: { source: string; id: string } | null;
 	needsRelease?: boolean;
+	liveKey?: string;
 };
 
 /** Something asked of the computer. */
 type Call = { method: 'POST' | 'PATCH' | 'DELETE'; path: string; body?: object };
 
 /** Off Continue watching only: deleting its places here once wiped every episode's green tick for the show. */
-export const offContinue = ({ title, type }: { title: string; type: string }): Call => ({
+export const offContinue = ({ title, type, liveKey }: { title: string; type: string; liveKey?: string }): Call => ({
 	method: 'DELETE',
-	path: `/api/watch/progress?title=${encodeURIComponent(title)}&type=${type}&hide=1`
+	path: `/api/watch/progress?title=${encodeURIComponent(title)}&type=${type}&hide=1${type === 'live' && liveKey ? `&live=${encodeURIComponent(liveKey)}` : ''}`
 });
 
 /** Completed: one that isn't in the library yet goes into it, by its own page's number, else by its name. */
@@ -56,8 +57,8 @@ export function completeStarted({ title, type, releaseYear, posterUrl = null, en
 	return { method: 'POST', path: '/api/entries', body: { result, status: 'completed' } };
 }
 
-/** (Not for a sports replay, or a name with no release picked.) */
-export const canComplete = (item: { type: string; needsRelease?: boolean }) => item.type !== 'replay' && !item.needsRelease;
+/** (Not for a sports replay or a live channel, or a name with no release picked.) */
+export const canComplete = (item: { type: string; needsRelease?: boolean }) => item.type !== 'replay' && item.type !== 'live' && !item.needsRelease;
 
 /** What the remote's menu button offers on a poster, on the Fire TV (TvMenu.svelte) and the Roku: each line's calls are made one after another. */
 export function menuOf(what: TileMenu): { label: string; calls: Call[] }[] {
@@ -201,24 +202,26 @@ type Continuing = {
 	/** Where it opens, when not the usual player address (a sports replay). */
 	href?: string;
 	releaseYear?: string;
+	liveKey?: string;
 };
 
 export function fromContinue(item: Continuing, overview: string | null = null): Tile {
+	const live = item.type === 'live';
 	const episode = item.type === 'tv' && item.season ? `S${item.season}E${item.episode}` : null;
 	const left = item.done ? 'Watched' : item.duration - item.currentTime >= 30 ? `${Math.round((item.duration - item.currentTime) / 60)} min left` : null;
 	const fresh = Boolean(item.newEpisode && episode);
 	return {
-		key: `cw-${item.type}-${item.title}`,
+		key: `cw-${item.type}-${item.liveKey ?? item.title}`,
 		href: item.needsRelease ? `/tv/search?q=${encodeURIComponent(item.title)}` : item.link && !item.href ? titleHref(item.link.source, item.link.id) : resumeHref(item),
 		title: item.title,
 		poster: item.posterUrl,
-		meta: item.needsRelease ? 'Choose release' : fresh
+		meta: live ? 'Live TV' : item.needsRelease ? 'Choose release' : fresh
 			? `New episode · ${episode}`
 			: [episode, left].filter(Boolean).join(' · ') || 'Continue watching',
 		overview,
 		note: fresh ? `New · ${episode}` : episode,
 		noteNew: fresh,
-		progress: item.duration > 0 ? item.currentTime / item.duration : null,
-		menu: { kind: 'continue', title: item.title, type: item.type, releaseYear: item.releaseYear, posterUrl: item.posterUrl, entryId: item.entryId ?? null, link: item.link ?? null, needsRelease: item.needsRelease, newEpisode: fresh }
+		progress: !live && item.duration > 0 ? item.currentTime / item.duration : null,
+		menu: { kind: 'continue', title: item.title, type: item.type, releaseYear: item.releaseYear, posterUrl: item.posterUrl, entryId: item.entryId ?? null, link: item.link ?? null, needsRelease: item.needsRelease, liveKey: item.liveKey, newEpisode: fresh }
 	};
 }

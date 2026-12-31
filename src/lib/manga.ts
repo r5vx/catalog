@@ -1,4 +1,4 @@
-export const mangaSources = { weebcentral: 'Weeb Central', mangadot: 'MangaDot', toonkotsu: 'Toonkotsu', atsumaru: 'Atsumaru' } as const;
+export const mangaSources = { weebcentral: 'Weeb Central', mangadot: 'MangaDot', toonkotsu: 'Toonkotsu', atsumaru: 'Atsumaru', mangadex: 'MangaDex' } as const;
 export type MangaSource = keyof typeof mangaSources;
 export type MangaTitle = {
 	source: MangaSource;
@@ -8,6 +8,12 @@ export type MangaTitle = {
 	year?: number;
 	description?: string;
 	longStrip?: boolean;
+	/** MangaDex chapter language this copy is read in (a MangaDex locale such as "en", "es-la", "pt-br"). */
+	lang?: string;
+	/** The language that was actually asked for (before MangaDex fell back to another one). */
+	requestedLang?: string;
+	/** Languages MangaDex has chapters in, for the language picker on the manga's page. */
+	languages?: string[];
 };
 export type MangaChapter = { id: string; number: number | null; label: string; volume?: number; /** How many pages it has, where the site says. */ pages?: number; /** When it came out, where the site says. */ out?: string };
 export type MangaPage = { url: string; width?: number; height?: number };
@@ -91,14 +97,41 @@ export function matchingMangaCopy(items: MangaTitle[], title: string, year?: num
 	return pool.find(copy => family(copy.title) === name);
 }
 
-export function mangaHref(title: string, year?: number, source?: MangaSource, chapter?: string, edition?: string, metadata?: number) {
+export function mangaHref(title: string, year?: number, source?: MangaSource, chapter?: string, edition?: string, metadata?: number, language?: string) {
 	const params = new URLSearchParams();
 	if (year) params.set('year', String(year));
 	if (source) params.set('source', source);
 	if (chapter) params.set('chapter', chapter);
 	if (edition) params.set('edition', edition);
 	if (metadata) params.set('meta', String(metadata));
+	if (language) params.set('lang', language);
 	return '/manga/' + encodeURIComponent(title) + (params.size ? '?' + params : '');
+}
+
+/** The MangaDex chapter locales a language code means, best first (Spanish has both es-la and es, Portuguese pt-br and pt). */
+export function mangaDexLocales(code: string | null | undefined): string[] {
+	const key = (code ?? '').trim().toLowerCase();
+	if (!key) return ['en'];
+	const base = key.split(/[-_]/)[0];
+	if (key === 'es' || key === 'es-la') return ['es-la', 'es'];
+	if (key === 'pt' || key === 'pt-br') return ['pt-br', 'pt'];
+	if (key === 'zh' || key === 'zh-hans' || key === 'zh-cn') return ['zh', 'zh-hk'];
+	if (key === 'zh-hk' || key === 'zh-tw' || key === 'zh-hant') return ['zh-hk', 'zh'];
+	return [...new Set([key, base])];
+}
+
+const MANGA_LANGUAGE_NAMES: Record<string, string> = {
+	en: 'English', 'es-la': 'Spanish (Latin American)', es: 'Spanish', 'pt-br': 'Portuguese (Brazil)', pt: 'Portuguese',
+	fr: 'French', de: 'German', it: 'Italian', ru: 'Russian', ar: 'Arabic', hi: 'Hindi', ja: 'Japanese', ko: 'Korean',
+	zh: 'Chinese', 'zh-hk': 'Chinese (Traditional)', tr: 'Turkish', pl: 'Polish', id: 'Indonesian', vi: 'Vietnamese',
+	th: 'Thai', uk: 'Ukrainian', nl: 'Dutch', sv: 'Swedish', cs: 'Czech', ro: 'Romanian', hu: 'Hungarian', el: 'Greek',
+	he: 'Hebrew', fa: 'Persian', ms: 'Malay', tl: 'Filipino', bn: 'Bangla', ta: 'Tamil', te: 'Telugu', ka: 'Georgian',
+	az: 'Azerbaijani', kk: 'Kazakh', uz: 'Uzbek', sr: 'Serbian', hr: 'Croatian', bg: 'Bulgarian', da: 'Danish',
+	fi: 'Finnish', no: 'Norwegian', sk: 'Slovak', sl: 'Slovenian', lt: 'Lithuanian', lv: 'Latvian', et: 'Estonian'
+};
+/** A MangaDex locale's name for the language picker ("es-la" → "Spanish (Latin American)"). */
+export function mangaDexLanguageName(code: string): string {
+	return MANGA_LANGUAGE_NAMES[code] ?? code;
 }
 
 export const mangaChapterKey = (chapter: MangaChapter) =>

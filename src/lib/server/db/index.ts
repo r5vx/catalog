@@ -473,6 +473,11 @@ once('sound-heard-again', () => {
 		for (const name of readdirSync(previews)) if (/^speech-.*\.bin(\.partial)?$/.test(name)) rmSync(join(previews, name), { force: true });
 	} catch {}
 });
+// Intros and credits found by comparing sound before 2026-12-29 stopped at the first neighbouring
+// episode that shared any credits part. On Bleach E143 (KickAssAnime) that was E144's 38 s
+// production credit roll at the very end, never trying E142, which shares the 89 s ending song
+// and E143's intro (skipMerge.ts betterFound). Worked out again on the next watch.
+once('skip-found-better-match', () => db.exec("DELETE FROM watch_order_cache WHERE key LIKE 'skip-found|%'"));
 // Talking kept from the player's own downloads (copies kept by share key: "speech-c…") could hold
 // the episode before's sound after Next Episode, until 2026-11-19 (WatchPlayer's episodeKey). Those
 // are heard again as they play; Showbox's own sound tracks (kept by file number) weren't affected.

@@ -6,6 +6,8 @@ import { forgetSubtitle, savedSubtitle, saveSubtitle } from '$lib/server/db/quer
 import { fileSubtitleText } from '$lib/server/sources/nyaa';
 import { kitsunekkoText } from '$lib/server/sources/kitsunekko';
 import { hasPlaylistSubtitles, playlistSubtitleText } from '$lib/server/sources/playlistSubtitles';
+import { youtubeTranscriptTracks } from '$lib/server/youtubeTranscript';
+import { toSrt } from '$lib/subtitleFormats';
 import type { RequestHandler } from './$types';
 
 /**
@@ -31,6 +33,22 @@ export const GET: RequestHandler = async ({ url }) => {
 	const show = url.searchParams.get('show')?.trim();
 	// Its language, for a file saved in an older character set (subtitleText.ts).
 	const lang = url.searchParams.get('lang')?.trim() || undefined;
+
+	// Captions made from the copy's own sound track (server/autoCaptions.ts), kept in saved_subtitles.
+	if (subUrl.startsWith('auto:')) {
+		const content = slimSubtitle(savedSubtitle(subUrl) ?? '');
+		return json({ content: isSubtitles(content) ? content : '' });
+	}
+
+	// YouTube's own captions for a matched upload (server/youtubeTranscript.ts): English first.
+	if (subUrl.startsWith('youtube-caption:')) {
+		const [, videoId, ...rest] = subUrl.split(':');
+		const wanted = rest.join(':').toLowerCase();
+		const tracks = await youtubeTranscriptTracks(videoId).catch(() => null);
+		const track = tracks?.find((one) => one.lang.toLowerCase() === wanted);
+		const content = track?.cues.length ? slimSubtitle(toSrt(track.cues)) : '';
+		return json({ content: isSubtitles(content) ? content : '' });
+	}
 
 	// A subtitle track inside a Nyaa file (sources/nyaa.ts): read out of it as it downloads, so it
 	// may not be all there yet (`partial`: the player asks again). Kept only once it's whole.

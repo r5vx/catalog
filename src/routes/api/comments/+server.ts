@@ -72,13 +72,19 @@ export const POST: RequestHandler = async ({ request }) => {
 	return json({ ok: true });
 };
 
-/** A vote, or taking it back: { id } → { voted, votes }. */
+/** A vote, or taking it back: { id, title?, poster?, href? } → { voted, votes }. */
 export const PATCH: RequestHandler = async ({ request }) => {
 	const profile = currentProfile();
-	const id = Number(((await request.json().catch(() => ({}))) as { id?: number }).id);
+	const sent = (await request.json().catch(() => ({}))) as { id?: number; title?: string; poster?: string; href?: string };
+	const id = Number(sent.id);
 	if (!Number.isInteger(id) || !id) return new Response(null, { status: 400 });
 	if (id > 0) {
-		const answer = await cloud(`/v1/comments/${id}/vote`, { method: 'POST', profile, body: {} });
+		const context = {
+			title: typeof sent.title === 'string' ? sent.title.slice(0, 160) : '',
+			poster: typeof sent.poster === 'string' ? sent.poster.slice(0, 300) : '',
+			href: typeof sent.href === 'string' ? sent.href.slice(0, 300) : ''
+		};
+		const answer = await cloud(`/v1/comments/${id}/vote`, { method: 'POST', profile, body: context });
 		return answer.ok ? json(answer.data) : refused(answer);
 	}
 	const taken = db.prepare('DELETE FROM local_comment_votes WHERE comment_id = ? AND profile = ?').run(-id, profile).changes > 0;

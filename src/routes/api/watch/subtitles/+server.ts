@@ -18,6 +18,10 @@ import { kitsunekkoSubtitles } from '$lib/server/sources/kitsunekko';
 import { parseXumoShareKey, xumoSubtitles } from '$lib/server/sources/xumo';
 import { parseTubiShareKey, tubiSubtitles } from '$lib/server/sources/tubi';
 import { hasPlaylistSubtitles, playlistSubtitles } from '$lib/server/sources/playlistSubtitles';
+import { autoCaptionOption } from '$lib/server/autoCaptions';
+import { cachedYouTubeMovies, youtubeMoviesSoon } from '$lib/server/sources/youtubeMovies';
+import { youtubeTranscriptTracks } from '$lib/server/youtubeTranscript';
+import { videoFromShare } from '$lib/youtubeDevice';
 import type { RequestHandler } from './$types';
 
 /**
@@ -47,7 +51,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const type = (url.searchParams.get('type') ?? 'movie') as 'movie' | 'tv';
 	const season = Number(url.searchParams.get('season') ?? 0) || undefined;
 	const episode = Number(url.searchParams.get('episode') ?? 0) || undefined;
-	const selection = url.searchParams.get('tmdb') ?? '';
+	const selection = (url.searchParams.get('tmdb') ?? '').replace(/^(?:movie|tv):/, '');
 	const selectedId = /^\d{1,10}$/.test(selection) ? Number(selection) : 0;
 	const dub = url.searchParams.get('audio') === 'dub';
 	const share = parseAniwaveShareKey(url.searchParams.get('share') ?? '');
@@ -97,6 +101,37 @@ export const GET: RequestHandler = async ({ url }) => {
 			: [null, null];
 	const animeFilm = type === 'movie' && (Boolean(share) || Boolean(hianimeShare) || /^(?:anipm|animesuge|animegg):/.test(shareParam) || tmdbAnime === true || (Boolean(filmRomaji) && tmdbAnime === null));
 	const anime = Boolean(show?.anime) || animeFilm;
+	// A film also free on YouTube's own Movies channel has YouTube's captions (even when that upload
+	// is DRM-protected and plays on another copy): no need to make captions from the sound.
+	let youtubeMovieSubsSoon: Promise<Option[]> | null = null;
+	const youtubeMovieSubsFor = () => (youtubeMovieSubsSoon ??= (async (): Promise<Option[]> => {
+		if (type !== 'movie' || !selectedId || dub || filmPart > 0 || animeFilm || videoFromShare(shareParam)) return [];
+		try {
+			// The title page's check usually already asked YouTube Movies and kept the answer (a few
+			// seconds ago). Opened straight into the player, that lookup may still be under way: wait
+			// briefly for it (and for a fresh check) so the captions YouTube already has are offered
+			// at once, instead of only after something was generated from the sound.
+			const movies = cachedYouTubeMovies(selectedId) ?? (await youtubeMoviesSoon(title, year, selectedId, 2200));
+			const match = movies.find((row) => !row.drm) ?? movies[0];
+			if (!match) return [];
+			const tracks = await within(youtubeTranscriptTracks(match.videoId).catch(() => null), 6000, null);
+			const track = tracks?.find((one) => /^en\b/i.test(one.lang)) ?? tracks?.[0];
+			if (!track?.cues.length) return [];
+			const lang = track.lang.split('-')[0].toLowerCase();
+			let language = lang === 'en' ? 'English' : lang;
+			try { language = new Intl.DisplayNames(['en'], { type: 'language' }).of(lang) || language; } catch {}
+			return [{
+				id: `youtube-${match.videoId}-${track.lang}`,
+				url: `youtube-caption:${match.videoId}:${track.lang}`,
+				lang,
+				language,
+				fileName: `${language} (auto-generated)`,
+				source: 'YouTube'
+			}];
+		} catch {
+			return [];
+		}
+	})());
 
 	// anime.nexus goes by TMDB's numbering; Showbox's can differ (Re:Zero), so the episode is
 	// found through its Aniwave copy when there is one.
@@ -321,32 +356,50 @@ export const GET: RequestHandler = async ({ url }) => {
 	const rest = others.filter((s) => !markedCaptions.includes(s) && !japaneseRelease.includes(s));
 	const otherPlayer = fromPlayer.filter((s) => !(dub && s.dubTrack));
 
+	// On Japanese audio, captions made for the English dub ("English CC") and signs-only files
+	// aren't the plain translation: they go after the full subtitles, and are never picked by
+	// themselves (report #385–#389: "English CC" was the default over the Japanese audio).
+	const isSigns = (s: Option) => /(^|[^a-z])(signs?|forced)([^a-z]|$)/i.test(s.fileName);
+	const official = [...fromTosho, ...fromNexus].filter((s) => !partBest.includes(s));
+	const officialPlain = official.filter((s) => !s.dubTrack);
+	const officialFull = officialPlain.filter((s) => !isSigns(s));
+	const officialSigns = officialPlain.filter(isSigns);
+	const officialDub = official.filter((s) => s.dubTrack);
 	// Aniwave's own subtitle server often doesn't answer, so its files go last.
 	const list: Option[] = [...partBest, ...askCheck, ...japaneseRelease, ...(dub ? officialCaptions.filter((s) => !partBest.includes(s)) : []), ...markedCaptions,
-		...[...fromTosho, ...fromNexus].filter((s) => (!dub || !s.dubTrack) && !partBest.includes(s)), ...fromKitsunekko.filter(matchesEpisode), ...rest, ...otherPlayer];
+		...officialFull, ...fromKitsunekko.filter(matchesEpisode), ...rest, ...(dub ? officialSigns : [...officialSigns, ...officialDub]), ...otherPlayer];
 
 	// Anime in Japanese: subtitles on from the start, the best English there is. (The player
 	// moves on to the next English one if this one won't download.)
 	// Not over a picture that already has them (Aniwave's burned-in Japanese version; a "Sub" copy
 	// whose subtitles are tracks in its playlist has a clean picture: aniwaveSubIsClean).
 	const inFile: Option[] = await inFileSoon;
+	// Already-answered in-file subtitles shouldn't wait on a cold YouTube Movies lookup.
+	const youtubeMovieSubs = inFile.length ? [] : await youtubeMovieSubsFor();
+	// Captions already made from this copy's own sound track (autoCaptions.ts): offered again
+	// (under the copy, audio track and language they were made for) without being made twice.
+	const captionLang = languageByCode(url.searchParams.get('captionLanguage'))?.code ?? language;
+	const generated = autoCaptionOption(url.searchParams.get('captionCopy') ?? '', captionLang, url.searchParams.get('captionAudio') ?? '') as Option | null;
 	if (inFile.length) {
 		if (inFile.some((s) => s.default)) for (const s of list) delete s.default;
-		return json([...inFile, ...list]);
+		const all = [...inFile, ...youtubeMovieSubs, ...list];
+		return json(generated ? [...all, generated] : all);
 	}
 
 	const burnedIn = share?.kind === 'sub' && !(await aniwaveSubIsClean(share.id).catch(() => false));
 	if (anime && dub && officialCaptions[0]) officialCaptions[0].default = true;
 	if (anime && !dub && !burnedIn) {
 		const usable = list.filter((s) => !s.check);
+		const fullEnglish = usable.filter((s) => s.language === 'English' && !s.dubTrack && !isSigns(s));
 		const pick =
 			partBest[0] ??
 			japaneseRelease[0] ??
-			usable.find((s) => (s.source === 'anime.nexus' || s.source === 'AnimeTosho') && s.fileName === 'English') ??
-			usable.find((s) => s.language === 'English' && s.source !== 'Aniwave') ??
-			usable.find((s) => s.language === 'English');
+			usable.find((s) => (s.source === 'anime.nexus' || s.source === 'AnimeTosho') && s.fileName === 'English' && !s.dubTrack) ??
+			fullEnglish.find((s) => s.source !== 'Aniwave') ??
+			fullEnglish[0];
 		if (pick) pick.default = true;
 	}
 
-	return json(list);
+	const all = [...youtubeMovieSubs, ...list];
+	return json(generated ? [...all, generated] : all);
 };

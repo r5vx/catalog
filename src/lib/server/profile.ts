@@ -8,6 +8,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 export const MAIN_PROFILE = 0;
 
+/**
+ * A phone or TV with no valid profile picked yet (or whose profile was deleted): never the owner's.
+ * Requests run as this only while they are picking someone, or browsing YouTube as a guest.
+ */
+export const NO_PROFILE = -1;
+
 /** A TV's own cookie: set, it skips "Who's watching?" and opens as the profile it last chose. */
 export const TV_REMEMBER_COOKIE = 'catalog_tv_remember';
 

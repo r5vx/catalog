@@ -30,7 +30,7 @@ export type Backup = { exportedAt: string; tables: Map<string, Row[]> };
 export type Contents = { titles: number; categories: { name: string; count: number }[]; notes: number; profiles: number; progress: number; lists: number; manga: number };
 
 /** What a backup calls each table, in the order they go in (a table after the ones it points at). */
-const TABLES: { key: string; table: string }[] = [
+const TABLES: { key: string; table: string; where?: string }[] = [
 	{ key: 'categories', table: 'categories' },
 	{ key: 'entries', table: 'entries' },
 	{ key: 'tags', table: 'tags' },
@@ -43,7 +43,7 @@ const TABLES: { key: string; table: string }[] = [
 	{ key: 'people', table: 'people' },
 	{ key: 'entryCast', table: 'entry_cast' },
 	// (Which one-time fixes ran is handled by itself: see REDO.)
-	...BACKUP_TABLES.filter((one) => one.table !== 'one_time_fixes').map(({ key, table }) => ({ key, table }))
+	...BACKUP_TABLES.filter((one) => one.table !== 'one_time_fixes').map(({ key, table, where }) => ({ key, table, where }))
 ];
 /** Without these it isn't a full backup. */
 const NEEDED = ['categories', 'entries', 'tags', 'entryTags'];
@@ -157,8 +157,10 @@ export function restoreInto(library: DatabaseSync, backup: Backup): void {
 			for (const row of library.prepare(`SELECT * FROM ${name(table)}`).all() as Row[]) stays.set(rowKey(table, keys, row), row);
 		}
 
-		// Out: the last one in first, so nothing is left pointing at a row that's gone.
-		for (const { table } of [...TABLES].reverse()) if (backup.tables.has(table)) library.exec(`DELETE FROM ${name(table)}`);
+		// Out: the last one in first, so nothing is left pointing at a row that's gone. A filtered
+		// backup (the profile choices in watch_order_cache) only replaces the rows it covers, leaving
+		// the lookups and other kept values that aren't in a backup alone.
+		for (const { table, where } of [...TABLES].reverse()) if (backup.tables.has(table)) library.exec(`DELETE FROM ${name(table)}${where ? ` WHERE ${where}` : ''}`);
 
 		const ids = (table: string) => new Set((backup.tables.get(table) ?? []).map((row) => row.id));
 		const entries = ids('entries');

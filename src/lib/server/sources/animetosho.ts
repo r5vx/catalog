@@ -63,24 +63,32 @@ async function getPage(path: string): Promise<string | null> {
 let restingUntil = 0;
 const resting = () => Date.now() < restingUntil;
 
+const searching = new Map<string, Promise<Release[]>>();
 async function search(text: string): Promise<Release[]> {
 	// Punctuation out: AnimeTosho reads "-word" as "without this word", and Re:Zero's name is
 	// "Re:ZERO -Starting Life in Another World-".
 	const query = text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 	const key = `tosho-search|${query.toLowerCase()}`;
 	const known = saved<Release[]>(key, 6 * HOUR);
-	if (known) return known;
+	if (known?.length) return known;
 	if (resting()) return [];
-	try {
-		const resp = await fetchSubtitle(`${FEED}?q=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(10000) });
-		if (resp.status === 429 || resp.status === 503) restingUntil = Date.now() + 10 * 60 * 1000;
-		if (!resp.ok) return [];
-		const releases = ((await resp.json()) as Release[]).map((r) => ({ id: r.id, title: r.title, num_files: r.num_files }));
-		saveOrderCache(key, releases, Date.now());
-		return releases;
-	} catch {
-		return [];
-	}
+	const under = searching.get(key);
+	if (under) return under;
+	const job = (async () => {
+		try {
+			const resp = await fetchSubtitle(`${FEED}?q=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(10000) });
+			if (resp.status === 429 || resp.status === 503) restingUntil = Date.now() + 10 * 60 * 1000;
+			if (!resp.ok) return [];
+			const releases = ((await resp.json()) as Release[]).map((r) => ({ id: r.id, title: r.title, num_files: r.num_files }));
+			// Empty searches are not kept for six hours: a newly released episode may appear shortly.
+			if (releases.length) saveOrderCache(key, releases, Date.now());
+			return releases;
+		} catch {
+			return [];
+		}
+	})().finally(() => searching.delete(key));
+	searching.set(key, job);
+	return job;
 }
 
 /**
@@ -92,14 +100,15 @@ async function search(text: string): Promise<Release[]> {
 async function tracksOf(page: string): Promise<[string, string][] | null> {
 	const key = `tosho-tracks2|${page}`;
 	const known = saved<[string, string][]>(key, 7 * 24 * HOUR);
-	if (known) return known;
+	if (known?.length) return known;
 	const html = await getPage(page);
 	// (Not a release page at all, a check page say: not remembered either.)
 	if (html === null || !html.includes('animetosho')) return null;
 	const tracks = [...html.matchAll(/<a href="(\/download\/\d+\/subs\/file\/\d+)">([^<]+)<\/a>/g)].map(
 		(m) => [m[1], m[2].trim()] as [string, string]
 	);
-	saveOrderCache(key, tracks, Date.now());
+	// Only a real track list is kept for a week; an empty/error page is retried next time.
+	if (tracks.length) saveOrderCache(key, tracks, Date.now());
 	return tracks;
 }
 
@@ -119,9 +128,9 @@ function seasonOf(title: string): number | null {
  * some other way ("Season 2 - 03", "2nd Season - 03"), or with no season for a first season.
  */
 function isEpisode(title: string, season: number, episode: number): boolean {
-	const se = title.match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+	const se = title.match(/\bS(\d{1,2})E(\d{1,3})(?:v\d)?\b/i);
 	if (se) return Number(se[1]) === season && Number(se[2]) === episode;
-	const dash = title.match(/\s-\s(\d{1,3})(?:v\d)?[\s[(]/);
+	const dash = title.match(/\s-\s(\d{1,3})(?:v\d)?(?=$|[\s[(])/);
 	if (!dash || Number(dash[1]) !== episode) return false;
 	const named = seasonOf(title);
 	// "The Final Season Part 3 - 01" names a season without saying which number: unknown.
@@ -139,7 +148,7 @@ const EXTRA_WORDS = /^(season|s\d{1,2}|part|cour|\d{1,4}|\d+(st|nd|rd|th)|tv|eng
  * which used to be taken for Bleach's first episode.
  */
 function isThisShow(title: string, names: string[]): boolean {
-	const marker = title.search(/\bS\d{1,2}E\d{1,3}\b|\s-\s\d{1,3}(?:v\d)?[\s[(]/i);
+	const marker = title.search(/\bS\d{1,2}E\d{1,3}(?:v\d)?\b|\s-\s\d{1,3}(?:v\d)?(?=$|[\s[(])/i);
 	const named = (marker >= 0 ? title.slice(0, marker) : title).replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
 	const words = (text: string) => text.toLowerCase().replace(/['’`]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 	const release = words(named);
@@ -361,8 +370,9 @@ export async function toshoFilmPartSubtitles(names: string[], part: number): Pro
 		const page = files ? filmPartFile(files, part) : null;
 		if (!page) continue;
 		const tracks = await englishTracks({ page, title: `${r.title} · Part ${part}` });
-		const best = tracks.find((t) => t.label === 'English CC') ?? tracks.find((t) => t.label === 'English');
-		if (best) return [best];
+		// Return both the dub captions and the sub translation when present: the route ranks by audio.
+		const both = tracks.filter((t) => t.label === 'English CC' || t.label === 'English');
+		if (both.length) return both;
 	}
 	return [];
 }
@@ -501,9 +511,11 @@ export function keepSeasonSubtitles(show: string, names: string[], season: numbe
 			if (resting()) break;
 			misses = tracks.length ? 0 : misses + 1;
 			for (const track of tracks) {
-				if (savedSubtitle(track.url)) continue;
-				const content = await downloadSubtitle(track.url);
-				if (content) saveSubtitle(track.url, show, content);
+				// The content route keys episode files as url#seasonxepisode; save under that same key.
+				const storageKey = `${track.url}#${season}x${ep}`;
+				if (savedSubtitle(storageKey) || savedSubtitle(track.url)) continue;
+				const content = await downloadSubtitle(track.url, season, ep);
+				if (content) saveSubtitle(storageKey, show, content);
 			}
 			// Gentle on AnimeTosho.
 			await new Promise((resolve) => setTimeout(resolve, 3000));

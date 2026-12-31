@@ -1,4 +1,5 @@
 import type { AniListMedia } from './anilist';
+import { noteNoAnswer } from '../noAnswer';
 
 export type AnimeNode = AniListMedia & {
 	relations?: { edges: { relationType: string; node: { id: number; format: string | null } }[] } | null;
@@ -28,7 +29,10 @@ export function anilistSaidWait(response: Response): void {
  * seconds only, it waits them and asks once more.
  */
 export async function askAniList<T>(query: string, variables: Record<string, unknown> = {}, { ms = 10_000, patient = false } = {}): Promise<T | null> {
-	if (anilistResting()) return null;
+	if (anilistResting()) {
+		noteNoAnswer('AniList');
+		return null;
+	}
 	try {
 		const response = await fetch('https://graphql.anilist.co', {
 			method: 'POST',
@@ -39,14 +43,21 @@ export async function askAniList<T>(query: string, variables: Record<string, unk
 		if (response.status === 429) {
 			anilistSaidWait(response);
 			const rest = restingUntil - Date.now();
-			if (!patient || rest > 5000) return null;
+			if (!patient || rest > 5000) {
+				noteNoAnswer('AniList');
+				return null;
+			}
 			await new Promise((done) => setTimeout(done, rest + 50));
 			return await askAniList(query, variables, { ms });
 		}
 		// (404 is an answer too: it has no such title.)
-		if (!response.ok && response.status !== 404) return null;
+		if (!response.ok && response.status !== 404) {
+			noteNoAnswer('AniList');
+			return null;
+		}
 		return ((await response.json()) as { data?: T | null }).data ?? null;
 	} catch {
+		noteNoAnswer('AniList');
 		return null;
 	}
 }

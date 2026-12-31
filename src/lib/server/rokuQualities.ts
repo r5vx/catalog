@@ -39,6 +39,8 @@ export function qualitiesIn(playlist: string, screen: RokuScreen): number[] {
 /** The same for a playlist at an address; none when it can't be read. */
 export async function qualitiesAt(address: string, headers: Record<string, string>, screen: RokuScreen): Promise<number[]> {
 	try {
+		// A direct MP4 has no HLS qualities, and reading it as text would download the video.
+		if (new URL(address, 'http://x').searchParams.get('direct') === '1') return [];
 		const r = await fetch(address, { headers, signal: AbortSignal.timeout(8000) });
 		return r.ok ? qualitiesIn(await r.text(), screen) : [];
 	} catch {

@@ -188,6 +188,37 @@ const SPORT_PICTURES = new Set<Sport>([
 ]);
 export const sportPicture = (sport: Sport) => `/sports/${SPORT_PICTURES.has(sport) ? sport : 'other'}.jpg`;
 
+/**
+ * A live Continue card's poster: a show's own picture, the two teams' colors and logos made into
+ * a poster (/api/live/poster) for a team game, otherwise its sport's photo.
+ */
+export function livePosterUrl(game: Pick<LiveGame, 'id' | 'sport' | 'poster' | 'art'> | null | undefined): string | null {
+	if (!game) return null;
+	if (game.poster) return game.poster;
+	if (game.art?.teams?.length === 2) return `/api/live/poster?game=${encodeURIComponent(game.id)}`;
+	return sportPicture(game.sport);
+}
+
+/**
+ * Whether the subtitles menu offers auto-generated subtitles for what's playing: any player of
+ * this Catalog (desktop, phone or TV) with a stream, not a download; live TV always offers it
+ * (even when the channel carries captions of its own), a replay only when it isn't a YouTube copy
+ * and the full caption job isn't offered. The computer joined to the player does the hearing.
+ */
+export function offersLiveCaptions(input: {
+	playing: boolean;
+	download: boolean;
+	live: boolean;
+	replay: boolean;
+	sharedReplay: boolean;
+	canMake: boolean;
+}): boolean {
+	if (!input.playing || input.download) return false;
+	if (input.live) return true;
+	if (input.replay) return !input.sharedReplay && !input.canMake;
+	return false;
+}
+
 export const sportLabel = (sport: Sport) => SPORTS.find((s) => s.key === sport)?.label ?? 'Other';
 
 /** The same inside a sentence: "football", but "TV shows" and "Olympic sports". */
@@ -294,9 +325,9 @@ export type ReplayCard = {
 	channel: string;
 };
 
-/** A replay's line where nothing else says what it is (the Roku): sport, league, day, and the minutes when it's only condensed. */
-export const replayLine = (replay: { sport: Sport; league: string; date: string }, condensed: number | null) =>
-	[condensed ? `Condensed, ${condensed} min` : '', sportLabel(replay.sport), replay.league, replayDay(replay.date)].filter(Boolean).join(' · ');
+/** A replay's line where nothing else says what it is (the Roku): sport, league, day (or just its year), and the minutes when it's only condensed. */
+export const replayLine = (replay: { sport: Sport; league: string; date: string; about?: string }, condensed: number | null) =>
+	[condensed ? `Condensed, ${condensed} min` : '', sportLabel(replay.sport), replay.league, replay.date ? replayDay(replay.date) : replay.about || ''].filter(Boolean).join(' · ');
 
 /** A replay this profile watched lately, and how far it got (Live TV's Recently watched). */
 export type RecentReplay = { id: string; title: string; poster: string | null; sport: Sport; currentTime: number; duration: number };

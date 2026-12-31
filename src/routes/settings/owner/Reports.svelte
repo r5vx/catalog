@@ -19,7 +19,7 @@
 	let open = $state<number | null>(null);
 	let openBody = $state('');
 
-	const kindName: Record<string, string> = { stop: 'Stopped to load', subtitles: "Subtitles didn't match", error: 'Error' };
+	const kindName: Record<string, string> = { stop: 'Stopped to load', subtitles: "Subtitles didn't match", error: 'Error', feedback: 'Feedback' };
 
 	async function load(silent = false) {
 		if (!silent) looking = true;
@@ -35,7 +35,11 @@
 		}
 	}
 
+	/** Counts report-body requests, so an answer for one opened before it isn't shown under another. */
+	let bodyAsk = 0;
+
 	async function toggle(report: Report) {
+		const asked = ++bodyAsk;
 		if (open === report.id) {
 			open = null;
 			return;
@@ -43,6 +47,7 @@
 		open = report.id;
 		openBody = 'Loading…';
 		const full = await fetch(`/api/online/reports?id=${report.id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (asked !== bodyAsk || open !== report.id) return;
 		let text = full?.body ?? report.body;
 		try {
 			text = JSON.stringify(JSON.parse(text), null, 2);

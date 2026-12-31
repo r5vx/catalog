@@ -77,7 +77,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		// Things with no TMDB title: live channels, game replays, and Manga & Webtoons catalog sizes.
 		const mangaTotals = async () => {
 			const mdCount = (qs: string) => fetch(`https://api.mangadex.org/manga?limit=0&contentRating[]=safe&contentRating[]=suggestive&${qs}`, {
-				headers: { 'User-Agent': 'Catalog/4.14' },
+				headers: { 'User-Agent': 'Catalog/1.0 (+https://github.com/r5vx/catalog)' },
 				signal: AbortSignal.timeout(10_000)
 			}).then((r) => (r.ok ? r.json() : null)).then((d) => Number(d?.total) || 0).catch(() => 0);
 			const [mangaCount, krCount, cnCount, atsuCount] = await Promise.all([

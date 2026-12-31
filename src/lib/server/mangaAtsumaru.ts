@@ -58,6 +58,7 @@ export function atsuPages(data: { readChapter?: { id?: string; scanlationMangaId
 	const scanPath = typeof scan === 'string' && new RegExp('^' + uuid + '$', 'i').test(scan)
 		? new RegExp('^/static/pages/' + scan + '/' + uuid + '/[0-9a-f]{16}\\.(?:jpe?g|png|webp|avif)$', 'i') : null;
 	const pages = new Map<number, MangaPage>();
+	let repeated = 0;
 	for (const row of result.pages) {
 		const number = row?.number;
 		if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 0) continue;
@@ -67,8 +68,15 @@ export function atsuPages(data: { readChapter?: { id?: string; scanlationMangaId
 		const numbered = asset(row.image, path, cdn);
 		const order = numbered ? Number(path.exec(new URL(numbered).pathname)?.[1]) : number;
 		const url = numbered || asset(row.image, chapterHashPath, cdn) || (scanPath ? asset(row.image, scanPath, cdn) : '');
-		if (url && !pages.has(order)) pages.set(order, { url, width: positive(row.width), height: positive(row.height) });
+		if (!url) continue;
+		const seen = pages.get(order);
+		// The same page listed twice (a duplicate row) is not a missing or broken page.
+		if (seen) {
+			if (seen.url === url) repeated++;
+			continue;
+		}
+		pages.set(order, { url, width: positive(row.width), height: positive(row.height) });
 	}
 	const sorted = [...pages].sort(([a], [b]) => a - b);
-	return sorted.length === result.pages.length ? sorted.map(([, page]) => page) : [];
+	return sorted.length + repeated === result.pages.length ? sorted.map(([, page]) => page) : [];
 }

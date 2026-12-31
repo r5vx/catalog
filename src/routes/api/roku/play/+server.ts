@@ -200,10 +200,13 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	const start = !reset && saved && saved.duration > 0 && saved.currentTime > 10 && saved.currentTime / saved.duration < 0.95 ? Math.floor(saved.currentTime) : 0;
 	const at = episode ? playable.indexOf(episode) : -1;
 	// Its number counted from the show's first episode (how AniSkip counts), for /api/roku/skips.
+	// Counted from every episode row, not only playable ones: a previous season with no copies here
+	// still had its episodes, and skipping them made the count too low.
+	const everyEpisode = found.episodes?.episodes ?? [];
 	let overall = number;
-	for (const s of new Set(playable.map((ep) => ep.season))) {
+	for (const s of new Set(everyEpisode.map((ep) => ep.season))) {
 		if (s < 1 || s >= season) continue;
-		overall += Math.max(0, ...playable.filter((ep) => ep.season === s).map((ep) => ep.episode));
+		overall += Math.max(0, ...everyEpisode.filter((ep) => ep.season === s).map((ep) => ep.episode));
 	}
 	const next = at >= 0 ? (playable.slice(at + 1).find((ep) => ep.season > 0 || episode!.season === 0) ?? null) : null;
 	// Showbox's own video server wants Febbox's Referer (what the desktop app and the TV app add).

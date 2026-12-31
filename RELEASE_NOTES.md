@@ -5,12 +5,61 @@ the app — what changed for them, not what changed in the code. Sort them under
 `### New`, `### Improved` and `### Fixed`, one short line each (no show names
 unless they help), and put changes to one part of the app together under its
 name: `- **Player**` with the changes indented beneath it.
-Name the update on the heading line: `## Unreleased — Skip Intro and faster loading`.
+Name the update on the heading line: `## Unreleased - Skip Intro and faster loading`.
 `npm run release` takes that section, publishes it as the release description,
 and stamps it with the version number, date and that name. It refuses to run
 without both.
 
 ## Unreleased
+
+## 4.20.0 — 2026-12-30 — Auto captions, more languages and steadier playback
+
+### New
+
+- **Subtitles**
+  - **Captions from the audio:** make captions for any copy with no matching subtitles, in your subtitle language, from the Subtitles menu. They run in the background and turn on when ready. The speech model handles 25 languages and translates captions where available.
+  - **Live captions:** live channels and one-file replays can show captions made from their sound; channels with their own captions keep those first.
+  - **YouTube captions:** films free on YouTube Movies offer YouTube's captions on other copies too, even when the YouTube upload itself can't play in Catalog.
+- **Manga & Webtoons**
+  - **MangaDex:** read manga, manhwa and manhua in dozens of languages, in your subtitle language by default, with a language picker.
+- **YouTube Movies:** free films on YouTube's Movies channel now show as a source; copy-protected ones open on YouTube instead.
+- **Friends:** a **From friends & replies** section on the Friends page keeps recommendations, replies and lists after they are cleared on Home. Delete a notification permanently with its trash button or right-click; likes on your comments now send a notification too.
+- **Feedback:** press the feedback button while watching (or choose it in player Settings) to send a comment or problem report straight to the owner, with what was playing included.
+- **Language:** Settings → Language has an **Audio** choice; pick the language you want to hear first, and Movy's matching dub comes first.
+- **Live TV:** **TDTChannels** adds Spanish and international live channels to Channels and search on computers, phones and TVs.
+
+### Improved
+
+- **Player on phones and TVs**
+  - Streams from your computer share the connection better: fewer read-ahead pieces, one request per piece, and slow pieces get more time.
+- **Live TV**
+  - Replays include older NFL games (Pro Football Archive, NFL-Video) and about 8,000 Internet Archive events.
+  - Live channels and games appear in Continue Watching, reopen where you left them, and off-air channels move on or say why sooner.
+  - Replays open sooner and older NFL-Video games start from a working server.
+  - Search on Fire TV includes Replays; phone replay cards show two per row; the Roku app searches all Replays and plays channels from their playlist.
+
+### Fixed
+
+- **Friends:** the watched line now includes you ("You and Ann watched this").
+- **Torrents and debrid**
+  - English releases no longer fall behind other languages or IMAX copies.
+  - TorBox, Real-Debrid and AllDebrid reuse existing torrents and add cached or playable files correctly.
+  - Nyaa parses seasons and film titles better, lists anime other sources lack, and names subtitle languages inside files; Stremio addon changes apply at once and keep query strings.
+- **Downloads:** range-ignoring links still download, brief playlist failures retry, and parts from different copies can't mix.
+- **Player**
+  - Movy's sharper copy no longer takes over while slow, and 7Movies plays from Rigel's faster server first.
+  - Quick scrubbing no longer triggers false freeze recovery or reports; jumps inside loaded video start at once.
+- **Subtitles**
+  - Captions from audio are more accurate, better timed and about twice as fast, with progress, time left and automatic turn-on.
+  - Captions also work for muxed streams, use the sound track you're hearing, and no longer default to English CC dub captions on Japanese audio.
+  - Auto-timing keeps good timings through noisy stretches, long lines, songs, signs and skips, and handles Movy's DASH sound from the start.
+  - Background word timing no longer grows in memory; TV plain captions keep karaoke lyrics readable.
+- **Manga & Webtoons:** once every chapter of a whole manga is saved, the download options are replaced by the result.
+- **Skips**
+  - Skip Credits and Skip Intro avoid ties and wrong-cut timings, handle post-credit scenes and previews, and keep comparing until the full ending is found.
+  - On TV, the computer compares the sound track actually playing.
+- **Sources:** AniPM tries alternate mirrors together, now including its lite and beta addresses when the main site refuses.
+- **Problem reports:** fewer noise reports from half-saved places, phone logos and full disks.
 
 ## 4.19.4 — 2026-12-28 — Less noise, more control
 

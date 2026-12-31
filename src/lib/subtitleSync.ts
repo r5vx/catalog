@@ -14,8 +14,8 @@
  *
  * Changing the delay by hand stops it for these subtitles: you know better.
  */
-import { speechOf, spoken, timingAt, type DelayPlan, type TimedCue } from './subtitleAlign';
-import { readSoundTrack, soundBetween, soundCovers, SoundPieceError, soundTrackIn } from './soundTrack';
+import { delayAt, speechOf, spoken, timingAt, type DelayPlan, type TimedCue } from './subtitleAlign';
+import { soundBetween, soundCovers, SoundPieceError, soundTrackFor } from './soundTrack';
 import { aacTrackOf, adtsOf, type AacTrack } from './aacFrames';
 import { tsSoundAt, tsStart, TsReader } from './liveCaptionTiming';
 import { monoBuffer } from './audioChannels';
@@ -72,6 +72,8 @@ export class SubtitleSync {
 	private wordPlan: DelayPlan | null = null;
 	/** Seconds heard when a plan first said they don't fit (null: none has since one did). */
 	private mismatchFrom: number | null = null;
+	/** What was heard and planned when a mismatch was declared, for the report. */
+	private mismatchAt: { heard: number; from: number; listening: DelayPlan | null } | null = null;
 	private applying: ReturnType<typeof setInterval> | undefined;
 	private running = false;
 	/** Downloading pieces of the sound track right now (for the player's stats and stop log). */
@@ -121,6 +123,24 @@ export class SubtitleSync {
 		return this.listeningPlan?.fits ? this.listeningPlan : null;
 	}
 
+	/** What auto-timing had heard when it called a mismatch (for the problem report). */
+	mismatchInfo(): Record<string, unknown> {
+		const duration = this.video.duration;
+		const plan = this.mismatchAt?.listening ?? null;
+		return {
+			heard: Math.round(this.mismatchAt?.heard ?? (Number(this.last.heard) || 0)),
+			firstHeard: Math.round(this.mismatchAt?.from ?? 0),
+			duration: Number.isFinite(duration) ? Math.round(duration) : null,
+			audio: this.track === 'appended' ? 'downloads' : this.track ? 'sound-track' : 'listening',
+			kept: Boolean(this.kept),
+			delay: this.lastSet,
+			rate: (this.plan as { rate?: number } | null)?.rate ?? null,
+			planFits: Boolean(plan && plan.fits),
+			planClear: plan && plan.fits ? plan.clear : null,
+			steps: plan && plan.fits ? plan.steps.length : 0
+		};
+	}
+
 	constructor(
 		private readonly video: HTMLVideoElement,
 		private readonly cues: () => TimedCue[],
@@ -156,7 +176,10 @@ export class SubtitleSync {
 					this.last = { ...this.last, heard: Math.round(heardNow), keptRate: true };
 					return;
 				}
-			} else if (incoming && previous?.fits && (this.fittedWith >= 900 || previous.clear >= 0.4)) {
+			} else if (incoming && previous?.fits && (this.fittedWith >= 600 || previous.clear >= 0.25)) {
+				// (0.25 is the lowest `clear` a fitting plan can have: agreement() accepts a quarter
+				// of stretches; that used to be kept only once 0.3 held, so a valid agreement fit
+				// could be dropped later and become a mismatch report.)
 				this.last = { ...this.last, heard: Math.round(heardNow), keptFit: true };
 				return;
 			}
@@ -175,6 +198,7 @@ export class SubtitleSync {
 			if (!this.plan || this.plan.fits) {
 				this.mismatchFrom = null;
 				this.mismatchReady = false;
+				this.mismatchAt = null;
 			}
 			// No longer fitting, after it moved them: put back where they were. (Venom 2's cinema-copy
 			// subtitles fit at −22 s for the first minutes, then not at all — and the −22 s stayed.)
@@ -190,6 +214,7 @@ export class SubtitleSync {
 				const enough = Math.min(1200, duration * 0.8);
 				if ((heard >= this.mismatchFrom + 180 && heard >= enough) || heard >= duration * 0.8) {
 					this.mismatchReady = true;
+					this.mismatchAt = { heard, from: this.mismatchFrom ?? heard, listening: incoming ?? null };
 				}
 			}
 			this.apply();
@@ -201,6 +226,11 @@ export class SubtitleSync {
 	start(): void {
 		this.running = true;
 		this.applying ??= setInterval(() => this.apply(), 500);
+	}
+
+	/** Apply the plan for the new place at once (after a jump across a timing step). */
+	syncNow(): void {
+		this.apply(true);
 	}
 
 	stop(): void {
@@ -257,10 +287,12 @@ export class SubtitleSync {
 		this.onRate?.(plan?.fits ? plan.rate : 1);
 		this.lastSet = null;
 		this.before = null;
+		this.beyondCoverage = false;
 		this.heldByHand = false;
 		this.told = false;
 		this.mismatchReady = false;
 		this.mismatchFrom = null;
+		this.mismatchAt = null;
 		this.round++;
 		this.worker.postMessage({ kind: 'cues', cues, joins, round: this.round });
 	}
@@ -396,6 +428,7 @@ export class SubtitleSync {
 		this.mismatchReady = false;
 		this.plan = plan ?? this.listeningPlan;
 		this.mismatchFrom = null;
+		this.mismatchAt = null;
 		this.last = { ...this.last, plan: this.plan, words: Boolean(plan) };
 		this.onFits?.(this.fits);
 		if (!this.plan?.fits) this.restoreUntimed();
@@ -403,14 +436,36 @@ export class SubtitleSync {
 	}
 
 	private restoreUntimed(): void {
+		this.beyondCoverage = false;
 		if (this.heldByHand || this.byHand()) return;
 		if (this.before !== null) this.onDelay?.(this.before, true);
 		this.before = this.lastSet = null;
 		this.onRate?.(1);
 	}
 
+	/**
+	 * The plan's timing for a place just jumped to, even when it lies beyond the part
+	 * heard so far. Coverage deliberately leaves ordinary playback there untimed, but
+	 * after Skip Credits a jump from 22 min to the preview is past the speech heard
+	 * when auto-timing began; dropping to no delay there put every preview caption
+	 * out of time. A gap between heard stretches is still left untimed.
+	 */
+	private beyondCoverage = false;
+	private timingAfterSeek(t: number): { rate: number; delay: number } | null {
+		for (const plan of [this.plan, this.listeningPlan]) {
+			if (!plan?.fits || !plan.steps.length) continue;
+			const ranges = plan.coverage;
+			if (ranges?.length) {
+				const inHole = t >= ranges[0].from && t < ranges[ranges.length - 1].to && !ranges.some((r) => t >= r.from && t < r.to);
+				if (inHole) continue;
+			}
+			return { rate: plan.rate, delay: delayAt(plan.steps, t) };
+		}
+		return null;
+	}
+
 	/** Sets the delay for the part of the video playing now, from the plan. */
-	private apply(): void {
+	private apply(seeking = false): void {
 		if (!this.running || this.heldByHand || this.byHand()) return;
 		if (this.mismatchReady && !this.told && !this.checkingWords()) {
 			this.told = true;
@@ -424,7 +479,13 @@ export class SubtitleSync {
 			this.last = { ...this.last, held: true };
 			return;
 		}
-		const timing = timingAt(this.plan, this.video.currentTime) ?? timingAt(this.listeningPlan, this.video.currentTime);
+		let timing = timingAt(this.plan, this.video.currentTime)
+			?? timingAt(this.listeningPlan, this.video.currentTime);
+		if (timing) this.beyondCoverage = false;
+		else if (seeking || this.beyondCoverage) {
+			timing = this.timingAfterSeek(this.video.currentTime);
+			this.beyondCoverage = Boolean(timing);
+		}
 		if (!timing) {
 			this.restoreUntimed();
 			return;
@@ -588,12 +649,18 @@ export class SubtitleSync {
 		// A separate audio track is identified by its own address too: two tracks can share a
 		// language ("ENG (5.1)" and "ENG (5.1) #2"), and switching between them must hear the new one.
 		const rendition = options.rendition ?? '';
+		const dash = /[?&]dash=1(?:&|$)/.test(masterUrl) || /\.mpd(?:$|[?#])/i.test(masterUrl);
 		let stable = rendition;
 		try {
-			const u = new URL(rendition, globalThis.location?.href);
-			stable = u.searchParams.get('copy') ?? (u.searchParams.get('u') ? u.searchParams.get('u')!.replace(/[?#].*$/, '') : u.origin + u.pathname);
+			if (/^dash:/.test(rendition)) {
+				// (The DASH audio set's id: the master address carries a changing signature.)
+				stable = `${rendition.split(':').slice(0, 2).join(':')}`;
+			} else {
+				const u = new URL(rendition, globalThis.location?.href);
+				stable = u.searchParams.get('copy') ?? (u.searchParams.get('u') ? u.searchParams.get('u')!.replace(/[?#].*$/, '') : u.origin + u.pathname);
+			}
 		} catch {}
-		const key = `${masterUrl.split('?')[0]}|${language}|${stable}`;
+		const key = `${dash ? masterUrl : masterUrl.split('?')[0]}|${language}|${stable}`;
 		if (key === this.track) return true;
 		// (`resume`: part was kept, taken up by resumeKept just now; only the rest is heard.)
 		if (!options.resume || !this.kept) this.reset();
@@ -601,11 +668,10 @@ export class SubtitleSync {
 		const stop = new AbortController();
 		this.trackStop = stop;
 		try {
-			const playlistUrl = await soundTrackIn(masterUrl, language, stop.signal, rendition || undefined);
-			const track = playlistUrl ? await readSoundTrack(playlistUrl, stop.signal) : null;
+			const track = await soundTrackFor(masterUrl, language, stop.signal, rendition || undefined);
 			if (!track) {
 				this.track = '';
-				return false;
+				return stop.signal.aborted;
 			}
 			// Groups of pieces, from where hearing starts (`startPoint`) to the end, then the start.
 			// The first is as long as a first answer needs, fetched in one go (Showbox's pieces are

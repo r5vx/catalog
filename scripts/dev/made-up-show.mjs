@@ -73,7 +73,9 @@ export async function madeUpShow({ work, answers }) {
 		if (pause && file.endsWith('.ts')) await wait(pause);
 		// (Never answered, as a site that takes the question and goes quiet.)
 		if (held(url)) return;
-		response.setHeader('content-type', file.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl');
+		// (DASH fixtures too: manifest.mpd, init/chunk .m4s pieces.)
+		const kind = file.endsWith('.mpd') ? 'application/dash+xml' : file.endsWith('.mp4') || file.endsWith('.m4s') ? 'video/mp4' : file.endsWith('.ts') ? 'video/mp2t' : file.endsWith('.vtt') ? 'text/vtt' : 'application/vnd.apple.mpegurl';
+		response.setHeader('content-type', kind);
 		response.end(readFileSync(file));
 	});
 	await new Promise((done) => server.listen(port, '127.0.0.1', done));

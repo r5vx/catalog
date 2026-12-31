@@ -234,6 +234,8 @@ export type Settings = {
 	onlineLibraryState?: string;
 	/** Where each profile's own lists have got to, kept in step between its computers (listsOnline.ts), as JSON. */
 	onlineListState?: string;
+	/** Deleted profiles whose shared lists still need taking off the server (listsOnline.ts), as a JSON list of ids. */
+	onlineListWithdraw?: string;
 	/** '0': titles removed on one computer are left alone on this one (on unless turned off). */
 	onlineRemovals?: string;
 	/** Catasong's Guess the Anime: best streak per level, as JSON ({"easy":7}). catasong/anime.ts. */

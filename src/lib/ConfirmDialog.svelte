@@ -53,7 +53,7 @@
 		{#if open.input}
 			<input
 				type="text"
-				maxlength="40"
+				maxlength={open.input.maxLength ?? 40}
 				placeholder={open.input.placeholder}
 				bind:this={inputEl}
 				bind:value={open.input.value}

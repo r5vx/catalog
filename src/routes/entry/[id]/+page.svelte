@@ -25,6 +25,7 @@
 	import { seasonsWord } from '$lib/seasonsWord';
 	import EpisodeRatings from '$lib/EpisodeRatings.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
+	import { isWatched } from '$lib/constants';
 	import { whenText } from '$lib/airs';
 	import { money } from '$lib/format';
 	import { fullDate, shortDate } from '$lib/dates';
@@ -66,13 +67,19 @@
 	let editingEntry = $state(false);
 	let editor = $state<HTMLElement>();
 	let changedFor = 0;
+	let seenEntry: typeof data.entry | null = null;
 	$effect.pre(() => {
 		// Another title's page: nothing changed on it yet.
 		if (data.entry.id !== changedFor) {
 			changedFor = data.entry.id;
 			changed = {};
 			editingEntry = untrack(() => page.url.searchParams.get('edit') === '1');
+		} else if (seenEntry && data.entry !== seenEntry) {
+			// The page's own copy was asked for again (after a save or another action): its dates and
+			// progress are newer than what was changed here, so stop overriding them with old values.
+			changed = {};
 		}
+		seenEntry = data.entry;
 	});
 	$effect(() => {
 		const card = editor;
@@ -461,7 +468,7 @@
 				<p class="faint hint why-none">No ratings yet: TMDB, IMDb, Rotten Tomatoes and Metacritic have none for it.</p>
 			{/if}
 			{#if entry.sourceId && entry.source !== 'manual'}
-				<FriendsSeen source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} />
+				<FriendsSeen source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} watched={isWatched(entry.status)} />
 			{/if}
 
 			{#if data.nextAir && entry.status === 'caught_up'}
@@ -503,7 +510,7 @@
 	/>
 
 	{#if watchType === 'tv' && entry.sourceId && (entry.source === 'tmdb' || entry.source === 'anilist')}
-		<EpisodeRatings source={entry.source} sourceId={entry.sourceId} title={entry.title} />
+		<EpisodeRatings source={entry.source} sourceId={entry.sourceId} title={entry.title} year={entry.year} />
 	{/if}
 
 	{#if editingEntry}

@@ -9,6 +9,7 @@
 	import TvRow from '$lib/tv/TvRow.svelte';
 	import TvCard from '$lib/tv/TvCard.svelte';
 	import FriendsSeen from '$lib/FriendsSeen.svelte';
+	import { isWatched } from '$lib/constants';
 	import type { PageData } from './$types';
 	import { warmWhenResting } from '$lib/watch';
 	import { EpisodeList, type Film } from '$lib/episodeList.svelte';
@@ -155,7 +156,7 @@ const originalOverview = $derived(
 		{#if facts.length || d.externalRating}
 			<p class="facts">{facts.join(' · ')}{#if d.externalRating}{facts.length ? ' · ' : ''}<Icon name="star" size="1em" filled inline /> {d.externalRating.toFixed(1)}{/if}</p>
 		{/if}
-		<FriendsSeen source={data.source} sourceId={data.id} title={d.title ?? ''} year={d.year} tv />
+		<FriendsSeen source={data.source} sourceId={data.id} title={d.title ?? ''} year={d.year} tv watched={isWatched(data.entry?.status)} />
 		{#if resumes?.progress}
 			<p class="progress">
 				<span class="bar"><span class="fill" style:width="{Math.max(3, resumes.progress * 100)}%"></span></span>

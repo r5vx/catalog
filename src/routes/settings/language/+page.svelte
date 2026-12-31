@@ -47,6 +47,10 @@
 		{ value: '', label: `Same as Catalog (${appLanguage.name})` },
 		...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))
 	]);
+	const audioOptions = $derived([
+		{ value: '', label: `Same as Catalog (${appLanguage.name})` },
+		...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))
+	]);
 
 	const sampleDate = $derived(
 		new Date(2026, 11, 11, 21, 41).toLocaleString(prefs.dates ? appLanguage.locale : 'en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -85,6 +89,9 @@
 <section class="card">
 	<h2>Watching</h2>
 	<div class="setting-list">
+		<SettingRow title="Audio" hint="The language you want to hear first.">
+			<SelectMenu align="right" options={audioOptions} value={prefs.audio} ariaLabel="Audio" onchange={(v) => change({ audio: v as LanguageCode | '' })} />
+		</SettingRow>
 		<SettingRow title="Subtitles" hint="{subLanguage.name} subtitles come first in the player.">
 			<SelectMenu align="right" options={subOptions} value={prefs.subtitles} ariaLabel="Subtitle language" onchange={(v) => change({ subtitles: v as LanguageCode | '' })} />
 		</SettingRow>

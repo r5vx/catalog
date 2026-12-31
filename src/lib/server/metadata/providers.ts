@@ -1,7 +1,7 @@
 import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
 import { normalizeTitle } from './types';
-import { searchTmdb } from './tmdb';
+import { askTmdb, searchTmdb } from './tmdb';
 
 /**
  * Where you can actually watch something.
@@ -130,9 +130,9 @@ export async function fetchProviders(
 		if (!number || (kind !== 'movie' && kind !== 'tv')) return null;
 
 		const url = new URL(`https://api.themoviedb.org/3/${kind}/${number}/watch/providers`);
-		const init = authorize(url, key);
+		const init = { ...authorize(url, key), signal: AbortSignal.timeout(10_000) };
 
-		const response = await fetch(url, init);
+		const response = await askTmdb(url, init);
 		if (!response.ok) return null;
 
 		const here = (await response.json())?.results?.[region];

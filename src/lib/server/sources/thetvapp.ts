@@ -15,7 +15,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 
 /** "8:15 PM ET … Dec 24" as a moment, in the year that puts it closest to now; NaN when it isn't there. */
 function startsAt(text: string): number {
-	const [, hour, minute, half, month, day] = /(\d{1,2}):(\d{2})\s*([AP])M\s*ET\s*([a-z]{3})[a-z]*\s+(\d{1,2})/i.exec(text) ?? [];
+	const [, hour, minute, half, month, day] = /(\d{1,2}):(\d{2})\s*([AP])M\s*E[SD]?T\s*([a-z]{3})[a-z]*\s+(\d{1,2})/i.exec(text) ?? [];
 	const at = MONTHS.indexOf(month?.toLowerCase());
 	if (at < 0) return NaN;
 	const hours = (Number(hour) % 12) + (half.toUpperCase() === 'P' ? 12 : 0);
@@ -38,7 +38,10 @@ export const theTvApp = gameSite({
 		const html = await (await askSite(SITE)).text();
 		const games = new Map<string, LiveGame>();
 		for (const [link, tag, inside] of html.matchAll(/<a\b([^>]*\bdata-status=[^>]*)>([\s\S]*?)<\/a>/gi)) {
-			const said = (name: string) => decodeText(new RegExp(`\\b${name}="([^"]*)"`, 'i').exec(tag)?.[1] ?? '').trim();
+			const said = (name: string) => {
+				const attr = new RegExp(`(?:^|\\s)${name}=(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
+				return decodeText(attr?.[1] ?? attr?.[2] ?? '').trim();
+			};
 			const page = new URL(said('href'), SITE);
 			const sport = said('data-sport');
 			const name = page.pathname.split('/').filter(Boolean).at(-1);

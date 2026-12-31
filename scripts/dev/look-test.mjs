@@ -53,6 +53,12 @@ const bar = await import(`data:text/javascript,${encodeURIComponent(stripTypeScr
 check('a title bar color is #rrggbb and nothing else', bar.isBarColor('#1E4d8c') && ['', 'red', '#123', '#1234567', '#12345g', ' #123456', null, undefined, 7].every((one) => !bar.isBarColor(one)));
 check('words on it are white on dark, dark on light', bar.titleBarInk('#1e4d8c') === '#ffffff' && bar.titleBarInk('#000000') === '#ffffff' && bar.titleBarInk('#ffd966') === '#14201d' && bar.titleBarInk('#ffffff') === '#14201d');
 
+const abort = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(read('src/lib/server/clientAbort.ts')))}`);
+check('client aborts are recognised', abort.clientGone({ message: 'aborted' }) && abort.clientGone({ code: 'ECONNRESET' }) && abort.clientGone(new Error('x'), { aborted: true }) && !abort.clientGone(new Error('database is locked')));
+const wordmark = read('src/lib/Wordmark.svelte');
+const wordSvg = wordmark.match(/<svg\b[^>]*>/g) ?? [];
+check('every inline wordmark SVG can be loaded as an image too (xmlns)', wordSvg.length >= 3 && wordSvg.every((tag) => tag.includes('xmlns="http://www.w3.org/2000/svg"')), wordSvg);
+
 const lines = Object.fromEntries(LANGUAGES.map((code) => [code, readWords(code)]));
 const translated = (code, line) => line in lines[code];
 const words = new Set(['Off: the one Windows draws.', 'Restart Catalog to finish this.', 'Themed title bar', 'Title bar color', 'Use theme colors']);
@@ -88,6 +94,8 @@ await offlineRun({
 		const lastBar = () => page.eval('window.__bar.at(-1)');
 		const toggle = (title) => `[...document.querySelectorAll('label.setting')].find((l) => l.querySelector('.title')?.textContent.trim() === ${JSON.stringify(title)})?.querySelector('input')`;
 		await open('/settings/personalization');
+		// Under a busy test run the page's own script can still be starting after the load event.
+		for (let i = 0; i < 50 && !(await lastBar()); i++) await wait(100);
 		const first = await lastBar();
 		check("the title bar is on by default, in the theme's colors", first?.on === true && first.color === (await page.eval(`getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()`)) && Boolean(await page.eval(`document.querySelector('.titlebar')`)), first);
 		check('its switch says so', await page.eval(`${toggle('Themed title bar')}?.checked`));

@@ -100,34 +100,49 @@ function load(saved: Index, at: number) {
 async function build(): Promise<void> {
 	const started = Date.now();
 	let missed = 0;
-	const films = new Map<string, [string, string]>();
-	for (let i = 1; i <= MOVIE_SITEMAPS; i++) {
-		try {
-			const xml = await fetchPage(`https://tubitv.com/sitemaps/movies-${i}.xml`);
-			let found = 0;
-			for (const block of xml.matchAll(/<url>([\s\S]*?)<\/url>/g)) {
-				const loc = block[1].match(/<loc>https:\/\/tubitv\.com\/movies\/(\d+)\/([^<]+)<\/loc>/);
-				if (!loc) continue;
-				const title = block[1].match(/<video:title><!\[CDATA\[(.+?)\]\]><\/video:title>/);
-				films.set(loc[1], [title?.[1] ?? loc[2].replace(/-/g, ' '), loc[2]]);
-				found++;
+	const fetchSome = async (urls: string[], limit: number) => {
+		const out: { xml?: string; error?: unknown }[] = new Array(urls.length);
+		let next = 0;
+		await Promise.all(Array.from({ length: Math.min(limit, urls.length) }, async () => {
+			while (next < urls.length) {
+				const i = next++;
+				try { out[i] = { xml: await fetchPage(urls[i]) }; } catch (error) { out[i] = { error }; }
 			}
-			if (!found) break;
-		} catch {
-			if (i === 1) throw new Error("couldn't fetch the first movie sitemap");
+		}));
+		return out;
+	};
+	const films = new Map<string, [string, string]>();
+	const movieUrls = Array.from({ length: MOVIE_SITEMAPS }, (_, i) => `https://tubitv.com/sitemaps/movies-${i + 1}.xml`);
+	const moviePages = await fetchSome(movieUrls, 3);
+	for (let i = 0; i < MOVIE_SITEMAPS; i++) {
+		const xml = moviePages[i]?.xml;
+		if (xml === undefined) {
+			if (i === 0) throw new Error("couldn't fetch the first movie sitemap");
 			missed++;
+			continue;
 		}
+		let found = 0;
+		for (const block of xml.matchAll(/<url>([\s\S]*?)<\/url>/g)) {
+			const loc = block[1].match(/<loc>https:\/\/tubitv\.com\/movies\/(\d+)\/([^<]+)<\/loc>/);
+			if (!loc) continue;
+			const title = block[1].match(/<video:title><!\[CDATA\[(.+?)\]\]><\/video:title>/);
+			films.set(loc[1], [title?.[1] ?? loc[2].replace(/-/g, ' '), loc[2]]);
+			found++;
+		}
+		if (!found) break;
 	}
 	const shows = new Map<string, string>();
-	for (let i = 1; i <= SHOW_SITEMAPS; i++) {
-		try {
-			const xml = await fetchPage(`https://tubitv.com/sitemaps/tv-shows-${i}.xml`);
-			for (const m of xml.matchAll(/<loc>https:\/\/tubitv\.com\/series\/(\d+)\/([^<]+)<\/loc>/g)) {
-				shows.set(m[1], m[2]);
-			}
-		} catch {
-			if (i === 1 && !films.size) throw new Error("couldn't fetch sitemaps");
+	const showUrls = Array.from({ length: SHOW_SITEMAPS }, (_, i) => `https://tubitv.com/sitemaps/tv-shows-${i + 1}.xml`);
+	const showPages = await fetchSome(showUrls, 2);
+	for (let i = 0; i < SHOW_SITEMAPS; i++) {
+		const xml = showPages[i]?.xml;
+		if (xml === undefined) {
+			if (i === 0 && !films.size) throw new Error("couldn't fetch sitemaps");
 			missed++;
+			continue;
+		}
+		for (const m of xml.matchAll(/<loc>https:\/\/tubitv\.com\/series\/(\d+)\/([^<]+)<\/loc>/g)) {
+			shows.set(m[1], m[2]);
 		}
 	}
 	const before = getOrderCache(INDEX_KEY)?.value as Index | undefined;

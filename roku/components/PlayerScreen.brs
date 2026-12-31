@@ -101,6 +101,11 @@ sub showWaiting(words as String)
     m.message.text = words
 end sub
 
+' Tells Catalog this copy isn't playing any more, so what it was downloading ahead stops fetching the rest.
+sub leavePlan()
+    if m.plan <> invalid and text(m.plan.shareKey) <> "" then api("/api/watch/download-ahead", { copy: text(m.plan.shareKey) }, "ignore", "PATCH")
+end sub
+
 ' Asks Catalog what to play: the copy, its address, and where to start (/api/roku/play).
 sub load(title as String, kind as String, year as String, season as Integer, episode as Integer, fromStart as Boolean, fresh = false as Boolean)
     m.fromStart = fromStart
@@ -110,6 +115,7 @@ sub load(title as String, kind as String, year as String, season as Integer, epi
         m.stalledSource = ""
     end if
     oldPlan = m.plan
+    leavePlan()
     sameEpisode = oldPlan <> invalid and text(oldPlan.title) = title and text(oldPlan.type) = kind and text(oldPlan.season) = text(season) and text(oldPlan.episode) = text(episode)
     m.plan = invalid
     m.skipsAsk = invalid
@@ -577,14 +583,17 @@ end sub
 ' A YouTube video: the computer's hidden YouTube player keeps it as it plays, and Catalog hands it
 ' over as HLS (/api/youtube/play, src/lib/server/youtube.ts). Nothing is saved: YouTube keeps its own.
 sub playYouTube(params as Object)
+    leavePlan()
     m.plan = invalid
     m.replayPlan = invalid
     m.youtube = params
     showWaiting(loc("Loading ") + text(params.label) + "…")
-    api("/api/youtube/play", { v: params.youtube }, "onYouTube")
+    m.youtubeAsk = api("/api/youtube/play", { v: params.youtube }, "onYouTube")
 end sub
 
 sub onYouTube(event as Object)
+    if m.top.closing or not isCurrentRequest(event, m.youtubeAsk) then return
+    m.youtubeAsk = invalid
     answer = event.getData()
     if not answer.ok or answer.data.url = invalid then
         problem = loc("This video can't be played right now.")
@@ -606,14 +615,17 @@ end sub
 
 ' A replay of a past game (/api/live/replay: the first of its versions that plays).
 sub playReplay(params as Object)
+    leavePlan()
     m.plan = invalid
     m.replayPlan = invalid
     m.replayParams = params
     showWaiting(loc("Loading ") + text(params.label) + "…")
-    api("/api/live/replay", { id: params.replay }, "onReplay")
+    m.replayAsk = api("/api/live/replay", { id: params.replay }, "onReplay")
 end sub
 
 sub onReplay(event as Object)
+    if m.top.closing or not isCurrentRequest(event, m.replayAsk) then return
+    m.replayAsk = invalid
     answer = event.getData()
     if not answer.ok or answer.data.url = invalid then
         problem = loc("This replay can't be played right now.")
@@ -623,7 +635,11 @@ sub onReplay(event as Object)
     end if
     content = CreateObject("roSGNode", "ContentNode")
     content.url = m.global.server + answer.data.url
-    content.streamFormat = "hls"
+    if answer.data.format <> invalid and text(answer.data.format) = "mp4" then
+        content.streamFormat = "mp4"
+    else
+        content.streamFormat = "hls"
+    end if
     content.httpHeaders = videoHeaders([])
     content.httpCookies = videoCookies()
     content.title = text(m.replayParams.label)
@@ -645,6 +661,7 @@ end sub
 ' A live channel: ask whether its direct URL is MP4 or redirects to HLS, then choose the Roku
 ' streamFormat before starting the video (a 302 cannot change the format after the player starts).
 sub playLive(params as Object)
+    leavePlan()
     m.plan = invalid
     m.steps = invalid
     m.live = params
@@ -653,7 +670,7 @@ sub playLive(params as Object)
 end sub
 
 sub onLiveFormat(event as Object)
-    if not isCurrentRequest(event, m.liveFormatAsk) then return
+    if m.top.closing or not isCurrentRequest(event, m.liveFormatAsk) then return
     m.liveFormatAsk = invalid
     answer = event.getData()
     if not answer.ok or answer.data = invalid or answer.data.format = invalid then
@@ -661,10 +678,12 @@ sub onLiveFormat(event as Object)
         return
     end if
     content = CreateObject("roSGNode", "ContentNode")
-    content.url = m.global.server + "/api/live/direct?ch=" + text(m.live.channel)
     if text(answer.data.format) = "mp4" then
+        content.url = m.global.server + "/api/live/direct?ch=" + text(m.live.channel)
         content.streamFormat = "mp4"
     else
+        ' A playlist goes straight to the playlist: no redirect to follow before the first piece.
+        content.url = m.global.server + "/api/live/playlist?ch=" + text(m.live.channel)
         content.streamFormat = "hls"
     end if
     content.live = true
@@ -900,9 +919,15 @@ end sub
 sub onClosing()
     m.bufferLimit.control = "stop"
     saveProgress()
+    leavePlan()
+    ' No answer still on its way may start playing or open a dialog once the player is closing.
     m.planAsk = invalid
     m.capAsk = invalid
     m.skipsAsk = invalid
+    m.liveFormatAsk = invalid
+    m.youtubeAsk = invalid
+    m.replayAsk = invalid
+    m.gameAsk = invalid
     m.saver.control = "stop"
     m.cueTimer.control = "stop"
     m.capPoll.control = "stop"
@@ -947,7 +972,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     ' * on a game: its other channels.
     if key = "options" and m.live <> invalid and text(m.live.game) <> "" then
-        api("/api/live/game", { id: m.live.game }, "onGame")
+        m.gameAsk = api("/api/live/game", { id: m.live.game }, "onGame")
         return true
     end if
     ' Down (or *) on a film or an episode: the player's menu, as on the Fire TV.
@@ -959,6 +984,8 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
 end function
 
 sub onGame(event as Object)
+    if m.top.closing or not isCurrentRequest(event, m.gameAsk) then return
+    m.gameAsk = invalid
     answer = event.getData()
     if not answer.ok or answer.data.game = invalid then return
     m.channels = answer.data.game.channels
@@ -977,6 +1004,7 @@ sub onGame(event as Object)
 end sub
 
 sub onChannel()
+    if m.top.closing then return
     channel = m.channels[m.dialog.buttonSelected]
     m.dialog.close = true
     m.video.control = "stop"

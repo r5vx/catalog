@@ -108,14 +108,20 @@ type Page = { zones?: { code?: string; content?: { data?: Teaser[] } }[] };
 type Programme = { name: string; year: number; seconds: number; directors: string[] };
 
 const kept = new Map<string, { at: number; value: unknown }>();
-/** Asked once every 6 hours at most. */
+const keeping = new Map<string, Promise<unknown>>();
+/** Asked once every 6 hours at most; concurrent callers share one request. */
 async function remembered<T>(key: string, work: () => Promise<T>): Promise<T> {
 	const hit = kept.get(key);
 	if (hit && Date.now() - hit.at < 6 * HOUR) return hit.value as T;
-	const value = await work();
-	kept.set(key, { at: Date.now(), value });
-	keepAtMost(kept);
-	return value;
+	const under = keeping.get(key);
+	if (under) return under as Promise<T>;
+	const job = work().then((value) => {
+		kept.set(key, { at: Date.now(), value });
+		keepAtMost(kept);
+		return value;
+	}).finally(() => keeping.delete(key));
+	keeping.set(key, job);
+	return job;
 }
 
 const programme = (id: string) =>
@@ -180,14 +186,18 @@ export async function arteFilm(film: FilmFacts, wait = 3000): Promise<FileOption
 	if (!ids.length) return [];
 	const details = await film.details();
 	if (!details) return [];
+	const guess = ids.slice(0, 5);
+	const abouts = await Promise.all(guess.map((id) => programme(id)));
 	const sure: { id: string; score: number }[] = [];
-	for (const id of ids.slice(0, 5)) {
-		const about = await programme(id);
+	for (const [i, id] of guess.entries()) {
+		const about = abouts[i];
 		const score = about ? sameFilm(about, film.year, details, /\barte\b/i) : 0;
 		if (score > 0) sure.push({ id, score });
 	}
-	for (const { id } of sure.sort((a, b) => b.score - a.score)) if (await playsHere(id)) return [copy(id)];
-	return [];
+	const order = sure.sort((a, b) => b.score - a.score);
+	const playing = await Promise.all(order.map(({ id }) => playsHere(id).catch(() => false)));
+	const hit = order.find((_, i) => playing[i]);
+	return hit ? [copy(hit.id)] : [];
 }
 
 /** ARTE's copy of a film by its TMDB id, however it's named there. */

@@ -273,19 +273,22 @@ export function watching(copy: string, n: number, apart = false): void {
 /**
  * A piece the player is asking for: from disk, or as soon as it's downloaded (it goes first).
  * Null when it couldn't be had (the relay then asks the plain way). `neededIn`: seconds until the
- * video gets to it (0: it's waiting for it now).
+ * video gets to it (0: it's waiting for it now). Only then is it where the viewer is (watching):
+ * a piece fetched ahead for a phone is left to the job's own order, so one ahead request doesn't
+ * move the download point past the pieces before it.
  */
 export async function wantedPiece(copy: string, n: number, neededIn = 0): Promise<Buffer | null> {
 	const stored = storedPiece(copy, n);
 	const job = jobs.get(copy);
+	const current = neededIn <= 1;
 	if (stored || !job || n >= job.urls.length) {
-		if (job) watching(copy, n);
+		if (job && current) watching(copy, n);
 		return stored;
 	}
 	const soon = neededIn < SOON_SECONDS;
 	if (soon) makeWay(job, n);
 	const going = job.going.get(n);
-	if (!going) start(job, n, true, soon);
+	if (!going) start(job, n, current, soon);
 	else if (soon) going.hurry();
 	const coming = job.going.get(n);
 	if (soon && coming) {
@@ -296,7 +299,7 @@ export async function wantedPiece(copy: string, n: number, neededIn = 0): Promis
 			pump();
 		});
 	}
-	watching(copy, n);
+	if (current) watching(copy, n);
 	return (await coming?.bytes) ?? storedPiece(copy, n);
 }
 
@@ -363,19 +366,25 @@ export function piecesHeld(copy: string): { held: number[]; total: number; going
 /** A finished episode's pieces stay this long after the last one was asked for (another TV may still be partway). */
 const FINISHED_MS = 3 * 60 * 1000;
 
+/** Whether a download job is this copy (or a quality/sound-track part of it, or its server-qualified Movy name). */
+function sameDownload(jobCopy: string, copy: string): boolean {
+	return jobCopy === copy || jobCopy.startsWith(`${copy}~`) || jobCopy.startsWith(`${copy}:@`);
+}
+
 /**
  * An episode or film watched to the end (`copy`: its share key; each of its qualities and sound
  * tracks goes): deleted a few minutes after nobody's asking for its pieces any more, so what's
  * kept is what's playing and what's next. (Past the space allowed, the oldest go first anyway.)
  */
 export function finishedWith(copy: string): void {
-	for (const job of jobs.values()) if (job.copy === copy || job.copy.startsWith(`${copy}~`)) job.finishedAt = Date.now();
+	if (!copy) return;
+	for (const job of jobs.values()) if (sameDownload(job.copy, copy)) job.finishedAt = Date.now();
 }
 
 /** Left for another copy or episode (each of its qualities and sound tracks): no more of it is fetched, unless it's played again. */
 export function leftCopy(copy: string): void {
 	for (const job of jobs.values()) {
-		if (!copy || (job.copy !== copy && !job.copy.startsWith(`${copy}~`))) continue;
+		if (!copy || !sameDownload(job.copy, copy)) continue;
 		// (A new episode being kept for later still comes, after what's being watched.)
 		if ((job.keepUntil ?? 0) > Date.now()) {
 			job.later = true;

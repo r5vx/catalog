@@ -35,18 +35,36 @@ import type { FragmentLoaderConstructor, FragmentLoaderContext, Loader, LoaderCa
  */
 const AHEAD = 2;
 const AHEAD_WHEN_SLOW = 3;
+/**
+ * Pieces fetched ahead through this computer's relay at once, all tracks together. A phone's
+ * browser allows six connections to one address and keeps one open for the online news line:
+ * six ahead (three picture, three sound) filled the rest, so the piece the video was waiting
+ * for queued behind them (Ballerina on a phone, reports #358–#361, 2026-12-28). The computer
+ * has the pieces ahead already; two or three coming over the phone's link keep it busy while
+ * leaving room for the piece being played, the sound, and the page's own asks.
+ */
+const RELAY_AHEAD = 3;
 /** Single downloads this many times as fast as the video plays, or slower, count as slow. */
 const SLOW_SPEED = 3;
 const KEEP_MS = 2 * 60 * 1000;
 /**
  * A busy server now and then leaves one download hanging while the rest come fast (an SVU
  * piece took 53 s on 2026-10-20, every other under a second). No answer after this long: the
- * same piece is asked for again alongside, and the first answer is used.
+ * same piece is asked for again alongside, and the first answer is used. Not through this
+ * computer's relay: the computer fetches and retries the piece itself, so a second ask only
+ * takes a second connection on the phone's link and transfers the same piece twice.
  */
 const ASK_AGAIN_MS = 4_000;
 /** No answer at all after this long, or no new data for HUNG_MS: given up, and the player asks itself. */
 const GIVE_UP_MS = 20_000;
 const HUNG_MS = 12_000;
+/**
+ * Through the relay the computer may be downloading a slow piece before it sends any of it
+ * (a piece can take 20–47 s there). Wait for the computer's own deadline, not the direct
+ * download's 12 s of silence, which threw away pieces the computer was still fetching.
+ */
+const RELAY_GIVE_UP_MS = Math.max(60_000, RELAY_PIECE_TIMEOUT_MS * 2);
+const RELAY_HUNG_MS = Math.max(45_000, RELAY_PIECE_TIMEOUT_MS + 15_000);
 
 export type PieceNote = {
 	/** When it finished (ms since the page opened). */
@@ -109,8 +127,8 @@ const hostOf = (url: string) => {
 
 /** How a download ahead is going: bytes so far, its size when the server said, when bytes last came. */
 type Progress = { got: number; total: number; firstAt: number; lastAt: number };
-/** `forNext`: the next episode's first piece (keepNextStart), kept for when it starts. */
-type Fetched = { at: number; bytes: Promise<ArrayBuffer | null>; kind: PieceNote['kind']; stop: AbortController; progress: Progress; forNext?: boolean };
+/** `forNext`: the next episode's first piece (keepNextStart), kept for when it starts. `relayed`: through this computer. `settled`: its download has finished (it no longer holds a connection). */
+type Fetched = { at: number; bytes: Promise<ArrayBuffer | null>; kind: PieceNote['kind']; stop: AbortController; progress: Progress; forNext?: boolean; relayed: boolean; settled: boolean };
 const fetched = new Map<string, Fetched>();
 const NEXT_KEEP_MS = 10 * 60 * 1000;
 
@@ -163,11 +181,15 @@ export function fetchNextStart(pieces: { url: string; kind: PieceNote['kind']; s
 		if (fetched.has(key)) continue;
 		const stop = new AbortController();
 		const progress: Progress = { got: 0, total: 0, firstAt: 0, lastAt: 0 };
-		const whole = () => fetchPiece(piece.url, piece.kind, piece.seconds, stop.signal, progress);
+		// (The next episode's pieces are for later: the computer fetches them in its own order.)
+		const whole = () => fetchPiece(piece.url, piece.kind, piece.seconds, stop.signal, progress, true, 'later');
 		// (A piece of picture in parts: whole, it took 17 s on a busy evening, and Next Episode came first.)
-		const inParts = piece.kind === 'video' && piece.seconds > 0 && !isRelayed(piece.url) && !inTvApp();
+		const relayed = isRelayed(piece.url);
+		const inParts = piece.kind === 'video' && piece.seconds > 0 && !relayed && !inTvApp();
+		const record: Fetched = { at: Date.now(), bytes: Promise.resolve(null), kind: piece.kind, stop, progress, forNext: true, relayed, settled: false };
 		const bytes = inParts ? fetchInParts(piece.url, stop.signal).then((data) => data ?? (stop.signal.aborted ? null : whole())) : whole();
-		fetched.set(key, { at: Date.now(), bytes, kind: piece.kind, stop, progress, forNext: true });
+		record.bytes = bytes.then((data) => ((record.settled = true), data));
+		fetched.set(key, record);
 	}
 }
 
@@ -271,16 +293,22 @@ function aheadNow(kind: PieceNote['kind']): number {
  */
 const pastCache = (url: string): RequestInit => (url.includes('/api/watch/relay?') ? {} : { cache: 'no-store' });
 
-/** `stop`: aborts it from outside (no longer wanted). `progress` is kept up to date as bytes come. */
-async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number, stop: AbortSignal, progress: Progress, ahead = true): Promise<ArrayBuffer | null> {
+/**
+ * `stop`: aborts it from outside (no longer wanted). `progress` is kept up to date as bytes come.
+ * `neededIn` (relayed pieces only): how soon the video reaches it, so the computer fetches it in
+ * its own order instead of taking every piece fetched ahead for the one being watched now.
+ */
+async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number, stop: AbortSignal, progress: Progress, ahead = true, neededIn?: number | 'later'): Promise<ArrayBuffer | null> {
 	const start = performance.now();
 	const tries: AbortController[] = [];
 	let stopped = false;
+	const relayed = isRelayed(url);
 	const ask = () => {
 		if (stopped) return Promise.reject(new Error('stopped'));
 		const controller = new AbortController();
 		tries.push(controller);
-		return fetch(url, { signal: controller.signal, ...pastCache(url) }).then((response) => ({ response, controller }));
+		const headers = relayed && neededIn !== undefined ? { 'X-Needed-In': typeof neededIn === 'number' ? neededIn.toFixed(1) : neededIn } : undefined;
+		return fetch(url, { signal: controller.signal, ...pastCache(url), ...(headers ? { headers } : {}) }).then((response) => ({ response, controller }));
 	};
 	let again: ReturnType<typeof setTimeout> | undefined;
 	let noSecond: (reason: Error) => void = () => {};
@@ -293,14 +321,17 @@ async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number,
 		tries.forEach((t) => t.abort());
 	};
 	stop.addEventListener('abort', stopAll);
-	const giveUp = setTimeout(stopAll, GIVE_UP_MS);
+	const giveUp = setTimeout(stopAll, relayed ? RELAY_GIVE_UP_MS : GIVE_UP_MS);
 	try {
 		if (stop.aborted) return null;
-		const second = new Promise<Awaited<ReturnType<typeof ask>>>((resolve, reject) => {
-			noSecond = reject;
-			again = setTimeout(() => ask().then(resolve, reject), ASK_AGAIN_MS);
-		});
-		const { response, controller } = await Promise.any([ask(), second]);
+		const asks = [ask()];
+		if (!relayed) {
+			asks.push(new Promise<Awaited<ReturnType<typeof ask>>>((resolve, reject) => {
+				noSecond = reject;
+				again = setTimeout(() => ask().then(resolve, reject), ASK_AGAIN_MS);
+			}));
+		}
+		const { response, controller } = await (asks.length === 1 ? asks[0] : Promise.any(asks));
 		clearTimeout(again);
 		clearTimeout(giveUp);
 		for (const t of tries) if (t !== controller) t.abort();
@@ -312,7 +343,7 @@ async function fetchPiece(url: string, kind: PieceNote['kind'], seconds: number,
 		const parts: Uint8Array[] = [];
 		let size = 0;
 		for (;;) {
-			const hung = setTimeout(() => controller.abort(), HUNG_MS);
+			const hung = setTimeout(() => controller.abort(), relayed ? RELAY_HUNG_MS : HUNG_MS);
 			let chunk: ReadableStreamReadResult<Uint8Array>;
 			try {
 				chunk = await reader.read();
@@ -631,6 +662,13 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			this.handed = entry;
 			this.handedUrl = key;
 			this.waiting = true;
+			if (isRelayed(context.url)) {
+				// The piece being waited for: while its relay download is under way, don't let the stall
+				// watch restart the loading and throw it away, and don't ask for a second copy.
+				this.clearRelayRequest();
+				this.relayRequest = {};
+				relayRequests.set(this.relayRequest, performance.now());
+			}
 			const stats = this.stats;
 			stats.loading.start = performance.now();
 			let alsoAsked = false;
@@ -643,17 +681,18 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const check = () => {
 				if (!this.waiting) return;
 				// (In parts, its progress isn't counted: given the time those take.)
-				if (entry.forNext ? performance.now() - stats.loading.start < GIVE_UP_MS / 2 : !worthAskingAgain(entry.progress, kind)) {
+				if (isRelayed(context.url) || (entry.forNext ? performance.now() - stats.loading.start < GIVE_UP_MS / 2 : !worthAskingAgain(entry.progress, kind))) {
 					slow = setTimeout(check, 1000);
 					return;
 				}
 				alsoAsked = true;
 				this.plain(context, config, { ...callbacks, onSuccess: first(callbacks.onSuccess), onError: first(callbacks.onError), onTimeout: first(callbacks.onTimeout) }, kind);
 			};
-			let slow = setTimeout(check, ASK_AGAIN_MS);
+			let slow: ReturnType<typeof setTimeout> | undefined = isRelayed(context.url) ? undefined : setTimeout(check, ASK_AGAIN_MS);
 			entry.bytes.then((data) => {
-				clearTimeout(slow);
+				if (slow !== undefined) clearTimeout(slow);
 				if (!this.waiting) return;
+				this.clearRelayRequest();
 				// Nothing came from memory: the usual way, unless that's already under way.
 				if (!data) {
 					if (alsoAsked) return;
@@ -692,10 +731,16 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			this.waiting = true;
 			const stats = this.stats;
 			stats.loading.start = performance.now();
+			if (isRelayed(context.url)) {
+				this.clearRelayRequest();
+				this.relayRequest = {};
+				relayRequests.set(this.relayRequest, performance.now());
+			}
 			const seconds = (context as FragmentLoaderContext).frag?.duration ?? 0;
 			const progress: Progress = { got: 0, total: 0, firstAt: 0, lastAt: 0 };
 			fetchPiece(context.url, kind, seconds, stop.signal, progress, false).then((data) => {
 				if (!this.waiting || this.partsStop !== stop) return;
+				this.clearRelayRequest();
 				this.partsStop = null;
 				this.waiting = false;
 				if (!data) return this.plain(context, config, callbacks, kind, after);
@@ -715,9 +760,16 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const stats = this.stats;
 			const start = performance.now();
 			stats.loading.start = start;
+			const viaRelay = isRelayed(context.url) || fetcher === fetchViaComputer;
+			if (viaRelay) {
+				this.clearRelayRequest();
+				this.relayRequest = {};
+				relayRequests.set(this.relayRequest, start);
+			}
 			const frag = (context as FragmentLoaderContext).frag;
 			fetcher(context.url, stop.signal, fromShowbox(context.url) ? ((frag?.bitrate ?? 0) * (frag?.duration ?? 0)) / 8 : 0).then((data) => {
 				if (!this.waiting || this.partsStop !== stop) return;
+				if (viaRelay) this.clearRelayRequest();
 				this.partsStop = null;
 				this.waiting = false;
 				if (!data) return this.plain(context, config, callbacks, 'video', after);
@@ -763,8 +815,11 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const next = new Set(details.fragments.slice(at + 1, at + 1 + AHEAD_WHEN_SLOW).map((f) => keyOf(f.url)));
 			const own = keyOf(frag.url);
 			for (const [key, entry] of fetched) {
-				// (The next episode's first pieces wait for it, whatever this one does.)
-				if (entry.kind !== kind || key === own || entry.forNext) continue;
+				if (key === own) continue;
+				// (The next episode's first pieces wait for it, unless they are relayed and take the
+				// connection the current piece is waiting for.)
+				if (entry.forNext && !(urgent && entry.relayed && !mostlyHere(entry.progress))) continue;
+				if (entry.kind !== kind && !(urgent && !mostlyHere(entry.progress))) continue;
 				if (!next.has(key) || (urgent && !mostlyHere(entry.progress))) drop(key, entry);
 			}
 		}
@@ -773,7 +828,10 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 		private plain(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>, kind: PieceNote['kind'], after?: () => void) {
 			const start = performance.now();
 			this.clearRelayRequest();
-			if (isRelayed(context.url) && onTheComputer()) {
+			if (isRelayed(context.url)) {
+				// Through the relay the computer may take a while to fetch a slow piece before it sends
+				// anything: don't give up after the phone's usual 5 s to first byte, nor let the stall
+				// watch restart while the relay download is under way.
 				this.relayRequest = {};
 				relayRequests.set(this.relayRequest, start);
 				config = { ...config, loadPolicy: { ...config.loadPolicy, maxTimeToFirstByteMs: RELAY_PIECE_TIMEOUT_MS } };
@@ -786,6 +844,11 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			this.stats.loading.start = 0;
 			super.load(context, config, {
 				...callbacks,
+				onProgress: (stats, ctx, data, networkDetails) => {
+					// (Bytes coming through hls.js's own loader too: a slow piece still arriving isn't silence.)
+					bytesCame();
+					callbacks.onProgress?.(stats, ctx, data, networkDetails);
+				},
 				onSuccess: (response, stats, ctx, details) => {
 					this.clearRelayRequest();
 					const bytes = response.data instanceof ArrayBuffer ? response.data.byteLength : 0;
@@ -815,14 +878,33 @@ export function fetchAheadLoader(hls: () => Hls | null, onBytes: () => void = ()
 			const details = kind === 'audio' ? player.audioTracks[frag.level]?.details : player.levels[frag.level]?.details;
 			if (!details) return;
 			const at = frag.sn - details.startSN;
+			const relayedTrack = isRelayed(frag.url);
+			let room = Infinity;
+			if (relayedTrack) {
+				// Ahead downloads still in flight through this computer, picture and sound together.
+				const busy = [...fetched.values()].filter((entry) => entry.relayed && !entry.settled).length;
+				room = Math.max(0, RELAY_AHEAD - busy);
+			}
+			// (How far ahead each next piece is from this one. Not `neededIn(next)`: while the video is
+			// still starting or reopening its decoder, every piece would look due now, and asking for
+			// the pieces ahead would move the computer's download point past the next one.)
+			const media = hls()?.media;
+			const base = Math.max(media?.currentTime ?? 0, frag.start);
+			const rate = media?.playbackRate || 1;
 			for (const next of details.fragments.slice(at + 1, at + 1 + aheadNow(kind))) {
 				if (!next.url || next.byteRange.length || fetched.has(keyOf(next.url))) continue;
+				if (relayedTrack && room <= 0) break;
 				// (So near that it's fetched in parts when its turn comes, a moment from now: none after it
 				// take the downloads it needs.)
 				if (kind === 'video' && !isRelayed(next.url) && !inTvApp() && this.neededIn(next) < SOON_SECONDS) break;
+				room--;
 				const stop = new AbortController();
 				const progress: Progress = { got: 0, total: 0, firstAt: 0, lastAt: 0 };
-				fetched.set(keyOf(next.url), { at: Date.now(), bytes: fetchPiece(next.url, kind, next.duration, stop.signal, progress), kind, stop, progress });
+				const relayed = isRelayed(next.url);
+				const record: Fetched = { at: Date.now(), bytes: Promise.resolve(null), kind, stop, progress, relayed, settled: false };
+				const aheadOf = Math.max(0, (next.start - base) / rate);
+				record.bytes = fetchPiece(next.url, kind, next.duration, stop.signal, progress, true, aheadOf).then((data) => ((record.settled = true), data));
+				fetched.set(keyOf(next.url), record);
 			}
 		}
 	}

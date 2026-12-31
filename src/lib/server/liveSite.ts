@@ -1,9 +1,9 @@
 /**
  * What Live TV's sites have in common (sources/daddylive.ts, cdnlivetv.ts, thetvapp.ts,
- * streamfree.ts, ondemand.ts; put together in liveGames.ts). Each has a schedule of games with
- * their channels. A channel is a page with a player in it: the desktop app opens it out of sight
- * and notes the playlist it asks for (electron/liveCapture.cjs), an address that's only good for
- * a few minutes.
+ * streamfree.ts, ondemand.ts, tdtchannels.ts; put together in liveGames.ts). Each has a schedule
+ * of games with their channels. A channel is a page with a player in it: the desktop app opens it
+ * out of sight and notes the playlist it asks for (electron/liveCapture.cjs), an address that's
+ * only good for a few minutes. TDTChannels lists its always-on channels directly.
  */
 import { atMost } from './atMost';
 import { electronLiveCapture } from './electron-fetch';
@@ -37,6 +37,8 @@ export interface LiveSite {
 	name: string;
 	/** Whether a channel with this number is one of its own. */
 	has(id: number): boolean;
+	/** How many link attempts a playlist request may make when a site has several servers (default 2). */
+	attempts?: number;
 	/** Its games that aren't over, by when they start. `wait`: at most this long for new ones, when the kept ones are old. */
 	games(wait?: number): Promise<LiveGame[]>;
 	/** Whether it's still being asked, with nothing to show until it answers. */
@@ -156,7 +158,7 @@ export class KeptSchedule {
 
 	waiting = () => Boolean(this.#asking && !this.#kept?.games.some(current));
 
-	state = () => ({ trouble: this.trouble, games: this.#kept?.games.length ?? 0, scheduleAt: this.#kept?.at ?? null });
+	state = () => ({ trouble: this.trouble, games: this.#kept?.games.filter(current).length ?? 0, scheduleAt: this.#kept?.at ?? null });
 
 	#open() {
 		if (this.#opened) return;
@@ -182,6 +184,7 @@ export class LiveLinks {
 	#links = new Map<number, LiveLink>();
 	#asking = new Map<number, Promise<LiveLink | null>>();
 	#missed = new Map<number, number>();
+	#epochs = new Map<number, number>();
 
 	constructor(look: (id: number, kept?: LiveLink) => Promise<LiveLink | null>) {
 		this.#look = look;
@@ -203,22 +206,28 @@ export class LiveLinks {
 	forget(id: number) {
 		this.#links.delete(id);
 		this.#missed.delete(id);
+		this.#epochs.set(id, (this.#epochs.get(id) ?? 0) + 1);
+		this.#asking.delete(id);
 	}
 
 	/** One look at a time for a channel, however many screens want it. */
 	#ask(id: number): Promise<LiveLink | null> {
 		const asking = this.#asking.get(id);
 		if (asking) return asking;
-		const look = this.#look(id, this.#links.get(id))
+		const epoch = this.#epochs.get(id) ?? 0;
+		let look: Promise<LiveLink | null>;
+		look = this.#look(id, this.#links.get(id))
 			.catch(() => null)
 			.then((link) => {
+				// A forget during this look invalidates it: never put the old link back.
+				if ((this.#epochs.get(id) ?? 0) !== epoch) return link;
 				if (link) {
 					this.#links.set(id, link);
 					this.#missed.delete(id);
 				} else this.#missed.set(id, Date.now());
 				return link;
 			})
-			.finally(() => this.#asking.delete(id));
+			.finally(() => { if (this.#asking.get(id) === look) this.#asking.delete(id); });
 		this.#asking.set(id, look);
 		return look;
 	}

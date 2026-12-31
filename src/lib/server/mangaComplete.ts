@@ -21,7 +21,7 @@ export async function markMangaCompleted(title: string, year: number | undefined
 	const best = pickBestSeries(all);
 	const details = await metadata;
 	// (The status may have been changed again, or the manga removed, while the sites answered.)
-	if (!best || mangaLibraryStatus(title) !== 'completed') return 0;
+	if (!best || mangaLibraryStatus(title, year) !== 'completed') return 0;
 
 	// The best list goes last, in its own order, so its last chapter is the newest one read.
 	const bestKeys = new Set(best.chapters.map(mangaChapterKey));

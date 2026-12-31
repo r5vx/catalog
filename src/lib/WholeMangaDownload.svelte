@@ -12,6 +12,8 @@
 	let here = $state(true);
 	const mine = $derived(wholeManga.title === manga.title);
 	const had = $derived(wholeManga.done - wholeManga.failed);
+	/** Every chapter was saved: the download choices are done and give way to what came of it. */
+	const complete = $derived(mine && !wholeManga.busy && wholeManga.total > 0 && wholeManga.done >= wholeManga.total && wholeManga.failed === 0 && !wholeManga.problem && !wholeManga.stopped);
 
 	onMount(async () => {
 		const usual = (await fetch('/api/manga/download?defaultDir=1').then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { dir?: string; here?: boolean } | null;
@@ -28,6 +30,11 @@
 		<p role="status">{`Chapter ${Math.min(wholeManga.done + 1, wholeManga.total)} of ${wholeManga.total}`}</p>
 		<progress max={wholeManga.total} value={wholeManga.done} aria-label="Downloading the manga"></progress>
 		<button type="button" class="btn" onclick={stopWholeManga}>Stop</button>
+	{:else if complete}
+		<p role="status">
+			{#if wholeManga.folder}Saved {had} of {wholeManga.total} chapters to {wholeManga.folder}{:else}Downloaded {had} of {wholeManga.total} chapters{/if}
+		</p>
+		{#if wholeManga.missing}<p>{wholeManga.missing === 1 ? "1 page couldn't be loaded." : `${wholeManga.missing} pages couldn't be loaded.`}</p>{/if}
 	{:else}
 		<div class="picks" role="group" aria-label="Format">
 			<button type="button" class:on={format === 'cbz'} aria-pressed={format === 'cbz'} onclick={() => (format = 'cbz')}>Comic (.cbz)</button>

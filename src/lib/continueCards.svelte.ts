@@ -11,7 +11,7 @@ import { save, saveAndShow } from './save.svelte';
 import type { ContinueItem } from './server/db/queries';
 import { canComplete, completeStarted, offContinue } from './tv/tiles';
 
-const keyOf = ({ title, type }: ContinueItem) => `${title}:${type}`;
+const keyOf = ({ title, type, liveKey }: ContinueItem) => `${type}:${liveKey ?? title}`;
 
 export class ContinueCards {
 	#gone = $state.raw(new Set<string>());

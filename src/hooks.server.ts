@@ -11,7 +11,7 @@ import { scheduleBackfill } from '$lib/server/backfill';
 import { recategorizeAnime } from '$lib/server/recategorize';
 import { watchOutsideRequests } from '$lib/server/slowRequests';
 import { forgetFinishedSubtitles, listProfiles, profileExists } from '$lib/server/db/queries';
-import { withProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
+import { withProfile, MAIN_PROFILE, NO_PROFILE, onThisComputer } from '$lib/server/profile';
 import { keepShowboxSigninFresh } from '$lib/server/showboxSignin';
 import { clearOldStrips } from '$lib/server/previewStrips';
 import { dropOldLookups, keepWithinLimit, tellAppItsShare, tidyVideos } from '$lib/server/storage';
@@ -27,7 +27,7 @@ import { resumeDownloads } from '$lib/server/downloads';
 import { liveGuide } from '$lib/server/liveGames';
 import { plutoLiveGuide } from '$lib/server/sources/pluto';
 import { warmShowboxSession } from '$lib/server/siteRefusals';
-import { checkNewReplays } from '$lib/server/replayAnswer';
+import { checkNewReplays, warmChannelReplays } from '$lib/server/replayAnswer';
 import { linkUnmatchedSoon } from '$lib/server/linkEntry';
 import { customThemeCss, readCustomTheme } from '$lib/customTheme';
 import { lookCss, lookFontFaces, lookFontsUrl, readLook } from '$lib/look';
@@ -41,6 +41,7 @@ import { closeInventory, resumeInventory, noteUserActivity } from '$lib/server/i
 import { scheduleNewReplays } from '$lib/server/sources/newReplays';
 import { reportMainErrors } from '$lib/server/mainErrors';
 import { keepGoingOnErrors } from '$lib/server/serverErrors';
+import { clientGone } from '$lib/server/clientAbort';
 import { building, dev } from '$app/environment';
 
 /** Ends the server with its databases closed: their journals folded in, the files let go. */
@@ -140,8 +141,11 @@ if (process.env.CATALOG_INVENTORY !== '1') {
 	const warmLive = () => {
 		liveGuide(30_000).catch(() => {});
 		plutoLiveGuide().catch(() => {});
-		// The newest replays tried ahead, so the ones that don't play yet aren't listed.
+		// The sites' recent replays read (and the newest tried ahead, so the ones that don't play
+		// yet aren't listed). The big official channel list is made ready when Live TV opens:
+		// building it at startup held up the first page's answer for a moment.
 		checkNewReplays().catch(() => {});
+		warmChannelReplays();
 	};
 	whileInUse(warmLive, 10 * 60 * 1000, 500);
 
@@ -253,9 +257,19 @@ function hostAllowed(hostHeader: string | null): boolean {
 /** The profile a device picked (its catalog_profile cookie), if it still exists. */
 function chosenProfile(event: RequestEvent): number | null {
 	const value = event.cookies.get('catalog_profile');
-	if (value === undefined) return null;
+	if (value === undefined || !/^\d+$/.test(value)) return null;
 	const chosen = Number(value);
 	return Number.isInteger(chosen) && profileExists(chosen) ? chosen : null;
+}
+
+/**
+ * The profile a remote device (TV or phone) acts as: the one it picked, or the owner only in a
+ * one-person library that has never picked. A cookie naming a profile that's gone, or a device with
+ * several people and none picked, is NO_PROFILE: it must never quietly become the owner's library.
+ */
+function remoteProfile(event: RequestEvent): number {
+	if (event.cookies.get('catalog_profile') !== undefined) return chosenProfile(event) ?? NO_PROFILE;
+	return listProfiles().length > 1 ? NO_PROFILE : MAIN_PROFILE;
 }
 
 /**
@@ -276,16 +290,33 @@ function profileFor(event: RequestEvent): number {
 			else event.cookies.delete('catalog_tv_preview', { path: '/', secure: false });
 		}
 	}
+	const local = onThisComputer(event);
 	if (fromTv || previewing) {
 		// Whoever was picked on this TV, in either layout. The normal layout used to always be the
 		// owner's: it shows the same profile picture and "Who's watching?" as a phone, so picking
 		// someone there did nothing (a family TV, 2026-11-13), and every Roku profile saw the
 		// owner's library (2026-11-08).
-		return chosenProfile(event) ?? MAIN_PROFILE;
+		return local ? (chosenProfile(event) ?? MAIN_PROFILE) : remoteProfile(event);
 	}
 	// A phone (or another computer): whoever was picked on it.
-	if (onThisComputer(event)) return MAIN_PROFILE;
-	return chosenProfile(event) ?? MAIN_PROFILE;
+	if (local) return MAIN_PROFILE;
+	return remoteProfile(event);
+}
+
+/** What a phone or TV with no valid profile may still open: picking someone, PIN, app files. */
+function pickingProfileAllowed(path: string): boolean {
+	const isData = path.endsWith('/__data.json');
+	const page = isData ? path.slice(0, -'/__data.json'.length) || '/' : path;
+	if (page === '/profiles' || page.startsWith('/profiles/')) return true;
+	if (page === '/tv/profiles' || page.startsWith('/tv/profiles/')) return true;
+	if (page === '/login' || page === '/welcome') return true;
+	if (path === '/api/profiles' || path === '/api/roku/profiles') return true;
+	if (path === '/_app' || path.startsWith('/_app/')) return true;
+	// A page's data request isn't a static file: only the picker routes above may have theirs.
+	if (isData) return false;
+	if (!path.startsWith('/api/') && /\.[a-z0-9]+$/i.test(path)) return true;
+	if (isPublic(path)) return true;
+	return false;
 }
 
 /**
@@ -345,19 +376,20 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const fontsUrl = lookFontsUrl(look);
 	const fontFaces = lookFontFaces(look);
 	const fontsLink = (fontFaces ? `<style id="look-custom-fonts">${fontFaces}</style>` : '') + (fontsUrl ? `<link id="look-fonts" rel="stylesheet" href="${fontsUrl}" />` : '');
-	const resolveWith = async (e: typeof event, pdfProfile?: number) => {
+	const resolveWith = async (e: typeof event, pdfProfile?: number, pickedProfile?: number) => {
 		const started = performance.now();
-		const who = pdfProfile ?? profileFor(e);
+		const who = pdfProfile ?? pickedProfile ?? profileFor(e);
 		// Notes are private to the owner profile, and only on the computer Catalog runs on or a device that explicitly picked the owner: a new phone or TV with no profile cookie is not the owner. Family phones and TVs don't see them.
 		const path = e.url.pathname;
 		const notesOwner = onThisComputer(e) || chosenProfile(e) === MAIN_PROFILE;
+		e.locals.notesAllowed = notesOwner;
 		if ((who !== MAIN_PROFILE || !notesOwner) && (path.startsWith('/notes') || path.startsWith('/api/notes'))) {
 			if (path.startsWith('/api/') || e.isDataRequest)
 				return new Response(JSON.stringify({ error: 'Not found.' }), { status: 404, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 			redirect(303, '/?library=1');
 		}
 		// Someone using Catalog as this profile: friends see them online (online.ts noteHere).
-		if (!e.url.pathname.startsWith('/api/online')) noteHere(who);
+		if (who !== NO_PROFILE && !e.url.pathname.startsWith('/api/online')) noteHere(who);
 		const response = await withProfile(who, () =>
 			reportContext.run({ ...reportMedia(e.url), screen: reportDevice(e.request), page: e.route.id ?? e.url.pathname }, () => resolve(e, {
 				transformPageChunk: ({ html }) => {
@@ -424,6 +456,22 @@ export const handle: Handle = async ({ event, resolve }) => {
 		redirect(303, `/profiles?next=${encodeURIComponent(next)}`);
 	}
 
+	// Who this request is for, worked out once (it may set/clear the TV-preview cookie).
+	const who = profileFor(event);
+	// A phone or TV with no valid profile picked (a deleted one, or several people and none chosen):
+	// it can only pick someone or sign in, never read or change the owner's library.
+	if (who === NO_PROFILE && !pickingProfileAllowed(event.url.pathname)) {
+		if (event.url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
+			return new Response(JSON.stringify({ error: diag('Pick who is watching first.') }), {
+				status: 403,
+				headers: { 'Content-Type': 'application/json; charset=utf-8' }
+			});
+		}
+		const next = event.url.pathname.replace(/\/__data\.json$/, '') + event.url.search;
+		const fromTv = /CatalogTV\//.test(event.request.headers.get('user-agent') ?? '') || Boolean(event.cookies.get('catalog_tv_preview'));
+		redirect(303, fromTv ? '/tv/profiles' : `/profiles?next=${encodeURIComponent(next)}`);
+	}
+
 	// "Hide manga everywhere": its APIs (search, library, progress, download, page proxies) answer
 	// as hidden too, not only the pages that call them (the Add page used to keep searching manga).
 	// (After the PIN and profile checks: a signed-out client learns nothing of the switches.)
@@ -441,7 +489,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		});
 	}
 
-	return resolveWith(event);
+	return resolveWith(event, undefined, who);
 };
 
 /**
@@ -450,6 +498,8 @@ export const handle: Handle = async ({ event, resolve }) => {
  * here; ones Catalog answers on purpose (not found, a refused PIN) don't, and nor do 404s.
  */
 export const handleError: HandleServerError = ({ error: err, event, status }) => {
+	// The client closed the tab or left the page before it got its answer: not a fault.
+	if (clientGone(err, event.request.signal)) return;
 	console.error(err);
 	if (status < 500) return;
 	const message = err instanceof Error ? err.message : String(err);

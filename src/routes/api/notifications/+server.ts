@@ -17,6 +17,8 @@ import type { RequestHandler } from './$types';
  * Cleared notifications are kept by profile in this computer's library (up to the last 200 ids), so
  * they leave Home on this computer and its phones/TVs as soon as they are cleared; the meeting point
  * still keeps the original rows, and they are marked read there too.
+ * `?all=1` ignores the cleared list and marks each row with `cleared`, for the Friends page's
+ * notification history. DELETE permanently removes one notification at the meeting point.
  *
  * No answer is an error, not an empty list: the page keeps showing what it has.
  */
@@ -32,13 +34,15 @@ function rememberCleared(profile: number, ids: number[]): void {
 	saveOrderCache(clearedKey(profile), [...new Set([...clearedIds(profile), ...ids])].slice(-200), Date.now());
 }
 
-export const GET: RequestHandler = async () => {
+export const GET: RequestHandler = async ({ url }) => {
 	if (!onlineConnected()) return json({ items: [], unread: 0 });
+	const all = url.searchParams.get('all') === '1';
 	const profile = currentProfile();
 	const res = await cloud<{ items: Record<string, unknown>[]; unread: number }>('/v1/notifications?lists=1&friends=1', { profile, timeout: 5_000 });
 	if (!res.data) error(503, res.error);
 	const cleared = new Set(clearedIds(profile));
-	const visible = (Array.isArray(res.data.items) ? res.data.items : []).filter((item) => !cleared.has(Number(item.id)));
+	const listed = Array.isArray(res.data.items) ? res.data.items : [];
+	const visible = all ? listed : listed.filter((item) => !cleared.has(Number(item.id)));
 	const visibility = contentVisibility();
 	// A friend's recommendation of a hidden anime/manga (or a reply on one) stays out of Home.
 	// (Asked together: one at a time, a slow TMDB held up the whole list by two seconds a title.)
@@ -59,10 +63,22 @@ export const GET: RequestHandler = async () => {
 				poster = shown.map((one) => one.poster ?? '').find((one) => /^https:\/\//.test(one)) ?? null;
 			}
 		}
-		return { ...item, href: insideCatalog(item.href), poster };
+		return { ...item, href: insideCatalog(item.href), poster, ...(all ? { cleared: cleared.has(Number(item.id)) } : {}) };
 	});
 	const items = checked.filter((item): item is Record<string, unknown> => item !== null);
 	return json(withNicknames(profile, { ...res.data, items, unread: items.filter((item) => !item.seen).length }));
+};
+
+/** Permanently delete one notification at the meeting point (gone on every computer). */
+export const DELETE: RequestHandler = async ({ request }) => {
+	if (!onlineConnected()) return json({ error: "This Catalog isn't online yet" }, { status: 503 });
+	const body = (await request.json().catch(() => ({}))) as { id?: number };
+	const id = Number(body.id);
+	if (!Number.isInteger(id) || id <= 0) return json({ error: 'Missing id' }, { status: 400 });
+	const profile = currentProfile();
+	const res = await cloud(`/v1/notifications/${id}`, { method: 'DELETE', profile });
+	if (!res.ok) return json({ error: res.error }, { status: res.status || 502 });
+	return json(res.data ?? { ok: true });
 };
 
 export const POST: RequestHandler = async ({ request }) => {

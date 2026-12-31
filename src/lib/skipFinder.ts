@@ -18,6 +18,7 @@
 import { RATE } from './introFinder';
 import { readSoundTrack, soundBetween, soundTrackIn } from './soundTrack';
 import type { DownloadedSound } from './downloadedSound';
+import { betterFound, wholeCredits } from './skipMerge';
 
 // The first 12 minutes: Hawkeye S1E1's title comes at 7:01, after a long cold open; with 6 the
 // Marvel logo at the very start was the longest shared sound (2026-10-31).
@@ -162,32 +163,35 @@ export async function findAndKeepSkips(options: {
 	const mineTrack = isPlaylist ? await soundTrackIn(master, language, signal).catch(() => null) : null;
 	if (!mineTrack) return options.heard ? fromDownloads(options, at, options.heard) : null;
 
-	// The next episode, the one before, then two away: on while the credits aren't found, as some
-	// shows' closing songs change from episode to episode (She-Hulk E4 shares its animated credits
-	// with E6 only, E2 with E1 and E6; E3 and E5 with none), up to three comparisons.
+	// The next episode, the one before, then two away: on until the credits are a whole closing
+	// song (some shows' closing songs change from episode to episode — She-Hulk E4 shares its
+	// animated credits with E6 only, E2 with E1 and E6; E3 and E5 with none — and a new closing
+	// song next door can still share a short production credit roll at the very end, which must
+	// not stop the look for the ending song on the other side), up to three comparisons.
 	const neighbours = [episodes[at + 1], episodes[at - 1], episodes[at + 2], episodes[at - 2]].filter((e) => playable(e, season));
 	// (Starting from what's kept for this copy, when it's looked at again for its credits.)
 	let mine: Found[] | null = options.known?.length ? [...options.known] : null;
 	let compared = 0;
 	for (const other of neighbours) {
-		if (compared >= 3 || mine?.some((f) => f.type === 'credits')) break;
+		if (compared >= 3 || wholeCredits(mine)) break;
 		const theirs = await neighbourTrack(other, options.quality, options.mainShareKey, language, signal);
 		if (!theirs) continue;
 		const result = await findSkips(mineTrack, theirs.playlist, options.canFetch, signal);
 		if (!result || signal.aborted) return mine;
 		compared++;
 		const [forMine, forTheirs] = result;
-		// What's found already stays: another comparison only adds what it lacked.
-		mine = joinFound(mine ?? [], forMine);
-		if (mine.length || compared === 1) await keep([{ key: options.key, segments: mine }]);
-		if (forTheirs.length) await keep([{ key: theirs.key, segments: joinFound((await kept(theirs.key, signal)) ?? [], forTheirs) }]);
+		// What's found already stays unless the new part is longer (betterFound: a production
+		// credit roll does not displace the ending song).
+		mine = betterFound(mine ?? [], forMine);
+		if (forTheirs.length) {
+			const had = (await kept(theirs.key, signal)) ?? [];
+			await keep([{ key: theirs.key, segments: betterFound(had, forTheirs) }]);
+		}
 	}
+	// Saved once the comparisons are done: a TV or player polling meanwhile must not take a first
+	// short credit roll for this copy's answer before the ending song beside it has been tried.
+	if (mine !== null && (mine.length || compared > 0)) await keep([{ key: options.key, segments: mine }]);
 	return mine;
-}
-
-/** What's kept, with the kinds of part it lacks taken from `more`. */
-function joinFound(found: Found[], more: Found[]): Found[] {
-	return [...found, ...more.filter((m) => !found.some((f) => f.type === m.type))].sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -219,16 +223,27 @@ async function fromDownloads(
 		let reference = await kept(copy.key, signal);
 		// A TV leaves the comparing (two whole sound tracks' worth) to the computer, and waits.
 		if (reference === null && options.referenceFrom) return options.referenceFrom({ ...episode, copy: copy.key });
+		let compared = 0;
 		for (const index of beside) {
-			if (reference !== null || signal.aborted) break;
+			if (signal.aborted || wholeCredits(reference)) break;
 			const other = episodes[index];
 			const third = playable(other, season) ? await trackOf(other) : null;
 			if (!third) continue;
 			const result = await findSkips(copy.playlist, third.playlist, anyTime, signal);
-			if (!result) return null;
-			await keep([{ key: copy.key, segments: result[0] }, ...(result[1].length ? [{ key: third.key, segments: result[1] }] : [])]);
-			if (result[0].length) reference = result[0];
+			if (!result) break;
+			compared++;
+			const [forCopy, forThird] = result;
+			// The better of the parts found (betterFound: a short production credit roll shared
+			// with the next episode does not stop the look for the whole ending song beside it).
+			reference = reference?.length ? betterFound(reference, forCopy) : forCopy.length ? forCopy : reference;
+			if (forThird.length) {
+				const had = (await kept(third.key, signal)) ?? [];
+				await keep([{ key: third.key, segments: betterFound(had, forThird) }]);
+			}
 		}
+		// Saved once the comparisons are done: a TV waiting for this copy's parts must not take a
+		// first short credit roll before the ending song beside it has been tried.
+		if (reference !== null && (reference.length || compared > 0)) await keep([{ key: copy.key, segments: reference }]);
 		return reference;
 	};
 
@@ -377,13 +392,16 @@ async function locate(
 /**
  * A neighbouring episode's sound track (and what it's kept under): Showbox's copies first, the
  * same quality as this one first (some are single MP4 files with no separate track), then
- * 7Movies' Orion copy, whose sound is a separate track too. The rest pack their sound in with
- * the picture, which would mean downloading the video.
+ * 7Movies' Orion copy and KickAssAnime's, whose sound is a separate track too. KickAssAnime's
+ * anime copies need this: without its next episode an episode's ending song has nothing to be
+ * compared with. The rest pack their sound in with the picture, which would mean downloading
+ * the video.
  */
 async function neighbourTrack(other: EpisodeFiles, quality: string, mainShareKey: string, language: string, signal: AbortSignal) {
 	const showbox = other.files.filter((f) => !f.source).sort((a, b) => Number(b.quality === quality) - Number(a.quality === quality));
 	const separate = other.files.filter((f) => f.source === '7Movies' && f.hevc);
-	for (const copy of [...showbox.slice(0, 3), ...separate]) {
+	const kaa = other.files.filter((f) => f.source === 'KickAssAnime');
+	for (const copy of [...showbox.slice(0, 3), ...separate, ...kaa]) {
 		const share = copy.source ? (copy.shareKey ?? '') : other.shareKey || mainShareKey;
 		const resp = await fetch(`/api/watch/stream?share_key=${encodeURIComponent(share)}&fid=${copy.fid}`, { signal }).catch(() => null);
 		const url = resp?.ok ? (((await resp.json()) as { url?: string }).url ?? '') : '';

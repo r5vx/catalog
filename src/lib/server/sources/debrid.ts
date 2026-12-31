@@ -125,7 +125,7 @@ export function releaseFrom(stream: TorrentioStream): Release | null {
 	const gb = size ? Number(size[1]) / (size[2].toUpperCase() === 'MB' ? 1024 : 1) : 0;
 	const seeders = Number(title.match(/👤\s*(\d+)/u)?.[1] ?? 0);
 	const flags = title.match(/\p{Regional_Indicator}{2}/gu) ?? [];
-	const otherLanguages = flags.some((flag) => flag !== '🇬🇧' && flag !== '🇯🇵') || /(dual|multi) audio/i.test(title);
+	const otherLanguages = flags.some((flag) => flag !== '🇬🇧' && flag !== '🇺🇸' && flag !== '🇯🇵') || /(dual|multi) audio/i.test(title);
 	return {
 		otherLanguages,
 		hash: stream.infoHash.toLowerCase(),
@@ -165,14 +165,14 @@ export function ranked<T extends Release>(releases: T[], wanted: Wanted, kind: '
 	const score = (r: Release) => {
 		const t = text(r);
 		return (
-			(r.otherLanguages ? -200 : 0) +
 			(kind === 'movie' && isImaxCopy({ name: t, quality: r.quality }) ? 150 : 0) +
 			(GOOD_SOUND.test(t) || YTS.test(t) ? 100 : 0) +
 			(r.quality === wanted ? 50 : r.quality === '' ? -50 : 0) +
 			(H264.test(t) ? 20 : AV1.test(t) ? 0 : 10)
 		);
 	};
-	return usable.sort((a, b) => score(b) - score(a) || b.seeders - a.seeders);
+	// (Other languages come after every English release, whatever the other bonuses say.)
+	return usable.sort((a, b) => Number(a.otherLanguages) - Number(b.otherLanguages) || score(b) - score(a) || b.seeders - a.seeders);
 }
 
 async function imdbIdOf(what: What): Promise<string | null> {
@@ -228,7 +228,14 @@ function pickFileOf<T>(files: T[], release: Release, name: (f: T) => string, siz
 	return [...videos].sort((a, b) => size(b) - size(a))[0];
 }
 
-class DebridProblem extends Error {}
+class DebridProblem extends Error {
+	/** The service's own error code, when it gave one (Real-Debrid's number, TorBox's name). */
+	code?: number | string;
+	constructor(message: string, code?: number | string) {
+		super(message);
+		this.code = code;
+	}
+}
 
 /** Whose account a key is and how long it's paid: "Ann · paid until Jan 4, 2027". */
 const paidUntil = (who: string | undefined, until?: string | number) => [who, until ? `paid until ${shortDate(until)}` : 'paid'].filter(Boolean).join(' · ');
@@ -242,13 +249,24 @@ async function ask<T>(url: string, init: RequestInit & { timeout?: number } = {}
 	} catch {}
 	if (response.status === 401 || response.status === 403) throw new DebridProblem('The debrid key was refused (check it in Settings → Services, and that the account is paid up)');
 	if (!response.ok && response.status !== 202) {
-		const said = (body as { error?: string; detail?: string; message?: string } | null) ?? null;
-		throw new DebridProblem(said?.error || said?.detail || said?.message || `The debrid service answered ${response.status}`);
+		const said = (body as { error?: string | { code?: string; message?: string }; error_code?: number; detail?: string; message?: string } | null) ?? null;
+		const errorText = typeof said?.error === 'string' ? said.error : '';
+		const errorObject = typeof said?.error === 'object' ? said.error : null;
+		// (TorBox says the error as a code in `error` and its readable text in `detail`; Real-Debrid's `error` is the readable text.)
+		const code = said?.error_code ?? errorObject?.code ?? (/^[A-Z][A-Z0-9_]+$/.test(errorText) ? errorText : undefined);
+		const message = said?.detail || (/^[A-Z][A-Z0-9_]+$/.test(errorText) ? '' : errorText) || errorObject?.message || errorText || said?.message || `The debrid service answered ${response.status}`;
+		throw new DebridProblem(message, code);
 	}
 	return body as T;
 }
 
 const form = (values: Record<string, string>) => new URLSearchParams(values);
+/** A multipart form, for the services whose create endpoint only reads multipart/form-data (TorBox). */
+const multipart = (values: Record<string, string>) => {
+	const body = new FormData();
+	for (const [key, value] of Object.entries(values)) body.append(key, value);
+	return body;
+};
 
 /**
  * Each service: is it ready (cached)? and the file's link. `tryOne` adds and looks; `cachedOf`
@@ -260,10 +278,56 @@ type Service = {
 	check: () => Promise<string>;
 };
 
+type RdFile = { id: number; path: string; bytes: number; selected: number };
+type RdInfo = { id: string; status: string; progress?: number; seeders?: number; files?: RdFile[]; links?: string[] };
+
+/** The file chosen from a torrent's list (the same choice for every service's file list). */
+const rdChosenFile = (info: RdInfo, release: Release) =>
+	pickFileOf(info.files ?? [], release, (f) => f.path, (f) => f.bytes, (f) => f.id === (release.fileIdx ?? -2) + 1);
+
+/** The Real-Debrid link for the release's file among the torrent's selected files. */
+function rdChosenLink(info: RdInfo, release: Release): string | null {
+	const chosen = rdChosenFile(info, release);
+	const links = info.links ?? [];
+	if (!chosen || !links.length) return null;
+	const selected = (info.files ?? []).filter((f) => f.selected === 1);
+	const at = selected.findIndex((f) => f.id === chosen.id);
+	if (at >= 0 && at < links.length) return links[at];
+	// (A file list without selection flags: one link is the one file asked for.)
+	return selected.length === 0 && links.length === 1 ? links[0] : null;
+}
+
+/** Find a torrent by hash in a Real-Debrid account, walking past the first 100. */
+async function rdTorrentByHash(base: string, auth: Record<string, string>, hash: string): Promise<string | null> {
+	for (let page = 1; page <= 20; page++) {
+		const list = await ask<{ id: string; hash?: string }[]>(`${base}/torrents?limit=100&page=${page}`, { headers: auth }).catch(() => []);
+		if (!Array.isArray(list) || !list.length) break;
+		const found = list.find((one) => one.hash?.toLowerCase() === hash.toLowerCase());
+		if (found?.id) return found.id;
+		if (list.length < 100) break;
+	}
+	return null;
+}
+
 function realDebrid(key: string): Service {
 	const base = BASE.realdebrid;
 	const auth = { Authorization: `Bearer ${key}` };
-	type Info = { id: string; status: string; files?: { id: number; path: string; bytes: number; selected: number }[]; links?: string[] };
+	const infoOf = (id: string) => ask<RdInfo>(`${base}/torrents/info/${id}`, { headers: auth });
+	/** A torrent of this hash already in the account (Real-Debrid refuses adding it again as already active). */
+	const existing = (hash: string): Promise<string | null> => rdTorrentByHash(base, auth, hash);
+	const add = async (release: Release): Promise<{ id: string; mine: boolean } | null> => {
+		try {
+			const added = await ask<{ id: string }>(`${base}/torrents/addMagnet`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash) }) });
+			return added?.id ? { id: added.id, mine: true } : null;
+		} catch (e) {
+			// (Code 33: "already active": use the copy already in the account, and never delete it.)
+			if (e instanceof DebridProblem && (e.code === 33 || /already|active/i.test(e.message))) {
+				const id = await existing(release.hash);
+				return id ? { id, mine: false } : null;
+			}
+			throw e;
+		}
+	};
 	return {
 		async check() {
 			const me = await ask<{ username?: string; type?: string; expiration?: string }>(`${base}/user`, { headers: auth });
@@ -272,29 +336,31 @@ function realDebrid(key: string): Service {
 		},
 		// (No way to ask without adding since late 2024: the torrent is added, and deleted again unless it's ready.)
 		async link(release) {
-			const added = await ask<{ id: string }>(`${base}/torrents/addMagnet`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash) }) });
-			const info = () => ask<Info>(`${base}/torrents/info/${added.id}`, { headers: auth });
-			const remove = () => ask(`${base}/torrents/delete/${added.id}`, { method: 'DELETE', headers: auth }).catch(() => null);
+			const got = await add(release);
+			if (!got) return null;
+			const { id, mine } = got;
+			const remove = () => (mine ? ask(`${base}/torrents/delete/${id}`, { method: 'DELETE', headers: auth }).catch(() => null) : Promise.resolve(null));
 			try {
-				let now = await info();
+				let now = await infoOf(id);
 				for (let i = 0; i < 4 && now.status === 'magnet_conversion'; i++) {
 					await new Promise((r) => setTimeout(r, 700));
-					now = await info();
+					now = await infoOf(id);
 				}
 				if (now.status === 'waiting_files_selection') {
-					const file = pickFileOf(now.files ?? [], release, (f) => f.path, (f) => f.bytes, (f) => f.id === (release.fileIdx ?? -2) + 1);
+					const file = rdChosenFile(now, release);
 					if (!file) {
 						await remove();
 						return null;
 					}
-					await ask(`${base}/torrents/selectFiles/${added.id}`, { method: 'POST', headers: auth, body: form({ files: String(file.id) }) });
-					now = await info();
+					await ask(`${base}/torrents/selectFiles/${id}`, { method: 'POST', headers: auth, body: form({ files: String(file.id) }) });
+					now = await infoOf(id);
 				}
-				if (now.status !== 'downloaded' || !now.links?.length) {
+				const link = now.status === 'downloaded' ? rdChosenLink(now, release) : null;
+				if (!link) {
 					await remove();
 					return null;
 				}
-				const open = await ask<{ download?: string }>(`${base}/unrestrict/link`, { method: 'POST', headers: auth, body: form({ link: now.links[0] }) });
+				const open = await ask<{ download?: string }>(`${base}/unrestrict/link`, { method: 'POST', headers: auth, body: form({ link }) });
 				return open.download ?? null;
 			} catch (e) {
 				await remove();
@@ -304,74 +370,132 @@ function realDebrid(key: string): Service {
 	};
 }
 
+type TorBoxFile = { id: number; name: string; short_name?: string; size: number };
+type TorBoxItem = { id: number; hash?: string; progress?: number; seeds?: number; download_finished?: boolean; download_present?: boolean; download_state?: string; files?: TorBoxFile[] };
+type TorBoxAnswer<T> = { success?: boolean; error?: string | null; detail?: string; data?: T };
+
+/** One torrent on the account; `mylist?id=` answers with an object, and with a list if the service says so. */
+async function torBoxItem(base: string, auth: Record<string, string>, id: string): Promise<TorBoxItem | null> {
+	const listed = await ask<TorBoxAnswer<TorBoxItem | TorBoxItem[]>>(`${base}/torrents/mylist?id=${encodeURIComponent(id)}&bypass_cache=true`, { headers: auth });
+	const data = listed.data;
+	return Array.isArray(data) ? (data[0] ?? null) : (data ?? null);
+}
+
+/**
+ * Adds a torrent (multipart, as TorBox requires). Returns its id, or null when `cachedOnly` was
+ * asked and TorBox doesn't have it. A torrent already on the account is used again by its id.
+ */
+async function torBoxCreate(base: string, auth: Record<string, string>, release: Release, cachedOnly: boolean): Promise<string | null> {
+	const fields: Record<string, string> = { magnet: magnet(release.hash), allow_zip: 'false' };
+	if (cachedOnly) fields.add_only_if_cached = 'true';
+	try {
+		const made = await ask<TorBoxAnswer<{ torrent_id: number }>>(`${base}/torrents/createtorrent`, { method: 'POST', headers: auth, body: multipart(fields) });
+		if (made.data?.torrent_id) return String(made.data.torrent_id);
+		if (made.success === false) {
+			if (cachedOnly && (made.error === 'DOWNLOAD_NOT_CACHED' || /not cached/i.test(made.detail ?? ''))) return null;
+			throw new DebridProblem(made.detail || made.error || "TorBox didn't take it", made.error ?? undefined);
+		}
+		return null;
+	} catch (e) {
+		if (e instanceof DebridProblem) {
+			if (cachedOnly && (/DOWNLOAD_NOT_CACHED/i.test(String(e.code ?? '')) || /DOWNLOAD_NOT_CACHED|not cached/i.test(e.message))) return null;
+			if (String(e.code) === 'DUPLICATE_ITEM' || /duplicate|already exists/i.test(`${e.code ?? ''} ${e.message}`)) {
+				// (Already on the account: not a failure, use the item that's there.)
+				const listed = await ask<TorBoxAnswer<TorBoxItem[]>>(`${base}/torrents/mylist`, { headers: auth }).catch(() => null);
+				const found = (Array.isArray(listed?.data) ? listed.data : []).find((one) => one.hash?.toLowerCase() === release.hash.toLowerCase());
+				if (found?.id) return String(found.id);
+				if (cachedOnly) return null;
+			}
+		}
+		throw e;
+	}
+}
+
 function torBox(key: string): Service {
 	const base = BASE.torbox;
 	const auth = { Authorization: `Bearer ${key}` };
-	type Answer<T> = { success?: boolean; detail?: string; data?: T };
-	type TorrentFile = { id: number; name: string; short_name?: string; size: number };
 	return {
 		async check() {
-			const me = await ask<Answer<{ email?: string; plan?: number; premium_expires_at?: string }>>(`${base}/user/me`, { headers: auth });
+			const me = await ask<TorBoxAnswer<{ email?: string; plan?: number; premium_expires_at?: string }>>(`${base}/user/me`, { headers: auth });
 			const plan = me.data?.plan ?? 0;
 			return plan > 0 ? paidUntil(me.data?.email, me.data?.premium_expires_at) : [me.data?.email, 'free plan'].filter(Boolean).join(' · ');
 		},
 		async cachedOf(hashes) {
-			const answer = await ask<Answer<{ hash: string }[] | Record<string, unknown> | null>>(`${base}/torrents/checkcached?format=list&list_files=false&hash=${hashes.join(',')}`, { headers: auth });
+			const answer = await ask<TorBoxAnswer<{ hash: string }[] | Record<string, unknown> | null>>(`${base}/torrents/checkcached?format=list&list_files=false&hash=${hashes.join(',')}`, { headers: auth });
 			const data = answer.data;
 			const list = Array.isArray(data) ? data.map((d) => d.hash) : data ? Object.keys(data) : [];
 			return new Set(list.map((h) => h.toLowerCase()));
 		},
 		async link(release) {
-			const made = await ask<Answer<{ torrent_id: number }>>(`${base}/torrents/createtorrent`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash), allow_zip: 'false' }) });
-			const id = made.data?.torrent_id;
+			// (Cached-only: a miss adds nothing and doesn't use the account's uncached downloads.)
+			const id = await torBoxCreate(base, auth, release, true);
 			if (!id) return null;
-			const listed = await ask<Answer<{ files?: TorrentFile[]; download_present?: boolean }>>(`${base}/torrents/mylist?id=${id}&bypass_cache=true`, { headers: auth });
-			const files = listed.data?.files ?? [];
-			const file = pickFileOf(files, release, (f) => f.short_name || f.name, (f) => f.size, (f, i) => i === release.fileIdx);
+			let item = await torBoxItem(base, auth, id).catch(() => null);
+			for (let i = 0; i < 3 && item && !item.files?.length; i++) {
+				await new Promise((r) => setTimeout(r, 400));
+				item = await torBoxItem(base, auth, id).catch(() => null);
+			}
+			const files = item?.files ?? [];
+			const file = pickFileOf(files, release, (f) => f.short_name || f.name, (f) => f.size, (_, i) => i === release.fileIdx);
 			if (!file) return null;
-			const link = await ask<Answer<string>>(`${base}/torrents/requestdl?token=${encodeURIComponent(key)}&torrent_id=${id}&file_id=${file.id}&zip_link=false`, { headers: auth });
+			const link = await ask<TorBoxAnswer<string>>(`${base}/torrents/requestdl?token=${encodeURIComponent(key)}&torrent_id=${id}&file_id=${file.id}&zip_link=false`, { headers: auth });
 			return typeof link.data === 'string' ? link.data : null;
 		}
 	};
 }
 
+type AllDebridAnswer<T> = { status?: string; data?: T; error?: { code?: string; message?: string } };
+type AllDebridNode = { n: string; s?: number; l?: string; e?: AllDebridNode[] };
+
+const alldebridFlat = (nodes: AllDebridNode[], into: AllDebridNode[] = []): AllDebridNode[] => {
+	for (const node of nodes) node.e ? alldebridFlat(node.e, into) : into.push(node);
+	return into;
+};
+
+function alldebridSure<T>(answer: AllDebridAnswer<T>): T {
+	if (answer.status !== 'success' || !answer.data) {
+		const code = answer.error?.code ?? '';
+		throw new DebridProblem(/AUTH|APIKEY/i.test(code) ? 'The debrid key was refused (check it in Settings → Services)' : answer.error?.message || 'AllDebrid said no', code || undefined);
+	}
+	return answer.data;
+}
+
+/** The direct link for the release's file inside a magnet already on the AllDebrid account. */
+async function alldebridUnlock(base: string, auth: Record<string, string>, id: string | number, release: Release): Promise<string | null> {
+	const listed = alldebridSure(await ask<AllDebridAnswer<{ magnets: { id: number; files?: AllDebridNode[] }[] }>>(`${base}/v4/magnet/files?agent=${AGENT}&id[]=${id}`, { headers: auth }));
+	const files = alldebridFlat(listed.magnets?.[0]?.files ?? []).filter((f) => f.l);
+	const file = pickFileOf(files, release, (f) => f.n, (f) => f.s ?? 0, (_, i) => i === release.fileIdx);
+	if (!file?.l) return null;
+	const open = alldebridSure(await ask<AllDebridAnswer<{ link?: string }>>(`${base}/v4/link/unlock?agent=${AGENT}&link=${encodeURIComponent(file.l)}`, { headers: auth }));
+	return open.link ?? null;
+}
+
 function allDebrid(key: string): Service {
 	const base = BASE.alldebrid;
 	const auth = { Authorization: `Bearer ${key}` };
-	type Answer<T> = { status?: string; data?: T; error?: { code?: string; message?: string } };
-	type Node = { n: string; s?: number; l?: string; e?: Node[] };
-	const flat = (nodes: Node[], into: Node[] = []): Node[] => {
-		for (const node of nodes) node.e ? flat(node.e, into) : into.push(node);
-		return into;
-	};
-	const sure = <T>(answer: Answer<T>): T => {
-		if (answer.status !== 'success' || !answer.data) {
-			const code = answer.error?.code ?? '';
-			throw new DebridProblem(/AUTH|APIKEY/i.test(code) ? 'The debrid key was refused (check it in Settings → Services)' : answer.error?.message || 'AllDebrid said no');
-		}
-		return answer.data;
-	};
 	return {
 		async check() {
-			const me = sure(await ask<Answer<{ user?: { username?: string; isPremium?: boolean; premiumUntil?: number } }>>(`${base}/v4/user?agent=${AGENT}`, { headers: auth }));
+			const me = alldebridSure(await ask<AllDebridAnswer<{ user?: { username?: string; isPremium?: boolean; premiumUntil?: number } }>>(`${base}/v4/user?agent=${AGENT}`, { headers: auth }));
 			if (!me.user?.isPremium) throw new DebridProblem(`${me.user?.username ?? 'This account'} isn't premium on AllDebrid`);
 			return paidUntil(me.user.username, me.user.premiumUntil && me.user.premiumUntil * 1000);
 		},
 		async link(release) {
-			const up = sure(await ask<Answer<{ magnets: { id: number; ready?: boolean; error?: unknown }[] }>>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) }));
+			// (AllDebrid has no non-mutating check: uploading is the check, and a hash already on the
+			// account keeps its id. Note what was there first and never delete a magnet Catalog didn't add.)
+			let owned: Set<number> | null = null;
+			try {
+				const before = await ask<AllDebridAnswer<{ magnets?: { id: number }[] | { id: number } }>>(`${base}/v4.1/magnet/status?agent=${AGENT}`, { headers: auth });
+				const listed = before?.data?.magnets;
+				if (before?.status === 'success' && listed) owned = new Set((Array.isArray(listed) ? listed : [listed]).map((m) => m.id));
+			} catch {}
+			const up = alldebridSure(await ask<AllDebridAnswer<{ magnets: { id: number; ready?: boolean }[] }>>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) }));
 			const added = up.magnets?.[0];
 			if (!added?.id) return null;
-			const remove = () => ask(`${base}/v4/magnet/delete?agent=${AGENT}&id=${added.id}`, { headers: auth }).catch(() => null);
 			if (!added.ready) {
-				await remove();
+				if (owned && !owned.has(added.id)) await ask(`${base}/v4/magnet/delete?agent=${AGENT}&id=${added.id}`, { headers: auth }).catch(() => null);
 				return null;
 			}
-			const listed = sure(await ask<Answer<{ magnets: { id: number; files?: Node[] }[] }>>(`${base}/v4/magnet/files?agent=${AGENT}&id[]=${added.id}`, { headers: auth }));
-			const files = flat(listed.magnets?.[0]?.files ?? []).filter((f) => f.l);
-			const file = pickFileOf(files, release, (f) => f.n, (f) => f.s ?? 0, (_, i) => i === release.fileIdx);
-			if (!file?.l) return null;
-			const open = sure(await ask<Answer<{ link?: string }>>(`${base}/v4/link/unlock?agent=${AGENT}&link=${encodeURIComponent(file.l)}`, { headers: auth }));
-			return open.link ?? null;
+			return await alldebridUnlock(base, auth, added.id, release);
 		}
 	};
 }
@@ -450,7 +574,11 @@ export function debridStream(shareKey: string, fresh = false): Promise<DebridAns
 	const result = find(what, on.service, on.key)
 		.then((answer) => {
 			// (Not kept when the service couldn't be asked: the next try asks again.)
-			if (answer.url || answer.why.startsWith('No ')) known.set(cacheKey, { ...answer, at: Date.now() });
+			if (answer.url || answer.why.startsWith('No ')) {
+				if (known.size >= 400 && !known.has(cacheKey)) known.delete(known.keys().next().value as string);
+				known.delete(cacheKey);
+				known.set(cacheKey, { ...answer, at: Date.now() });
+			}
 			return answer;
 		})
 		.finally(() => asking.delete(cacheKey));
@@ -494,29 +622,47 @@ async function getRealDebrid(release: Release, key: string): Promise<Getting> {
 	const account = debridAccountKey('realdebrid', key);
 	const base = BASE.realdebrid;
 	const auth = { Authorization: `Bearer ${key}` };
-	type Info = { id: string; status: string; progress?: number; seeders?: number; files?: { id: number; path: string; bytes: number; selected: number }[]; links?: string[] };
 	let id = remembered(account, release);
-	let info: Info | null = id ? await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth }).catch(() => null) : null;
+	let info: RdInfo | null = id ? await ask<RdInfo>(`${base}/torrents/info/${id}`, { headers: auth }).catch(() => null) : null;
 	if (!info) {
-		const added = await ask<{ id: string }>(`${base}/torrents/addMagnet`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash) }) });
-		id = added.id;
+		try {
+			const added = await ask<{ id: string }>(`${base}/torrents/addMagnet`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash) }) });
+			id = added.id;
+		} catch (e) {
+			if (!(e instanceof DebridProblem) || !(e.code === 33 || /already|active/i.test(e.message))) throw e;
+			// (Already in the account: carry on with that copy, past the first 100.)
+			id = await rdTorrentByHash(base, auth, release.hash);
+		}
+		if (!id) {
+			forget(account, release);
+			return { url: null, percent: 0, why: "Real-Debrid didn't take it", failed: true };
+		}
 		remember(account, release, id);
-		info = await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth });
+		info = await ask<RdInfo>(`${base}/torrents/info/${id}`, { headers: auth });
 		for (let i = 0; i < 4 && info.status === 'magnet_conversion'; i++) {
 			await new Promise((r) => setTimeout(r, 700));
-			info = await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth });
+			info = await ask<RdInfo>(`${base}/torrents/info/${id}`, { headers: auth });
 		}
 	}
-	if (info.status === 'waiting_files_selection') {
-		const file = pickFileOf(info.files ?? [], release, (f) => f.path, (f) => f.bytes, (f) => f.id === (release.fileIdx ?? -2) + 1);
+	// Select the file this pick wants if the torrent is waiting for a choice, or if it's the account's
+	// own copy with another episode of a pack selected.
+	if (info.status === 'waiting_files_selection' || (info.status === 'downloaded' && !rdChosenLink(info, release))) {
+		const file = rdChosenFile(info, release);
 		if (!file) return { url: null, percent: 0, why: 'Real-Debrid found no video in it', failed: true };
-		await ask(`${base}/torrents/selectFiles/${id}`, { method: 'POST', headers: auth, body: form({ files: String(file.id) }) });
-		info = await ask<Info>(`${base}/torrents/info/${id}`, { headers: auth });
+		if (file.selected !== 1) {
+			await ask(`${base}/torrents/selectFiles/${id}`, { method: 'POST', headers: auth, body: form({ files: String(file.id) }) });
+			info = await ask<RdInfo>(`${base}/torrents/info/${id}`, { headers: auth });
+		}
 	}
 	if (info.status === 'magnet_conversion') return { url: null, percent: 0, why: 'Real-Debrid is looking for people sharing it', failed: false };
-	if (info.status === 'downloaded' && info.links?.length) {
-		const open = await ask<{ download?: string }>(`${base}/unrestrict/link`, { method: 'POST', headers: auth, body: form({ link: info.links[0] }) });
-		return { url: open.download ?? null, percent: 100, why: open.download ? '' : "Real-Debrid didn't give a link", failed: !open.download };
+	if (info.status === 'downloaded') {
+		const link = rdChosenLink(info, release);
+		if (link) {
+			const open = await ask<{ download?: string }>(`${base}/unrestrict/link`, { method: 'POST', headers: auth, body: form({ link }) });
+			return { url: open.download ?? null, percent: 100, why: open.download ? '' : "Real-Debrid didn't give a link", failed: !open.download };
+		}
+		// (Downloads sometimes reports done a moment before the links show up: ask again later.)
+		return { url: null, percent: 100, why: along('Real-Debrid', 100, info.seeders), failed: false };
 	}
 	if (/^(magnet_error|error|virus|dead)$/.test(info.status)) {
 		forget(account, release);
@@ -530,17 +676,14 @@ async function getTorBox(release: Release, key: string): Promise<Getting> {
 	const account = debridAccountKey('torbox', key);
 	const base = BASE.torbox;
 	const auth = { Authorization: `Bearer ${key}` };
-	type Answer<T> = { success?: boolean; detail?: string; data?: T };
-	type Item = { id: number; progress?: number; seeds?: number; download_finished?: boolean; download_present?: boolean; download_state?: string; files?: { id: number; name: string; short_name?: string; size: number }[] };
 	let id = remembered(account, release);
 	if (!id) {
-		const made = await ask<Answer<{ torrent_id: number }>>(`${base}/torrents/createtorrent`, { method: 'POST', headers: auth, body: form({ magnet: magnet(release.hash), allow_zip: 'false' }) });
-		if (!made.data?.torrent_id) return { url: null, percent: 0, why: made.detail || "TorBox didn't take it", failed: true };
-		id = String(made.data.torrent_id);
+		const made = await torBoxCreate(base, auth, release, false);
+		if (!made) return { url: null, percent: 0, why: "TorBox didn't take it", failed: true };
+		id = made;
 		remember(account, release, id);
 	}
-	const listed = await ask<Answer<Item>>(`${base}/torrents/mylist?id=${id}&bypass_cache=true`, { headers: auth }).catch(() => null);
-	const item = listed?.data;
+	let item = await torBoxItem(base, auth, id).catch(() => null);
 	if (!item) {
 		forget(account, release);
 		return { url: null, percent: 0, why: 'TorBox no longer has it: ask again', failed: false };
@@ -548,11 +691,18 @@ async function getTorBox(release: Release, key: string): Promise<Getting> {
 	if (/^(error|failed|stalled \(no seeds\))$/i.test(item.download_state ?? '') && !item.download_present) {
 		return { url: null, percent: (item.progress ?? 0) * 100, why: `TorBox is waiting for someone to share it (${item.download_state})`, failed: false };
 	}
-	if (item.download_finished || item.download_present) {
-		const file = pickFileOf(item.files ?? [], release, (f) => f.short_name || f.name, (f) => f.size, (_, i) => i === release.fileIdx);
+	// (Ready to download: both `download_finished` and `download_present`, as TorBox's docs say.)
+	if (item.download_finished && item.download_present) {
+		// (The file list can arrive a moment after the download finishes.)
+		for (let i = 0; i < 3 && !item.files?.length; i++) {
+			await new Promise((r) => setTimeout(r, 400));
+			item = (await torBoxItem(base, auth, id).catch(() => null)) ?? item;
+		}
+		if (!item.files?.length) return { url: null, percent: 100, why: 'TorBox is still preparing the files', failed: false };
+		const file = pickFileOf(item.files, release, (f) => f.short_name || f.name, (f) => f.size, (_, i) => i === release.fileIdx);
 		if (!file) return { url: null, percent: 100, why: 'TorBox found no video in it', failed: true };
-		const link = await ask<Answer<string>>(`${base}/torrents/requestdl?token=${encodeURIComponent(key)}&torrent_id=${id}&file_id=${file.id}&zip_link=false`, { headers: auth });
-		return { url: typeof link.data === 'string' ? link.data : null, percent: 100, why: '', failed: typeof link.data !== 'string' };
+		const link = await ask<TorBoxAnswer<string>>(`${base}/torrents/requestdl?token=${encodeURIComponent(key)}&torrent_id=${id}&file_id=${file.id}&zip_link=false`, { headers: auth });
+		return { url: typeof link.data === 'string' ? link.data : null, percent: 100, why: typeof link.data === 'string' ? '' : "TorBox didn't give a link", failed: typeof link.data !== 'string' };
 	}
 	return { url: null, percent: (item.progress ?? 0) * 100, why: along('TorBox', (item.progress ?? 0) * 100, item.seeds), failed: false };
 }
@@ -564,21 +714,36 @@ async function getAllDebrid(release: Release, key: string): Promise<Getting> {
 	type Magnet = { id: number; statusCode?: number; status?: string; downloaded?: number; size?: number; seeders?: number };
 	let id = remembered(account, release);
 	if (!id) {
-		const up = await ask<{ status?: string; data?: { magnets: { id: number }[] } }>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) });
-		const added = up.data?.magnets?.[0];
-		if (!added?.id) return { url: null, percent: 0, why: "AllDebrid didn't take it", failed: true };
+		const up = alldebridSure(await ask<AllDebridAnswer<{ magnets: { id: number; error?: { message?: string } }[] }>>(`${base}/v4/magnet/upload?agent=${AGENT}`, { method: 'POST', headers: auth, body: form({ 'magnets[]': magnet(release.hash) }) }));
+		const added = up.magnets?.[0];
+		if (!added?.id) return { url: null, percent: 0, why: added?.error?.message || "AllDebrid didn't take it", failed: true };
 		id = String(added.id);
 		remember(account, release, id);
 	}
-	const status = await ask<{ data?: { magnets?: Magnet | Magnet[] } }>(`${base}/v4.1/magnet/status?agent=${AGENT}&id=${id}`, { headers: auth });
-	const m = Array.isArray(status.data?.magnets) ? status.data?.magnets[0] : status.data?.magnets;
+	const status = await ask<AllDebridAnswer<{ magnets?: Magnet | Magnet[] }>>(`${base}/v4.1/magnet/status?agent=${AGENT}&id=${id}`, { headers: auth });
+	if (status?.status !== 'success') {
+		const code = status?.error?.code ?? '';
+		if (/AUTH|APIKEY/i.test(code)) throw new DebridProblem('The debrid key was refused (check it in Settings → Services)', code);
+		if (/MAGNET_INVALID_ID/i.test(code)) {
+			forget(account, release);
+			return { url: null, percent: 0, why: 'AllDebrid no longer has it: ask again', failed: false };
+		}
+		// Any other refusal (rate limit, maintenance, a wobble) is temporary: keep the id and say so.
+		return { url: null, percent: 0, why: status?.error?.message || 'AllDebrid answered an error: ask again shortly', failed: false };
+	}
+	const m = Array.isArray(status?.data?.magnets) ? status.data?.magnets[0] : status?.data?.magnets;
 	if (!m) {
 		forget(account, release);
 		return { url: null, percent: 0, why: 'AllDebrid no longer has it: ask again', failed: false };
 	}
 	if (m.statusCode === 4) {
-		const answer = await debridLink('alldebrid', key, release);
-		return { url: answer, percent: 100, why: answer ? '' : "AllDebrid didn't give a link", failed: !answer };
+		// (Its magnet is already on the account: unlock the chosen file in place, don't upload again.)
+		try {
+			const url = await alldebridUnlock(base, auth, id, release);
+			return { url, percent: 100, why: url ? '' : "AllDebrid didn't give a link", failed: !url };
+		} catch (e) {
+			return { url: null, percent: 100, why: e instanceof DebridProblem ? e.message : "AllDebrid didn't give a link", failed: true };
+		}
 	}
 	if ((m.statusCode ?? 0) >= 5) {
 		forget(account, release);
@@ -650,13 +815,16 @@ export async function readyLink(list: Release[], service: DebridService, key: st
 			tryList = list.filter((r) => ready.has(r.hash)).slice(0, TRY_MOST);
 			if (!tryList.length) return { url: null, why: `No release is ready on ${name} right now`, name: '' };
 		}
+		let failed = false;
 		for (const release of tryList) {
 			const url = await debrid.link(release).catch((e) => {
 				if (e instanceof DebridProblem && /refused/.test(e.message)) throw e;
+				failed = true;
 				return null;
 			});
 			if (url) return { url, why: '', name: release.filename || release.name };
 		}
+		if (failed) return { url: null, why: `${name} couldn't be reached`, name: '' };
 		return { url: null, why: `No release is ready on ${name} right now`, name: '' };
 	} catch (e) {
 		return { url: null, why: e instanceof DebridProblem ? e.message : `${name} couldn't be reached`, name: '' };

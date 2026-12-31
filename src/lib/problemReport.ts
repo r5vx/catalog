@@ -58,7 +58,10 @@ export function watchSlowPages(): { before: () => void; after: (path: string) =>
  * Errors nobody caught on a page, sent as reports. Not sent: the connection dropping (the
  * computer asleep or the Wi-Fi gone), which isn't a fault in Catalog and couldn't be sent anyway.
  */
-const NOT_FAULTS = /Failed to fetch|NetworkError|Load failed|network error|AbortError|aborted|ResizeObserver loop|^Script error/i;
+// (Firefox serializes an inline SVG to an image when it holds a mask or gradient reference; a browser
+// image decode of that copy can fail as a window error event with no JS error of ours behind it. The
+// SVGs carry xmlns so the copy loads; older cached pages and other SVGs stay out of reports too.)
+const NOT_FAULTS = /Failed to fetch|NetworkError|Load failed|network error|AbortError|aborted|ResizeObserver loop|^Script error|^Unable to load image data:image\/svg\+xml/i;
 
 /*
  * What led up to a page error, sent with it: the last clicks and pages (a released build's error

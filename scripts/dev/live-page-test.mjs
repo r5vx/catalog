@@ -64,6 +64,13 @@ const KEPT = {
 		replay('aaaaaaaaaaaa', 'soccer', 'LaLiga', 'Atlético Madrid vs Türkgücü München', new Date(now).toISOString().slice(0, 10)),
 		replay('bbbbbbbbbbbb', 'basketball', 'NBA', 'Los Angeles Lakers vs Minnesota Timberwolves', new Date(now - 24 * HOUR).toISOString().slice(0, 10))
 	],
+	// (A channel upload found by newReplays.ts, as the real app has: a current official channel
+	// replay among the newest ones, so the first page of Replays has a channel card.)
+	'replays-new': {
+		rows: [{ videoId: 'madeUpVide0', channel: 'NFL', uploadTitle: 'FULL GAME: Reds vs Blues', date: new Date(now - 24 * HOUR).toISOString().slice(0, 10), sport: 'football', seconds: 7200 }],
+		seen: [],
+		checkedAt: now
+	},
 	'yt-listing-v1|madeUpVide0': 'listed'
 };
 const played = (score, state, shortDetail, start, ...names) => ({
@@ -293,9 +300,11 @@ await offlineRun({
 			const cards = await texts('.replays .replay');
 			assert.match(cards[0], /^LALIGA Atlético Madrid vs Türkgücü München \w{3}, \w{3} \d+$/i);
 			assert.match(cards[1], /^NBA Los Angeles Lakers vs Minnesota Timberwolves /i);
-			const channels = await page.eval("[...document.querySelectorAll('.replays .replay')].slice(2).map((one) => one.getAttribute('href'))");
-			assert.ok(channels.every((href) => href.startsWith('/watch?replay=channel%3A')), channels[0]);
-			assert.deepEqual((await menuOf("document.querySelectorAll('.replays .replay')[2]")).map((line) => line.replace(/^(More from ).+/, '$1…')), ['Play', 'Open on YouTube', 'More from …', 'Copy link']);
+			// The NFL team archive (nfl-video) sits among the newest games as site replays; the channel
+			// uploads follow it. The first channel upload opens the menu with Play and Open on YouTube.
+			const channelAt = await page.eval("[...document.querySelectorAll('.replays .replay')].findIndex((one) => one.getAttribute('href').startsWith('/watch?replay=channel%3A'))");
+			assert.ok(channelAt >= 2, 'a channel replay among the cards: ' + channelAt);
+			assert.deepEqual((await menuOf(`document.querySelectorAll('.replays .replay')[${channelAt}]`)).map((line) => line.replace(/^(More from ).+/, '$1…')), ['Play', 'Open on YouTube', 'More from …', 'Copy link']);
 			await page.key('Escape');
 			await page.shot(join(folder, 'live-replays.png'));
 			await page.eval("(() => { const box = document.querySelector('.live input[type=search]'); box.value = 'turkgucu'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
@@ -327,7 +336,9 @@ await offlineRun({
 		await check('there an official channel’s replay opens in YouTube', async () => {
 			await press('.tabs button', 'Replays');
 			await until("document.querySelectorAll('.replays .replay').length > 10", 'replays', 20);
-			assert.match(await page.eval("document.querySelectorAll('.replays .replay')[2].href"), /^https:\/\/www\.youtube\.com\/watch\?v=/);
+			const phoneCards = await page.eval("(() => { const cards = [...document.querySelectorAll('.replays .replay')]; return { youtube: cards.some((one) => one.href.startsWith('https://www.youtube.com/watch?v=')), columns: getComputedStyle(document.querySelector('.replays')).gridTemplateColumns.split(' ').length }; })()");
+			assert.equal(phoneCards.youtube, true, 'an official channel replay opens in YouTube');
+			assert.equal(phoneCards.columns, 2, 'two replay cards a row on a phone');
 			assert.ok(await page.eval(tidy), 'nothing wider than the screen');
 		});
 
@@ -404,6 +415,27 @@ await offlineRun({
 			await wait(200);
 			run("DELETE FROM live_saved WHERE kind = 'sports'");
 			run("INSERT INTO live_saved (profile, kind, key, name, data, saved_at) VALUES (0, 'sports', 'picked', 'Sports', '[]', datetime('now'))");
+		});
+
+		await check('search on the TV finds replays too, old NFL games among them', async () => {
+			await press('.chips .chip', 'Search');
+			await until("document.querySelector('.keyboard .key')");
+			for (const letter of 'patriots') {
+				await page.eval(`(() => { const one = [...document.querySelectorAll('.keyboard .key')].find((key) => key.textContent.trim() === ${JSON.stringify(letter.toUpperCase())}); one?.click(); })()`);
+				await wait(60);
+			}
+			await until("document.querySelector('.results h2')?.textContent === 'Replays'", 'the Replays heading');
+			await until("[...document.querySelectorAll('.results .replays .replay')].some((one) => /patriots/i.test(one.innerText))", 'replays for patriots', 20);
+			const found = await page.eval("[...document.querySelectorAll('.results .replays .replay')].map((one) => one.innerText.replace(/\\s+/g, ' ').trim())");
+			assert.ok(found.some((line) => /patriots/i.test(line)), found.slice(0, 3).join(' | '));
+			// The whole archive is behind the search: hundreds of Patriots games, and the Roku's search gets them too.
+			const counts = await page.eval("fetch('/api/live/replays?q=patriots&offset=0').then((r) => r.json()).then((data) => data.counts.football)");
+			assert.ok(counts > 100, 'archive games for patriots: ' + counts);
+			const roku = await page.eval("fetch('/api/roku/replays?q=patriots').then((r) => r.json())");
+			assert.ok(roku.items?.length >= 20 && roku.items.every((one) => one.replay && one.label), 'Roku replay search: ' + roku.items?.length);
+			const rokuLive = await page.eval("fetch('/api/roku/live').then((r) => r.json())");
+			const replayRow = rokuLive.rows?.find((row) => row.label === 'Replays');
+			assert.ok(replayRow?.items?.some((one) => String(one.replay).startsWith('channel:')), 'Roku Replays row has channel replays');
 		});
 
 		await asDevice(COMPUTER);

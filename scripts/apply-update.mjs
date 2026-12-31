@@ -26,7 +26,6 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const live = join(root, 'dist-app', 'win-unpacked');
-const previous = join(root, 'dist-app', 'win-unpacked.previous');
 const lock = join(root, 'dist-staged', 'applying.txt');
 
 /**
@@ -192,11 +191,32 @@ await sleep(600);
  * lock check and the move — someone reopening it, or the previous helper
  * relaunching it. Worth a few goes before giving up on a finished build.
  */
+const appFolder = join(root, 'dist-app');
+let aside = '';
+
 async function moveAside() {
 	for (let attempt = 0; attempt < 5; attempt++) {
 		try {
-			if (existsSync(previous)) rmSync(previous, { recursive: true, force: true });
-			if (existsSync(live)) renameSync(live, previous);
+			if (!existsSync(live)) {
+				// A previous swap may have renamed the old app aside and then failed before the new
+				// one was put in place: keep that copy as the rollback source, never delete it.
+				const leftovers = readdirSync(appFolder).filter((name) => name.startsWith('win-unpacked.previous'));
+				aside = leftovers.length ? join(appFolder, leftovers.sort().at(-1)!) : '';
+				return true;
+			}
+			// Clean leftover previous copies without ever letting a locked one block this swap.
+			try {
+				for (const name of readdirSync(appFolder)) {
+					if (!name.startsWith('win-unpacked.previous')) continue;
+					try {
+						rmSync(join(appFolder, name), { recursive: true, force: true });
+					} catch {}
+				}
+			} catch {}
+			// A fresh name for each swap: a locked leftover from an earlier update can't get in the way.
+			const target = `${live}.previous-${Date.now()}`;
+			renameSync(live, target);
+			aside = target;
 			return true;
 		} catch {
 			await sleep(1500);
@@ -210,8 +230,13 @@ try {
 
 	renameSync(staged, live);
 
-	// Only once the new one is definitely in place.
-	if (existsSync(previous)) rmSync(previous, { recursive: true, force: true });
+	// Only once the new one is definitely in place. Deleting the old copy is tidying up: if Windows
+	// still holds something in it, the update has already succeeded and must still relaunch.
+	try {
+		if (aside && existsSync(aside)) rmSync(aside, { recursive: true, force: true });
+	} catch {
+		// Left behind for next time; it has its own name, so it can't block the next update.
+	}
 
 	// Applied, so the app should stop being told there's one waiting.
 	try {
@@ -224,9 +249,9 @@ try {
 	release();
 } catch (problem) {
 	// Put the old one back rather than leaving nothing behind.
-	if (!existsSync(live) && existsSync(previous)) {
+	if (!existsSync(live) && aside && existsSync(aside)) {
 		try {
-			renameSync(previous, live);
+			renameSync(aside, live);
 		} catch {
 			// Both moves failed; the paths in the note are the way back.
 		}

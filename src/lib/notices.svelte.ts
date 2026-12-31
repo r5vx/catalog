@@ -9,7 +9,7 @@
  */
 export type Notice = {
 	id: number;
-	kind: 'recommend' | 'reply' | 'list' | 'friend' | string;
+	kind: 'recommend' | 'reply' | 'like' | 'list' | 'friend' | string;
 	title: string;
 	poster: string | null;
 	href: string;
@@ -36,7 +36,12 @@ let looking: Promise<void> | null = null;
 let lastLook = 0;
 
 /** "Ann sent you a list": what comes after the name. */
-export const noticeSays = (notice: Notice) => (notice.kind === 'friend' ? 'wants to be friends' : notice.kind === 'list' ? 'sent you a list' : notice.kind === 'recommend' ? 'recommends' : 'replied to you on');
+export const noticeSays = (notice: Notice) =>
+	notice.kind === 'friend' ? 'wants to be friends'
+		: notice.kind === 'list' ? 'sent you a list'
+			: notice.kind === 'recommend' ? 'recommends'
+				: notice.kind === 'like' ? 'liked your comment on'
+					: 'replied to you on';
 
 /** Looks now. `quiet` (Do not disturb): they're counted, with nothing in the corner. */
 export function lookForNotices(quiet = false): Promise<void> {
@@ -85,11 +90,35 @@ export async function noticeClear(id?: number): Promise<void> {
 	}
 }
 
-/** Read: one of them, or (without an id) all. */
-export async function noticeRead(id?: number): Promise<void> {
+/** Delete one for good at the meeting point (gone everywhere, including the Friends history). */
+export async function noticeDelete(id: number, wasUnread = false): Promise<boolean> {
 	const before = { items: notices.items, unread: notices.unread, shown: notices.shown };
+	const target = notices.items.find((one) => one.id === id);
+	const tookUnread = target ? !target.seen : wasUnread;
+	notices.items = notices.items.filter((one) => one.id !== id);
+	notices.unread = Math.max(0, notices.unread - (tookUnread ? 1 : 0));
+	notices.shown = notices.shown.filter((one) => one.id !== id);
+	const saved = await fetch('/api/notifications', {
+		method: 'DELETE',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ id }),
+		keepalive: true
+	}).then((response) => response.ok).catch(() => false);
+	if (!saved) {
+		notices.items = before.items;
+		notices.unread = before.unread;
+		notices.shown = before.shown;
+	}
+	return saved;
+}
+
+/** Read: one of them, or (without an id) all. `wasUnread` says a row outside Home's newest few wasn't read yet. */
+export async function noticeRead(id?: number, wasUnread = false): Promise<boolean> {
+	const before = { items: notices.items, unread: notices.unread, shown: notices.shown };
+	const target = id ? notices.items.find((one) => one.id === id) : undefined;
+	const tookUnread = id ? (target ? !target.seen : wasUnread) : true;
 	notices.items = notices.items.map((one) => (!id || one.id === id ? { ...one, seen: true } : one));
-	notices.unread = id ? notices.items.filter((one) => !one.seen).length : 0;
+	notices.unread = id ? Math.max(0, notices.unread - (tookUnread ? 1 : 0)) : 0;
 	notices.shown = id ? notices.shown.filter((one) => one.id !== id) : [];
 	const saved = await fetch('/api/notifications', {
 		method: 'POST',
@@ -103,4 +132,5 @@ export async function noticeRead(id?: number): Promise<void> {
 		notices.unread = before.unread;
 		notices.shown = before.shown;
 	}
+	return saved;
 }

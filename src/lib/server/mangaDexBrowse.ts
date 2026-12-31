@@ -122,8 +122,12 @@ function cleanDescription(desc?: Record<string, string>): string | undefined {
 }
 
 const pageCache = new Map<string, { at: number; value: { results: MangaBrowseCard[]; next: boolean; page: number } }>();
-const vol1CoverCache = new Map<string, { at: number; file: string | null }>();
+/** One request per page at a time: the page and its background prefetch share the same work. */
+const pagePending = new Map<string, Promise<{ results: MangaBrowseCard[]; next: boolean; page: number } | null>>();
+const vol1CoverCache = new Map<string, { at: number; file: string | null; ttl?: number }>();
 const VOL1_TTL = 6 * 60 * 60_000;
+/** A real answer with no Volume 1 cover is tried again sooner than a found one is refreshed. */
+const VOL1_MISS_TTL = 15 * 60_000;
 
 /**
  * MangaDex's default `cover_art` relationship is the *latest* volume cover (e.g. Vol. 15 for Frieren),
@@ -132,25 +136,29 @@ const VOL1_TTL = 6 * 60 * 60_000;
  */
 async function resolveVol1Covers(
 	rows: { id: string; attributes: { originalLanguage?: string } }[]
-): Promise<Map<string, string>> {
+): Promise<{ covers: Map<string, string>; complete: boolean }> {
 	const now = Date.now();
 	const out = new Map<string, string>();
+	let complete = true;
 	const missing: { id: string; lang: string }[] = [];
+	/** Ids whose batch request was really answered: only those may be remembered as having no Vol. 1 cover. */
+	const answered = new Set<string>();
 
 	for (const r of rows) {
 		const hit = vol1CoverCache.get(r.id);
-		if (hit && now - hit.at < VOL1_TTL) {
+		if (hit && now - hit.at < (hit.ttl ?? VOL1_TTL)) {
 			if (hit.file) out.set(r.id, hit.file);
 		} else {
 			missing.push({ id: r.id, lang: r.attributes.originalLanguage ?? 'ja' });
 		}
 	}
-	if (!missing.length) return out;
+	if (!missing.length) return { covers: out, complete };
 
 	const langById = new Map(missing.map((m) => [m.id, m.lang]));
 	const chunks: string[][] = [];
-	for (let i = 0; i < missing.length; i += 25) {
-		chunks.push(missing.slice(i, i + 25).map((m) => m.id));
+	// 10 ids x 4 locales x 2 volumes = at most 80 rows, inside the API's limit=100.
+	for (let i = 0; i < missing.length; i += 10) {
+		chunks.push(missing.slice(i, i + 10).map((m) => m.id));
 	}
 
 	type Candidate = { vol: number; score: number; file: string };
@@ -175,7 +183,9 @@ async function resolveVol1Covers(
 						relationships?: { id?: string; type?: string }[];
 					}[];
 				};
-				for (const c of data?.data ?? []) {
+				if (!Array.isArray(data?.data)) return;
+				for (const id of ids) answered.add(id);
+				for (const c of data.data) {
 					const file = c.attributes?.fileName;
 					const mangaId = c.relationships?.find((rel) => rel.type === 'manga')?.id;
 					if (!file || !mangaId) continue;
@@ -199,11 +209,17 @@ async function resolveVol1Covers(
 
 	for (const m of missing) {
 		const pick = best.get(m.id)?.file ?? null;
-		if (vol1CoverCache.size >= 5000) vol1CoverCache.delete(vol1CoverCache.keys().next().value!);
-		vol1CoverCache.set(m.id, { at: now, file: pick });
 		if (pick) out.set(m.id, pick);
+		// (A request that timed out or failed remembers nothing: the next page tries it again, rather than
+		// hiding its cover for six hours. A real "no Vol. 1" answer is only kept for fifteen minutes.)
+		if (!answered.has(m.id)) {
+			complete = false;
+			continue;
+		}
+		if (vol1CoverCache.size >= 5000) vol1CoverCache.delete(vol1CoverCache.keys().next().value!);
+		vol1CoverCache.set(m.id, { at: now, file: pick, ttl: pick ? VOL1_TTL : VOL1_MISS_TTL });
 	}
-	return out;
+	return { covers: out, complete };
 }
 
 /**
@@ -325,7 +341,10 @@ export async function mangaDexBrowsePage(
 	const cacheKey = params.toString();
 	const cached = pageCache.get(cacheKey);
 	if (cached && Date.now() - cached.at < 15 * 60_000) return cached.value;
+	const pending = pagePending.get(cacheKey);
+	if (pending) return pending;
 
+	const work = (async () => {
 	try {
 		const res = await fetch(`${API}/manga?${cacheKey}`, {
 			headers: { 'user-agent': UA },
@@ -353,7 +372,7 @@ export async function mangaDexBrowsePage(
 		if (!Array.isArray(rawRows)) return null;
 		const rows = adult ? rawRows : rawRows.filter((m) => !m.attributes.contentRating || m.attributes.contentRating === 'safe');
 
-		const vol1Covers = await resolveVol1Covers(rows);
+		const { covers: vol1Covers, complete: coversComplete } = await resolveVol1Covers(rows);
 
 		const results: MangaBrowseCard[] = rows.map((m) => {
 			const { display, canonical } = pickTitle(m.attributes);
@@ -373,7 +392,8 @@ export async function mangaDexBrowsePage(
 			return {
 				key: metaId ? `manga:${metaId}` : `manga:md:${m.id}`,
 				source: 'manga' as const,
-				href: mangaHref(canonical, year, undefined, undefined, undefined, metaId),
+				// (Opened on its MangaDex entry, by id, so its chapters are found in the reader's language.)
+				href: mangaHref(canonical, year, 'mangadex', undefined, `mangadex:${m.id}`, metaId),
 				title: display,
 				year,
 				kind: kindLabel,
@@ -390,8 +410,12 @@ export async function mangaDexBrowsePage(
 			next: rows.length >= PER_PAGE && offset + rows.length < Math.min(total, 5000) && page < 100,
 			page
 		};
-		if (pageCache.size >= 200) pageCache.delete(pageCache.keys().next().value!);
-		pageCache.set(cacheKey, { at: Date.now(), value });
+		// (Some Volume 1 covers didn't get an answer: don't keep this page with fallback covers for
+		// fifteen minutes; the next look asks for those covers again.)
+		if (coversComplete) {
+			if (pageCache.size >= 200) pageCache.delete(pageCache.keys().next().value!);
+			pageCache.set(cacheKey, { at: Date.now(), value });
+		}
 		// Silently prefetch the next page into pageCache so fast scrolling hits RAM in 0 ms.
 		if (value.next && !filters._prefetch && page < 20) {
 			void mangaDexBrowsePage({ ...filters, page: page + 1, _prefetch: true }).catch(() => {});
@@ -399,5 +423,12 @@ export async function mangaDexBrowsePage(
 		return value;
 	} catch {
 		return null;
+	}
+	})();
+	pagePending.set(cacheKey, work);
+	try {
+		return await work;
+	} finally {
+		if (pagePending.get(cacheKey) === work) pagePending.delete(cacheKey);
 	}
 }

@@ -26,15 +26,15 @@ import {
 	extractShareKey,
 	listEpisodes,
 	resolveSlugId,
-	FebboxRefused,
 	type EpisodeInfo,
 	type FileOption,
-	type ShowboxResult
+	type ShowboxResult,
+	type ShowboxAsk
 } from './showbox';
 import { getOrderCache, saveOrderCache } from './db/queries';
 import { animeggSeriesFiles } from './sources/animegg';
 import { animeggFiles } from '../animegg';
-import { noAnswerSince } from './noAnswer';
+import { noAnswerSince, noteNoAnswer } from './noAnswer';
 import { aniwaveFiles, animeSeriesStarts, episodesBefore, hianimeFiles, kaaFiles, anipmFiles, animesugeFiles, fanymeFiles, anidreamFiles, type AnimeCopies } from './sources';
 import { arrangeSpecials, specialsAtTheEnd } from './sources/specials';
 import { vidriftCopies } from './sources/vidrift';
@@ -227,7 +227,12 @@ async function findCompanions(mainTitle: string, mainId: number, show: TmdbShow,
 	const known = saved<Companion[]>(key, 3 * DAY);
 	if (known) return known;
 
-	const results = await searchShowbox(mainTitle);
+	const asked: ShowboxAsk = { silent: false };
+	const results = await searchShowbox(mainTitle, asked);
+	if (asked.silent) {
+		noteNoAnswer('Showbox');
+		return [];
+	}
 	const mainWords = words(mainTitle);
 	const candidates = results
 		.filter((r: ShowboxResult) => r.type === 'tv' && r.id !== mainId && words(r.title) !== mainWords)
@@ -251,12 +256,18 @@ async function findCompanions(mainTitle: string, mainId: number, show: TmdbShow,
 		}
 
 		let id = candidate.id;
-		if (!id && candidate.slug) id = await resolveSlugId(candidate.slug, 'tv');
-		const link = id ? await getFebboxLink(id, 'tv') : null;
+		if (!id && candidate.slug) id = await resolveSlugId(candidate.slug, 'tv', asked);
+		if (asked.silent) break;
+		const link = id ? await getFebboxLink(id, 'tv', asked) : null;
+		if (asked.silent) break;
 		const shareKey = link ? extractShareKey(link) : null;
 		if (shareKey) companions.push({ title: candidate.title, shareKey, firstSeason: season });
 	}
 
+	if (asked.silent) {
+		noteNoAnswer('Showbox');
+		return companions;
+	}
 	save(key, companions);
 	return companions;
 }
@@ -502,7 +513,7 @@ export function discoverEpisodes(title: string, year: string, showboxId: number,
 			listSource('Pluto TV', 'pluto-list', () => plutoFiles(show, wait)),
 			listSource('Tubi', 'tubi-list', () => tubiFiles(show, wait)),
 			listSource('YouTube', 'official-list', () => channelFiles(show, showboxId ? 4000 : 15000)),
-			listSource('Internet Archive', 'archive-list', () => archiveSeriesFiles(show, show.name || title, year, wait)),
+			listSource('Internet Archive', 'archive-list', () => archiveSeriesFiles(show, show.name || title, year, Math.max(wait, 12_000))),
 			listSource('NFB', 'nfb-list', () => nfbFiles(show, wait)),
 			listSource('ARTE', 'arte-list', () => arteFiles(show, wait))
 		]);
@@ -561,7 +572,7 @@ export async function combineEpisodes(
 			// Febbox not listing just now: this entry joins next time (the list isn't kept meanwhile).
 			const result = await listings[index];
 			if ('error' in result) {
-				if (!(result.error instanceof FebboxRefused)) throw result.error;
+				// One companion failing must not discard the other sources' episodes.
 				companionRefused = true;
 				continue;
 			}
@@ -611,11 +622,14 @@ export async function combineEpisodes(
 		});
 		onShowboxReady?.(sameNumbering ? catalogOrder(showboxEpisodes) : showboxEpisodes);
 		mappedShowbox?.();
-		let starts: Promise<number[]> | undefined;
+		let startsWork: Promise<number[]> | undefined;
 		// (Aniwave's too, aniwaveSeriesStarts, once aniwaves.ru is back.)
-		const seriesStarts = () => starts ??= show.anime
-			? Promise.race([animeSeriesStarts(show, mainTitle).catch(() => []), new Promise<number[]>((late) => setTimeout(() => late([]), 5000))])
-			: Promise.resolve([] as number[]);
+		const seriesStarts = () => {
+			if (!show.anime) return Promise.resolve([] as number[]);
+			// A timed-out caller gets [] for now, but the work keeps going and a later call can use it.
+			startsWork ??= animeSeriesStarts(show, mainTitle).catch(() => []);
+			return Promise.race([startsWork, new Promise<number[]>((late) => { const timer = setTimeout(() => late([]), 5000); timer.unref?.(); })]);
+		};
 		const inPlayerOrder = async <T>(mapped: Map<string, T>) =>
 			sameNumbering || !mapped.size ? mapped : await onShowboxSeasons(mapped, showboxEpisodes, show, seriesStarts, lengths) ?? new Map<string, T>();
 
@@ -787,7 +801,7 @@ export async function combineEpisodes(
 				timed(timing, 'animesuge-list', () => animesugeFiles(show, mainTitle, wait, pending('AnimeSuge'))).catch(failed('AnimeSuge')),
 				timed(timing, 'fanyme-list', () => fanymeFiles(show, mainTitle, wait, pending('Fanyme'))).catch(failed('Fanyme')),
 				timed(timing, 'anidream-list', () => anidreamFiles(show, mainTitle, wait, pending('AniDream'))).catch(failed('AniDream')),
-				timed(timing, 'animegg-list', () => animeggSeriesFiles(show, mainTitle, Math.max(wait, 35_000), pending('Animegg'))).catch(failed('Animegg'))
+				timed(timing, 'animegg-list', () => animeggSeriesFiles(show, mainTitle, wait, pending('Animegg'))).catch(failed('Animegg'))
 			]);
 			if (found.kickassPending()) pending('KickAssAnime')();
 			// The specials first (sources/specials.ts): each site may leave one out, or be the only one
@@ -849,28 +863,14 @@ export async function combineEpisodes(
 					for (const f of files) qualities.add(f.quality);
 				}
 			}
-			// Nyaa last (sources/nyaa.ts, when turned on): a torrent is the slowest to start, so it's
-			// asked only when picked or when everything else has failed (WatchPlayer's linkFor).
-			if (nyaaOn()) {
-				const indexed = new Map<string, { season: number; episode: number }>();
-				for (const s of show.seasons.filter((s) => s.number > 0)) {
-					for (let episode = 1; episode <= s.count; episode++)
-						indexed.set(`${s.number}-${episode}`, { season: s.number, episode });
-				}
-				const coords = await inPlayerOrder(indexed);
-				for (const e of episodes) {
-					const slot = coords.get(`${e.season}-${e.episode}`);
-					if (slot && e.files.length) e.files = [...e.files, ...nyaaCopy({ type: 'tv', id: show.id, ...slot })];
-				}
-			}
 		}
 
-		for (const row of episodes) {
-			if (row.available === false && row.files.length) delete row.available;
-		}
 		const seasonsHere = [...new Set(episodes.map((e) => e.season))];
 		if (sameNumbering) {
-			for (const n of seasonsHere) {
+			// (With Nyaa on, an anime only Nyaa has is still listed from TMDB's seasons: every episode gets its Nyaa copy below.)
+			const withNyaa = show.anime && nyaaOn();
+			const seasonsToFill = withNyaa ? new Set([...seasonsHere, ...show.seasons.filter((s) => s.number > 0).map((s) => s.number)]) : seasonsHere;
+			for (const n of seasonsToFill) {
 				if (n === 0) continue;
 				// (A season only another source has, TMDB not listing it: nothing to fill in.)
 				const tmdb = show.seasons.find((s) => s.number === n);
@@ -881,6 +881,31 @@ export async function combineEpisodes(
 					episodes.push({ season: n, episode: ep, files: [], available: false, airDate: dates?.get(ep) ?? null });
 				}
 			}
+		}
+
+		// Nyaa last (sources/nyaa.ts, when turned on): every anime episode gets its copy, including
+		// episodes — or whole shows — no streaming site has. A torrent is the slowest to start, so
+		// the player asks it only when picked or when everything else has failed (WatchPlayer's linkFor).
+		if (show.anime && nyaaOn()) {
+			const indexed = new Map<string, { season: number; episode: number }>();
+			for (const s of show.seasons.filter((s) => s.number > 0)) {
+				for (let episode = 1; episode <= s.count; episode++) indexed.set(`${s.number}-${episode}`, { season: s.number, episode });
+			}
+			const coords = await inPlayerOrder(indexed);
+			const airDates = new Map(dated.map(([s, dates]) => [s.number, dates]));
+			for (const e of episodes) {
+				const slot = coords.get(`${e.season}-${e.episode}`);
+				if (!slot) continue;
+				// (An unaired TMDB placeholder stays unplayable, without a copy, until its air date.)
+				if (e.available === false) {
+					const air = airDates.get(e.season)?.get(e.episode) ?? e.airDate ?? null;
+					if (air && !hasAired(air)) continue;
+				}
+				e.files = [...e.files, ...nyaaCopy({ type: 'tv', id: show.id, ...slot })];
+			}
+		}
+		for (const row of episodes) {
+			if (row.available === false && row.files.length) delete row.available;
 		}
 
 		const catalogEpisodes = (sameNumbering ? catalogOrder(episodes) : episodes).sort(order);

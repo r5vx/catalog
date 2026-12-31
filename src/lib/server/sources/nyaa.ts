@@ -31,6 +31,7 @@ import { isPictureTrack, isTextTrack, playable, subtitleFile } from '../mkv';
 import { cuesToSrt, readMkvPictures, type Cue } from '../pictureSubs';
 import { linkInfo, linkSubtitles } from '../linkFile';
 import { decodeText } from '../pageText';
+import { languageFromLabel, languageNameOf } from '../../i18n/languages';
 import { debridAccountKey, debridSetting, getOnDebrid, serviceName, type Release } from './debrid';
 
 type What = { type: 'tv' | 'movie'; id: number; season: number; episode: number };
@@ -113,6 +114,8 @@ export type ReleaseName = {
 	season: number | null;
 	batch: boolean;
 	version: number;
+	/** `episode` came only from a number at the end ("Title 07", "Jujutsu Kaisen 0"): it may be part of a film's title. */
+	numbered: boolean;
 };
 
 /**
@@ -122,13 +125,15 @@ export type ReleaseName = {
  */
 export function readName(name: string): ReleaseName {
 	const base = name.replace(/\.(mkv|mp4|avi|webm)$/i, '');
-	// Bracketed parts hold the group, quality, codecs and checksum: not the episode.
+	// Bracketed parts hold the group, quality, codecs and checksum: not the episode. (A season tag
+	// inside brackets, like "[Season 2]" or "[S02]", still names the season: season is read from `base`.)
 	const bare = base.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 	const batch = /\b(batch|complete|bd\s*box|collection)\b/i.test(base);
 	let season: number | null = null;
 	let episode: number | null = null;
 	let range: [number, number] | null = null;
 	let version = 1;
+	let numbered = false;
 
 	const se = bare.match(/\bS(\d{1,2})\s*E(\d{1,4})(?:v(\d))?\b/i);
 	if (se) {
@@ -137,7 +142,8 @@ export function readName(name: string): ReleaseName {
 		version = se[3] ? +se[3] : 1;
 	}
 	if (season === null) {
-		const s = bare.match(/\bS(\d{1,2})\b|\bSeason\s*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i);
+		// (Spaces for underscores so "Show_Season_2" / "Show_S02" match \b like "Show Season 2".)
+		const s = base.replace(/_/g, ' ').match(/\bS(\d{1,2})\b|\bSeason\s*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+Season\b/i);
 		if (s) season = +(s[1] ?? s[2] ?? s[3]);
 	}
 	if (episode === null) {
@@ -149,19 +155,19 @@ export function readName(name: string): ReleaseName {
 		if (r && +r[2] > +r[1] && +r[1] < 1900) range = [+r[1], +r[2]];
 	}
 	if (episode === null && !range) {
-		// "Title - 05", "Title - 05v2", "Title Episode 5", "Title E05", "Title 07" (the number last).
-		const e =
-			bare.match(/\s-\s(\d{1,4})(?:\s?v(\d))?(?:\s|$)/i) ??
-			bare.match(/\b(?:E|EP|Episode)\s*(\d{1,4})(?:\s?v(\d))?\b/i) ??
-			bare.match(/\s(\d{1,4})(?:\s?v(\d))?$/i);
+		// "Title - 05", "Title - 05v2", "Title Episode 5", "Title E05", then "Title 07" (a number last,
+		// or the whole bare name like "05"): that last kind may be part of a film's name.
+		const marked = bare.match(/\s-\s(\d{1,4})(?:\s?v(\d))?(?:\s|$)/i) ?? bare.match(/\b(?:E|EP|Episode)\s*(\d{1,4})(?:\s?v(\d))?\b/i);
+		const e = marked ?? bare.match(/(?:^|\s)(\d{1,4})(?:\s?v(\d))?$/i);
 		if (e && !(+e[1] >= 1900 && +e[1] <= 2100)) {
 			episode = +e[1];
 			version = e[2] ? +e[2] : 1;
+			numbered = !marked;
 		}
 	}
 	const v = base.match(/\bv(\d)\b/i);
 	if (v) version = Math.max(version, +v[1]);
-	return { episode, range, season, batch: batch || (episode === null && !range), version };
+	return { episode, range, season, batch: batch || (episode === null && !range), version, numbered };
 }
 
 /**
@@ -266,7 +272,8 @@ export function candidatesFor(releases: NyaaRelease[], names: string[], what: Wh
 		if (!r.seeders || !isOf(r.title, names) || !playableName(r.title)) continue;
 		const n = readName(r.title);
 		if (what.type === 'movie') {
-			if (n.episode === null && !n.range) out.push({ release: r, single: true });
+			// (A film's title can end in a number: "Ocean's 11", "Jujutsu Kaisen 0".)
+			if (!n.range && (n.episode === null || n.numbered)) out.push({ release: r, single: true });
 			continue;
 		}
 		const seasonOk = n.season === null ? what.season === 1 || before > 0 : n.season === what.season;
@@ -290,12 +297,17 @@ export function fileFor(files: TorrentFile[], what: What, before: number): numbe
 	const absolute = before + what.episode;
 	const numbered = videos.map((f) => {
 		const n = readName(f.name);
-		const folderSeason = f.path.match(/(?:^|[\\/])(?:S|Season\s*)(\d{1,2})(?:[\\/]|\s)/i);
-		const season = n.season ?? (folderSeason ? +folderSeason[1] : null);
+		// A season said by a folder ("Show S02/…", "Season 2/…") when the file's own name doesn't say.
+		let folderSeason: number | null = null;
+		for (const folder of f.path.split(/[\\/]/).slice(0, -1)) {
+			folderSeason = readName(folder).season;
+			if (folderSeason !== null) break;
+		}
+		const season = n.season ?? folderSeason;
 		return { ...f, episode: n.episode, version: n.version, season };
 	});
 	const matches = numbered.filter((f) => {
-		if (/[\\/](specials?|extras?|bonus|ova)[\\/]/i.test(f.path)) return false;
+		if (/(?:^|[\\/])(specials?|extras?|bonus|ova)[\\/]/i.test(f.path)) return false;
 		if (f.season !== null && f.season !== what.season) return false;
 		// A season-less name counts the season's own episodes in a season's own batch, or the
 		// show's from its first in one batch of every season.
@@ -343,6 +355,11 @@ const MOST_TRIES = 3;
 /** Each file's link, for its subtitle tracks (`torrent:<hash>:<file>:<track>`). */
 const links = new Map<string, string>();
 const linkKey = (account: string, hash: string, file: number) => `${account}|${hash}:${file}`;
+const rememberLink = (key: string, url: string) => {
+	if (links.size >= 300 && !links.has(key)) links.delete(links.keys().next().value as string);
+	links.delete(key);
+	links.set(key, url);
+};
 
 const picking = new Map<string, Promise<{ pick: NyaaPick | null; why: string }>>();
 
@@ -356,7 +373,7 @@ export function nyaaPick(shareKey: string, fresh = false): Promise<{ pick: NyaaP
 	if (!job) {
 		job = pickNow(shareKey, fresh, on, account)
 			.then((found) => {
-				if (found.pick?.url) links.set(linkKey(account, found.pick.hash, found.pick.file), found.pick.url);
+				if (found.pick?.url) rememberLink(linkKey(account, found.pick.hash, found.pick.file), found.pick.url);
 				return found;
 			})
 			.finally(() => picking.delete(key));
@@ -395,6 +412,8 @@ async function askDebrid(key: string, pick: NyaaPick, on: Debrid, account: strin
 		const plays = await playsHere(ready, account);
 		if (!plays.ok) {
 			saveOrderCache(badKey(account, pick.hash, pick.file), plays.why, Date.now());
+			// (The saved pick was this very release: drop it, so the next ask searches for another.)
+			saveOrderCache(key, '', 0);
 			return { pick: null, why: plays.why, failed: true };
 		}
 		saveOrderCache(key, ready, Date.now());
@@ -402,6 +421,7 @@ async function askDebrid(key: string, pick: NyaaPick, on: Debrid, account: strin
 	}
 	if (got.failed) {
 		saveOrderCache(badKey(account, pick.hash, pick.file), got.why, Date.now());
+		saveOrderCache(key, '', 0);
 		return { pick: null, why: got.why, failed: true };
 	}
 	saveOrderCache(key, { ...pick, url: '', at: 0 }, Date.now());
@@ -414,13 +434,17 @@ async function pickNow(shareKey: string, fresh: boolean, on: Debrid, account: st
 	const key = pickKey(account, shareKey);
 
 	// The release picked before: its link while it lasts, else the service is asked again (it may
-	// have finished getting it since).
+	// have finished getting it since). A picked file that failed before is passed over for a search.
 	const kept = getOrderCache(key);
-	if (kept && Date.now() - kept.at < 14 * 24 * HOUR) {
-		const pick = kept.value as NyaaPick;
-		if (pick.url && !fresh && Date.now() - pick.at < LINK_LASTS) return { pick, why: '' };
-		const asked = await askDebrid(key, pick, on, account);
-		if (!asked.failed) return asked;
+	const saved = kept && Date.now() - kept.at < 14 * 24 * HOUR ? (kept.value as NyaaPick | null) : null;
+	if (saved && typeof saved === 'object' && saved.hash) {
+		const bad = getOrderCache(badKey(account, saved.hash, saved.file));
+		if (bad && Date.now() - bad.at < 24 * HOUR) saveOrderCache(key, '', 0);
+		else {
+			if (saved.url && !fresh && Date.now() - saved.at < LINK_LASTS) return { pick: saved, why: '' };
+			const asked = await askDebrid(key, saved, on, account);
+			if (!asked.failed) return asked;
+		}
 	}
 
 	const show = await showOf(what);
@@ -531,12 +555,29 @@ export async function nyaaStream(shareKey: string, fresh = false): Promise<{ url
 
 /* ------------------------------------------------------------ the file's own subtitles */
 
-const LANGUAGES: Record<string, string> = {
-	en: 'English', eng: 'English', ja: 'Japanese', jpn: 'Japanese', es: 'Spanish', spa: 'Spanish', pt: 'Portuguese', por: 'Portuguese',
-	fr: 'French', fre: 'French', fra: 'French', de: 'German', ger: 'German', deu: 'German', it: 'Italian', ita: 'Italian',
-	ru: 'Russian', rus: 'Russian', ar: 'Arabic', ara: 'Arabic', pl: 'Polish', pol: 'Polish', und: 'English'
-};
-const shortLang = (l: string) => (LANGUAGES[l] ?? 'English').slice(0, 2).toLowerCase();
+/** Two-letter codes by English language name (for languages beyond the app's own list, like Polish). */
+let namesToCodes: Map<string, string> | undefined;
+function codeOfLanguageName(name: string): string {
+	if (!namesToCodes) {
+		namesToCodes = new Map();
+		try {
+			const display = new Intl.DisplayNames(['en'], { type: 'language' });
+			for (const a of 'abcdefghijklmnopqrstuvwxyz') for (const b of 'abcdefghijklmnopqrstuvwxyz') {
+				const code = a + b;
+				const label = display.of(code)?.toLowerCase() ?? '';
+				if (label && label !== code) namesToCodes.set(label, code);
+			}
+		} catch {}
+	}
+	return namesToCodes.get(name.toLowerCase()) ?? '';
+}
+
+/** A Matroska track language ("pol", "pt-BR", "und") as its English name and two-letter code. */
+function trackLanguage(code: string | undefined): { language: string; lang: string } {
+	const language = languageNameOf(code) || 'English';
+	const lang = languageFromLabel(language)?.code ?? codeOfLanguageName(language) ?? 'en';
+	return { language, lang };
+}
 
 export type FileSubtitle = { id: string; url: string; lang: string; language: string; fileName: string; source: string; default?: boolean };
 
@@ -548,20 +589,20 @@ export async function nyaaFileSubtitles(shareKey: string): Promise<FileSubtitle[
 	const key = pickKey(account, shareKey);
 	const kept = getOrderCache(key);
 	const job = picking.get(key);
-	const pick = job ? (await job).pick : kept ? (kept.value as NyaaPick) : null;
+	const pick = job ? (await job).pick : kept && typeof kept.value === 'object' ? (kept.value as NyaaPick | null) : null;
 	if (!pick?.url || !/\.mkv$/i.test(pick.name)) return [];
 	const fileKey = linkKey(account, pick.hash, pick.file);
-	links.set(fileKey, pick.url);
+	rememberLink(fileKey, pick.url);
 	const read = await linkSubtitles(fileKey, pick.url);
 	if (!read) return [];
 	const tracks = read.info.tracks.filter((t) => isTextTrack(t) || isPictureTrack(t));
 	const list = tracks.map((t) => {
-		const language = LANGUAGES[t.language] ?? t.language;
+		const { language, lang } = trackLanguage(t.language);
 		const label = t.name || language;
 		return {
 			id: `nyaa-${pick.hash.slice(0, 8)}-${pick.file}-${t.number}`,
 			url: `torrent:${pick.hash}:${pick.file}:${t.number}`,
-			lang: shortLang(t.language),
+			lang,
 			language,
 			fileName: `${label} (${isPictureTrack(t) ? 'read from pictures' : 'in the file'})`,
 			source: 'Nyaa'

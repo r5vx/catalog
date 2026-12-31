@@ -52,6 +52,10 @@ try {
 		INSERT INTO one_time_fixes VALUES ('progress-per-profile', '2026-01-01');
 		INSERT INTO my_lists VALUES ('abcdefgh234567', 0, 'Rainy days', 'For the sofa', 1, 1, 1765500000000, 1765500000001, NULL);
 		INSERT INTO my_list_titles VALUES ('abcdefgh234567', 0, 'tmdb:movie:550', 'Fight Club', '1999', 'movie', '', 0, 1765500000000);
+		INSERT INTO extras_answered VALUES (1, '2026-01-02');
+		INSERT INTO watch_order_cache VALUES ('language-prefs|3', '{"app":"de"}', 1765500000000);
+		INSERT INTO watch_order_cache VALUES ('channel-links|9', '{"links":[]}', 1765500000000);
+		INSERT INTO watch_order_cache VALUES ('details|tmdb|movie:550', '"fixture-only-lookup"', 1765500000000);
 	`);
 	const reader = new DatabaseSync(source);
 	reader.exec('BEGIN');
@@ -60,6 +64,9 @@ try {
 	mkdirSync(join(dir, 'fonts'), { recursive: true });
 	const fontBytes = Buffer.from([0, 1, 0, 0, 0, 1]);
 	writeFileSync(join(dir, 'fonts', 'custom.ttf'), fontBytes);
+	mkdirSync(join(dir, 'media'), { recursive: true });
+	const imageBytes = Buffer.from([137, 80, 78, 71, 1, 2, 3]);
+	writeFileSync(join(dir, 'media', 'note-image.png'), imageBytes);
 	try { success(run('backup')); } finally { reader.close(); writer.close(); }
 
 	const backup = JSON.parse(readFileSync(json, 'utf8'));
@@ -76,8 +83,15 @@ try {
 		assert.equal(backup.noteVersions?.[0]?.body, 'Earlier body');
 		assert.equal('settings' in backup, false);
 	});
-	check('custom font files are included beside the backup', () => {
+	check('custom fonts and note images are included beside the backup', () => {
 		assert.deepEqual(readFileSync(join(backups, 'fonts', 'custom.ttf')), fontBytes);
+		assert.deepEqual(readFileSync(join(backups, 'media', 'note-image.png')), imageBytes);
+	});
+	check('extras answered and profile choices are backed up, lookups are not', () => {
+		assert.deepEqual(backup.extrasAnswered.map(({ entry_id, answered_at }) => ({ entry_id, answered_at })), [{ entry_id: 1, answered_at: '2026-01-02' }]);
+		assert.deepEqual(backup.profileChoices.map(({ key }) => key).sort(), ['channel-links|9', 'language-prefs|3']);
+		assert.equal(JSON.stringify(backup).includes('fixture-only-lookup'), false);
+		assert.match(readFileSync(join(backups, 'README.md'), 'utf8'), /library\.db-wal.*library\.db-shm/);
 	});
 	check('a downloaded backup can be previewed and restored without renaming it', () => {
 		const download = join(dir, 'catalog-download.json');
@@ -116,7 +130,15 @@ try {
 			assert.deepEqual({ ...place }, { profile: 3, episode: 2, at: 61.5, sub_url: '' });
 			assert.equal(restored.prepare('SELECT page FROM manga_progress').get().page, 4);
 			assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM one_time_fixes WHERE name = 'progress-per-profile'").get().n, 1);
+			assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM extras_answered').get().n, 1);
+			assert.deepEqual(restored.prepare('SELECT key FROM watch_order_cache ORDER BY key').all().map((row) => row.key), ['channel-links|9', 'language-prefs|3']);
 		} finally { restored.close(); }
+	});
+	check('media and fonts beside library.json are copied beside the rebuilt library', () => {
+		const moved = join(dir, 'moved', 'library.db');
+		success(run('restore', '--write', '--to', moved));
+		assert.deepEqual(readFileSync(join(dir, 'moved', 'media', 'note-image.png')), imageBytes);
+		assert.deepEqual(readFileSync(join(dir, 'moved', 'fonts', 'custom.ttf')), fontBytes);
 	});
 	check('own lists come back with their titles', () => {
 		success(run('restore', '--write', '--to', dest));

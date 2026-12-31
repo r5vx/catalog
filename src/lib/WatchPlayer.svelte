@@ -43,7 +43,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	import { isCredit, keptLines, srtBlocks } from '$lib/subtitleAds';
 	import { PreviewStrip, keepPictures, keptPictures, askComputerForPictures, type StripVideo } from '$lib/previewStrip';
 	import { SubtitleSync, type SpeechKey } from '$lib/subtitleSync';
-	import { soundGivesWayTo } from '$lib/soundTrack';
+	import { readSoundTrack, soundBetween, soundGivesWayTo, type SoundTrack } from '$lib/soundTrack';
 	import { lyricCoverage, lyricCoverageRanks, savedSubtitleTiming, spoken, subtitleClockRate } from '$lib/subtitleAlign';
 	import { subtitleText } from '$lib/subtitleText';
 	import { MAX_VOLUME, createPlayerGain } from '$lib/playerGain';
@@ -51,16 +51,19 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	import { bufferedThrough, promoteBufferedVideo } from '$lib/qualityPromotion';
 	import { findAndKeepSkips, skipKeyOf, type Found } from '$lib/skipFinder';
 	import { DownloadedSound } from '$lib/downloadedSound';
-	import { withCreditRoll, withFound } from '$lib/skipMerge';
+	import { withCreditRoll, withFound, closingCredits } from '$lib/skipMerge';
 	import { rollPicture, rollStart, ROLL_LONGEST } from '$lib/creditRoll';
 	import { ratePrompt } from '$lib/rateLater.svelte';
 	import { keptPlayer, mediaOf, showKept } from '$lib/keptPlayer.svelte';
 	import { canSignInHere, signInOutcome } from '$lib/signInWindow';
 	import LiveStar from '$lib/LiveStar.svelte';
-	import { EARLY_MS, bestChannel, channelsBestFirst, goesBy, whenText, type LiveGame } from '$lib/live';
-	import { languageFromLabel, languageNameOf } from '$lib/i18n/languages';
+	import { EARLY_MS, bestChannel, channelsBestFirst, goesBy, offersLiveCaptions, whenText, type LiveGame } from '$lib/live';
+	import { languageCodeOf, languageFromLabel, languageNameOf } from '$lib/i18n/languages';
 	import type { Attachment } from 'svelte/attachments';
 	import { plainSubText, safeSubHtml, toSrt, withoutCodes } from '$lib/subtitleFormats';
+	import { cuesFromWords, wordsFromTokens } from '$lib/autoCaptionCues';
+	import { fragmentFlags } from '$lib/subtitleFragments';
+	import { storyDuringCues, storyAfterCues } from '$lib/skipStory';
 	import { Copier, copyText } from '$lib/copyText.svelte';
 
 	const pm = $derived(page.data.altMode);
@@ -110,6 +113,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	const liveRaw = startParams.get('live') ?? '';
 	const livePluto = liveRaw.startsWith('pluto:') ? liveRaw : '';
 	const liveMode = Number(liveRaw) > 0 || Boolean(livePluto);
+	/** A finished game's card whose replay wasn't found: don't play whatever the channel shows now. */
+	let liveEnded = $state(liveMode && startParams.get('ended') === '1');
 	/**
 	 * A replay of a past game (/watch?replay=<id>&name=…, sources/replays.ts; an official channel's is
 	 * "channel:<its YouTube video>"): played here too, with seeking, like a film. Its place is kept under
@@ -193,7 +198,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	}
 	/** The channel carries captions (found as it plays), and the ones heard so far. */
 	let liveCaptions = $state(false);
-	let liveCues: { start: number; end: number; text: string; top: boolean }[] = [];
+	let liveCues: { start: number; end: number; text: string; top: boolean; auto?: boolean }[] = [];
 	/**
 	 * Live captions are typed by a person as the commentators talk, so they come a few seconds
 	 * late, by however long that takes (measured on a CBS game: anywhere from on time to 8 s, about
@@ -202,9 +207,17 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 * them is kept on this device for the next game.
 	 */
 	const LIVE_CAPTION_DELAY = 'catalog:liveCaptionDelay';
+	/** The delay last set for the channel's own captions on this device (not the generated ones'). */
+	function savedLiveCaptionDelay(): number {
+		try {
+			return Number(localStorage.getItem(LIVE_CAPTION_DELAY)) || 0;
+		} catch {
+			return 0;
+		}
+	}
 	$effect(() => {
 		const delay = subtitleDelay;
-		if (!sportsMode || !liveCaptions) return;
+		if (!sportsMode || !liveCaptions || liveAutoOn) return;
 		try {
 			localStorage.setItem(LIVE_CAPTION_DELAY, String(delay));
 		} catch {}
@@ -231,7 +244,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	$effect(() => {
 		const channel = liveNow.id;
 		// (Pluto's channels have no number: they aren't heard.)
-		if (!liveMode || !liveCaptions || !subtitlesOn || !channel) return;
+		if (!liveMode || !liveCaptions || !subtitlesOn || !channel || liveAutoOn) return;
 		const started = Date.now();
 		const ask = () => {
 			fetch(`/api/live/caption-delay?ch=${channel}`)
@@ -1479,6 +1492,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		dubTrack?: boolean;
 		/** When its last line ends, in seconds (OpenSubtitles says): which cut it was made for. */
 		lastAt?: number;
+		/** For captions made from the audio: the copy+track key they were made for. */
+		captionKey?: string;
 	}
 
 	/**
@@ -1680,6 +1695,11 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let activeSubLang = $state('');
 	/** Their language by its plain name ("Portuguese"); '' when nothing says: a file of your own, or ones that came back with a saved place. */
 	let activeSubLanguage = '';
+	/** Captions being made from this copy's audio (server/autoCaptions.ts): for the copy+track they are for. */
+	let autoCaption = $state<{ key: string; state: 'asked' | 'error'; progress: number; etaSeconds?: number; error?: string } | null>(null);
+	let autoCaptionPoll: ReturnType<typeof setTimeout> | undefined;
+	/** A job the viewer turned Off/chose another subtitle over: finish it, add its option, don't turn it on. */
+	let autoCaptionDismissed = '';
 	/** A subtitle file picked from the computer (Upload subtitle file), whole. */
 	let uploadedSubText = '';
 	let episodeNames = $state<Record<number, string>>({});
@@ -1809,6 +1829,9 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 */
 	let subDelayByHand = $state(false);
 	function moveDelayByHand(by: number) {
+		// In a live channel a manual change wins over the commentary's automatic delay, even before
+		// the first answer has arrived.
+		if (liveMode) liveDelayByHand = true;
 		if (!subDelayByHand && subAutoSync && subtitleRate !== 1) {
 			const at = videoEl?.currentTime ?? 0;
 			subtitleDelay = at - subTimeAt(at);
@@ -1909,6 +1932,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** Steps taken past a stalled picture with plenty loaded (checkStall): 0–3. */
 	let stallSteps = 0;
 	let stallReloaded = false;
+	let stallSeekNudged = false;
 	let lastBytesAt = 0;
 	let mediaRecoveredAt = 0;
 	let nextPrefetchKey = '';
@@ -2132,6 +2156,12 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let windowFillsScreen = $state(false);
 	let showSettings = $state(false);
 	let showCaptions = $state(false);
+	let feedbackOpen = $state(false);
+	let feedbackText = $state('');
+	let feedbackSending = $state(false);
+	let feedbackStatus = $state('');
+	let feedbackError = $state(false);
+	let feedbackBox = $state<HTMLTextAreaElement | null>(null);
 	/*
 	 * On a TV the subtitles menu opens on what's picked (the subtitles on, else Off), not at its
 	 * bottom: Up from the bar landed on the Look buttons, and every choice was a long way up.
@@ -2165,9 +2195,10 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 
 	/**
 	 * `text` is already-escaped HTML (only i/b/u survive); `top` came from an {\an8}-style tag; `song`: a song's words
-	 * or a sign on screen (by its style in the file), not anyone talking.
+	 * or a sign on screen (by its style in the file), not anyone talking; `fragment`: a positioned karaoke syllable,
+	 * drawn only by libass, never as a plain caption line.
 	 */
-	interface Cue { start: number; end: number; text: string; top: boolean; song?: boolean; }
+	interface Cue { start: number; end: number; text: string; top: boolean; song?: boolean; fragment?: boolean; }
 	let subtitleCues = $state<Cue[]>([]);
 	let subtitlesOn = $state(false);
 	let subtitleDelay = $state(0);
@@ -2256,13 +2287,35 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		subLoads++;
 		pendingSub = null;
 		subtitlesOn = false;
+		// A caption job still being made must not turn captions back on after the viewer said Off.
+		if (autoCaption?.state === 'asked') {
+			autoCaptionDismissed = autoCaption.key;
+			clearTimeout(autoCaptionPoll);
+			autoCaptionPoll = undefined;
+			autoCaption = null;
+		}
+		// (Also while the speech model is still loading: Off must cancel a starting live caption.)
+		if (liveAutoOn || liveAutoState !== 'off') stopLiveCaptions();
 		keepCaptionsOff(true);
 	}
 
 	/** Subtitles picked by hand: the show's next episodes start with the same kind. */
 	async function chooseSub(sub: SubOption) {
 		keepCaptionsOff(false);
+		// Choosing a subtitle (or Off) ends live captions; a pending audio job no longer overrides the choice.
+		if (liveAutoOn || liveAutoState !== 'off') stopLiveCaptions();
+		if (sub.source !== 'Generated' && autoCaption?.state === 'asked') {
+			autoCaptionDismissed = autoCaption.key;
+			clearTimeout(autoCaptionPoll);
+			autoCaptionPoll = undefined;
+			autoCaption = null;
+		}
 		if (sub.check) return passNexusCheck();
+		// Generated captions are already on the player's own clock: no leftover delay from another file.
+		if (sub.source === 'Generated') {
+			subtitleDelay = 0;
+			subDelayByHand = false;
+		}
 		const loaded = await loadSub(sub);
 		if (loaded) {
 			keepShowSubs(sub);
@@ -2299,6 +2352,727 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		showCaptions = true;
 		showSettings = false;
 	}
+
+	/* --------------------------------------------------------------- captions from the audio */
+
+	/** Which copy these captions would be made for (a Showbox file's number, another copy's share key, or a replay). */
+	function captionCopyKey(): string {
+		// (A replay's versions are different edits with different timings: their captions stay apart.)
+		if (replayMode) return `replay:${startParams.get('replay') ?? ''}:${replayVersion}`;
+		const file = activeFile;
+		return !file ? '' : file.source ? shareOf(file) : `fid:${file.fid}`;
+	}
+
+	/** Which sound track of it is playing (its language code, or "default"). */
+	function captionAudioKey(): string {
+		if (replayMode) return 'en';
+		const raw = activeAudioLang() || activeFile?.audio || '';
+		const code = languageCodeOf(raw) || raw.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+		return code || 'default';
+	}
+
+	/** The language the profile wants its subtitles in (Settings → Language). */
+	function captionTargetCode(): string {
+		return languageFromLabel(profileSubtitle)?.code ?? 'en';
+	}
+
+	/** The language spoken in what's playing, as best the player knows (for translating to the user's language). */
+	function captionSourceCode(): string {
+		if (replayMode) return 'en';
+		return languageCodeOf(hearing()) || 'en';
+	}
+
+	const captionKeyHere = () => `${captionCopyKey()}|${captionAudioKey()}|${captionTargetCode()}`;
+
+	/**
+	 * Whether the hidden caption maker can hear this copy's sound track in full and write the
+	 * captions in the profile's subtitle language: films, episodes and sports replays whose stream
+	 * is a playlist (the sites' HLS replays, Internet Archive's Formula Replays races). A replay
+	 * that is one MP4 file is heard live while it plays instead (startLiveCaptions below).
+	 */
+	function canMakeCaptions(): boolean {
+		if (liveMode || downloadMode || !streamUrl) return false;
+		if (replayMode) {
+			const id = startParams.get('replay') ?? '';
+			// (Internet Archive's one-file MP4 replays are huge uploads, some 6-10 GB, and stream with
+			// `direct=1`: they are heard from what is playing instead, live captions below. Its HLS
+			// replays (Formula Replays races) are playlists and can make captions in full like any.)
+			return !videoFromShare(id) && (isPlaylist(streamUrl) || isDashStream(streamUrl));
+		}
+		return Boolean(activeFile && !activeFile.burnedIn);
+	}
+
+	function autoCaptionError(code?: string): string {
+		if (code === 'no-speech' || code === 'No speech was found in this audio.') return 'No speech was found in this audio.';
+		if (code === 'no-sound' || code === "This copy's sound can't be read for captions.") return "This copy's sound can't be read for captions.";
+		if (code === 'unsupported') return 'Making captions needs Catalog on your computer.';
+		return "Captions couldn't be made from this audio.";
+	}
+
+	/** The audio track hls.js is really playing (its URL on the master), for hearing the exact sound. */
+	function captionRendition(): string | undefined {
+		if (isDashStream(streamUrl)) return `dash:${hlsActiveAudio}`;
+		if (!hlsInstance) return undefined;
+		const playing = hlsInstance.audioTrack >= 0 ? hlsInstance.audioTrack : hlsActiveAudio;
+		return hlsInstance.audioTracks[playing]?.url || hlsInstance.audioTracks[hlsActiveAudio]?.url || undefined;
+	}
+
+	const autoCaptionMakingHere = $derived(Boolean(autoCaption && autoCaption.state === 'asked' && autoCaption.key === captionKeyHere()));
+
+	/** What the player and the subtitles menu say while captions are being made: share done, time left, when they turn on. */
+	function autoCaptionStatus(): string {
+		const one = autoCaption;
+		if (!one) return '';
+		const pct = Math.max(0, Math.floor(Number(one.progress) || 0));
+		const eta = Math.max(0, Number(one.etaSeconds) || 0);
+		if (eta >= 1) {
+			const min = Math.max(1, Math.ceil(eta / 60));
+			const at = new Date(Date.now() + eta * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+			return `Making captions from the audio… ${pct}% · about ${min} min left · captions turn on by themselves around ${at}.`;
+		}
+		return `Making captions from the audio… ${pct}% · captions turn on by themselves when ready.`;
+	}
+
+	function addGeneratedSub(option: SubOption): SubOption {
+		const sub: SubOption = { ...option, language: languageOf(option), fileName: option.fileName || option.language, captionKey: captionKeyHere() };
+		if (!febboxSubs.some((s) => s.url === sub.url && s.captionKey === sub.captionKey)) febboxSubs = [...febboxSubs, sub];
+		return sub;
+	}
+
+	async function startAutoCaptions() {
+		if (!canMakeCaptions() || !streamUrl) return;
+		const copy = captionCopyKey();
+		const audioKey = captionAudioKey();
+		const language = captionTargetCode();
+		const audioLanguage = captionSourceCode();
+		const key = `${copy}|${audioKey}|${language}`;
+		autoCaptionDismissed = '';
+		clearTimeout(autoCaptionPoll);
+		autoCaptionPoll = undefined;
+		autoCaption = { key, state: 'asked', progress: 0 };
+		const answer = await fetch('/api/watch/auto-captions', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				copy,
+				audio: audioKey,
+				language,
+				audioLanguage,
+				master: streamUrl,
+				rendition: captionRendition(),
+				show: replayMode ? (videoTitle || bareTitle()) : bareTitle(),
+				title: videoTitle,
+				duration: Number.isFinite(duration) ? duration : 0
+			})
+		})
+			.then((r) => (r.ok ? r.json() : null))
+			.catch(() => null);
+		if (autoCaption?.key !== key || captionKeyHere() !== key) return;
+		if (answer?.option && (answer.state === 'known' || answer.state === 'done')) {
+			autoCaption = null;
+			await chooseSub(addGeneratedSub(answer.option));
+			return;
+		}
+		if (answer?.state === 'asked') {
+			autoCaption = { key, state: 'asked', progress: Number(answer.progress) || 0 };
+			pollAutoCaptions(key, copy, audioKey, language);
+			return;
+		}
+		autoCaption = { key, state: 'error', progress: 0, error: autoCaptionError(answer?.state === 'none' ? 'unsupported' : undefined) };
+	}
+
+	function pollAutoCaptions(key: string, copy: string, audioKey: string, language: string) {
+		clearTimeout(autoCaptionPoll);
+		const tick = async () => {
+			if (autoCaption?.key !== key) return;
+			if (captionKeyHere() !== key) {
+				// Another copy/version is playing: check again shortly, and only fetch for this key.
+				autoCaptionPoll = setTimeout(tick, 1500);
+				return;
+			}
+			const query = new URLSearchParams({ copy, audio: audioKey, language });
+			const state = await fetch(`/api/watch/auto-captions?${query}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+			if (autoCaption?.key !== key || captionKeyHere() !== key) return;
+			if (state?.state === 'done' && state.option) {
+				autoCaption = null;
+				const option = addGeneratedSub(state.option);
+				if (autoCaptionDismissed === key) return;
+				await chooseSub(option);
+				return;
+			}
+			if (state?.state === 'error') {
+				autoCaption = { key, state: 'error', progress: 0, error: autoCaptionError(state.error) };
+				return;
+			}
+			if (state?.state === 'asked') {
+				autoCaption = { key, state: 'asked', progress: Number(state.progress) || autoCaption?.progress || 0, etaSeconds: Number(state.etaSeconds) || undefined };
+				autoCaptionPoll = setTimeout(tick, 1500);
+				return;
+			}
+			autoCaption = { key, state: 'error', progress: 0, error: autoCaptionError() };
+		};
+		autoCaptionPoll = setTimeout(tick, 1000);
+	}
+
+	/** Opening the Subtitles menu: an earlier generated file, or one being made, shows there. */
+	async function syncAutoCaptions() {
+		if (!canMakeCaptions()) return;
+		const copy = captionCopyKey();
+		const audioKey = captionAudioKey();
+		const language = captionTargetCode();
+		const key = `${copy}|${audioKey}|${language}`;
+		if (autoCaption?.key === key && autoCaption.state === 'asked') {
+			// Make sure a poll is actually running (a stopped timer must not freeze the status).
+			if (!autoCaptionPoll) pollAutoCaptions(key, copy, audioKey, language);
+			return;
+		}
+		const query = new URLSearchParams({ copy, audio: audioKey, language });
+		const state = await fetch(`/api/watch/auto-captions?${query}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		if (captionKeyHere() !== key) return;
+		if (state?.state === 'asked') {
+			autoCaption = { key, state: 'asked', progress: Number(state.progress) || 0, etaSeconds: Number(state.etaSeconds) || undefined };
+			pollAutoCaptions(key, copy, audioKey, language);
+		} else if (state?.state === 'done' && state.option) {
+			addGeneratedSub(state.option);
+		} else if (state?.state === 'error' && state.error) {
+			autoCaption = { key, state: 'error', progress: 0, error: autoCaptionError(state.error) };
+		} else if (state?.state === 'idle' && autoCaption?.key === key) {
+			autoCaption = null;
+		}
+	}
+
+	/**
+	 * Captions made for another copy or replay version never show here: generated options and a
+	 * job status are tied to the copy+track (and version) they belong to.
+	 */
+	$effect(() => {
+		const here = captionKeyHere();
+		if (febboxSubs.some((s) => s.source === 'Generated' && s.captionKey && s.captionKey !== here)) {
+			febboxSubs = febboxSubs.filter((s) => s.source !== 'Generated' || !s.captionKey || s.captionKey === here);
+		}
+		if (autoCaption && autoCaption.key !== here) {
+			clearTimeout(autoCaptionPoll);
+			autoCaptionPoll = undefined;
+			autoCaption = null;
+		}
+	});
+
+	$effect(() => {
+		if (!showCaptions || !canMakeCaptions()) return;
+		// Re-check when the audio track/copy/replay version changes while the menu stays open.
+		captionKeyHere();
+		untrack(() => void syncAutoCaptions());
+	});
+
+	/* --------------------------------------------------- live captions from the sound */
+
+	/**
+	 * Live channels and copies whose stream is one plain file (Internet Archive's MP4 replays)
+	 * can't be fetched piece by piece for the caption maker above. Instead the player listens to
+	 * the sound it is playing: its own audio graph hands over 5 s stretches, the computer's speech
+	 * recognizer hears them (the same low-priority native worker) and the words show a moment
+	 * later, like captions typed live. Off until asked for; stops when captions are turned off,
+	 * another channel or version starts, or the player closes.
+	 */
+	let liveAutoState = $state<'off' | 'starting' | 'listening' | 'error'>('off');
+	let liveAutoNote = $state('');
+	let liveAutoProgress = $state(-1);
+	let liveAutoOn = $state(false);
+	let tapProc: ScriptProcessorNode | null = null;
+	let tapSink: GainNode | null = null;
+	let tapCarry: Float32Array[] = [];
+	let tapCarryLen = 0;
+	let tapChunkStart = 0;
+	let liveQueue: { samples: Float32Array; start: number }[] = [];
+	let liveSending = false;
+	let liveAutoGen = 0;
+	const LIVE_LISTEN_SECONDS = 4;
+
+	/*
+	 * Live channels on HLS: instead of waiting for the sound to pass through the player (which put
+	 * captions a chunk behind the picture), the captions come from the channel's own stream a few
+	 * segments ahead: the newest piece in its playlist is decoded, heard, and its words are put on
+	 * the player's clock at that piece's place in the playlist. The player already sits a few
+	 * segments behind the live edge (hls.js's live sync), so the captions are ready before the
+	 * picture reaches them, without delaying what is playing. A stream whose pieces can't be read
+	 * that way (a plain video file, a separated sound track, an unreadable playlist) falls back to
+	 * hearing the playing sound, a short chunk behind.
+	 */
+	let liveAheadAbort: AbortController | null = null;
+	let liveAheadRunning = false;
+	let liveTapStarted = false;
+	let liveAheadPieces = new Set<string>();
+	const liveSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+	function livePlaylistAddress(): string {
+		return `/api/live/playlist?ch=${encodeURIComponent(String(liveNow.id))}`;
+	}
+
+	/** Same relayed piece, even if one address is relative or its query was reordered. */
+	function sameLivePiece(a: string, b: string): boolean {
+		try {
+			const ua = new URL(a, location.href);
+			const ub = new URL(b, location.href);
+			if (ua.href === ub.href) return true;
+			const pa = ua.searchParams.get('u');
+			const pb = ub.searchParams.get('u');
+			return Boolean(pa && pb && pa === pb);
+		} catch {
+			return a === b;
+		}
+	}
+
+	/** Where hls.js has put a piece in the player's clock (its fragment start and end). */
+	function liveFragmentFor(url: string): { start: number; end: number } | null {
+		for (const level of hlsInstance?.levels ?? []) {
+			for (const frag of level.details?.fragments ?? []) {
+				if (frag.gap || !Number.isFinite(frag.start) || !sameLivePiece(frag.url, url)) continue;
+				return { start: frag.start, end: Number.isFinite(frag.end) ? frag.end : frag.start + frag.duration };
+			}
+		}
+		return null;
+	}
+
+	/** The latest media time hls.js knows about the live playlist (where the next piece starts). */
+	function liveWindowEnd(): number | null {
+		let end: number | null = null;
+		for (const level of hlsInstance?.levels ?? []) {
+			for (const frag of level.details?.fragments ?? []) {
+				if (Number.isFinite(frag.end) && (end === null || frag.end > end)) end = frag.end;
+			}
+		}
+		return end;
+	}
+
+	/** Decode one live piece to 16 kHz mono sound, with the same TS/fMP4 handling as other sound. */
+	async function decodeLivePiece(track: SoundTrack, piece: SoundTrack['pieces'][number], signal: AbortSignal): Promise<Float32Array | null> {
+		const single: SoundTrack = {
+			init: track.init,
+			...(track.initRange ? { initRange: track.initRange } : {}),
+			pieces: [{ ...piece, at: 0 }],
+			duration: piece.length
+		};
+		const sound = await soundBetween(single, 0, piece.length, 16000, signal).catch(() => null);
+		if (!sound?.samples.length || sound.samples.length < 1600) return null;
+		return sound.samples;
+	}
+
+	async function transcribeLiveSamples(samples: Float32Array, gen: number, signal?: AbortSignal): Promise<{ tokens?: string[]; timestamps?: number[]; durations?: number[] } | null> {
+		const body = samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength) as ArrayBuffer;
+		const timeout = AbortSignal.timeout(15_000);
+		const response = await fetch('/api/watch/auto-captions/live', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/octet-stream' },
+			body,
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+		}).catch(() => null);
+		if (!response?.ok || gen !== liveAutoGen || !liveAutoOn) return null;
+		return ((await response.json().catch(() => null)) as { tokens?: string[]; timestamps?: number[]; durations?: number[] } | null) ?? null;
+	}
+
+	/** Put words heard from a future piece on the player's clock where that piece will play. */
+	function addAheadLiveCues(cues: { start: number; end: number; text: string }[], pieceStart: number) {
+		const now = videoEl?.currentTime ?? pieceStart;
+		const added: { start: number; end: number; text: string; top: boolean; auto: boolean }[] = [];
+		for (const cue of cues) {
+			const text = safeSubHtml(cue.text.trim());
+			if (!text) continue;
+			let start = pieceStart + cue.start;
+			let end = pieceStart + cue.end;
+			if (end <= now + 0.05) continue;
+			if (start < now + 0.05) start = Math.max(pieceStart, now + 0.05);
+			if (end < start + 0.8) end = start + 0.8;
+			added.push({ start, end, text, top: false, auto: true });
+		}
+		if (!added.length) return;
+		const at = videoEl?.currentTime ?? 0;
+		liveCues = [...liveCues.filter((c) => c.end > at - 120), ...added].sort((a, b) => a.start - b.start);
+		// The channel's own cues stay in liveCues for switching back; only the generated ones show now.
+		subtitleCues = liveCues.filter((c) => c.auto);
+		subtitlesOn = true;
+		activeSubFileName = 'Auto-generated subtitles';
+	}
+
+	function startLiveAhead(gen: number) {
+		if (liveAheadRunning || liveAheadAbort) return;
+		liveAheadRunning = true;
+		const control = new AbortController();
+		liveAheadAbort = control;
+		liveAheadPieces = new Set<string>();
+		void (async () => {
+			// `worked` counts pieces that were read and heard, with words or in silence: quiet
+			// stretches are healthy and must not push the captions onto the lagging tap path.
+			let worked = 0;
+			let missed = 0;
+			let lastWorked = Date.now();
+			const fallbackAt = Date.now() + 9000;
+			const giveUp = () =>
+				!liveTapStarted &&
+				((!worked && Date.now() >= fallbackAt && missed >= 2) || (worked > 0 && Date.now() - lastWorked > 20000));
+			while (gen === liveAutoGen && liveAutoOn && !control.signal.aborted) {
+				const track = await readSoundTrack(livePlaylistAddress(), AbortSignal.any([control.signal, AbortSignal.timeout(16_000)])).catch(() => null);
+				if (gen !== liveAutoGen || !liveAutoOn || control.signal.aborted) return;
+				if (!track?.pieces.length) {
+					missed++;
+					if (giveUp()) {
+						startLiveTap(gen);
+						return;
+					}
+					await liveSleep(2000);
+					continue;
+				}
+				const fresh = track.pieces.filter((piece) => !liveAheadPieces.has(piece.url));
+				for (const piece of track.pieces) liveAheadPieces.add(piece.url);
+				// On the first pass only the newest piece matters: the older ones are being heard now.
+				const todo = !worked && fresh.length > 1 ? fresh.slice(-1) : fresh;
+				let after: number | null = null;
+				for (const piece of todo) {
+					if (gen !== liveAutoGen || !liveAutoOn || control.signal.aborted) return;
+					let frag: { start: number; end: number } | null = null;
+					const until = Date.now() + 5000;
+					while (!frag && Date.now() < until && gen === liveAutoGen && liveAutoOn) {
+						frag = liveFragmentFor(piece.url);
+						if (!frag) await liveSleep(200);
+					}
+					if (!frag) {
+						const edge: number | null = after ?? liveWindowEnd();
+						if (edge === null) {
+							missed++;
+							continue;
+						}
+						frag = { start: edge, end: edge + piece.length };
+					}
+					after = frag.end;
+					const samples = await decodeLivePiece(track, piece, AbortSignal.any([control.signal, AbortSignal.timeout(12_000)]));
+					if (gen !== liveAutoGen || !liveAutoOn || control.signal.aborted) return;
+					if (!samples) {
+						missed++;
+						continue;
+					}
+					// The live route takes up to 8 s per request; split longer HLS segments instead of
+					// sending a payload it would refuse (which used to fail every piece on 10 s segments).
+					const CHUNK = 8 * 16000;
+					let anyHeard = false;
+					let failedChunk = false;
+					for (let from = 0; from < samples.length; from += CHUNK) {
+						const part = samples.subarray(from, Math.min(samples.length, from + CHUNK));
+						const heard = await transcribeLiveSamples(part, gen, control.signal);
+						if (gen !== liveAutoGen || !liveAutoOn || control.signal.aborted) return;
+						if (!heard) {
+							failedChunk = true;
+							break;
+						}
+						anyHeard = true;
+						const offset = from / 16000;
+						const words = wordsFromTokens(heard.tokens ?? [], heard.timestamps ?? [], heard.durations ?? [], offset);
+						const cues = cuesFromWords(words, samples.length / 16000);
+						if (cues.length) addAheadLiveCues(cues, frag.start);
+					}
+					if (failedChunk || !anyHeard) {
+						missed++;
+						continue;
+					}
+					// A piece heard cleanly is progress, whether it had speech or only music/silence.
+					worked++;
+					missed = 0;
+					lastWorked = Date.now();
+				}
+				if (giveUp()) {
+					startLiveTap(gen);
+					return;
+				}
+				await liveSleep(2000);
+			}
+		})().catch(() => {
+			if (gen === liveAutoGen && liveAutoOn && !liveTapStarted && !control.signal.aborted) startLiveTap(gen);
+		}).finally(() => {
+			// (A stopped session's loop can finish after another one has started: only clear our own.)
+			if (liveAheadAbort === control) {
+				liveAheadAbort = null;
+				liveAheadRunning = false;
+			}
+		});
+	}
+
+	/** Fallback for streams that can't be read ahead: hear the playing sound in short chunks. */
+	function startLiveTap(gen: number) {
+		if (liveTapStarted || !videoEl) return;
+		try {
+			ensureGain();
+			if (!audioCtx || !audioSource || !videoEl) throw new Error('sound-graph');
+			const rate = audioCtx.sampleRate;
+			const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+			const sink = audioCtx.createGain();
+			sink.gain.value = 0;
+			audioSource.connect(proc);
+			proc.connect(sink);
+			sink.connect(audioCtx.destination);
+			liveTapStarted = true;
+			tapProc = proc;
+			tapSink = sink;
+			tapCarry = [];
+			tapCarryLen = 0;
+			tapChunkStart = 0;
+			liveQueue = [];
+			liveSending = false;
+			const want = Math.round(rate * LIVE_LISTEN_SECONDS);
+			const mine = gen;
+			proc.onaudioprocess = (event) => {
+				if (mine !== liveAutoGen || !liveAutoOn) return;
+				const v = videoEl;
+				if (!v || v.paused || v.ended || v.readyState < 2) {
+					tapCarry = [];
+					tapCarryLen = 0;
+					tapChunkStart = 0;
+					return;
+				}
+				const now = v.currentTime;
+				if (!tapCarryLen) tapChunkStart = now;
+				else if (Math.abs(now - (tapChunkStart + tapCarryLen / rate)) > 1.6) {
+					// A jump or a stall: the sound before it no longer lines up with the clock.
+					tapCarry = [];
+					tapCarryLen = 0;
+					tapChunkStart = now;
+				}
+				const block = new Float32Array(event.inputBuffer.getChannelData(0));
+				tapCarry.push(block);
+				tapCarryLen += block.length;
+				if (tapCarryLen < want) return;
+				const all = new Float32Array(tapCarryLen);
+				let at = 0;
+				for (const part of tapCarry) {
+					all.set(part, at);
+					at += part.length;
+				}
+				const chunk = all.slice(0, want);
+				const rest = all.slice(want);
+				tapCarry = rest.length ? [rest] : [];
+				tapCarryLen = rest.length;
+				const start = tapChunkStart;
+				tapChunkStart += want / rate;
+				let sum = 0;
+				for (let i = 0; i < chunk.length; i += 4) sum += chunk[i] * chunk[i];
+				const rms = Math.sqrt(sum / Math.max(1, chunk.length / 4));
+				if (rms < 0.0012) return;
+				if (liveQueue.length >= 2) return; // behind: don't pile up old speech
+				liveQueue.push({ samples: to16k(chunk, rate), start });
+				void pumpLiveQueue();
+			};
+		} catch {
+			liveTapStarted = false;
+			if (gen === liveAutoGen && liveAutoOn) {
+				stopLiveCaptions();
+				liveAutoState = 'error';
+				liveAutoNote = "Auto-generated subtitles couldn't start.";
+			}
+		}
+	}
+
+	function canLiveCaptions(): boolean {
+		return offersLiveCaptions({
+			playing: Boolean(streamUrl),
+			download: downloadMode,
+			live: liveMode,
+			replay: replayMode,
+			sharedReplay: Boolean(videoFromShare(startParams.get('replay') ?? '')),
+			canMake: canMakeCaptions()
+		});
+	}
+
+	/** 48 kHz (or 44.1) mono blocks to 16 kHz for the speech recognizer, averaging each output sample's span. */
+	function to16k(samples: Float32Array, rate: number): Float32Array {
+		if (rate === 16000) return samples;
+		const count = Math.max(1, Math.round((samples.length * 16000) / rate));
+		const out = new Float32Array(count);
+		const step = rate / 16000;
+		for (let i = 0; i < count; i++) {
+			const from = Math.floor(i * step);
+			const to = Math.min(samples.length, Math.max(from + 1, Math.floor((i + 1) * step)));
+			let sum = 0;
+			for (let j = from; j < to; j++) sum += samples[j];
+			out[i] = sum / Math.max(1, to - from);
+		}
+		return out;
+	}
+
+	function addAutoLiveCues(cues: { start: number; end: number; text: string }[], chunkStart: number) {
+		const nowAt = videoEl?.currentTime ?? chunkStart;
+		let cursor = Math.max(chunkStart, nowAt - 0.15);
+		const added: { start: number; end: number; text: string; top: boolean; auto: boolean }[] = [];
+		for (const cue of cues) {
+			const text = safeSubHtml(cue.text.trim());
+			if (!text) continue;
+			const absStart = chunkStart + cue.start;
+			const absEnd = chunkStart + cue.end;
+			const start = Math.max(absStart, cursor);
+			const length = Math.min(4.5, Math.max(1.5, absEnd - absStart));
+			const end = Math.max(absEnd, start + length);
+			added.push({ start, end, text, top: false, auto: true });
+			cursor = end + 0.05;
+		}
+		if (!added.length) return;
+		const now = videoEl?.currentTime ?? 0;
+		liveCues = [...liveCues.filter((c) => c.end > now - 120), ...added].sort((a, b) => a.start - b.start);
+		// The channel's own cues stay in liveCues for switching back; only the generated ones show now.
+		subtitleCues = liveCues.filter((c) => c.auto);
+		subtitlesOn = true;
+		activeSubFileName = 'Auto-generated subtitles';
+	}
+
+	async function pumpLiveQueue() {
+		if (liveSending || !liveQueue.length || !liveAutoOn) return;
+		liveSending = true;
+		const gen = liveAutoGen;
+		const item = liveQueue.shift()!;
+		try {
+			const body = item.samples.buffer.slice(item.samples.byteOffset, item.samples.byteOffset + item.samples.byteLength) as ArrayBuffer;
+			const response = await fetch('/api/watch/auto-captions/live', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/octet-stream' },
+				body,
+				signal: AbortSignal.timeout(15_000)
+			});
+			if (!response.ok) throw new Error(`answered ${response.status}`);
+			const heard = (await response.json()) as { tokens?: string[]; timestamps?: number[]; durations?: number[] };
+			if (gen !== liveAutoGen || !liveAutoOn) return;
+			const words = wordsFromTokens(heard.tokens ?? [], heard.timestamps ?? [], heard.durations ?? [], 0);
+			const cues = cuesFromWords(words, item.samples.length / 16000);
+			addAutoLiveCues(cues, item.start);
+		} catch {}
+		if (gen !== liveAutoGen) return;
+		liveSending = false;
+		if (liveQueue.length && liveAutoOn) void pumpLiveQueue();
+	}
+
+	function stopLiveCaptions() {
+		liveAutoGen++;
+		const listening = liveAutoOn || liveAutoState === 'listening';
+		liveAutoOn = false;
+		liveAutoState = 'off';
+		liveAutoNote = '';
+		liveAutoProgress = -1;
+		liveAheadAbort?.abort();
+		liveAheadAbort = null;
+		liveAheadRunning = false;
+		liveAheadPieces.clear();
+		liveTapStarted = false;
+		if (tapProc) {
+			try {
+				tapProc.onaudioprocess = null;
+				audioSource?.disconnect(tapProc);
+				tapProc.disconnect();
+				tapSink?.disconnect();
+			} catch {}
+			tapProc = null;
+			tapSink = null;
+		}
+		tapCarry = [];
+		tapCarryLen = 0;
+		tapChunkStart = 0;
+		liveQueue = [];
+		liveSending = false;
+		if (!listening) return;
+		liveCues = liveCues.filter((c) => !c.auto);
+		const now = videoEl?.currentTime ?? 0;
+		liveCues = liveCues.filter((c) => c.end > now - 300);
+		if (activeSubFileName === 'Auto-generated subtitles') {
+			if (liveCaptions) {
+				// Back to the channel's own captions: the next cue from the stream restores the text.
+				activeSubFileName = 'Captions from the channel';
+				subtitleCues = liveCues.slice();
+				subtitleDelay = savedLiveCaptionDelay();
+				subDelayByHand = false;
+				liveDelayByHand = false;
+			} else if (liveCues.length) subtitleCues = liveCues.slice();
+			else noSubs();
+		} else if (subtitlesOn) subtitleCues = liveCues.slice();
+	}
+
+	/** Choose the channel's own captions again (from the menu while auto-generated subtitles are on). */
+	function chooseChannelLiveCaptions() {
+		if (liveAutoOn || liveAutoState !== 'off') stopLiveCaptions();
+		const channel = liveCues.filter((c) => !c.auto);
+		activeSubFid = '';
+		activeSubUrl = '';
+		activeSubLang = '';
+		activeSubLanguage = '';
+		activeSubFileName = 'Captions from the channel';
+		subtitleCues = channel.slice();
+		subtitlesOn = true;
+		subtitleDelay = savedLiveCaptionDelay();
+		subDelayByHand = false;
+		liveDelayByHand = false;
+		showCaptions = false;
+		keepCaptionsOff(false);
+	}
+
+	async function startLiveCaptions() {
+		if (!canLiveCaptions() || !videoEl || liveAutoOn || liveAutoState === 'starting') return;
+		if (liveAutoState === 'error') liveAutoState = 'off';
+		// (The model wait can be long; Off/another channel bumps liveAutoGen and ends this start.)
+		const gen = ++liveAutoGen;
+		liveAutoState = 'starting';
+		liveAutoNote = 'Getting the speech model ready…';
+		liveAutoProgress = -1;
+		try {
+			// The model downloads once, the first time; the status endpoint starts both download and load.
+			let ready = false;
+			for (let tries = 0; tries < 3600 && gen === liveAutoGen; tries++) {
+				const state = (await fetch('/api/watch/auto-captions?model=1')
+					.then((r) => (r.ok ? r.json() : null))
+					.catch(() => null)) as { model?: string; progress?: number; worker?: string } | null;
+				if (gen !== liveAutoGen) return;
+				if (!state || state.model === 'error' || state.worker === 'error') throw new Error('speech-model');
+				if (state.model === 'downloading') liveAutoProgress = Math.max(0, Math.min(99, Number(state.progress) || 0));
+				else if (state.model === 'ready' && state.worker === 'ready') {
+					ready = true;
+					break;
+				} else liveAutoProgress = -1;
+				await new Promise((resolve) => setTimeout(resolve, 400));
+			}
+			if (gen !== liveAutoGen) return;
+			if (!ready || !videoEl) throw new Error('speech-model');
+			ensureGain();
+			if (!audioCtx || !audioSource || !videoEl) throw new Error('sound-graph');
+			if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => {});
+			// Off/another channel may have stopped this start while the audio context was resuming.
+			if (gen !== liveAutoGen) return;
+			// These captions come straight from the tapped sound (or ahead of it): no leftover timing.
+			subtitleDelay = 0;
+			subDelayByHand = false;
+			liveDelayByHand = false;
+			liveAutoDelay = null;
+			timingLive = false;
+			// Generated captions replace the channel's own captions while they are on; the channel's
+			// cues stay kept (and keep coming in) so it can be chosen again from the menu.
+			liveCues = liveCues.filter((c) => !c.auto);
+			subtitleCues = [];
+			activeSubFid = '';
+			activeSubUrl = '';
+			activeSubLang = '';
+			activeSubLanguage = '';
+			activeSubFileName = 'Auto-generated subtitles';
+			subtitlesOn = true;
+			liveAutoOn = true;
+			liveAutoState = 'listening';
+			liveAutoNote = '';
+			liveAutoProgress = -1;
+			showCaptions = false;
+			keepCaptionsOff(false);
+			liveAheadPieces = new Set<string>();
+			liveTapStarted = false;
+			// A live HLS channel (its playlist address, not a direct video file) is heard ahead of the
+			// picture (see startLiveAhead); anything else hears the playing sound.
+			if (liveMode && !livePluto && liveNow.id > 0 && streamUrl === livePlaylistAddress()) startLiveAhead(gen);
+			else startLiveTap(gen);
+		} catch {
+			stopLiveCaptions();
+			liveAutoState = 'error';
+			liveAutoNote = "Auto-generated subtitles couldn't start.";
+		}
+	}
+
+	onDestroy(() => stopLiveCaptions());
 
 	function chooseYoutubeSub(sub: (typeof youtubeSubs)[number]) {
 		if (!captionVideo || !sub.id.startsWith(`youtube-asr:${captionVideo}:`)) return;
@@ -2481,12 +3255,23 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let topSubHeight = $state(0);
 	const toastTop = $derived(activeSubs.top && topSubEl && topSubHeight ? `${topSubEl.offsetTop + topSubHeight + 10}px` : null);
 
-	const inEndCredits = $derived(
-		skipSegments.some((s) => s.type === 'credits' && s.end >= duration - 20 && currentTime >= s.start)
-	);
-	// Known closing credits bring Next Episode when they start. Unknown ones: only the last 40 s, so an
+	/**
+	 * Whether a credits part counts as this episode's closing credits here: inside the closing
+	 * window (closingCredits) and with no post-credits story scene still to play (storyAfterCues:
+	 * an ending song followed by its episode's epilogue is not closing credits; a preview, extra
+	 * skit and production roll after the song is).
+	 */
+	function closingHere(seg: SkipSegment): boolean {
+		return closingCredits(seg, duration) && !storyAfterCues(subtitleCues, seg, duration, subTimeAt);
+	}
+	// Closing credits (closingHere: a credits part ending within two minutes of the end, with no
+	// story after it, which takes in a next-episode preview, an extra skit and a credit roll after
+	// the ending song) bring Next Episode when they start. Unknown ones: only the last 40 s, so an
 	// episode with no closing song (Dungeon Meshi E23) doesn't get it over its last scene.
-	const endCreditsKnown = $derived(skipSegments.some((s) => s.type === 'credits' && s.end >= duration - 20));
+	const inEndCredits = $derived(
+		skipSegments.some((s) => closingHere(s) && currentTime >= s.start)
+	);
+	const endCreditsKnown = $derived(skipSegments.some((s) => closingHere(s)));
 	const nearEnd = $derived(
 		showType === 'tv' && duration > 0 && (inEndCredits || (!endCreditsKnown && duration - currentTime < 40)) && !loadingEpisode
 	);
@@ -2498,7 +3283,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 * counts down to it and is highlighted when it appears, so OK plays it straight away.
 	 */
 	const creditsStart = $derived(
-		skipSegments.find((s) => s.type === 'credits' && s.end >= duration - 20 && !storyDuring(s))?.start ?? null
+		skipSegments.find((s) => closingHere(s) && !storyDuring(s))?.start ?? null
 	);
 	const advanceAt = $derived(creditsStart !== null ? Math.min(duration, creditsStart + 10) : duration);
 
@@ -2530,8 +3315,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		// Gone just before the part ends: skipping the last second or two isn't worth a button.
 		const seg = skipSegments.find((s) => currentTime >= s.start && currentTime < s.end - 2);
 		if (!seg) return null;
-		// Credits that run to the end are what "Next Episode" is for.
-		if (seg.type === 'credits' && nextEp && seg.end >= duration - 20) return null;
+		// Closing credits are what "Next Episode" is for.
+		if (nextEp && closingHere(seg)) return null;
 		return seg;
 	});
 	// Left alone for 8 s, the skip button steps aside with the controls and comes back with them (a
@@ -2590,6 +3375,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		for (const sub of orderByLyrics(febboxSubs)) {
 			(groups[sub.language] ??= []).push(sub);
 		}
+		// Captions made from the audio go at the top of their language, above the five shown first.
+		for (const list of Object.values(groups)) list.sort((a, b) => Number(b.source === 'Generated') - Number(a.source === 'Generated'));
 		const entries = Object.entries(groups);
 		entries.sort((a, b) => languageRank(a[0], leadSubLanguage) - languageRank(b[0], leadSubLanguage) || a[0].localeCompare(b[0]));
 		return Object.fromEntries(entries);
@@ -2704,9 +3491,17 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		seekTarget = length > 0 ? (target / length) * 100 : 0;
 		isVideoSeeking = true;
 		checkJump(videoEl.currentTime, target);
-		if (hlsInstance) hlsInstance.stopLoad();
+		// A spot already loaded is a plain browser seek: restarting hls.js's loading there put its
+		// stream controller back at the target while the media element was still seeking, and
+		// on Showbox copies that seek then hung 13-19 s with 5 minutes buffered ahead (reports
+		// #390, #392, #393, #395, #396). Only a jump to somewhere not loaded needs a fresh load.
+		const loaded = bufferedAt(target, 0.5);
+		if (hlsInstance && !loaded) hlsInstance.stopLoad();
 		videoEl.currentTime = target;
-		if (hlsInstance) hlsInstance.startLoad(target);
+		// Subtitles follow a plan whose delay can change partway through (another cut of an
+		// intro/ending); after a skip across that point, use the new part's delay at once.
+		subSync?.syncNow();
+		if (hlsInstance && !loaded) hlsInstance.startLoad(target);
 	}
 
 	/*
@@ -2770,7 +3565,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (!hlsInstance || !skipSegments.length || sportsMode || loadingEpisode || switchingEpisode || bufferedAhead() < 15) return;
 		// (Closing credits go to the next episode, which has its own.)
 		const ahead = skipSegments
-			.filter((s) => s.end > currentTime + 12 && !(s.type === 'credits' && s.end >= duration - 20))
+			.filter((s) => s.end > currentTime + 12 && !closingHere(s))
 			.map(landingOf);
 		const key = `${streamUrl}|${ahead.map(Math.round).join()}`;
 		const copy = copyIn(streamUrl);
@@ -2817,6 +3612,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const showing = subtitlesOn && subtitleCues.length > 0;
 		const track = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
 		const playlist = Boolean(streamUrl && isPlaylist(streamUrl));
+		const dash = Boolean(streamUrl && isDashStream(streamUrl));
 		const failed = soundTrackFailed;
 		// Heard from the player's own downloads (no separate sound track): from the start, even
 		// before subtitles go on — it costs nothing, and the timing is ready when they do.
@@ -2824,8 +3620,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		// Its own sound track: the first few minutes heard straight away too, so turning subtitles
 		// on (or their download, which can take seconds) isn't waited on. (Not on a TV: the
 		// computer does its hearing, once subtitles are on.)
-		const ownTrack = playlist && Boolean(track) && track !== failed && !isTv();
-		const wanted = (!sportsMode || downloadMode) && subAutoSync && (showing || fromDownloads || ownTrack);
+		const ownTrack = (playlist && Boolean(track) && track !== failed && !isTv()) || (dash && failed !== 'dash' && !isTv());
+		const wanted = (!sportsMode || downloadMode) && subAutoSync && !signsOnly && (showing || fromDownloads || ownTrack);
 		const download = downloaded;
 		untrack(() => {
 			if (!wanted || !videoEl) return;
@@ -2857,7 +3653,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 					fetch('/api/online/report', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ kind: 'subtitles', title: videoTitle, details: { ...playerReportMedia(), subtitles: activeSubFileName, source: activeFile?.source ?? 'Showbox', copy: activeFile?.name ?? '' } })
+						body: JSON.stringify({ kind: 'subtitles', title: videoTitle, details: { ...playerReportMedia(), subtitles: activeSubFileName, source: activeFile?.source ?? 'Showbox', copy: activeFile?.name ?? '', auto: subsAuto, timing: subSync?.mismatchInfo?.() ?? {} } })
 					}).catch(() => {});
 					timingSubs = false;
 					switchToFittingSubs();
@@ -2874,7 +3670,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 					// What's heard is kept for this copy, and what was kept for it before is taken up first.
 					const sync = subSync;
 					const copy = activeFile ? (activeFile.source ? shareOf(activeFile) : activeFile.fid) : '';
-					const language = hlsInstance?.audioTracks[hlsActiveAudio]?.lang ?? '';
+					const language = activeAudioLang();
 					// (Pieces arriving meanwhile go to it themselves.)
 					const sofar = appendedSound.slice();
 					(copy && !isTv() ? sync.keepAppendedAs(copy, language) : Promise.resolve()).then(() => {
@@ -2930,29 +3726,37 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (pieces.length > 150) appendedSound.splice(appendedSound.indexOf(pieces[0]), 1);
 	}
 
+	/** The language of the sound track playing (HLS's own table, DASH's, or the native one). */
+	function activeAudioLang(): string {
+		return hlsInstance?.audioTracks[hlsActiveAudio]?.lang || hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.lang || '';
+	}
+
 	/** `track`: the sound track playing (its address), there when the video has a separate one. */
 	async function timeSoundTrack(track: string) {
 		const sync = subSync;
-		if (!sync || !track || track === soundTrackFailed) return;
+		const dash = Boolean(streamUrl && isDashStream(streamUrl));
+		const failedKey = dash ? 'dash' : track;
+		if (!sync || !failedKey || failedKey === soundTrackFailed) return;
 		// The same language's track is read, but never a Dolby one (the browser can't decode those).
-		const language = hlsInstance?.audioTracks[hlsActiveAudio]?.lang ?? '';
+		const language = activeAudioLang();
 		const fid = activeFile && !activeFile.source ? activeFile.fid : 0;
+		const keepKey: SpeechKey = fid || (activeFile?.source ? shareOf(activeFile) : '');
+		const rendition = dash ? `dash:${hlsActiveAudio}` : track;
 		if (isTv()) {
 			// Every copy, not only Showbox's: a TV playing Aniwave's JoJo (its own sound track) had its
 			// subtitles never timed, and "Timing subtitles…" stayed up for nothing (2026-11-29).
-			const key: SpeechKey = fid || (activeFile?.source ? shareOf(activeFile) : '');
 			// Heard before (by this or another screen, or by the computer for a TV): nothing to fetch.
-			if (key && (await sync.useKept(key, language))) return;
+			if (keepKey && (await sync.useKept(keepKey, language))) return;
 			// A TV leaves the hearing to the computer, then picks up what it heard.
-			if (key) askComputerToHear(key, language, track);
+			if (keepKey) askComputerToHear(keepKey, language, track);
 			return;
 		}
 		// Heard before, all of it or part (closed partway, or heard ahead as the episode before
 		// played): timed from that at once, and only the rest is heard, kept as it goes.
-		const kept = fid ? await sync.resumeKept(fid, language) : 'none';
+		const kept = keepKey ? await sync.resumeKept(keepKey, language) : 'none';
 		if (kept === 'all' || sync !== subSync) return;
-		sync.analyseTrack(streamUrl, language, fid, { keepAsItGoes: true, resume: kept === 'partial', rendition: track }).then((ok) => {
-			if (!ok) soundTrackFailed = track;
+		sync.analyseTrack(streamUrl, language, keepKey || 0, { keepAsItGoes: true, resume: kept === 'partial', rendition }).then((ok) => {
+			if (!ok) soundTrackFailed = failedKey;
 		});
 	}
 
@@ -2972,7 +3776,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let wordSync: SubtitleSync | null = null;
 	$effect(() => {
 		const sub = activeSubUrl;
-		const on = subtitlesOn && subAutoSync;
+		const on = subtitlesOn && subAutoSync && !signsOnly;
 		void hlsActiveAudio;
 		if (!on || !sub) {
 			wordAsked = '';
@@ -2992,10 +3796,12 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		}
 		const sync = subSync;
 		const selectedAudio = hlsInstance?.audioTracks[hlsActiveAudio];
-		const language = selectedAudio?.lang ?? '';
+		const dash = Boolean(streamUrl && isDashStream(streamUrl));
+		const language = selectedAudio?.lang || hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.lang || '';
 		const english = /^en/i.test(language) || (!language && !isAnime);
 		const copy = activeFile ? (activeFile.source ? shareOf(activeFile) : String(activeFile.fid)) : '';
-		if (!sync || !english || !copy || !streamUrl || !isPlaylist(streamUrl) || liveMode || replayMode || sub.startsWith('upload:')) {
+		const rendition = dash ? `dash:${hlsActiveAudio}` : selectedAudio?.url;
+		if (!sync || !english || !copy || !streamUrl || !(isPlaylist(streamUrl) || dash) || liveMode || replayMode || sub.startsWith('upload:')) {
 			// An answer still coming for the track before (another language picked) no longer applies.
 			wordAsked = '';
 			wordSync = null;
@@ -3015,7 +3821,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				signal: AbortSignal.timeout(12_000),
-				body: JSON.stringify({ copy, sub, master: streamUrl, audio, language, duration, again, hint: timingHint, rendition: selectedAudio?.url })
+				body: JSON.stringify({ copy, sub, master: streamUrl, audio, language, duration, again, hint: timingHint, rendition })
 			})
 				.then((r): Promise<WordReply | null> | null => (r.ok ? r.json() : null))
 				.catch(() => null);
@@ -3073,9 +3879,10 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		// until it has all of it, for up to 15 minutes. (It looked for 3 minutes, and a laptop busy
 		// with other TVs' jobs answered later: one TV's episode was never timed, 2026-10-31.)
 		let tries = 0;
+		const heardAs = isDashStream(streamUrl) ? `dash:${hlsActiveAudio}` : track;
 		const look = setInterval(async () => {
-			const current = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
-			if (++tries > 90 || !subSync || current !== track || (await subSync.useKeptSoFar(key, language)) === 'all') clearInterval(look);
+			const current = isDashStream(streamUrl) ? `dash:${hlsActiveAudio}` : (hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '');
+			if (++tries > 90 || !subSync || current !== heardAs || (await subSync.useKeptSoFar(key, language)) === 'all') clearInterval(look);
 		}, 10_000);
 	}
 
@@ -3088,7 +3895,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	const FEW_LINES = 15;
 	const isSignsTrack = (name: string) => /(^|[^a-z])(signs?|forced)([^a-z]|$)/i.test(name);
 	/** A Nyaa file's own subtitle track: made for this very file, so never retimed (sources/nyaa.ts). */
-	const inFileTrack = $derived(activeSubUrl.startsWith('torrent:') || activeSubUrl.startsWith('youtube-asr:'));
+	const inFileTrack = $derived(activeSubUrl.startsWith('torrent:') || activeSubUrl.startsWith('youtube-asr:') || activeSubUrl.startsWith('auto:'));
 	const signsOnly = $derived(
 		subtitlesOn && (isSignsTrack(activeSubFileName) || (subtitleCues.length > 0 && subtitleCues.length < FEW_LINES) || inFileTrack)
 	);
@@ -3097,10 +3904,10 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	// (That sound goes through the page's audio, as for turning the volume past 100%, which is
 	// only started after a click or a key press, or the browser would keep it silent.)
 	$effect(() => {
-		const hasTrack = Boolean(streamUrl && isPlaylist(streamUrl)) || downloadMode;
+		const hasTrack = Boolean(streamUrl && (isPlaylist(streamUrl) || isDashStream(streamUrl))) || downloadMode;
 		const wanted = subtitlesOn && subAutoSync && !signsOnly && (playing || hasTrack) && subtitleCues.length > 0;
 		// Only a plain video file (not a playlist) is listened to as it plays.
-		const listening = !(streamUrl && isPlaylist(streamUrl)) && playing;
+		const listening = !(streamUrl && (isPlaylist(streamUrl) || isDashStream(streamUrl))) && playing;
 		void pageActivated;
 		untrack(() => {
 			if (!wanted || !subSync) {
@@ -3159,7 +3966,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	function timingHere(): boolean {
 		if (!isTv() || downloadMode) return true;
 		const track = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '';
-		const ownTrack = Boolean(track) && track !== soundTrackFailed;
+		const ownTrack = (Boolean(track) && track !== soundTrackFailed) || isDashStream(streamUrl);
 		// Its own sound track: the computer hears it, for any copy (askComputerToHear).
 		if (ownTrack) return Boolean(activeFile);
 		return !tvHearingOff;
@@ -3167,7 +3974,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** How long the note may still be seen for these subtitles (counted only while it shows). */
 	let timingNoteLeft = TIMING_NOTE_MS;
 	$effect(() => {
-		const canTimeNow = playing || Boolean(streamUrl && isPlaylist(streamUrl)) || downloadMode;
+		const canTimeNow = playing || Boolean(streamUrl && (isPlaylist(streamUrl) || isDashStream(streamUrl))) || downloadMode;
 		const wanted = subtitlesOn && subAutoSync && !signsOnly && subtitleCues.length > 0 && canTimeNow && (!sportsMode || downloadMode);
 		void activeEpisode;
 		untrack(() => {
@@ -3227,12 +4034,15 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			decoderFor = '';
 			stuckReported = false;
 			tvHearingOff = false;
+			clearTimeout(autoCaptionPoll);
+			autoCaption = null;
 			subSync?.reset();
 			if (subtitlesOn && subAutoSync) timeSoundTrack(hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url ?? '');
 		});
 	});
 
 	onDestroy(() => void subSync?.close());
+	onDestroy(() => clearTimeout(autoCaptionPoll));
 	onDestroy(() => stopEnded('left'));
 	$effect(() => {
 		const seen = () => notePlayerEvent(document.hidden ? 'window hidden' : 'window shown');
@@ -3507,7 +4317,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (stopStarts.length < 5 || stopLoopSent) return;
 		stopLoopSent = true;
 		// (A copy with its own sound track is heard by the computer for a TV, not by the TV.)
-		const ownTrack = Boolean(hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url);
+		const ownTrack = Boolean(hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url) || isDashStream(streamUrl);
 		const tvHearing = isTv() && Boolean(subSync) && subAutoSync && !ownTrack && !tvHearingOff;
 		sendProblemReport(videoTitle || startParams.get('title') || 'A video', {
 			error: 'Keeps playing a moment and stopping to load',
@@ -3615,8 +4425,9 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (!v || stopOpen || isVideoSeeking || v.currentTime < 5 || performance.now() - lastStopLogged < 20_000) return;
 		// A switch, not a stop.
 		if (loadingEpisode || changingQuality || refreshingStream || switchingEpisode || !v.videoHeight) return;
-		// The load after a jump to a spot not loaded yet is expected.
-		if (performance.now() - lastSeekAt < 3000 && bufferedAhead() < 1) return;
+		// The load after a jump is expected (even if an older part of the buffer is still around):
+		// a real stall there is kept by watchJumpLoad after 8 s.
+		if (performance.now() - lastSeekAt < 3000) return;
 		const waiting = waitedPiece();
 		stopOpen = { since: performance.now(), seen: { ...playbackNow(), ...stopDetails() }, waiting };
 		clearTimeout(stopTimer);
@@ -3659,14 +4470,24 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	/** The same, with the picture ready to play on: nothing's missing, the player itself is stuck. */
 	let readyStillFor = 0;
 	let readySteps = 0;
+	/** Every seek starts a new place: the frozen watch must not count frames across a jump. */
+	let seekSerial = 0;
+	/** Jumps the viewer made (keys, remote, pointer): the still watch starts over from those. */
+	let userSeekSerial = 0;
+	let userSeekAt = 0;
+	/** When unstickReady steps 0.1 s on: that seek is the player's own, so it keeps readySteps. */
+	let ownStepAt = 0;
 	onMount(() => {
 		let checked = performance.now();
+		let seenUserSeek = userSeekSerial;
 		const timer = setInterval(() => {
 			const v = videoEl;
 			const now = performance.now();
 			// (A sleeping computer's or a busy TV's late tick counts as one.)
 			const passed = Math.min(now - checked, 2 * STILL_EVERY);
 			checked = now;
+			const userSeeked = userSeekSerial !== seenUserSeek;
+			seenUserSeek = userSeekSerial;
 			const moved = v ? v.currentTime - stillAt : 0;
 			stillAt = v?.currentTime ?? -1;
 			const nobodyWaits = !v || userPaused || document.hidden || loading || loadingEpisode || !streamUrl || v.ended || Boolean(problem) || sportsMode;
@@ -3680,6 +4501,15 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			}
 			// (Being changed over, or stopped by the system: neither waiting nor playing.)
 			if (!v || v.paused || changingQuality || refreshingStream) return;
+			// A jump by the viewer is not the player standing still: start over from the new place.
+			// Rapid seeking used to build a "ready but not moving" step/decoder rebuild in the middle
+			// of it. Internal seeks (a fresh-link landing) keep the still count, so a real stall is
+			// still reported on time through its retries.
+			if (userSeeked || (userSeekAt > 0 && now - userSeekAt < 1500) ||
+				(v.seeking && (now - lastInputAt < 2000 || (padPressedAt() && now - padPressedAt() < 2000)))) {
+				stillFor = readyStillFor = 0;
+				return;
+			}
 			stillFor += passed;
 			if (v.readyState >= 3 && !v.seeking) {
 				readyStillFor += passed;
@@ -3703,6 +4533,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		if (readySteps === 0 && readyStillFor > 6000) {
 			readySteps = 1;
 			notePlayerEvent('ready but not moving: stepped 0.1 s on');
+			ownStepAt = performance.now();
 			v.currentTime += 0.1;
 		} else if (readySteps === 1 && readyStillFor > 10_000 && hlsInstance) {
 			readySteps = 2;
@@ -3898,7 +4729,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	 * link; a third time, it says so (switching source by itself could land at the wrong spot:
 	 * other sources' copies are other cuts). Each is kept in the stop log.
 	 */
-	let frozenCheck: { frames: number; clock: number } | null = null;
+	let frozenCheck: { frames: number; clock: number; seek: number } | null = null;
 	let frozenRecoveries: number[] = [];
 
 	function checkFrozenPicture() {
@@ -3906,12 +4737,14 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		const v = videoEl;
 		const quality = v?.getVideoPlaybackQuality?.();
 		// Only while it should be drawing: playing, loaded, on screen, nothing else under way.
-		if (!v || !quality || v.paused || v.seeking || v.readyState < 3 || document.hidden || !hlsInstance || loadingEpisode || changingQuality || refreshingStream) {
+		if (!v || !quality || v.paused || v.seeking || isVideoSeeking || v.readyState < 3 || document.hidden || !hlsInstance || loadingEpisode || changingQuality || refreshingStream) {
 			frozenCheck = null;
 			return;
 		}
-		const now = { frames: quality.totalVideoFrames, clock: v.currentTime };
-		if (!frozenCheck || now.clock < frozenCheck.clock) {
+		// A jump moves the clock without drawing frames: a fresh baseline after every seek, or
+		// fast scrubbing looked like the clock running 4 s while the picture had frozen (report #376).
+		const now = { frames: quality.totalVideoFrames, clock: v.currentTime, seek: seekSerial };
+		if (!frozenCheck || frozenCheck.seek !== seekSerial || now.clock < frozenCheck.clock) {
 			frozenCheck = now;
 			return;
 		}
@@ -5199,6 +6032,7 @@ async function togglePiP() {
 		// (Taken, so the Catalog window doesn't also leave full screen: electron/main.cjs. Before the input check below:
 		// the Download dialog's quality choices are inputs, and hold the focus.)
 		if (e.key === 'Escape' && closeOpenMenu()) return e.preventDefault();
+		if (feedbackOpen) return;
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		if ((tvMode || padActive()) && tvKey(e)) return;
 		if (e.key === 'Escape') {
@@ -5294,7 +6128,7 @@ async function togglePiP() {
 	}
 
 	function parseAss(text: string): Cue[] {
-		const cues: Cue[] = [];
+		const parsed: { cue: Cue; style: string; raw: string; plain: string }[] = [];
 		for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
 			if (!line.startsWith('Dialogue:')) continue;
 			const parts = line.substring(9).split(',');
@@ -5306,9 +6140,16 @@ async function togglePiP() {
 			const cue = cleanCue(raw);
 			// Songs' words and signs, by their style ("ED", "Song_Romaji", "Sign") or a placed line
 			// (drawn over the video as made instead, when that's on: styledSubs.ts).
-			const song = isStyledLine(parts[3] ?? '', raw);
-			if (cue) cues.push({ start: s, end: e, ...cue, ...(song ? { song } : {}) });
+			const style = parts[3] ?? '';
+			const song = isStyledLine(style, raw);
+			if (!cue) continue;
+			const plain = raw.replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ').trim();
+			parsed.push({ cue: { start: s, end: e, ...cue, ...(song ? { song } : {}) }, style, raw, plain });
 		}
+		// Positioned karaoke pieces (one cue per syllable, laid out across the screen and animated)
+		// make no sense stacked as plain text: libass draws them, plain captions leave them out.
+		const fragments = fragmentFlags(parsed.map((p) => ({ style: p.style, start: p.cue.start, end: p.cue.end, raw: p.raw, text: p.plain })));
+		const cues = parsed.map((p, i) => (fragments[i] ? { ...p.cue, song: true, fragment: true } : p.cue));
 		// Some files (anime.nexus's English CC) make every line bold; that's their style, not
 		// emphasis, so it's dropped and the player's own subtitle style shows.
 		const bold = cues.filter((c) => c.text.startsWith('<b>')).length;
@@ -5326,6 +6167,8 @@ async function togglePiP() {
 			if (t < c.start || t >= c.end) continue;
 			// Signs and songs drawn over the video as made: not again as text.
 			if (c.song && styledShowing) continue;
+			// Karaoke syllables only make sense in their positioned, animated layout (libass).
+			if (c.fragment && !styledShowing) continue;
 			const list = c.top ? top : bottom;
 			if (!list.includes(c.text)) list.push(c.text);
 		}
@@ -5850,7 +6693,7 @@ async function togglePiP() {
 	/*
 	 * Live: a channel whose playlist opened but whose pieces never make a picture (OnDemand's Server
 	 * 1 for NFL Network refused every piece, 2026-12-21) is moved on to the next of the game's
-	 * channels after eight seconds, and one whose playlist itself doesn't arrive in 30 s after that.
+	 * channels after six seconds, and one whose playlist itself doesn't arrive in 22 s after that.
 	 * hls.js didn't always call the error fatal (a channel switched to from the menu sat on the
 	 * loading spinner for 20 s), and the next channel plays instead of waiting for the spinner.
 	 */
@@ -5866,15 +6709,15 @@ async function togglePiP() {
 			if ((videoEl?.currentTime ?? 0) > 0.25 || streamHasPlayed) { clearInterval(timer); return; }
 			const ready = Boolean(hlsInstance && hlsInstance.levels?.length);
 			if (ready && !manifestSeenAt) manifestSeenAt = Date.now();
-			if (manifestSeenAt && Date.now() - manifestSeenAt > 8000) {
+			if (manifestSeenAt && Date.now() - manifestSeenAt > 6000) {
 				clearInterval(timer);
 				notePlayerEvent(`live channel ${liveNow.name || liveNow.id} showed no picture after its playlist loaded: trying the next channel`);
 				refreshStream();
 				return;
 			}
-			if (!manifestSeenAt && Date.now() - started > 30_000) {
+			if (!manifestSeenAt && Date.now() - started > 22_000) {
 				clearInterval(timer);
-				notePlayerEvent(`live channel ${liveNow.name || liveNow.id} gave no playlist in 30 s: trying the next channel`);
+				notePlayerEvent(`live channel ${liveNow.name || liveNow.id} gave no playlist in 22 s: trying the next channel`);
 				refreshStream();
 			}
 		}, 500);
@@ -6037,12 +6880,23 @@ async function togglePiP() {
 		return 0;
 	}
 
+	/** Whether `seconds` is loaded and at least `need` seconds past it are too. */
+	function bufferedAt(seconds: number, need = 0.5): boolean {
+		const v = videoEl;
+		if (!v) return false;
+		for (let i = 0; i < v.buffered.length; i++) {
+			if (v.buffered.start(i) <= seconds && v.buffered.end(i) >= seconds + need) return true;
+		}
+		return false;
+	}
+
 	/** Watches a stall (or a start) and steps up: skip a gap, reopen the connection, then fetch a fresh link. */
 	function watchForStall() {
 		stallSince = performance.now();
 		stallLoadedSince = bufferedAhead() > 3 ? stallSince : 0;
 		stallSteps = 0;
 		stallReloaded = false;
+		stallSeekNudged = false;
 		// (Every half second, so a stalled picture with plenty loaded is stepped past at 1.5 s.)
 		if (!stallTimer) stallTimer = setInterval(checkStall, 500);
 	}
@@ -6187,6 +7041,14 @@ async function togglePiP() {
 		// (South Park S1E5, a friend, and Wonder Man S1E5, 2026-12-14).
 		if (videoEl.seeking && hlsInstance) {
 			const asked = waitedPiece();
+			// The browser's own seek stuck on a spot that is fully loaded: another tiny seek frees it.
+			if (!stallSeekNudged && !asked && quietFor > 1200 && bufferedAt(videoEl.currentTime, 0.25)) {
+				stallSeekNudged = true;
+				stallSince = now;
+				notePlayerEvent(`seek stuck with data loaded: nudged 0.1 s at ${fmt(videoEl.currentTime)}`);
+				videoEl.currentTime = Math.min(duration > 0 ? duration : Infinity, videoEl.currentTime + 0.1);
+				return;
+			}
 			if (!stallReloaded && quietFor > (asked ? 9000 : 4000)) {
 				stallReloaded = true;
 				stallSince = now;
@@ -6800,7 +7662,7 @@ async function togglePiP() {
 			liveBehind = edge ? Math.max(0, edge - currentTime) : 0;
 			if (!liveNoted && currentTime > 1) {
 				liveNoted = true;
-				fetch('/api/live/watched', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: liveNow.id, name: liveNow.name }) }).catch(() => {});
+				noteLiveWatching();
 				liveVerdict = { channel: liveNow, from: currentTime, told: false };
 			}
 			if (liveVerdict && !liveVerdict.told && currentTime - liveVerdict.from >= 60) tellChannel(true);
@@ -6885,10 +7747,14 @@ async function togglePiP() {
 			if (again) localStorage.setItem(againKey, '1');
 		} catch {}
 		let tvHears = false;
+		// A copy with its own sound track (Showbox, KickAssAnime, 7Movies' HEVC): on a TV the
+		// computer compares its sound with the next episode's. Only a copy whose sound comes inside
+		// the picture is heard from what this TV downloads.
+		const ownTrack = Boolean(hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.url) || file?.source === 'KickAssAnime';
 		if (again && file && copy && !isTv()) findSkipsFor(ep, file, key, copy, fromAniSkip, false, found);
 		else if ((found === null || incomplete) && file && copy) {
 			if (!isTv()) findSkipsFor(ep, file, key, copy, fromAniSkip, false, incomplete ? found : null);
-			else if (!file.source || file.hevc) askComputerForSkips(ep, file, key, copy, fromAniSkip);
+			else if (!file.source || file.hevc || ownTrack) askComputerForSkips(ep, file, key, copy, fromAniSkip);
 			else {
 				tvHears = true;
 				findSkipsFor(ep, file, key, copy, fromAniSkip, true, incomplete ? found : null);
@@ -6939,13 +7805,13 @@ async function togglePiP() {
 	 * A TV asks the computer for another episode's intro and credits (/skip-maker, from copies
 	 * with separate sound tracks), then waits for them: up to 2 minutes. Null if they never came.
 	 */
-	async function computerFindsSkipsOf(other: { season: number; episode: number; files: { fid: number; source?: string; shareKey?: string }[] }, copy: string, signal: AbortSignal): Promise<Found[] | null> {
+	async function computerFindsSkipsOf(other: { season: number; episode: number; files: { fid: number; source?: string; shareKey?: string; audio?: string }[] }, copy: string, signal: AbortSignal): Promise<Found[] | null> {
 		const file = other.files.find((f) => skipKeyOf(f) === copy);
 		if (!file) return null;
 		fetch('/api/watch/skip-found/prepare', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title: bareTitle(), year: lastResolveArgs?.year ?? '', season: other.season, episode: other.episode, fid: file.fid, key: copy })
+			body: JSON.stringify({ title: bareTitle(), year: lastResolveArgs?.year ?? '', season: other.season, episode: other.episode, fid: file.fid, key: copy, lang: file.audio || '' })
 		}).catch(() => {});
 		for (let tries = 0; tries < 8 && !signal.aborted; tries++) {
 			await new Promise((r) => setTimeout(r, 15_000));
@@ -6956,21 +7822,28 @@ async function togglePiP() {
 		return null;
 	}
 
-	/** A TV asks the computer to find them (/skip-maker), then looks again in a while. */
+	/** A TV asks the computer to find them (/skip-maker), then looks again while it works. */
 	function askComputerForSkips(ep: Episode, file: FileOption, key: string, copy: string, fromAniSkip: SkipSegment[]) {
 		const baseTitle = bareTitle();
+		const lang = hlsAudioTracks.find((t) => t.id === hlsActiveAudio)?.lang || file.audio || '';
 		fetch('/api/watch/skip-found/prepare', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ title: baseTitle, year: lastResolveArgs?.year ?? '', season: ep.season, episode: ep.episode, fid: file.fid, key: copy })
+			body: JSON.stringify({ title: baseTitle, year: lastResolveArgs?.year ?? '', season: ep.season, episode: ep.episode, fid: file.fid, key: copy, lang })
 		}).catch(() => {});
-		for (const wait of [30_000, 75_000]) {
-			setTimeout(async () => {
-				if (key !== skipLookupKey) return;
-				const found = await keptSkips(copy);
-				if (found?.length && key === skipLookupKey) skipBase = withFound(fromAniSkip, found);
-			}, wait);
-		}
+		// Check often enough that a first watch gets its intro/credits soon after the
+		// computer finishes (it takes ~30–60 s: up to three comparisons), instead of only at
+		// 30 s and 75 s.
+		let tries = 0;
+		const timer = setInterval(async () => {
+			if (++tries > 18 || key !== skipLookupKey) return clearInterval(timer);
+			const found = await keptSkips(copy);
+			if (key !== skipLookupKey) return clearInterval(timer);
+			if (found !== null) {
+				clearInterval(timer);
+				if (found.length) skipBase = withFound(fromAniSkip, found);
+			}
+		}, 10_000);
 	}
 
 	/*
@@ -7035,9 +7908,66 @@ async function togglePiP() {
 
 	let epMenu = $state<{ x: number; y: number; ep: Episode } | null>(null);
 
+	/** Feedback written in the player goes straight to the owner's Problem reports, with what was playing. */
+	function openFeedback() {
+		showSettings = showCaptions = showFilePicker = false;
+		feedbackStatus = '';
+		feedbackError = false;
+		feedbackOpen = true;
+		tick().then(() => feedbackBox?.focus());
+	}
+	function closeFeedback() {
+		feedbackOpen = false;
+		feedbackStatus = '';
+		feedbackError = false;
+	}
+	async function sendFeedback() {
+		const message = feedbackText.trim().slice(0, 1000);
+		if (!message || feedbackSending) return;
+		feedbackSending = true;
+		feedbackStatus = '';
+		feedbackError = false;
+		try {
+			const res = await fetch('/api/online/report', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					explicit: true,
+					kind: 'feedback',
+					title: message.replace(/\s+/g, ' ').slice(0, 160),
+					details: {
+						message,
+						page: '/watch',
+						video: videoTitle || startParams.get('title') || '',
+						...playerReportMedia(),
+						mode: liveMode ? 'live' : replayMode ? 'replay' : downloadMode ? 'download' : 'video',
+						source: activeFile?.source ?? '',
+						copy: activeFile?.name ?? '',
+						position: Math.round(currentTime),
+						duration: Math.round(duration || 0)
+					}
+				})
+			});
+			const data = await res.json().catch(() => null);
+			if (res.ok && data?.ok) {
+				feedbackStatus = 'Report sent.';
+				feedbackText = '';
+			} else {
+				feedbackStatus = data?.error || "Couldn't send the report right now.";
+				feedbackError = true;
+			}
+		} catch {
+			feedbackStatus = "Couldn't send the report right now.";
+			feedbackError = true;
+		} finally {
+			feedbackSending = false;
+		}
+	}
+
 	/** Escape, or the remote's Back, with a menu open: that menu closes, and the episode stays (true). */
 	function closeOpenMenu(): boolean {
-		if (epMenu || filmMenu || captionMenu) epMenu = filmMenu = captionMenu = null;
+		if (feedbackOpen) closeFeedback();
+		else if (epMenu || filmMenu || captionMenu) epMenu = filmMenu = captionMenu = null;
 		else if (showDownloadMenu) showDownloadMenu = false;
 		else if (showSettings || showCaptions || showFilePicker) {
 			showSettings = showCaptions = showFilePicker = false;
@@ -7204,8 +8134,9 @@ async function togglePiP() {
 	}
 
 	/**
-	 * Auto-skip: intros, recaps and end credits are skipped without pressing anything. Credits that run to
-	 * the end go straight to the next episode (or past them, when there's a scene after). Each is
+	 * Auto-skip: intros, recaps and end credits are skipped without pressing anything. Closing
+	 * credits (closingCredits) go straight to the next episode — the ending song, and any preview
+	 * or skit after it; other credits are skipped past to the scene that follows them. Each is
 	 * skipped once per episode, so going back into an intro on purpose lets it play. Only
 	 * shows with known intro times (anime) have anything to skip.
 	 */
@@ -7220,18 +8151,7 @@ async function togglePiP() {
 	 * TV doesn't start the next episode partway into it.
 	 */
 	function storyDuring(seg: SkipSegment): boolean {
-		if (seg.mixed) return true;
-		if (seg.type === 'recap' || !subtitleCues.length) return false;
-		const from = subTimeAt(seg.start + 3);
-		const to = subTimeAt(seg.end - 3);
-		let talking = 0;
-		for (const cue of subtitleCues) {
-			if (cue.song || cue.start < from || cue.start > to) continue;
-			const words = plainSubText(cue.text).trim();
-			if (!words || /♪|♫|^#|#$/.test(words) || /^[([][^)\]]*[)\]]$/s.test(words)) continue;
-			if (++talking >= 3) return true;
-		}
-		return false;
+		return storyDuringCues(subtitleCues, seg, subTimeAt);
 	}
 
 	function toggleAutoSkip() {
@@ -7254,7 +8174,7 @@ async function togglePiP() {
 		// Story over the song: watched, not skipped (the Skip button is still there).
 		if (storyDuring(seg)) return;
 		const next = nextEpisode();
-		if (seg.type === 'credits' && seg.end >= duration - 20 && next && playable(next)) {
+		if (closingHere(seg) && next && playable(next)) {
 			// (The sleep timer stops here: the credits play out, and it pauses at the end.)
 			if (sleepTimer.atEnd) return;
 			showQualityToast('Skipped the credits');
@@ -7586,7 +8506,7 @@ async function togglePiP() {
 		if (!keptShowSubs()) keepShowSubs(sub);
 	}
 	function keepShowSubs(sub: SubOption) {
-		if (showType !== 'tv' || !sub.fileName) return;
+		if (showType !== 'tv' || !sub.fileName || sub.source === 'Generated') return;
 		const kept = { fileName: sub.fileName, language: sub.language };
 		librarySubs = { key: showSubsKey(), value: kept };
 		try {
@@ -7661,7 +8581,9 @@ async function togglePiP() {
 		const dubCaptions = isAnime && dub;
 		subsForDub = dub;
 		const share = activeFile?.source ? shareOf(activeFile) : '';
-		const key = `${baseTitle}:${showType}:${ep?.season ?? 0}:${ep?.episode ?? 0}:${dub ? 'dub' : ''}:${share}`;
+		// The copy+track (and replay version) are part of the key: generated captions belong to one.
+		const captionPart = `${captionCopyKey()}|${captionAudioKey()}|${captionTargetCode()}`;
+		const key = `${baseTitle}:${showType}:${ep?.season ?? 0}:${ep?.episode ?? 0}:${dub ? 'dub' : ''}:${share}:${captionPart}`;
 		// Two overlapping lookups used to race, and a throttled empty answer could wipe a good list.
 		if (key === subsKey && !autoMatch && (subsInFlight || febboxSubs.length > 0)) return;
 		subsKey = key;
@@ -7675,8 +8597,15 @@ async function togglePiP() {
 				params.set('episode', String(ep.episode));
 			}
 			if (lastResolveArgs?.year) params.set('year', lastResolveArgs.year);
+			const subtitlesTmdb = lastResolveArgs?.tmdb || (resolvedTmdbId ? String(resolvedTmdbId) : '');
+			if (subtitlesTmdb) params.set('tmdb', subtitlesTmdb);
 			if (dub) params.set('audio', 'dub');
 			if (share) params.set('share', share);
+			const capCopy = captionCopyKey();
+			if (capCopy) params.set('captionCopy', capCopy);
+			const capAudio = captionAudioKey();
+			if (capAudio) params.set('captionAudio', capAudio);
+			params.set('captionLanguage', captionTargetCode());
 			// Which Aniwave episode this is, so other sources line up even when Showbox numbers
 			// the seasons its own way.
 			const aniwaveRef = activeFile?.source === 'Aniwave' ? share : ep?.files.find((f) => f.source === 'Aniwave')?.shareKey;
@@ -7686,7 +8615,12 @@ async function togglePiP() {
 		} catch {}
 		if (key !== subsKey) return;
 		subsInFlight = false;
-		febboxSubs = byCut(list.map((s) => ({ ...s, language: languageOf(s), fileName: s.fileName || s.language })), duration);
+		febboxSubs = byCut(list.map((s) => ({
+			...s,
+			language: languageOf(s),
+			fileName: s.fileName || s.language,
+			...(s.source === 'Generated' ? { captionKey: captionPart } : {})
+		})), duration);
 		loadingSubs = false;
 		keepRestoredSubs();
 
@@ -7702,8 +8636,10 @@ async function togglePiP() {
 			};
 			// Only the same language: a release's files are often named alike in every language
 			// (She-Hulk E5's "…h264-KOGi.srt" was German as well as English, and the German went on).
-			// (English ones over the English dub only when they were made for it.)
-			const thisEpisode = febboxSubs.filter((s) => !s.check && !otherEpisode(s.fileName) && (!dubCaptions || s.language !== 'English' || s.dubTrack || s.default));
+			// (English ones over the English dub only when they were made for it; on Japanese audio,
+			// captions made for the English dub ("English CC") aren't a fit and aren't picked.)
+			const thisEpisode = febboxSubs.filter((s) => !s.check && !otherEpisode(s.fileName) &&
+				(s.language !== 'English' || (dubCaptions ? s.dubTrack || s.default : !s.dubTrack)));
 			const candidates = thisEpisode.filter((s) => !autoMatch.language || s.language === autoMatch.language);
 			// The same release (Chernobyl's BluRay ones name each episode, so only "BluRay … -REWARD"
 			// is alike), before any of the same language.
@@ -7770,9 +8706,9 @@ async function togglePiP() {
 				await Promise.race([inspectLyrics(key), new Promise((r) => setTimeout(r, 2500))]);
 				if (key !== subsKey || subtitlesOn || pendingSub || captionsOffForShow()) return;
 			}
-			const english = orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === 'English' && (!dubCaptions || s.dubTrack || s.default));
+			const english = orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === 'English' && (dubCaptions ? s.dubTrack || s.default : !s.dubTrack));
 			const withLyrics = (s: SubOption) => lyricScores?.key === key && (lyricScores.scores[s.url] ?? 0) > 0;
-			const marked = febboxSubs.find((s) => s.default);
+			const marked = febboxSubs.find((s) => s.default && (dubCaptions || !s.dubTrack));
 			// What's heard: the dub playing, else the title's own language.
 			const heard = heardAudio() || (activeFile && isLanguageDub(activeFile) ? profileAudio : titleKnown() ? ownAudio() : '');
 			const foreign = subtitlesWhenForeign && Boolean(heard) && heard !== profileSubtitle;
@@ -7821,7 +8757,7 @@ async function togglePiP() {
 			// source): the file showing isn't in this list any more. Take its default for that language.
 			const lang = activeSubLanguage || profileSubtitle || 'English';
 			const same = febboxSubs.filter((s) => !s.check && s.language === lang);
-			const pick = same.find((s) => s.default) ?? (hearingDub() ? same.find((s) => s.dubTrack) : undefined) ?? same[0];
+			const pick = same.find((s) => s.default) ?? (hearingDub() ? same.find((s) => s.dubTrack) : same.find((s) => !s.dubTrack)) ?? same[0];
 			if (pick && pick.url !== activeSubUrl) await loadSub(pick);
 		}
 	}
@@ -7965,7 +8901,7 @@ async function togglePiP() {
 		// Others in the same language as the ones showing.
 		const language = showingLanguage();
 		const others = orderByLyrics(febboxSubs).filter((s) => !s.check && s.language === language && !fitTried.has(s.url) &&
-			(!isAnime || !hearingDub() || s.dubTrack || s.default)).slice(0, 8);
+			(!isAnime || (hearingDub() ? s.dubTrack || s.default : !s.dubTrack))).slice(0, 8);
 		for (const sub of others) fitTried.add(sub.url);
 		const downloaded = await Promise.all(others.map(async (sub) => ({ sub, cues: await downloadSub(sub) })));
 		const usable = downloaded.filter((d): d is { sub: SubOption; cues: Cue[] } => Boolean(d.cues?.length));
@@ -8197,6 +9133,8 @@ async function togglePiP() {
 
 	/** Live: the channel's playlist, at one address while the token behind it changes. */
 	async function startLive() {
+		if (liveAutoOn || liveAutoState !== 'off') stopLiveCaptions();
+		timingLive = false;
 		// Another channel picked within the minute: this one counts against.
 		tellChannel(false);
 		liveVerdict = { channel: liveNow, from: Infinity, told: false };
@@ -8207,8 +9145,11 @@ async function togglePiP() {
 		loadPaused = false;
 		liveDelayByHand = false;
 		liveAutoDelay = null;
+		timingLive = false;
 		liveCaptions = false;
 		liveCues = [];
+		subtitleDelay = 0;
+		subDelayByHand = false;
 		noSubs();
 		videoTitle = liveGame?.title ?? (liveNow.name || (livePluto ? 'Pluto TV' : `Channel ${liveNow.id}`));
 		const wanted = liveNow.id;
@@ -8232,6 +9173,31 @@ async function togglePiP() {
 		loadingStage = '';
 	}
 
+	/**
+	 * A live channel or game is playing: Live TV's Recently watched, and Continue Watching (with
+	 * the game's details so its card reopens the game and can offer its other channels).
+	 */
+	function noteLiveWatching() {
+		if (!liveMode || !(liveNow.id > 0)) return;
+		const game = liveGame
+			? {
+					id: liveGame.id,
+					title: liveGame.title,
+					sport: liveGame.sport,
+					league: liveGame.league,
+					start: liveGame.start,
+					channels: liveGame.channels,
+					...(liveGame.poster ? { poster: liveGame.poster } : {}),
+					...(liveGame.art ? { art: liveGame.art } : {})
+				}
+			: null;
+		fetch('/api/live/watched', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: liveNow.id, name: liveNow.name, ...(game ? { game } : {}) })
+		}).catch(() => {});
+	}
+
 	/** The game it was opened for (its other channels), and whether that or the channel is saved. */
 	async function loadLiveGame() {
 		const id = startParams.get('game');
@@ -8244,6 +9210,8 @@ async function togglePiP() {
 		if (game) videoTitle = game.title;
 		// (Saved under any of its sites' ids.)
 		liveSaved = Boolean(game ? kept?.games?.some((id: string) => goesBy(game, id)) : kept?.channels?.includes(liveNow.id));
+		// The channel started playing before its game details came: put the game on its card now.
+		if (game && liveNoted) noteLiveWatching();
 	}
 
 	/** Where a replay is now, a reload under way or not. */
@@ -8254,6 +9222,8 @@ async function togglePiP() {
 	 * a game only hours old may not have its first one ready). `again`: the address it had stopped working.
 	 */
 	async function startReplay(version: number | null, again = false) {
+		if ((liveAutoOn || liveAutoState !== 'off') && version !== null) stopLiveCaptions();
+		if (version !== null) timingLive = false;
 		const id = startParams.get('replay') ?? '';
 		const video = videoFromShare(id);
 		if (video && inYouTube) return location.replace(youtubePage(video));
@@ -8592,15 +9562,18 @@ async function togglePiP() {
 		}
 		const now = videoEl?.currentTime ?? 0;
 		liveCues = liveCues.filter((c) => c.end > now - 300);
-		subtitleCues = liveCues.slice();
-		if (!liveCaptions && liveCues.length) {
-			try {
-				subtitleDelay = Number(localStorage.getItem(LIVE_CAPTION_DELAY)) || 0;
-			} catch {}
-			liveCaptions = true;
+		const channel = liveCues.filter((c) => !c.auto);
+		const firstChannel = !liveCaptions && channel.length > 0;
+		if (firstChannel) liveCaptions = true;
+		// Auto-generated subtitles stay on screen; the channel's cues are still kept so its row in
+		// the Subtitles menu (and choosing it again) has them.
+		if (liveAutoOn) return;
+		subtitleCues = channel.slice();
+		if (channel.length && (firstChannel || !activeSubFileName || activeSubFileName === 'Auto-generated subtitles')) {
+			if (firstChannel) subtitleDelay = savedLiveCaptionDelay();
 			activeSubFileName = 'Captions from the channel';
 			// On where everything starts with captions, as other videos do.
-			if (captionsForAll() && !captionsOffForShow()) subtitlesOn = true;
+			if (firstChannel && captionsForAll() && !captionsOffForShow()) subtitlesOn = true;
 		}
 	}
 
@@ -9471,13 +10444,20 @@ async function togglePiP() {
 		if (downloadMode) {
 			playDownload();
 		} else if (liveMode) {
-			const at = Number(startParams.get('at'));
-			if (at && at - EARLY_MS > Date.now()) {
+			if (liveEnded) {
 				loading = false;
-				videoTitle = liveNow.name || `Channel ${liveNow.id}`;
-				liveWaitFor = at;
-			} else startLive();
-			loadLiveGame();
+				videoTitle = liveNow.name || 'Live TV';
+				problem = 'This game has ended and no replay was found yet.';
+				void loadLiveGame();
+			} else {
+				const at = Number(startParams.get('at'));
+				if (at && at - EARLY_MS > Date.now()) {
+					loading = false;
+					videoTitle = liveNow.name || `Channel ${liveNow.id}`;
+					liveWaitFor = at;
+				} else startLive();
+				loadLiveGame();
+			}
 		} else if (replayMode) {
 			startReplay(null);
 		} else if (title && isAuto) {
@@ -10822,6 +11802,8 @@ async function togglePiP() {
 						<div style:top={toastTop} class="quality-toast timing-note">Timing subtitles to the video…</div>
 					{:else if timingLive && subtitlesOn}
 						<div style:top={toastTop} class="quality-toast timing-note">Timing captions to the commentary…</div>
+					{:else if autoCaptionMakingHere}
+						<div style:top={toastTop} class="quality-toast timing-note" role="status">{autoCaptionStatus()}</div>
 					{/if}
 					{#if glitchHint && !miniMode}
 						<div class="glitch-hint" role="status">
@@ -10980,6 +11962,10 @@ async function togglePiP() {
 									<Icon name="captions" size={22} />
 								</button>
 
+								<button class="ctrl-btn feedback-ctrl-btn" onclick={openFeedback} title="Send feedback" aria-label="Send feedback">
+									<Icon name="message-square" size={22} />
+								</button>
+
 								<button
 									class="ctrl-btn"
 									class:active={showSettings}
@@ -11105,7 +12091,12 @@ async function togglePiP() {
 							if (videoEl && videoEl.buffered.length > 0)
 								bufferedEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
 						}}
-						onemptied={() => { if (videoSlot === slot) notePlayerEvent('media element emptied'); }}
+						onemptied={() => {
+							if (videoSlot !== slot) return;
+							notePlayerEvent('media element emptied');
+							frameMarks = [];
+							frozenCheck = null;
+						}}
 						onerror={() => { if (videoSlot === slot) browserGaveUp(); }}
 						onwaiting={() => {
 							if (videoSlot !== slot) return;
@@ -11146,8 +12137,23 @@ async function togglePiP() {
 							isVideoSeeking = true;
 							streamSeekLoading = true;
 							lastSeekAt = performance.now();
+							seekSerial++;
+							frozenCheck = null;
+							const movedBy = whoMoved();
+							if (movedBy === 'you' || movedBy === 'controller') {
+								userSeekSerial++;
+								userSeekAt = performance.now();
+								stillFor = readyStillFor = 0;
+								// The player's own 0.1 s unstick step keeps the rebuild steps counting.
+								if (performance.now() - ownStepAt > 250) readySteps = 0;
+								// A stop that was open before the viewer jumped belonged to the old place.
+								if (stopOpen) {
+									stopOpen = null;
+									clearTimeout(stopTimer);
+								}
+							}
 							watchJumpLoad();
-							if (videoEl) notePlayerEvent(`jumped to ${fmt(videoEl.currentTime)} (${whoMoved()})`);
+							if (videoEl) notePlayerEvent(`jumped to ${fmt(videoEl.currentTime)} (${movedBy})`);
 							noteJumpBack();
 						}}
 						onseeked={() => {
@@ -11423,6 +12429,10 @@ async function togglePiP() {
 							</button>
 							<hr class="popup-divider" />
 							<p class="popup-label">Other</p>
+							<button class="popup-item" onclick={openFeedback}>
+								<Icon name="message-square" size={16} />
+								Send feedback
+							</button>
 							<button class="popup-item" onclick={() => { wrongShow(); showSettings = false; }}>
 								Wrong one?
 								<span class="popup-sub">Go back to search results</span>
@@ -11477,6 +12487,13 @@ async function togglePiP() {
 								{#if !subtitlesOn}<span class="popup-check"><Icon name="check" size={14} /></span>{/if}
 								Off
 							</button>
+							{#if liveMode && liveCaptions}
+								{@const channelOn = subtitlesOn && !liveAutoOn && activeSubFileName === 'Captions from the channel'}
+								<button class="popup-item" class:active={channelOn} onclick={chooseChannelLiveCaptions}>
+									{#if channelOn}<span class="popup-check"><Icon name="check" size={14} /></span>{/if}
+									<span class="sub-name-text">Captions from the channel</span>
+								</button>
+							{/if}
 							{#if findingYoutubeSubs}<span class="popup-item" role="status">Checking YouTube captions…</span>{/if}
 							{#each youtubeSubs as sub}
 								<button class="popup-item" class:active={subtitlesOn && activeSubFid === sub.id} onclick={() => chooseYoutubeSub(sub)}>
@@ -11484,7 +12501,7 @@ async function togglePiP() {
 									<span class="sub-name-text">{sub.fileName}</span><span class="sub-source-badge">YouTube</span>
 								</button>
 							{/each}
-							{#if subtitleCues.length > 0 && !activeSubUrl.startsWith('youtube-asr:')}
+							{#if !liveMode && !liveAutoOn && subtitleCues.length > 0 && !activeSubUrl.startsWith('youtube-asr:')}
 								<button
 									class="popup-item"
 									class:active={subtitlesOn}
@@ -11494,7 +12511,7 @@ async function togglePiP() {
 									{activeSubFileName || 'Loaded subtitle'}
 								</button>
 							{/if}
-							{#if sportsMode && !liveCaptions && !downloadMode && !findingYoutubeSubs && !youtubeSubs.length}
+							{#if sportsMode && !liveCaptions && !downloadMode && !findingYoutubeSubs && !youtubeSubs.length && !canMakeCaptions() && !canLiveCaptions() && liveAutoState !== 'listening' && liveAutoState !== 'starting'}
 								<span class="popup-item" style="opacity:0.6;cursor:default">{liveMode ? 'No captions from this channel yet' : 'This replay has no captions'}</span>
 							{/if}
 							{#if febboxSubs.length > 0 || loadingSubs}
@@ -11505,7 +12522,7 @@ async function togglePiP() {
 									{#each Object.entries(subsByLanguage) as [lang, subs] (lang)}
 										<p class="sub-lang-label">{lang}</p>
 										<!-- Five at first (and the one in use), so Look isn't a long scroll away. -->
-										{#each allSubsShown ? subs : subs.filter((s, i) => i < (tvMode ? 3 : 5) || s.id === activeSubFid) as sub}
+										{#each allSubsShown ? subs : subs.filter((s, i) => i < (tvMode ? 3 : 5) || s.id === activeSubFid || s.source === 'Generated') as sub}
 											<button
 												class="popup-item"
 												class:active={activeSubFid === sub.id && subtitlesOn}
@@ -11528,7 +12545,10 @@ async function togglePiP() {
 										{/each}
 									{/each}
 									{#if !allSubsShown && Object.values(subsByLanguage).some((subs) => subs.length > (tvMode ? 3 : 5))}
-										<button class="popup-item more-languages" onclick={() => (allSubsShown = true)}>Show more</button>
+										<button type="button" class="popup-item show-more-subs" onclick={() => (allSubsShown = true)}>
+											<Icon name="chevron-down" size={14} />
+											Show more
+										</button>
 									{/if}
 								{/if}
 							{/if}
@@ -11545,6 +12565,44 @@ async function togglePiP() {
 											{language}
 										</button>
 									{/each}
+								{/if}
+							{/if}
+							{#if canMakeCaptions()}
+								<hr class="popup-divider" />
+								{#if autoCaption && autoCaption.key === captionKeyHere() && autoCaption.state === 'asked'}
+									<span class="popup-item caption-status" role="status">{autoCaptionStatus()}</span>
+								{:else if !febboxSubs.some((s) => s.source === 'Generated' && (!s.captionKey || s.captionKey === captionKeyHere()))}
+									{#if autoCaption && autoCaption.key === captionKeyHere() && autoCaption.state === 'error'}
+										<span class="popup-item caption-status" role="status">{autoCaption.error}</span>
+									{/if}
+									<button class="popup-item" onclick={() => void startAutoCaptions()}>
+										<Icon name="file" size={16} style="flex:none;opacity:0.6" />
+										Auto-generate {profileSubtitle} subtitles
+									</button>
+									<p class="caption-warning">Captions are made on this computer from the audio. A full film can take a few minutes, and they turn on by themselves when ready.</p>
+								{/if}
+							{/if}
+							{#if canLiveCaptions() || liveAutoState === 'starting' || liveAutoState === 'listening'}
+								<hr class="popup-divider" />
+								{#if liveAutoState === 'starting'}
+									<span class="popup-item" role="status">
+										<Icon name="file" size={16} style="flex:none;opacity:0.6" />
+										{liveAutoNote || 'Getting the speech model ready…'}{#if liveAutoProgress >= 0}{' '}{liveAutoProgress}%{/if}
+									</span>
+								{:else if liveAutoState === 'listening'}
+									<button class="popup-item active" onclick={() => stopLiveCaptions()} title="Stop listening to the sound">
+										<span class="popup-check"><Icon name="check" size={14} /></span>
+										<Icon name="file" size={16} style="flex:none;opacity:0.6" />
+										Auto-generated subtitles
+									</button>
+								{:else}
+									{#if liveAutoState === 'error'}
+										<span class="popup-item" role="status">{liveAutoNote || "Auto-generated subtitles couldn't start."}</span>
+									{/if}
+									<button class="popup-item" onclick={() => void startLiveCaptions()}>
+										<Icon name="file" size={16} style="flex:none;opacity:0.6" />
+										Auto-generate subtitles
+									</button>
 								{/if}
 							{/if}
 							<hr class="popup-divider" />
@@ -11665,6 +12723,25 @@ async function togglePiP() {
 				</aside>
 			{/if}
 		</div>
+
+		{#if feedbackOpen}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="feedback-overlay" onclick={(e) => { if (e.target === e.currentTarget) closeFeedback(); }}>
+				<div class="feedback-box" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+					<div class="feedback-head">
+						<strong id="feedback-title">Send feedback</strong>
+						<button type="button" class="feedback-close" aria-label="Close" onclick={closeFeedback}><Icon name="x" size={18} /></button>
+					</div>
+					<p class="feedback-hint">Tell me what happened or what you think. Your title and player details are sent with it.</p>
+					<textarea class="feedback-text" bind:this={feedbackBox} bind:value={feedbackText} maxlength="1000" rows="4" placeholder="Write your feedback..." aria-label="Your feedback"></textarea>
+					{#if feedbackStatus}<p class="feedback-status" class:bad={feedbackError} role="status">{feedbackStatus}</p>{/if}
+					<div class="feedback-actions">
+						<button type="button" class="feedback-btn" onclick={closeFeedback}>{feedbackStatus && !feedbackError ? 'Close' : 'Cancel'}</button>
+						<button type="button" class="feedback-btn primary" disabled={feedbackSending || !feedbackText.trim()} onclick={() => void sendFeedback()}>{feedbackSending ? 'Sending…' : 'Send feedback'}</button>
+					</div>
+				</div>
+			</div>
+		{/if}
 	</div>
 {:else if loading || resolving}
 	<!-- ============================================================= LOADING -->
@@ -11690,6 +12767,8 @@ async function togglePiP() {
 				<button type="button" class="btn" onclick={() => resolve(args.title, args.type, args.year, args.tmdb)}>Try again</button>
 			{:else if replayMode}
 				<button type="button" class="btn" onclick={() => startReplay(null)}>Try again</button>
+			{:else if liveEnded}
+				<button type="button" class="btn" onclick={() => { liveEnded = false; problem = ''; stalledOut = false; startLive(); }}>Watch now</button>
 			{/if}
 			{#if shownDebugInfo}
 				<details class="debug-details">
@@ -11903,6 +12982,28 @@ async function togglePiP() {
 	.file-pick-btn { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 	:global(.file-arrow) { flex: none; opacity: 0.7; transition: transform 0.15s; }
 	.more-languages :global(.file-arrow) { margin-left: auto; }
+	/* "Show more" is an action, not another subtitle file: centered, bold and in the accent color
+	   with a border of its own, so it isn't mistaken for the captions above it. */
+	.show-more-subs {
+		justify-content: center;
+		gap: 6px;
+		width: calc(100% - 24px);
+		margin: 8px 12px 4px;
+		padding: 7px 12px;
+		border: 1px solid color-mix(in srgb, var(--accent, #e994c2) 55%, transparent);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--accent, #e994c2) 14%, transparent);
+		color: var(--accent, #e994c2);
+		font-size: 0.8rem;
+		font-weight: 700;
+		letter-spacing: 0.01em;
+	}
+	.show-more-subs:hover,
+	.show-more-subs:focus-visible {
+		background: color-mix(in srgb, var(--accent, #e994c2) 24%, transparent);
+		border-color: var(--accent, #e994c2);
+		color: var(--accent, #e994c2);
+	}
 	.language-option { padding-left: 28px; }
 	:global(.file-arrow.open) { transform: rotate(180deg); }
 	.popup-files.popup-files { position: absolute; top: calc(100% + 4px); left: auto; right: 0; bottom: auto; min-width: min(240px, calc(100vw - 16px)); max-width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto; z-index: 25; }
@@ -12109,6 +13210,9 @@ async function togglePiP() {
 	.popup-item { display: flex; align-items: center; gap: 8px; padding: 7px 16px; font-size: 0.84rem; color: rgba(255, 255, 255, 0.8); cursor: pointer; border: none; background: none; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.popup-item:hover { background: rgba(255, 255, 255, 0.08); }
 	.popup-item.active { color: var(--accent, #e994c2); }
+	.popup-item.caption-status { white-space: normal; align-items: flex-start; cursor: default; line-height: 1.35; }
+	.popup-item.caption-status:hover { background: none; }
+	.caption-warning { margin: 0; padding: 2px 16px 8px; font-size: 0.72rem; line-height: 1.35; color: rgba(255, 255, 255, 0.5); }
 	.popup-check { display: inline-flex; flex: none; }
 	.popup-sub { font-size: 0.72rem; color: rgba(255, 255, 255, 0.35); margin-left: auto; }
 	.popup-hint { font-size: 0.65rem; color: rgba(255, 255, 255, 0.3); cursor: help; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 50%; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin-left: 4px; }
@@ -12185,6 +13289,58 @@ async function togglePiP() {
 
 	.buffering-spinner { width: 48px; height: 48px; border: 4px solid rgba(255, 255, 255, 0.15); border-top-color: rgba(255, 255, 255, 0.8); border-radius: 50%; animation: spin 0.8s linear infinite; }
 
+	/* --------------------------------------------------------- feedback dialog */
+	.feedback-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 60;
+		display: grid;
+		place-items: center;
+		padding: 16px;
+		background: rgba(0, 0, 0, 0.58);
+	}
+	.feedback-box {
+		width: min(460px, 100%);
+		max-height: calc(100% - 24px);
+		overflow: auto;
+		padding: 14px 16px;
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		border-radius: 12px;
+		background: rgba(18, 18, 18, 0.98);
+		color: #fff;
+		box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+	}
+	.feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	.feedback-head strong { font-size: 1rem; }
+	.feedback-close { display: grid; place-items: center; padding: 4px; border: 0; border-radius: 6px; background: none; color: rgba(255, 255, 255, 0.65); cursor: pointer; }
+	.feedback-close:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+	.feedback-hint { margin: 8px 0 10px; font-size: 0.78rem; line-height: 1.4; color: rgba(255, 255, 255, 0.62); }
+	.feedback-text {
+		display: block;
+		width: 100%;
+		box-sizing: border-box;
+		min-height: 96px;
+		padding: 9px 10px;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 8px;
+		background: rgba(255, 255, 255, 0.06);
+		color: #fff;
+		font: inherit;
+		font-size: 0.88rem;
+		line-height: 1.4;
+		resize: vertical;
+	}
+	.feedback-text::placeholder { color: rgba(255, 255, 255, 0.35); }
+	.feedback-text:focus { outline: none; border-color: var(--accent, #e994c2); }
+	.feedback-status { margin: 8px 0 0; font-size: 0.8rem; color: rgba(255, 255, 255, 0.75); }
+	.feedback-status.bad { color: #ff8a80; }
+	.feedback-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+	.feedback-btn { padding: 7px 12px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 7px; background: rgba(255, 255, 255, 0.06); color: #fff; font: inherit; font-size: 0.82rem; cursor: pointer; }
+	.feedback-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+	.feedback-btn.primary { border-color: var(--accent, #e994c2); background: var(--accent, #e994c2); color: #1a1115; font-weight: 700; }
+	.feedback-btn.primary:hover:not(:disabled) { filter: brightness(1.05); }
+	.feedback-btn:disabled { opacity: 0.45; cursor: default; }
+
 	/* --------------------------------------------------------- responsive */
 	@media (max-width: 1000px) {
 		.player-bar { flex-wrap: wrap; gap: 6px; }
@@ -12222,6 +13378,7 @@ async function togglePiP() {
 		/* The time gets a line of its own above the buttons (the spacer breaks the line): beside them, the last ones
 		   (picture in picture, full screen) were past the screen's edge on a phone. */
 		.player-page:not(.mini) .controls { padding: 40px 8px 12px; }
+		.player-page:not(.mini) .feedback-ctrl-btn { display: none; }
 		.player-page:not(.mini) .ctrl-row { flex-wrap: wrap; justify-content: space-between; gap: 0; }
 		.player-page:not(.mini) .ctrl-row :is(.time-display, .go-live) { order: -2; }
 		.player-page:not(.mini) .ctrl-spacer { order: -1; flex: 0 0 100%; }

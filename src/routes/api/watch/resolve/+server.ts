@@ -229,7 +229,8 @@ async function filmCopies(title: string, year: string, knownId: number): Promise
  */
 const filmExtraAsks = new Map<string, Promise<FileOption[]>>();
 function filmExtras(title: string, year: string, knownId: number): Promise<FileOption[]> {
-	const key = `${title.toLowerCase()}|${year}|${knownId}`;
+	// (The key includes the debrid/addon/Nyaa setup: changing one in Settings shows at once.)
+	const key = `${title.toLowerCase()}|${year}|${knownId}|${unaskedSetup()}`;
 	const running = filmExtraAsks.get(key);
 	if (running) return running;
 	const work = filmCopies(title, year, knownId).catch(() => []).finally(() => {

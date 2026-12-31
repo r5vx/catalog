@@ -5,8 +5,20 @@
 import { sportOf, type LiveGame, type Sport } from '$lib/live';
 import { askSite, gameSite } from '../liveSite';
 
-const SITE = 'https://streamfree.top';
+// Its domain rotates; the mirror directory (strmfree.link) currently lists these, newest first.
+const SITES = ['https://strmfree.pk', 'https://streamfree.top'];
 const JSON_PLEASE = { Accept: 'application/json' };
+
+async function askAt<T>(site: string, path: string, referer = ''): Promise<T> {
+	const response = await askSite(`${site}${path}`, {
+		headers: { ...JSON_PLEASE, ...(referer ? { Referer: new URL(referer, site).href } : {}) },
+		timeout: 15_000
+	});
+	if (!response.ok) throw new Error(`answered ${response.status}`);
+	const body = (await response.json()) as T;
+	if (!body || typeof body !== 'object') throw new Error('bad JSON');
+	return body;
+}
 
 const SPORTS: Record<string, Sport> = {
 	soccer: 'soccer', basketball: 'basketball', hockey: 'hockey', combat: 'fighting', baseball: 'baseball',
@@ -20,34 +32,43 @@ export const streamFree = gameSite({
 	key: 'streamfree-schedule',
 	from: 3_000_000,
 	size: 1_000_000,
-	referrer: `${SITE}/`,
+	referrer: `${SITES[0]}/`,
 	async read(number) {
-		const answer = (await (await askSite(`${SITE}/streams`, { headers: JSON_PLEASE })).json()) as { streams?: Record<string, Event[]> };
-		const games: LiveGame[] = [];
-		for (const [category, events] of Object.entries(answer.streams ?? {})) {
-			if (!Array.isArray(events)) continue;
-			for (const { name, stream_key: key, match_timestamp, league, is_external } of events) {
-				const start = Number(match_timestamp) * 1000;
-				if (is_external || !name || !key || !(start > 0)) continue;
-				games.push({
-					id: `sf-${key}`,
-					sport: SPORTS[category] ?? sportOf(name) ?? 'other',
-					league: String(league ?? '').trim(),
-					title: name.trim(),
-					start,
-					channels: [{ id: number(key, key), name: 'StreamFree' }]
-				});
-			}
+		let last: unknown = 'no mirror answered';
+		for (const site of SITES) {
+			try {
+				const answer = await askAt<{ streams?: Record<string, Event[]> }>(site, '/streams');
+				const games: LiveGame[] = [];
+				for (const [category, events] of Object.entries(answer.streams ?? {})) {
+					if (!Array.isArray(events)) continue;
+					for (const { name, stream_key: key, match_timestamp, league, is_external } of events) {
+						const start = Number(match_timestamp) * 1000;
+						if (is_external || !name || !key || !(start > 0)) continue;
+						games.push({
+							id: `sf-${key}`,
+							sport: SPORTS[category.toLowerCase()] ?? sportOf(`${league ?? ''} ${name}`) ?? sportOf(category) ?? 'other',
+							league: String(league ?? '').trim(),
+							title: name.trim(),
+							start,
+							channels: [{ id: number(key, key), name: 'StreamFree' }]
+						});
+					}
+				}
+				if (!games.length) throw new Error('no events in the answer');
+				return { games };
+			} catch (error) { last = error; }
 		}
-		if (!games.length) throw new Error('no events in the answer');
-		return { games };
+		throw last;
 	},
 	async player(key) {
-		const answer = (await (await askSite(`${SITE}/api/v1/sources/${encodeURIComponent(key)}`, { headers: { ...JSON_PLEASE, Referer: `${SITE}/` }, timeout: 15_000 })).json()) as {
-			sources?: { url?: string; live?: boolean }[];
-		};
-		const players = (answer.sources ?? []).filter((source) => source.url);
-		const player = players.find((source) => source.live) ?? players[0];
-		return player ? new URL(player.url!, SITE).href : null;
+		for (const site of SITES) {
+			try {
+				const answer = await askAt<{ sources?: { url?: string; live?: boolean }[] }>(site, `/api/v1/sources/${encodeURIComponent(key)}`, '/');
+				const players = (answer.sources ?? []).filter((source) => source.url);
+				const player = players.find((source) => source.live) ?? players[0];
+				if (player) return new URL(player.url!, site).href;
+			} catch {}
+		}
+		return null;
 	}
 });

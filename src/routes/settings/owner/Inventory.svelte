@@ -9,7 +9,7 @@
 	 * on each source. What each source was found to have, Catalog's total (on any source), each
 	 * source's own whole list where it publishes one, any past day, and the titles themselves.
 	 */
-	type Lane = { name: string; asked: number; has: number; perHour: number | null; restingUntil: number | null; makingList: boolean; problem: string; done: boolean };
+	type Lane = { name: string; asked: number; has: number; perHour: number | null; limitedUntil?: number | null; restingUntil: number | null; makingList: boolean; problem: string; done: boolean };
 	type Status = { running: boolean; stopping: boolean; scope: 'top' | 'all'; on: string | null; note: string; error: string; detailsLeft: number | null; lanes: Lane[] };
 	type SourceCount = { source: string; has: number; asked: number | null; films: number; shows: number; listed?: number; problem: string };
 	type Report = {
@@ -39,27 +39,39 @@
 		settingsCache.inventoryReport?.day === initialDay ? (settingsCache.inventoryReport.data as Report) : null
 	);
 	let scope = $state<'top' | 'all'>(initialStatus?.scope === 'all' || initialStatus?.on === 'all' ? 'all' : 'top');
+	/** The person picked the scope while the scan is stopped; the 3 s status poll must not put the saved one back. */
+	let scopeTouched = $state(false);
 	let day = $state(initialDay);
 	let view = $state<'sources' | 'titles' | 'missing'>('sources');
 	let problem = $state('');
+	let reportAsked = 0;
+	let statusAsked = 0;
+	let reportTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async function loadStatus() {
+		const asked = ++statusAsked;
 		const answer = await fetch('/api/owner/inventory?view=status').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-		if (!answer) return;
+		if (!answer || asked !== statusAsked) return;
 		status = answer;
 		settingsCache.inventoryStatus = answer;
-		if (answer.running) scope = answer.scope;
-		else if (answer.on === 'all' || answer.on === 'top') scope = answer.on;
+		// (While stopped the server still knows the scope last picked, even before a scan starts;
+		// once the person picks one here while it's stopped, leave their pick alone.)
+		if (!scopeTouched || answer.running) scope = answer.scope === 'all' ? 'all' : 'top';
 	}
 
 	async function loadReport() {
-		const answer = await fetch(`/api/owner/inventory?view=report&day=${day}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		const asked = ++reportAsked;
+		const wantedDay = day;
+		const answer = await fetch(`/api/owner/inventory?view=report&day=${encodeURIComponent(wantedDay)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+		// (A slower answer for another day must not overwrite the day picked since.)
+		if (asked !== reportAsked) return;
 		if (answer) {
 			report = answer;
-			settingsCache.inventoryReport = { day, data: answer };
+			settingsCache.inventoryReport = { day: wantedDay, data: answer };
 			problem = '';
 			// Counting for the first time (it takes ~30 s once): look again in a few seconds.
-			if (answer.counting) setTimeout(() => void loadReport(), 4000);
+			clearTimeout(reportTimer);
+			if (answer.counting) reportTimer = setTimeout(() => { if (asked === reportAsked) void loadReport(); }, 4000);
 		} else if (!report) problem = "The inventory couldn't be read.";
 	}
 
@@ -74,7 +86,11 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ action, scope })
 		}).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-		if (answer) status = answer;
+		statusAsked++;
+		if (answer) {
+			status = answer;
+			settingsCache.inventoryStatus = answer;
+		} else void loadStatus();
 	}
 
 	/** Sources sent to be checked again (their check was fixed), by name. */
@@ -98,6 +114,9 @@
 		return () => {
 			clearInterval(fast);
 			clearInterval(slow);
+			clearTimeout(reportTimer);
+			clearTimeout(searchTimer);
+			clearTimeout(missingSearchTimer);
 		};
 	});
 
@@ -118,7 +137,7 @@
 	function eligibleLabel(source: string, asked: number | null): string {
 		const t = report?.titles;
 		if (!t) return '';
-		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'Fanyme' || source === 'Animegg' || source === 'AnimeSuge') {
+		if (source === 'HiAnime' || source === 'KickAssAnime' || source === 'AniPM' || source === 'AniDream' || source === 'Fanyme' || source === 'Animegg' || source === 'AnimeSuge') {
 			const denom = Math.max(t.eligibleAnime ?? 0, asked ?? 0);
 			return denom ? `of ${nf(denom)} anime` : '';
 		}
@@ -130,6 +149,7 @@
 		const l = lane(source.source);
 		if (status?.running && l) {
 			if (l.makingList) return 'Getting its list ready';
+			if (l.limitedUntil) return `Rate limited, trying again at ${clock(l.limitedUntil)}`;
 			if (l.restingUntil) return `Not answering, trying again at ${clock(l.restingUntil)}`;
 			if (l.done) return 'Up to date';
 			return l.perHour ? `${nf(l.perHour)} an hour` : l.asked > 0 ? `Checking (${nf(l.asked)})` : 'Checking';
@@ -141,7 +161,9 @@
 		if (status.stopping) return 'Stopping…';
 		if (status.note) return status.note;
 		const details = lane('details');
-		return details?.perHour ? `About ${nf(details.perHour)} titles an hour` : 'Starting';
+		if (details?.perHour) return `About ${nf(details.perHour)} titles an hour`;
+		if (details?.done) return 'Checking the sources';
+		return details?.asked ? `${nf(details.asked)} titles looked up so far` : 'Starting';
 	});
 
 	/* ------------------------------------------------------------ titles */
@@ -261,7 +283,10 @@
 					value={scope}
 					disabled={status?.running}
 					options={[{ value: 'top', label: '200,000 most popular' }, { value: 'all', label: 'Every TMDB title' }]}
-					onchange={(next) => (scope = next as typeof scope)}
+					onchange={(next) => {
+						scope = next as typeof scope;
+						scopeTouched = true;
+					}}
 				/>
 				{#if status?.running}
 					<button type="button" class="btn" onclick={() => act('stop')} disabled={status.stopping}>Stop</button>
@@ -357,7 +382,7 @@
 			<h3>Live TV, replays &amp; Manga &amp; Webtoons</h3>
 			<ul class="plain">
 				{#if mangaTotal}
-					<li>Manga &amp; Webtoons: <strong>{nf(mangaTotal)}</strong> ({nf(mangaOnly)} manga · {nf(webtoonOnly)} webtoons &amp; manhua · via Weeb Central, Atsumaru, MangaDot, Toonkotsu{#if atsuTitles}&nbsp;· Atsumaru index: {nf(atsuTitles)}{/if})</li>
+					<li>Manga &amp; Webtoons: <strong>{nf(mangaTotal)}</strong> ({nf(mangaOnly)} manga · {nf(webtoonOnly)} webtoons &amp; manhua · via Weeb Central, Atsumaru, MangaDot, Toonkotsu, MangaDex{#if atsuTitles}&nbsp;· Atsumaru index: {nf(atsuTitles)}{/if})</li>
 				{/if}
 				{#each report?.extras ?? [] as extra (extra.source)}<li>{extra.source}s: <strong>{nf(extra.count)}</strong></li>{/each}
 			</ul>
@@ -447,8 +472,9 @@
 			{#if missingLoading}
 				Looking…
 			{:else}
-				{nf(missingTotal)} missing in the top {nf(missingRank)}{missingTotal > 100 ? `, ${nf(missingOffset + 1)}–${nf(Math.min(missingOffset + 100, missingTotal))} shown` : ''}
+				{nf(missingTotal)} missing in the top {nf(missingRank)}{missingTotal > 100 ? `, ${nf(missingOffset + 1)}-${nf(Math.min(missingOffset + 100, missingTotal))} shown` : ''}
 				{missingChecked === 'major' ? ' (checked on Showbox, 7Movies, Movy, Vidfast and Vixsrc)' : ' (includes titles slower sources have not reached yet)'}
+				{#if !isToday}<span class="faint"> (as things stand now, not on {day})</span>{/if}
 			{/if}
 		</p>
 		{#if missingRows.length}

@@ -48,8 +48,12 @@ for (const [base, name] of [[A, 'Ann'], [B, 'Ben']]) {
 }
 const link = (await ask(A, '/api/online/c/link/code', 'POST', {})).data?.code;
 check("A2 joins as Ann", (await ask(A2, '/api/online', 'POST', { action: 'connect', link })).status === 200);
+const benId = (await ask(B, '/api/online/c/friends')).data?.me?.id;
 const code = (await ask(A, '/api/online/c/friends/code', 'POST', {})).data?.code;
-check('Ben adds Ann', (await ask(B, '/api/online/c/friends/add', 'POST', { code })).status === 200);
+check('Ben asks Ann', (await ask(B, '/api/online/c/friends/add', 'POST', { code })).status === 200);
+check("Ann sees Ben's request", (await ask(A, '/api/online/c/friends')).data?.requests?.some((r) => r.id === benId));
+await ask(A, '/api/online/c/friends/answer', 'POST', { from: benId, yes: true });
+check('Ann and Ben are friends', Boolean((await ask(A, '/api/online/c/friends')).data?.friends?.find((f) => f.id === benId)));
 const ann = (await ask(A, '/api/online/c/friends')).data.me.id;
 
 // Making one, and what can't be.
@@ -97,7 +101,10 @@ const cat = async (path, method = 'GET', body) => {
 	return { status: r.status, data: await r.json().catch(() => null) };
 };
 const more = (await ask(A, '/api/online/c/friends/code', 'POST', {})).data?.code;
-check('Cat adds Ann', (await cat('/v1/friends/add', 'POST', { code: more })).status === 200);
+check('Cat asks Ann', (await cat('/v1/friends/add', 'POST', { code: more })).status === 200);
+const catRequest = (await ask(A, '/api/online/c/friends')).data?.requests?.find((r) => r.name === 'Cat');
+check("Ann sees Cat's request", Boolean(catRequest));
+await ask(A, '/api/online/c/friends/answer', 'POST', { from: catRequest?.id, yes: true });
 const gift = (await ask(A, '/api/lists', 'POST', { name: 'For Ben', title: film(603, 'The Matrix', '1999') })).data;
 const giftAt = `/api/lists/${gift.id}`;
 const who = (await ask(A, `${giftAt}/send`)).data;
@@ -117,7 +124,7 @@ const went = await ask(A, `${giftAt}/send`, 'POST', { to: [ben], note: 'Start he
 check('sent', went.status === 200 && went.data.sent[0] === ben, JSON.stringify(went));
 const live = (await fetch(`${B}/api/diagnostics`).then((r) => r.json())).onlinePush;
 const news = await until(async () => line.heard.find((e) => e.name === 'notice'), Boolean, 4000);
-if (live?.serverHasBells) check('Ben hears at once', Boolean(news));
+if (live?.live) check('Ben hears at once', Boolean(news));
 console.log(news ? `     (heard ${news.at - sentAt} ms after sending)` : `     (no live news with this meeting point: ${JSON.stringify(live)})`);
 line.stop();
 const card = (await cards())?.items?.[0];

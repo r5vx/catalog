@@ -1,7 +1,8 @@
 import { json, error } from '@sveltejs/kit';
 import { addProfile, updateProfile, deleteProfile, listProfiles, profileExists } from '$lib/server/db/queries';
 import { PROFILE_COLORS } from '$lib/constants';
-import { MAIN_PROFILE, TV_REMEMBER_COOKIE } from '$lib/server/profile';
+import { MAIN_PROFILE, NO_PROFILE, TV_REMEMBER_COOKIE, currentProfile } from '$lib/server/profile';
+import { withdrawLists } from '$lib/server/listsOnline';
 import type { RequestHandler } from './$types';
 
 /**
@@ -17,6 +18,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const body = await request.json().catch(() => ({}));
 	const id = Number(body.id);
 	const name = String(body.name ?? '').trim().slice(0, 20);
+	// A device that hasn't picked a profile may choose (or add someone to choose), never edit/delete.
+	const action = String(body.action ?? '');
+	if (currentProfile() === NO_PROFILE && !['choose', 'remember', 'add'].includes(action)) error(403, 'Pick who is watching first.');
 
 	// "Remember this profile on this TV" (owner, 2026-11-23): kept in this TV's own cookie, so each
 	// TV in the house decides for itself.
@@ -61,6 +65,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (body.action === 'delete') {
 		if (id === MAIN_PROFILE || !profileExists(id)) error(400, "That profile can't be deleted.");
 		deleteProfile(id);
+		// Their shared lists came from this computer's house account: take them off the server too.
+		void withdrawLists(id).catch(() => {});
 		if (cookies.get('catalog_profile') === String(id)) cookies.delete('catalog_profile', { path: '/', secure: false });
 		return json({ ok: true });
 	}

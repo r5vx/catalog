@@ -1,12 +1,13 @@
 import { error, json } from '@sveltejs/kit';
-import { forgetLiveWatched, noteLiveWatched, noteReplayWatched } from '$lib/server/db/queries';
+import { forgetLiveWatched, noteLiveWatched, noteReplayWatched, type LiveContinueGame } from '$lib/server/db/queries';
 import { noteChannelPlayed } from '$lib/server/liveChannelPicks';
 import { findReplay } from '$lib/server/replayAnswer';
 import type { RequestHandler } from './$types';
 
 /**
  * Something on Live TV started playing:
- * - a channel ({ id, name }): first in Recently watched;
+ * - a channel ({ id, name, game? }): first in Recently watched, and in Continue Watching as a
+ *   live card (the game when it's for one, so reopening it offers that game's channels again);
  * - a channel's verdict ({ id, name, ok, league, sport }; ok true: it played a minute, false: it
  *   wouldn't play, or was left within a minute), counted toward one-click channels (liveChannelPicks.ts);
  * - a replay ({ replay, title, poster, sport }): first in Recently watched, and its place shows in
@@ -30,6 +31,12 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!Number.isInteger(body?.id) || body.id <= 0) return error(400, 'Which channel?');
 	const channel = { id: Number(body.id), name: String(body.name || `Channel ${body.id}`) };
 	if (typeof body.ok === 'boolean') noteChannelPlayed(String(body.league ?? ''), String(body.sport ?? ''), channel, body.ok);
-	else noteLiveWatched(channel.id, channel.name);
+	else {
+		const given = body.game && typeof body.game === 'object' ? (body.game as Partial<LiveContinueGame>) : null;
+		const game = given && typeof given.id === 'string' && given.id && typeof given.title === 'string' && given.title && Array.isArray(given.channels)
+			? (given as LiveContinueGame)
+			: null;
+		noteLiveWatched(channel.id, channel.name, game);
+	}
 	return json({ ok: true });
 };

@@ -506,6 +506,7 @@ export async function aniwaveFilm(title: string, year: string): Promise<FileOpti
  * Null when AniList doesn't know it as an anime film or HiAnime doesn't have episode 1.
  */
 export async function hianimeFilm(title: string, year: string): Promise<FileOption[] | null> {
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return null;
 	const entry = await fetchAnimeFilm(title, year).catch(() => null);
 	if (!entry) return null;
 	const mal = entry.id;
@@ -586,7 +587,8 @@ function animeCopies(
 	// Only use a known translated title when it matches a season of this series.
 	const base = label.replace(/ (specials?|ova|oad)$/, '');
 	if (base !== label) {
-		const alias = getOrderCache('anilist-romaji|' + base)?.value;
+		const rawBase = (entry.label ?? '').replace(/ (specials?|ova|oad)$/i, '').toLowerCase();
+		const alias = getOrderCache('anilist-romaji|' + rawBase)?.value ?? getOrderCache('anilist-romaji|' + base)?.value;
 		if (typeof alias === 'string' && show.seasons.some(s => normalizeTitle(s.name) === normalizeTitle(alias))) {
 			label = normalizeTitle(alias) + label.slice(base.length);
 		}
@@ -811,10 +813,12 @@ export async function hianimeFiles(
 		for (const { spot } of spots) if (spot) wanted.set(spot.malId, Math.max(wanted.get(spot.malId) ?? 0, spot.episode));
 		const upTo = async (mal: number, kind: 'sub' | 'dub') =>
 			(await hianimeHas(mal, kind)) ? await hianimeEpisodeCount(mal, kind, wanted.get(mal) ?? 1) : 0;
-		const has = new Map(await Promise.all([...wanted.keys()].map(async (mal) => {
+		const has = new Map<number, { sub: number; dub: number }>();
+		// Bounded fan-out: each count does several HiAnime requests.
+		await inTurns([...wanted.keys()], 4, async (mal) => {
 			const [sub, dub] = await Promise.all([upTo(mal, 'sub'), upTo(mal, 'dub')]);
-			return [mal, { sub, dub }] as const;
-		})));
+			has.set(mal, { sub, dub });
+		});
 		for (const { e, spot } of spots) {
 			if (!spot) continue;
 			const count = has.get(spot.malId) ?? { sub: 0, dub: 0 };
@@ -1083,7 +1087,7 @@ export async function anidreamFiles(show: TmdbShow, title: string, wait: number,
 		const placed = await placeAnidream(show, title);
 		await inTurns(placed, 5, async (p) => {
 			let episodes;
-			try { episodes = await anidreamEpisodes(p.id); } catch { return; }
+			try { episodes = await anidreamEpisodes(p.id); } catch { noteNoAnswer('AniDream'); return; }
 			const nums = new Set(episodes.filter((ep) => Number.isInteger(ep.number) && ep.number >= 0 && (ep.has_sub || ep.has_dub)).map((ep) => ep.number));
 			for (const ep of episodes) {
 				if (!Number.isInteger(ep.number) || ep.number < 0 || !(ep.has_sub || ep.has_dub)) continue;
@@ -1102,18 +1106,23 @@ export async function anidreamFilm(title: string, year: string, knownAnime = fal
 		if (!anime) return null;
 	}
 	const romaji = await fetchRomajiTitle(title).catch(() => null);
-	const entries = [...await searchAnidream(title), ...(romaji && normalizeTitle(romaji) !== normalizeTitle(title) ? await searchAnidream(romaji) : [])];
-	const wanted = new Set([title, romaji ?? ''].map(normalizeTitle).filter(Boolean));
-	const matches = [...new Map(entries.map((entry) => [entry.id, entry])).values()].filter((entry) =>
-		extraType.test((entry.format ?? '').trim()) &&
-		(!year || !anidreamDate(entry) || anidreamDate(entry)!.slice(0, 4) === year.slice(0, 4)) &&
-		anidreamLabels(entry).some((name) => wanted.has(normalizeTitle(name)))
-	);
-	if (matches.length !== 1) return null;
-	const eps = await anidreamEpisodes(matches[0].id);
-	if (eps.length !== 1) return null;
-	const ep = eps[0];
-	return anidreamCopies(matches[0].id, ep.number, { sub: Boolean(ep.has_sub), dub: Boolean(ep.has_dub) });
+	try {
+		const entries = [...await searchAnidream(title), ...(romaji && normalizeTitle(romaji) !== normalizeTitle(title) ? await searchAnidream(romaji) : [])];
+		const wanted = new Set([title, romaji ?? ''].map(normalizeTitle).filter(Boolean));
+		const matches = [...new Map(entries.map((entry) => [entry.id, entry])).values()].filter((entry) =>
+			extraType.test((entry.format ?? '').trim()) &&
+			(!year || !anidreamDate(entry) || anidreamDate(entry)!.slice(0, 4) === year.slice(0, 4)) &&
+			anidreamLabels(entry).some((name) => wanted.has(normalizeTitle(name)))
+		);
+		if (matches.length !== 1) return null;
+		const eps = await anidreamEpisodes(matches[0].id);
+		if (eps.length !== 1) return null;
+		const ep = eps[0];
+		return anidreamCopies(matches[0].id, ep.number, { sub: Boolean(ep.has_sub), dub: Boolean(ep.has_dub) });
+	} catch {
+		noteNoAnswer('AniDream');
+		return null;
+	}
 }
 
 /* ------------------------------------------------ Fanyme */

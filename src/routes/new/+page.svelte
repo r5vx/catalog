@@ -237,7 +237,7 @@
 	{#if cards.length && !hiddenHome.includes('continue')}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<section class="block" oncontextmenu={(e) => sectionMenu(e, 'continue')}><h2>Continue watching</h2><div class="continue-list">
-			{#each cards as item (`${item.title}:${item.type}`)}
+			{#each cards as item (`${item.type}:${item.liveKey ?? item.title}`)}
 				{@const href = withBack(resumeHref(item), '/new')}
 				{@const menuFor = (e: MouseEvent) => cardMenu(e, watching.menu(item, href))}
 				<div class="has-more" oncontextmenu={menuFor}><ContinueCard {item} {href} /><MoreButton onopen={menuFor} /></div>

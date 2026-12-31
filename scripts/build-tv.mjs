@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, rmSync, readdirSync, copyFileSync, writeFileSync
 import { deflateSync, crc32 } from 'node:zlib';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ANDROID_BUILD_FILE, androidSourceHash, fileSha256 } from './android-sources.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = join(root, 'android');
@@ -182,5 +183,12 @@ run(join(buildTools, 'apksigner.bat'), [
 run(join(buildTools, 'apksigner.bat'), ['verify', apk]);
 
 copyFileSync(apk, join(root, 'static', 'catalog-tv.apk'));
+const manifestText = readFileSync(join(app, 'AndroidManifest.xml'), 'utf8');
+const versionCode = Number(/android:versionCode="(\d+)"/.exec(manifestText)?.[1] ?? 0);
+writeFileSync(
+	join(app, ANDROID_BUILD_FILE),
+	JSON.stringify({ source: androidSourceHash(root), versionCode, apkSha256: fileSha256(join(root, 'static', 'catalog-tv.apk')), builtAt: new Date().toISOString() }, null, '\t') + '\n',
+	'utf8'
+);
 rmSync(work, { recursive: true, force: true });
 console.log(`\nDone: ${apk} (${Math.round(readFileSync(apk).length / 1024)} KB), also at static/catalog-tv.apk`);

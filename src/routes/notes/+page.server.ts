@@ -4,7 +4,7 @@ import { libraryHeaderData } from '$lib/server/libraryHeader';
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad, Actions } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
 	eraseExpiredNotes();
 	const settings = readSettings();
 	const sort = (settings.notesSort ?? 'updated') as NotesSort | 'manual';
@@ -22,7 +22,7 @@ export const load: PageServerLoad = async () => {
 		notes.sort((a, b) => Number(b.pinned) - Number(a.pinned) || (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1));
 	}
 	return {
-		...libraryHeaderData(),
+		...libraryHeaderData(locals.notesAllowed),
 		notes,
 		sort,
 		manualOrder,

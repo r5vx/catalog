@@ -109,8 +109,10 @@ export function nameMentions(language: Language, fileName: string | null | undef
 export type LanguagePrefs = {
 	/** The words on screen. */
 	app: LanguageCode;
-	/** Legacy manual dub choice, kept so old saved prefs still parse. Audio now follows `app` (English next). */
+	/** Legacy manual dub choice, kept so old saved prefs still parse. */
 	dub: LanguageCode | '';
+	/** Audio language wanted first; '' = follow the app language. */
+	audio: LanguageCode | '';
 	/** Subtitles in this language come first; '' = follow the app language. */
 	subtitles: LanguageCode | '';
 	/** When there are none in that language, English ones instead. */
@@ -128,6 +130,7 @@ export type LanguagePrefs = {
 export const DEFAULT_PREFS: LanguagePrefs = {
 	app: 'en',
 	dub: '',
+	audio: '',
 	subtitles: '',
 	subtitlesEnglishToo: true,
 	subtitlesWhenForeign: false,
@@ -143,6 +146,7 @@ export function readPrefs(raw: unknown): LanguagePrefs {
 	return {
 		app: (code(kept.app, false) as LanguageCode) ?? DEFAULT_PREFS.app,
 		dub: (code(kept.dub, true) as LanguageCode | '') ?? DEFAULT_PREFS.dub,
+		audio: (code(kept.audio, true) as LanguageCode | '') ?? DEFAULT_PREFS.audio,
 		subtitles: (code(kept.subtitles, true) as LanguageCode | '') ?? DEFAULT_PREFS.subtitles,
 		subtitlesEnglishToo: typeof kept.subtitlesEnglishToo === 'boolean' ? kept.subtitlesEnglishToo : DEFAULT_PREFS.subtitlesEnglishToo,
 		subtitlesWhenForeign: typeof kept.subtitlesWhenForeign === 'boolean' ? kept.subtitlesWhenForeign : DEFAULT_PREFS.subtitlesWhenForeign,
@@ -150,6 +154,20 @@ export function readPrefs(raw: unknown): LanguagePrefs {
 		dates: typeof kept.dates === 'boolean' ? kept.dates : DEFAULT_PREFS.dates,
 		rtlLayout: typeof kept.rtlLayout === 'boolean' ? kept.rtlLayout : DEFAULT_PREFS.rtlLayout
 	};
+}
+
+/**
+ * Any spoken language's short code, from its name, one of Catalog's names or an alias ("Polish" → "pl",
+ * "Japanese" → "ja"). Empty when nothing says. Unlike `languageFromLabel`, not limited to Catalog's 12.
+ */
+export function languageCodeOf(label: string | null | undefined): string {
+	const own = languageFromLabel(label);
+	if (own) return own.code;
+	const text = (label ?? '').trim();
+	if (!text) return '';
+	if (/^[a-z]{2,3}$/i.test(text)) return text.toLowerCase();
+	const name = languageNameOf(text);
+	return name ? (codeOfName(name) ?? '') : '';
 }
 
 /** The subtitle language in effect: the one picked, else the app language. */

@@ -2,6 +2,7 @@ import { expandedSeriesName, releaseParts } from '../release';
 import type { ShowStart } from '../episodeList.svelte';
 import type { Place } from '../progress';
 import { tmdbGet } from './metadata/tmdb';
+import { fetchDetails } from './metadata/details';
 import { tmdbShow } from './combinedEpisodes';
 import { catalogSeason, tmdbSeasonOf } from './episodeOrder';
 import { getOrderCache, saveOrderCache } from './db/queries';
@@ -43,7 +44,7 @@ const catalogSeasons = (showId: number, seasons: TvSeason[]) => seasons.flatMap(
  * The show on TMDB and its seasons, Specials (OVAs, films, extras) last. For a TMDB title its id;
  * for anime, by name. (Specials were left out: they could only be had from the player, 2026-11-15.)
  */
-export async function showSeasons(source: string, id: string, title: string): Promise<{ showId: number; seasons: TvSeason[] } | null> {
+export async function showSeasons(source: string, id: string, title: string, year?: number | string | null): Promise<{ showId: number; seasons: TvSeason[] } | null> {
 	if (source === 'tmdb') {
 		const showId = Number(id.replace(/^tv:/, ''));
 		if (!id.startsWith('tv:') || !showId) return null;
@@ -58,7 +59,14 @@ export async function showSeasons(source: string, id: string, title: string): Pr
 		}
 		return { showId, seasons: catalogSeasons(showId, seasons) };
 	}
-	const show = await tmdbShow(title, '').catch(() => null);
+	// AniList's id and year tell two same-named shows apart (Hunter x Hunter 1999 and 2011): without
+	// the year the name alone found the remake's TMDB show. Ask AniList when the caller had none.
+	let wantedYear = year === null || year === undefined ? '' : String(year).trim();
+	if (!wantedYear && source === 'anilist') {
+		const details = await fetchDetails('anilist', id.replace(/^anilist:/, '')).catch(() => null);
+		if (details?.year) wantedYear = String(details.year);
+	}
+	const show = await tmdbShow(title, wantedYear).catch(() => null);
 	if (!show) return null;
 	return {
 		showId: show.id,

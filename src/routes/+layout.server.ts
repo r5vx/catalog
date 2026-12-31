@@ -2,7 +2,7 @@ import { readLook } from '$lib/look';
 import { readSettings } from '$lib/server/settings';
 import { listCategories, countsByCategory, sharedCatalogCount, listProfiles } from '$lib/server/db/queries';
 import { hiddenCategoryIds, visibleCategories, visibleCounts } from '$lib/server/contentVisibility';
-import { currentProfile, MAIN_PROFILE, onThisComputer } from '$lib/server/profile';
+import { currentProfile, MAIN_PROFILE, NO_PROFILE, onThisComputer } from '$lib/server/profile';
 import { discordAvailable, discordPreference } from '$lib/server/discordPresence';
 import { countNotes } from '$lib/server/db/notes';
 import { mangaReadingCount } from '$lib/server/mangaProgress';
@@ -33,7 +33,7 @@ function whoIsWatching(local: boolean) {
 }
 
 /** The accent colour and the sort list are wanted app-wide, so they load once. */
-export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies, url }) => {
+export const load: LayoutServerLoad = async ({ request, getClientAddress, cookies, url, locals }) => {
 	// TV preview can select a different profile on the same device.
 	void url.pathname;
 	const local = onThisComputer({ request, getClientAddress });
@@ -56,11 +56,15 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 
 	// The sidebar's tabs and their counts, as the library's own tabs have them.
 	const sideNav = settings.sideNav !== '0';
-	const notesAllowed = currentProfile() === MAIN_PROFILE;
 	const allCategories = listCategories();
 	const sideCategories = visibleCategories(allCategories, hideAnime);
 	const hiddenIds = hiddenCategoryIds(allCategories, hideAnime);
 	const countByCategory = visibleCounts(countsByCategory(), hiddenIds);
+	const profile = currentProfile();
+	const hasProfile = profile !== NO_PROFILE;
+	// Notes are the owner's on the computer, or on a device that explicitly picked the owner.
+	const cookieProfile = cookies.get('catalog_profile') ?? '';
+	const notesAllowed = locals.notesAllowed ?? (local || (/^\d+$/.test(cookieProfile) && Number(cookieProfile) === MAIN_PROFILE));
 	const sideTabs = sideNav
 		? {
 				categories: sideCategories,
@@ -69,14 +73,15 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 				noteCount: notesAllowed ? countNotes() : 0,
 				mangaCount: hideManga ? 0 : mangaReadingCount(),
 				// Shared catalogs and online friends together: the people on the Friends tab.
-				friendCount: sharedCatalogCount() + (onlineConnected() ? (friendCountOf(currentProfile()) ?? 0) : 0)
+				friendCount: sharedCatalogCount() + (onlineConnected() && hasProfile ? (friendCountOf(profile) ?? 0) : 0)
 			}
 		: null;
 
 	// Online: who you are there, for the My profile button (id '' until the server has said).
+	// (A device still picking a profile has no online identity: never send -1 to the Worker.)
 	const online = onlineConnected();
-	if (online) warmMe(currentProfile());
-	const onlineMe = online ? (keptMe(currentProfile()) ?? { id: '', name: '', avatar: 0 }) : null;
+	if (online && hasProfile) warmMe(profile);
+	const onlineMe = online && hasProfile ? (keptMe(profile) ?? { id: '', name: '', avatar: 0 }) : null;
 
 	return {
 		// The profile's language (Settings → Language): the root layout translates the page with it.
@@ -87,7 +92,7 @@ export const load: LayoutServerLoad = async ({ request, getClientAddress, cookie
 		discordPresence: !cookies.get('catalog_tv_preview') && discordAvailable(request, getClientAddress) ? discordPreference() : null,
 		onlineMe,
 		// The status beside My profile (online, away, dnd, invisible).
-		onlineStatus: online ? statusOf(currentProfile()) : 'online',
+		onlineStatus: online && hasProfile ? statusOf(profile) : 'online',
 		sideTabs,
 		notesAllowed,
 		// No TMDB key: a banner says so (src/lib/TmdbBanner.svelte), as most pages need one.

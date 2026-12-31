@@ -31,6 +31,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './db';
 import { listProfiles, profileExists } from './db/queries';
+import { MAIN_PROFILE, NO_PROFILE } from './profile';
 import { pinIsSet, sessionToken } from './settings';
 import pageScript from './youtubePhonePage.js?raw';
 import adsScript from '../../../android/assets/youtube-tv.js?raw';
@@ -135,17 +136,24 @@ export const youtubePhoneAccounts = () =>
 
 /** Signs someone in (Google's page opens in the computer's own Edge) or out, for their phones. */
 export function youtubePhoneAccount(profile: number, action: 'signin' | 'signout') {
-	if (busy.has(profile) || typeof process.send !== 'function') return;
+	if (profile === NO_PROFILE || busy.has(profile) || typeof process.send !== 'function') return;
 	busy.set(profile, action);
 	lastResult.delete(profile);
 	process.send({ type: action === 'signin' ? 'youtube-signin' : 'youtube-signout', profile });
 }
 
-/** The profile a phone's request is for (its Catalog cookie), the owner's when it has none. */
+/**
+ * The profile a phone's request is for (its Catalog cookie): the owner's when a one-person
+ * library has no cookie yet, otherwise a guest (NO_PROFILE) so a missing or deleted pick never
+ * shows the owner's YouTube account.
+ */
 function profileOf(req: http.IncomingMessage): number {
-	const value = String(req.headers.cookie ?? '').match(/(?:^|;\s*)catalog_profile=(\d+)/)?.[1];
-	const id = value === undefined ? 0 : Number(value);
-	return Number.isInteger(id) && profileExists(id) ? id : 0;
+	const raw = String(req.headers.cookie ?? '').match(/(?:^|;\s*)catalog_profile=([^;]*)/)?.[1];
+	if (raw !== undefined) {
+		const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
+		return Number.isInteger(id) && profileExists(id) ? id : NO_PROFILE;
+	}
+	return listProfiles().length > 1 ? NO_PROFILE : MAIN_PROFILE;
 }
 
 function takeComputerCookies(profile: number, list: { name: string; value: string; domain?: string }[]) {
@@ -294,6 +302,10 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 	// Signing in on the computer for this phone's person, asked from the note below.
 	if (req.method === 'POST' && path === '/__catalog/signin') {
+		if (profile === NO_PROFILE) {
+			res.writeHead(303, { location: `${catalog}/profiles?next=${encodeURIComponent('/youtube')}` });
+			return res.end();
+		}
 		if (!signedIn(profile)) youtubePhoneAccount(profile, 'signin');
 		res.writeHead(303, { location: '/__catalog/signing-in' });
 		return res.end();

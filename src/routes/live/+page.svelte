@@ -69,7 +69,13 @@
 	let league = $state('');
 	/** A country picked this visit ('' too: every country); until then Where to watch's. */
 	let countryPicked = $state<string | null>(null);
-	const country = $derived(countryPicked ?? guide?.homeCountry ?? '');
+	// A country with no channels in the guide (Where to watch's, or one picked before the list
+	// changed) falls back to every country instead of an empty Channels tab.
+	const country = $derived.by(() => {
+		const wanted = countryPicked ?? guide?.homeCountry ?? '';
+		if (!wanted) return '';
+		return (guide?.channels ?? []).some((c) => c.country === wanted) ? wanted : '';
+	});
 	let search = $state('');
 	const searched = $derived(search.trim());
 	/** Games showing all their channels, and lists showing everything. */
@@ -176,7 +182,7 @@
 	const playedRank = ({ tried }: Shown) => (tried ? (tried.ok ? 0 : 2) : 1);
 	const channels = $derived(
 		channelsFound
-			.filter((c) => (sport === 'all' || c.sports.includes(sport)) && (!country || searched || c.country === country))
+			.filter((c) => (searched || sport === 'all' || c.sports.includes(sport)) && (!country || searched || c.country === country))
 			.sort(
 				(a, b) =>
 					playedRank(a) - playedRank(b) ||
@@ -714,7 +720,7 @@
 					</section>
 				{:else}
 					<p class="faint">{searched ? 'Nothing called that.' : waiting ? 'Loading the schedule…' : 'Nothing on the schedule right now.'}</p>
-					{#if !searched}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See replays</button>{/if}
+					<button type="button" class="btn" onclick={() => (tab = 'replays')}>See replays</button>
 				{/each}
 			{:else}
 				{#if leagues.length > 1}
@@ -742,7 +748,7 @@
 					</section>
 				{:else}
 					<p class="faint">{searched ? 'Nothing called that.' : waiting ? 'Loading the schedule…' : 'Nothing on the schedule right now.'}</p>
-					{#if !searched}<button type="button" class="btn" onclick={() => (tab = 'replays')}>See {sportInSentence(sport)} replays</button>{/if}
+					<button type="button" class="btn" onclick={() => (tab = 'replays')}>See {sportInSentence(sport)} replays</button>
 				{/each}
 			{/if}
 		{:else}

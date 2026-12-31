@@ -29,6 +29,8 @@
 	let picked = $state<string[]>([]);
 	let note = $state('');
 	let sending = $state(false);
+	/** The friend whose "Take back" is still on its way. */
+	let taking = $state<string | null>(null);
 	let said = $state('');
 	let problem = $state('');
 	let box = $state<HTMLElement | null>(null);
@@ -80,8 +82,11 @@
 	}
 
 	async function takeBack(friend: Friend) {
+		if (taking) return;
 		said = problem = '';
+		taking = friend.id;
 		const { ok, answer } = await call('DELETE', { friend: friend.id });
+		taking = null;
 		if (ok) friends = (friends ?? []).map((f) => (f.id === friend.id ? { ...f, sentAt: null } : f));
 		else problem = answer?.error ?? FAILED;
 	}
@@ -154,7 +159,7 @@
 						</button>
 						{#if friend.sentAt}
 							<span class="send-has">Has it</span>
-							<button type="button" class="send-back" onclick={() => takeBack(friend)}>Take back</button>
+							<button type="button" class="send-back" disabled={taking !== null} onclick={() => takeBack(friend)}>Take back</button>
 						{/if}
 					</li>
 				{/each}

@@ -43,8 +43,8 @@ async function fromTmdb(showId: number, season: number): Promise<RatedEpisode[]>
 	}));
 }
 
-export async function episodeRatings(source: string, id: string, title: string): Promise<EpisodeRatings | null> {
-	const show = await showSeasons(source, id, title).catch(() => null);
+export async function episodeRatings(source: string, id: string, title: string, year?: number | string | null): Promise<EpisodeRatings | null> {
+	const show = await showSeasons(source, id, title, year).catch(() => null);
 	if (!show?.seasons.length) return null;
 	const cacheKey = `episode-ratings2|${show.showId}`;
 	const kept = getOrderCache(cacheKey);

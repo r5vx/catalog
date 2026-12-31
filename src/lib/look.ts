@@ -114,6 +114,27 @@ export function readLook(saved: string | undefined): Look {
 	};
 }
 
+/**
+ * A look from a parsed value (a friend's shared appLook.look, or session storage): every part
+ * checked, anything unknown is the usual, and custom fonts are never taken from someone else.
+ * Null when the value isn't an object at all.
+ */
+export function lookFrom(value: unknown): Look | null {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	const parsed = value as Record<string, unknown>;
+	const font = (raw: unknown) => (FONTS.some((f) => f.value === raw) ? (raw as string) : '');
+	return {
+		heading: font(parsed.heading),
+		body: font(parsed.body),
+		text: TEXT_SIZES.some((s) => s.value === parsed.text) ? (parsed.text as number) : 100,
+		corners: CORNERS.some((c) => c.value === parsed.corners) ? (parsed.corners as string) : '',
+		badges: parsed.badges === 'pill' ? 'pill' : 'square',
+		posters: POSTER_SIZES.some((s) => s.value === parsed.posters) ? (parsed.posters as number) : 100,
+		motion: parsed.motion === 'reduced' ? 'reduced' : 'full',
+		customFonts: []
+	};
+}
+
 /** CSS custom properties for <html>'s style ('' when everything is the usual). */
 export function lookCss(look: Look): string {
 	const parts: string[] = [];

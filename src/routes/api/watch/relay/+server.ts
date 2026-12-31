@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { isAniwaveVideo, VIDEO_HEADERS } from '$lib/server/sources/aniwave';
-import { isVidriftVideo, playsDirect, VIDRIFT_HEADERS } from '$lib/server/sources/vidrift';
+import { isVidriftVideo, playsDirect, RIGEL_HEADERS, VIDRIFT_HEADERS } from '$lib/server/sources/vidrift';
 import { addonHeadersFor, liveHeadersFor, trustAddonHost, trustLiveHost, trustVideoHost, trustedVideoHost } from '$lib/server/relayHosts';
 import { fetchSteadily, piecePart, splitLongPieces, videoRefusalStatus } from '$lib/server/relayPieces';
 import { TUBI_HEADERS } from '$lib/server/sources/tubi';
@@ -81,7 +81,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	// JPEG prefix length (to cut the picture off its pieces). Both are carried on nested relay links.
 	const flixKey = kind === 'flixcloud' ? (url.searchParams.get('fk') ?? '') : '';
 	const askWith: Record<string, string> =
-		kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? hydrahdHeadersFor(target) : kind === 'tubi' ? TUBI_HEADERS : kind === 'animegg' ? ANIMEGG_HEADERS : kind === 'flixcloud' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' } : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders(target) : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
+		kind === 'archive' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://archive.org/' } : kind === 'vidrift' ? VIDRIFT_HEADERS : kind === 'rigel' ? RIGEL_HEADERS : kind === 'movy' ? MOVY_HEADERS : kind === 'hianime' ? HIANIME_HEADERS : kind === 'vidfast' ? VIDFAST_HEADERS : kind === 'rive' ? RIVE_HEADERS : kind === 'vixsrc' ? VIXSRC_HEADERS : kind === 'hydrahd' ? hydrahdHeadersFor(target) : kind === 'tubi' ? TUBI_HEADERS : kind === 'animegg' ? ANIMEGG_HEADERS : kind === 'flixcloud' ? { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', Referer: 'https://flixcloud.cc/', Origin: 'https://flixcloud.cc' } : kind === 'nfb' ? NFB_HEADERS : kind === 'arte' ? ARTE_HEADERS : kind === 'anipm' ? ANIPM_HEADERS : kind === 'animesuge' ? ANIMESUGE_HEADERS : kind === 'allanime' ? ALLANIME_HEADERS : kind === 'kaa' ? KAA_HEADERS : kind === 'live' ? liveHeadersFor(target) : kind === 'addon' ? addonHeadersFor(target) : kind === 'febbox' ? FEBBOX_HEADERS : kind === 'xumo' ? XUMO_HEADERS : kind === 'plex' ? plexHeaders() : kind === 'pluto' ? plutoHeaders(target) : kind === 'loc' ? LOC_HEADERS : VIDEO_HEADERS;
 	// Which copy of which episode, and which piece of it (episodeDownloads.ts): 7Movies' and Movy's
 	// episodes are downloaded ahead onto this computer, and kept by these rather than by address.
 	const pieceNumber = url.searchParams.has('n') ? Number(url.searchParams.get('n')) : null;
@@ -144,20 +144,26 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	};
 	if (downloadedAhead && !range) {
 		const needed = request.headers.get('x-needed-in');
+		const neededIn = Number(needed) || 0;
+		// Only the piece being watched (or jumped to) moves the download point. Pieces fetched ahead
+		// by a phone come in its own order from where the viewer is; taking each for the current
+		// piece jumped the job past the next pieces and had it hurry the wrong one.
+		const waitNow = needed !== 'later' && neededIn <= 1;
 		const whole = url.searchParams.has('whole');
 		const stored = storedPiece(copy, pieceNumber!);
 		if (stored) {
 			// Carry on downloading ahead from here, as wantedPiece does when it starts the download.
 			// Without this the job stood still while pieces came from disk and stopped at the end of
 			// what it had fetched, so the next pieces were missing when the player got to them.
-			if (!whole && needed !== 'later') watching(copy, pieceNumber!);
+			if (!whole && waitNow) watching(copy, pieceNumber!);
 			return storedAnswer(stored);
 		}
 		if (!whole && needed !== 'later' && hasDownloadJob(copy)) {
 			// Answer at once and send the piece's bytes when the computer has them. A slow piece
 			// (47 s on HydraHD, report #335) otherwise left the TV's hls.js with no answer for 12 s,
 			// which timed it out, cleared the buffer, and started the same piece over and over.
-			const pending = wantedPiece(copy, pieceNumber!, Number(needed) || 0);
+			// A piece wanted later comes in the job's own turn instead of pre-empting the current one.
+			const pending = waitNow ? wantedPiece(copy, pieceNumber!, neededIn) : pieceInTurn(copy, pieceNumber!);
 			const body = new ReadableStream<Uint8Array>({
 				start(controller) {
 					let closed = false;
@@ -527,7 +533,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 		// is downloaded ahead (Orion too, since 2026-10-25: fast here doesn't mean fast on every TV),
 		// when its pieces come from here, off the disk once they're there.
 	async function servePlaylist(text: string, base = target): Promise<Response> {
-		const direct = (full: URL) => playsDirect(full) && !(copy && downloadKindOf(copy));
+		const direct = (full: URL) => kind !== 'rigel' && playsDirect(full) && !(copy && downloadKindOf(copy));
 		const point = (address: string) => {
 			const full = new URL(address, base);
 			// HydraHD drops its token from every address in the playlist; its own player puts

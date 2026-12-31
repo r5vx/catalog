@@ -11,7 +11,7 @@
  *   the rest comes in as it's read (like a Nyaa file's own track). The text is kept after.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { dataDir } from '../db';
@@ -19,6 +19,7 @@ import { getOrderCache, saveOrderCache } from '../db/queries';
 import { decodeText } from '../pageText';
 import { cuesToSrt, parseIdx, readPictures, spuAt, type Cue } from '../pictureSubs';
 import { fetchSubtitle } from '../subtitleFetch';
+import { subtitleText } from '../../subtitleText';
 
 const SITE = 'https://kitsunekko.net';
 const DAY = 24 * 60 * 60 * 1000;
@@ -140,15 +141,52 @@ function unzip(zip: Buffer): Map<string, () => Buffer> {
 	return out;
 }
 
+const downloading = new Map<string, Promise<Buffer>>();
+
+/** A kept file counts only when whole: a zip has its signature, anything else is not empty. */
+function keptWhole(file: string, url: string): boolean {
+	try {
+		if (!statSync(file).isFile() || statSync(file).size === 0) return false;
+		if (!/\.zip(?:[?#]|$)/i.test(url)) return true;
+		const fd = openSync(file, 'r');
+		try {
+			const head = Buffer.alloc(2);
+			return readSync(fd, head, 0, 2, 0) === 2 && head[0] === 0x50 && head[1] === 0x4b;
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return false;
+	}
+}
+
 async function keptFile(url: string): Promise<Buffer> {
 	const file = join(keptDir, createHash('sha1').update(url).digest('hex').slice(0, 20));
-	if (existsSync(file)) return readFileSync(file);
-	const resp = await fetchSubtitle(url, { headers: { 'User-Agent': UA, Referer: `${SITE}/` }, signal: AbortSignal.timeout(60_000) });
-	if (!resp.ok) throw new Error(`Kitsunekko answered ${resp.status}`);
-	const data = Buffer.from(await resp.arrayBuffer());
-	mkdirSync(keptDir, { recursive: true });
-	writeFileSync(file, data);
-	return data;
+	if (keptWhole(file, url)) return readFileSync(file);
+	const under = downloading.get(url);
+	if (under) return under;
+	const work = (async () => {
+		try {
+			const resp = await fetchSubtitle(url, { headers: { 'User-Agent': UA, Referer: `${SITE}/` }, signal: AbortSignal.timeout(60_000) });
+			if (!resp.ok) throw new Error(`Kitsunekko answered ${resp.status}`);
+			const data = Buffer.from(await resp.arrayBuffer());
+			if (!data.length) throw new Error(`Kitsunekko answered ${resp.status}`);
+			mkdirSync(keptDir, { recursive: true });
+			const temp = `${file}.${process.pid}.${Date.now()}.part`;
+			try {
+				writeFileSync(temp, data);
+				renameSync(temp, file);
+			} catch (error) {
+				rmSync(temp, { force: true });
+				throw error;
+			}
+			return data;
+		} finally {
+			downloading.delete(url);
+		}
+	})();
+	downloading.set(url, work);
+	return work;
 }
 
 /* ------------------------------------------------------------------ the subtitles list */
@@ -180,11 +218,12 @@ export async function kitsunekkoSubtitles(names: string[], n: number, overall?: 
 			}
 			if (!/\.zip$/i.test(f.name)) continue;
 			const zip = unzip(await keptFile(f.url).catch(() => Buffer.alloc(0)));
+			const lower = new Set([...zip.keys()].map((key) => key.toLowerCase()));
 			for (const inside of zip.keys()) {
 				const base = inside.split('/').pop() ?? inside;
 				if (!holds(base, number)) continue;
 				if (TEXT.test(base)) out.push(option(f.url, inside, base, false));
-				else if (/\.idx$/i.test(base) && zip.has(inside.replace(/\.idx$/i, '.sub'))) out.push(option(f.url, inside, base, true));
+				else if (/\.idx$/i.test(base) && lower.has(inside.replace(/\.idx$/i, '.sub').toLowerCase())) out.push(option(f.url, inside, base, true));
 			}
 		}
 		if (out.length) break;
@@ -223,12 +262,19 @@ export async function kitsunekkoText(address: string): Promise<{ text: string; c
 	const data = await keptFile(where.url).catch(() => null);
 	if (!data) return null;
 	const zip = where.inside ? unzip(data) : null;
-	const fileOf = (name: string) => (zip ? zip.get(name)?.() ?? null : name === where.inside ? data : null);
+	const fileOf = (name: string) => {
+		if (!zip) return name === where.inside ? data : null;
+		const exact = zip.get(name);
+		if (exact) return exact();
+		const key = [...zip.keys()].find((one) => one.toLowerCase() === name.toLowerCase());
+		return key ? zip.get(key)!() : null;
+	};
 	const name = where.inside || where.url;
 
 	if (TEXT.test(name)) {
 		const raw = where.inside ? fileOf(where.inside) : data;
-		return raw ? { text: raw.toString('utf8').replace(/^﻿/, ''), complete: true } : null;
+		const lang = /(?:^|[._-])(?:ja|jp|jpn)(?:[._-]|$)/i.test(name) ? 'ja' : 'en';
+		return raw ? { text: subtitleText(raw, lang), complete: true } : null;
 	}
 	if (!/\.idx$/i.test(name)) return null;
 

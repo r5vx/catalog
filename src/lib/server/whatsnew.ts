@@ -165,12 +165,13 @@ export function whatsNew(): ReleaseNote[] {
 	for (const chunk of text.split(/^## /m).slice(1)) {
 		const [heading, ...rest] = chunk.split('\n');
 
-		const parts = heading.split('—').map((part) => part.trim());
+		const parts = heading.split(/\s+[—–-]\s+/).map((part) => part.trim());
 		const version = parts[0];
 		if (!version) continue;
 		const unreleased = version === 'Unreleased';
 		const date = unreleased ? null : parts[1] || null;
-		const title = (unreleased ? parts[1] : parts[2]) || null;
+		// A title may itself contain " - ": rejoin the remaining parts.
+		const title = (unreleased ? parts.slice(1).join(' - ') : parts.slice(2).join(' - ')) || null;
 
 		const body = rest.join('\n');
 		const changes = /^###\s/m.test(body) ? sorted(body) : paragraphs(body);

@@ -104,11 +104,14 @@
 		if (!yes) return;
 		await saveAndShow(`/api/lists/${list.id}`, {}, 'DELETE');
 	}
+	let sharing = $state(false);
 	async function share(shared: boolean) {
-		if (!sending) return;
+		if (!sending || sharing) return;
+		sharing = true;
 		const { id } = sending;
 		sending = { ...sending, shared };
 		if (!(await saveAndShow(`/api/lists/${id}`, { shared }, 'PATCH')) && sending) sending = { ...sending, shared: !shared };
+		sharing = false;
 	}
 
 	let menu = $state<{ x: number; y: number; id: string } | null>(null);

@@ -68,12 +68,19 @@ async function make(): Promise<Saved> {
 	const films: Film[] = [];
 	const series: Series[] = [];
 	const fields = FIELDS.map((field) => `include_fields=${field}`).join('&');
-	for (let page = 1, pages = 1; page <= pages && page <= 60; page++) {
-		const answer = await ask<{ items: Work[]; meta?: { pagination?: { pages?: number } } }>(
-			`/works?category=film,series&size=${PAGE}&page=${page}&locale=en&sort=title&${fields}`
-		);
-		pages = answer.meta?.pagination?.pages ?? page;
-		for (const work of answer.items) {
+	type Answer = { items?: Work[]; meta?: { pagination?: { pages?: number } } };
+	const pathOf = (page: number) => `/works?category=film,series&size=${PAGE}&page=${page}&locale=en&sort=title&${fields}`;
+	const first = await ask<Answer>(pathOf(1));
+	const pages = Math.min(60, Math.max(1, first.meta?.pagination?.pages ?? 1));
+	const answers: Answer[] = [first];
+	// The remaining pages are independent: fetch them a few at a time instead of one after another.
+	for (let page = 2; page <= pages; page += 5) {
+		const batch: Promise<Answer>[] = [];
+		for (let p = page; p < Math.min(page + 5, pages + 1); p++) batch.push(ask<Answer>(pathOf(p)));
+		answers.push(...(await Promise.all(batch)));
+	}
+	for (const answer of answers) {
+		for (const work of answer.items ?? []) {
 			if (!work.slug || !work.title || !open(work)) continue;
 			if (work.category === 'series') series.push([work.slug, work.title, work.year ?? 0, french(work)]);
 			else films.push([work.slug, work.title, work.year ?? 0, Math.round(work.duration ?? 0), (work.directors ?? []).map((d) => `${d.first_name ?? ''} ${d.last_name ?? ''}`.trim()), french(work)]);

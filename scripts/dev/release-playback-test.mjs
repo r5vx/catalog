@@ -1,6 +1,6 @@
 // Offline: isolated database and provider responses, no running Catalog or provider needed.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { registerHooks } from 'node:module';
@@ -61,6 +61,12 @@ for (const file of ['Catalog-Setup-4.9.2.exe', 'Catalog-4.9.2-mac.dmg', 'Catalog
 assert.equal((badges.match(/<kbd>/g) ?? []).length, 3);
 assert.ok(!badges.includes('img.shields.io'));
 const dir = mkdtempSync(join(tmpdir(), 'catalog-release-test-'));
+// (The replay tests below use their own empty archive lists: no real sports-replays.json or
+// NFL team archive games among the fixtures.)
+const dataDir = join(dir, 'data');
+mkdirSync(dataDir, { recursive: true });
+for (const name of ['sports-replays.json', 'football-archive.json', 'nfl-video-archive.json', 'archive-sports.json']) writeFileSync(join(dataDir, name), '[]');
+process.env.CATALOG_DATA = dataDir;
 process.env.CATALOG_DB = join(dir, 'test.db');
 const lib = new URL('../../src/lib/', import.meta.url);
 const source = path => new URL(path + '.ts', lib).href;
@@ -75,6 +81,7 @@ const stubs = new Map(Object.entries({
 			? {url:'/api/youtube/hls/'+id+'/main.m3u8'+(at?'?at='+Math.floor(at):''),why:'',index:{duration:6000,height:1080},from:0}
 			: {url:'',why:"YouTube didn't start this video in time.",from:0};`,
 	'server/metadata/tmdb': 'export const tmdbGet=async(path,params)=>globalThis.publisherTmdb ? globalThis.publisherTmdb(path,params) : ({results:globalThis.hits}), fetchAlternativeTitles=async()=>[], toResult=()=>null;',
+	'server/metadata/details': 'export const fetchDetails=async()=>({ year:null });',
 	'server/metadata/anilist':'export const fetchRomajiTitle=async()=>null, toResult=()=>null;',
 	'server/metadata':'export const searchAll=async()=>[];',
 	'server/combinedEpisodes': `import * as real from '${source('server/combinedEpisodes')}?real'; export const tmdbShow=(...args)=>globalThis.episodeLookup ? real.tmdbShow(...args) : globalThis.series(...args), unasked=()=>[], unaskedSetup=()=>"fixture", discoverEpisodes=(...args)=>globalThis.episodeLookup ? real.discoverEpisodes(...args) : undefined, combineEpisodes=async (...args)=>globalThis.episodeLookup ? real.combineEpisodes(...args) : globalThis.list(args[1],args[3]);`,
@@ -88,7 +95,7 @@ const stubs = new Map(Object.entries({
 	'server/copySharpness':'export const measureAhead=()=>{}, keptSharpness=()=>globalThis.sharpness ?? {};',
 	'server/downloadAheadAsk':'export const downloadLikelyAhead=()=>{},stopLikelyAhead=()=>{},readyShowboxStart=()=>{};',
 	'server/sources/aniwave':'export const aniwaveStream=()=>null, parseAniwaveShareKey=()=>null;',
-	'server/sources/nyaa':'export const nyaaCopy=()=>[], nyaaOn=()=>false;',
+	'server/sources/nyaa':`export const nyaaOn=()=>Boolean(globalThis.nyaaOnFixture), nyaaCopy=(what)=>globalThis.nyaaOnFixture ? [{ fid: -60, quality: '1080p', name: 'Nyaa', size: '', source: 'Nyaa', shareKey: 'nyaa:' + what.type + ':' + what.id + ':' + what.season + ':' + what.episode }] : [];`,
 	'watch':`export { bestMeasuredMovie, bothLanguages, isCinemaRecording, playableHere, movieCopyKey, hasImaxLabel, isFourK, isImaxCopy, matchesAudio, movieCopyLabel, movieCut, savedMovieCut, sameMovieCut, movieWarning, cinemaOnlyMessage } from '${source('watch')}?real'; export const pickFile=files=>files[0], PREFERRED_QUALITY="1080p";`,
 	'server/sources': `
 		const list = (name, episodes) => globalThis.episodeLookup?.(name, episodes) ?? new Map();
@@ -689,7 +696,7 @@ globalThis.fetch = async (input) => {
 			}
 			if (url.pathname.endsWith('/mylist')) {
 				assert.equal(url.searchParams.get('id'), String(account));
-				return Response.json({ data: { download_present: true, files: [{ id: 1, name: 'Fixture.mp4', size: 100 }] } });
+				return Response.json({ data: { download_finished: true, download_present: true, files: [{ id: 1, name: 'Fixture.mp4', size: 100 }] } });
 			}
 			if (url.pathname.endsWith('/requestdl')) return Response.json({ data: `https://fixture.invalid/${account}.mp4` });
 			throw Error('Unexpected fixture endpoint');
@@ -719,6 +726,39 @@ globalThis.fetch = async (input) => {
 		delete globalThis.fixtureSettings;
 		delete globalThis.publisherTmdb;
 		globalThis.fetch = fetchBefore;
+	}
+}
+{
+	// Nyaa on: an anime no site lists still gets every (aired) episode, with its Nyaa copy.
+	const { combineEpisodes } = await import(source('server/combinedEpisodes') + '?real');
+	const before = globalThis.episodeLookup;
+	globalThis.nyaaOnFixture = true;
+	globalThis.episodeLookup = async () => new Map();
+	try {
+		const show = { id: 991233, name: 'Nyaa alone', anime: true, seasons: [{ number: 1, count: 3 }, { number: 2, count: 1 }] };
+		const dated = [[show.seasons[0], new Map([[1, '2020-01-01'], [2, '2020-01-08'], [3, '2999-01-01']])], [show.seasons[1], new Map()]];
+		const discovery = Promise.resolve({
+			show,
+			lists: [new Map(), dated, Array.from({ length: 8 }, () => new Map())],
+			pendingListings: new Set(),
+			kickass: new Map(),
+			kickassPending: () => false,
+			partial: () => false
+		});
+		const list = await combineEpisodes({ seasons: [], episodes: [], qualities: [] }, show.name, 0, '2020', undefined, discovery);
+		assert.deepEqual(list.seasons, [1, 2]);
+		const summary = list.episodes.map((e) => [e.season, e.episode, e.available === false, e.files.filter((f) => f.shareKey?.startsWith('nyaa:')).map((f) => f.shareKey), e.files.at(-1)?.shareKey?.startsWith('nyaa:') ?? false]);
+		assert.deepEqual(summary, [
+			[1, 1, false, ['nyaa:tv:991233:1:1'], true],
+			[1, 2, false, ['nyaa:tv:991233:1:2'], true],
+			[1, 3, true, [], false],
+			[2, 1, false, ['nyaa:tv:991233:2:1'], true]
+		]);
+		console.log('Nyaa fills an anime no streaming site has (unaired episodes wait).');
+	} finally {
+		delete globalThis.nyaaOnFixture;
+		if (before === undefined) delete globalThis.episodeLookup;
+		else globalThis.episodeLookup = before;
 	}
 }
 {
@@ -892,12 +932,23 @@ assert.equal(filmDurationMatches(1, 3.08), true);
 				metadata: { mediatype: 'movies', licenseurl: 'https://creativecommons.org/publicdomain/mark/1.0/' },
 				files: [{ name: 'trailer.mp4', format: 'MPEG4', length: '180', height: '1080' }, { name: 'complete.mp4', format: 'h.264 MPEG4', length: '5752', height: '720' }]
 			});
+			// An Archive title search that hangs must not hold up the film when Wikidata already linked a copy.
+			if (target.pathname === '/advancedsearch.php') {
+				return new Promise((_, reject) => {
+					const stop = () => reject(new DOMException('Aborted', 'AbortError'));
+					if (init.signal.aborted) stop();
+					else init.signal.addEventListener('abort', stop, { once: true });
+				});
+			}
 			assert.equal(target.pathname, '/download/Night.Of.The.Living.Dead_1080p/complete.mp4');
 			assert.equal(init.headers.Range, 'bytes=0-0');
 			return new Response('', { status: 206, headers: { 'Content-Type': 'video/mp4' } });
 		};
 		assert.deepEqual(await discoveredFilmCopies(10331, 'Night of the Living Dead', '1990'), []);
-		const [found] = await discoveredFilmCopies(10331, 'Night of the Living Dead', '1968');
+		const [found] = await Promise.race([
+			discoveredFilmCopies(10331, 'Night of the Living Dead', '1968'),
+			new Promise((_, reject) => setTimeout(() => reject(new Error('waited for the Archive search')), 1000))
+		]);
 		assert.equal(found.source, 'Internet Archive');
 		assert.ok(discoveredArchiveStream(found.shareKey, found.fid).endsWith('/complete.mp4'));
 		assert.equal(discoveredArchiveStream(found.shareKey, found.fid + 1), '');
@@ -963,6 +1014,67 @@ assert.equal(filmDurationMatches(1, 3.08), true);
 			if (test.works) assert.equal(discoveredArchiveStream(copies[0].shareKey, copies[0].fid), 'https://archive.org/download/film-fixture/Verified_Film.mp4');
 		}
 		console.log('Archive: public-domain fallback requires exact identity, full runtime, no conflicting rights, and an MP4 range response.');
+	} finally {
+		globalThis.fetch = actualFetch;
+		delete globalThis.publisherTmdb;
+	}
+}
+{
+	const actualFetch = globalThis.fetch;
+	const asked = [];
+	globalThis.publisherTmdb = () => ({ id: 991001, title: 'Collection Film', release_date: '1960-05-01', runtime: 100, imdb_id: 'tt0991001' });
+	try {
+		globalThis.fetch = async (url) => {
+			const target = new URL(url);
+			if (target.hostname === 'query.wikidata.org') return Response.json({ results: { bindings: [] } });
+			if (target.pathname === '/advancedsearch.php') return Response.json({ response: { docs: [{ identifier: 'box-set', title: 'Collection Film (1960)', year: '1960' }] } });
+			if (target.pathname === '/metadata/box-set') return Response.json({
+				metadata: { mediatype: 'movies', title: 'Collection Film (1960)', year: '1960' },
+				files: [
+					{ name: 'Other Movie.mp4', format: 'MPEG4', length: '6000', height: '1080' },
+					{ name: 'Collection Film.mp4', format: 'MPEG4', length: '6000', height: '480' }
+				]
+			});
+			if (target.pathname === '/download/box-set/Collection%20Film.mp4') {
+				asked.push(target.pathname);
+				return new Response('', { status: 206, headers: { 'Content-Type': 'video/mp4' } });
+			}
+			assert.fail('unexpected fetch ' + target.href);
+		};
+		const copies = await discoveredFilmCopies(991001, 'Collection Film', '1960');
+		assert.equal(copies.length, 1);
+		assert.equal(discoveredArchiveStream(copies[0].shareKey, copies[0].fid), 'https://archive.org/download/box-set/Collection%20Film.mp4');
+		assert.deepEqual(asked, ['/download/box-set/Collection%20Film.mp4']);
+		console.log('Archive: a collection upload plays the file named after the film, not a taller film beside it.');
+	} finally {
+		globalThis.fetch = actualFetch;
+		delete globalThis.publisherTmdb;
+	}
+}
+{
+	// A failed Archive search must not be cached as a one-hour miss; the next look asks and caches a clean miss.
+	const actualFetch = globalThis.fetch;
+	let searches = 0;
+	globalThis.publisherTmdb = () => ({ id: 991002, title: 'Retry Film', release_date: '1963-02-01', runtime: 90 });
+	try {
+		globalThis.fetch = async (url) => {
+			const target = new URL(url);
+			if (target.hostname === 'query.wikidata.org') return Response.json({ results: { bindings: [] } });
+			if (target.pathname === '/advancedsearch.php') {
+				searches++;
+				return searches === 1
+					? Response.json({ error: 'busy' }, { status: 503 })
+					: Response.json({ response: { docs: [] } });
+			}
+			assert.fail('unexpected fetch ' + target.href);
+		};
+		assert.deepEqual(await discoveredFilmCopies(991002, 'Retry Film', '1963'), []);
+		assert.equal(searches, 1, 'the busy search stops after its first failure');
+		assert.deepEqual(await discoveredFilmCopies(991002, 'Retry Film', '1963'), []);
+		assert.equal(searches, 3, 'the failed search is retried (qualified + broad)');
+		assert.deepEqual(await discoveredFilmCopies(991002, 'Retry Film', '1963'), []);
+		assert.equal(searches, 3, 'a clean miss is cached');
+		console.log('Archive: a failed search is not cached as a miss, a clean one is.');
 	} finally {
 		globalThis.fetch = actualFetch;
 		delete globalThis.publisherTmdb;
@@ -2105,11 +2217,30 @@ try {
 		assert.equal((await openReplay('game-two')).resumeAt, 1200);
 		assert.equal((await openReplay('game-one')).resumeAt, 900);
 		// One that has left the sites' list is still found by who watched it; one nobody watched isn't.
-		const { findReplay } = await get('server/replayAnswer');
+		const { findReplay, replayAnswer } = await get('server/replayAnswer');
 		q.noteReplayWatched('game-gone', 'Bears vs Lions', { id: 'game-gone', sport: 'football', league: 'NFL', title: 'Bears vs Lions', date: '2026-10-04', poster: null, page: 'https://nfl-video.com/gone' });
 		assert.equal((await findReplay('game-gone')).page, 'https://nfl-video.com/gone');
 		assert.equal(await findReplay('game-never'), null);
 		await assert.rejects(() => openReplay('game-never'), (e) => e.status === 404);
+		// An Archive MP4 row without a stored length is known playable as it is: don't read the whole video as a playlist.
+		{
+			const prior = globalThis.fetch;
+			let directReads = 0;
+			globalThis.fetch = async (url) => {
+				if (/archive\.org\/download/.test(String(url))) directReads++;
+				return prior(url);
+			};
+			try {
+				const archiveReplay = { id: 'archive:fixture:12345678', sport: 'football', league: 'NFL', title: 'Archive Fixture', date: '2026-10-04', poster: null, page: '',
+					archive: { id: 'fixture-item', files: [{ name: 'Full match.mp4', label: 'Full match' }] } };
+				const answered = await replayAnswer(archiveReplay, null, true);
+				assert.equal(directReads, 0, 'a direct Archive file does not need a playlist probe');
+				assert.match(answered.url, /^\/api\/watch\/relay\?u=.*&direct=1$/);
+				assert.equal(answered.versions[0], 'Full match \u00b7 Internet Archive');
+			} finally {
+				globalThis.fetch = prior;
+			}
+		}
 
 		// Live TV's Replays: one list of both kinds, without the ones YouTube no longer has.
 		const { GET: feed } = await import('../../src/routes/api/live/replays/+server.ts');

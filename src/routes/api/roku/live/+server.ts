@@ -1,10 +1,12 @@
 import { json } from '@sveltejs/kit';
 import { liveGuide, recentChannels, savedGames } from '$lib/server/liveGames';
-import { replayCondensedOnly, replayNotReady } from '$lib/server/replayAnswer';
-import { replayList } from '$lib/server/sources/replays';
+import { recentReplayItems } from '$lib/server/replaysFeed';
+import { channelReplays } from '$lib/server/replayAnswer';
+import { mergeReplayFeed } from '$lib/server/sources/replayFeed';
+import { rokuReplayItem } from '$lib/server/rokuReplays';
 import { liveSavedList, liveSports, recentReplays } from '$lib/server/db/queries';
 import { rokuCountry, rokuSay } from '$lib/server/rokuWords';
-import { SPORTS, SPORT_COLORS, sportPicture, channelsBestFirst, hasFavorite, inOrder, scoreText, countryRank, gameEnds, isOnNow, replayLine, sportLabel, whenText, type LiveGame } from '$lib/live';
+import { SPORTS, SPORT_COLORS, sportPicture, channelsBestFirst, hasFavorite, inOrder, scoreText, countryRank, gameEnds, isOnNow, sportLabel, whenText, type LiveGame } from '$lib/live';
 import type { RequestHandler } from './$types';
 
 /**
@@ -51,6 +53,26 @@ export const GET: RequestHandler = async ({ url }) => {
 	// Favorite teams (picked on the Fire TV or the computer): their games first, and in a row.
 	const favorites = new Set(liveSavedList().filter((r) => r.kind === 'team').map((r) => r.key));
 	const fav = (g: LiveGame) => Number(hasFavorite(g, favorites));
+	// Replays: recent site games, local archives and the official channels' games, newest first.
+	// The 124k channel feed is prepared once and kept; wait only briefly when it is still cold
+	// (Live TV's guide warms it), and never check YouTube listings for 120 videos on every Roku
+	// Live open - /api/roku/replays checks those when searched.
+	const replayItems: ReturnType<typeof rokuReplayItem>[] = [];
+	try {
+		const recent = await recentReplayItems();
+		const allowed = picked?.length ? new Set(picked) : null;
+		const recentGood = recent.filter((one) => !allowed || allowed.has(one.sport));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const channels = await Promise.race([
+			channelReplays().then((list) => list.channelReplayFeed()),
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => resolve(null), 1200);
+				timer.unref?.();
+			})
+		]).finally(() => clearTimeout(timer));
+		const items = channels ? mergeReplayFeed(recentGood, channels, { sports: picked ?? [] }).items : recentGood;
+		for (const item of items.slice(0, 60)) replayItems.push(rokuReplayItem(item, origin, say));
+	} catch {}
 	// In the Fire TV's order: On now, Your teams, Saved, each sport, Channels. (The Roku knows four of them by these names,
 	// and translates those itself: Saved, Recently watched, Channels and Replays.)
 	const rows = [
@@ -83,14 +105,8 @@ export const GET: RequestHandler = async ({ url }) => {
 			items: inOrder(games.filter((g) => g.sport === sport.key), favorites, now).slice(0, 60).map(item)
 		})),
 		{ label: 'Channels', items: channels },
-		// Replays of past games (sources/replays.ts): played by `replay`.
-		{
-			label: 'Replays',
-			items: (await replayList().catch(() => []))
-				.filter((r) => (!picked?.length || picked.includes(r.sport)) && !replayNotReady(r.id))
-				.slice(0, 90)
-				.map((r) => ({ id: `replay-${r.id}`, replay: r.id, label: r.title, sub: say(replayLine(r, replayCondensedOnly(r.id))), on: false, channels: [], game: '', poster: r.poster ?? '', logos: [], sport: say(sportLabel(r.sport)), sportColor: SPORT_COLORS[r.sport], sportPicture: new URL(sportPicture(r.sport), origin).href }))
-		}
+		// Replays of past games (sources/replays.ts + publisherReplays.ts): played by `replay`.
+		{ label: 'Replays', items: replayItems }
 	].filter((row) => row.items.length);
 	return json({ rows });
 };

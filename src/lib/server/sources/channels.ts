@@ -146,9 +146,11 @@ const wordsOf = (name: string) =>
 /** The year in a playlist's name ("Lucky Luke (1984)"), if any. */
 const yearOf = (title: string) => Number(title.match(/\((\d{4})\)/)?.[1] ?? 0);
 
-/** The year a show started, by TMDB's first season. */
-const startYear = (show: TmdbShow) =>
-	Math.min(...show.seasons.filter((s) => s.number > 0 && s.airDate).map((s) => Number(s.airDate!.slice(0, 4))), Infinity);
+/** The year a show started, by TMDB's first season (0 when no season has a date). */
+const startYear = (show: TmdbShow) => {
+	const years = show.seasons.filter((s) => s.number > 0 && s.airDate).map((s) => Number(s.airDate!.slice(0, 4))).filter(Number.isFinite);
+	return years.length ? Math.min(...years) : 0;
+};
 
 /** Which episode a video is, by its title: [season, episode] or [0, overall number]. */
 export function episodeOf(title: string): [number, number] | null {

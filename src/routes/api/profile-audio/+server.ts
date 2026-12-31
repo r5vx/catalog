@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { dubLanguage, setAudioLanguage } from '$lib/server/audioLanguage';
 import type { RequestHandler } from './$types';
 
-/** This profile's audio language (audioLanguage.ts): GET → { language }; POST { language } ('' = original). */
+/** This profile's audio language (audioLanguage.ts): GET → { language }; POST { language } ('' = same as Catalog). */
 export const GET: RequestHandler = async () => json({ language: dubLanguage() });
 
 export const POST: RequestHandler = async ({ request }) => {

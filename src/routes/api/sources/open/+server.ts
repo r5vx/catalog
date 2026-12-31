@@ -13,6 +13,8 @@ import { fanymeKeyInPlayer, tmdbShow } from '$lib/server/combinedEpisodes';
 import { locPage } from '$lib/server/sources/libraryOfCongress';
 import { nfbFilmById, nfbFiles } from '$lib/server/sources/nfb';
 import { arteFilmById, arteFiles } from '$lib/server/sources/arte';
+import { publisherMatches } from '$lib/server/sources/official';
+import { cachedYouTubeMovies, youtubeMovies } from '$lib/server/sources/youtubeMovies';
 import type { RequestHandler } from './$types';
 
 /**
@@ -25,8 +27,10 @@ export const GET: RequestHandler = async ({ url }) => {
 	const title = (url.searchParams.get('title') ?? '').trim();
 	const type = url.searchParams.get('type') === 'tv' ? 'tv' : 'movie';
 	const year = Number(url.searchParams.get('year')) || undefined;
-	const season = Math.max(1, Number(url.searchParams.get('season')) || 1);
-	const episode = Math.max(1, Number(url.searchParams.get('episode')) || 1);
+	const wantedSeason = Number(url.searchParams.get('season'));
+	const wantedEpisode = Number(url.searchParams.get('episode'));
+	const season = Number.isInteger(wantedSeason) && wantedSeason >= 0 ? wantedSeason : 1;
+	const episode = Number.isInteger(wantedEpisode) && wantedEpisode >= 0 ? wantedEpisode : 1;
 	let tmdbId = (url.searchParams.get('tmdb') ?? '').replace(/^(movie|tv):/, '');
 
 	const info = ALL_SOURCES.find((s) => s.name.toLowerCase() === sourceName.toLowerCase());
@@ -101,9 +105,9 @@ export const GET: RequestHandler = async ({ url }) => {
 	} else if (key === 'vixsrc' && tmdbId) {
 		target = type === 'tv' ? `https://vixsrc.to/tv/${tmdbId}/${season}/${episode}` : `https://vixsrc.to/movie/${tmdbId}`;
 	} else if (key === 'movy' && tmdbId) {
-		target = type === 'tv' ? `https://www.movy.sx/tv/${tmdbId}/${season}/${episode}` : `https://www.movy.sx/movie/${tmdbId}`;
+		target = type === 'tv' ? `https://www.movy.sc/tv/${tmdbId}/${season}/${episode}` : `https://www.movy.sc/movie/${tmdbId}`;
 	} else if (key === '7movies' && tmdbId) {
-		target = type === 'tv' ? `https://7movies.ac/tv/${tmdbId}/${season}/${episode}` : `https://7movies.ac/movie/${tmdbId}`;
+		target = type === 'tv' ? `https://7movies.la/tv/${tmdbId}/${season}/${episode}` : `https://7movies.la/movie/${tmdbId}`;
 	} else if (key === 'library of congress') {
 		target = locPage(Number(tmdbId)) ?? 'https://www.loc.gov/collections/national-screening-room/';
 	} else if (key === 'nfb' || key === 'arte') {
@@ -117,7 +121,27 @@ export const GET: RequestHandler = async ({ url }) => {
 		const arteId = /^arte:(\d{6}-\d{3}-[A-Z])$/.exec(sk)?.[1];
 		target = nfbSlug ? `https://www.nfb.ca/film/${nfbSlug}/` : arteId ? `https://www.arte.tv/en/videos/${arteId}/` : (key === 'nfb' ? `https://www.nfb.ca/search/?q=${q}` : `https://www.arte.tv/en/search/?q=${q}`);
 	} else if (key === 'youtube') {
-		target = `https://www.youtube.com/results?search_query=${encodeURIComponent(type === 'tv' ? `${title} episode ${episode}` : `${title} full movie`)}`;
+		let video = '';
+		const numeric = /^\d{1,10}$/.test(tmdbId) ? Number(tmdbId) : 0;
+		try {
+			if (numeric) {
+				if (type === 'movie') {
+					const movies = cachedYouTubeMovies(numeric) ?? (await youtubeMovies(title, String(year ?? ''), numeric));
+					video = movies.find((row) => row.videoId)?.videoId ?? '';
+				}
+				if (!video) {
+					const matches = await publisherMatches(title, String(year ?? ''), type, `${type}:${numeric}`);
+					// For a show, open the requested episode, not whichever episode was matched first.
+					const match = type === 'tv'
+						? matches.find((row) => row.videoId && row.season === season && row.episode === episode)
+						: matches.find((row) => row.videoId);
+					video = match?.videoId ?? '';
+				}
+			}
+		} catch {}
+		target = video
+			? `https://www.youtube.com/watch?v=${encodeURIComponent(video)}`
+			: `https://www.youtube.com/results?search_query=${encodeURIComponent(type === 'tv' ? `${title} episode ${episode}` : `${title} full movie`)}`;
 	}
 
 	if (url.searchParams.get('where') === '1') return json({ url: target });

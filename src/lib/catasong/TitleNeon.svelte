@@ -1,5 +1,5 @@
 <span class="neon-sign">
-<svg viewBox="0 0 356 90" role="img" aria-label="Catasong">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 356 90" role="img" aria-label="Catasong">
 	<defs>
 		<path id="neon-c" d="M61 34c10-12 1-21-12-17-17 5-30 24-27 37 3 14 21 13 33 5l13-10" />
 		<path id="neon-atas" d="M89 43c-4-7-16-2-22 7-7 12 1 17 9 13 6-3 10-9 15-20-5 12-8 19-2 20 10 2 24-25 31-39-4 8-19 38-12 40 6 2 16-6 20-13 6-11 16-15 21-8-5-8-17-1-22 10-5 11 5 14 13 7 5-4 9-11 11-17-5 12-9 21-2 21 9 0 19-14 24-24 1 7 8 12 5 18-3 7-13 8-16 3m-56-20 23-2" />
@@ -19,7 +19,7 @@
 </svg>
 <!-- The breathing glow: a wider one behind the sign, fading in and out. (Widening the sign's own glow
      redrew the page on every frame, 10% of a processor core while nothing played.) -->
-<svg class="breath" viewBox="0 0 356 90" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" class="breath" viewBox="0 0 356 90" aria-hidden="true">
 	<g><use href="#neon-c" /><use href="#neon-atas" /><use href="#neon-on" /><use href="#neon-g" /><use href="#neon-line" /></g>
 </svg>
 </span>

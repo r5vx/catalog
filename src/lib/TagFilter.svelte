@@ -15,9 +15,11 @@
 		yearFrom?: number | null;
 		yearTo?: number | null;
 		onyearchange?: (from: string, to: string) => void;
+		/** Clears tags and years together, in one address change (falls back to calling both handlers). */
+		onclear?: () => void;
 	};
 
-	let { tags: applied, selected, onchange, yearFrom = null, yearTo = null, onyearchange }: Props = $props();
+	let { tags: applied, selected, onchange, yearFrom = null, yearTo = null, onyearchange, onclear }: Props = $props();
 
 	let all = $state<Tag[] | null>(null);
 	let failed = $state(false);
@@ -176,7 +178,17 @@
 			</div>
 
 			{#if activeCount > 0}
-				<button type="button" class="clear" onclick={() => { onchange([]); if (onyearchange) onyearchange('', ''); }}>
+				<button
+					type="button"
+					class="clear"
+					onclick={() => {
+						if (onclear) onclear();
+						else {
+							onchange([]);
+							if (onyearchange) onyearchange('', '');
+						}
+					}}
+				>
 					Clear all filters
 				</button>
 			{/if}

@@ -222,7 +222,10 @@ export async function resolveSlugId(slug: string, type: 'movie' | 'tv', watcher?
 	if (kept) return kept;
 	return shared(slugAsking, key, async (asked) => {
 		const id = await askSlugId(slug, type, asked);
-		if (id) slugKept.set(key, id);
+		if (id) {
+			if (slugKept.size >= 500) slugKept.delete(slugKept.keys().next().value!);
+			slugKept.set(key, id);
+		}
 		return id;
 	}, watcher);
 }
@@ -293,9 +296,13 @@ export async function searchShowbox(query: string, watcher?: ShowboxAsk): Promis
 	const key = withoutQualifier(query).toLowerCase();
 	const kept = searchKept.get(key);
 	if (kept && Date.now() - kept.at < SEARCH_KEEP) return kept.results.map((r) => ({ ...r }));
+	if (kept) searchKept.delete(key);
 	const results = await shared(searchAsking, key, async (asked) => {
 		const found = await askShowbox(query, asked);
-		if (found.length) searchKept.set(key, { results: found.map((r) => ({ ...r })), at: Date.now() });
+		if (found.length) {
+			if (searchKept.size >= 200) searchKept.delete(searchKept.keys().next().value!);
+			searchKept.set(key, { results: found.map((r) => ({ ...r })), at: Date.now() });
+		}
 		return found;
 	}, watcher);
 	return results.map((r) => ({ ...r }));
@@ -356,6 +363,7 @@ export async function getFebboxLink(id: number, type: 'movie' | 'tv', watcher?: 
 	const typeNum = type === 'movie' ? 1 : 2;
 	const kept = linkKept.get(`${type}/${id}`);
 	if (kept && Date.now() - kept.at < LINK_KEEP) return kept.link;
+	if (kept) linkKept.delete(`${type}/${id}`);
 	return shared(linkAsking, `${type}/${id}`, (asked) => askFebboxLink(id, type, typeNum, asked), watcher);
 }
 
@@ -366,7 +374,10 @@ async function askFebboxLink(id: number, type: 'movie' | 'tv', typeNum: number, 
 		if (!response.ok) return null;
 		const text = await response.text();
 		const link = shareLinkIn(text);
-		if (link) linkKept.set(`${type}/${id}`, { link, at: Date.now() });
+		if (link) {
+			if (linkKept.size >= 500) linkKept.delete(linkKept.keys().next().value!);
+			linkKept.set(`${type}/${id}`, { link, at: Date.now() });
+		}
 		return link;
 	} catch {
 		markSilent(asked);
@@ -527,13 +538,17 @@ export async function listEpisodes(
 	const seasons: number[] = [];
 	const allQualities = new Set<string>();
 
-	const seasonResults = await Promise.all(
+	const seasonListings = await Promise.allSettled(
 		seasonFolders.map(async (folder) => {
 			const seasonNum = Number(folder.name.match(/\d+/)?.[0] ?? 0);
 			const files = await listFebboxFiles(shareUrl, folder.fid);
 			return { seasonNum, files };
 		})
 	);
+	const seasonResults = seasonListings.flatMap((listing) => listing.status === 'fulfilled' ? [listing.value] : []);
+	const seasonFailed = seasonListings.find((listing) => listing.status === 'rejected');
+	// A missing/refused season must not be returned (and cached) as a complete show with that season gone.
+	if (seasonFailed) throw (seasonFailed as PromiseRejectedResult).reason;
 	if (!seasonFolders.length) {
 		// Each loose file says its own season (S01E03); group them like folders would be.
 		const bySeason = new Map<number, FebboxFile[]>();
@@ -689,19 +704,21 @@ async function probeAndUpgrade(url: string, debug: string[]): Promise<string> {
 		const parent = base.replace(/\/[^/]+$/, '');
 		const grandparent = parent.replace(/\/[^/]+$/, '');
 		const query = url.includes('?') ? url.slice(url.indexOf('?')) : '';
-		const candidates = [
+		const candidates = [...new Set([
 			grandparent + '/index.m3u8' + query,
 			grandparent + '/playlist.m3u8' + query,
 			grandparent + '/master.m3u8' + query,
 			parent + '/playlist.m3u8' + query,
 			parent + '/master.m3u8' + query,
 			parent + '/index.m3u8' + query
-		];
+		])];
+		const stop = new AbortController();
+		const headers = {
+			'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+			Referer: 'https://www.febcloud.com/', Origin: 'https://www.febcloud.com'
+		};
 		const results = candidates.map(async (c) => {
-			const r = await fetch(c, {
-				headers: { Referer: 'https://www.febcloud.com/', Origin: 'https://www.febcloud.com' },
-				signal: AbortSignal.timeout(5000)
-			});
+			const r = await fetch(c, { headers, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]) });
 			if (!r.ok) throw new Error();
 			const t = await r.text();
 			if (!t.includes('#EXT-X-STREAM-INF')) throw new Error();
@@ -710,6 +727,7 @@ async function probeAndUpgrade(url: string, debug: string[]): Promise<string> {
 		for (const result of results) {
 			const found = await result;
 			if (!found) continue;
+			stop.abort();
 			debug.push(`found master at ${found.replace(/[?].*/, '?...')}`);
 			return found;
 		}
@@ -783,16 +801,11 @@ async function linkWith(
 	const debug: string[] = [];
 	const token = account.token;
 
-	function cacheAndReturn(url: string, dbg: string) {
-		streamCache.set(fid, { url, debug: dbg, ts: Date.now() });
-		return { url, debug: dbg };
-	}
-
 	// Electron's net.fetch sends real browser cookies — tried first. Its hidden window can hang
 	// until its 20 s timeout (Penguins of Madagascar took 23.6 s to start, 2026-10-26) while Febbox
 	// asked directly answers in a second or two: so after a short head start, both, first wins.
 	const viaApp = tryElectronStream(shareKey, fid, debug, account).then(async (url) =>
-		url ? cacheAndReturn(await probeAndUpgrade(url, debug), debug.join(' | ')) : null
+		url ? { url: await probeAndUpgrade(url, debug), debug: debug.join(' | ') } : null
 	);
 	let appFound = false;
 	// Febbox answered that this file is gone ("No fid") or not ours to play: don't wait out the
@@ -832,6 +845,10 @@ async function linkWith(
 		});
 	});
 	if (!found && dead) rememberDeadFile(shareKey, fid);
+	if (found) {
+		if (streamCache.size >= 300) streamCache.delete(streamCache.keys().next().value!);
+		streamCache.set(fid, { url: found.url, debug: found.debug ?? '', ts: Date.now() });
+	}
 	return found ?? { url: null, debug: debug.join(' | ') };
 
 	/** Febbox asked straight from here, with the saved sign-in (also the way for phone access). */
@@ -857,7 +874,7 @@ async function linkWith(
 				const url = extractVideoUrl(html);
 				if (url) {
 					const upgraded = await probeAndUpgrade(url, debug);
-					return cacheAndReturn(upgraded, debug.join(' | '));
+					return { url: upgraded, debug: debug.join(' | ') };
 				}
 				const preview = html.length < 300 ? html : `${html.length}ch`;
 				debug.push(`player: ${preview}`);
@@ -881,7 +898,7 @@ async function linkWith(
 			if (resp.ok) {
 				const text = await resp.text();
 				const url = tryParseDownloadUrl(text);
-				if (url) return cacheAndReturn(url, debug.join(' | '));
+				if (url) return { url, debug: debug.join(' | ') };
 				debug.push(`dl: ${text.slice(0, 200)}`);
 				if (/"msg"\s*:\s*"(?:No fid|File not found|Share not found)/i.test(text)) dead = true;
 			}

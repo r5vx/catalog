@@ -209,4 +209,12 @@
 	summary { cursor: pointer; }
 	.publishers { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .5rem; padding: .75rem 0; }
 	button { padding: .45rem .8rem; }
+	/* On a phone, two compact cards a row: more games in view while browsing or searching. */
+	@media (max-width: 620px) {
+		.replays { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+		.replay { gap: .2rem; }
+		.kind { font-size: .62rem; padding: .1rem .4rem; }
+		.replay strong { font-size: .9rem; line-height: 1.25; }
+		.replay small { font-size: .72rem; line-height: 1.25; }
+	}
 </style>

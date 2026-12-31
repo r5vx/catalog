@@ -41,10 +41,10 @@ async function repairRelease(item: ContinueItem): Promise<ContinueItem> {
  * or one Showbox's poster didn't come through for). Saved TMDB answers make this instant after
  * the first time; it never holds the page up more than a second and a half.
  */
-export async function continueWatchingWithPosters(options: { hideAnime?: boolean } = {}) {
+export async function continueWatchingWithPosters(options: { hideAnime?: boolean; includeLive?: boolean } = {}) {
 	// Anything just finished or taken off Continue Watching lets go of its kept subtitles.
 	forgetFinishedSubtitles();
-	const list = continueWatchingList(true);
+	const list = continueWatchingList(true, { includeLive: options.includeLive });
 	const missing = list.filter((item) => (!item.posterUrl && item.type === 'tv') || item.needsRelease || item.releaseYear || releaseParts(item.title).year || item.tmdbId || tmdbIdFromCopy(item.savedCopy ?? '', item.type));
 	const completed = new Map<ContinueItem, ContinueItem>();
 	if (missing.length) await Promise.race([

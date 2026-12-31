@@ -15,6 +15,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const title = String(body?.title ?? '').trim();
 	const fid = Number(body?.fid);
 	const key = String(body?.key ?? (fid > 0 ? fid : ''));
+	const lang = typeof body?.lang === 'string' ? body.lang.trim().slice(0, 40) : '';
 	if (!title || !Number.isInteger(fid) || fid === 0 || !key || !process.send) return json({ asked: false });
 	if (getOrderCache(`skip-found|${key}`)) return json({ asked: false, done: true });
 	const params = new URLSearchParams({
@@ -22,7 +23,8 @@ export const POST: RequestHandler = async ({ request }) => {
 		year: String(body.year ?? ''),
 		season: String(Number(body.season) || 0),
 		episode: String(Number(body.episode) || 0),
-		fid: String(fid)
+		fid: String(fid),
+		...(lang ? { lang } : {})
 	});
 	process.send({ type: 'make-strip', path: `/skip-maker?${params}` });
 	return json({ asked: true });

@@ -13,6 +13,7 @@ db.exec(`
 		chapter TEXT NOT NULL,
 		source TEXT NOT NULL,
 		edition TEXT NOT NULL,
+		lang TEXT NOT NULL DEFAULT '',
 		page INTEGER NOT NULL,
 		finished INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL,
@@ -31,6 +32,10 @@ CREATE TABLE IF NOT EXISTS manga_added (
 	PRIMARY KEY (profile, series)
 );
 `);
+// The language a MangaDex chapter was read in (chosen in the page's picker), kept with its place.
+if (!db.prepare('PRAGMA table_info(manga_progress)').all().some((col: any) => col.name === 'lang')) {
+	db.exec("ALTER TABLE manga_progress ADD COLUMN lang TEXT NOT NULL DEFAULT ''");
+}
 // Earlier removals left art rows behind without a progress row; nothing reads them, but clean them.
 db.exec(`DELETE FROM manga_progress_art WHERE NOT EXISTS (
 	SELECT 1 FROM manga_progress p WHERE p.profile = manga_progress_art.profile AND p.series = manga_progress_art.series
@@ -106,7 +111,7 @@ for (const { profile, name } of db.prepare("SELECT profile, json_extract(series,
 	if (years.length < 2) saveAdded(profile, name, rows, { ...rows[0], year: years[0] ?? null });
 }
 
-type Progress = { chapter: string; source: MangaSource; edition: string; page: number; finished: number };
+type Progress = { chapter: string; source: MangaSource; edition: string; page: number; finished: number; lang?: string };
 type MangaProgressArt = { cover?: string; label?: string; pageCount?: number; metadata?: number };
 const seriesKey = (title: string, year: number | undefined, edition: string | undefined) =>
 	JSON.stringify([mangaTitleKey(title), year ?? null, edition ?? '']);
@@ -174,20 +179,43 @@ export const MANGA_ADD_STATUSES = ['watching', 'caught_up', 'completed', 'planne
 export type MangaAddStatus = (typeof MANGA_ADD_STATUSES)[number];
 export const isMangaAddStatus = (value: unknown): value is MangaAddStatus => (MANGA_ADD_STATUSES as readonly unknown[]).includes(value);
 
-/** The status picked for a manga (Add page or its series page), by title; null when none was picked. */
-export function mangaLibraryStatus(title: string): MangaAddStatus | null {
-	return mangaStatusByKey().get(mangaTitleKey(title)) ?? null;
-}
+type StatusPick = { name: string; year: number | null; status: MangaAddStatus };
 
-function mangaStatusByKey(): Map<string, MangaAddStatus> {
+function mangaStatusPicks(): StatusPick[] {
 	const rows = db.prepare('SELECT series, status FROM manga_added WHERE profile=?').all(currentProfile()) as { series: string; status: string }[];
-	const found = new Map<string, MangaAddStatus>();
+	const found: StatusPick[] = [];
 	for (const row of rows) {
 		try {
-			if (isMangaAddStatus(row.status)) found.set((JSON.parse(row.series) as [string])[0], row.status);
+			if (!isMangaAddStatus(row.status)) continue;
+			const [name, year] = JSON.parse(row.series) as [string, number | null];
+			found.push({ name, year: typeof year === 'number' ? year : null, status: row.status });
 		} catch {}
 	}
 	return found;
+}
+
+/** One pick from the added rows: a year matches itself (or a row stored without one), never another year. */
+function statusOfPicks(picks: StatusPick[], name: string, year?: number | null): MangaAddStatus | null {
+	const rows = picks.filter((row) => row.name === name);
+	if (!rows.length) return null;
+	const asked = typeof year === 'number' && Number.isFinite(year) ? year : null;
+	if (asked !== null) {
+		const exact = rows.filter((row) => row.year === asked);
+		if (exact.length) return exact[exact.length - 1].status;
+		const yearless = rows.filter((row) => row.year === null);
+		return yearless.length ? yearless[yearless.length - 1].status : null;
+	}
+	// No year given: a row without one fits; with only one year for that name (or one status for all
+	// its years) that status fits too.
+	const yearless = rows.filter((row) => row.year === null);
+	if (yearless.length) return yearless[yearless.length - 1].status;
+	const statuses = new Set(rows.map((row) => row.status));
+	return new Set(rows.map((row) => row.year)).size === 1 || statuses.size === 1 ? rows[rows.length - 1].status : null;
+}
+
+/** The status picked for a manga (Add page or its series page), by title and year; null when none was picked. */
+export function mangaLibraryStatus(title: string, year?: number | null): MangaAddStatus | null {
+	return statusOfPicks(mangaStatusPicks(), mangaTitleKey(title), year);
 }
 
 /**
@@ -229,7 +257,7 @@ export function markMangaReadUpTo(
 		throw error;
 	}
 	// Marking chapters isn't reading: one that's on hold stays off Continue reading.
-	if (NOT_READING.includes(mangaLibraryStatus(title) ?? '')) keepOffContinueReading(mangaTitleKey(title));
+	if (NOT_READING.includes(mangaLibraryStatus(title, year) ?? '')) keepOffContinueReading(mangaTitleKey(title));
 }
 
 /** Adds a manga to the library without reading it here (Add page). */
@@ -292,15 +320,15 @@ export function mangaInLibrary(): { names: string[]; ids: number[] } {
 export async function mangaLibraryEntries() {
 	const rows = oncePerManga(db.prepare(`
 		WITH ranked AS (
-			SELECT profile, series, chapter, page, finished, source, edition, updated_at,
+			SELECT profile, series, chapter, page, finished, source, edition, lang, updated_at,
 				ROW_NUMBER() OVER (PARTITION BY series ORDER BY updated_at DESC, rowid DESC) AS rank
 			FROM manga_progress WHERE profile=?
 		)
-		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, r.updated_at, a.title, a.cover, a.label, a.metadata
+		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, r.lang, r.updated_at, a.title, a.cover, a.label, a.metadata
 		FROM ranked r LEFT JOIN manga_progress_art a USING (profile, series, chapter)
 		WHERE r.rank=1 ORDER BY r.updated_at DESC
 	`).all(currentProfile()) as (ContinueRow & { updated_at?: number | string })[]);
-	const picked = mangaStatusByKey();
+	const picked = mangaStatusPicks();
 	const read = await Promise.all(rows.map(async (row, idx) => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
 		const baseTitle = titleOf(row.title, name);
@@ -317,7 +345,7 @@ export async function mangaLibraryEntries() {
 				: row.chapter.replace(/^label:/, '');
 		const iso = row.updated_at ? new Date(Number(row.updated_at)).toISOString() : '';
 		// By the name and year it was read under, so its page finds the chapters already read.
-		const href = mangaHref(baseTitle, year ?? undefined, row.source, undefined, edition || undefined, row.metadata ?? item?.id);
+		const href = mangaHref(baseTitle, year ?? undefined, row.source, undefined, edition || undefined, row.metadata ?? item?.id, row.lang || undefined);
 		return {
 			id: -(idx + 1),
 			series: row.series,
@@ -327,7 +355,7 @@ export async function mangaLibraryEntries() {
 			categoryId: -1,
 			categoryName: kind,
 			categorySlug: 'manga',
-			status: picked.get(name) ?? (readToTheEnd(row, item?.chapters) ? 'completed' : 'watching'),
+			status: statusOfPicks(picked, name, resolvedYear) ?? (readToTheEnd(row, item?.chapters) ? 'completed' : 'watching'),
 			rating: null,
 			favorite: false,
 			lastSeason: null,
@@ -378,7 +406,7 @@ export function mangaProgress(title: string, year?: number, edition?: string) {
 	const keys = storedSeries(title, year, edition);
 	if (!keys.length) return [];
 	const rows = db.prepare(`
-		SELECT chapter, source, edition, page, finished FROM manga_progress
+		SELECT chapter, source, edition, page, finished, lang FROM manga_progress
 		WHERE profile=? AND series IN (${keys.map(() => '?').join(', ')}) ORDER BY updated_at DESC, rowid DESC
 	`).all(currentProfile(), ...keys) as Progress[];
 	if (keys.length === 1) return rows;
@@ -490,11 +518,12 @@ export function saveMangaProgress(title: string, year: number | undefined, editi
 	const profile = currentProfile();
 	const series = seriesToSave(title, year, edition);
 	db.prepare(`
-		INSERT INTO manga_progress (profile, series, chapter, source, edition, page, finished, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO manga_progress (profile, series, chapter, source, edition, page, finished, updated_at, lang)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile, series, chapter) DO UPDATE SET source=excluded.source, edition=excluded.edition, page=excluded.page,
-			finished=MAX(manga_progress.finished, excluded.finished), updated_at=excluded.updated_at
-	`).run(profile, series, progress.chapter, progress.source, progress.edition, progress.page, progress.finished, Date.now());
+			finished=MAX(manga_progress.finished, excluded.finished), updated_at=excluded.updated_at,
+			lang=CASE WHEN excluded.lang<>'' THEN excluded.lang ELSE manga_progress.lang END
+	`).run(profile, series, progress.chapter, progress.source, progress.edition, progress.page, progress.finished, Date.now(), progress.lang ?? '');
 	if (art) db.prepare(`
 		INSERT INTO manga_progress_art (profile, series, chapter, title, cover, label, page_count, metadata)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -504,10 +533,31 @@ export function saveMangaProgress(title: string, year: number | undefined, editi
 	`).run(profile, series, progress.chapter, title, art.cover ?? null, art.label ?? null, art.pageCount ?? null, art.metadata ?? null);
 }
 
-/** The furthest chapter of a manga that's been read or opened (0 when none), whichever edition it was read in. */
+/**
+ * The furthest chapter of a manga that's been read or opened (0 when none), whichever edition it was
+ * read in - but another year's manga of the same name doesn't count (a missing year fits any).
+ */
 export function furthestRead(series: string): number {
-	const rows = db.prepare("SELECT chapter FROM manga_progress WHERE profile=? AND json_extract(series, '$[0]')=json_extract(?, '$[0]') AND chapter LIKE 'number:%'")
-		.all(currentProfile(), series) as { chapter: string }[];
+	let name = '';
+	let year: number | null = null;
+	let edition = '';
+	try {
+		const parsed = JSON.parse(series) as [string, number | null, string?];
+		name = typeof parsed[0] === 'string' ? parsed[0] : '';
+		year = typeof parsed[1] === 'number' ? parsed[1] : null;
+		edition = typeof parsed[2] === 'string' ? parsed[2] : '';
+	} catch {
+		return 0;
+	}
+	if (!name) return 0;
+	// (The same year rule as storedSeries: a row without a year fits; two different years are two manga.)
+	const rows = db.prepare(`
+		SELECT chapter FROM manga_progress
+		WHERE profile=? AND json_extract(series, '$[0]')=?
+			AND COALESCE(json_extract(series, '$[2]'), '')=?
+			AND chapter LIKE 'number:%'
+			AND (json_extract(series, '$[1]') IS NULL OR ? IS NULL OR json_extract(series, '$[1]')=?)
+	`).all(currentProfile(), name, edition, year, year) as { chapter: string }[];
 	return Math.max(0, ...rows.map((row) => Number(row.chapter.slice(7)) || 0));
 }
 
@@ -518,7 +568,7 @@ export function continueReading() {
 			SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.series ORDER BY p.updated_at DESC, p.rowid DESC) AS rank
 			FROM manga_progress p WHERE p.profile=?
 		)
-		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, a.title, a.cover, a.label, a.page_count, a.metadata
+		SELECT r.series, r.chapter, r.page, r.finished, r.source, r.edition, r.lang, a.title, a.cover, a.label, a.page_count, a.metadata
 		FROM ranked r LEFT JOIN manga_progress_art a USING (profile, series, chapter)
 		LEFT JOIN manga_reading_off o ON o.profile=r.profile AND o.name=json_extract(r.series, '$[0]')
 		WHERE r.rank=1 AND (o.off_at IS NULL OR r.updated_at > o.off_at) ORDER BY r.updated_at DESC
@@ -526,7 +576,7 @@ export function continueReading() {
 	return Promise.all(latest.map(async row => {
 		const [name, year, edition] = JSON.parse(row.series) as [string, number | null, string];
 		const title = titleOf(row.title, name);
-		const link = mangaHref(title, year ?? undefined, row.source, undefined, edition || undefined, row.metadata);
+		const link = mangaHref(title, year ?? undefined, row.source, undefined, edition || undefined, row.metadata, row.lang || undefined);
 		const number = row.chapter.startsWith('number:') ? Number(row.chapter.slice(7)) : NaN;
 		const chapter = Number.isFinite(number) ? mangaChapterLabel(number, row.label || undefined) : row.label || row.chapter.replace(/^label:/, '');
 		const item = await mangaDetailsSoon(title, year ?? undefined, row.metadata);

@@ -52,4 +52,47 @@ const skipped = (uploadTitle, sport = 'basketball') => notAGame({ uploadTitle, s
 for (const title of ['#6 TIMBERWOLVES vs #3 LAKERS | FULL SERIES HIGHLIGHTS | 2025 #NBAPlayoffs', 'Chasing History: 2025 NBA Finals | MINI-MOVIE', 'Lakers vs Celtics | Game Preview']) assert.ok(skipped(title), title);
 for (const title of ['Lakers vs Celtics | FULL GAME | Christmas Day 2025', 'Full Game Highlights and FULL GAME: Bulls vs Jazz']) assert.ok(!skipped(title), title);
 
+// The two NFL archive data files (built by scripts/build-football-archive.mjs and
+// scripts/build-nfl-video-archive.mjs): present, with every team's seasons and the Patriots' games.
+import { readFileSync } from 'node:fs';
+const football = JSON.parse(readFileSync('data/football-archive.json', 'utf8'));
+const nflVideo = JSON.parse(readFileSync('data/nfl-video-archive.json', 'utf8'));
+assert.ok(Array.isArray(football) && football.length > 2000, 'pre-2009 NFL games: ' + football.length);
+assert.ok(Array.isArray(nflVideo) && nflVideo.length > 1500, 'nfl-video team archive games: ' + nflVideo.length);
+assert.ok(football.filter((r) => /patriots/i.test(r.uploadTitle)).length > 200, 'Patriots games in Pro Football Archive');
+assert.ok(nflVideo.filter((r) => /patriots/i.test(r.title)).length > 120, 'Patriots games in the nfl-video archive');
+assert.ok(football.every((r) => r.videoId && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.sport === 'football' && r.game === 'NFL'));
+assert.ok(nflVideo.every((r) => r.id && r.page?.startsWith('https://nfl-video.com/') && r.sport === 'football' && r.title && (r.date || r.about)));
+const nflTitles = nflVideo.map((r) => r.title);
+assert.ok(!nflTitles.some((t) => /Hard Knocks|America's Game|ManningCast|joins/i.test(t)), 'no TV shows or clips in the NFL archive');
+
+// Internet Archive sports replays (scripts/build-archive-sports.mjs): complete MP4 events and
+// Formula Replays' HLS race uploads, across the whole Sports Videos collection.
+const sportArchive = JSON.parse(readFileSync('data/archive-sports.json', 'utf8'));
+const SPORTS = new Set(['soccer', 'football', 'basketball', 'baseball', 'hockey', 'tennis', 'fighting', 'motorsport', 'cricket', 'golf', 'rugby', 'olympics', 'other']);
+assert.ok(Array.isArray(sportArchive) && sportArchive.length >= 6000, 'archive sports replays: ' + sportArchive.length);
+assert.ok(sportArchive.filter((r) => r.sport === 'soccer').length >= 500, 'soccer matches');
+assert.ok(sportArchive.filter((r) => r.sport === 'football').length >= 500, 'American football games');
+assert.ok(sportArchive.filter((r) => r.sport === 'baseball').length >= 200, 'baseball games');
+assert.ok(sportArchive.filter((r) => r.sport === 'basketball').length >= 500, 'basketball games');
+assert.ok(sportArchive.filter((r) => r.sport === 'hockey').length >= 100, 'hockey games');
+assert.ok(sportArchive.filter((r) => r.sport === 'fighting').length >= 2000, 'wrestling shows and boxing');
+assert.ok(sportArchive.filter((r) => r.sport === 'fighting' && r.league !== 'Boxing').length >= 2000, 'wrestling events');
+assert.ok(sportArchive.filter((r) => r.league === 'Boxing').length >= 50, 'boxing fights');
+assert.ok(sportArchive.filter((r) => r.sport === 'motorsport').length >= 100, 'races');
+assert.ok(sportArchive.some((r) => /^archive:[^:]+:[0-9a-f]{8}$/.test(r.id)), 'multi-game tapes give each game its own card');
+assert.ok(sportArchive.filter((r) => r.sport === 'motorsport' && /\.m3u8$/i.test(r.archive.files[0].name)).length >= 5, 'Formula Replays HLS races');
+assert.ok(sportArchive.filter((r) => r.sport === 'cricket').length >= 2);
+assert.ok(sportArchive.some((r) => /World Cup 2022 Final/.test(r.title)));
+assert.ok(sportArchive.some((r) => /Superbike/.test(r.title)));
+assert.ok(sportArchive.every((r) => r.id.startsWith('archive:') && r.page.startsWith('https://archive.org/details/') && r.archive?.id && r.archive.files.length === 1));
+assert.equal(new Set(sportArchive.map((r) => r.id)).size, sportArchive.length, 'one card per upload');
+assert.ok(sportArchive.every((r) => SPORTS.has(r.sport) && r.title && r.archive.files[0].label));
+assert.ok(sportArchive.every((r) => /\.(?:mp4|m3u8)$/i.test(r.archive.files[0].name) && r.archive.files[0].seconds >= 10 * 60));
+assert.ok(!sportArchive.some((r) => /pre[- ]?match|post[- ]?match|first[-_ ]?half|second[-_ ]?half|highlights?|practice|qualifying|\bfp\d|tales from|roast of/i.test(r.archive.files[0].name)), 'no partial/pre-match/clip files');
+assert.ok(!sportArchive.some((r) => /tales from|roast of|backyard|dokumentation|8 man football|practice|qualifying/i.test(r.title)), 'no shows or practice sessions');
+assert.ok(sportArchive.some((r) => r.date === '2022-12-19' && r.league === 'FIFA World Cup'));
+assert.ok(sportArchive.some((r) => r.league === 'UEFA Champions League'));
+assert.ok(sportArchive.some((r) => r.sport === 'motorsport' && /Grand Prix Race$/.test(r.title)), 'Formula Replays races named by place');
+
 console.log('Replay feed tests passed.');

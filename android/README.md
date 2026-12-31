@@ -26,4 +26,6 @@ Needs the Android SDK (platform 34, build-tools 34) in `%LOCALAPPDATA%\Android\S
 No Gradle. Writes `dist-tv/Catalog-TV.apk` and copies it to `static/catalog-tv.apk`, which is how
 a TV gets it: Downloader on the TV opens `http://<computer>:4173/catalog-tv.apk`.
 
+Each build also writes `android/catalog-tv.build.json` (source hash, versionCode and the APK's SHA-256). `npm run release` refuses to release if `static/catalog-tv.apk` and that marker do not match the Android sources and `TV_APP_VERSION` in `src/lib/tvInstall.ts`; rebuild with `npm run tv` after any Android source change.
+
 Bump `versionCode` in the manifest for each new version, or the TV won't install it as an update.

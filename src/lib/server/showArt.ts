@@ -74,7 +74,15 @@ export async function withShowPictures(games: LiveGame[], waitMs = 4000): Promis
 			batch.forEach((name, j) => urls[j] && pictures.set(name, urls[j]!));
 		}
 	})();
-	await Promise.race([all, new Promise((r) => setTimeout(r, waitMs))]);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([all, new Promise<void>((resolve) => {
+			timer = setTimeout(() => resolve(), waitMs);
+			timer.unref?.();
+		})]);
+	} finally {
+		clearTimeout(timer);
+	}
 	return games.map((g) => {
 		const poster = g.sport === 'tv' ? pictures.get(showName(g.title)) : undefined;
 		return poster ? { ...g, poster } : g;

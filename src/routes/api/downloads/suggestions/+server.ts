@@ -23,7 +23,7 @@ export const GET: RequestHandler = async () => {
 	};
 	// (The plain list: this only offers titles, and the poster repairs could hold it up a second
 	// and a half when there is nothing to hide.)
-	for (const item of await visibleContinueWatching(continueWatchingList(), visibility.hideAnime)) {
+	for (const item of await visibleContinueWatching(continueWatchingList(false, { includeLive: false }), visibility.hideAnime)) {
 		if (item.type !== 'movie' && item.type !== 'tv') continue;
 		if (item.href) continue;
 		const title = item.title.replace(/ \(\d{4}\)$/, '');

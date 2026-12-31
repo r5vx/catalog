@@ -25,7 +25,17 @@ export const titleLanguage = (title: string, type: string, year: string, id = 0)
 /** The language this profile picked for a show ("Japanese"), '' for none. (/api/watch/show-audio) */
 const showAudioKey = (title: string) => `show-audio|${currentProfile()}|${title.trim().toLowerCase()}`;
 export const keptShowAudio = (title: string) => languageNameOf(String(getOrderCache(showAudioKey(title))?.value ?? ''));
-export const keepShowAudio = (title: string, language: string) => saveOrderCache(showAudioKey(title), language, Date.now());
+export const keepShowAudio = (title: string, language: string) => {
+	try {
+		saveOrderCache(showAudioKey(title), language, Date.now());
+	} catch (error) {
+		// The chosen sound track is already playing; a full disk must not turn remembering it
+		// into a failed request (SQLite reports FULL its own way).
+		const problem = error as { code?: string; errcode?: number; message?: string };
+		const full = problem?.code === 'ENOSPC' || problem?.errcode === 13 || /database or disk is full|SQLITE_FULL/i.test(problem?.message ?? '');
+		if (!full) throw error;
+	}
+};
 
 /** The languages in each copy's sound, as heard when it last played; [] is one track that doesn't say. (/api/watch/copy-audio) */
 export const soundsKey = (copy: string) => `copy-audio|${copy}`;

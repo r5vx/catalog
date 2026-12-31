@@ -44,6 +44,7 @@
 
 
 <div class="sections">
+	{#if form && 'error' in form && form.error}<p class="msg bad" role="alert">{form.error}</p>{/if}
 	<section>
 		<div class="head"><h2>Kept to load faster{#if measuring}&nbsp;<span class="faint" style="font-size: 0.78rem; font-weight: 400;">· measuring…</span>{/if}</h2></div>
 		<p class="muted">

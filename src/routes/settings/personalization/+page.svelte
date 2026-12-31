@@ -228,9 +228,55 @@
 		} else void saveHiddenList(toggleIn(hiddenHome, key, on), 'home');
 	}
 	const sortOptions = SORTS.map((one) => ({ value: one.value, label: one.label, group: one.group }));
-	async function setSortShown(value: string, on: boolean) {
-		data.hiddenSorts = on ? data.hiddenSorts.filter((v: string) => v !== value) : [...data.hiddenSorts, value];
-		await save('?/saveSorts', { sort: SORTS.map((s) => s.value).filter((one) => !data.hiddenSorts.includes(one)) });
+	// Sorting switches: shown at once, saved one request at a time, and put back to what the server
+	// has when a save fails with nothing newer waiting.
+	let hiddenSorts = $state<string[]>(untrack(() => [...(data.hiddenSorts ?? [])]));
+	let sortsConfirmed = untrack(() => [...hiddenSorts]);
+	let sortsSaving = false;
+	let sortsAgain = false;
+	let sortsLoaded = untrack(() => JSON.stringify(data.hiddenSorts ?? []));
+	$effect(() => {
+		const fresh = data.hiddenSorts ?? [];
+		const key = JSON.stringify(fresh);
+		if (key === sortsLoaded) return;
+		sortsLoaded = key;
+		if (sortsSaving) return;
+		hiddenSorts = [...fresh];
+		sortsConfirmed = [...fresh];
+	});
+	async function flushSorts() {
+		if (sortsSaving) {
+			sortsAgain = true;
+			return;
+		}
+		sortsSaving = true;
+		try {
+			do {
+				sortsAgain = false;
+				const wanted = [...hiddenSorts];
+				const keep = SORTS.map((s) => s.value).filter((one) => !wanted.includes(one));
+				if (!keep.length) {
+					hiddenSorts = [...sortsConfirmed];
+					break;
+				}
+				const ok = await save('?/saveSorts', { sort: keep });
+				if (ok) {
+					sortsConfirmed = wanted;
+					continue;
+				}
+				// Failed: if another switch was made meanwhile, save that newer want; otherwise roll back.
+				if (!sortsAgain) {
+					hiddenSorts = [...sortsConfirmed];
+					break;
+				}
+			} while (sortsAgain);
+		} finally {
+			sortsSaving = false;
+		}
+	}
+	function setSortShown(value: string, on: boolean) {
+		hiddenSorts = on ? hiddenSorts.filter((v) => v !== value) : [...hiddenSorts, value];
+		void flushSorts();
 	}
 	const saveHiddenList = (list: string[], kind: 'home' | 'tiles') => saveAndShow('/api/tabs', { hidden: list, [kind]: true });
 	const showWrapped = (year: number, shown: boolean) => saveAndShow('/api/wrapped', { year, hide: !shown });
@@ -1528,7 +1574,7 @@
 	<div class="setting-list">
 		{#each SORT_GROUPS as group (group.key)}
 			<SettingRow title={group.label}>
-				<MultiSelectMenu ariaLabel={group.label} options={sortOptions.filter((one) => one.group === group.key)} isOn={(value) => !data.hiddenSorts.includes(value)} onchange={setSortShown} />
+				<MultiSelectMenu ariaLabel={group.label} options={sortOptions.filter((one) => one.group === group.key)} isOn={(value) => !hiddenSorts.includes(value)} onchange={setSortShown} />
 			</SettingRow>
 		{/each}
 	</div>

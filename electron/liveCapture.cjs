@@ -98,6 +98,7 @@ async function lookNew(name) {
 	newReading.set(id, found);
 	win.webContents.setAudioMuted(true);
 	win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	const site = new URL(NEW_SITE).host;
 	const ownHost = (url) => {
 		const host = new URL(url).host;
 		// DaddyLive's stream pages redirect from thedaddy.li to dlstreams.pk (its player host), which isn't an advert.

@@ -75,11 +75,16 @@ export async function streamLink(shareKey: string, fid: number, refresh = false,
  * DEMUXER_ERROR_DETECTED_HLS (report 328).
  */
 function isHlsAddress(address: string): boolean {
+	// (Same shapes 7Movies' player calls playlists: /index-..., /master_..., /playlist-... count too,
+	// but a URL ending in a video file extension like /index-abc.mp4 is a direct video.)
+	if (/\.m3u8(?:[?#]|$)/i.test(address)) return true;
+	if (/\.(?:mp4|m4v|webm|mkv|mov|avi|ts)(?:[?#]|$)/i.test(address)) return false;
+	if (/\/(?:master|index|playlist)(?:[-_.][^/?#]*)?(?:[?#]|$)/i.test(address)) return true;
 	try {
 		const pathname = new URL(address).pathname.toLowerCase();
-		if (pathname.endsWith('.m3u8') || /(^|\/)(m3u8|master|playlist)$/.test(pathname)) return true;
+		if (pathname.endsWith('.m3u8') || /(^|\/)(m3u8|master|playlist|index)$/.test(pathname)) return true;
 	} catch {}
-	return /\.m3u8(?:[?#]|$)|(?:master|playlist)\.m3u8/i.test(address);
+	return false;
 }
 
 async function resolveStreamLink(shareKey: string, fid: number, refresh: boolean, ahead: boolean, at: number): Promise<{ url: string; debug?: string }> {
@@ -129,19 +134,24 @@ async function resolveStreamLink(shareKey: string, fid: number, refresh: boolean
 		if (!found) return { url: '', debug: await nothingFrom('7Movies', '7Movies has nothing for this right now') };
 		// BigBang pieces must not share storage with the old Atlas H.264 pieces: Atlas wrapped TS in
 		// PNGs and left WebP placeholders, which the player can't read (reports 247, 259).
-		const copyName = shareKey + (found.provider === 'bigbang' ? '~bb' : '');
-		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}&copy=${encodeURIComponent(copyName)}` };
+		const copyName = shareKey + (found.provider === 'bigbang' ? '~bb' : found.provider === 'rigel' ? '~rg' : '');
+		// Rigel hands out a plain MP4: the player must not feed it to hls.js. It goes through the
+		// relay (which asks without a Referer, as Rigel's host requires).
+		const direct = found.direct ?? !isHlsAddress(found.url);
+		return { url: `/api/watch/relay?u=${encodeURIComponent(found.url)}&copy=${encodeURIComponent(copyName)}${direct ? '&direct=1' : ''}` };
 	}
 
-	// Movy: found by its own page, out of sight (sources/movy.ts); played through the relay.
+	// Movy: found by its own API (sources/movy.ts); played through the relay.
 	if (parseMovyShareKey(shareKey)) {
 		const playlist = await movyStream(shareKey, refresh);
 		if (!playlist) return { url: '', debug: await nothingFrom('Movy', 'Movy has nothing for this right now') };
 		// Movy's page now hands out a DASH manifest for some titles (VP9/Opus WebM). The relay
 		// rewrites that manifest's URLs back through itself; the player sees `dash=1` and uses
-		// dash.js instead of hls.js. HLS from Movy keeps its old path.
+		// dash.js instead of hls.js. HLS from Movy keeps its old path. Its servers' plain MP4s
+		// (Mixdrop/Streamwish) are played as plain media, not fed to hls.js either.
 		const dash = /\.mpd(?:$|[?#])/i.test(playlist) || /[?&]dash=1(?:&|$)/i.test(playlist);
-		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(movyCopyName(shareKey))}${dash ? '&dash=1' : ''}` };
+		const direct = !dash && !isHlsAddress(playlist);
+		return { url: `/api/watch/relay?u=${encodeURIComponent(playlist)}&copy=${encodeURIComponent(movyCopyName(shareKey))}${dash ? '&dash=1' : ''}${direct ? '&direct=1' : ''}` };
 	}
 
 	// Vidfast: found by its own page, out of sight (sources/vidfast.ts); played through the relay.

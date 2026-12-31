@@ -106,7 +106,7 @@
 		}
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
-		const first = films.find((one) => !inList.has(one.key));
+		const first = found.find((one) => !inList.has(one.key));
 		if (!first || looking) return;
 		ontoggle(first);
 		// Ready for the next one: typing replaces it.
@@ -278,7 +278,7 @@
 
 	{#if typing}
 		{#if found.length}
-			{@const first = boxFocused ? films.find((one) => !inList.has(one.key)) : undefined}
+			{@const first = boxFocused ? found.find((one) => !inList.has(one.key)) : undefined}
 			<ul class="picks" class:old={looking}>
 				{#each found as item (item.key)}{@render card(item, item === first)}{/each}
 			</ul>

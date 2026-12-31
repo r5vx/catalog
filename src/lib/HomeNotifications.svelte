@@ -1,12 +1,36 @@
-<!-- What friends sent you (src/lib/notices.svelte.ts): titles they recommend, their lists, and replies to your comments. -->
+<!-- What friends sent you (src/lib/notices.svelte.ts): titles they recommend, their lists, and replies or likes on your comments. -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import Icon from '$lib/Icon.svelte';
 	import ScrollArrows from '$lib/ScrollArrows.svelte';
-	import { lookForNotices, noticeClear, noticeRead, notices, noticeSays } from '$lib/notices.svelte';
+	import ContextMenu, { menuAt, type MenuItem } from '$lib/ContextMenu.svelte';
+	import { lookForNotices, noticeClear, noticeDelete, noticeRead, notices, noticeSays, type Notice } from '$lib/notices.svelte';
+
+	let menu = $state<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null);
+	let problem = $state('');
 
 	// (Quiet: they show right here, so not in the corner as well.)
 	onMount(() => void lookForNotices(true));
+
+	function open(item: Notice) {
+		if (!item.seen) void noticeRead(item.id);
+		void goto(item.href || '/browse');
+	}
+
+	async function deleteForever(item: Notice) {
+		problem = '';
+		if (!(await noticeDelete(item.id))) problem = "Couldn't delete it. Try again.";
+	}
+
+	function cardMenu(event: MouseEvent, item: Notice) {
+		const items: MenuItem[] = [
+			{ label: 'Open', run: () => open(item) },
+			{ label: 'Clear', run: () => void noticeClear(item.id) },
+			{ label: 'Delete permanently', run: () => void deleteForever(item), danger: true }
+		];
+		menu = { at: menuAt(event, items.length), items };
+	}
 </script>
 
 {#if notices.items.length}
@@ -23,10 +47,12 @@
 				<button type="button" class="clear-btn" onclick={() => void noticeClear()}>Clear all</button>
 			</div>
 		</div>
+		{#if problem}<p class="notif-problem" role="alert">{problem}</p>{/if}
 		<ScrollArrows label="From friends & replies" arrowTop="50%">
 			<div class="notif-row">
 				{#each notices.items as item (item.id)}
-					<div class="notif-card" class:unread={!item.seen}>
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div class="notif-card" class:unread={!item.seen} oncontextmenu={(event) => cardMenu(event, item)}>
 						<a class="notif-link" href={item.href || '/browse'} onclick={() => void noticeRead(item.id)}>
 							{#if item.poster}
 								<img src={item.poster} alt="" loading="lazy" />
@@ -42,7 +68,7 @@
 									<span class="notif-title" data-no-translate={item.title ? '' : undefined}>{item.title || 'a title'}</span>
 								{/if}
 								{#if item.note}
-									<span class="notif-note" data-no-translate>�?o{item.note}�??</span>
+									<span class="notif-note" data-no-translate>“{item.note}”</span>
 								{/if}
 							</div>
 						</a>
@@ -56,11 +82,14 @@
 	</section>
 {/if}
 
+{#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
+
 <style>
 	.notif-strip { margin: 0 0 24px; }
 	.notif-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 	.notif-head h2 { margin: 0; font-size: var(--text-lg); display: inline-flex; align-items: center; gap: 8px; }
 	.notif-actions { display: flex; align-items: center; gap: 14px; }
+	.notif-problem { margin: 0 0 8px; color: var(--danger); font-size: var(--text-xs); }
 	.badge {
 		font-size: var(--text-2xs);
 		padding: 2px 7px;

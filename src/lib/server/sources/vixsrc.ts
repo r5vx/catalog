@@ -72,8 +72,15 @@ export function vixsrcStream(shareKey: string, fresh = false): Promise<string | 
 				return url;
 			}
 			if (error !== 'cancelled') {
-				known.set(shareKey, { at: Date.now(), url: null });
-				noteSourceAnswer('Vixsrc', what, false);
+				// Only a loaded page that clearly has no video is a real "no". Timeouts, errors and
+				// running outside Electron must not hide Vixsrc.
+				if (error === 'none') {
+					known.set(shareKey, { at: Date.now(), url: null });
+					noteSourceAnswer('Vixsrc', what, false);
+				} else {
+					known.delete(shareKey);
+					noteSourceAnswer('Vixsrc', what, 'unsure');
+				}
 			}
 			return null;
 		})

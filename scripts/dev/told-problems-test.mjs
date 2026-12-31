@@ -6,9 +6,11 @@
  *   node scripts/dev/told-problems-test.mjs <a library copy> <scratch folder>
  */
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { friendsServer } from './friends-server.mjs';
+import { madeUpShow } from './made-up-show.mjs';
 import { offlineRun, wait } from './offline-run.mjs';
 
 const [from, work] = process.argv.slice(2).map((path) => path && resolve(path));
@@ -25,10 +27,29 @@ copyFileSync(from, library);
 	db.close();
 }
 const friends = await friendsServer({ library, folder });
+const FEEDBACK_TITLE = 'Feedback Show';
+let madeUp;
+madeUp = await madeUpShow({
+	work: folder,
+	answers: {
+		'/api/watch/resolve': (query) => ({
+			title: FEEDBACK_TITLE, tmdbId: 0, showboxId: 1, type: 'tv', shareKey: 'fb-share', streamUrl: '', fid: 1, hasToken: true, febboxAccount: 'test',
+			episodes: {
+				episodes: [{ season: 1, episode: 1, available: true, name: 'Feedback One', files: [{ fid: 1, quality: '1080p', size: '1 GB', name: 'Feedback.Show.S01E01.1080p.mkv' }] }],
+				seasons: [1]
+			},
+			lastCopy: null, audioLanguage: 'English', subtitleLanguage: 'English', subtitlesWhenForeign: false, subtitlesEnglishToo: true,
+			posterUrl: '', libraryEntry: null, startAt: { season: 1, episode: Number(query.get('resume_e')) || 1 }, showboxBusy: 0, fromShowbox: true, showboxStandIn: false
+		}),
+		'/api/watch/is-anime': () => ({ anime: false, original: 'en' }),
+		'/api/watch/stream': (query) => ({ url: madeUp.link('one', query.get('share_key')) }),
+		'/api/watch/sharpness': () => ({})
+	}
+});
 
 let failed = 0;
 const check = (name, ok, more = '') => (ok || failed++, console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` · ${JSON.stringify(more).slice(0, 900)}`}`));
-const told = () => friends.db((d) => d.prepare('SELECT title, body FROM reports ORDER BY id').all());
+const told = () => friends.db((d) => d.prepare('SELECT title, kind, body FROM reports ORDER BY id').all());
 const toldOf = async (what, tries = 40) => {
 	for (let i = 0; i < tries; i++) {
 		const found = told().filter((one) => what.test(one.title));
@@ -48,6 +69,17 @@ try {
 			await page.nav(`${base}/settings/personalization`);
 			await wait(1500);
 			await send('/api/online', { action: 'connect', join: 'LOCALTEST', name: 'Robin' });
+
+			// A phone leaving the player while its place is being saved drops the request. Not a server fault.
+			const port = Number(new URL(base).port);
+			const dropped = connect(port, '127.0.0.1');
+			dropped.on('error', () => {});
+			dropped.write(`POST /api/watch/progress HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"title"`);
+			await wait(250);
+			dropped.destroy();
+			const broken = await fetch(`${base}/api/watch/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: '{"title"' });
+			await wait(800);
+			check('a dropped progress save is no report, and malformed JSON is a 400', broken.status === 400 && !told().some((one) => /watch\/progress/.test(one.title + one.body)), told());
 
 			// (Manga's sites are cut off here: Browse's manga answers 502.)
 			for (let i = 0; i < 3; i++) await fetch(`${base}/api/browse?cat=comics&page=2`);
@@ -86,11 +118,58 @@ try {
 			await fetch(`${base}/api/watch/link?fid=1&share=x`).catch(() => {});
 			await fetch(`${base}/api/nothing-here`).catch(() => {});
 			await wait(1500);
-			check('a busy site, the player’s own lookups and a missing page are no reports', told().length === quiet, told().slice(quiet));
+			check("a busy site, the player's own lookups and a missing page are no reports", told().length === quiet, told().slice(quiet));
+
+			// Feedback written while watching: the button in the player opens a box and sends what was typed.
+			await madeUp.into(page);
+			await page.nav(`${base}/watch?${new URLSearchParams({ title: FEEDBACK_TITLE, type: 'tv', year: '2004', auto: '1', resume_s: '1', resume_e: '1' })}`);
+			let playerReady = false;
+			for (let i = 0; i < 120 && !playerReady; i++) {
+				playerReady = await page.eval(`Boolean(document.querySelector('.player-page button[title="Send feedback"]'))`).catch(() => false);
+				if (!playerReady) await wait(200);
+			}
+			check('the player has a Send feedback button while watching', playerReady);
+			await page.eval(`document.querySelector('.player-page button[title="Send feedback"]').click()`);
+			await wait(150);
+			const emptyDisabled = await page.eval(`(() => {
+				const box = document.querySelector('.feedback-box');
+				const send = box && [...box.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Send feedback');
+				return Boolean(box?.querySelector('textarea') && send?.disabled);
+			})()`);
+			check('the feedback box opens with Send disabled while empty', emptyDisabled);
+			const typed = 'The subtitles are one second late on this episode.';
+			await page.eval(`(() => {
+				const t = document.querySelector('.feedback-box textarea');
+				const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+				set.call(t, ${JSON.stringify(typed)});
+				t.dispatchEvent(new Event('input', { bubbles: true }));
+				t.dispatchEvent(new Event('change', { bubbles: true }));
+			})()`);
+			await wait(100);
+			const sentClick = await page.eval(`(() => {
+				const send = [...document.querySelectorAll('.feedback-box button')].find((one) => one.textContent.trim() === 'Send feedback');
+				if (!send || send.disabled) return false;
+				send.click();
+				return true;
+			})()`);
+			check('Send feedback sends the typed note', sentClick);
+			let sentSeen = false;
+			let feedbackRow = null;
+			for (let i = 0; i < 60 && !sentSeen; i++) {
+				sentSeen = await page.eval("Boolean(document.querySelector('.feedback-status')?.textContent?.includes('Report sent.'))").catch(() => false);
+				feedbackRow = told().find((one) => one.kind === 'feedback' && one.title.includes('The subtitles are one second late'));
+				if (!sentSeen || !feedbackRow) {
+					sentSeen = false;
+					await wait(200);
+				}
+			}
+			check('the feedback box says it was sent', sentSeen);
+			check('the owner gets a feedback report with the message and player details', Boolean(feedbackRow) && /The subtitles are one second late/.test(feedbackRow.body) && /Feedback Show/.test(feedbackRow.body) && /Feedback\.Show\.S01E01/.test(feedbackRow.body) && /"position"/.test(feedbackRow.body), feedbackRow);
 			console.log('     told:', told().map((one) => one.title).join(' | '));
 		}
 	});
 } finally {
+	madeUp.close();
 	await friends.stop();
 }
 console.log(failed ? `${failed} failed` : 'All passed');

@@ -2,10 +2,10 @@ import { listDeletedNotes, countNotes, eraseExpiredNotes, listNoteTags, KEEP_DEL
 import { libraryHeaderData } from '$lib/server/libraryHeader';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async () => {
+export const load: PageServerLoad = async ({ locals }) => {
 	eraseExpiredNotes();
 	return {
-		...libraryHeaderData(),
+		...libraryHeaderData(locals.notesAllowed),
 		deleted: listDeletedNotes(),
 		pageCount: countNotes(),
 		tags: listNoteTags(),

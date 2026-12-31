@@ -12,9 +12,22 @@ import type { RequestHandler } from './$types';
 
 type Found = { type: 'intro' | 'credits'; start: number; end: number };
 
-/** A Showbox file number, or a share key of another source's (7Movies, Movy, Aniwave, HiAnime, Vidfast). */
-const isKey = (key: string) => /^\d+$/.test(key) || /^(vidrift|movy|aniwave|hianime|vidfast|xumo|plex|pluto|tubi|loc):[\w:.-]{3,120}$/.test(key);
+/**
+ * A Showbox file number, or a share key of any other source (7Movies, Movy, Aniwave, HiAnime,
+ * KickAssAnime, Fanyme, ...). Every copy's own found parts are kept under skipKeyOf(file), which
+ * for another source is its share key; accepting only a list of sources silently dropped KAA's
+ * and the other anime sites' answers.
+ */
+// (Internet Archive share keys carry percent-encoded file names and brackets, and can be long.)
+const isKey = (key: string) => /^\d+$/.test(key) || /^[a-z][a-z0-9-]*:[\w:.\-%()!~*']{3,699}$/i.test(key);
 const keyFor = (key: string) => `skip-found|${key}`;
+const cleanFound = (list: unknown): Found[] =>
+	Array.isArray(list)
+		? list
+			.filter((s) => (s?.type === 'intro' || s?.type === 'credits') && Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start)
+			.slice(0, 6)
+			.map((s) => ({ type: s.type, start: s.start, end: s.end }))
+		: [];
 
 /** ?key=, or ?fid= for a Showbox file. */
 export const GET: RequestHandler = async ({ url }) => {
@@ -22,9 +35,11 @@ export const GET: RequestHandler = async ({ url }) => {
 	if (!isKey(key) || key === '0') return error(400, 'Missing key');
 	const here = (getOrderCache(keyFor(key))?.value as Found[] | undefined) ?? null;
 	if (here !== null) return json({ segments: here });
-	// Not looked for here yet: another house may have worked it out (Catalog online).
-	const theirs = await sharedGet<Found[]>('skips', key).catch(() => null);
-	const clean = Array.isArray(theirs) ? theirs.filter((s) => (s?.type === 'intro' || s?.type === 'credits') && Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start).slice(0, 6) : [];
+	// Not looked for here yet: another house may have worked it out (Catalog online). Only
+	// answers from the version that keeps the longest match across neighbours (`v: 2`): older
+	// plain lists can hold the shortened credits the finder kept before (skipMerge.ts betterFound).
+	const theirs = await sharedGet<Found[] | { v?: number; segments?: Found[] }>('skips', key).catch(() => null);
+	const clean = theirs && !Array.isArray(theirs) && theirs.v === 2 ? cleanFound(theirs.segments) : [];
 	if (clean.length) {
 		saveOrderCache(keyFor(key), clean, Date.now());
 		return json({ segments: clean });
@@ -43,7 +58,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			.map((s) => ({ type: s.type, start: Math.round(s.start * 10) / 10, end: Math.round(s.end * 10) / 10 }));
 		saveOrderCache(keyFor(key), clean, Date.now());
 		// Found something: the other houses needn't work it out again.
-		if (clean.length) sharedPut('skips', key, clean);
+		if (clean.length) sharedPut('skips', key, { v: 2, segments: clean });
 	}
 	return json({ ok: true });
 };

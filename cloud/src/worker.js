@@ -149,8 +149,23 @@ function lookOf(value) {
 		const out = {};
 		if (typeof v.appLook.theme === 'string' && v.appLook.theme.length <= 24) out.theme = v.appLook.theme;
 		if (typeof v.appLook.accent === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.accent)) out.accent = v.appLook.accent.toLowerCase();
-		if (v.appLook.customTheme && typeof v.appLook.customTheme === 'object') out.customTheme = v.appLook.customTheme;
-		if (v.appLook.look && typeof v.appLook.look === 'object') out.look = v.appLook.look;
+		if (v.appLook.customTheme && typeof v.appLook.customTheme === 'object' && !Array.isArray(v.appLook.customTheme)) {
+			const theme = {};
+			for (const [k, colour] of Object.entries(v.appLook.customTheme)) if (/^[a-z][a-z0-9-]{0,23}$/.test(k) && typeof colour === 'string' && /^#[0-9a-f]{6}$/i.test(colour)) theme[k] = colour.toLowerCase();
+			if (Object.keys(theme).length) out.customTheme = theme;
+		}
+		if (v.appLook.look && typeof v.appLook.look === 'object' && !Array.isArray(v.appLook.look)) {
+			const l = v.appLook.look;
+			const clean = {};
+			if (typeof l.heading === 'string') clean.heading = l.heading.slice(0, 40);
+			if (typeof l.body === 'string') clean.body = l.body.slice(0, 40);
+			if (Number.isFinite(l.text)) clean.text = l.text;
+			if (typeof l.corners === 'string') clean.corners = l.corners.slice(0, 20);
+			if (l.badges === 'pill' || l.badges === 'square') clean.badges = l.badges;
+			if (Number.isFinite(l.posters)) clean.posters = l.posters;
+			if (l.motion === 'reduced' || l.motion === 'full') clean.motion = l.motion;
+			if (Object.keys(clean).length) out.look = clean;
+		}
 		if (typeof v.appLook.titleBar === 'boolean') out.titleBar = v.appLook.titleBar;
 		if (typeof v.appLook.titleBarColor === 'string' && /^#[0-9a-f]{6}$/i.test(v.appLook.titleBarColor)) out.titleBarColor = v.appLook.titleBarColor.toLowerCase();
 		// Their background and logo (Catalog 4.15): the pictures themselves are in look_pictures.
@@ -291,9 +306,18 @@ async function houseOf(request, env) {
 	return house;
 }
 
+/** The profile number a request carries; negative/malformed is refused rather than clamped to the owner (0). */
+function profileHeader(request) {
+	const raw = request.headers.get('X-Catalog-Profile');
+	if (raw === null || raw === '') return 0;
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < 0 || n > 99) throw new Problem(400, 'No profile picked');
+	return n;
+}
+
 /** The account of the profile asking; made the first time (named after the profile, or the house). */
 async function accountOf(request, env, house, name = '') {
-	const profile = whole(request.headers.get('X-Catalog-Profile'), 0, 99);
+	const profile = profileHeader(request);
 	const member = await env.DB.prepare('SELECT account FROM members WHERE house = ? AND profile = ?').bind(house.id, profile).first();
 	if (member) {
 		const account = await env.DB.prepare('SELECT a.id, a.name, a.google_sub, a.email, a.rev, v.rev AS avatar FROM accounts a LEFT JOIN avatars v ON v.account = a.id WHERE a.id = ?').bind(member.account).first();
@@ -651,11 +675,13 @@ async function answer(request, env, ctx) {
 				: await useCode(env, code, 'link');
 			if (!linked) return bad(404, "That code isn't right, or it ran out");
 		} else if (!env.JOIN_CODE || !same(await sha256(text(sent.join, 80)), await sha256(env.JOIN_CODE))) return bad(403, "That isn't the join code");
+		const linkProfile = sent.profile === undefined || sent.profile === '' ? 0 : Number(sent.profile);
+		if (linked && (!Number.isInteger(linkProfile) || linkProfile < 0 || linkProfile > 99)) return bad(400, 'No profile picked');
 		const id = random(12);
 		const key = random(43, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
 		await env.DB.prepare('INSERT INTO houses (id, key_hash, name, created, seen) VALUES (?, ?, ?, ?, ?)').bind(id, await sha256(key), text(sent.name, 40), Date.now(), Date.now()).run();
 		if (linked) {
-			await env.DB.prepare('INSERT INTO members (house, profile, account) VALUES (?, ?, ?) ON CONFLICT (house, profile) DO UPDATE SET account = excluded.account').bind(id, whole(sent.profile, 0, 99), linked.account).run();
+			await env.DB.prepare('INSERT INTO members (house, profile, account) VALUES (?, ?, ?) ON CONFLICT (house, profile) DO UPDATE SET account = excluded.account').bind(id, linkProfile, linked.account).run();
 		}
 		return json({ house: id, key, linked: Boolean(linked) });
 	}
@@ -794,7 +820,7 @@ async function answer(request, env, ctx) {
 		if (sent.confirmation !== 'DELETE' || typeof sent.account !== 'string' || !/^[A-Z0-9]{16}$/.test(sent.account)) {
 			return bad(400, 'Confirm which account to delete');
 		}
-		const profile = whole(request.headers.get('X-Catalog-Profile'), 0, 99);
+		const profile = profileHeader(request);
 		const own = 'EXISTS (SELECT 1 FROM members WHERE account = ?1 AND house = ?2 AND profile = ?3)';
 		await statusTable(env.DB);
 		await lookPicturesTable(env.DB);
@@ -854,8 +880,12 @@ async function answer(request, env, ctx) {
 
 	if (is('POST', '/v1/link/recovery')) {
 		const code = random(32);
-		await env.DB.prepare("INSERT INTO codes (code, kind, account, house, profile, expires) VALUES (?, 'recovery', ?, ?, ?, ?)")
-			.bind(await sha256(code), account.id, house.id, account.profile, Number.MAX_SAFE_INTEGER).run();
+		const hashed = await sha256(code);
+		// A new code replaces every older one for this account (one that leaked stops working).
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM codes WHERE kind = 'recovery' AND account = ?").bind(account.id),
+			env.DB.prepare("INSERT INTO codes (code, kind, account, house, profile, expires) VALUES (?, 'recovery', ?, ?, ?, ?)").bind(hashed, account.id, house.id, account.profile, Number.MAX_SAFE_INTEGER)
+		]);
 		return json({ code });
 	}
 
@@ -994,7 +1024,8 @@ async function answer(request, env, ctx) {
 		return json({
 			me: publicAccount(account),
 			friends: rows.results.map((r) => {
-				const watching = r.what && r.status !== 'invisible' ? JSON.parse(r.what) : null;
+				// (A friend who keeps their profile private shows nothing of what they're watching.)
+				const watching = r.what && r.status !== 'invisible' && !r.hide_profile ? JSON.parse(r.what) : null;
 				return { id: r.id, name: r.name, avatar: r.avatar ?? 0, watching, at: watching ? r.at : null, nameStyle: lookOf(r.name_style), banner: r.banner_rev ?? 0, state: stateOf(r.status, r.seen, Boolean(watching)), code: codes.get(r.id) || null };
 			}),
 			requests: asked.results.map((r) => ({ id: r.id, name: r.name, avatar: r.avatar ?? 0 })),
@@ -1231,7 +1262,7 @@ async function answer(request, env, ctx) {
 		const seenSame = (i, row) => row && row.title === i.title && (row.rating ?? null) === i.rating;
 		const infoSame = (i, row) => row && (row.info ? row.year === i.year && row.type === i.type && row.poster === i.poster && row.status === i.status : !(i.year || i.type || i.poster || i.status));
 		// The whole list (a reset that fits in one part, or a newer Catalog's `all`): titles not in it are gone.
-		const whole = Array.isArray(sent.all) ? new Set(sent.all.slice(0, 6000).map((k) => text(k, 40))) : sent.reset === true && items.length < 300 ? new Set(items.map((i) => i.key)) : null;
+		const whole = Array.isArray(sent.all) ? new Set(sent.all.slice(0, 6000).map((k) => text(k, 40))) : sent.reset === true && items.length <= 300 ? new Set(items.map((i) => i.key)) : null;
 		const left = whole ? [...kept.keys()].filter((key) => !whole.has(key)) : [];
 		for (let at = 0; at < left.length; at += 90) {
 			const part = left.slice(at, at + 90);
@@ -1399,6 +1430,12 @@ async function answer(request, env, ctx) {
 	const lookPictureOf = path.match(/^\/v1\/look-picture\/([A-Z0-9]{16})\/(background|logo|profile)$/);
 	if (lookPictureOf && method === 'GET') {
 		if (!(await knownAs(lookPictureOf[1]))) return bad(403, 'Not a friend');
+		// "Let friends try my look" turned off: the background and logo are gone with it (the profile
+		// page's own background stays, it's part of their profile).
+		if (lookPictureOf[2] !== 'profile') {
+			const lookRow = await env.DB.prepare('SELECT name_style FROM looks WHERE account = ?').bind(lookPictureOf[1]).first();
+			if (lookOf(lookRow?.name_style)?.appLook?.closed === true) return bad(404, 'No picture');
+		}
 		await lookPicturesTable(env.DB);
 		const row = await env.DB.prepare('SELECT image FROM look_pictures WHERE account = ? AND kind = ?').bind(lookPictureOf[1], lookPictureOf[2]).first();
 		const parts = row?.image ? BANNER.exec(row.image) : null;
@@ -1612,7 +1649,7 @@ async function answer(request, env, ctx) {
 		if ((others?.n ?? 0) >= LISTS_MOST) return bad(400, 'Too many lists');
 		// (One of the day's recommendations each.)
 		const to = [];
-		for (const id of asked) if (friends.has(id) && (await allowed(env, `rec:${account.id}`, 40))) to.push(id);
+		for (const id of asked) if (friends.has(id) && (await allowed(env, `list:${account.id}`, 40))) to.push(id);
 		if (!to.length) return bad(429, "That's enough for today");
 		const now = Date.now();
 		const tkey = `list:${l.id}`;
@@ -1719,7 +1756,7 @@ async function answer(request, env, ctx) {
 		const roomCode = /^[A-Z0-9]{6}$/.test(sent.room ?? '') ? sent.room : '';
 		if (!to && !roomCode) return bad(400, 'To whom?');
 		if (to && !(to !== account.id && (await knownAs(to)))) return bad(403, 'Only friends can be sent messages');
-		if (roomCode && !(await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ?').bind(roomCode, account.id).first())) return bad(403, 'Join the room first');
+		if (roomCode && !(await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ? AND at > ?').bind(roomCode, account.id, Date.now() - 2 * MINUTE).first())) return bad(403, 'Join the room first');
 		const now = Date.now();
 		if (to && /^Watch together with me: room [A-Z0-9]{6}$/.test(said)) {
 			// Invites are whispers and ring the friend's Windows notifications, so keep a
@@ -1791,7 +1828,9 @@ async function answer(request, env, ctx) {
 	/* ---- watching together */
 
 	const roomOf = async (code) => env.DB.prepare('SELECT code, host, state, rev, updated FROM rooms WHERE code = ?').bind(code).first();
-	const inRoom = async (code) => Boolean(await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ?').bind(code, account.id).first());
+	// Membership expires with presence: someone who hasn't been seen in the room's last two minutes
+	// must join again before changing what's playing or chatting there.
+	const inRoom = async (code) => Boolean(await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ? AND at > ?').bind(code, account.id, Date.now() - 2 * MINUTE).first());
 	/** Who's in a room now (seen in the last two minutes). */
 	const peopleIn = async (code) => {
 		const people = await env.DB.prepare('SELECT m.account, m.name, m.at, v.rev AS avatar FROM room_members m LEFT JOIN avatars v ON v.account = m.account WHERE m.code = ? AND m.at > ? ORDER BY m.name').bind(code, Date.now() - 2 * MINUTE).all();
@@ -1849,22 +1888,19 @@ async function answer(request, env, ctx) {
 			ringRoom(env, ctx, code);
 			return roomAnswer(found);
 		}
-		if (!(await inRoom(code))) return bad(403, 'Join the room first');
 		if (room[2] === '/leave' && method === 'POST') {
+			// Leaving is always allowed for someone in the room (even after their presence lapsed).
+			const member = await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ?').bind(code, account.id).first();
+			if (!member) return bad(403, 'Join the room first');
 			await env.DB.prepare('DELETE FROM room_members WHERE code = ? AND account = ?').bind(code, account.id).run();
 			ringRoom(env, ctx, code);
 			return json({ ok: true });
 		}
-		if (room[2] === '/state' && method === 'PUT') {
-			const sent = await body(request);
-			await env.DB.batch([
-				env.DB.prepare('UPDATE rooms SET state = ?, rev = rev + 1, updated = ? WHERE code = ?').bind(JSON.stringify(stateFrom(sent, account.name)), Date.now(), code),
-				env.DB.prepare('UPDATE room_members SET at = ? WHERE code = ? AND account = ?').bind(Date.now(), code, account.id)
-			]);
-			ringRoom(env, ctx, code);
-			return roomAnswer(await roomOf(code));
-		}
 		if (!room[2] && method === 'GET') {
+			// A member who's been away (laptop asleep, Wi-Fi dropped) can still refresh presence:
+			// the GET is the heartbeat itself, so it must not be blocked by the presence timeout.
+			const member = await env.DB.prepare('SELECT 1 FROM room_members WHERE code = ? AND account = ?').bind(code, account.id).first();
+			if (!member) return bad(403, 'Join the room first');
 			const now = Date.now();
 			// Still here: written only once it's 20 s old, so asking every second or two costs few writes.
 			// (It was 1 ask in 12 by chance: someone alone, asking every 8 s, could miss two minutes and drop off the room.)
@@ -1881,11 +1917,21 @@ async function answer(request, env, ctx) {
 			}
 			return roomAnswer(found);
 		}
+		if (!(await inRoom(code))) return bad(403, 'Join the room first');
+		if (room[2] === '/state' && method === 'PUT') {
+			const sent = await body(request);
+			await env.DB.batch([
+				env.DB.prepare('UPDATE rooms SET state = ?, rev = rev + 1, updated = ? WHERE code = ?').bind(JSON.stringify(stateFrom(sent, account.name)), Date.now(), code),
+				env.DB.prepare('UPDATE room_members SET at = ? WHERE code = ? AND account = ?').bind(Date.now(), code, account.id)
+			]);
+			ringRoom(env, ctx, code);
+			return roomAnswer(await roomOf(code));
+		}
 	}
 
 	/* ---- comments (Catalog-wide per title / chapter) & notifications / friend recommendations */
 
-	if (path === '/v1/comments' || path.startsWith('/v1/comments/') || path === '/v1/recommendations' || path === '/v1/notifications' || path === '/v1/notifications/read') {
+	if (path === '/v1/comments' || path.startsWith('/v1/comments/') || path === '/v1/recommendations' || path === '/v1/notifications' || path.startsWith('/v1/notifications/')) {
 		await ensureCommunityTables(env.DB);
 	}
 
@@ -1959,11 +2005,26 @@ async function answer(request, env, ctx) {
 	const voteMatch = path.match(/^\/v1\/comments\/(\d+)\/vote$/);
 	if (voteMatch && method === 'POST') {
 		const cid = Number(voteMatch[1]);
+		const sent = await body(request, 4096);
+		const comment = await env.DB.prepare('SELECT account, tkey, body, deleted FROM comments WHERE id = ?').bind(cid).first();
 		const existing = await env.DB.prepare('SELECT 1 FROM comment_votes WHERE comment_id = ? AND account = ?').bind(cid, account.id).first();
 		if (existing) {
 			await env.DB.prepare('DELETE FROM comment_votes WHERE comment_id = ? AND account = ?').bind(cid, account.id).run();
+			// (Taking the like back takes its card away again.)
+			await env.DB.prepare("DELETE FROM notifications WHERE kind = 'like' AND comment_id = ? AND from_account = ?").bind(cid, account.id).run();
 		} else {
-			await env.DB.prepare('INSERT OR IGNORE INTO comment_votes (comment_id, account, at) VALUES (?, ?, ?)').bind(cid, account.id, Date.now()).run();
+			const added = await env.DB.prepare('INSERT OR IGNORE INTO comment_votes (comment_id, account, at) VALUES (?, ?, ?)').bind(cid, account.id, Date.now()).run();
+			// (A like on someone else's comment puts one card on their Home; your own comments don't notify you.)
+			if (comment && !comment.deleted && comment.account !== account.id && Number(added.meta?.changes ?? 0) > 0) {
+				await env.DB.prepare(
+					'INSERT INTO notifications (to_account, from_account, kind, tkey, title, poster, href, note, comment_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+				).bind(
+					comment.account, account.id, 'like', comment.tkey || '',
+					text(sent.title ?? '', 160), text(sent.poster ?? '', 300), text(sent.href ?? '', 300),
+					text(comment.body ?? '', 180), cid, Date.now()
+				).run();
+				ringAccount(env, ctx, comment.account, { t: 'notice', to: comment.account });
+			}
 		}
 		const count = await env.DB.prepare('SELECT count(*) AS n FROM comment_votes WHERE comment_id = ?').bind(cid).first();
 		return json({ ok: true, voted: !existing, votes: Number(count?.n ?? 0) });
@@ -1972,10 +2033,12 @@ async function answer(request, env, ctx) {
 	const delComment = path.match(/^\/v1\/comments\/(\d+)$/);
 	if (delComment && method === 'DELETE') {
 		const cid = Number(delComment[1]);
-		// Its words go too, and the card a reply put on someone's Home with them on it.
+		// Its words go too, and the cards a reply or like put on someone's Home with them on it.
 		await env.DB.batch([
 			env.DB.prepare("UPDATE comments SET deleted = 1, body = '' WHERE id = ? AND account = ?").bind(cid, account.id),
-			env.DB.prepare('DELETE FROM notifications WHERE comment_id = ? AND from_account = ?').bind(cid, account.id)
+			env.DB.prepare('DELETE FROM notifications WHERE comment_id = ? AND from_account = ?').bind(cid, account.id),
+			// (Only when the comment really belongs to the caller: the update above must have deleted it.)
+			env.DB.prepare("DELETE FROM notifications WHERE kind = 'like' AND comment_id IN (SELECT id FROM comments WHERE id = ? AND account = ? AND deleted = 1)").bind(cid, account.id)
 		]);
 		return json({ ok: true });
 	}
@@ -2023,6 +2086,15 @@ async function answer(request, env, ctx) {
 			from: { id: r.fromId, name: shownName(r.fromName, allowed), nameChecked: true, avatar: r.fromAvatar ?? 0, nameStyle: lookOf(r.name_style) }
 		}));
 		return json({ items, unread: items.filter((i) => !i.seen).length });
+	}
+
+	// Permanently delete one of your own notifications (the Friends page and right-click delete).
+	const delNote = path.match(/^\/v1\/notifications\/(\d+)$/);
+	if (delNote && method === 'DELETE') {
+		const nid = Number(delNote[1]);
+		if (!Number.isSafeInteger(nid) || nid <= 0) return bad(400, 'Missing id');
+		const gone = await env.DB.prepare('DELETE FROM notifications WHERE id = ? AND to_account = ?').bind(nid, account.id).run();
+		return json({ ok: true, deleted: Number(gone.meta?.changes ?? 0) });
 	}
 
 	if (is('POST', '/v1/notifications/read')) {

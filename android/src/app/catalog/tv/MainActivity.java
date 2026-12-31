@@ -127,11 +127,10 @@ public class MainActivity extends Activity {
 		if (recovering) return;
 		recovering = true;
 		String url = web.getUrl();
-		String origin = serverOrigin;
 		long now = System.currentTimeMillis();
 		boolean again = now - lastRecovery < 60 * 1000;
 		lastRecovery = now;
-		reopen = !again && url != null && origin != null && url.startsWith(origin) ? url : null;
+		reopen = !again && url != null && isServerUrl(url) ? url : null;
 		// The page tells the owner why it was reopened (tvPlayback.ts noteTvReopened).
 		if (reopen != null) reopen = reopen + (reopen.contains("?") ? "&" : "?") + "tvReopened=" + (crashed ? "crash" : "memory");
 		frameRate.restore();
@@ -155,22 +154,104 @@ public class MainActivity extends Activity {
 		return getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 	}
 
+	/** scheme://host[:port] in one canonical form: lower case, default port left out. */
+	private static String originOf(Uri uri) {
+		String scheme = uri.getScheme();
+		String host = uri.getHost();
+		if (scheme == null || host == null || host.isEmpty()) return null;
+		scheme = scheme.toLowerCase(java.util.Locale.ROOT);
+		host = host.toLowerCase(java.util.Locale.ROOT);
+		int port = uri.getPort();
+		if (port == -1) {
+			if ("http".equals(scheme)) port = 80;
+			else if ("https".equals(scheme)) port = 443;
+		}
+		if (host.contains(":") && !host.startsWith("[")) host = "[" + host + "]";
+		boolean bare = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
+		return scheme + "://" + host + (bare || port == -1 ? "" : ":" + port);
+	}
+
 	private void open(String url) {
 		Uri uri = Uri.parse(url);
-		serverOrigin = uri.getScheme() + "://" + uri.getAuthority();
+		String origin = originOf(uri);
+		String scheme = uri.getScheme();
+		serverOrigin = origin != null ? origin : (scheme != null ? scheme.toLowerCase(java.util.Locale.ROOT) + "://" + uri.getAuthority() : null);
 		web.loadUrl(url);
+	}
+
+	/** A typed or found address as http(s)://host[:port], or null when it isn't one. */
+	private static String httpBase(String raw) {
+		if (raw == null) return null;
+		String text = raw.trim();
+		if (text.isEmpty() || text.matches(".*\\s.*")) return null;
+		if (!text.contains("://")) text = "http://" + text;
+		Uri uri = Uri.parse(text);
+		String scheme = uri.getScheme();
+		if (scheme == null) return null;
+		scheme = scheme.toLowerCase(java.util.Locale.ROOT);
+		if (!scheme.equals("http") && !scheme.equals("https")) return null;
+		String host = uri.getHost();
+		// No user name/password in the address, and no path, query or fragment: just the computer.
+		if (host == null || host.isEmpty() || uri.getUserInfo() != null) return null;
+		String path = uri.getPath();
+		if ((path != null && !path.isEmpty() && !path.equals("/")) || uri.getQuery() != null || uri.getFragment() != null) return null;
+		return originOf(uri);
+	}
+
+	/** Whether a URL is Catalog's own server (the origin last opened). */
+	private boolean isServerUrl(String url) {
+		String origin = serverOrigin;
+		if (url == null || origin == null) return false;
+		Uri uri = Uri.parse(url);
+		String scheme = uri.getScheme();
+		if (scheme == null) return false;
+		String here = originOf(uri);
+		return here != null && origin.equals(here);
+	}
+
+	/** Only Catalog's own pages and the setup screen may be the web view's main page. */
+	private boolean allowedPage(String url) {
+		return url != null && (url.startsWith(SETUP_PAGE) || isServerUrl(url));
+	}
+
+	private boolean onSetupPage() {
+		String url = web.getUrl();
+		return url != null && url.startsWith(SETUP_PAGE);
+	}
+
+	/** Catalog's pages on its server, or the setup page: where the JS bridge may be used. */
+	private boolean onTrustedPage() {
+		String url = web.getUrl();
+		return url != null && (url.startsWith(SETUP_PAGE) || isServerUrl(url));
 	}
 
 	/* ------------------------------------------------------------ pages and video */
 
 	private class Pages extends WebViewClient {
+		/** A link to another site never replaces Catalog in this web view (which carries the TV bridge). */
+		@Override
+		public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+			if (!request.isForMainFrame()) return false;
+			String url = request.getUrl().toString();
+			if (allowedPage(url)) return false;
+			openExternal(url);
+			return true;
+		}
+
+		@Override
+		@SuppressWarnings("deprecation")
+		public boolean shouldOverrideUrlLoading(WebView view, String url) {
+			if (allowedPage(url)) return false;
+			openExternal(url);
+			return true;
+		}
+
 		@Override
 		public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
 			if (!"GET".equals(request.getMethod()) || request.isForMainFrame()) return null;
 			String url = request.getUrl().toString();
 			if (!url.startsWith("http")) return null;
-			String origin = serverOrigin;
-			if (origin != null && url.startsWith(origin)) return null;
+			if (isServerUrl(url)) return null;
 			if (!looksLikeVideo(request)) return null;
 			try {
 				return asFebbox(request);
@@ -193,6 +274,18 @@ public class MainActivity extends Activity {
 		public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
 			rendererGone(detail.didCrash());
 			return true;
+		}
+	}
+
+	/** A link to another site opens in the TV's browser instead of silently doing nothing. */
+	private void openExternal(String url) {
+		if (url == null || !(url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:"))) return;
+		try {
+			android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
+			intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+			if (intent.resolveActivity(getPackageManager()) != null) startActivity(intent);
+		} catch (Exception e) {
+			// no browser on this device
 		}
 	}
 
@@ -294,6 +387,8 @@ public class MainActivity extends Activity {
 
 		if (code == KeyEvent.KEYCODE_BACK) {
 			if (!down) return true;
+			// Holding Back must not keep pressing Back (it closed the whole app from a sub-screen).
+			if (event.getRepeatCount() > 0) return true;
 			if (fullscreenView != null) {
 				web.evaluateJavascript("document.exitFullscreen && document.exitFullscreen()", null);
 				return true;
@@ -427,22 +522,29 @@ public class MainActivity extends Activity {
 
 		@JavascriptInterface
 		public void connect(final String url) {
-			// (An address typed by hand: which computer that is isn't known.)
-			prefs().edit().putString(KEY_SERVER, url).remove(KEY_NAME).apply();
 			runOnUiThread(new Runnable() {
 				public void run() {
-					open(url);
+					// Only the setup screen may point the TV at a computer, and only at an http(s) one.
+					if (!onSetupPage()) return;
+					String base = httpBase(url);
+					if (base == null) return;
+					// (An address typed by hand: which computer that is isn't known.)
+					prefs().edit().putString(KEY_SERVER, base).remove(KEY_NAME).apply();
+					open(base);
 				}
 			});
 		}
 
 		/** A computer the search found: its name is kept too, so it's known again if the router gives it another address. */
 		@JavascriptInterface
-		public void connectNamed(final String url, String name) {
-			prefs().edit().putString(KEY_SERVER, url).putString(KEY_NAME, name != null ? name : "").apply();
+		public void connectNamed(final String url, final String name) {
 			runOnUiThread(new Runnable() {
 				public void run() {
-					open(url);
+					if (!onSetupPage()) return;
+					String base = httpBase(url);
+					if (base == null) return;
+					prefs().edit().putString(KEY_SERVER, base).putString(KEY_NAME, name != null ? name : "").apply();
+					open(base);
 				}
 			});
 		}
@@ -455,9 +557,10 @@ public class MainActivity extends Activity {
 		/** Back to choosing a computer (from Catalog's settings on the TV). */
 		@JavascriptInterface
 		public void forget() {
-			prefs().edit().remove(KEY_SERVER).apply();
 			runOnUiThread(new Runnable() {
 				public void run() {
+					if (!onTrustedPage()) return;
+					prefs().edit().remove(KEY_SERVER).apply();
 					serverOrigin = null;
 					web.loadUrl(SETUP_PAGE);
 				}
@@ -486,7 +589,8 @@ public class MainActivity extends Activity {
 				public void run() {
 				if (web.getUrl() == null || serverOrigin == null) return;
 				Uri uri = Uri.parse(web.getUrl());
-				if (!serverOrigin.equals(uri.getScheme() + "://" + uri.getAuthority())) return;
+				String here = originOf(uri);
+				if (here == null || !serverOrigin.equals(here)) return;
 				if (!"/tv/twitch".equals(uri.getPath()) && !"/twitch".equals(uri.getPath())) return;
 				String key = java.util.UUID.nameUUIDFromBytes((serverOrigin + "/" + profile).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
 				android.content.Intent launch = new android.content.Intent(MainActivity.this, TwitchActivity.class);
@@ -502,6 +606,7 @@ public class MainActivity extends Activity {
 		public void openYouTube() {
 			runOnUiThread(new Runnable() {
 				public void run() {
+					if (!isServerUrl(web.getUrl())) return;
 					youtube.open();
 				}
 			});
@@ -544,6 +649,10 @@ public class MainActivity extends Activity {
 		public void installUpdate(final String url) {
 			runOnUiThread(new Runnable() {
 				public void run() {
+					String origin = serverOrigin;
+					// Only Catalog's own page may install, and only this computer's TV app over itself.
+					if (origin == null || !isServerUrl(web.getUrl())) return;
+					if (url == null || !url.equals(origin + "/catalog-tv.apk")) return;
 					selfUpdate.install(url);
 				}
 			});

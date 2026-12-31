@@ -1,5 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { searchYouTube } from '$lib/server/youtube';
+import { noteSongSearch } from '$lib/server/profileSongs';
+import { currentProfile } from '$lib/server/profile';
 import type { RequestHandler } from './$types';
 
 export type SongPick = {
@@ -23,5 +25,6 @@ export const GET: RequestHandler = async ({ url }) => {
 		length: v.length,
 		art: v.thumb
 	}));
+	noteSongSearch(currentProfile(), songs.map((song) => song.youtubeId));
 	return json({ songs });
 };

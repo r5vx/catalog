@@ -209,6 +209,8 @@
 		const asked = ++friendAsked;
 		loadingFriend = true;
 		activeFriend = id;
+		// (The last friend's titles must not sit under this one's name while it loads, or if it fails.)
+		titles = [];
 		try {
 			const resp = await fetch(`/api/shared?id=${id}`);
 			if (resp.ok) {

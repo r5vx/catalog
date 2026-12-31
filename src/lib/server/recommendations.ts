@@ -132,8 +132,12 @@ type Profile = {
 	rating: number;
 	language: string;
 	adult: boolean;
+	/** The raw release (or first-air) date, YYYY-MM-DD, or ''. Kept so `released` can be worked out afresh each time. */
+	releaseDate: string;
 	released: boolean;
 };
+
+const today = () => new Date().toISOString().slice(0, 10);
 
 type Full = {
 	id: number;
@@ -188,14 +192,22 @@ function profileOf(type: 'movie' | 'tv', t: Full): Profile {
 		rating: t.vote_average ?? 0,
 		language: t.original_language ?? '',
 		adult: Boolean(t.adult),
-		released: Boolean(date && date <= new Date().toISOString().slice(0, 10))
+		releaseDate: date ?? '',
+		released: Boolean(date && date <= today())
 	};
 }
 
 async function profile(type: 'movie' | 'tv', id: number): Promise<Profile | null> {
-	const key = `tmdb-profile|${type}|${id}`;
+	// (v2: profiles kept raw release dates; a title that was "upcoming" becomes released the day it is,
+	// instead of staying unreleased for the rest of the month the old profile was kept for.)
+	const key = `tmdb-profile2|${type}|${id}`;
 	const kept = getOrderCache(key);
-	if (kept && Date.now() - kept.at < 30 * DAY) return kept.value as Profile;
+	if (kept && Date.now() - kept.at < 30 * DAY) {
+		const p = kept.value as Profile;
+		// Worked out again at every read: the cache lives up to a month while release days pass.
+		p.released = Boolean(p.releaseDate && p.releaseDate <= today());
+		return p;
+	}
 	const full = await fullTitle(type, id);
 	if (!full) return null;
 	const made = profileOf(type, full);

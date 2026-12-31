@@ -2,7 +2,7 @@
 // pictures: node scripts/dev/credit-roll-test.mjs   (no Catalog, nothing from the internet)
 import assert from 'node:assert/strict';
 import { rollStart, rollTail } from '../../src/lib/creditRoll.ts';
-import { withCreditRoll, withFound } from '../../src/lib/skipMerge.ts';
+import { withCreditRoll, withFound, closingCredits, betterFound, wholeCredits, CLOSING_CREDITS_TAIL } from '../../src/lib/skipMerge.ts';
 
 /** Pictures of a film `length` long: story in color, names from `from`, every `step` (`rough` before `close`). */
 function film(length, from, { step = 10, close = 0, rough = 60, at = {} } = {}) {
@@ -59,3 +59,31 @@ test('how much of the end is looked at closely', () => {
 	assert.equal(rollTail(2700), 540);
 	assert.equal(rollTail(FELLOWSHIP), 35 * 60);
 });
+
+// Bleach E143 (KickAssAnime, 1515.8 s): ending song 1329.6–1418.9, then next-episode preview,
+// skit and production credit roll to the end (97 s later). It is closing credits, so the TV's
+// Next Episode starts at the ending song and skips that whole tail.
+const BLEACH_E143 = 1515.82;
+assert.equal(closingCredits({ type: 'credits', start: 1329.6, end: 1418.9 }, BLEACH_E143), true);
+assert.equal(CLOSING_CREDITS_TAIL, 120);
+// 7Movies' E143 copy, same ending.
+assert.equal(closingCredits({ type: 'credits', start: 1325.4, end: 1418.8 }, 1516), true);
+// Standard anime ending song with a 15 s preview after it.
+assert.equal(closingCredits({ type: 'credits', start: 1320, end: 1400 }, 1415), true);
+// She-Hulk E2 (1665 s): animated credits 23:47–24:27, then a 53 s scene, then the black roll
+// 25:20–27:45. The animated credits end 198 s before the end, so they are not closing credits
+// and the scene after them still plays; the black roll is.
+assert.equal(closingCredits({ type: 'credits', start: 1427, end: 1467 }, 1665), false);
+assert.equal(closingCredits({ type: 'credits', start: 1520, end: 1665 }, 1665), true);
+assert.equal(closingCredits({ type: 'intro', start: 1320, end: 1500 }, 1515), false);
+// Bleach E143 found by sound: comparing with E144 first gave only the 38 s production credit
+// roll at the very end; comparing with E142 gave the 89 s ending song and the intro. The longer
+// credits part wins, the intro is added, and the 89 s ending song counts as whole.
+const tailRoll = [{ type: 'credits', start: 1474.5, end: 1515.6 }];
+const endingSong = [{ type: 'intro', start: 0.9, end: 106.5 }, { type: 'credits', start: 1329.6, end: 1418.9 }];
+assert.equal(wholeCredits(tailRoll), false);
+assert.equal(wholeCredits(endingSong), true);
+assert.deepEqual(betterFound(tailRoll, endingSong), endingSong);
+assert.deepEqual(betterFound(tailRoll, [{ type: 'credits', start: 1476, end: 1515.7 }]), tailRoll, 'a shorter credits part never replaces');
+assert.deepEqual(betterFound(endingSong, tailRoll), endingSong, 'a later shorter part never replaces the ending song');
+assert.deepEqual(betterFound([], endingSong), endingSong);

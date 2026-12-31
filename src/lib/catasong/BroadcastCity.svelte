@@ -190,7 +190,7 @@
 	);
 </script>
 
-<svg bind:this={city} viewBox="0 0 240 120" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" bind:this={city} viewBox="0 0 240 120" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true">
 	<defs>
 		<pattern id="broadcast-dither" width="4" height="4" patternUnits="userSpaceOnUse">
 			<path fill="#59436b" d="M0 0h1v1H0zm2 2h1v1H2z" />

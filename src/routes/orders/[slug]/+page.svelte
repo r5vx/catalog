@@ -53,7 +53,7 @@
 	const items = $derived(
 		data.items.map((item) => ({
 			...item,
-			...changed[item.sourceId],
+			...changed[item.key],
 			skipped: skipChanges[item.key] ?? item.skipped
 		}))
 	);
@@ -147,8 +147,8 @@
 		goto(`/watch?${params}`);
 	}
 
-	/** What it is now, shown before the page is asked for again. */
-	const mark = (item: ResolvedItem, now: (typeof changed)[string]) => (changed = { ...changed, [item.sourceId]: now });
+	/** What it is now, shown before the page is asked for again (by item key: a show's seasons share a sourceId). */
+	const mark = (item: ResolvedItem, now: (typeof changed)[string]) => (changed = { ...changed, [item.key]: now });
 
 	async function add(item: ResolvedItem, status: 'completed' | 'watching' | 'planned') {
 		const id = await addTitle('tmdb', item.sourceId, status);

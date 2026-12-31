@@ -3,7 +3,10 @@
 declare global {
 	namespace App {
 		// interface Error {}
-		// interface Locals {}
+		interface Locals {
+			/** Notes belong to the owner profile, on the computer or on a device that picked it. */
+			notesAllowed?: boolean;
+		}
 		// interface PageData {}
 		interface PageState {
 			/** The page it was opened from, for the Back link (src/lib/BackBar.svelte). */

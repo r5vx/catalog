@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { loadTs } from './load-ts.mjs';
 
 const MINUTE = 60_000;
@@ -62,15 +63,15 @@ function liveTv({ db = library(), capture = async () => null, region = 'US', sit
 	const scores = loadTs('src/lib/server/liveScores.ts', { './atMost': atMost });
 	const art = loadTs('src/lib/server/teamArt.ts', { './atMost': atMost, './kept': kept, './liveCountries': countries, './teamNames': teamNames, './showArt': { withShowPictures: async (games) => games } });
 	const tries = loadTs('src/lib/server/liveTries.ts', { './db/queries': db });
-	const known = { '$lib/live': live, '../liveSite': site, '../liveCountries': countries, '../pageText': pageText, '../atMost': atMost, '../kept': kept, '../electron-fetch': fetching, 'node:crypto': crypto };
+	const known = { '$lib/live': live, '../liveSite': site, '../liveCountries': countries, '../pageText': pageText, '../atMost': atMost, '../kept': kept, '../electron-fetch': fetching, '../db/queries': db, 'node:crypto': crypto };
 	const source = (name) => loadTs(`src/lib/server/sources/${name}.ts`, known);
-	const five = sites ?? { ...source('cdnlivetv'), ...source('daddylive'), ...source('ondemand'), ...source('streamfree'), ...source('thetvapp') };
+	const six = sites ?? { ...source('cdnlivetv'), ...source('daddylive'), ...source('ondemand'), ...source('streamfree'), ...source('thetvapp'), ...source('tdtchannels') };
 	const games = loadTs('src/lib/server/liveGames.ts', {
 		'./db/queries': db, './liveCountries': countries, './liveChannelPicks': picks, './liveLocal': local, './liveScores': scores, './liveTries': tries,
 		'./metadata/providers': { watchRegion: () => region }, './sameGame': same, './teamArt': art, '$lib/live': live,
-		'./sources/cdnlivetv': five, './sources/daddylive': five, './sources/ondemand': five, './sources/streamfree': five, './sources/thetvapp': five
+		'./sources/cdnlivetv': six, './sources/daddylive': six, './sources/ondemand': six, './sources/streamfree': six, './sources/thetvapp': six, './sources/tdtchannels': six
 	});
-	return { db, live, teamNames, same, countries, pageText, site, picks, local, scores, art, tries, sites: five, games };
+	return { db, live, teamNames, same, countries, pageText, site, picks, local, scores, art, tries, sites: six, games };
 }
 
 let id = 0;
@@ -269,7 +270,7 @@ const tv = liveTv();
 	console.log('Schedules and links: asked once for everyone, kept, and never lost when a site is down.');
 }
 
-/* ------------------------------------------------ The five sites' pages and answers */
+/* ------------------------------------------------ The six sites' pages and answers */
 {
 	const link = (attributes, matchup, time, day) => `<a class="game" ${attributes}> <span class="matchup">${matchup}</span> <span> <span class="badge-time">${time}</span> <small class="d-block">${day}</small></span></a>`;
 	const readers = (moment) => {
@@ -312,8 +313,8 @@ const tv = liveTv();
 			{ gameID: '2', homeTeam: 'Heat', awayTeam: 'Bulls', start: '2026-12-23 19:00', channels: [] },
 			{ gameID: '3', homeTeam: 'Jazz', awayTeam: 'Nets', status: 'CANC', start: '2026-12-23 19:00', channels: [{ channel_name: 'ESPN', url: 'https://cdnlivetv.tv/p/espn' }] }
 		] } }],
-		['streamfree.top/streams', { streams: { basketball: [{ name: 'Heat vs Bulls', stream_key: 'heat-bulls', match_timestamp: seconds('19:00'), league: 'NBA' }, { name: 'Elsewhere', stream_key: 'e', match_timestamp: seconds('19:00'), is_external: true }] } }],
-		['streamfree.top/api/v1/sources/heat-bulls', { sources: [{ url: '/player/old' }, { url: '/player/live', live: true }] }]
+		['strmfree.pk/streams', { streams: { basketball: [{ name: 'Heat vs Bulls', stream_key: 'heat-bulls', match_timestamp: seconds('19:00'), league: 'NBA' }, { name: 'Elsewhere', stream_key: 'e', match_timestamp: seconds('19:00'), is_external: true }] } }],
+		['strmfree.pk/api/v1/sources/heat-bulls', { sources: [{ url: '/player/old' }, { url: '/player/live', live: true }] }]
 	];
 	const pages = [];
 	const { sites } = liveTv({ capture: async (page, referrer) => (pages.push([page, referrer]), { url: 'https://cdn/live.m3u8', headers: { Referer: 'https://player/' } }) });
@@ -326,7 +327,7 @@ const tv = liveTv();
 	const [heat] = await sites.streamFree.games();
 	const link1 = await sites.streamFree.link(heat.channels[0].id);
 	const link2 = await sites.onDemand.link(norway.channels[2].id);
-	assert.deepEqual(pages, [['https://streamfree.top/player/live', 'https://streamfree.top/'], ['https://ondemand.st/embed/x1/c', 'https://ondemand.st/']]);
+	assert.deepEqual(pages, [['https://strmfree.pk/player/live', 'https://strmfree.pk/'], ['https://ondemand.st/embed/x1/c', 'https://ondemand.st/']]);
 	assert.equal(link1.headers.Referer, 'https://player/');
 	assert.deepEqual(Object.keys(link2.pieces), ['User-Agent']);
 	console.log("The sites' own pages: titles, leagues, starting times, badges and channels as they should be.");
@@ -375,14 +376,15 @@ const tv = liveTv();
 		cdnLiveTv: site('cdnlivetv', 100_000, []),
 		theTvApp: site('TheTVApp', 200_000, [game('New York Knicks vs Utah Jazz', starts(1), { id: 'second', ...nba, channels: [{ id: 200_001, name: 'TheTVApp' }] })]),
 		streamFree: site('StreamFree', 300_000, []),
-		onDemand: site('OnDemand', 400_000, [], [{ id: 400_001, name: 'NFL Network (OnDemand)', sport: 'football', country: 'USA' }])
+		onDemand: site('OnDemand', 400_000, [], [{ id: 400_001, name: 'NFL Network (OnDemand)', sport: 'football', country: 'USA' }]),
+		tdtChannels: site('TDTChannels', 5_000_000, [], [{ id: 5_000_001, name: 'La 1', country: 'Spain' }, { id: 5_000_002, name: 'DW English', country: 'International' }])
 	};
 	answers = [];
 	const { games, db, live, picks } = liveTv({ sites });
 	const guide = await games.liveGuide();
 	assert.deepEqual(guide.games.map((g) => [g.title, g.also, g.local, g.channels.length]).sort(), [['Persib vs Bali', undefined, false, 1], ['Utah Jazz vs New York Knicks', ['second'], true, 3]], 'joined, and what is over is gone');
 	assert.equal(guide.games.find((g) => g.id === 'first').best, 2, 'the American channel plays it in the USA');
-	assert.deepEqual(guide.channels.map((c) => [c.name, c.sports]), [['MSG USA', ['basketball']], ['NFL Network (OnDemand)', ['football']]]);
+	assert.deepEqual(guide.channels.map((c) => [c.name, c.sports]), [['MSG USA', ['basketball']], ['NFL Network (OnDemand)', ['football']], ['La 1', []], ['DW English', []]]);
 	assert.equal((await games.liveGame('second')).channels.length, 3, 'found by any site\'s id, with every channel');
 	assert.equal(await games.liveGame('nobody'), null);
 	for (let i = 0; i < 2; i++) picks.noteChannelPlayed('NBA', 'basketball', { id: 200_001, name: 'TheTVApp' }, true);
@@ -425,7 +427,7 @@ const tv = liveTv();
 		'./liveTries': { noteLiveTry: (...what) => noted.push(what) },
 		'./relayHosts': { trustLiveHost: (url, headers) => trusted.push([url.host, headers]), liveHeadersFor: () => ({}) },
 		'./sources/daddylive': { openSealedPlaylist: async (text, key) => { if (key !== 'right') throw new Error('wrong key'); return text.replaceAll('sealed', 'https://open/1.ts'); } },
-		'./sources/pluto': { plutoLiveLink: async (_, fresh) => ({ url: `https://pluto/${fresh ? 'new' : 'old'}/master.m3u8`, headers: {} }) }
+		'./sources/pluto': { plutoLiveLink: async (_, fresh) => ({ url: `https://pluto/${fresh ? 'new' : 'old'}/master.m3u8`, headers: {} }), plutoHeaders: () => ({}) }
 	});
 	const link = (url, more = {}) => ({ url, headers: { Referer: 'r' }, until: Date.now() + MINUTE, ...more });
 	const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900\n\nhigh/index.m3u8\n';
@@ -451,7 +453,7 @@ const tv = liveTv();
 	assert.equal(noted.at(-1)[2], 'playlist 403, then no fresh link');
 	links.push(link('https://live/a/high/index.m3u8'));
 	assert.equal((await livePlaylist(4)).status, 200, 'one that failed is tried again at the next ask');
-	links.push(link('https://live/sealed.m3u8', { key: 'right' }), link('https://live/sealed.m3u8', { key: 'wrong' }), link('https://live/film.mp4', { direct: true }));
+	links.push(link('https://live/sealed.m3u8', { key: 'right' }), link('https://live/sealed.m3u8', { key: 'wrong' }), link('https://live/sealed.m3u8', { key: 'wrong' }), link('https://live/film.mp4', { direct: true }));
 	assert.ok((await livePlaylist(5)).text.includes(through('https://open/1.ts')));
 	await livePlaylist(6);
 	assert.equal(noted.at(-1)[2], "sealed playlist wouldn't open");
@@ -497,6 +499,207 @@ const tv = liveTv();
 	assert.deepEqual(lost.map((r) => r.date), ['', '']);
 	clockAt(null);
 	console.log('Soccer replays: the day each match was played, from its league’s month.');
+}
+
+/* ------------------------------------------------ Live cards, captions and the team-art poster */
+{
+	const live = tv.live;
+	assert.equal(live.livePosterUrl(null), null);
+	assert.equal(live.livePosterUrl({ id: 'g1', sport: 'basketball', poster: 'https://pictures.test/show.jpg' }), 'https://pictures.test/show.jpg', "a show's own poster wins");
+	assert.equal(live.livePosterUrl({ id: 'g1', sport: 'basketball', art: { teams: [{ name: 'A', logo: 'a', color: '#111111' }, { name: 'B', logo: 'b', color: '#222222' }] } }),
+		'/api/live/poster?game=g1', 'a team game gets its two teams made into a poster');
+	assert.equal(live.livePosterUrl({ id: 'g1', sport: 'hockey' }), '/sports/hockey.jpg');
+	assert.equal(live.livePosterUrl({ id: 'g1', sport: 'badminton' }), '/sports/other.jpg', "a sport without a photo uses the other sports photo");
+	assert.equal(live.livePosterUrl({ id: 'g1', sport: 'basketball', art: { teams: [{ name: 'A', logo: 'a', color: '#111111' }] } }), '/sports/basketball.jpg');
+
+	const offer = { playing: true, download: false, live: true, replay: false, sharedReplay: false, canMake: false };
+	assert.equal(live.offersLiveCaptions(offer), true, 'live always offers auto-generated subtitles, even when the channel carries its own, on computer, phone and TV');
+	assert.equal(live.offersLiveCaptions({ ...offer, playing: false }), false);
+	assert.equal(live.offersLiveCaptions({ ...offer, download: true }), false);
+	assert.equal(live.offersLiveCaptions({ ...offer, live: false, replay: true }), true, 'a replay offers it when the full caption job is not offered');
+	assert.equal(live.offersLiveCaptions({ ...offer, live: false, replay: true, sharedReplay: true }), false, 'a YouTube copy plays in its own player');
+	assert.equal(live.offersLiveCaptions({ ...offer, live: false, replay: true, canMake: true }), false);
+	assert.equal(live.offersLiveCaptions({ ...offer, live: false, replay: false }), false);
+
+	let stored = {
+		id: 'game-art-1', sport: 'basketball', league: 'NBA', title: 'Boston Celtics vs Los Angeles Lakers', start: Date.now() - HOUR,
+		channels: [], art: { teams: [
+			{ name: 'Boston Celtics', logo: 'https://logos.test/celtics.svg', color: '#007a33' },
+			{ name: 'Los Angeles Lakers', logo: 'https://logos.test/lakers.svg', color: '#552583' }
+		] }
+	};
+	const poster = loadTs('src/routes/api/live/poster/+server.ts', {
+		'$lib/live': live,
+		'$lib/server/db/queries': { liveContinueGame: (id) => (id === stored.id ? stored : null) }
+	});
+	answers = [
+		['logos.test/celtics.svg', () => new Response('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>', { headers: { 'content-type': 'image/svg+xml' } })],
+		['logos.test/lakers.svg', () => new Response('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>', { headers: { 'content-type': 'image/svg+xml' } })]
+	];
+	asked = [];
+	const made = await poster.GET({ url: new URL('http://catalog.test/api/live/poster?game=game-art-1') });
+	const svg = await made.text();
+	assert.equal(made.status, 200);
+	assert.match(made.headers.get('content-type'), /^image\/svg\+xml/);
+	assert.match(made.headers.get('cache-control'), /private/);
+	assert.match(svg, /#007a33/);
+	assert.match(svg, /#552583/);
+	assert.match(svg, /Boston Celtics/);
+	assert.match(svg, /Los Angeles Lakers/);
+	assert.match(svg, /data:image\/svg\+xml;base64,/);
+	assert.ok(asked.includes('https://logos.test/celtics.svg') && asked.includes('https://logos.test/lakers.svg'), 'team logos are fetched once and embedded in the SVG');
+
+	// A title with markup is escaped, and a game with no team art still gets its sport colour and initials.
+	stored = { id: 'game-art-2', sport: 'hockey', league: 'NHL', title: 'Rangers <script> & "Friends"', start: Date.now() - HOUR, channels: [] };
+	const plain = await poster.GET({ url: new URL('http://catalog.test/api/live/poster?game=game-art-2') });
+	const plainSvg = await plain.text();
+	assert.equal(plain.status, 200);
+	assert.ok(!plainSvg.includes('<script>'), 'the game title is escaped');
+	assert.match(plainSvg, /Rangers &lt;script&gt; &amp; &quot;Friends&quot;/);
+	assert.match(plainSvg, /#0f6475/, "no team colour: the sport's colour");
+	assert.equal((await poster.GET({ url: new URL('http://catalog.test/api/live/poster?game=missing') })).status, 404);
+
+	// A finished game's card: its matching replay is found only while it can still play; no match gives the ended state.
+	const gameReplayMatch = loadTs('src/lib/server/gameReplayMatch.ts', { './sameGame': tv.same });
+	const feed = (from, id, date, title, more = {}) => ({ from, id, sport: 'basketball', kind: 'NBA', title, line: '', date, poster: null, channel: 'NBA', ...more });
+	const lakersGame = { id: 'g-lakers', title: 'Boston Celtics vs Los Angeles Lakers', sport: 'basketball', league: 'NBA', start: Date.parse('2026-12-29T20:00:00Z') };
+	assert.deepEqual(gameReplayMatch.rankGameReplays(lakersGame, [
+		feed('channel', 'wrong-day', '2026-12-20', 'Boston Celtics vs Los Angeles Lakers | FULL GAME'),
+		feed('channel', 'other-teams', '2026-12-29', 'Boston Celtics vs Miami Heat | FULL GAME'),
+		feed('channel', 'other-sport', '2026-12-29', 'Boston Celtics vs Los Angeles Lakers | FULL GAME', { sport: 'soccer' }),
+		feed('channel', 'highlights', '2026-12-29', 'Boston Celtics vs Los Angeles Lakers | HIGHLIGHTS'),
+		feed('channel', 'full-next-day', '2026-12-30', 'Los Angeles Lakers vs Boston Celtics | FULL GAME'),
+		feed('recent', 'recent-game', '2026-12-29', 'Celtics vs Lakers')
+	]).map((one) => one.id), ['recent-game', 'full-next-day', 'highlights'], 'same teams and sport in the right days; the full game before highlights');
+
+	let lookup = 'found';
+	const kept = {
+		'g-finished': { ...lakersGame, id: 'g-finished', start: Date.now() - 6 * HOUR, channels: [] },
+		'g-live': { ...lakersGame, id: 'g-live', start: Date.now() - HOUR, channels: [] }
+	};
+	const serverLoad = loadTs('src/routes/watch/+page.server.ts', {
+		'$lib/live': live,
+		'$lib/server/db/queries': { liveContinueGame: (id) => kept[id] ?? null },
+		'$lib/server/replaysFeed': { findGameReplay: async () => (lookup === 'found' ? { id: 'channel:abc123', title: 'Celtics vs Lakers | FULL GAME' } : null) }
+	});
+	const event = (query) => ({ url: new URL('http://catalog.test/watch?' + query) });
+	const redirectOf = async (query) => {
+		try { return await serverLoad.load(event(query)); }
+		catch (error) { return { status: error.status, location: error.location }; }
+	};
+	assert.deepEqual(await redirectOf('live=44&name=ESPN&game=g-finished'), { status: 302, location: '/watch?replay=channel%3Aabc123&name=Celtics+vs+Lakers+%7C+FULL+GAME' }, 'a finished game opens its replay');
+	assert.deepEqual(await redirectOf('live=44&name=ESPN&game=g-finished&at=123'), { status: 302, location: '/watch?replay=channel%3Aabc123&name=Celtics+vs+Lakers+%7C+FULL+GAME' });
+	lookup = 'none';
+	assert.deepEqual(await redirectOf('live=44&name=ESPN&game=g-finished'), { status: 302, location: '/watch?live=44&name=ESPN&game=g-finished&ended=1' }, 'no replay: the ended state, never whatever is on the channel now');
+	assert.deepEqual(await redirectOf('live=44&name=ESPN&game=g-finished&ended=1'), {}, 'ended state already marked: no loop');
+	assert.deepEqual(await redirectOf('live=44&name=ESPN&game=g-finished&replay=channel%3Aabc123'), {}, 'the replay page itself is left alone');
+	assert.deepEqual(await serverLoad.load(event('live=44&name=ESPN&game=g-live')), {}, 'a game still on is left alone');
+	assert.deepEqual(await serverLoad.load(event('live=44&name=ESPN')), {}, 'a plain channel card is left alone');
+	assert.match(readFileSync('src/lib/server/db/queries.ts', 'utf8'), /const posterUrl = livePosterUrl\(one\.game\)/, 'live Continue cards use the team-art poster');
+	assert.match(readFileSync('src/lib/WatchPlayer.svelte', 'utf8'), /if \(liveEnded\)\s*\{[\s\S]{0,220}This game has ended and no replay was found yet\./, 'the player shows the ended state and does not start the channel');
+	assert.match(readFileSync('src/lib/WatchPlayer.svelte', 'utf8'), /canLiveCaptions[\s\S]{0,300}offersLiveCaptions\(/, 'the player offers live captions from the sound on live TV');
+	console.log('Live cards: team-art posters, generated live captions on live TV, and finished games opening their replay (or the ended state).');
+}
+
+/* ------------------------------------------------ Auto-generated subtitles for phone and TV */
+{
+	const profile = loadTs('src/lib/server/profile.ts', {
+		'node:async_hooks': { AsyncLocalStorage: class { run(_store, fn) { return fn(); } getStore() { return undefined; } } }
+	});
+	const captionUrls = loadTs('src/lib/server/captionUrls.ts');
+	assert.equal(captionUrls.allowedCaptionUrl('https://cdn.example/live.m3u8'), 'https://cdn.example/live.m3u8');
+	assert.equal(captionUrls.allowedCaptionUrl('/api/watch/relay?u=x'), '/api/watch/relay?u=x');
+	for (const bad of ['http://127.0.0.1:4173/api/diagnostics', 'http://localhost/x.m3u8', 'http://192.168.1.9/x.m3u8', 'http://10.0.0.2/x.m3u8', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/x', 'http://[fd00::1]/x', 'ftp://cdn.example/x', '//evil.test/x']) {
+		assert.equal(captionUrls.allowedCaptionUrl(bad), undefined, `phone/TV stream address refused: ${bad}`);
+	}
+	assert.equal(captionUrls.allowedCaptionUrl('http://127.0.0.1:8080/test.m3u8', true), 'http://127.0.0.1:8080/test.m3u8', 'the computer\'s own player may use its local test stream');
+	assert.equal(captionUrls.allowedCaptionUrl('http://192.168.1.20:4173/api/watch/relay?u=x', false, '192.168.1.20:4173'), '/api/watch/relay?u=x', 'a phone\'s address back to this Catalog becomes app-relative');
+
+	let asked = null;
+	let prepared = 0;
+	let transcribed = 0;
+	const auto = {
+		askAutoCaptions: (input) => { asked = input; return { state: 'asked', progress: 0 }; },
+		autoCaptionState: () => ({ state: 'idle' }),
+		currentAutoCaptionJob: () => false,
+		finishAutoCaption: () => true,
+		nextAutoCaptionJob: () => null,
+		noteAutoCaptionProgress: () => {}
+	};
+	const asr = {
+		asrState: () => ({ model: 'ready', worker: 'ready' }),
+		prepareAsr: () => { prepared++; },
+		transcribeAsr: async () => { transcribed++; return { tokens: ['Hi'], timestamps: [0], durations: [0.4] }; }
+	};
+	const api = loadTs('src/routes/api/watch/auto-captions/+server.ts', {
+		'$lib/server/autoCaptions': auto, '$lib/server/asr': asr, '$lib/server/captionUrls': captionUrls, '$lib/server/profile': profile
+	});
+	const liveApi = loadTs('src/routes/api/watch/auto-captions/live/+server.ts', { '$lib/server/asr': asr });
+	const chunkApi = loadTs('src/routes/api/watch/auto-captions/chunk/+server.ts', {
+		'$lib/server/asr': asr, '$lib/server/autoCaptions': auto, '$lib/server/profile': profile
+	});
+	const event = (path, init = {}, remote = true) => {
+		const url = new URL('http://catalog.test' + path);
+		const headers = new Headers(init.headers || {});
+		headers.set('host', url.host);
+		if (remote) headers.set('x-forwarded-for', '192.168.1.50');
+		return { url, request: new Request(url, { ...init, headers }), getClientAddress: () => (remote ? '192.168.1.50' : '127.0.0.1') };
+	};
+	let res = await api.GET(event('/api/watch/auto-captions?model=1'));
+	assert.equal(res.status, 200, 'a phone or TV can ready the speech model');
+	assert.equal(prepared, 1);
+	assert.equal((await res.json()).model, 'ready');
+	res = await api.GET(event('/api/watch/auto-captions?copy=fid:1&language=en&audio=en'));
+	assert.equal(res.status, 200);
+	assert.equal((await res.json()).state, 'idle');
+	// The hidden /caption-maker page's own routes stay on the computer.
+	assert.equal((await api.GET(event('/api/watch/auto-captions?work=1'))).status, 403);
+	assert.equal((await api.GET(event('/api/watch/auto-captions?key=a&generation=b'))).status, 403);
+	assert.equal((await api.PUT(event('/api/watch/auto-captions', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'a' }) }))).status, 403);
+	assert.equal((await chunkApi.POST(event('/api/watch/auto-captions/chunk?key=a&generation=b', { method: 'POST', body: new Uint8Array(640) }))).status, 403);
+
+	res = await api.POST(event('/api/watch/auto-captions', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ copy: 'fid:9001', master: 'https://cdn.example/dual.m3u8', rendition: '/api/watch/relay?u=en.m3u8', language: 'en', audio: 'en', show: 'Phone Show', title: 'Phone Show', duration: 1800 })
+	}));
+	assert.equal(res.status, 200, 'a phone or TV can ask the computer to generate English subtitles');
+	assert.equal((await res.json()).state, 'asked');
+	assert.equal(asked?.master, 'https://cdn.example/dual.m3u8');
+	assert.equal(asked?.rendition, '/api/watch/relay?u=en.m3u8');
+	// A phone's own HLS rendition address (absolute on the address it reached Catalog by) is kept too.
+	res = await api.POST(event('/api/watch/auto-captions', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ copy: 'fid:9002', master: 'https://cdn.example/dual.m3u8', rendition: 'http://catalog.test/api/watch/relay?u=en.m3u8', language: 'en', audio: 'en' })
+	}));
+	assert.equal(res.status, 200);
+	assert.equal(asked?.rendition, '/api/watch/relay?u=en.m3u8');
+	res = await api.POST(event('/api/watch/auto-captions', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ copy: 'fid:9002', master: 'https://cdn.example/manifest.mpd', rendition: 'dash:2', language: 'en', audio: 'en' })
+	}));
+	assert.equal(res.status, 200);
+	assert.equal(asked?.rendition, 'dash:2', 'the selected DASH audio track stays');
+	const previous = asked;
+	res = await api.POST(event('/api/watch/auto-captions', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ copy: 'fid:1', master: 'http://192.168.1.1/admin.m3u8' })
+	}));
+	assert.equal(res.status, 400, 'a remote screen cannot make the computer caption a private-network stream');
+	assert.equal(asked, previous);
+	res = await api.POST(event('/api/watch/auto-captions', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ copy: 'fid:1', master: 'http://127.0.0.1:9999/test.m3u8', language: 'en', audio: 'en' })
+	}, false));
+	assert.equal(res.status, 200, 'the computer\'s own player may still caption its local test stream');
+	assert.equal(asked?.master, 'http://127.0.0.1:9999/test.m3u8');
+
+	res = await liveApi.GET(event('/api/watch/auto-captions/live'));
+	assert.equal(res.status, 200, 'a phone or TV can read the model state for live subtitles');
+	res = await liveApi.POST(event('/api/watch/auto-captions/live', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Float32Array(160).buffer }));
+	assert.equal(res.status, 200, 'a phone or TV can send live audio stretches to the computer');
+	assert.equal(transcribed, 1);
+	assert.equal((await res.json()).tokens?.[0], 'Hi');
+	console.log('Auto-generated subtitles: phone/TV route access, URL safety and local-only hidden routes passed.');
 }
 
 clearInterval(awake);

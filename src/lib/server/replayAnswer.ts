@@ -9,7 +9,7 @@
 import { shortDate } from '../dates';
 import { videoFromShare } from '../youtubeDevice';
 import { getWatchProgress, recentReplays, watchedReplay } from './db/queries';
-import { replayById, replayList, replayStream, replayVersions, type Replay } from './sources/replays';
+import { replayById, replayList, replayStream, replayStreamInfo, replayVersions, type Replay } from './sources/replays';
 import { liveHeadersFor } from './relayHosts';
 import { electronFetch } from './electron-fetch';
 
@@ -20,15 +20,23 @@ import { electronFetch } from './electron-fetch';
 export const channelReplays = () => import('./sources/publisherReplays');
 
 let warmed = false;
-/** Read a moment after Live TV opens, so Replays opens at once (making the list takes the server half a second). */
+/**
+ * Read a moment after Live TV opens, so Replays opens at once: making the channel list takes the
+ * server half a second, and the sites' recent games can take a few seconds on the first ask.
+ * Both are started here, not when the Replays tab is clicked. (Not at server startup: building
+ * the channel list then held up the first page's answer for a moment.)
+ */
 export function warmChannelReplays(): void {
 	if (warmed) return;
 	warmed = true;
 	setTimeout(() => {
 		channelReplays()
-			.then((list) => list.channelReplayFeed())
+			.then((list) => {
+				list.channelReplayFeed();
+				return replayList();
+			})
 			.catch(() => (warmed = false));
-	}, 1500).unref?.();
+	}, 300).unref?.();
 }
 
 /**
@@ -52,7 +60,11 @@ export function replayName(replay: Replay): string {
 	// (A place from before this was kept has no id: it's taken for this one's.)
 	const place = getWatchProgress(replay.title, 'replay', 0, 0);
 	const taken = watched.some((r) => r.title === replay.title) || (place?.shareKey && place.shareKey !== replay.id);
-	return taken ? (replay.upload ?? (replay.date ? `${replay.title} (${shortDate(replay.date)})` : replay.title)) : replay.title;
+	if (!taken) return replay.title;
+	if (replay.upload) return replay.upload;
+	if (replay.date) return `${replay.title} (${shortDate(replay.date)})`;
+	if (replay.about) return `${replay.title} (${replay.about})`;
+	return `${replay.title} (${replay.id.replace(/^archive:/, '').slice(0, 12)})`;
 }
 
 /**
@@ -60,7 +72,7 @@ export function replayName(replay: Replay): string {
  * condensed games run about 45 minutes (Bengals–Ravens' Dailymotion copy, 44 min, was first called
  * the full game), whole ones about three hours; the NBA's about 15, against two hours.
  */
-const CONDENSED_MINUTES: Record<string, number> = { football: 100, basketball: 70, hockey: 80, baseball: 100, soccer: 75 };
+const CONDENSED_MINUTES: Record<string, number> = { football: 100, basketball: 70, hockey: 80, baseball: 100, soccer: 75, fighting: 15, cricket: 150, motorsport: 30 };
 const condensedUnder = (sport: string) => CONDENSED_MINUTES[sport] ?? 40;
 const KEEP_MS = 20 * 60 * 1000;
 const NOT_READY_MS = 60 * 60 * 1000;
@@ -102,13 +114,34 @@ export function replayAnswer(replay: Replay, asked: number | null, fresh = false
 async function lookUp(replay: Replay, asked: number | null, fresh: boolean): Promise<ReplayAnswer> {
 	const { id } = replay;
 	const versions = await replayVersions(replay);
-	// Every version at once: which play, how long, from where.
+	// Every version at once: which play, how long, from where. A version whose playlist can't be
+	// read (one of ok.ru's CDN hosts timing out while another answers, say) is only a fallback.
 	const tried = await Promise.all(
 		versions.map(async (version, at) => {
 			let answered = true;
 			const url = await replayStream(replay, version, fresh).catch(() => ((answered = false), null));
-			const minutes = url ? await lengthOf(url) : null;
-			return { at, url, minutes, answered };
+			let minutes: number | null = null;
+			let verified = false;
+			if (url) {
+				if (version.seconds && version.seconds > 0) {
+					// Archive replays already know their exact length from the item's metadata.
+					minutes = version.seconds / 60;
+					verified = true;
+				} else {
+					const known = replayStreamInfo(url);
+					const knownSeconds = known?.seconds && known.seconds > 0 ? known.seconds / 60 : null;
+					if (known?.verified) {
+						// ok.ru's player metadata gave its length and a shard that really answered.
+						minutes = knownSeconds;
+						verified = true;
+					} else {
+						const checked = await inspectPlaylist(url);
+						minutes = checked.minutes ?? knownSeconds;
+						verified = checked.ok;
+					}
+				}
+			}
+			return { at, url, minutes, answered, verified };
 		})
 	);
 	const seen = new Set<string>();
@@ -120,10 +153,13 @@ async function lookUp(replay: Replay, asked: number | null, fresh: boolean): Pro
 		seen.add(video);
 		return true;
 	});
-	const names = versions.map((_, at) => {
+	const usable = playable.filter((t) => t.verified);
+	const hasVerified = usable.length > 0;
+	const names = versions.map((version, at) => {
 		const t = playable.find((p) => p.at === at);
-		if (!t) return '';
-		const what = t.minutes !== null && t.minutes < condensedUnder(replay.sport) ? `Condensed, ${Math.round(t.minutes)} min` : 'Full game';
+		if (!t || (hasVerified && !t.verified)) return '';
+		const archive = version.kind === 'archive';
+		const what = !archive && t.minutes !== null && t.minutes < condensedUnder(replay.sport) ? `Condensed, ${Math.round(t.minutes)} min` : version.label || 'Full game';
 		return `${what} · ${siteOf(t.url!)}`;
 	});
 	if (!playable.length) {
@@ -136,9 +172,10 @@ async function lookUp(replay: Replay, asked: number | null, fresh: boolean): Pro
 		};
 	}
 	notReady.delete(id);
-	const full = playable.find((t) => t.minutes === null || t.minutes >= condensedUnder(replay.sport));
-	const pick = (asked !== null ? playable.find((t) => t.at === asked) : null) ?? full ?? playable[0];
-	const condensed = pick.minutes !== null && pick.minutes < condensedUnder(replay.sport) ? Math.round(pick.minutes) : null;
+	const choices = hasVerified ? usable : playable;
+	const full = choices.find((t) => versions[t.at]?.kind === 'archive' || t.minutes === null || t.minutes >= condensedUnder(replay.sport));
+	const pick = (asked !== null ? choices.find((t) => t.at === asked) : null) ?? full ?? choices[0];
+	const condensed = versions[pick.at]?.kind !== 'archive' && pick.minutes !== null && pick.minutes < condensedUnder(replay.sport) ? Math.round(pick.minutes) : null;
 	if (asked === null) {
 		if (condensed !== null) condensedOnly.set(id, condensed);
 		else condensedOnly.delete(id);
@@ -146,11 +183,15 @@ async function lookUp(replay: Replay, asked: number | null, fresh: boolean): Pro
 	return { versions: names, v: pick.at, url: pick.url!, condensed };
 }
 
-/** The video a relay address is for, without what changes between asks (signatures). */
+/** The video a relay address is for, without what changes between asks (signatures, CDN shards). */
 function sameVideo(relayUrl: string): string {
 	try {
 		const target = new URL(new URL(relayUrl, 'http://x').searchParams.get('u') ?? '');
-		return target.host.replace(/^[^.]+\./, '') + target.pathname.replace(/\/(expires|sig|srcIp|ch|ms)\/[^/]+/g, '');
+		// ok.ru gives every video the same `/video.m3u8` path on a rotating `vdNNN.okcdn.ru` host:
+		// its `id` query names the video, while the host and signatures change (and one shard can
+		// hang while another answers). Without the id, two different server buttons looked alike.
+		const id = target.searchParams.get('id') || target.searchParams.get('videoId') || target.searchParams.get('v') || '';
+		return target.host.replace(/^[^.]+\./, '') + target.pathname.replace(/\/(expires|sig|srcIp|ch|ms)\/[^/]+/g, '') + (id ? `#${id}` : '');
 	} catch {
 		return relayUrl;
 	}
@@ -160,31 +201,59 @@ function siteOf(relayUrl: string): string {
 	const host = new URL(new URL(relayUrl, 'http://x').searchParams.get('u') ?? 'http://x').host;
 	if (/vkuser|okcdn|ok\.ru|mycdn/.test(host)) return 'ok.ru';
 	if (/dailymotion|dmcdn/.test(host)) return 'Dailymotion';
+	if (/(^|\.)archive\.org$/i.test(host)) return 'Internet Archive';
 	return host.replace(/^www\./, '').split('.').slice(-2, -1)[0] || 'Video';
 }
 
-/** How long a replay's playlist plays, in minutes (its first quality's pieces), or null. */
-async function lengthOf(relayUrl: string): Promise<number | null> {
+/**
+ * Whether a replay's playlist answers from here, and how long it plays in minutes (its first
+ * quality's pieces). A slow ok.ru CDN host that never answers must not hold up the whole answer
+ * or be picked over a host that does: both checks are short, and a playlist that didn't answer
+ * is `ok: false` even though its address was made. Archive files skip this (their length is known).
+ */
+async function inspectPlaylist(relayUrl: string): Promise<{ minutes: number | null; ok: boolean }> {
 	try {
 		const master = new URL(new URL(relayUrl, 'http://x').searchParams.get('u') ?? '');
-		let text = await textOf(master);
-		const variant = text.includes('#EXT-X-STREAM-INF') ? text.split('\n').find((l) => l.trim() && !l.startsWith('#')) : null;
-		if (variant) text = await textOf(new URL(variant.trim(), master), liveHeadersFor(master));
+		let current = master;
+		let text = await textOf(current, liveHeadersFor(master), 1600);
+		for (let depth = 0; depth < 2 && /^\s*#EXTM3U/.test(text) && text.includes('#EXT-X-STREAM-INF'); depth++) {
+			const variant = text.split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('#'));
+			if (!variant) return { minutes: null, ok: false };
+			current = new URL(variant, current);
+			text = await textOf(current, liveHeadersFor(master), 1000);
+		}
+		// The quality playlist itself has to answer and list pieces: a master that opens while its
+		// CDN pieces time out mustn't be picked over one that really plays.
+		if (!/^\s*#EXTM3U/.test(text) || !/#EXTINF:/.test(text)) return { minutes: null, ok: false };
 		const seconds = [...text.matchAll(/#EXTINF:([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
-		return seconds > 0 ? seconds / 60 : null;
+		return { minutes: seconds > 0 ? seconds / 60 : null, ok: true };
 	} catch {
-		return null;
+		return { minutes: null, ok: false };
 	}
 }
 
-async function textOf(url: URL, headers = liveHeadersFor(url)): Promise<string> {
+const withinMs = <T>(work: Promise<T>, ms: number, fallback: T): Promise<T> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	return Promise.race([
+		work,
+		new Promise<T>((resolve) => {
+			timer = setTimeout(() => resolve(fallback), ms);
+		})
+	]).finally(() => clearTimeout(timer));
+};
+
+async function textOf(url: URL, headers = liveHeadersFor(url), timeout = 2200): Promise<string> {
 	// (Dailymotion's first playlist only answers a browser: see the relay.)
 	if (/(^|\.)cdndirector\.dailymotion\.com$/.test(url.host)) {
-		const answer = await electronFetch(url.href, { headers });
+		const answer = await withinMs(electronFetch(url.href, { headers }), timeout, { status: 0, body: '', error: 'timeout' });
 		return answer.status === 200 ? answer.body : '';
 	}
-	const resp = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-	return resp.ok ? resp.text() : '';
+	try {
+		const resp = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+		return resp.ok ? await resp.text() : '';
+	} catch {
+		return '';
+	}
 }
 
 /**

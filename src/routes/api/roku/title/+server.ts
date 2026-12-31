@@ -27,7 +27,7 @@ export const GET: RequestHandler = async ({ url }) => {
 	const film = playsAsFilm({ categorySlug: details.categorySlug, sourceId: id, kind: details.kind, episodesTotal: details.episodesTotal });
 	const type = film ? 'movie' : 'tv';
 	const dated = await ambiguousRelease(details.title, type, String(details.year ?? ''));
-	const all = type === 'tv' ? await showSeasons(source, id, entry?.title ?? details.title).catch(() => null) : null;
+	const all = type === 'tv' ? await showSeasons(source, id, entry?.title ?? details.title, details.year).catch(() => null) : null;
 	const tmdbId = all?.showId || (source === 'tmdb' ? selectedTmdbId(type, id) : 0) ||
 		(entry?.source === 'tmdb' ? selectedTmdbId(type, entry.sourceId) : 0);
 	const continuing = leftAt(type, [entry?.title, details.title, details.altTitle], details.year, dated, tmdbId);

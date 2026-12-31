@@ -167,8 +167,12 @@ try {
 
 			// The printable list scrolls sideways as a readable table on a phone instead of squeezing six columns in.
 			await page.nav(`${base}/export`);
-			await wait(700);
-			const sheet = await page.eval(`(() => { const s = document.querySelector('.sheet section'); const t = s?.querySelector('table'); return s && t ? { sectionOverflow: getComputedStyle(s).overflowX, tableWidth: t.getBoundingClientRect().width, sectionWidth: s.clientWidth } : null; })()`);
+			let sheet = null;
+			for (let i = 0; i < 20; i++) {
+				await wait(i ? 150 : 700);
+				sheet = await page.eval(`(() => { const s = document.querySelector('.sheet section'); const t = s?.querySelector('table'); return s && t ? { sectionOverflow: getComputedStyle(s).overflowX, tableWidth: t.getBoundingClientRect().width, sectionWidth: s.clientWidth } : null; })()`);
+				if (sheet && /auto|scroll/.test(sheet.sectionOverflow) && sheet.tableWidth > sheet.sectionWidth) break;
+			}
 			check('the printable list is a readable, sideways-scrolling table on a phone', Boolean(sheet && /auto|scroll/.test(sheet.sectionOverflow) && sheet.tableWidth > sheet.sectionWidth), sheet);
 
 			check('no errors on the pages', !page.problems.length, page.problems.slice(0, 4));

@@ -38,7 +38,7 @@ export async function playerPlaylist(page: string, site: 'rive' | 'hydrahd' | 'f
 			const h = headersFor ? headersFor(url) : headers;
 			checks.set(url, (async () => {
 				try {
-					const probe = await fetch(url, { headers: h, signal: AbortSignal.timeout(6000) });
+					const probe = await fetch(url, { headers: h, signal: AbortSignal.any([stop, AbortSignal.timeout(6000)]) });
 					if (probe.status === 401 || probe.status === 403) {
 						log(`${site}: trusted playlist rejected (${probe.status}) ${url}`);
 						return;

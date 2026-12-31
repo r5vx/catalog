@@ -17,6 +17,7 @@ import { getOrderCache, saveOrderCache } from '../db/queries';
 import { noAnswerSince, noteNoAnswer, waitForListing } from '../noAnswer';
 import { pageText } from '../pageText';
 import { ANIMEGG_ORIGIN, parseAnimeggShareKey, parseAnimeggSeriesKey } from '../../animegg';
+import { isAnimeFilm } from '../animeFilm';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
@@ -36,7 +37,7 @@ const SEARCH_TIMEOUT = 25_000;
 const SERIES_TIMEOUT = 30_000;
 const EPISODE_TIMEOUT = 30_000;
 const EMBED_TIMEOUT = 60_000;
-const SEARCH_WAIT = 18_000;
+const SEARCH_WAIT = 28_000;
 const searchInFlight = new Map<string, Promise<SearchEntry[] | null>>();
 const seriesInFlight = new Map<string, Promise<SeriesEpisode[] | null>>();
 
@@ -80,7 +81,7 @@ async function searchAnimegg(query: string): Promise<SearchEntry[] | null> {
 				entries.push({ slug, title, alt, count });
 				seen.add(slug);
 			}
-			remember(key, entries);
+			if (entries.length) remember(key, entries);
 			return entries;
 		} catch {
 			return null;
@@ -106,7 +107,8 @@ async function seriesEpisodes(slug: string): Promise<SeriesEpisode[] | null> {
 			});
 			if (!response.ok) return null;
 			const html = await response.text();
-			const list = /<ul[^>]*class="[^"]*newmanga[^"]*"[^>]*>([\s\S]*?)<\/ul>/i.exec(html)?.[1] ?? html;
+			const list = /<ul[^>]*class="[^"]*newmanga[^"]*"[^>]*>([\s\S]*?)<\/ul>/i.exec(html)?.[1];
+			if (!list) return null;
 			const found = new Map<number, { sub: boolean; dub: boolean }>();
 			for (const item of list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
 				const li = item[1];
@@ -243,7 +245,7 @@ const kindsInFlight = new Map<string, Promise<EpisodeKinds>>();
 async function episodeKinds(slug: string, episode: number): Promise<EpisodeKinds> {
 	const key = `animegg-episode|${slug}|${episode}`;
 	const cachedKinds = getOrderCache(key);
-	if (cachedKinds) return cachedKinds.value as EpisodeKinds;
+	if (cachedKinds && Date.now() - cachedKinds.at < CACHE_MS) return cachedKinds.value as EpisodeKinds;
 	const running = kindsInFlight.get(key);
 	if (running) return running;
 	const work = (async (): Promise<EpisodeKinds> => {
@@ -336,10 +338,14 @@ export async function animeggSeriesFiles(show: TmdbShow, title: string, wait = 8
 		let failed = false;
 		if (seasons.length) {
 			for (const { entry, episodes } of regularPages) {
-				if (!episodes) { failed = true; continue; }
+				// Don't shift later seasons into the wrong slots when an earlier season failed.
+				if (!episodes) { failed = true; break; }
 				const last = Math.max(...episodes.map((ep) => ep.number));
+				// A later entry numbered on from the first season (its first episode is 13, not 1) already
+				// uses the show's continuous numbers: don't add the earlier seasons' offset to it again.
+				const base = Math.min(...episodes.map((ep) => ep.number)) > 1 ? 0 : offset;
 				for (const ep of episodes) {
-					let left = offset + ep.number;
+					let left = base + ep.number;
 					let slot: { season: number; episode: number } | null = null;
 					for (const s of seasons) {
 						if (left <= s.count) { slot = { season: s.number, episode: left }; break; }
@@ -353,7 +359,7 @@ export async function animeggSeriesFiles(show: TmdbShow, title: string, wait = 8
 					if (existing) existing.files.push(...files);
 					else out.set(key, { files });
 				}
-				offset += last;
+				offset = base + last;
 			}
 		}
 		for (const { entry, episodes } of specialPages) {
@@ -376,7 +382,7 @@ export async function animeggSeriesFiles(show: TmdbShow, title: string, wait = 8
 				});
 			}
 		}
-		if (failed && !out.size) noteNoAnswer('Animegg');
+		if (failed) noteNoAnswer('Animegg');
 	})().catch(() => { noteNoAnswer('Animegg'); });
 	await waitForListing('Animegg', work, wait);
 	if (noAnswerSince('Animegg', since) || noAnswerSince('TMDB', since)) onPending?.();
@@ -385,8 +391,13 @@ export async function animeggSeriesFiles(show: TmdbShow, title: string, wait = 8
 
 /** An anime film on Animegg (its single-episode entry), matched by its title or another name. */
 export async function animeggFilm(title: string, year = ''): Promise<FileOption[]> {
+	if ((await isAnimeFilm(title, year).catch(() => null)) === false) return [];
 	const names = [...new Set([title, shortQuery(title)].filter((name) => name.length >= 2))];
-	const { entries } = await searchForNames(names);
+	const { entries, answered } = await searchForNames(names);
+	if (!answered) {
+		noteNoAnswer('Animegg');
+		return [];
+	}
 	if (!entries.length) return [];
 	const positional = /^(?:the|a|an)\s+/i;
 	const titleKeys = new Set([keyOf(title), keyOf(title.replace(positional, '')), keyOf(shortQuery(title))].filter(Boolean));
@@ -400,6 +411,8 @@ export async function animeggFilm(title: string, year = ''): Promise<FileOption[
 	if (!episodes?.length) return [];
 	// A film told in parts (Memories: 3 segments, 3 episodes): each part is its own copy.
 	const numbered = episodes.filter((ep) => ep.number > 0).sort((a, b) => a.number - b.number);
+	// A film is one file or a few parts; a long series matching the title is not a film.
+	if (numbered.length > 6) return [];
 	const list = numbered.length > 1 ? numbered : [episodes.find((ep) => ep.number === 1) ?? episodes[0]];
 	const files: FileOption[] = [];
 	for (const episode of list) {

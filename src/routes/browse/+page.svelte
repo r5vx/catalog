@@ -193,6 +193,8 @@
 	let actorLoading = $state(false);
 	let actorEnded = $state(false);
 	let actorFailed = $state(false);
+	/** Bumped whenever the view resets, so an answer for the previous filters is thrown away. */
+	let actorGen = 0;
 
 	function uniqueActors<T extends { id: number }>(base: T[], extra: T[]): T[] {
 		const seen = new Set<number>();
@@ -212,14 +214,17 @@
 		void data.actorRole;
 		void data.actorSort;
 		void data.actorLang;
+		actorGen++;
 		extraActors = [];
 		actorPage = data.cat === 'actors' && !data.q && (data.actorRole || data.actorSort === 'popular' || data.actorLang) ? 1 : 0;
 		actorEnded = false;
 		actorFailed = false;
+		actorLoading = false;
 	});
 
 	async function moreActors(existingIds: Set<number>) {
 		if (actorLoading || actorEnded) return;
+		const gen = actorGen;
 		actorLoading = true;
 		actorFailed = false;
 		const next = actorPage + 1;
@@ -228,20 +233,22 @@
 			const sortParam = data.actorSort === 'popular' ? '&sort=popular' : '';
 			const langParam = data.actorLang ? `&lang=${encodeURIComponent(data.actorLang)}` : '';
 			const res = await fetch(`/api/browse?cat=actors&page=${next}${roleParam}${sortParam}${langParam}`);
+			if (gen !== actorGen) return;
 			if (!res.ok) {
 				actorFailed = true;
 				return;
 			}
 			const body = (await res.json()) as { people?: { id: number; name: string; photo: string; knownFor: string }[]; next?: boolean };
+			if (gen !== actorGen) return;
 			const seen = new Set([...existingIds, ...extraActors.map((p) => p.id)]);
 			const fresh = (body.people ?? []).filter((p) => !seen.has(p.id));
 			if (fresh.length) extraActors = [...extraActors, ...fresh];
 			actorPage = next;
 			if (!body.next || fresh.length === 0) actorEnded = true;
 		} catch {
-			actorFailed = true;
+			if (gen === actorGen) actorFailed = true;
 		} finally {
-			actorLoading = false;
+			if (gen === actorGen) actorLoading = false;
 		}
 	}
 

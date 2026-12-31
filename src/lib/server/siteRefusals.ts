@@ -42,6 +42,78 @@ export const REFUSING_STATUS = new Set([403, 429, 503]);
 /** A page that is Cloudflare's check instead of what was asked. */
 export const looksLikeCheck = (text: string) => /Just a moment|Attention Required|cf-chl|challenge-platform/i.test(text.slice(0, 5000));
 
+/** Milliseconds a Retry-After header asks us to wait (60 s when absent). */
+export function retryAfterMs(response: Response, fallback = 60_000): number {
+	const raw = response.headers.get('retry-after');
+	if (raw) {
+		const seconds = Number(raw);
+		if (Number.isFinite(seconds) && seconds > 0) return Math.min(30 * 60_000, Math.max(1000, seconds * 1000));
+		const at = Date.parse(raw);
+		if (Number.isFinite(at)) return Math.min(30 * 60_000, Math.max(1000, at - Date.now()));
+	}
+	return fallback;
+}
+
+/** Sources that asked us to slow down (HTTP 429), by when their wait ends. */
+const rateLimited = new Map<string, number>();
+
+/** Records a source's rate limit (Retry-After): sourceFetch sends nothing more until then. */
+export function noteRateLimited(source: string, ms: number): void {
+	const until = Date.now() + Math.max(1000, ms);
+	rateLimited.set(source, Math.max(until, rateLimited.get(source) ?? 0));
+}
+
+/** Milliseconds left in a source's rate-limit wait (0 when none). */
+export function rateLimitedFor(source: string): number {
+	const until = rateLimited.get(source);
+	if (!until) return 0;
+	const left = until - Date.now();
+	if (left <= 0) {
+		rateLimited.delete(source);
+		return 0;
+	}
+	return left;
+}
+
+/**
+ * A polite gap between requests to an API that rate-limits: 7Movies allows ~15 requests a
+ * minute, so one every 5 s (12 a minute) never reaches the wall.
+ */
+const REQUEST_GAP: Record<string, number> = { '7Movies': 5000 };
+const requestGates = new Map<string, { tail: Promise<void>; next: number }>();
+
+async function paceRequest(source: string): Promise<void> {
+	const gap = REQUEST_GAP[source];
+	if (!gap) return;
+	let gate = requestGates.get(source);
+	if (!gate) {
+		gate = { tail: Promise.resolve(), next: 0 };
+		requestGates.set(source, gate);
+	}
+	const mine = gate.tail.then(async () => {
+		const wait = gate!.next - Date.now();
+		if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+		gate!.next = Date.now() + gap;
+	});
+	gate.tail = mine.catch(() => {});
+	await mine;
+}
+
+function rateIfLimited(source: string, response: Response): Response {
+	if (response.status === 429) noteRateLimited(source, retryAfterMs(response));
+	return response;
+}
+
+function responseHeadersOf(from?: Record<string, string>): Headers {
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(from ?? {})) {
+		try {
+			headers.set(name, String(value));
+		} catch {}
+	}
+	return headers;
+}
+
 const REFUSAL_LASTS = 10 * 60_000;
 const REFUSAL_REPORT_GAP = 60 * 60_000;
 const refused = new Map<string, number>();
@@ -119,7 +191,7 @@ export const CHECK_PAGES: Record<string, string> = {
  * before the in-page fetch runs (autoSolve, added 2026-12-15).
  */
 const FETCH_VIA_PAGE: Record<string, { base: string; autoSolve: boolean }> = {
-	'7Movies': { base: 'https://embed.vidrift.net/embed2/play', autoSolve: false },
+	'7Movies': { base: 'https://embed.vidrift.net/embed2/play', autoSolve: true },
 	AnimeSuge: { base: 'https://animesuge.cz/', autoSolve: true },
 	HiAnime: { base: 'https://zokoanime.video/', autoSolve: true },
 	Fanyme: { base: 'https://fanyme.net/', autoSolve: true },
@@ -135,7 +207,7 @@ function isSessionRoute(source: string): boolean {
 const viaSession = new Map<string, number>();
 const SESSION_LASTS = 30 * 60_000;
 
-type Ask = { method?: string; headers?: Record<string, string>; body?: string; timeout?: number };
+type Ask = { method?: string; headers?: Record<string, string>; body?: string; timeout?: number; deadline?: number };
 
 /** When the session last got the check too (its pass gone or not given): not asked again for a minute. */
 const sessionRefusedAt = new Map<string, number>();
@@ -168,15 +240,18 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 		console.log(`[verification] ${source}: in-page fetch ${new URL(url).pathname} via ${new URL(fetchEntry.base).host} (autoSolve ${fetchEntry.autoSolve ? 'on' : 'off'})`);
 		const answer = await electronSitePageFetch(fetchEntry.base, url, ask.headers, ask.method, ask.body, fetchEntry.autoSolve);
 		if (!answer || !answer.status) return new Response('', { status: 502 });
+		const headers = responseHeadersOf(answer.headers);
 		if (answer.challenged) {
 			console.log(`[verification] ${source}: in-page fetch got challenged, session refused`);
 			viaSession.delete(source);
 			sessionRefusedAt.set(source, Date.now());
 			noteRefusal(source, true);
-		} else if (answer.status) {
+		} else if (answer.status === 429) {
+			// The site's own rate limit: sourceFetch records Retry-After and backs off.
+		} else if (answer.status && answer.status < 500) {
 			workedAgain(source);
 		}
-		return new Response(answer.body, { status: answer.status >= 200 && answer.status <= 599 ? answer.status : 502 });
+		return new Response(answer.body, { status: answer.status >= 200 && answer.status <= 599 ? answer.status : 502, headers });
 	}
 
 	// Showbox: every lookup is the site's page read in a hidden window of the session holding the
@@ -195,7 +270,7 @@ async function throughSession(source: string, url: string, ask: Ask): Promise<Re
 		viaSession.delete(source);
 		sessionRefusedAt.set(source, Date.now());
 		noteRefusal(source, true);
-	} else if (answer.status) {
+	} else if (answer.status && answer.status < 500 && answer.status !== 429) {
 		workedAgain(source);
 	}
 	return new Response(answer.body, { status: answer.status >= 200 && answer.status <= 599 ? answer.status : 502 });
@@ -251,18 +326,35 @@ export async function warmShowboxSession(): Promise<boolean> {
  * automatically in the background before reading through the session.
  */
 export async function sourceFetch(source: string, url: string, ask: Ask = {}): Promise<Response> {
+	const left = () => (ask.deadline === undefined ? Infinity : ask.deadline - Date.now());
+	const timedOut = () => new Response('', { status: 408 });
+	const wait = rateLimitedFor(source);
+	if (wait > 0) return new Response('', { status: 429, headers: { 'retry-after': String(Math.ceil(wait / 1000)) } });
+	if (left() <= 0) return timedOut();
+	await paceRequest(source);
+	const waitNow = rateLimitedFor(source);
+	if (waitNow > 0) return new Response('', { status: 429, headers: { 'retry-after': String(Math.ceil(waitNow / 1000)) } });
+	if (left() <= 0) return timedOut();
 	const sessionRoute = isSessionRoute(source);
 	const at = sessionRoute ? viaSession.get(source) : undefined;
-	if (at && Date.now() - at < SESSION_LASTS) {
+	// Once a page-fetch source's direct API has just refused or hung, go straight to
+	// the browser session for the next lookups instead of paying another direct
+	// timeout each time while the session is being proved. 7Movies' API rejects
+	// every plain server request, so inside the app it always starts in the page
+	// session; a direct attempt only added a hanging timeout before the same page.
+	const sessionOnly = source === '7Movies' && typeof process.send === 'function';
+	const sessionFirst = sessionOnly || Boolean(at && Date.now() - at < SESSION_LASTS) || Boolean(FETCH_VIA_PAGE[source] && refusedLately(source));
+	if (sessionFirst) {
 		console.log(`[verification] ${source}: using browser session for ${new URL(url).pathname}`);
 		const answer = await throughSession(source, url, ask);
+		if (answer && answer.status === 429) return rateIfLimited(source, answer);
 		if (answer && !refusedLately(source)) return answer;
 		// Pass expired mid-session: auto-solve once and retry through the session before refusing.
 		if (CHECK_PAGES[source] && readSettings().autoSolve !== '0') {
 			const solved = await ensureAutoSolve(source);
 			if (solved) {
 				const retry = await throughSession(source, url, ask);
-				if (retry) return retry;
+				if (retry) return rateIfLimited(source, retry);
 			}
 		}
 		if (answer) return answer;
@@ -270,7 +362,23 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 	}
 	const refusedAt = sessionRefusedAt.get(source);
 	if (refusedLately(source) && (!sessionRoute || (refusedAt && Date.now() - refusedAt < 60_000))) return new Response('', { status: 403 });
-	const response = await fetch(url, { method: ask.method, headers: ask.headers, body: ask.body, signal: AbortSignal.timeout(ask.timeout ?? 10_000) });
+	const timeout = Math.min(ask.timeout ?? 10_000, left());
+	if (timeout <= 0) return timedOut();
+	let response: Response;
+	try {
+		response = await fetch(url, { method: ask.method, headers: ask.headers, body: ask.body, signal: AbortSignal.timeout(timeout) });
+	} catch {
+		// A direct request that hangs or drops (Cloudflare sometimes drops 7Movies'
+		// server requests instead of answering 403) still has the browser session to fall back on.
+		if (sessionRoute) {
+			noteRefusal(source);
+			const answer = await throughSession(source, url, ask);
+			if (answer && answer.status === 429) return rateIfLimited(source, answer);
+			if (answer) return answer;
+		}
+		return new Response('', { status: 504 });
+	}
+	if (response.status === 429) return rateIfLimited(source, response);
 	if (response.ok) {
 		answeredAgain(source);
 		return response;
@@ -288,12 +396,12 @@ export async function sourceFetch(source: string, url: string, ask: Ask = {}): P
 		const solved = await ensureAutoSolve(source);
 		if (solved) {
 			const answer = await throughSession(source, url, ask);
-			if (answer) return answer;
+			if (answer) return rateIfLimited(source, answer);
 		}
 	}
 
 	noteRefusal(source);
-	return (await throughSession(source, url, ask)) ?? response;
+	return rateIfLimited(source, (await throughSession(source, url, ask)) ?? response);
 }
 
 /**

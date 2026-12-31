@@ -118,6 +118,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
 		lateLocal: localNow === undefined ? localWork : null,
 		mangaSource,
 		ownedEntryId: ownList ? null : (own?.id ?? null),
+		ownedStatus: ownList ? null : (own?.status ?? null),
 		/** Someone else's profile: whether it's on their own list, and as what. */
 		ownList,
 		listStatus: ownList ? (own?.status ?? null) : null,

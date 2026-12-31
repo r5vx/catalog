@@ -21,7 +21,7 @@ function readCodes(): Map<string, string> {
 	const english = new Intl.DisplayNames(['en'], { type: 'region', style: 'short' });
 	const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 	const all = letters.flatMap((first) => letters.map((second) => first + second));
-	return new Map([...all.map((code) => [english.of(code) ?? code, code] as const), ['USA', 'US'], ['Turkey', 'TR'], ['Africa', '002']]);
+	return new Map([...all.map((code) => [english.of(code) ?? code, code] as const), ['USA', 'US'], ['Turkey', 'TR'], ['Africa', '002'], ['International', '001']]);
 }
 let codes: Map<string, string> | undefined;
 /** Names already looked up (the search box asks for a thousand channels' at every letter). */

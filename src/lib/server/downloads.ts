@@ -29,7 +29,7 @@ import { languageNameOf } from '$lib/i18n/languages';
 import { fetchCaptions, type CaptionsAsk } from './downloadCaptions';
 import { ownFetch } from './ownFetch';
 import { flattenToMp4, type Series } from './mp4Flatten';
-import { isWebPage, readOpening } from './readOpening';
+import { isWebPage, openingLength, readOpening } from './readOpening';
 
 export const DOWNLOADS_DIR = join(dataDir, 'downloads');
 const AT_ONCE = 4;
@@ -181,14 +181,38 @@ type Track = { init: Piece | null; pieces: Piece[] };
 /** `copy`: what tells this very file from another of the same title (a fresh link may lead to another server's). */
 type Plan = { plain: string | null; video: Track | null; audio: Track | null; duration: number; copy: string };
 
+const fetchHeaders = (url: string, range?: [number, number]) => {
+	const headers: Record<string, string> = range ? { Range: `bytes=${range[0]}-${range[0] + range[1] - 1}` } : {};
+	if (url.startsWith('/')) return headers;
+	const host = new URL(url).host;
+	return /(^|\.)(shegu\.net|feb(?:box|cloud)\.com)$/.test(host) ? { ...FEBBOX_HEADERS, ...headers } : headers;
+};
+
 /** Fetches one of the addresses a playlist names: relay ones of this server, Showbox's directly. */
 async function get(url: string, signal: AbortSignal, range?: [number, number]): Promise<Response> {
-	const headers: Record<string, string> = range ? { Range: `bytes=${range[0]}-${range[0] + range[1] - 1}` } : {};
+	const headers = fetchHeaders(url, range);
 	const timeout = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
 	if (url.startsWith('/')) return ownFetch(url, { headers, signal: timeout });
-	const host = new URL(url).host;
-	const own = /(^|\.)(shegu\.net|feb(?:box|cloud)\.com)$/.test(host) ? FEBBOX_HEADERS : {};
-	return fetch(url, { headers: { ...own, ...headers }, signal: timeout });
+	return fetch(url, { headers, signal: timeout });
+}
+
+/**
+ * The opening request for a whole-file download: only connecting and getting the headers is
+ * timed (30 s). The body can then take as long as the video needs, governed only by the
+ * caller's signal (the 90 s request timeout used to abort any download taking over a minute).
+ */
+async function getStreaming(url: string, signal: AbortSignal, range?: [number, number]): Promise<Response> {
+	const headers = fetchHeaders(url, range);
+	const connect = new AbortController();
+	const timer = setTimeout(() => connect.abort(), 30_000);
+	timer.unref?.();
+	try {
+		const linked = AbortSignal.any([signal, connect.signal]);
+		if (url.startsWith('/')) return await ownFetch(url, { headers, signal: linked });
+		return await fetch(url, { headers, signal: linked });
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 const attrs = (line: string) => {
@@ -264,6 +288,7 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 	if (text === null) return { plain: address, video: null, audio: null, duration: 0, copy: '' };
 	if (!text.includes('#EXT-X-STREAM-INF')) {
 		const media = mediaPlaylist(text, address);
+		if (!media.pieces.length) throw new Error("The video's playlist came incomplete");
 		return { plain: null, video: media, audio: null, duration: media.duration, copy: copyOf('', media, null) };
 	}
 
@@ -296,8 +321,10 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 	const best = Math.max(...pool.map((v) => v.height));
 	const variant = pool.filter((v) => v.height === best).sort((a, b) => Number(b.avc) - Number(a.avc) || b.bandwidth - a.bandwidth)[0];
 
-	const videoText = await (await get(variant.url, signal)).text();
-	const video = mediaPlaylist(videoText, variant.url);
+	const videoResp = await get(variant.url, signal);
+	if (!videoResp.ok) throw new Error(`The video's server answered ${videoResp.status}`);
+	const video = mediaPlaylist(await videoResp.text(), variant.url);
+	if (!video.pieces.length) throw new Error("The video's playlist came incomplete");
 	let audio: Track | null = null;
 	const group = audios.filter((a) => a.group === variant.audio);
 	let audioKind = '';
@@ -307,7 +334,10 @@ async function planFor(row: DownloadRow, signal: AbortSignal, fresh: boolean): P
 		const pick = group.find((a) => a.lang === lang && a.name === name) ?? group.find((a) => lang && a.lang === lang) ??
 			group.find((a) => lang && spoken(a) === languageNameOf(lang)) ?? group.find((a) => a.isDefault) ?? group[0];
 		audioKind = `${pick.lang} ${pick.name}`;
-		audio = mediaPlaylist(await (await get(pick.url, signal)).text(), pick.url);
+		const audioResp = await get(pick.url, signal);
+		if (!audioResp.ok) throw new Error(`The video's server answered ${audioResp.status}`);
+		audio = mediaPlaylist(await audioResp.text(), pick.url);
+		if (!audio.pieces.length) throw new Error("The video's playlist came incomplete");
 	}
 	return { plain: null, video, audio, duration: video.duration, copy: copyOf(`${variant.height} ${variant.bandwidth} ${variant.codecs} ${audioKind}`.trim(), video, audio) };
 }
@@ -564,8 +594,10 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 		try {
 			return await wholeFile(row, address, signal);
 		} catch (problem) {
-			// (One dropped part ended the whole download. Tries are counted anew once it gets further.)
-			if (running!.progress.bytes > last) tries = 0;
+			// Only a resumable partial file counts as progress. A 200 stream starts over from zero
+			// each time, so without its marker (copy.txt) it must not reset the retry count.
+			const resumable = existsSync(join(folderOf(row.id), 'copy.txt'));
+			if (resumable && running!.progress.bytes > last) tries = 0;
 			last = running!.progress.bytes;
 			if (signal.aborted || ++tries >= 4) throw problem;
 			await new Promise((done) => setTimeout(done, 2000 * tries));
@@ -578,19 +610,103 @@ async function downloadWhole(row: DownloadRow, address: string, signal: AbortSig
 async function wholeFile(row: DownloadRow, address: string, signal: AbortSignal): Promise<void> {
 	const out = fileOf(row.id);
 	const part = `${out}.part`;
+	const sizeFile = join(folderOf(row.id), 'copy.txt');
 	const progress = running!.progress;
-	const head = await get(address, signal, [0, 1]);
+	const STEP = 8 * 1024 ** 2;
+	const head = await getStreaming(address, signal, [0, 1]);
+	if (head.status === 200) {
+		// A server that ignores Range sends the whole video in this one response: keep it as it
+		// streams in, from the start. (Such a server can't continue a part, so a retry starts over.)
+		const encoded = head.headers.get('content-encoding');
+		const declared = !encoded || encoded === 'identity' ? Number(head.headers.get('content-length') ?? 0) || 0 : 0;
+		if (!head.body) throw new Error("The video's server sent nothing");
+		const mime = (head.headers.get('content-type') ?? '').toLowerCase();
+		if (/text\/html|application\/xhtml/.test(mime)) {
+			await head.body.cancel().catch(() => {});
+			throw new Error("The video's server sent a web page, not a video");
+		}
+		rmSync(part, { force: true });
+		rmSync(sizeFile, { force: true });
+		progress.total = declared ? Math.ceil(declared / STEP) : 0;
+		progress.done = 0;
+		progress.bytes = 0;
+		const began = Date.now();
+		let lastSave = 0;
+		let have = 0;
+		const fd = openSync(part, 'w');
+		const reader = head.body.getReader();
+		let opening = new Uint8Array(0);
+		let checkedOpening = false;
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (signal.aborted) {
+					await reader.cancel().catch(() => {});
+					return;
+				}
+				if (!value?.length) continue;
+				let chunk: Uint8Array = value;
+				if (!checkedOpening) {
+					const joined = new Uint8Array(opening.length + chunk.length);
+					joined.set(opening);
+					joined.set(chunk, opening.length);
+					if (joined.length < openingLength) {
+						opening = joined;
+						continue;
+					}
+					if (isWebPage(joined)) {
+						await reader.cancel().catch(() => {});
+						throw new Error("The video's server sent a web page, not a video");
+					}
+					checkedOpening = true;
+					opening = new Uint8Array(0);
+					chunk = joined;
+				}
+				writeSync(fd, chunk, 0, chunk.length, have);
+				have += chunk.length;
+				progress.bytes = have;
+				progress.done = Math.ceil(have / STEP);
+				progress.speed = have / Math.max(1, (Date.now() - began) / 1000);
+				if (Date.now() - lastSave > 3000) {
+					lastSave = Date.now();
+					updateDownload(row.id, { donePieces: progress.done, totalPieces: progress.total, bytes: have });
+				}
+			}
+			if (!checkedOpening && opening.length) {
+				if (isWebPage(opening)) throw new Error("The video's server sent a web page, not a video");
+				writeSync(fd, opening, 0, opening.length, have);
+				have += opening.length;
+				progress.bytes = have;
+			}
+		} finally {
+			closeSync(fd);
+		}
+		if (signal.aborted) return;
+		if (declared && have !== declared) throw new Error('The video arrived incomplete');
+		if (!have) throw new Error("The video didn't download");
+		if (!progress.total) progress.total = Math.ceil(have / STEP);
+		progress.done = progress.total;
+		updateDownload(row.id, { donePieces: progress.done, totalPieces: progress.total, bytes: have });
+		renameSync(part, out);
+		rmSync(sizeFile, { force: true });
+		updateDownload(row.id, { state: 'done', bytes: have, finished: true });
+		return;
+	}
 	const total = head.status === 206 ? Number(/^bytes 0-0\/(\d+)$/.exec(head.headers.get('content-range') ?? '')?.[1] ?? 0) : 0;
 	head.body?.cancel().catch(() => {});
+	if (head.status !== 206) throw new Error(`The video's server answered ${head.status}`);
 	if (!Number.isSafeInteger(total) || total <= 0) throw new Error("The video's server won't say how big it is");
-	const STEP = 8 * 1024 ** 2;
 	progress.total = Math.ceil(total / STEP);
-	// What's here from before, when it's of this very file (its size says).
-	const sizeFile = join(folderOf(row.id), 'copy.txt');
-	const same = !existsSync(sizeFile) || readFileSync(sizeFile, 'utf8') === String(total);
+	// What's here from before, only when its marker says it's of this very file. A partial from a
+	// server that ignored Range (streamed as 200) has no marker and must never be resumed as ours.
+	const same = existsSync(sizeFile) && readFileSync(sizeFile, 'utf8') === String(total);
 	let have = same && existsSync(part) ? statSync(part).size : 0;
 	if (have > total) have = 0;
+	if (!same) rmSync(part, { force: true });
 	writeFileSync(sizeFile, String(total));
+	progress.bytes = have;
+	progress.done = Math.ceil(have / STEP);
 	const started = Date.now();
 	const from = have;
 	const fd = openSync(part, have ? 'r+' : 'w');

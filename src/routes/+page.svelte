@@ -32,6 +32,7 @@
 	import TagFilter from '$lib/TagFilter.svelte';
 	import FriendsView from '$lib/FriendsView.svelte';
 	import OnlineFriends from '$lib/OnlineFriends.svelte';
+	import FriendsNotices from '$lib/FriendsNotices.svelte';
 	import FriendsFeed from '$lib/FriendsFeed.svelte';
 	import { p } from '$lib/altText';
 	import { removeManga, removeTitle, saveAndShow } from '$lib/save.svelte';
@@ -86,6 +87,15 @@
 		params.delete('tag');
 		for (const id of ids) params.append('tag', String(id));
 		if (ids.length === 0) params.set('tag', '');
+		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
+	}
+
+	/** Tags and years cleared in one navigation (two gotos each read the old address and undid the other). */
+	function clearTagFilters() {
+		const params = new URLSearchParams(window.location.search);
+		params.set('tag', '');
+		params.set('yearFrom', '');
+		params.set('yearTo', '');
 		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
 	}
 
@@ -200,7 +210,10 @@
 
 {#if data.filters.cat === 'friends'}
 	<OnlineFriends initial={data.friendsStart} />
-	{#if data.friendsStart?.online}<FriendsFeed start={data.friendsStart.activity} startSize={data.friendsStart.feedSize} startPeople={data.friendsStart.feedPeople} />{/if}
+	{#if data.friendsStart?.online}
+		<FriendsNotices />
+		<FriendsFeed start={data.friendsStart.activity} startSize={data.friendsStart.feedSize} startPeople={data.friendsStart.feedPeople} />
+	{/if}
 	<FriendsView mine={data.myTitles} altMode={pm} files={data.friendsStart?.files ?? null} />
 {:else}
 	<FillingIn />
@@ -222,6 +235,7 @@
 				tags={data.tags}
 				selected={data.filters.tags}
 				onchange={setTags}
+				onclear={clearTagFilters}
 				yearFrom={data.filters.yearFrom}
 				yearTo={data.filters.yearTo}
 				onyearchange={(from, to) => {

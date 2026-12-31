@@ -50,7 +50,8 @@ export function askWordTiming(copy: string, sub: string, master: string, languag
 	const now = Date.now();
 	const job = jobs.get(key);
 	if (!job || now - job.asked > 30 * 60_000) {
-		if (!again && wordAnswer(copy, sub, language, audio)?.finished) return 'known';
+		const kept = wordAnswer(copy, sub, language, audio);
+		if (!again && kept?.finished) return 'known';
 		forgetOrderCache(key);
 		jobs.set(key, { key, generation: randomUUID(), copy, master, language, audio, rendition, sub, duration, again, hint, asked: now });
 	} else if (!job.started) {

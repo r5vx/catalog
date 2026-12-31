@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ url }) => {
 
 	// Seasons and the same-name check are independent TMDB questions: ask both at once.
 	const [show, dated] = await Promise.all([
-		showSeasons(source, id, title).catch(() => null),
+		showSeasons(source, id, title, year).catch(() => null),
 		ambiguousRelease(title, 'tv', String(year ?? '')).catch(() => false)
 	]);
 	if (!show?.seasons.length) return json(null);

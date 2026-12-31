@@ -30,7 +30,7 @@ export const GET: RequestHandler = async ({ url, request }) => {
 	if (showId) params.set('tmdb', String(showId));
 	const asking = ask<PlayerList & { retryIn?: number }>(`/api/tv/player-episodes?${params}`, { ms: 12_000 });
 	// Not Specials on the Roku yet (both lists have them since 2026-11-15): its app would call them "Season 0".
-	const allSeasons = await showSeasons(get('source'), get('id'), title).catch(() => null);
+	const allSeasons = await showSeasons(get('source'), get('id'), title, get('year')).catch(() => null);
 	const show = allSeasons ? { ...allSeasons, seasons: allSeasons.seasons.filter((s) => s.number > 0) } : null;
 	const late = Symbol('late');
 	const quick = url.searchParams.get('full') !== '1';

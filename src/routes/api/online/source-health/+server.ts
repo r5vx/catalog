@@ -26,9 +26,9 @@ interface ProbeSpec {
  */
 const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 	'7Movies': {
-		url: 'https://embed.vidrift.net/api/boot/movie/550',
-		expect: 'json',
-		headers: { Referer: 'https://embed.vidrift.net/embed2/play', Origin: 'https://embed.vidrift.net' }
+		// Its API refuses plain server requests even while the player page works; test the page.
+		url: 'https://embed.vidrift.net/embed2/play',
+		expect: 'html'
 	},
 	// Aniwave disabled while aniwaves.ru is down/parked — uncomment if it returns.
 	// Aniwave: {
@@ -54,7 +54,9 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 	Animegg: {
 		url: 'https://www.animegg.org/series/yokohama-kaidashi-kikou',
 		expect: 'html',
-		contains: 'yokohama-kaidashi-kikou-episode-1'
+		contains: 'yokohama-kaidashi-kikou-episode-1',
+		// Animegg's pages often take 8–25 s (Cloudflare), longer than the default probe wait.
+		timeout: 40_000
 	},
 	AnimeSuge: {
 		url: 'https://animesuge.cz/ajax/anime/search?keyword=naruto',
@@ -101,6 +103,11 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 		url: 'https://www.showbox.media/search?keyword=shrek',
 		expect: 'html'
 	},
+	StreamFree: {
+		// Its mirrors rotate (listed at strmfree.link); the old .top domain is gone.
+		url: 'https://strmfree.pk/streams',
+		expect: 'json'
+	},
 	'Weeb Central': {
 		url: 'https://weebcentral.com/search/data?text=one+piece',
 		expect: 'html',
@@ -113,6 +120,12 @@ const DEEP_PROBES: Record<string, Omit<ProbeSpec, 'id' | 'name'>> = {
 	Toonkotsu: {
 		url: 'https://toonkotsu.com/browse?q=one+piece',
 		expect: 'html'
+	},
+	MangaDex: {
+		// MangaDex blocks browser User-Agents with a bot challenge; its own UA works.
+		url: 'https://api.mangadex.org/manga?limit=1',
+		expect: 'json',
+		headers: { 'User-Agent': 'Catalog/1.0 (+https://github.com/r5vx/catalog)', Accept: 'application/json' }
 	},
 	Atsumaru: {
 		url: 'https://atsu.moe/collections/manga/documents/search?q=one+piece&query_by=title&filter_by=isAdult%3A%3Dfalse&per_page=24',

@@ -70,8 +70,15 @@ export function vidfastStream(shareKey: string, fresh = false): Promise<string |
 				return url;
 			}
 			if (error !== 'cancelled') {
-				known.set(shareKey, { at: Date.now(), url: null });
-				noteSourceAnswer('Vidfast', what, false);
+				// Only a loaded page that clearly has no video is a real "no". Timeouts, errors and
+				// running outside Electron must not hide Vidfast for two days.
+				if (error === 'none') {
+					known.set(shareKey, { at: Date.now(), url: null });
+					noteSourceAnswer('Vidfast', what, false);
+				} else {
+					known.delete(shareKey);
+					noteSourceAnswer('Vidfast', what, 'unsure');
+				}
 			}
 			return null;
 		})

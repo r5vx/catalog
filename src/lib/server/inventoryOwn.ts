@@ -19,7 +19,9 @@ export type OwnTitle = { kind: 'movie' | 'tv'; id: number; title: string; origin
 export type HasName = (kind: 'movie' | 'tv', names: string[], year: number) => boolean;
 
 const FIELDS = "kind, id, COALESCE(title, original_title, '') AS title, COALESCE(original_title, '') AS original, COALESCE(date, '') AS date, COALESCE(anime, 0) AS anime, COALESCE(imdb, '') AS imdb, COALESCE(rank, 1000000000) AS rank";
-const breathe = () => new Promise<void>((done) => setImmediate(done));
+// (A timer, not setImmediate: the scan's server answers other lookups meanwhile, and a long
+// loop of check-phase callbacks held their replies back.)
+const breathe = () => new Promise<void>((done) => setTimeout(done, 0));
 
 /** The titles to ask `source` about, the most popular first. Null while its list is still being made. */
 export async function ownTitles(source: string): Promise<OwnTitle[] | null> {

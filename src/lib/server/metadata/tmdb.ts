@@ -306,7 +306,7 @@ function askSearch(where: 'multi' | 'movie' | 'tv', query: string, key: string, 
 	const kept = searchAnswers.get(asked);
 	if (kept && Date.now() - kept.at < SEARCH_KEPT) return kept.items;
 
-	const items = fetch(url, authorize(url, key))
+	const items = askTmdb(url, authorize(url, key))
 		.then(async (response) => {
 			if (!response.ok) throw new Error(`TMDB ${response.status}`);
 			return ((await response.json()) as { results?: TmdbItem[] }).results ?? [];
@@ -554,7 +554,7 @@ export async function trendingTmdb(
 
 	url.searchParams.set('page', String(page));
 
-	const response = await fetch(url, authorize(url, key));
+	const response = await askTmdb(url, authorize(url, key));
 	if (!response.ok) throw new Error(`TMDB answered ${response.status}`);
 
 	const payload = (await response.json()) as { results?: TmdbItem[] };
@@ -1201,35 +1201,25 @@ export async function fetchImdbId(
 	title: string,
 	type: 'movie' | 'tv'
 ): Promise<string | null> {
-	const key = tmdbKey();
-	if (!key) return null;
+	if (!tmdbKey()) return null;
 
 	try {
-		const searchUrl = new URL(`${BASE}/search/${type}`);
-		searchUrl.searchParams.set('query', title);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
-		if (!searchResp.ok) return null;
+		// (Through tmdbFind, so a TMDB outage is noted as no answer, not kept as a miss.)
+		const searchData = await tmdbFind<{ results?: { id: number; title?: string; name?: string }[] }>(`/search/${type}`, { query: title });
+		if (!searchData || searchData === 'missing') return null;
 
-		const searchData = (await searchResp.json()) as { results?: { id: number; title?: string; name?: string }[] };
 		// The one named exactly that, else the top one: TMDB's top hit for "Re:ZERO … The Frozen
 		// Bond" is the better-known Memory Snow.
 		const same = (t?: string) => Boolean(t) && normalizeTitle(t!) === normalizeTitle(title);
-		const item = searchData.results?.find((r) => same(r.title ?? r.name)) ?? searchData.results?.[0];
+		// A film must match by name: an inexact top hit would attach another film's IMDb subtitles.
+		const item = searchData.results?.find((r) => same(r.title ?? r.name)) ?? (type === 'tv' ? searchData.results?.[0] : undefined);
 		if (!item) return null;
 
-		if (type === 'movie') {
-			const detailUrl = new URL(`${BASE}/movie/${item.id}`);
-			const detailResp = await fetch(detailUrl, authorize(detailUrl, key));
-			if (!detailResp.ok) return null;
-			const detail = (await detailResp.json()) as { imdb_id?: string };
-			return detail.imdb_id ?? null;
-		}
-
-		const extUrl = new URL(`${BASE}/tv/${item.id}/external_ids`);
-		const extResp = await fetch(extUrl, authorize(extUrl, key));
-		if (!extResp.ok) return null;
-		const ext = (await extResp.json()) as { imdb_id?: string };
-		return ext.imdb_id ?? null;
+		const detail =
+			type === 'movie'
+				? await tmdbFind<{ imdb_id?: string }>(`/movie/${item.id}`)
+				: await tmdbFind<{ imdb_id?: string }>(`/tv/${item.id}/external_ids`);
+		return detail && detail !== 'missing' ? detail.imdb_id ?? null : null;
 	} catch {
 		return null;
 	}
@@ -1239,18 +1229,13 @@ export async function fetchEnglishTitle(
 	title: string,
 	type: 'movie' | 'tv'
 ): Promise<string | null> {
-	const key = tmdbKey();
-	if (!key) return null;
+	if (!tmdbKey()) return null;
 
 	try {
-		const searchUrl = new URL(`${BASE}/search/${type}`);
-		searchUrl.searchParams.set('query', title);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
-		if (!searchResp.ok) return null;
-
-		const data = (await searchResp.json()) as {
+		const data = await tmdbFind<{
 			results?: { name?: string; title?: string; original_name?: string; original_title?: string }[];
-		};
+		}>(`/search/${type}`, { query: title });
+		if (!data || data === 'missing') return null;
 		const item = data.results?.[0];
 		if (!item) return null;
 
@@ -1266,18 +1251,13 @@ export async function fetchAlternativeTitles(
 	title: string,
 	type: 'movie' | 'tv'
 ): Promise<string[]> {
-	const key = tmdbKey();
-	if (!key) return [];
+	if (!tmdbKey()) return [];
 
 	try {
-		const searchUrl = new URL(`${BASE}/search/${type}`);
-		searchUrl.searchParams.set('query', title);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
-		if (!searchResp.ok) return [];
-
-		const data = (await searchResp.json()) as {
+		const data = await tmdbFind<{
 			results?: { name?: string; title?: string; original_name?: string; original_title?: string }[];
-		};
+		}>(`/search/${type}`, { query: title });
+		if (!data || data === 'missing') return [];
 		const item = data.results?.[0];
 		if (!item) return [];
 
@@ -1469,7 +1449,7 @@ export async function fetchEpisodeNames(
 		const { title, year } = releaseParts(showTitle);
 		searchUrl.searchParams.set('query', title);
 		if (year) searchUrl.searchParams.set('first_air_date_year', year);
-		const searchResp = await fetch(searchUrl, authorize(searchUrl, key));
+		const searchResp = await askTmdb(searchUrl, authorize(searchUrl, key));
 		if (!searchResp.ok) return {};
 
 		const searchData = (await searchResp.json()) as {

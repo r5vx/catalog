@@ -59,6 +59,27 @@ export function readCustomTheme(saved: string | undefined): CustomTheme {
 	return theme;
 }
 
+/**
+ * A custom theme from a parsed value (a friend's shared appLook, or session storage): null when it
+ * isn't an object or has no valid colour; missing or broken colours come from Dark. Never throws.
+ */
+export function customThemeFrom(value: unknown): CustomTheme | null {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	const parsed = value as Record<string, unknown>;
+	const theme: CustomTheme = {};
+	let found = false;
+	for (const { key } of CUSTOM_COLOURS) {
+		const colour = parsed[key];
+		if (typeof colour === 'string' && HEX.test(colour)) {
+			theme[key] = colour.toLowerCase();
+			found = true;
+		} else {
+			theme[key] = THEME_COLOURS.dark[key];
+		}
+	}
+	return found ? theme : null;
+}
+
 /** Whether a colour is a light one (decides light or dark scroll bars, shadows and form fields). */
 export function isLight(hex: string): boolean {
 	const value = Number.parseInt(hex.replace('#', ''), 16);

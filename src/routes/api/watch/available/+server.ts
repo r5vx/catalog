@@ -28,7 +28,8 @@ export async function GET({ url, request }: RequestEvent) {
 			return s;
 		});
 		const canWatch = sources.some(watchableSource);
-		return json({ ...answer, sources, available: canWatch || (sources.some(s => s.state === 'checking') ? null : false) });
+		const checking = sources.some(s => s.state === 'checking');
+		return json({ ...answer, sources, available: canWatch || (sources.length && checking ? null : false) });
 	}
 	return json(await isAvailable(title, type, year, id));
 }

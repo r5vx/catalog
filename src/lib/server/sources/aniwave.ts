@@ -124,7 +124,7 @@ export async function searchAniwave(query: string): Promise<AniwaveEntry[]> {
 			start: dots[1] ? startDate(dots[1]) : null
 		});
 	}
-	saveOrderCache(key, entries, Date.now());
+	if (entries.length) saveOrderCache(key, entries, Date.now());
 	return entries;
 }
 
@@ -149,7 +149,7 @@ export async function aniwaveEpisodes(id: number): Promise<AniwaveEpisode[]> {
 			title: readable(m[2].match(/class="d-title"[^>]*>([^<]*)</)?.[1]?.trim() ?? '')
 		});
 	}
-	saveOrderCache(key, episodes, Date.now());
+	if (episodes.length) saveOrderCache(key, episodes, Date.now());
 	return episodes;
 }
 

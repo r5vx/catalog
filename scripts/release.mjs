@@ -25,12 +25,13 @@
  *   npm run release -- 1.4.2     exactly that
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { releaseDownloads } from './release-downloads.mjs';
 import { lowTrust } from './folder-trust.mjs';
+import { ANDROID_BUILD_FILE, androidSourceHash, fileSha256 } from './android-sources.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const packageFile = join(root, 'package.json');
@@ -86,7 +87,35 @@ const writeVersion = (value) => {
 const problem = lowTrust(root);
 if (problem) stop(problem);
 
-console.log(`\n— Releasing ${previous} -> ${next} —\n`);
+// The Fire TV app served at /catalog-tv.apk and pushed to TVs must match the Android sources
+// and the version Catalog offers (src/lib/tvInstall.ts). It isn't built by this script.
+const fireTvApk = join(root, 'static', 'catalog-tv.apk');
+const androidManifest = readFileSync(join(root, 'android', 'AndroidManifest.xml'), 'utf8');
+const manifestCode = Number(/android:versionCode="(\d+)"/.exec(androidManifest)?.[1] ?? 0);
+const installCode = Number(/TV_APP_VERSION\s*=\s*(\d+)/.exec(readFileSync(join(root, 'src', 'lib', 'tvInstall.ts'), 'utf8'))?.[1] ?? 0);
+let androidBuild = null;
+try {
+	androidBuild = JSON.parse(readFileSync(join(root, 'android', ANDROID_BUILD_FILE), 'utf8'));
+} catch {}
+const androidSources = androidSourceHash(root);
+if (
+	!manifestCode ||
+	!existsSync(fireTvApk) ||
+	manifestCode !== installCode ||
+	androidBuild?.versionCode !== manifestCode ||
+	androidBuild?.source !== androidSources ||
+	androidBuild?.apkSha256 !== fileSha256(fireTvApk)
+) {
+	stop(
+		'The Fire TV app (static/catalog-tv.apk) is missing, stale against android/ sources, or its\n' +
+		`versionCode (${manifestCode}) doesn't match TV_APP_VERSION (${installCode}).\n` +
+		'  Or the marker does not match the APK file on disk (apkSha256).\n' +
+		'  Bump android/AndroidManifest.xml versionCode/versionName and src/lib/tvInstall.ts TV_APP_VERSION,\n' +
+		'  then run "npm run tv" (needs Android SDK platform 34 + build-tools + a JDK) before releasing.'
+	);
+}
+
+console.log(`\n- Releasing ${previous} -> ${next} -\n`);
 writeVersion(next);
 
 /* ----------------------------------------------------------------- the notes */
@@ -118,36 +147,46 @@ const abort = (message) => {
  * stopping for — a release nobody can read the changes of is half a release.
  */
 function takeNotes() {
-	if (!existsSync(notesFile)) return '';
+	if (!existsSync(notesFile)) return { title: '', body: '', reused: false };
 
 	const text = readFileSync(notesFile, 'utf8');
 	// The heading carries the update's title: "## Unreleased — Skip Intro and faster loading".
-	const match = /^## Unreleased(?:[ \t]*—[ \t]*(.+?))?[ \t]*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
+	const match = /^## Unreleased(?:[ \t]*[—–-][ \t]*(.+?))?[ \t]*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
 
 	const title = (match?.[1] ?? '').trim();
 	const body = (match?.[2] ?? '').trim();
-	if (!body || !title) return { title, body: '' };
+	if (title && body) {
+		// (This computer's day: the world's clock is already on tomorrow in the evening here.)
+		const today = new Date().toLocaleDateString('sv-SE');
 
-	// (This computer's day: the world's clock is already on tomorrow in the evening here.)
-	const today = new Date().toLocaleDateString('sv-SE');
-
-	writeFileSync(
-		notesFile,
-		text.replace(/^## Unreleased.*$/m, `## Unreleased
+		writeFileSync(
+			notesFile,
+			text.replace(/^## Unreleased.*$/m, `## Unreleased
 
 ## ${next} — ${today} — ${title}`),
-		'utf8'
-	);
+			'utf8'
+		);
 
-	return { title, body };
+		return { title, body, reused: false };
+	}
+	// Run again for the same version (the last run stamped the notes, then its build or upload
+	// failed): use the section already stamped for it and leave the file as it is.
+	if (next === previous) {
+		const escaped = next.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		const stamped = new RegExp(`^## ${escaped} [—–-] \\d{4}-\\d{2}-\\d{2} [—–-] (.+?)[ \\t]*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(text);
+		const againTitle = (stamped?.[1] ?? '').trim();
+		const againBody = (stamped?.[2] ?? '').trim();
+		if (againTitle && againBody) return { title: againTitle, body: againBody, reused: true };
+	}
+	return { title, body: '', reused: false };
 }
 
-const { title: releaseTitle, body: notes } = takeNotes();
+const { title: releaseTitle, body: notes, reused: notesReused } = takeNotes();
 
 if (!releaseTitle) {
 	abort(
 		'The "## Unreleased" heading in RELEASE_NOTES.md has no title.\n' +
-			'  Name the update on that line, like:  ## Unreleased — Skip Intro and faster loading'
+			'  Name the update on that line, like:  ## Unreleased - Skip Intro and faster loading'
 	);
 }
 
@@ -157,6 +196,8 @@ if (!notes) {
 			'  Write a couple of bullets about what changed, then run this again.'
 	);
 }
+
+if (notesReused) console.log(`\n(Retrying ${next}: using the notes already stamped for it.)`);
 
 console.log('What this release says:\n');
 console.log(notes.replace(/^/gm, '  '));
@@ -170,11 +211,13 @@ console.log(notes.replace(/^/gm, '  '));
  * older installer sitting in the folder was picked up and published under the
  * new version's tag, with a latest.yml pointing at a file that wasn't there.
  */
+// (The whole folder, not only last time's installer: a stale win-unpacked or Catalog.exe from an
+// earlier attempt could make a failed build look successful.)
 if (existsSync(join(root, OUT))) {
-	for (const name of readdirSync(join(root, OUT))) {
-		if (/^Catalog-Setup-.*\.exe(\.blockmap)?$/.test(name) || name === 'latest.yml') {
-			rmSync(join(root, OUT, name));
-		}
+	try {
+		rmSync(join(root, OUT), { recursive: true, force: true });
+	} catch (error) {
+		abort(`Could not clear the old ${OUT} folder: ${error.message}`);
 	}
 }
 
@@ -187,11 +230,13 @@ if (run('npm', ['run', 'build']).status !== 0) {
 	abort('The web build failed, so the version was put back. Nothing was released.');
 }
 
-console.log('\n— Packaging the desktop app —');
+console.log('\n- Packaging the desktop app -');
+const packagingStarted = Date.now();
 run('npx', ['electron-builder', '--win', 'dir', '--x64', `-c.directories.output=${OUT}`]);
 
-if (!existsSync(join(root, UNPACKED, 'Catalog.exe'))) {
-	abort('No app was produced. See the errors above.');
+const exeFile = join(root, UNPACKED, 'Catalog.exe');
+if (!existsSync(exeFile) || statSync(exeFile).mtimeMs < packagingStarted - 2000) {
+	abort('No fresh app was produced. See the errors above.');
 }
 
 // Before the installer, not after: an installer made from an un-iconed folder
@@ -278,8 +323,11 @@ if (existsSync(join(root, '.git'))) {
 		}
 	}
 
-	// Annotated, so `push --follow-tags` actually carries it.
-	git('tag', '-a', `v${next}`, '-m', `Catalog ${next}`);
+	// Annotated, so `push --follow-tags` actually carries it. A retry of a release that already
+	// made its commit keeps the tag it made then.
+	if (spawnSync('git', ['rev-parse', '-q', '--verify', `refs/tags/v${next}`], { cwd: root }).status !== 0) {
+		git('tag', '-a', `v${next}`, '-m', `Catalog ${next}`);
+	}
 
 	if (git('push', '--follow-tags').status !== 0) {
 		console.log('\n(The push failed. Push when you can — the build itself is fine.)');
@@ -376,10 +424,16 @@ xattr -cr /Applications/Catalog.app
 	}
 
 	// A release holds exactly this version's files. Anything else in there is
-	// left over from a failed attempt and would only confuse an updater.
+	// left over from a failed attempt and would only confuse an updater - except the Mac and Linux
+	// files the workflows upload to the same release, which this script doesn't build and must keep.
 	const keeping = new Set(artefacts.map((file) => basename(file)));
+	const otherPlatform = (name) =>
+		name.startsWith(`Catalog-${next}-mac.`) ||
+		name.startsWith(`Catalog-${next}-linux-`) ||
+		name === 'latest-mac.yml' ||
+		name === 'latest-linux.yml';
 	for (const asset of release.assets ?? []) {
-		if (!keeping.has(asset.name)) {
+		if (!keeping.has(asset.name) && !otherPlatform(asset.name)) {
 			console.log(`  removing stale ${asset.name}`);
 			await api(`/repos/${owner}/${repo}/releases/assets/${asset.id}`, { method: 'DELETE' });
 		}

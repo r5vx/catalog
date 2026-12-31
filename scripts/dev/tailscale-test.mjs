@@ -134,7 +134,13 @@ try {
 	// YouTube for phones beside it, on its own port, once: asked how it stands from this computer.
 	const youtube = () => calls().filter((call) => call === 'serve --bg --https=8443 http://127.0.0.1:5300').length;
 	await phoneAddress(true);
-	await eventually(() => JSON.parse(readFileSync(stateFile, 'utf8')).serve.Web['desk.net.ts.net:8443'], 'no address for YouTube on phones');
+	await eventually(() => {
+		try {
+			return JSON.parse(readFileSync(stateFile, 'utf8')).serve.Web['desk.net.ts.net:8443'];
+		} catch {
+			return false; // the stand-in is between truncating and writing the file
+		}
+	}, 'no address for YouTube on phones');
 	assert.ok((await phoneAddress(true)).on);
 	await wait(300);
 	assert.equal(youtube(), 1);

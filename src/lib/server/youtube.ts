@@ -11,11 +11,12 @@
  *   place further in: a jump past what's kept opens the video again from there.
  * Desktop app only: anywhere else there's no hidden window.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readFile, utimes } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { dataDir } from './db';
+import { youtubeTranscriptTracks } from './youtubeTranscript';
 
 export const youtubeDir = join(dataDir, 'youtube');
 export const inDesktopApp = () => typeof process.send === 'function' && Boolean(process.env.CATALOG_DESKTOP);
@@ -90,8 +91,17 @@ export async function keptPiece(id: string, file: string): Promise<Buffer | null
 
 type CaptionTrack = { lang: string; cues: { start: number; end: number; text: string }[] };
 const captionJobs = new Map<string, Promise<CaptionTrack[] | null>>();
+const keepCaptions = (id: string, tracks: CaptionTrack[]) => {
+	try {
+		const folder = join(youtubeDir, id);
+		mkdirSync(folder, { recursive: true });
+		const file = join(folder, 'auto-captions.json');
+		writeFileSync(file + '.tmp', JSON.stringify({ id, tracks, at: Date.now() }));
+		renameSync(file + '.tmp', file);
+	} catch {}
+};
 export async function autoCaptions(id: string): Promise<CaptionTrack[] | null> {
-	if (!inDesktopApp() || !isVideoId(id) || id !== selectedId) return null;
+	if (!isVideoId(id)) return null;
 	const cached = async (): Promise<CaptionTrack[] | null> => {
 		try {
 			const data = JSON.parse(await readFile(join(youtubeDir, id, 'auto-captions.json'), 'utf8'));
@@ -104,6 +114,14 @@ export async function autoCaptions(id: string): Promise<CaptionTrack[] | null> {
 	let job = captionJobs.get(id);
 	if (!job) {
 		job = (async () => {
+			// YouTube's own caption tracks can be read straight from its Android player answer, even
+			// for a DRM-protected film: far quicker than waiting for the hidden player to expose them.
+			const direct = await youtubeTranscriptTracks(id).catch(() => null);
+			if (direct) {
+				if (direct.length) keepCaptions(id, direct);
+				return direct;
+			}
+			if (!inDesktopApp() || id !== selectedId) return null;
 			process.send?.({type:'youtube-capture', id, dir:youtubeDir, captionsOnly:true});
 			const end = Date.now() + (readIndex(id)?.done ? 92_000 : 32_000);
 			while (id === selectedId && Date.now() < end) {

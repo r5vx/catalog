@@ -458,6 +458,12 @@ async function test(page, base) {
 	] };
 	const robin = (await ask('POST', '/api/shared', file)).json.id;
 	await open('/?cat=friends', 2500);
+	// Under a busy test run the page's own answer can still be arriving after the fixed wait.
+	for (let i = 0; i < 30; i++) {
+		const ready = await page.eval("document.querySelectorAll('.card').length >= 3 && Boolean(document.querySelector('.friend-stats'))");
+		if (ready) break;
+		await wait(100);
+	}
 	const cards = await page.eval("[...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
 	const marked = await page.eval("[...document.querySelectorAll('.card')].map((card) => card.classList.contains('mine'))");
 	check("a friend's file opens by itself when it's the only one, without their watchlist", cards.length === 3, cards.join(' | '));

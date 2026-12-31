@@ -27,8 +27,8 @@ async function soundtrackPage<T>(key: string, url: string, parse: (html: string)
 	type Result = { url: string; tracks: T[] };
 	const cached = getOrderCache(key);
 	if (cached && Date.now() - cached.at < 86400_000) return cached.value as Result;
-	const response = await fetch(url.split('#')[0], { redirect: 'manual', signal: AbortSignal.timeout(7000) });
-	if (!response.ok && response.status !== 404 && !(response.status >= 300 && response.status < 400)) throw new Error('Music credit source is unavailable');
+	const response = await fetch(url.split('#')[0], { redirect: 'follow', signal: AbortSignal.timeout(7000) });
+	if (!response.ok && response.status !== 404) throw new Error('Music credit source is unavailable');
 	const tracks = response.ok ? parse(await response.text()) : [];
 	const result = { url, tracks };
 	saveOrderCache(key, result, Date.now());

@@ -175,7 +175,8 @@
 	async function vote(c: CatalogComment) {
 		const now = (voted: boolean, votes: number) => (comments = comments.map((row) => (row.id === c.id ? { ...row, voted, votes } : row)));
 		now(!c.voted, Math.max(0, c.votes + (c.voted ? -1 : 1)));
-		if (!(await save('/api/comments', { id: c.id }, 'PATCH'))) now(c.voted, c.votes);
+		const context = { id: c.id, title, poster: poster ?? '', href: href || location.pathname + location.search };
+		if (!(await save('/api/comments', context, 'PATCH'))) now(c.voted, c.votes);
 	}
 
 	async function remove(c: CatalogComment) {

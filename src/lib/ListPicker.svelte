@@ -11,6 +11,8 @@
 	let name = $state('');
 	let problem = $state('');
 	let making = $state(false);
+	/** Lists with a tick still on its way to the server: a second tap waits for that answer. */
+	let pending = $state<Record<string, boolean>>({});
 	let box = $state<HTMLElement | null>(null);
 
 	const open = $derived(listPicker.open);
@@ -54,11 +56,14 @@
 
 	/** Ticked at once, and put back if it couldn't be saved. */
 	async function toggle(row: Row) {
+		if (pending[row.id]) return;
 		problem = '';
 		const has = !row.has;
 		const show = (on: boolean) => (lists = (lists ?? []).map((l) => (l.id === row.id ? { ...l, has: on, count: l.count + (on ? 1 : -1) } : l)));
+		pending = { ...pending, [row.id]: true };
 		show(has);
 		const { ok, answer } = await send(`/api/lists/${row.id}/titles`, has ? 'POST' : 'DELETE', titleToSend());
+		pending = { ...pending, [row.id]: false };
 		if (ok) return listsChanged();
 		show(!has);
 		problem = answer?.error ?? "That couldn't be saved. Try again in a moment.";
@@ -99,7 +104,7 @@
 			<ul>
 				{#each lists as row (row.id)}
 					<li>
-						<button type="button" class="picker-row" class:on={row.has} aria-pressed={row.has} onclick={() => toggle(row)}>
+						<button type="button" class="picker-row" class:on={row.has} aria-pressed={row.has} disabled={pending[row.id]} onclick={() => toggle(row)}>
 							<span class="tick" aria-hidden="true">
 								{#if row.has}<Icon name="check" />{/if}
 							</span>

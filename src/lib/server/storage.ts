@@ -53,8 +53,8 @@ const NOT_LOOKUPS = [
 ];
 const NOT_LOOKUP_KINDS = [
 	'language-prefs', 'audio-language', 'look-private', 'channel-links', 'glitchy', 'show-audio', 'show-subs',
-	'game-cycle1', 'catasong-used1', 'catasong-recent1', 'debrid-getting', 'nyaa-bad',
-	// (The games' picks of the day: gone by age, below.)
+	'notifications-cleared', 'game-cycle1', 'catasong-used1', 'catasong-recent1', 'debrid-getting', 'nyaa-pick', 'nyaa-bad', 'nyaa-picture-text',
+	// (The games' picks of the day, and the debrid/Nyaa picks' leftovers: gone by age, below.)
 	'catasong-day2', 'catasong-day3', 'catasong-choices2', 'movie-game-day3'
 ];
 const A_LOOKUP = `key NOT IN (${NOT_LOOKUPS.map((key) => `'${key}'`).join(', ')}) AND ${NOT_LOOKUP_KINDS.map((kind) => `key NOT GLOB '${kind}|*'`).join(' AND ')}`;
@@ -69,8 +69,9 @@ const LOOKUP_SIZE = 'octet_length(value) + 2 * octet_length(key) + 40';
  */
 const USEFUL_DAYS: Record<string, number> = {
 	'source-answer': 3, available12: 2, 'available-sources4': 2, 'tosho-search': 2, 'yt-listing-v1': 2, 'aniwave-search': 2,
-	'week-film-dates': 2, 'live-try': 1, 'tosho-tracks2': 8, 'tmdb-profile': 31, 'tmdb-count': 31, recs5: 31,
-	'febbox-list': 31, 'aniwave-episodes2': 31, 'catasong-day2': 60, 'catasong-day3': 60, 'catasong-choices2': 60, 'movie-game-day3': 60
+	'week-film-dates': 2, 'live-try': 1, 'tosho-tracks2': 8, 'tmdb-profile': 31, 'tmdb-profile2': 31, 'tmdb-count': 31, recs5: 31,
+	'febbox-list': 31, 'aniwave-episodes2': 31, 'catasong-day2': 60, 'catasong-day3': 60, 'catasong-choices2': 60, 'movie-game-day3': 60,
+	'debrid-getting': 21, 'nyaa-pick': 21, 'nyaa-bad': 2, 'nyaa-picture-text': 7, 'nyaa-search': 1, 'nyaa-show': 2
 };
 /** Any other lookup: half a year, then it's asked for again. (Titles' details stay: Wrapped reads old ones.) */
 const OLDEST_DAYS = 180;

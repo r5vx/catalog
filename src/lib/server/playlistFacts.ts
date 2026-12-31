@@ -1,9 +1,66 @@
 /**
- * What a video playlist says about its copy without loading any video: how long it is, how tall its picture
- * is, and its Mbps, from the sizes of a few of its pieces (one byte of each is asked for). For telling
- * several copies of the same thing apart (Movy's servers, sources/movy.ts).
+ * What a video playlist says about its copy: how long it is, how tall its picture is, and its Mbps,
+ * from the sizes of a few of its pieces (one byte of each is asked for). For telling several copies
+ * of the same thing apart (Movy's servers, sources/movy.ts). With `speed`, one piece (up to 256 KB)
+ * is also timed, to tell a server that is slow right now.
  */
-export type PlaylistFacts = { minutes: number; height: number; mbps: number; hevc: boolean };
+export type PlaylistFacts = { minutes: number; height: number; mbps: number; hevc: boolean; speed?: number };
+
+/**
+ * Whether a server's copy can be watched right now. Movy sends one download at about 2 Mbps (four
+ * at once are plenty for a 1080p copy), so a sample that got much less than the copy's own bitrate
+ * needs is a slow server now: one of Movy's copies took 28 s for a piece at 0.4 Mbps the moment the
+ * player switched to it. No sample, or no bitrate known: not held against it.
+ */
+export function playsFast(copy: { mbps?: number; speed?: number }): boolean {
+	return copy.speed === undefined || !(copy.mbps && copy.mbps > 0) || copy.speed >= Math.min(1.2, copy.mbps * 0.5);
+}
+
+/** Bytes read of one piece while timing a server: enough to tell a slow one, little to spend. */
+const SPEED_BYTES = 262_144;
+const SPEED_MS = 5000;
+
+/**
+ * Mbps from one piece: up to 256 KB (or the whole piece, on servers that ignore Range), for at
+ * most `ms`. A server that answers slowly or not at all within `ms` is 0 Mbps (a slow server
+ * right now, see `playsFast`), not "no sample": one that stalled for the whole sample was
+ * otherwise taken for a good copy. Only a request that fails outright (HTTP error, dropped
+ * connection) leaves the speed unknown.
+ */
+async function speedOf(pieceUrl: string, headers: Headers, ms: number): Promise<number | undefined> {
+	const stop = new AbortController();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		stop.abort();
+	}, ms);
+	const began = Date.now();
+	let got = 0;
+	try {
+		const answer = await fetch(pieceUrl, { headers: { ...headers, Range: `bytes=0-${SPEED_BYTES - 1}` }, signal: stop.signal });
+		if (!answer.ok && answer.status !== 206) return undefined;
+		const reader = answer.body?.getReader();
+		if (!reader) return undefined;
+		try {
+			while (got < SPEED_BYTES) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				got += value.length;
+			}
+		} catch {
+			// (The timer stopped it: what came in time still says how fast it is.)
+		}
+		void reader.cancel().catch(() => {});
+	} catch {
+		if (!timedOut) return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+	const seconds = (Date.now() - began) / 1000;
+	if (!got) return timedOut ? 0 : undefined;
+	if (seconds <= 0) return undefined;
+	return Math.round(((got * 8) / seconds / 1e6) * 10) / 10;
+}
 
 type Headers = Record<string, string>;
 const PIECES_LOOKED_AT = 5;
@@ -45,7 +102,7 @@ async function pictureOf(url: string, headers: Headers): Promise<{ height: numbe
 const tall = (width: number, height: number) => Math.max(height, Math.round((width * 9) / 16));
 
 /** The copy's facts, from the level a 1080p screen would play; null when the playlist can't be had. */
-export async function playlistFacts(url: string, headers: Headers): Promise<PlaylistFacts | null> {
+export async function playlistFacts(url: string, headers: Headers, options: { speed?: boolean; speedMs?: number } = {}): Promise<PlaylistFacts | null> {
 	let base = url;
 	let text = await textOf(url, headers);
 	if (!text) return null;
@@ -90,10 +147,17 @@ export async function playlistFacts(url: string, headers: Headers): Promise<Play
 	const sizes = await Promise.all(looked.map(async (piece) => ({ seconds: piece.seconds, bytes: piece.bytes || (await sizeOf(piece.url, headers)) })));
 	const told = sizes.filter((one) => one.bytes > 1000);
 	const time = told.reduce((sum, one) => sum + one.seconds, 0);
-	return {
+	const facts: PlaylistFacts = {
 		minutes: Math.round(pieces.reduce((sum, piece) => sum + piece.seconds, 0) / 6) / 10,
 		height,
 		mbps: Math.round((time ? (told.reduce((sum, one) => sum + one.bytes, 0) * 8) / time / 1e6 : said) * 10) / 10,
 		hevc
 	};
+	// How fast the server really sends one of its pieces now (Movy's servers: sources/movy.ts).
+	if (options.speed) {
+		const piece = pieces[Math.floor(pieces.length * 0.4)];
+		const speed = await speedOf(piece.url, headers, options.speedMs ?? SPEED_MS);
+		if (speed !== undefined) facts.speed = speed;
+	}
+	return facts;
 }

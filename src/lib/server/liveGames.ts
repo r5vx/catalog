@@ -1,5 +1,5 @@
 /**
- * Live TV's five sites as one: every game once, with all its channels, its teams' pictures, its
+ * Live TV's six sites as one: every game once, with all its channels, its teams' pictures, its
  * score, the channel it plays on with one click, and whether it's shown in the viewer's country.
  * For Live TV on the computer, the phones, the TVs and the Roku, and for the player.
  */
@@ -8,7 +8,7 @@ import { countryForRegion, countryOf } from './liveCountries';
 import { withBestChannels } from './liveChannelPicks';
 import { withLocal } from './liveLocal';
 import { withScores } from './liveScores';
-import type { LiveSite } from './liveSite';
+import type { AlwaysOn, LiveSite } from './liveSite';
 import { triedLately } from './liveTries';
 import { watchRegion } from './metadata/providers';
 import { compared, sameGame, type Compared } from './sameGame';
@@ -16,12 +16,13 @@ import { cdnLiveTv } from './sources/cdnlivetv';
 import { daddyLive } from './sources/daddylive';
 import { onDemand } from './sources/ondemand';
 import { streamFree } from './sources/streamfree';
+import { tdtChannels } from './sources/tdtchannels';
 import { theTvApp } from './sources/thetvapp';
 import { withArt } from './teamArt';
 import { gameEnds, goesBy, type LiveChannel, type LiveGame, type Sport } from '$lib/live';
 
 /** The first one's words for a game are used: DaddyLive has the most games. */
-export const LIVE_SITES: LiveSite[] = [daddyLive, cdnLiveTv, theTvApp, streamFree, onDemand];
+export const LIVE_SITES: LiveSite[] = [daddyLive, cdnLiveTv, theTvApp, streamFree, onDemand, tdtChannels];
 
 /** The site a channel is from, by its number. */
 export const liveSiteOf = (channel: number): LiveSite | undefined => LIVE_SITES.find((site) => site.has(channel));
@@ -77,24 +78,31 @@ async function scored(wait?: number): Promise<LiveGame[]> {
 	return games.filter((game) => gameEnds(game) > now || game.score?.state === 'in');
 }
 
+const loadSiteChannels = (): Promise<AlwaysOn[][]> => Promise.all(LIVE_SITES.map((site) => site.channels().catch(() => [])));
+
 /** Every channel that isn't one game's, with the sports it's for: what its name says, and what it shows today or tomorrow. */
-export async function liveChannels(games: LiveGame[] = []): Promise<LiveChannel[]> {
+function channelsFrom(games: LiveGame[], all: AlwaysOn[]): LiveChannel[] {
 	const showing = new Map<number, Set<Sport>>();
 	for (const { sport, channels } of games) for (const { id } of channels) showing.set(id, (showing.get(id) ?? new Set()).add(sport));
 	const tried = triedLately();
-	const all = await Promise.all(LIVE_SITES.map((site) => site.channels().catch(() => [])));
 	// DaddyLive's 18+ channel placeholders are never listed, also from an older kept list.
-	return all.flat().filter(({ name }) => !/^\s*18\s*\+/i.test(name)).map(({ id, name, sport, country }) => {
+	return all.filter(({ name }) => !/^\s*18\s*\+/i.test(name)).map(({ id, name, sport, country }) => {
 		const sports = new Set(showing.get(id));
 		if (sport && (sport !== 'other' || !sports.size)) sports.add(sport);
 		return { id, name, country, sports: [...sports], tried: tried.get(id) ?? null };
 	});
 }
 
+export async function liveChannels(games: LiveGame[] = []): Promise<LiveChannel[]> {
+	return channelsFrom(games, (await loadSiteChannels()).flat());
+}
+
 /** Everything Live TV shows. `more`: a site is still being asked for games, so there's more in a moment. */
 export async function liveGuide(wait?: number): Promise<{ games: LiveGame[]; channels: LiveChannel[]; home: string; more: boolean }> {
+	// Start the channel lists before waiting on games/art/scores: DaddyLive's list can take seconds.
+	const siteChannels = loadSiteChannels();
 	const found = await scored(wait);
-	const channels = await liveChannels(found);
+	const channels = channelsFrom(found, (await siteChannels).flat());
 	const countries = new Map(channels.map((c) => [c.id, c.country]));
 	const from = (channel: { id: number; name: string }) => countries.get(channel.id) || countryOf(channel.name);
 	const home = countryForRegion(watchRegion());
@@ -108,8 +116,11 @@ export async function liveScores() {
 
 /** One game, by the id any of its sites gave it, with all its channels (not its picture or score: those can take a while). */
 export async function liveGame(id: string): Promise<LiveGame | null> {
-	const game = (await listed()).find((one) => goesBy(one, id));
-	return game ? withBestChannels([game], (channel) => countryOf(channel.name), countryForRegion(watchRegion()))[0] : null;
+	const [games, channels] = await Promise.all([listed(), liveChannels()]);
+	const game = games.find((one) => goesBy(one, id));
+	if (!game) return null;
+	const countries = new Map(channels.map((c) => [c.id, c.country]));
+	return withBestChannels([game], (channel) => countries.get(channel.id) || countryOf(channel.name), countryForRegion(watchRegion()))[0];
 }
 
 /** A saved game stays this long after it ends, then goes. */

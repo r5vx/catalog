@@ -83,7 +83,7 @@
 				pick(next === value ? null : next);
 			}}
 		>
-			<svg viewBox="0 0 24 24" aria-hidden="true">
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">
 				<defs>
 					<clipPath id="half-{star}"><rect x="0" y="0" width="12" height="24" /></clipPath>
 				</defs>

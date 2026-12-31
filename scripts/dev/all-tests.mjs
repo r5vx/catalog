@@ -19,15 +19,15 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const QUICK = [
-	'archive-match-test.mjs', 'copy-picking-test.mjs', 'credit-roll-test.mjs', 'data-location-test.cjs', 'direct-media-test.mjs', 'discord-presence-test.cjs', 'downloads-test.mjs',
-	'episode-order-test.mjs', 'firetv-adb-test.mjs', 'game-search-test.mjs', 'hls-start-level-test.mjs', 'i18n-missing.mjs', 'known-slips-test.mjs', 'library-backup-test.mjs', 'live-test.mjs', 'mac-windows-test.mjs', 'manga-test.mjs',
-	'online/owner-settings-test.mjs', 'release-playback-test.mjs', 'replay-feed-test.mjs',
-	'report-context-test.mjs', 'roku-check.mjs', 'source-transforms-test.mjs', 'stream-info-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'audio-types-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
+	'archive-match-test.mjs', 'audit-fixes-test.mjs', 'caption-timing/alignment-test.mjs', 'copy-picking-test.mjs', 'credit-roll-test.mjs', 'data-location-test.cjs', 'direct-media-test.mjs', 'discord-presence-test.cjs', 'downloads-test.mjs',
+	'episode-order-test.mjs', 'firetv-adb-test.mjs', 'game-search-test.mjs', 'hls-start-level-test.mjs', 'i18n-missing.mjs', 'inventory-test.mjs', 'known-slips-test.mjs', 'library-backup-test.mjs', 'live-test.mjs', 'mac-windows-test.mjs', 'manga-test.mjs', 'multilang-test.mjs',
+	'online/owner-settings-test.mjs', 'relay-client-test.mjs', 'release-playback-test.mjs', 'replay-feed-test.mjs',
+	'report-context-test.mjs', 'roku-check.mjs', 'source-fixes-test.mjs', 'source-transforms-test.mjs', 'stream-info-test.mjs', 'subtitle-episode-test.mjs', 'subtitle-files-test.mjs', 'subtitle-timing-test.mjs', 'tailscale-test.mjs', 'title-downloads-test.mjs', 'title-finder-test.mjs', 'torrent-sources-test.mjs', 'translate-test.mjs', 'ts-sound-test.mjs', 'audio-types-test.mjs', 'web-reviews-test.mjs', 'where-next-test.mjs',
 	'whats-new-card-test.mjs', 'youtube-captions-test.mjs', 'youtube-copy-test.mjs', 'youtube-wall-test.mjs'
 ];
 /** Longest first, so the last ones to finish are short. */
 const BUILT = [
-	'server-stops-test.mjs', 'relay-native-test.mjs', 'features-test.mjs', 'closing-test.mjs', 'menus-test.mjs', 'copy-choice-test.mjs', 'captions-setting-test.mjs', 'look-test.mjs', 'title-page-test.mjs', 'wrapped-test.mjs', 'player-places-test.mjs',
+	'server-stops-test.mjs', 'relay-native-test.mjs', 'features-test.mjs', 'closing-test.mjs', 'menus-test.mjs', 'copy-choice-test.mjs', 'captions-setting-test.mjs', 'captions-from-audio-test.mjs', 'look-test.mjs', 'title-page-test.mjs', 'wrapped-test.mjs', 'player-places-test.mjs',
 	'manga-reader-test.mjs', 'recent-pictures-test.mjs', 'watch-overtakes-test.mjs', 'slow-showbox-test.mjs', 'stuck-video-test.mjs', 'hiding-test.mjs', 'told-problems-test.mjs', 'phone-ui-test.mjs',
 	'rooms-test.mjs', 'comments-test.mjs', 'profile-test.mjs', 'friend-requests-test.mjs', 'profile-transfer-test.mjs', 'browse-test.mjs', 'live-page-test.mjs', 'tv-test.mjs', 'home-test.mjs', 'hianime-film-test.mjs', 'part-copy-test.mjs', 'phone-taps-test.mjs', 'notes-editor-test.mjs', 'seen-all-test.mjs', 'restore-test.mjs', 'doors-test.mjs', 'episode-marks-test.mjs'
 ];
@@ -44,8 +44,8 @@ try {
 	setPriority(constants.priority.PRIORITY_BELOW_NORMAL); // (The owner may be using the PC. What it starts takes this over.)
 } catch {}
 
-/** Each one is a hidden browser and a Catalog of its own: up to six at once, fewer on a small processor. */
-const AT_ONCE = Math.max(2, Math.min(6, Math.floor(availableParallelism() / 2.5)));
+/** Each one is a hidden browser and a Catalog of its own: up to six at once, fewer on a small processor (CATALOG_TEST_AT_ONCE overrides the cap for a busy computer). */
+const AT_ONCE = Math.max(2, Math.min(Number(process.env.CATALOG_TEST_AT_ONCE) || 6, Math.floor(availableParallelism() / 2.5)));
 
 let number = 0;
 /** One test, with its own folder, ports and throwaway library. */

@@ -4,7 +4,7 @@ import { noteWatching, notePaused, freshenProgress, syncSoon } from '$lib/server
 import { noteWatchedTime } from '$lib/server/watchDays';
 import { currentProfile } from '$lib/server/profile';
 import type { Place } from '$lib/progress';
-import { markEpisodes, saveWatchProgress, getWatchProgress, listAllWatchProgress, listAllWatchProgressFull, clearAllWatchProgress, deleteWatchProgress, deleteTitleProgress, hideFromContinueWatching, watchedEpisodesForTitle } from '$lib/server/db/queries';
+import { markEpisodes, saveWatchProgress, getWatchProgress, listAllWatchProgress, listAllWatchProgressFull, clearAllWatchProgress, deleteWatchProgress, deleteTitleProgress, hideFromContinueWatching, forgetLiveContinue, watchedEpisodesForTitle } from '$lib/server/db/queries';
 
 const safeTmdbId = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
 const safeYear = (title: string, value: unknown) => releaseParts(title).year || (/^\d{4}$/.test(String(value ?? '')) ? String(value) : '');
@@ -39,7 +39,9 @@ export const GET: RequestHandler = async ({ url }) => {
 export const POST: RequestHandler = async ({ request }) => {
 	const profile = new URL(request.url).searchParams.get('profile');
 	if (profile !== null && profile !== String(currentProfile())) return error(409, 'The active profile changed');
-	const body = await request.json();
+	// A phone leaving the player mid-save drops the request: that's not a server fault.
+	const body = await request.json().catch(() => null);
+	if (!body || typeof body !== 'object') return error(400, 'Missing title');
 	if (body.assignLegacy === true) return error(410, 'Progress assignment has been removed');
 	const { title, type, season, episode, currentTime, duration, subUrl, subDelay, subFileName, posterUrl, shareKey, fid, subRate } = body;
 
@@ -74,7 +76,9 @@ export const POST: RequestHandler = async ({ request }) => {
 
 /** Mark episodes (or a movie) watched or not, by hand. `next`: the episode to go on with after them. */
 export const PATCH: RequestHandler = async ({ request }) => {
-	const { title, type, episodes, watched, next, tmdbId, year } = await request.json();
+	const sent = await request.json().catch(() => null);
+	if (!sent || typeof sent !== 'object') return error(400, 'Missing title or episodes');
+	const { title, type, episodes, watched, next, tmdbId, year } = sent;
 	if (type === 'movie' && title) {
 		if (watched) {
 			saveWatchProgress(String(title), 'movie', 0, 0, 100, 100, undefined, 0, undefined, undefined, undefined, undefined, undefined, undefined, safeTmdbId(tmdbId), safeYear(String(title), year));
@@ -96,7 +100,9 @@ export const DELETE: RequestHandler = async ({ url }) => {
 	if (title) {
 		const type = url.searchParams.get('type') ?? 'movie';
 		if (url.searchParams.get('hide') === '1') {
-			hideFromContinueWatching(title, type);
+			// (A live channel or game is a live_saved card, not a watch_progress row.)
+			if (type === 'live') forgetLiveContinue(url.searchParams.get('live')?.trim() || title);
+			else hideFromContinueWatching(title, type);
 		} else if (url.searchParams.get('all_episodes') === '1') {
 			deleteTitleProgress(title, type);
 		} else {

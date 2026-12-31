@@ -13,11 +13,11 @@ export type ConfirmOptions = {
 	cancelLabel?: string;
 };
 
-export type TextOptions = ConfirmOptions & { value?: string; placeholder?: string };
+export type TextOptions = ConfirmOptions & { value?: string; placeholder?: string; maxLength?: number };
 
 type Open = ConfirmOptions & {
 	/** Present when the box asks for some text. */
-	input?: { value: string; placeholder: string };
+	input?: { value: string; placeholder: string; maxLength?: number };
 	answer: (yes: boolean) => void;
 };
 
@@ -45,7 +45,7 @@ export async function confirmAction(options: ConfirmOptions): Promise<boolean> {
 
 /** The text typed, trimmed, or null if cancelled or left empty. */
 export async function askText(options: TextOptions): Promise<string | null> {
-	const { value = '', placeholder = '', ...rest } = options;
-	const answered = await show({ confirmLabel: 'Save', ...rest, input: { value, placeholder } });
+	const { value = '', placeholder = '', maxLength, ...rest } = options;
+	const answered = await show({ confirmLabel: 'Save', ...rest, input: { value, placeholder, ...(maxLength ? { maxLength } : {}) } });
 	return answered?.input?.value.trim() || null;
 }

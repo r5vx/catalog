@@ -9,7 +9,7 @@
 	 * Finds the episode like the player does, compares its sound with a neighbour's, keeps the
 	 * answer for both (src/lib/skipFinder.ts) and closes.
 	 */
-	type File = { fid: number; quality: string; source?: string; shareKey?: string; hevc?: boolean };
+	type File = { fid: number; quality: string; source?: string; shareKey?: string; hevc?: boolean; audio?: string };
 	type Episode = { season: number; episode: number; files: File[]; shareKey?: string; available?: boolean };
 
 	let status = $state('Starting…');
@@ -51,7 +51,9 @@
 				quality: file.quality,
 				master: link,
 				mainShareKey: data.shareKey ?? '',
-				language: '',
+				// A multi-audio copy (KickAssAnime's dub, for one) defaults to another language's
+				// sound; compare the track the TV is actually playing.
+				language: params.get('lang')?.trim() || file.audio || '',
 				canFetch: () => true,
 				signal: stop.signal
 			});

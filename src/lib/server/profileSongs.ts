@@ -121,6 +121,33 @@ export function applyFriendSongsSetting(): void {
 /** Whether a song is one of this computer's own people's. */
 export const isMySong = (videoId: string): boolean => Object.values(readUsers()).some((songs) => songs.me === videoId);
 
+/**
+ * Songs each profile just searched for (/api/profile-song), so an id from the search list can be
+ * tried out and kept before it's saved as their song. In memory only, for a little while.
+ */
+const searchedSongs = new Map<number, Map<string, number>>();
+const SEARCHED_KEEP_MS = 30 * 60_000;
+
+export function noteSongSearch(profile: number, ids: string[]): void {
+	const now = Date.now();
+	const kept = searchedSongs.get(profile) ?? new Map<string, number>();
+	for (const fake of [...kept]) if (now - fake[1] > SEARCHED_KEEP_MS) kept.delete(fake[0]);
+	for (const id of ids) if (VALID_SONG_ID.test(id)) kept.set(id, now);
+	while (kept.size > 200) kept.delete(kept.keys().next().value!);
+	searchedSongs.set(profile, kept);
+}
+
+export function searchedSong(profile: number, videoId: string): boolean {
+	const kept = searchedSongs.get(profile);
+	const at = kept?.get(videoId);
+	if (!at) return false;
+	if (Date.now() - at > SEARCHED_KEEP_MS) {
+		kept!.delete(videoId);
+		return false;
+	}
+	return true;
+}
+
 /** The kept songs: how many and how much space. */
 export function songsKeptSize(): { count: number; bytes: number } {
 	let count = 0;

@@ -17,10 +17,23 @@ export function speechOf(bytes: Uint8Array): Float32Array {
 }
 
 /** `sung`: set on every line when the subtitles are mostly songs (a musical): see `spoken`. */
-export type TimedCue = { start: number; end: number; text?: string; sung?: boolean };
+export type TimedCue = { start: number; end: number; text?: string; sung?: boolean; song?: boolean };
 
-const plainText = (cue: TimedCue) => (cue.text ?? 'x').replace(/<[^>]*>/g, '').trim();
-const isSong = (cue: TimedCue) => /♪|♫/.test(plainText(cue));
+/** Decode the character codes subtitles use (♪ as &#9834; or &amp; in SRT/ASS text). */
+const decodeCodes = (text: string) =>
+	text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (all, code: string) => {
+		const lower = code.toLowerCase();
+		if (lower === 'amp') return '&';
+		if (lower === 'lt') return '<';
+		if (lower === 'gt') return '>';
+		if (lower === 'quot') return '"';
+		if (lower === 'apos') return "'";
+		const value = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
+		return Number.isFinite(value) ? String.fromCodePoint(value) : all;
+	});
+const plainText = (cue: TimedCue) => decodeCodes((cue.text ?? 'x').replace(/<[^>]*>/g, '')).trim();
+const isLyric = (cue: TimedCue) => /[♪♫]/.test(plainText(cue));
+const isSong = (cue: TimedCue) => cue.song === true || isLyric(cue);
 
 export function lyricLineCount(cues: TimedCue[]): number {
 	return cues.filter((cue) => isSong(cue) &&
@@ -67,7 +80,11 @@ export function spoken(cues: TimedCue[]): TimedCue[] {
 		return cue.end - cue.start < 15;
 	});
 	const talking = said.filter((cue) => !isSong(cue));
-	if (said.length >= 40 && talking.length < said.length / 2) return said.map((cue) => ({ ...cue, sung: true }));
+	// A musical's lines are marked as lyrics (♪/♫) in the file; styled signs and songs in an
+	// anime .ass file (cue.song) are not talking either, and must not make a file look like a
+	// musical just because its typesetting outnumbers its dialogue.
+	const lyrics = said.filter(isLyric).length;
+	if (said.length >= 40 && lyrics >= said.length / 2) return said.map((cue) => ({ ...cue, sung: true }));
 	return talking;
 }
 
@@ -341,8 +358,14 @@ function fitParts(speech: Float32Array, cues: TimedCue[], joins: number[]): Dela
 const RATES = [25 / 23.976, 23.976 / 25, 25 / 24, 24 / 25, 24 / 23.976, 23.976 / 24];
 
 /** fitDelays for the subtitles played `rate` times slower (each time multiplied by it). */
+const MAX_CUE = 4; // seconds; see fitAtRate
 function fitAtRate(speech: Float32Array, cues: TimedCue[], rate: number, expand = false): DelayPlan | null {
 	if (rate !== 1) cues = cues.map((c) => ({ start: c.start * rate, end: c.end * rate }));
+	// Subtitles often stay on screen longer than the talking they belong to (reading time, SDH
+	// description, a slow line held to the next one). Count only the first four seconds of a cue:
+	// a file whose every line lingered 4 s was called a mismatch, though every line started right
+	// alongside its speech, while the start of a cue is the part that lines up with talking.
+	cues = cues.map((c) => (c.end - c.start > MAX_CUE ? { ...c, end: c.start + MAX_CUE } : c));
 	if (cues.length < 20) return null;
 	let first = 0;
 	while (first < speech.length && Number.isNaN(speech[first])) first++;

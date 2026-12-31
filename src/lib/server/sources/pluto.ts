@@ -342,18 +342,17 @@ let liveGuideCache: { at: number; data: PlutoLiveGuide } | null = null;
 let liveGuidePending: Promise<PlutoLiveGuide> | null = null;
 
 /** All Pluto TV live channels with current "now playing" + "up next" EPG (cached 2 min). */
-export async function plutoLiveGuide(): Promise<PlutoLiveGuide> {
-	if (liveGuideCache && Date.now() - liveGuideCache.at < 2 * 60 * 1000) return liveGuideCache.data;
+function refreshPlutoGuide(): Promise<PlutoLiveGuide> {
 	if (liveGuidePending) return liveGuidePending;
 	liveGuidePending = (async (): Promise<PlutoLiveGuide> => {
 		const ses = await getSession();
-		if (!ses) return { categories: [], channels: [] };
+		if (!ses) return liveGuideCache?.data ?? { categories: [], channels: [] };
 		const headers = { 'User-Agent': UA, Accept: 'application/json', Authorization: `Bearer ${ses.token}` };
 		const [chRes, catRes] = await Promise.all([
 			fetch(`${CHANNELS_URL}/channels?channelIds=&offset=0&limit=1000&sort=number:asc`, { headers, signal: AbortSignal.timeout(12_000) }).catch(() => null),
 			fetch(`${CHANNELS_URL}/categories`, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null)
 		]);
-		if (!chRes?.ok) return { categories: [], channels: [] };
+		if (!chRes?.ok) return liveGuideCache?.data ?? { categories: [], channels: [] };
 		const chJson = (await chRes.json()) as {
 			data?: Array<{
 				id?: string;
@@ -473,6 +472,18 @@ export async function plutoLiveGuide(): Promise<PlutoLiveGuide> {
 			liveGuidePending = null;
 		});
 	return liveGuidePending;
+}
+
+/** The guide, served from cache while it refreshes behind once it is a couple of minutes old. */
+export async function plutoLiveGuide(): Promise<PlutoLiveGuide> {
+	const now = Date.now();
+	const age = liveGuideCache ? now - liveGuideCache.at : Infinity;
+	if (age < 2 * 60 * 1000) return liveGuideCache!.data;
+	if (age < 15 * 60 * 1000) {
+		void refreshPlutoGuide();
+		return liveGuideCache!.data;
+	}
+	return refreshPlutoGuide();
 }
 
 /** Live HLS master URL + auth headers for a Pluto TV live channel. */

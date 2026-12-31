@@ -15,6 +15,8 @@ sub init()
     ' A search (the first chip): what was typed, and what it found. m.view is -1 while it shows.
     m.searched = ""
     m.found = invalid
+    m.replayAsk = invalid
+    m.replayHits = invalid
     ' The card a game was played from: back from the player, the highlight is on it again (-1: none).
     m.restore = -1
     m.restoreView = 0
@@ -49,6 +51,19 @@ sub onLive(event as Object)
         end for
     else
         m.found = searchRows(m.searched)
+        ' Keep the whole-list replay search results when coming back from a player.
+        if m.searched <> "" and m.replayHits <> invalid then
+            have = {}
+            for each one in m.found.items
+                if one.replay <> invalid and text(one.replay) <> "" then have[text(one.replay)] = true
+            end for
+            for each item in m.replayHits
+                if item.replay <> invalid and text(item.replay) <> "" and not have.DoesExist(text(item.replay)) then
+                    have[text(item.replay)] = true
+                    m.found.items.Push(item)
+                end if
+            end for
+        end if
     end if
     m.saved = {}
     for each row in m.rows
@@ -167,15 +182,50 @@ sub onSearch()
     if picked <> 0 then return
     m.searched = words
     if words = "" then
+        m.replayAsk = invalid
         m.found = invalid
+        m.replayHits = invalid
         if m.view = -1 then m.view = 0
     else
         m.found = searchRows(words)
+        m.replayHits = []
         m.view = -1
     end if
     showChips()
     showView()
     if m.grid.visible then m.grid.setFocus(true)
+    ' Also search the whole replay list (the official channels and the NFL archive), not only
+    ' the rows already on this screen: a team's old games come in under the local matches.
+    if words <> "" then m.replayAsk = api("/api/roku/replays", { q: words }, "onReplaySearch")
+end sub
+
+sub onReplaySearch(event as Object)
+    if not isCurrentRequest(event, m.replayAsk) then return
+    m.replayAsk = invalid
+    answer = event.getData()
+    if not answer.ok or answer.data = invalid or m.view <> -1 or m.found = invalid then return
+    items = answer.data.items
+    if items = invalid or items.Count() = 0 then return
+    have = {}
+    for each one in m.found.items
+        if one.replay <> invalid and text(one.replay) <> "" then have[text(one.replay)] = true
+    end for
+    added = false
+    for each item in items
+        if item.replay <> invalid and text(item.replay) <> "" then
+            if m.replayHits <> invalid then m.replayHits.Push(item)
+            if not have.DoesExist(text(item.replay)) then
+                have[text(item.replay)] = true
+                m.found.items.Push(item)
+                added = true
+            end if
+        end if
+    end for
+    if added then
+        showChips()
+        showView()
+        if m.grid.visible and m.grid.isInFocusChain() then m.grid.setFocus(true)
+    end if
 end sub
 
 ' A view of everything matching `words` (each word somewhere in its name, its line under, or its

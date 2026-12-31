@@ -104,6 +104,7 @@
 	function sourceTip(source: SourceCheck): string | undefined {
 		if (listing(source) && source.name !== 'YouTube') return "It's on the site, but Catalog can't play it from there.";
 		if (source.name === 'YouTube') {
+			if (source.externalOnly) return "Free on YouTube, but it can't play inside Catalog. Open it on YouTube.";
 			return series ? 'YouTube has one or more of its episodes' : 'YouTube has this movie';
 		}
 		if (source.reason === 'video refused') return 'The site answered, but its video server turned Catalog away.';

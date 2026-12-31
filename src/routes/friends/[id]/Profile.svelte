@@ -234,15 +234,19 @@
 		nameDraft = { ...nameDraft, profileSong: { ...rest, ...songStart(clockSeconds(text) ?? 0) } };
 	}
 
+	/** Counts song searches, so an earlier query's answer can't replace a newer one's. */
+	let songSearchAsk = 0;
 	async function searchSongs() {
 		const q = songQuery.trim();
 		if (q.length < 2) return;
+		const asked = ++songSearchAsk;
 		songSearching = true;
 		songResults = [];
 		songNote = '';
 		const answer = await fetch(`/api/profile-song?q=${encodeURIComponent(q)}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.catch(() => null);
+		if (asked !== songSearchAsk) return;
 		songSearching = false;
 		songResults = answer?.songs ?? [];
 		songNote = !answer ? t("That didn't work. Try again.") : songResults.length ? '' : t('Nothing found for that.');

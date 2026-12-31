@@ -23,15 +23,21 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const reading = !chapterId && url.searchParams.get('read') === '1';
 	const back = safeBack(url.searchParams.get('back')) ?? '/browse?cat=comics';
 	const directReturn = url.searchParams.get('direct') === '1';
+	// MangaDex chapters in the chosen language (a locale like "es-la" or "pt-br"); '' follows the profile's subtitle language.
+	const rawLang = (url.searchParams.get('lang') ?? '').trim().toLowerCase();
+	const urlLang = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/.test(rawLang) ? rawLang : undefined;
+	// A saved MangaDex progress row remembers the language it was read in; an address without
+	// `lang` goes on in that language rather than the profile's default.
+	const history = mangaProgress(title, year, edition);
+	const lang = urlLang || history.find((row) => row.lang)?.lang?.trim().toLowerCase() || undefined;
 	const href = (source?: MangaSource, chapter?: string) => {
-		const baseUrl = withBack(mangaHref(title, year, source, chapter, edition, metaId), back);
+		const baseUrl = withBack(mangaHref(title, year, source, chapter, edition, metaId, lang), back);
 		return directReturn && chapter ? baseUrl + (baseUrl.includes('?') ? '&' : '?') + 'direct=1' : baseUrl;
 	};
 	const metadata = mangaMetadata(title, year, metaId);
 	const heroArt = chapterId || resuming ? Promise.resolve(null) : metadata.then(mangaHeroArt).catch(() => null);
 	const franchise = chapterId || resuming ? Promise.resolve([]) : metadata.then((item) => (item ? mangaFranchise(item) : [])).catch(() => []);
-	const lookups = mangaCopyLookups(title, year, edition, metadata);
-	const history = mangaProgress(title, year, edition);
+	const lookups = mangaCopyLookups(title, year, edition, metadata, lang);
 	const latest = history[0];
 	const copyFor = (source: string | null | undefined) => lookups.find(item => item.source === source)?.copy;
 	const detailCache = new Map<MangaSource, Promise<SeriesDetail | null>>();
@@ -82,8 +88,8 @@ export const load: PageServerLoad = async ({ params, url, setHeaders }) => {
 	const hiddenFromFriends = isHiddenFromFriends(currentProfile(), { title, key: metaId ? `anilist:${metaId}` : undefined });
 	const showHideButton = onlineSwitches().hideButton;
 	// The status picked in Add to library (null: none picked; reading it is enough to be in the library).
-	const libraryStatus = mangaLibraryStatus(title);
-	const base = { title, year, edition, metaId, back, directReturn, metadata, franchise, heroArt, cover, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton, libraryStatus };
+	const libraryStatus = mangaLibraryStatus(title, year);
+	const base = { title, year, edition, metaId, lang: lang ?? '', back, directReturn, metadata, franchise, heroArt, cover, sourceChecks, history, chapterTitles, hiddenFromFriends, showHideButton, libraryStatus };
 	if (reading) {
 		if (latest) redirect(303, href(latest.source) + '&resume=1&direct=1');
 		const first = await available();

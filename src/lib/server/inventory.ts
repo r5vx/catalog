@@ -32,6 +32,7 @@ import path from 'node:path';
 import { dbPath } from './db';
 import { readSettings, updateSettings } from './settings';
 import { inventoryCheck } from './availability';
+import { rateLimitedFor } from './siteRefusals';
 import type { OwnTitle } from './inventoryOwn';
 import { works } from './sources/official';
 
@@ -49,8 +50,8 @@ const MAIN_SERVER_SOURCES = new Set(['Showbox', '7Movies', 'Movy', 'Vidfast', 'R
 const PACE: Record<string, { at: number; gap: number }> = {
 	details: { at: 16, gap: 0 },
 	Showbox: { at: 2, gap: 400 },
-	'7Movies': { at: 4, gap: 150 },
-	Movy: { at: 2, gap: 300 },
+	'7Movies': { at: 2, gap: 300 },
+	Movy: { at: 1, gap: 200 },
 	Vidfast: { at: 2, gap: 300 },
 	Rive: { at: 2, gap: 300 },
 	Vixsrc: { at: 10, gap: 5 },
@@ -70,7 +71,7 @@ const PACE: Record<string, { at: number; gap: number }> = {
 	HiAnime: { at: 6, gap: 150 },
 	KickAssAnime: { at: 6, gap: 150 },
 	AniPM: { at: 1, gap: 1200 },
-	AniDream: { at: 4, gap: 100 },
+	AniDream: { at: 1, gap: 400 },
 	Fanyme: { at: 1, gap: 3500 },
 	Animegg: { at: 1, gap: 1200 },
 	AnimeSuge: { at: 1, gap: 3500 }
@@ -175,9 +176,10 @@ const exportName = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, '0')}
 const RANK_WAY = 'share-of-kind';
 
 /** Takes in the newest export, if newer than the one already in. True when one was taken in. */
-async function takeInExport(): Promise<boolean> {
+export async function takeInExport(): Promise<boolean> {
 	if (meta('export_day') && meta('rank_way') !== RANK_WAY) rerank();
 	for (let back = 0; back < 4; back++) {
+		if (status.stopping) return false;
 		const d = new Date(Date.now() - back * 86_400_000);
 		const day = d.toISOString().slice(0, 10);
 		const had = meta('export_day');
@@ -185,85 +187,136 @@ async function takeInExport(): Promise<boolean> {
 		const files = { movie: `movie_ids_${exportName(d)}.json.gz`, tv: `tv_series_ids_${exportName(d)}.json.gz` };
 		status.note = "Downloading TMDB's list";
 		const answers: Partial<Record<'movie' | 'tv', Response>> = {};
-		for (const [kind, file] of Object.entries(files) as ['movie' | 'tv', string][]) {
-			const res = await fetch(`https://files.tmdb.org/p/exports/${file}`, { signal: AbortSignal.timeout(120_000) }).catch(() => null);
-			if (!res?.ok) break;
-			answers[kind] = res;
-		}
-		if (!answers.movie || !answers.tv) {
-			for (const r of Object.values(answers)) await r?.body?.cancel().catch(() => {});
-			status.note = '';
-			continue;
-		}
-		status.note = `Taking in TMDB's list of ${day}`;
-		const upsert = db().prepare(`INSERT INTO titles (kind, id, original_title, popularity, adult, video, first_listed, last_listed)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(kind, id) DO UPDATE SET original_title = excluded.original_title, popularity = excluded.popularity,
-				adult = excluded.adult, video = excluded.video, last_listed = excluded.last_listed`);
-		for (const [kind, res] of Object.entries(answers) as ['movie' | 'tv', Response][]) {
-			const body = Readable.fromWeb(res.body as never);
-			const plain = createGunzip();
-			const lines = createInterface({ input: body.pipe(plain), crlfDelay: Infinity });
-			// Neither the pipe nor the lines pass an error on: the line dropping halfway was nobody's to catch, and
-			// that closes the whole server.
-			let broke: Error | null = null;
-			for (const part of [body, plain]) {
-				part.on('error', (e) => {
-					broke ??= e;
+		const cancel = () => {
+			for (const r of Object.values(answers)) r?.body?.cancel().catch(() => {});
+		};
+		try {
+			for (const [kind, file] of Object.entries(files) as ['movie' | 'tv', string][]) {
+				if (status.stopping) break;
+				const signals = [AbortSignal.timeout(120_000)];
+				if (stopController) signals.push(stopController.signal);
+				const res = await fetch(`https://files.tmdb.org/p/exports/${file}`, { signal: AbortSignal.any(signals) }).catch(() => null);
+				if (!res?.ok) {
+					await res?.body?.cancel().catch(() => {});
+					break;
+				}
+				answers[kind] = res;
+			}
+			if (!answers.movie || !answers.tv) {
+				cancel();
+				status.note = '';
+				if (status.stopping) return false;
+				continue;
+			}
+			status.note = `Taking in TMDB's list of ${day}`;
+			const upsert = db().prepare(`INSERT INTO titles (kind, id, original_title, popularity, adult, video, first_listed, last_listed)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(kind, id) DO UPDATE SET original_title = excluded.original_title, popularity = excluded.popularity,
+					adult = excluded.adult, video = excluded.video, last_listed = excluded.last_listed`);
+			const counts: Partial<Record<'movie' | 'tv', number>> = {};
+			for (const kind of ['movie', 'tv'] as const) {
+				const res = answers[kind]!;
+				const body = Readable.fromWeb(res.body as never);
+				const plain = createGunzip();
+				const lines = createInterface({ input: body.pipe(plain), crlfDelay: Infinity });
+				// Neither the pipe nor the lines pass an error on: the line dropping halfway was nobody's to catch, and
+				// that closes the whole server.
+				let broke: Error | null = null;
+				for (const part of [body, plain]) {
+					part.on('error', (e) => {
+						broke ??= e;
+						lines.close();
+					});
+				}
+				let n = 0;
+				let batch: (string | number)[][] = [];
+				let stopped = false;
+				// Two thousand at a time, each lot saved whole, with the rest of Catalog (and the scan's own
+				// answers) going on in between. One change held open across the download took those answers
+				// into it: the line dropping halfway lost them too.
+				const takeIn = async () => {
+					if (!batch.length) return;
+					db().exec('BEGIN');
+					try {
+						for (const row of batch) upsert.run(...row);
+						db().exec('COMMIT');
+					} catch (e) {
+						undoHalf();
+						throw e;
+					}
+					batch = [];
+					await new Promise((r) => setTimeout(r, 0));
+				};
+				try {
+					for await (const line of lines) {
+						if (status.stopping) {
+							stopped = true;
+							break;
+						}
+						if (!line.trim()) continue;
+						let row: { id: number; original_title?: string; original_name?: string; popularity?: number; adult?: boolean; video?: boolean };
+						try {
+							row = JSON.parse(line);
+						} catch {
+							continue;
+						}
+						n++;
+						batch.push([kind, row.id, row.original_title ?? row.original_name ?? '', Number(row.popularity ?? 0), row.adult ? 1 : 0, row.video ? 1 : 0, day, day]);
+						if (batch.length >= 2000) await takeIn();
+					}
+					if (!stopped && broke) throw broke;
+					if (!stopped) await takeIn();
+				} finally {
 					lines.close();
-				});
-			}
-			let n = 0;
-			let batch: (string | number)[][] = [];
-			// Two thousand at a time, each lot saved whole, with the rest of Catalog (and the scan's own
-			// answers) going on in between. One change held open across the download took those answers
-			// into it: the line dropping halfway lost them too.
-			const takeIn = async () => {
-				if (!batch.length) return;
-				db().exec('BEGIN');
-				try {
-					for (const row of batch) upsert.run(...row);
-					db().exec('COMMIT');
-				} catch (e) {
-					undoHalf();
-					throw e;
+					body.destroy();
+					plain.destroy();
 				}
-				batch = [];
-				await new Promise((r) => setTimeout(r, 0));
-			};
-			for await (const line of lines) {
-				if (!line.trim()) continue;
-				let row: { id: number; original_title?: string; original_name?: string; popularity?: number; adult?: boolean; video?: boolean };
-				try {
-					row = JSON.parse(line);
-				} catch {
-					continue;
+				if (stopped || status.stopping) {
+					// (Stopped meanwhile: the other file's download is let go too; nothing becomes the day's list.)
+					cancel();
+					status.note = '';
+					return false;
 				}
-				n++;
-				batch.push([kind, row.id, row.original_title ?? row.original_name ?? '', Number(row.popularity ?? 0), row.adult ? 1 : 0, row.video ? 1 : 0, day, day]);
-				if (batch.length >= 2000) await takeIn();
+				// (An empty file from TMDB is not taken as the day's list: it would empty every rank.)
+				if (!n) throw new Error("TMDB's daily list couldn't be downloaded.");
+				counts[kind] = n;
 			}
-			if (broke) throw broke;
-			await takeIn();
-			meta(`export_${kind}`, String(n));
+			// Both lists in and ranked in one change: a half-taken list never becomes the export day, and a
+			// rerank that fails leaves the previous ranks as they were.
+			rerank(day, { movie: counts.movie ?? 0, tv: counts.tv ?? 0 });
+			status.note = '';
+			return true;
+		} catch (e) {
+			cancel();
+			throw e;
 		}
-		meta('export_day', day);
-		rerank();
-		status.note = '';
-		return true;
 	}
 	if (!meta('export_day')) throw new Error("TMDB's daily list couldn't be downloaded.");
 	return false;
 }
 
-function rerank() {
-	db().exec('UPDATE titles SET rank = NULL');
-	db().prepare(`WITH k AS (
-			SELECT kind, id, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY popularity DESC, id) AS place, COUNT(*) OVER (PARTITION BY kind) AS size
-			FROM titles WHERE adult = 0 AND video = 0 AND last_listed = ?),
-		r AS (SELECT kind, id, ROW_NUMBER() OVER (ORDER BY CAST(place AS REAL) / size, kind, id) AS n FROM k)
-		UPDATE titles SET rank = r.n FROM r WHERE titles.kind = r.kind AND titles.id = r.id`).run(meta('export_day') ?? '');
-	meta('rank_way', RANK_WAY);
+/** Ranks every title of the export day in one change; `counts` also writes the day's export metadata. */
+function rerank(day = meta('export_day') ?? '', counts?: { movie: number; tv: number }) {
+	const conn = db();
+	conn.exec('BEGIN');
+	try {
+		conn.exec('UPDATE titles SET rank = NULL');
+		conn.prepare(`WITH k AS (
+				SELECT kind, id, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY popularity DESC, id) AS place, COUNT(*) OVER (PARTITION BY kind) AS size
+				FROM titles WHERE adult = 0 AND video = 0 AND last_listed = ?),
+			r AS (SELECT kind, id, ROW_NUMBER() OVER (ORDER BY CAST(place AS REAL) / size, kind, id) AS n FROM k)
+			UPDATE titles SET rank = r.n FROM r WHERE titles.kind = r.kind AND titles.id = r.id`).run(day);
+		meta('rank_way', RANK_WAY);
+		if (counts) {
+			meta('export_movie', String(counts.movie));
+			meta('export_tv', String(counts.tv));
+			meta('export_day', day);
+		}
+		conn.exec('COMMIT');
+	} catch (e) {
+		undoHalf();
+		throw e;
+	}
 }
 
 /* ------------------------------------------------------------------ the scan's own server */
@@ -287,6 +340,7 @@ function freePort(): Promise<number> {
 function prepareServerLibrary() {
 	fs.mkdirSync(DIR, { recursive: true });
 	const own = new DatabaseSync(SERVER_DB);
+	own.exec('PRAGMA busy_timeout = 5000');
 	own.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
 	const { tmdbApiKey, omdbApiKey } = readSettings();
 	if (!tmdbApiKey) {
@@ -294,6 +348,8 @@ function prepareServerLibrary() {
 		throw new Error('Catalog has no TMDB key (Settings → Services).');
 	}
 	const put = own.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+	// (Keys removed from Settings don't stay behind in the scan's own library.)
+	own.exec("DELETE FROM settings WHERE key IN ('tmdbApiKey', 'omdbApiKey')");
 	put.run('tmdbApiKey', tmdbApiKey);
 	if (omdbApiKey) put.run('omdbApiKey', omdbApiKey);
 	put.run('setupDone', '1');
@@ -389,7 +445,7 @@ function stmts(): KeepStmts {
 	return cachedStmts;
 }
 
-function keep(source: string, t: { kind: string; id: number }, answer: 'yes' | 'no' | 'listed' | 'skip') {
+export function keep(source: string, t: { kind: string; id: number }, answer: 'yes' | 'no' | 'listed' | 'skip') {
 	const day = today();
 	const s = stmts();
 	const before = s.getPresence.get(source, t.kind, t.id) as
@@ -401,7 +457,8 @@ function keep(source: string, t: { kind: string; id: number }, answer: 'yes' | '
 	// first "no" isn't one (not known already counts as no).
 	const now = yes ? 'yes' : 'no';
 	const was = before?.state === 'yes' ? 'yes' : before?.state === 'no' || before?.state === 'listed' ? 'no' : null;
-	if (answer !== 'skip' && (was ? was !== now : yes)) s.insertChange.run(source, t.kind, t.id, day, now);
+	// (A skipped answer ends an earlier yes, so past days after it don't still count that source.)
+	if ((answer !== 'skip' || before?.state === 'yes') && (was ? was !== now : yes)) s.insertChange.run(source, t.kind, t.id, day, now);
 }
 
 function snapshotToday() {
@@ -438,7 +495,7 @@ async function takeExtras() {
 
 /* ------------------------------------------------------------------ the scan */
 
-type Lane = { asked: number; has: number; problems: number; restUntil: number; waiting: boolean; done: boolean; problem: string };
+type Lane = { asked: number; has: number; problems: number; restUntil: number; limitedUntil: number; waiting: boolean; done: boolean; problem: string; recent: number[] };
 const status = {
 	running: false,
 	stopping: false,
@@ -450,8 +507,21 @@ const status = {
 };
 const inFlight = new Set<string>();
 
-const NEXT_RANK_CHUNK = 15_000;
-const yieldLoop = () => new Promise<void>((r) => setImmediate(r));
+/** Records an answer toward the lane's recent speed (the last three minutes). */
+function noteAsked(stat: Lane) {
+	const now = Date.now();
+	stat.recent.push(now);
+	const cutoff = now - 3 * 60_000;
+	while (stat.recent.length && stat.recent[0] < cutoff) stat.recent.shift();
+}
+
+// Smaller chunks, yielded with a timer rather than setImmediate: a whole-catalog
+// source (Vixsrc has 1.4M answers) scanning for due rows in setImmediate chunks
+// kept the event loop in the check phase, starving timers and fetch replies for
+// the other lanes and the server's own requests (Movy's seed fetch timed out at
+// 15 s, 7Movies' checks hit the 2-minute limit).
+const NEXT_RANK_CHUNK = 5_000;
+const yieldLoop = () => new Promise<void>((r) => setTimeout(r, 0));
 
 async function nextForAsync(source: string, after: number, limit: number): Promise<{ rows: Title[]; cursor: number }> {
 	const stale = new Date(Date.now() - RECHECK_DAYS * 86_400_000).toISOString();
@@ -470,7 +540,7 @@ async function nextForAsync(source: string, after: number, limit: number): Promi
 			WHERE t.rank > ? AND t.rank <= ? AND (t.date IS NULL OR t.date = '' OR t.date <= ?)
 				AND (p.checked_at IS NULL OR p.checked_at < ?)
 			ORDER BY t.rank LIMIT ?`)
-		: db().prepare(`SELECT t.kind, t.id, t.title, COALESCE(t.original_title, '') AS original, t.date, t.anime, t.imdb, t.rank FROM titles t
+		: db().prepare(`SELECT t.kind, t.id, COALESCE(t.title, t.original_title, '') AS title, COALESCE(t.original_title, '') AS original, t.date, t.anime, t.imdb, t.rank FROM titles t
 			LEFT JOIN presence p ON p.source = ? AND p.kind = t.kind AND p.id = t.id
 			WHERE t.rank > ? AND t.rank <= ? AND t.details = 'ok' AND t.date != '' AND t.date <= ? ${anime}
 				AND (p.checked_at IS NULL OR p.checked_at < ?)
@@ -506,13 +576,21 @@ async function ownDue(source: string): Promise<Title[] | null> {
 	const due = titles.filter((t) => (asked.get(`${t.kind}|${t.id}`) ?? '') < stale);
 	if (!OWN_LIST.has(source)) return due;
 	const listed = new Set(titles.map((t) => `${t.kind}|${t.id}`));
-	const had = db().prepare(`SELECT p.kind, p.id, COALESCE(t.title, '') AS title, COALESCE(t.original_title, '') AS original, COALESCE(t.date, '') AS date, COALESCE(t.anime, 0) AS anime, COALESCE(t.imdb, '') AS imdb, COALESCE(t.rank, 0) AS rank
-		FROM presence p LEFT JOIN titles t ON t.kind = p.kind AND t.id = p.id WHERE p.source = ? AND p.state = 'yes' AND p.checked_at < ?`).all(source, stale) as Title[];
+	// A title that dropped off the source's own list is asked again within a day (not left counted for a month).
+	const since = new Date(Date.now() - OWN_EVERY_MS).toISOString();
+	const had = db().prepare(`SELECT p.kind, p.id, COALESCE(t.title, t.original_title, '') AS title, COALESCE(t.original_title, '') AS original, COALESCE(t.date, '') AS date, COALESCE(t.anime, 0) AS anime, COALESCE(t.imdb, '') AS imdb, COALESCE(t.rank, 0) AS rank
+		FROM presence p LEFT JOIN titles t ON t.kind = p.kind AND t.id = p.id WHERE p.source = ? AND p.state = 'yes' AND p.checked_at < ?`).all(source, since) as Title[];
 	return [...due, ...had.filter((t) => !listed.has(`${t.kind}|${t.id}`))];
 }
 
-function nextDetails(limit: number) {
-	return db().prepare('SELECT kind, id, rank FROM titles WHERE rank IS NOT NULL AND rank <= ? AND details IS NULL ORDER BY rank LIMIT ?').all(SCOPES[status.scope], limit) as Title[];
+/** Titles still needing their TMDB details: never asked, or asked before they had a release date (an announced title waits for its date). */
+export function nextDetails(limit: number) {
+	const again = new Date(Date.now() - 7 * 86_400_000).toISOString();
+	return db()
+		.prepare(`SELECT kind, id, rank FROM titles WHERE rank IS NOT NULL AND rank <= ?
+			AND (details IS NULL OR (details = 'ok' AND COALESCE(date, '') = '' AND (details_at IS NULL OR details_at < ?)))
+			ORDER BY rank LIMIT ?`)
+		.all(SCOPES[status.scope], again, limit) as Title[];
 }
 
 const stopWakeups = new Set<() => void>();
@@ -542,7 +620,7 @@ function wakeAllSleeps() {
 async function lane(name: string) {
 	const pace = PACE[name] ?? { at: 1, gap: 1000 };
 	const mainServer = MAIN_SERVER_SOURCES.has(name);
-	const stat: Lane = (status.lanes[name] = { asked: 0, has: 0, problems: 0, restUntil: 0, waiting: false, done: false, problem: meta(`problem|${name}`) ?? '' });
+	const stat: Lane = (status.lanes[name] = { asked: 0, has: 0, problems: 0, restUntil: 0, limitedUntil: 0, waiting: false, done: false, problem: meta(`problem|${name}`) ?? '', recent: [] });
 	let after = 0;
 	let lastFullReset = Date.now();
 	/** Titles it gave no real answer for (a "no answer" isn't a "no"): left until the next time round. */
@@ -571,12 +649,13 @@ async function lane(name: string) {
 				const d = await ask<{ title?: string; date?: string; votes?: number; anime?: boolean; imdb?: string; missing?: boolean }>({ do: 'details', kind: t.kind, id: t.id });
 				stmts().updateDetails.run(d.title ?? '', d.date ?? '', d.votes ?? 0, d.anime ? 1 : 0, d.imdb ?? '', d.missing ? 'missing' : 'ok', new Date().toISOString(), t.kind, t.id);
 				stat.asked++;
+				noteAsked(stat);
 				streak = 0;
 				return;
 			}
 			let r: { answer: string; why?: string };
 			if (mainServer) {
-				const answer = await inTime(inventoryCheck(name, t.kind as 'movie' | 'tv', t.id, t.title, (t.date ?? '').slice(0, 4), Boolean(t.anime), t.imdb ?? ''));
+				const answer = await inTime(inventoryCheck(name, t.kind as 'movie' | 'tv', t.id, t.title, (t.date ?? '').slice(0, 4), Boolean(t.anime), t.imdb ?? '', t.original ?? ''));
 				r = { answer };
 			} else {
 				r = await inTime(ask<{ answer: string; why?: string }>({
@@ -585,10 +664,15 @@ async function lane(name: string) {
 			}
 			// Stopped meanwhile: an answer cut short isn't the source's fault (it showed "Not answering").
 			if (status.stopping) return;
+			// (Only "not ready" means the source is still making its list; any other answer ends that state.)
+			if (r.answer !== 'not ready') stat.waiting = false;
 			if (r.answer === 'yes' || r.answer === 'no' || r.answer === 'listed' || r.answer === 'skip') {
 				keep(name, t, r.answer);
-				stat.asked++;
-				stat.waiting = false;
+				// (A skipped title (this source never has its kind) isn't a lookup in the counts.)
+				if (r.answer !== 'skip') {
+					stat.asked++;
+					noteAsked(stat);
+				}
 				if (r.answer === 'yes') stat.has++;
 				streak = 0;
 				rests = 0;
@@ -605,6 +689,18 @@ async function lane(name: string) {
 				// Its whole list is still being made on the scan's server: look again in a minute.
 				stat.waiting = true;
 				rest(1);
+			} else if (r.answer === 'rate limited') {
+				// The site asked us to wait (429 / Retry-After): pause its lane, retry this title after.
+				stat.limitedUntil = Math.max(stat.limitedUntil, Date.now() + Math.max(1000, rateLimitedFor(name)));
+				if (stat.problem) {
+					stat.problem = '';
+					meta(`problem|${name}`, '');
+				}
+				queue.unshift(t);
+			} else if (r.answer === 'unconfirmed') {
+				// The site answered its first question but a secondary route wasn't usable (502/503):
+				// neither a "no" nor a site failure. Leave it unanswered for the next pass without
+				// keeping every title in memory (the cursor already moves past this rank).
 			} else {
 				stat.problems++;
 				stat.problem = `${today()} ${r.answer === 'refused' ? 'the site turned the lookups away' : (r.why ?? r.answer)}`;
@@ -616,6 +712,8 @@ async function lane(name: string) {
 			}
 		} catch (e) {
 			if (status.stopping) return;
+			stat.waiting = false;
+			console.warn(`[inventory] ${name} check failed:`, e instanceof Error ? e.message : e);
 			// (TMDB didn't answer: the next ones meanwhile, this one again once those are done.)
 			if (name === 'details') unanswered.add(`${t.kind}|${t.id}`);
 			stat.problems++;
@@ -634,7 +732,7 @@ async function lane(name: string) {
 			await sleep(250);
 			continue;
 		}
-		if (Date.now() < stat.restUntil || (!mainServer && !base)) {
+		if (Date.now() < stat.restUntil || Date.now() < stat.limitedUntil || (!mainServer && !base)) {
 			await sleep(2000);
 			continue;
 		}
@@ -663,6 +761,12 @@ async function lane(name: string) {
 				await sleep(30_000);
 				continue;
 			} else {
+				// ("Check again": its rows were back-dated, so start this lane from the top now rather than at the old cursor.)
+				if (goThroughAgain.delete(name)) {
+					after = 0;
+					unanswered.clear();
+					lastFullReset = Date.now();
+				}
 				const found = await nextForAsync(name, after, 300);
 				queue = found.rows.filter((t) => !inFlight.has(`${name}|${t.kind}|${t.id}`) && !unanswered.has(`${t.kind}|${t.id}`));
 				after = found.cursor;
@@ -689,7 +793,7 @@ async function lane(name: string) {
 		}
 		const wait = lastStart + pace.gap - Date.now();
 		if (wait > 0) await sleep(wait);
-		if (!queue.length || Date.now() < stat.restUntil || status.stopping) continue;
+		if (!queue.length || Date.now() < stat.restUntil || Date.now() < stat.limitedUntil || status.stopping) continue;
 		lastStart = Date.now();
 		const t = queue.shift()!;
 		const p: Promise<void> = one(t).finally(() => running.delete(p));
@@ -703,28 +807,33 @@ let pendingRestartScope: Scope | null = null;
 
 /** Starts taking inventory (or carries on), until stopped. */
 export function startInventory(scope: Scope = 'top') {
-	status.scope = scope;
-	updateSettings({ inventoryOn: scope, inventoryScope: scope });
 	if (runAll) {
-		if (status.stopping) pendingRestartScope = scope;
+		// (Already running: a repeated Start doesn't change the scan's scope. One during stopping waits for it.)
+		if (status.stopping) {
+			pendingRestartScope = scope;
+			updateSettings({ inventoryOn: scope, inventoryScope: scope });
+		}
 		return;
 	}
+	status.scope = scope;
+	updateSettings({ inventoryOn: scope, inventoryScope: scope });
 	pendingRestartScope = null;
 	status.running = true;
 	status.stopping = false;
 	status.error = '';
 	status.startedAt = Date.now();
 	status.lanes = {};
+	// (A new run's lanes start from 0: the last count's lane snapshot no longer applies.)
+	if (heavy) heavy = { ...heavy, laneSnap: {} };
 	runAll = (async () => {
 		const timers: ReturnType<typeof setInterval>[] = [];
 		try {
 			// Clear stale problem notices from previous runs so sources start clean.
 			stopController = new AbortController();
 			db().prepare("DELETE FROM meta WHERE key LIKE 'problem|%'").run();
-			const existingRanked = (db().prepare('SELECT COUNT(*) AS n FROM titles WHERE rank IS NOT NULL').get() as { n: number })?.n ?? 0;
-			if (existingRanked <= 1000) {
-				await takeInExport();
-			}
+			// Always check TMDB's newest daily list (takeInExport does nothing when today's is in):
+			// an existing database must not keep a stale list forever.
+			await takeInExport();
 			if (status.stopping) return;
 			// Tubi's copy-protected films used to come back "no": its film answers asked again once,
 			// so they're kept as on Tubi but not playable (2026-12-06).
@@ -748,6 +857,13 @@ export function startInventory(scope: Scope = 'top') {
 			if (meta('real_no_v1') !== '1') {
 				db().prepare("UPDATE presence SET checked_at = '1970-01-01T00:00:00.000Z' WHERE source IN ('7Movies', 'Movy') AND state = 'no'").run();
 				meta('real_no_v1', '1');
+			}
+			// Old false "no" answers from the broken 7Movies/Movy checks were only back-dated
+			// before, so they still counted as checked misses in every report and list while
+			// waiting to be asked again. Park them as skipped (not counted) until rechecked.
+			if (meta('stale_no_parked_v1') !== '1') {
+				db().prepare("UPDATE presence SET state = 'skip' WHERE source IN ('7Movies', 'Movy') AND state = 'no' AND checked_at = '1970-01-01T00:00:00.000Z'").run();
+				meta('stale_no_parked_v1', '1');
 			}
 			// A title was put down as gone from TMDB whenever TMDB didn't answer in time: those are looked up
 			// again once (2026-12-14).
@@ -773,14 +889,25 @@ export function startInventory(scope: Scope = 'top') {
 			void takeExtras().catch(() => {});
 			const { sources } = await ask<{ sources: string[] }>({ do: 'sources' });
 			timers.push(setInterval(() => {
-				// The server stopped by itself (rare): started again.
-				if (!child && !status.stopping) startChild().catch((e) => (status.error = e instanceof Error ? e.message : String(e)));
+				// The server stopped by itself (rare): started again. (Once it's back, an earlier restart error is cleared.)
+				if (!child && !status.stopping) {
+					startChild()
+						.then(() => {
+							status.error = '';
+						})
+						.catch((e) => (status.error = e instanceof Error ? e.message : String(e)));
+				}
 			}, 60_000));
 			timers.push(setInterval(() => {
 				try { snapshotToday(); } catch {}
 			}, 10 * 60_000));
 			timers.push(setInterval(() => {
-				takeInExport().then((fresh) => (fresh ? takeExtras() : undefined)).catch(() => {});
+				takeInExport()
+					.then((fresh) => (fresh ? takeExtras() : undefined))
+					.catch((e) => console.warn('[inventory] export refresh failed:', e instanceof Error ? e.message : e))
+					.finally(() => {
+						status.note = '';
+					});
 			}, 6 * 3_600_000));
 			await Promise.all([lane('details'), ...sources.map((s) => lane(s))]);
 		} catch (e) {
@@ -797,6 +924,9 @@ export function startInventory(scope: Scope = 'top') {
 				const next = pendingRestartScope;
 				pendingRestartScope = null;
 				startInventory(next);
+			} else {
+				// (Counts made during the last answers catch up behind the page after the scan stops.)
+				void refreshHeavy();
 			}
 		}
 	})();
@@ -822,6 +952,7 @@ export function stopInventory() {
 export function closeInventory() {
 	status.stopping = true;
 	stopChild();
+	cachedStmts = null;
 	if (!opened) return;
 	try { opened.exec('PRAGMA busy_timeout = 0; PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
 	try { opened.close(); } catch {}
@@ -860,10 +991,39 @@ function yesOn(day: string): { source: string; kind: string; id: number }[] {
 			FROM changes WHERE day <= ? AND source NOT IN ${GONE_SQL}) WHERE n = 1 AND state = 'yes'`).all(day) as { source: string; kind: string; id: number }[];
 }
 
+type YesOnData = {
+	source: string;
+	kind: string;
+	id: number;
+	title: string | null;
+	date: string | null;
+	votes: number | null;
+	rank: number | null;
+	first_yes: string | null;
+	last_yes: string | null;
+};
+
+/** `yesOn`, with each title's name and its first/last seen dates, for the titles list (one query instead of one per title). */
+function yesOnData(day: string): YesOnData[] {
+	return db()
+		.prepare(
+			`SELECT k.source, k.kind, k.id, COALESCE(t.title, t.original_title, '') AS title, COALESCE(t.date, '') AS date,
+				COALESCE(t.votes, 0) AS votes, t.rank, p.first_yes, p.last_yes
+			FROM (
+				SELECT source, kind, id, state, ROW_NUMBER() OVER (PARTITION BY source, kind, id ORDER BY day DESC, rowid DESC) AS n
+				FROM changes WHERE day <= ? AND source NOT IN ${GONE_SQL}
+			) k
+			LEFT JOIN titles t ON t.kind = k.kind AND t.id = k.id
+			LEFT JOIN presence p ON p.source = k.source AND p.kind = k.kind AND p.id = k.id
+			WHERE k.n = 1 AND k.state = 'yes'`
+		)
+		.all(day) as YesOnData[];
+}
+
 let cachedDetailsLeft: { at: number; scope: Scope; value: number; askedBase: number } | null = null;
 
 export function inventoryStatus() {
-	const hours = (Date.now() - status.startedAt) / 3_600_000;
+	const now = Date.now();
 	const savedScope: Scope = readSettings().inventoryScope === 'all' ? 'all' : 'top';
 	const activeScope: Scope = status.running ? status.scope : savedScope;
 	let left: number | null = null;
@@ -885,16 +1045,24 @@ export function inventoryStatus() {
 		error: status.error,
 		detailsLeft: left,
 		lastReportMs,
-		lanes: Object.entries(status.lanes).map(([name, s]) => ({
-			name,
-			asked: s.asked,
-			has: s.has,
-			perHour: s.asked > 0 && hours > 10 / 3600 ? Math.round(s.asked / hours) : null,
-			restingUntil: Date.now() < s.restUntil && !s.waiting ? s.restUntil : null,
-			makingList: s.waiting && Date.now() < s.restUntil,
-			problem: s.problem,
-			done: s.done
-		}))
+		lanes: Object.entries(status.lanes).map(([name, s]) => {
+			// Recent speed over the last three minutes (or the whole run when shorter): a slow
+			// start or a rest no longer drags the shown rate down for hours.
+			const since = Math.max(status.startedAt, now - 3 * 60_000);
+			const span = (now - since) / 3_600_000;
+			const recent = s.recent.filter((at) => at >= since).length;
+			return {
+				name,
+				asked: s.asked,
+				has: s.has,
+				perHour: recent > 0 && span > 10 / 3600 ? Math.round(recent / span) : null,
+				limitedUntil: s.limitedUntil > now && !s.waiting ? s.limitedUntil : null,
+				restingUntil: now < s.restUntil && !s.waiting ? s.restUntil : null,
+				makingList: s.waiting && now < s.restUntil,
+				problem: s.problem,
+				done: s.done
+			};
+		})
 	};
 }
 
@@ -913,6 +1081,8 @@ const coversAll = [...OWN_LIST];
 type Heavy = {
 	at: number;
 	scope: Scope;
+	/** The day its eligible-title counts were worked out for (a count from before midnight is made again). */
+	day: string;
 	rows: Record<string, number | string>[];
 	any: { has: number; films: number; shows: number };
 	asked: number;
@@ -947,7 +1117,7 @@ const lookedUp = one("SELECT COUNT(*) AS n FROM titles WHERE details = 'ok'").n;
 const elig = one(\`SELECT COUNT(*) AS all_n, SUM(anime = 1) AS anime_n, SUM(anime = 1 AND kind = 'tv') AS anime_tv_n
 	FROM titles NOT INDEXED WHERE rank <= ? AND details = 'ok' AND date != '' AND date <= ?\`, workerData.maxRank, workerData.day);
 db.close();
-parentPort.postMessage({ rows, any, asked, bandRows, ranked, lookedUp, elig });
+parentPort.postMessage({ rows, any, asked, bandRows, ranked, lookedUp, elig, day: workerData.day });
 `;
 
 let heavy: Heavy | null = null;
@@ -958,12 +1128,19 @@ function activeScopeNow(): Scope {
 	return status.running ? status.scope : readSettings().inventoryScope === 'all' ? 'all' : 'top';
 }
 
+const laneCounts = () => {
+	const laneSnap: Record<string, { asked: number; has: number }> = {};
+	for (const [name, l] of Object.entries(status.lanes)) laneSnap[name] = { asked: l.asked, has: l.has };
+	return laneSnap;
+};
+
 /** Makes the counts again in their own thread (one at a time). */
 function refreshHeavy(): Promise<void> {
 	if (heavyWork) return heavyWork;
 	const scope = activeScopeNow();
-	const laneSnap: Record<string, { asked: number; has: number }> = {};
-	for (const [name, l] of Object.entries(status.lanes)) laneSnap[name] = { asked: l.asked, has: l.has };
+	// The lane counters are taken when the count starts (its rows are read right after): what the lanes
+	// answer while the count runs is added on top as the report's live part.
+	const laneSnap = laneCounts();
 	const t0 = Date.now();
 	heavyWork = new Promise<void>((resolve) => {
 		const worker = new Worker(HEAVY_WORK, { eval: true, workerData: { file: path.join(DIR, 'inventory.db'), maxRank: SCOPES[scope], day: today() } });
@@ -996,10 +1173,12 @@ async function heavyCounts(): Promise<Heavy | null> {
 		} catch {}
 	}
 	const scope = activeScopeNow();
-	if (!heavy || heavy.scope !== scope) {
+	const day = today();
+	// A kept count from before this feature has no day; and a count from before midnight is made again.
+	if (!heavy || heavy.scope !== scope || heavy.day !== day) {
 		// The first count (~30 s) isn't waited for long: the page shows what it can and asks again.
 		await Promise.race([refreshHeavy(), new Promise((r) => setTimeout(r, 2000))]);
-		return heavy?.scope === scope ? heavy : null;
+		return heavy && heavy.scope === scope && heavy.day === day ? heavy : null;
 	}
 	if (Date.now() - heavy.at > (status.running ? 10 * 60_000 : 2 * 60_000)) void refreshHeavy();
 	return heavy;
@@ -1020,23 +1199,38 @@ function computeInventoryReport(day: string, counts: Heavy | null) {
 			.map((p) => [p.source, p.value])
 	);
 	if (isToday && counts) {
-		for (const r of counts.rows) {
-			const source = String(r.source);
-			// What each lane found since the counts were made.
+		const delta = (source: string) => {
 			const laneNow = status.running ? status.lanes[source] : undefined;
 			const snap = counts.laneSnap[source] ?? { asked: 0, has: 0 };
-			const dAsked = laneNow ? Math.max(0, laneNow.asked - snap.asked) : 0;
-			const dHas = laneNow ? Math.max(0, laneNow.has - snap.has) : 0;
-			sources.push({ source, has: n(r.has) + dHas, asked: n(r.asked) + dAsked, films: n(r.films), shows: n(r.shows), listed: n(r.listed), problem: problems.get(source) ?? '' });
+			return {
+				asked: laneNow ? Math.max(0, laneNow.asked - snap.asked) : 0,
+				has: laneNow ? Math.max(0, laneNow.has - snap.has) : 0
+			};
+		};
+		const added = new Set<string>(['Any source']);
+		for (const r of counts.rows) {
+			const source = String(r.source);
+			if (isGone(source) || added.has(source)) continue;
+			added.add(source);
+			// What each lane found since the counts were made.
+			const more = delta(source);
+			sources.push({ source, has: n(r.has) + more.has, asked: n(r.asked) + more.asked, films: n(r.films), shows: n(r.shows), listed: n(r.listed), problem: problems.get(source) ?? '' });
 		}
 		sources.unshift({ source: 'Any source', has: n(counts.any?.has), asked: n(counts.asked), films: n(counts.any?.films), shows: n(counts.any?.shows), listed: 0, problem: '' });
 		// Sources that haven't answered anything yet, but are being asked (or have a saved problem).
-		for (const [source, problem] of problems) if (!isGone(source) && !sources.some((s) => s.source === source)) sources.push({ source, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem });
+		for (const [source, problem] of problems) {
+			if (isGone(source) || source === 'details' || added.has(source)) continue;
+			added.add(source);
+			const more = delta(source);
+			sources.push({ source, has: more.has, asked: more.asked, films: 0, shows: 0, listed: 0, problem });
+		}
 		if (status.running) {
 			for (const name of Object.keys(status.lanes)) {
-				if (name !== 'details' && !sources.some((s) => s.source === name)) {
-					sources.push({ source: name, has: 0, asked: 0, films: 0, shows: 0, listed: 0, problem: problems.get(name) ?? '' });
-				}
+				if (name === 'details' || added.has(name)) continue;
+				added.add(name);
+				// (A source whose first answers came after the count was made: its lane's counters are all since it.)
+				const more = delta(name);
+				sources.push({ source: name, has: more.has, asked: more.asked, films: 0, shows: 0, listed: 0, problem: problems.get(name) ?? '' });
 			}
 		}
 	} else {
@@ -1055,9 +1249,16 @@ function computeInventoryReport(day: string, counts: Heavy | null) {
 				if (r.kind === 'movie') films++;
 			}
 		}
-		const kept = new Map((db().prepare('SELECT source, checked FROM daily WHERE day = (SELECT MAX(day) FROM daily WHERE day <= ?)').all(day) as { source: string; checked: number }[]).map((r) => [r.source, r.checked]));
+		const keptList = db().prepare('SELECT source, checked FROM daily WHERE day = (SELECT MAX(day) FROM daily WHERE day <= ?)').all(day) as { source: string; checked: number }[];
+		const kept = new Map(keptList.map((r) => [r.source, r.checked]));
 		sources.push({ source: 'Any source', has: all.size, asked: kept.get('Any source') ?? null, films, shows: all.size - films, listed: 0, problem: '' });
-		for (const [source, c] of [...by].sort((a, b) => b[1].has - a[1].has)) sources.push({ source, ...c, asked: kept.get(source) ?? null, listed: 0, problem: '' });
+		const ordered = [...by].sort((a, b) => b[1].has - a[1].has || a[0].localeCompare(b[0]));
+		for (const [source, c] of ordered) sources.push({ source, ...c, asked: kept.get(source) ?? null, listed: 0, problem: '' });
+		// (Sources that were looked for that day but found nothing still belong here.)
+		for (const { source, checked } of [...keptList].sort((a, b) => a.source.localeCompare(b.source))) {
+			if (source === 'Any source' || by.has(source) || isGone(source) || !checked) continue;
+			sources.push({ source, has: 0, films: 0, shows: 0, asked: checked, listed: 0, problem: '' });
+		}
 	}
 
 	const bands: [number, number][] = [[1, 1000], [1001, 10_000], [10_001, 50_000], [50_001, 100_000], [100_001, 200_000], [200_001, 500_000], [500_001, 1e12]];
@@ -1080,7 +1281,16 @@ function computeInventoryReport(day: string, counts: Heavy | null) {
 		eligibleAnimeTv: n(counts?.elig?.anime_tv_n)
 	};
 	const extras = (db().prepare('SELECT source, COUNT(*) AS n FROM extras WHERE first_seen <= ? AND last_seen >= ? GROUP BY source').all(day, day) as { source: string; n: number }[]).map((r) => ({ source: r.source, count: n(r.n) }));
-	const sizes = (db().prepare('SELECT source, what, n FROM catalog_sizes WHERE day = (SELECT MAX(day) FROM catalog_sizes WHERE day <= ?)').all(day) as { source: string; what: string; n: number }[]).map((r) => ({ ...r, n: n(r.n) }));
+	// Each size keeps its own latest day: one catalog that didn't answer today still shows what it last reported.
+	const sizes = (
+		db()
+			.prepare(
+				`SELECT c.source, c.what, c.n FROM catalog_sizes c
+				JOIN (SELECT source, what, MAX(day) AS day FROM catalog_sizes WHERE day <= ? GROUP BY source, what) m
+					ON m.source = c.source AND m.what = c.what AND m.day = c.day`
+			)
+			.all(day) as { source: string; what: string; n: number }[]
+	).map((r) => ({ ...r, n: n(r.n) }));
 	const firstDay = (db().prepare('SELECT MIN(day) AS d FROM daily').get() as { d: string | null }).d;
 	return {
 		day,
@@ -1117,44 +1327,66 @@ export type ListRow = { kind: string; id: number; title: string; year: string; v
 export function inventoryList(options: { source: string; day?: string; kind?: string; search?: string; offset?: number; limit?: number }) {
 	const day = options.day ?? today();
 	const source = options.source || 'any';
-	const limit = Math.min(Math.max(options.limit ?? 100, 1), 100_000);
+	const limit = Math.min(Math.max(options.limit ?? 100, 1), 2_000_000);
 	const offset = Math.max(options.offset ?? 0, 0);
 	const kind = options.kind === 'movie' || options.kind === 'tv' ? options.kind : '';
 	const search = (options.search ?? '').trim().toLowerCase();
-	let keys: Map<string, { sources: string[]; first: string | null; last: string | null }>;
+	type One = ListRow & { sourceList: string[] };
+	let rows: ListRow[];
 	if (day === today()) {
-		const rows = db().prepare(`SELECT kind, id, source, first_yes, last_yes FROM presence WHERE state = 'yes' AND source NOT IN ${GONE_SQL} ${source === 'any' ? '' : 'AND source = ?'}`).all(...(source === 'any' ? [] : [source])) as {
-			kind: string; id: number; source: string; first_yes: string | null; last_yes: string | null;
-		}[];
-		keys = new Map();
-		for (const r of rows) {
-			const key = `${r.kind}:${r.id}`;
-			const one = keys.get(key) ?? { sources: [], first: r.first_yes, last: r.last_yes };
-			one.sources.push(r.source);
-			if (r.first_yes && (!one.first || r.first_yes < one.first)) one.first = r.first_yes;
-			if (r.last_yes && (!one.last || r.last_yes > one.last)) one.last = r.last_yes;
-			keys.set(key, one);
+		const where = ["p.state = 'yes'", `p.source NOT IN ${GONE_SQL}`];
+		const params: (string | number)[] = [];
+		if (source !== 'any') {
+			where.push('p.source = ?');
+			params.push(source);
 		}
+		if (kind) {
+			where.push('p.kind = ?');
+			params.push(kind);
+		}
+		const raw = db()
+			.prepare(
+				`SELECT p.kind, p.id, p.source, p.first_yes, p.last_yes,
+					COALESCE(t.title, t.original_title, '') AS title, COALESCE(t.date, '') AS date, COALESCE(t.votes, 0) AS votes, t.rank
+				FROM presence p LEFT JOIN titles t ON t.kind = p.kind AND t.id = p.id
+				WHERE ${where.join(' AND ')}`
+			)
+			.all(...params) as { kind: string; id: number; source: string; first_yes: string | null; last_yes: string | null; title: string; date: string; votes: number; rank: number | null }[];
+		const keys = new Map<string, One>();
+		for (const r of raw) {
+			const key = `${r.kind}:${r.id}`;
+			let one = keys.get(key);
+			if (!one) {
+				one = { kind: r.kind, id: Number(r.id), title: r.title ?? '', year: (r.date ?? '').slice(0, 4), votes: n(r.votes), rank: r.rank ?? null, sources: '', firstSeen: r.first_yes, lastSeen: r.last_yes, sourceList: [] };
+				keys.set(key, one);
+			}
+			one.sourceList.push(r.source);
+			if (r.first_yes && (!one.firstSeen || r.first_yes < one.firstSeen)) one.firstSeen = r.first_yes;
+			if (r.last_yes && (!one.lastSeen || r.last_yes > one.lastSeen)) one.lastSeen = r.last_yes;
+		}
+		rows = [...keys.values()].map(({ sourceList, ...one }) => ({ ...one, sources: sourceList.sort().join(', ') }));
+		// (Filtered here in JavaScript, so letters with accents match either case and % or _ are literal.)
+		rows = search ? rows.filter((r) => r.title.toLowerCase().includes(search)) : rows;
 	} else {
-		keys = new Map();
-		for (const r of yesOn(day)) {
+		const keys = new Map<string, One>();
+		for (const r of yesOnData(day)) {
 			if (source !== 'any' && r.source !== source) continue;
+			if (kind && r.kind !== kind) continue;
+			const title = r.title ?? '';
+			if (search && !title.toLowerCase().includes(search)) continue;
 			const key = `${r.kind}:${r.id}`;
-			const one = keys.get(key) ?? { sources: [], first: null, last: null };
-			one.sources.push(r.source);
-			keys.set(key, one);
+			let one = keys.get(key);
+			if (!one) {
+				one = { kind: r.kind, id: Number(r.id), title, year: (r.date ?? '').slice(0, 4), votes: n(r.votes), rank: r.rank ?? null, sources: '', firstSeen: r.first_yes, lastSeen: r.last_yes, sourceList: [] };
+				keys.set(key, one);
+			}
+			one.sourceList.push(r.source);
+			if (r.first_yes && (!one.firstSeen || r.first_yes < one.firstSeen)) one.firstSeen = r.first_yes;
+			if (r.last_yes && (!one.lastSeen || r.last_yes > one.lastSeen)) one.lastSeen = r.last_yes;
 		}
+		rows = [...keys.values()].map(({ sourceList, ...one }) => ({ ...one, sources: sourceList.sort().join(', ') }));
 	}
-	const info = db().prepare('SELECT title, date, votes, rank FROM titles WHERE kind = ? AND id = ?');
-	let rows: ListRow[] = [];
-	for (const [key, one] of keys) {
-		const [k, id] = key.split(':');
-		if (kind && k !== kind) continue;
-		const t = (info.get(k, Number(id)) ?? {}) as { title?: string; date?: string; votes?: number; rank?: number };
-		if (search && !(t.title ?? '').toLowerCase().includes(search)) continue;
-		rows.push({ kind: k, id: Number(id), title: t.title ?? '', year: (t.date ?? '').slice(0, 4), votes: n(t.votes), rank: t.rank ?? null, sources: one.sources.sort().join(', '), firstSeen: one.first, lastSeen: one.last });
-	}
-	rows.sort((a, b) => (a.rank ?? 1e12) - (b.rank ?? 1e12));
+	rows.sort((a, b) => (a.rank ?? 1e12) - (b.rank ?? 1e12) || a.kind.localeCompare(b.kind) || a.id - b.id);
 	const total = rows.length;
 	rows = rows.slice(offset, offset + limit);
 	return { day, source, total, rows };
@@ -1162,9 +1394,10 @@ export function inventoryList(options: { source: string; day?: string; kind?: st
 
 /** The same list as a CSV file (opens in Excel). */
 export function inventoryCsv(options: { source: string; day?: string; kind?: string; search?: string }) {
-	const { rows } = inventoryList({ ...options, limit: 100_000 });
+	const { rows } = inventoryList({ ...options, limit: 2_000_000 });
 	const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
-	return ['kind,tmdb_id,title,year,votes,popularity_rank,sources,first_seen,last_seen', ...rows.map((r) => [r.kind, r.id, q(r.title), r.year, r.votes, r.rank ?? '', q(r.sources), r.firstSeen ?? '', r.lastSeen ?? ''].join(','))].join('\n') + '\n';
+	// (The UTF-8 mark lets Excel read accented and other non-English titles correctly.)
+	return '\uFEFF' + ['kind,tmdb_id,title,year,votes,popularity_rank,sources,first_seen,last_seen', ...rows.map((r) => [r.kind, r.id, q(r.title), r.year, r.votes, r.rank ?? '', q(r.sources), r.firstSeen ?? '', r.lastSeen ?? ''].join(','))].join('\n') + '\n';
 }
 
 export type MissingRow = {
@@ -1193,7 +1426,7 @@ export function inventoryMissing(options: {
 	limit?: number;
 }) {
 	const maxRank = Math.min(Math.max(Number(options.maxRank) || 1000, 1), 1_000_000);
-	const limit = Math.min(Math.max(options.limit ?? 100, 1), 100_000);
+	const limit = Math.min(Math.max(options.limit ?? 100, 1), 2_000_000);
 	const offset = Math.max(options.offset ?? 0, 0);
 	const kind = options.kind === 'movie' || options.kind === 'tv' ? options.kind : '';
 	const search = (options.search ?? '').trim().toLowerCase();
@@ -1206,8 +1439,8 @@ export function inventoryMissing(options: {
 		params.push(kind);
 	}
 	if (search) {
-		where.push('lower(t.title) LIKE ?');
-		params.push(`%${search}%`);
+		where.push("instr(lower(COALESCE(t.title, t.original_title, '')), ?) > 0");
+		params.push(search);
 	}
 
 	const having =
@@ -1226,7 +1459,7 @@ export function inventoryMissing(options: {
 	const total = n((db().prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 ${baseSql})`).get(...params) as { n: number } | undefined)?.n);
 	const raw = db()
 		.prepare(
-			`SELECT t.kind, t.id, t.title, t.date, t.votes, t.rank,
+			`SELECT t.kind, t.id, COALESCE(t.title, t.original_title, '') AS title, t.date, t.votes, t.rank,
 				SUM(CASE WHEN p.state IN ('no', 'listed') THEN 1 ELSE 0 END) AS checkedCount,
 				GROUP_CONCAT(CASE WHEN p.state IN ('no', 'listed') THEN p.source END, ', ') AS checkedSources
 			${baseSql}
@@ -1264,9 +1497,10 @@ export function inventoryMissing(options: {
 
 /** Missing titles as a CSV file (opens in Excel). */
 export function inventoryMissingCsv(options: { maxRank?: number; kind?: string; search?: string; checked?: 'major' | 'any' }) {
-	const { rows } = inventoryMissing({ ...options, limit: 100_000 });
+	const { rows } = inventoryMissing({ ...options, limit: 2_000_000 });
 	const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
 	return (
+		'\uFEFF' +
 		['popularity_rank,kind,tmdb_id,title,year,votes,sources_checked_count,sources_checked', ...rows.map((r) => [r.rank, r.kind, r.id, q(r.title), r.year, r.votes, r.checkedCount, q(r.checkedSources)].join(','))].join('\n') +
 		'\n'
 	);

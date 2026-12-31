@@ -135,6 +135,8 @@ await offlineRun({
 		await press('Download all 237 chapters');
 		check('it goes on, to the end', (await until("/Saved 237 of 237/.test(document.querySelector('.whole')?.innerText)", 60_000)) && files().length === 237, [files().length, await page.eval("document.querySelector('.whole')?.innerText")]);
 		check('a file each, named by its chapter', files().includes('Test Manga - Chapter 237.cbz') && files().includes('Test Manga - Chapter 1.cbz'), files().slice(0, 3));
+		const finishedPanel = await page.eval(`(() => { const whole = document.querySelector('.whole'); return { text: whole?.innerText ?? '', buttons: [...(whole?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim()), inputs: whole?.querySelectorAll('input').length ?? 0 }; })()`);
+		check('once every chapter is saved, the Download button and choices are gone', /Saved 237 of 237/.test(finishedPanel.text) && !finishedPanel.buttons.some((one) => /Download all|Stop/.test(one)) && finishedPanel.inputs === 0, finishedPanel);
 		check('no errors on any page', !page.problems.length, page.problems.slice(0, 3));
 	}
 });

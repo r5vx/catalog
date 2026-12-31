@@ -286,7 +286,17 @@ function savedBar() {
 	const dark = nativeTheme.shouldUseDarkColors;
 	return { color: dark ? '#111614' : '#f1f3f1', symbol: dark ? '#e7ede9' : '#14201d' };
 }
-const fromMainWindow = ({ sender, senderFrame }) => window && !window.isDestroyed() && sender === window.webContents && senderFrame === sender.mainFrame;
+/** Whether a URL is Catalog's own server (origin and path under it). */
+const ownAddress = (url) => {
+	try {
+		const parsed = new URL(url);
+		return parsed.origin === ORIGIN;
+	} catch {
+		return false;
+	}
+};
+const fromMainWindow = ({ sender, senderFrame }) =>
+	window && !window.isDestroyed() && sender === window.webContents && senderFrame === sender.mainFrame && Boolean(senderFrame?.url && ownAddress(senderFrame.url));
 ipcMain.handle('catalog-title-bar-info', (event) => ({ drawn: fromMainWindow(event) && Boolean(drawnBar), height: BAR_HEIGHT }));
 ipcMain.handle('catalog-title-bar', (event, request) => {
 	const none = { drawn: false, restart: false };
@@ -1214,6 +1224,8 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 		let win = null;
 		let finished = false;
 		let cleanupSolver = null;
+		let loadCount = 0;
+		let fetchStarted = false;
 		const finish = (result) => {
 			if (finished) return;
 			finished = true;
@@ -1226,6 +1238,30 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 			resolve(result);
 		};
 		const timer = setTimeout(() => finish({ status: 0, body: '', challenged: false, error: 'timeout' }), autoSolve ? 45000 : 30000);
+		// Toonkotsu's page sets its tkv cookie in its own script and reloads once before the real page
+		// is there: let that load settle before fetching from the page (the first load has no marker).
+		let settleHost = '';
+		try { settleHost = new URL(baseUrl).hostname.toLowerCase(); } catch {}
+		const settles = autoSolve && (settleHost === 'toonkotsu.com' || settleHost.endsWith('.toonkotsu.com'));
+		const runFetch = async () => {
+			if (finished || !win || win.isDestroyed()) return;
+			try {
+				// Page loaded: fetch the API URL from within it.
+				const fetchOpts = { headers: headers || {} };
+				if (method) fetchOpts.method = method;
+				if (body != null) fetchOpts.body = body;
+				const js = binary
+					? `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)}).then(async r => { const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return JSON.stringify({ s: r.status, b: btoa(s), ct: r.headers.get('content-type') || '', h: Object.fromEntries(r.headers) }); }).catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`
+					: `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)})` +
+						`.then(async r => JSON.stringify({ s: r.status, b: await r.text(), h: Object.fromEntries(r.headers) }))` +
+						`.catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`;
+				const raw = await win.webContents.executeJavaScript(js);
+				const answer = JSON.parse(raw || '{}');
+				finish({ status: answer.s || 0, body: answer.b || '', challenged: false, error: answer.e, ...(answer.ct ? { contentType: answer.ct } : {}), ...(answer.h && typeof answer.h === 'object' ? { headers: answer.h } : {}) });
+			} catch (e) {
+				finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
+			}
+		};
 		try {
 			win = new BrowserWindow({
 				show: false,
@@ -1244,11 +1280,18 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 			}
 
 			win.webContents.on('did-finish-load', async () => {
-				if (finished) return;
+				if (finished || fetchStarted) return;
+				const load = ++loadCount;
 				try {
 					const title = win.webContents.getTitle();
 					const pageHtml = autoSolve ? await win.webContents.executeJavaScript('document.documentElement.outerHTML').catch(() => '') : '';
-					const challenged = /Just a moment|Attention Required|Verify you are human/i.test(title) || (autoSolve && /challenge-platform|cf-chl/i.test(String(pageHtml).slice(0, 5000)));
+					// A site's own JS gate page (Toonkotsu's tkv cookie page) reloads itself: wait for that load.
+					if (autoSolve && /tkv-try|document\.cookie\s*=\s*["']tkv=1/i.test(String(pageHtml))) {
+						noteSiteCheck('page-fetch ' + (new URL(baseUrl).host) + ': cookie gate reloading');
+						return;
+					}
+					// (Not "challenge-platform": normal sites load a Cloudflare script by that name too.)
+					const challenged = /Just a moment|Attention Required|Verify you are human/i.test(title) || (autoSolve && /_cf_chl_opt|cf-chl-/i.test(String(pageHtml).slice(0, 5000)));
 
 					if (challenged) {
 						if (!autoSolve) {
@@ -1259,18 +1302,17 @@ function fetchFromSitePageOnce(baseUrl, apiUrl, headers, method, body, autoSolve
 						return;
 					}
 
-					// Page loaded: fetch the API URL from within it.
-					const fetchOpts = { headers: headers || {} };
-					if (method) fetchOpts.method = method;
-					if (body != null) fetchOpts.body = body;
-					const js = binary
-						? `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)}).then(async r => { const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return JSON.stringify({ s: r.status, b: btoa(s), ct: r.headers.get('content-type') || '' }); }).catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`
-						: `fetch(${JSON.stringify(apiUrl)}, ${JSON.stringify(fetchOpts)})` +
-							`.then(async r => JSON.stringify({ s: r.status, b: await r.text() }))` +
-							`.catch(e => JSON.stringify({ s: 0, b: '', e: e.message }))`;
-					const raw = await win.webContents.executeJavaScript(js);
-					const answer = JSON.parse(raw || '{}');
-					finish({ status: answer.s || 0, body: answer.b || '', challenged: false, error: answer.e, ...(answer.ct ? { contentType: answer.ct } : {}) });
+					if (settles) {
+						setTimeout(() => {
+							if (finished || fetchStarted || load !== loadCount) return;
+							if (win.webContents.isLoading()) return; // the reload's own load event will fetch
+							fetchStarted = true;
+							void runFetch();
+						}, 400);
+						return;
+					}
+					fetchStarted = true;
+					await runFetch();
 				} catch (e) {
 					finish({ status: 0, body: '', challenged: false, error: e?.message || String(e) });
 				}
@@ -3027,6 +3069,8 @@ function openCaptionTimer() {
 	captionTimer = new BrowserWindow({ show: false, width: 480, height: 270, webPreferences: { backgroundThrottling: false } });
 	captionTimer.webContents.setAudioMuted(true);
 	captionTimer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	captionTimer.webContents.once('did-finish-load', () => runQuietly(captionTimer));
+	runQuietly(captionTimer);
 	captionTimer.on('closed', () => (captionTimer = null));
 	captionTimer.loadURL(`${ORIGIN}/caption-timer`).catch(() => captionTimer?.destroy());
 }
@@ -3041,8 +3085,36 @@ function openWordTimer() {
 	wordTimer = new BrowserWindow({ show: false, width: 480, height: 270, webPreferences: { backgroundThrottling: false } });
 	wordTimer.webContents.setAudioMuted(true);
 	wordTimer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	wordTimer.webContents.once('did-finish-load', () => runQuietly(wordTimer));
+	runQuietly(wordTimer);
 	wordTimer.on('closed', () => (wordTimer = null));
 	wordTimer.loadURL(`${ORIGIN}/word-timer`).catch(() => wordTimer?.destroy());
+}
+
+/** Hidden speech helpers give way to games and video: their page runs below normal priority. */
+function runQuietly(win) {
+	try {
+		const pid = win?.webContents?.getOSProcessId?.();
+		if (pid) os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+	} catch {}
+}
+
+/*
+ * Captions made from a copy's sound track (/caption-maker, src/lib/server/autoCaptions.ts):
+ * a hidden window that fetches and decodes the sound, heard by the native recognizer in a
+ * low-priority child process of the server (src/lib/server/asr.ts). Closed a minute after the
+ * last job.
+ */
+let captionMaker = null;
+function openCaptionMaker() {
+	if (quitting || (captionMaker && !captionMaker.isDestroyed())) return;
+	captionMaker = new BrowserWindow({ show: false, width: 480, height: 270, webPreferences: { backgroundThrottling: false } });
+	captionMaker.webContents.setAudioMuted(true);
+	captionMaker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	captionMaker.webContents.once('did-finish-load', () => runQuietly(captionMaker));
+	runQuietly(captionMaker);
+	captionMaker.on('closed', () => (captionMaker = null));
+	captionMaker.loadURL(`${ORIGIN}/caption-maker`).catch(() => captionMaker?.destroy());
 }
 
 function nextStrip() {
@@ -3164,6 +3236,9 @@ function startServer(restarted = false) {
 			CATALOG_DESKTOP: '1',
 			CATALOG_DISCORD_PRESENCE: DISCORD_CLIENT_ID ? '1' : '',
 			CATALOG_PROJECT: projectRoot(),
+			// Where the packaged app's own files live (build, electron, data, native modules in
+			// app.asar): the speech worker is forked from here.
+			CATALOG_APP_ROOT: path.join(__dirname, '..'),
 			CATALOG_GRAPHICS_OFF: gpuOff ? '1' : '',
 			CATALOG_UPDATE_MODE: SOURCE_MODE ? 'source' : 'release',
 			// Packed alongside the app, so "what's new" works with no connection.
@@ -3240,6 +3315,7 @@ function startServer(restarted = false) {
 
 		if (message?.type === 'caption-timer') openCaptionTimer();
 		if (message?.type === 'word-timer') openWordTimer();
+		if (message?.type === 'caption-maker') openCaptionMaker();
 
 		if (message?.type === 'clear-app-cache') session.defaultSession.clearCache().catch(() => {});
 
@@ -3746,6 +3822,31 @@ function startServer(restarted = false) {
 			try {
 				server.send({ type: 'site-fetch-result', id: message.id, ...answer });
 			} catch {}
+		}
+
+		if (message?.type === 'site-fetch-binary') {
+			try {
+				const response = await siteCheckSession().fetch(String(message.url), {
+					method: message.options?.method ?? 'GET',
+					headers: message.options?.headers,
+					body: message.options?.body,
+					credentials: 'include',
+					signal: AbortSignal.timeout(20000)
+				});
+				const bytes = Buffer.from(await response.arrayBuffer());
+				const contentType = response.headers.get('content-type') || '';
+				const challenged = isCloudflareCheck(response.status, response.headers, bytes.subarray(0, 5000).toString('utf8'));
+				let where = String(message.url);
+				try { const u = new URL(where); where = u.host + u.pathname; } catch {}
+				noteSiteCheck(`lookup-binary ${where} -> ${response.status}${challenged ? ' (check)' : ''}${contentType ? ' ' + contentType : ''}`);
+				try {
+					server.send({ type: 'site-fetch-binary-result', id: message.id, status: response.status, bodyBase64: bytes.toString('base64'), contentType, challenged });
+				} catch {}
+			} catch (e) {
+				try {
+					server.send({ type: 'site-fetch-binary-result', id: message.id, status: 0, bodyBase64: '', contentType: '', challenged: false, error: e?.message || String(e) });
+				} catch {}
+			}
 		}
 
 		if (message?.type === 'site-page') {
@@ -4340,6 +4441,17 @@ function createWindow() {
 		return { action: 'deny' };
 	});
 
+	// Only Catalog's own pages may replace the main window, which carries the privileged preload
+	// bridge: a page that somehow navigated it elsewhere would take that bridge with it. Web and
+	// mail links open in the computer's own programs instead.
+	const keepMainWindow = (event, target, isMainFrame = true) => {
+		if (!isMainFrame || ownAddress(target)) return;
+		event.preventDefault();
+		if (/^(https?|mailto):/i.test(target)) shell.openExternal(target);
+	};
+	window.webContents.on('will-navigate', (event, target) => keepMainWindow(event, target));
+	window.webContents.on('will-redirect', (event, target, _inPlace, isMainFrame) => keepMainWindow(event, target, isMainFrame !== false));
+
 	window.webContents.on('did-create-window', (childWindow) => watchSignIn(childWindow));
 }
 
@@ -4653,6 +4765,29 @@ if (!ownsInstance) {
 		setInterval(() => {
 			try { session.defaultSession.flushStorageData(); } catch {}
 		}, 60_000);
+
+		// Permissions the default session (Catalog's own windows, and the external sign-in windows
+		// sharing it) may be granted: only the few Catalog's pages use, and only from Catalog's origin.
+		// Everything else (camera, microphone, location, clipboard-read, MIDI and so on) is refused.
+		const ALLOWED_PERMISSIONS = new Set(['notifications', 'fullscreen', 'clipboard-sanitized-write', 'keyboardLock', 'mediaKeySystem']);
+		const mayAllow = (contents, permission, requesting) => {
+			if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+			if (requesting && !ownAddress(requesting)) return false;
+			// Permission checks for notifications and cross-origin subframes come in with no
+			// contents: the requesting origin is the only thing that can be checked then.
+			if (!contents) return Boolean(requesting && ownAddress(requesting));
+			try {
+				return ownAddress(contents.getURL());
+			} catch {
+				return false;
+			}
+		};
+		session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+			callback(mayAllow(contents, permission, details?.requestingUrl));
+		});
+		session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+			return mayAllow(contents, permission, details?.requestingUrl || requestingOrigin);
+		});
 
 		// Strip framing restrictions so febbox loads inside webviews,
 		// and inject CORS headers on external CDN responses so HLS.js

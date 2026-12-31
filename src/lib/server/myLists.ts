@@ -56,7 +56,7 @@ export function libraryLookup(): (title: ListTitle) => ListedTitle {
 	return (title) => {
 		if (title.type === 'manga') {
 			manga ??= mangaInLibraryKeys();
-			const status = mangaLibraryStatus(title.title) ?? (manga.has(mangaTitleKey(title.title)) ? 'watching' : null);
+			const status = mangaLibraryStatus(title.title, title.year ? Number(title.year) || null : null) ?? (manga.has(mangaTitleKey(title.title)) ? 'watching' : null);
 			return { ...title, status, watched: isWatched(status), entryId: null };
 		}
 		const [source, ...number] = title.key.split(':');
@@ -216,6 +216,8 @@ export function deleteList(id: string): boolean {
 /** Puts a title at the end of a list (nothing happens when it's in it already). False when there's no such list. */
 export function addToList(id: string, title: ListTitle): boolean {
 	if (!listRow(id)) return false;
+	// (Already in it: nothing to add, even when the list is full.)
+	if (db.prepare('SELECT 1 FROM my_list_titles WHERE list = ? AND key = ?').get(id, title.key)) return true;
 	const { n, last } = db.prepare('SELECT COUNT(*) AS n, MAX(place) AS last FROM my_list_titles WHERE list = ?').get(id) as { n: number; last: number | null };
 	if (n >= LIST_TITLES_MOST) throw new ListProblem(`That's the most titles a list can hold (${LIST_TITLES_MOST})`);
 	together(() => {
@@ -282,8 +284,8 @@ export function packList(list: WholeList) {
 		r: list.ranked ? 1 : 0,
 		s: list.shared ? 1 : 0,
 		c: list.created,
-		// (A picture kept on this computer means nothing on another.)
-		i: list.titles.map((t) => [t.key, t.title, t.year, t.type, t.poster.startsWith('https://') ? t.poster : '']),
+		// (A picture kept on this computer means nothing on another; MangaDex covers through /api/ work anywhere.)
+		i: list.titles.map((t) => [t.key, t.title, t.year, t.type, t.poster.startsWith('https://') || t.poster.startsWith('/api/') ? t.poster : '']),
 		...(list.deleted ? { x: 1 } : {})
 	};
 }

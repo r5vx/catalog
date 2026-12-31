@@ -89,12 +89,28 @@ function readBigList(): SportsReplay[] {
 	}
 }
 
+/**
+ * The pre-2009 NFL games from pro-football-archive.com (scripts/build-football-archive.mjs), as
+ * rows of the same shape: each an upload on YouTube, one per game (its primary video). Kept in
+ * their own small file so the 28 MB list stays as it was.
+ */
+function readArchiveList(): SportsReplay[] {
+	const dir = process.env.CATALOG_DATA ?? join(process.cwd(), 'data');
+	try {
+		const rows = JSON.parse(readFileSync(join(dir, 'football-archive.json'), 'utf8')) as SportsReplay[];
+		return Array.isArray(rows) ? rows : [];
+	} catch {
+		return [];
+	}
+}
+
 function buildList(): ReplayList {
 	const list: ReplayList = { records: new Map(), languageCopies: new Map(), feed: null, newSeen: -1 };
 	for (const w of works) {
 		if (isPublisherReplay(w)) list.records.set(w.videoId, { videoId: w.videoId, channel: w.channel, uploadTitle: w.uploadTitle, date: w.title.slice(0, 10), sport: sports[w.channel] });
 	}
 	for (const row of readBigList()) addRow(list, row, false);
+	for (const row of readArchiveList()) addRow(list, row);
 	return list;
 }
 

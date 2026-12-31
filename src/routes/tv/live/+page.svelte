@@ -232,6 +232,8 @@
 		game: replaySport === 'esports' ? replayGame : '',
 		q: query.trim()
 	}).toString());
+	/** The Search view's replays: the whole archive, every sport, newest first. */
+	const searchReplayFilters = $derived(new URLSearchParams({ sports: '', sport: 'all', game: '', q: typed }).toString());
 	const replaySports = $derived(SPORTS.filter((s) => (isMine(s.key) && replayCounts[s.key]) || replaySport === s.key));
 </script>
 
@@ -345,8 +347,6 @@
 				<div class="results">
 					{#if !typed}
 						<p class="empty">Type a team, a league or a channel.</p>
-					{:else if !games.length && !channels.length}
-						<p class="empty">Nothing found for “{typed}”.</p>
 					{:else}
 						{#if games.length}
 							<div class="grid two" data-tv-row data-tv-grid>
@@ -358,6 +358,10 @@
 								{#each channels as channel (channel.id)}{@render channelCard(channel)}{/each}
 							</div>
 						{/if}
+						<h2>Replays</h2>
+						{#key searchReplayFilters}
+							<LiveReplays filters={searchReplayFilters} />
+						{/key}
 					{/if}
 				</div>
 			</div>

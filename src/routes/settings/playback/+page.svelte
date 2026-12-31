@@ -51,6 +51,7 @@
 	async function saveDiscord(preference: { enabled: boolean; hideTitle: boolean; hideGames?: boolean }) {
 		const profile = page.data.playbackProfile;
 		if (savingDiscord) return;
+		const before = discordLocal.override;
 		savingDiscord = true;
 		discordSaveFailed = false;
 		if (!preference.enabled || preference.hideTitle || preference.hideGames) discordLocal.override = { profile, preference: {
@@ -68,6 +69,8 @@
 			await invalidateAll();
 			discordLocal.override = null;
 		} catch {
+			// (Put back what was shown before: the switch must not stay where the server didn't take it.)
+			discordLocal.override = before;
 			discordSaveFailed = true;
 		} finally {
 			savingDiscord = false;
@@ -123,9 +126,12 @@
 	}
 
 	let autoSolve = $state(true);
+	let autoSolveConfirmed = true;
 	let autoSolveSaved = $state(false);
-	$effect(() => { autoSolve = data.autoSolve; });
+	let autoSolveAsk = 0;
+	$effect(() => { autoSolve = data.autoSolve; autoSolveConfirmed = data.autoSolve; });
 	async function saveAutoSolve(on: boolean) {
+		const asked = ++autoSolveAsk;
 		autoSolve = on;
 		autoSolveSaved = false;
 		const answer = await fetch('/api/auto-solve', {
@@ -133,18 +139,26 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ on })
 		}).catch(() => null);
-		autoSolveSaved = Boolean(answer?.ok);
+		if (asked !== autoSolveAsk) return;
+		if (answer?.ok) {
+			autoSolveSaved = true;
+			autoSolveConfirmed = on;
+		} else autoSolve = autoSolveConfirmed;
 	}
 
 	// Picture: how this computer's Catalog window draws video (after it's opened again). Only shown in that window.
 	let onComputer = $state(false);
 	$effect(() => { onComputer = inCatalogsWindow(); });
 	let noOverlay = $state(false);
+	let overlayConfirmed = false;
 	let overlaySaved = $state(false);
+	let overlayAsk = 0;
 	$effect(() => {
 		noOverlay = data.noOverlay;
+		overlayConfirmed = data.noOverlay;
 	});
 	async function saveNoOverlay(on: boolean) {
+		const asked = ++overlayAsk;
 		noOverlay = on;
 		overlaySaved = false;
 		const answer = await fetch('/api/video-drawing', {
@@ -152,7 +166,11 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ noOverlay: on })
 		}).catch(() => null);
-		overlaySaved = Boolean(answer?.ok);
+		if (asked !== overlayAsk) return;
+		if (answer?.ok) {
+			overlaySaved = true;
+			overlayConfirmed = on;
+		} else noOverlay = overlayConfirmed;
 	}
 	/** The newest few, one line each (owner, 2026-11-15: the long list pushed the rest of the page down). */
 	const FIRST_SHOWN = 5;

@@ -13,15 +13,18 @@
 	let inLists = $state(0);
 	let button = $state<HTMLButtonElement | null>(null);
 	const key = $derived(title.key);
+	/** Counts the asks, so an older answer can't replace the count after a newer change. */
+	let askCount = 0;
 
 	$effect(() => {
 		void listPicker.changes;
 		const asked = key;
 		if (!canList(asked)) return;
+		const mine = ++askCount;
 		fetch(`/api/lists?key=${encodeURIComponent(asked)}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((answer) => {
-				if (asked === key) inLists = (answer?.lists ?? []).filter((l: { has: boolean }) => l.has).length;
+				if (mine === askCount && asked === key) inLists = (answer?.lists ?? []).filter((l: { has: boolean }) => l.has).length;
 			})
 			.catch(() => {});
 	});
