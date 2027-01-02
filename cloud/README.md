@@ -45,15 +45,15 @@ After changing `schema.sql`:
 npx wrangler d1 execute catalog-meeting --remote --file schema.sql --yes
 ```
 
-## Waiting for the next Catalog release (updated 2026-12-30)
+## Deployed with Catalog 4.20.1 (2027-01-02)
 
-Deploy this `cloud/` folder in the same step as the next GitHub release, not on its own unless the owner asks (see `HANDOFF.md` §7). **Three** Worker changes are waiting in this checkout:
+These Worker changes were deployed on 2027-01-02 as version `87e3d99f-0c0a-460a-a8be-07fb3ae283c8`:
 
-1. **Friend codes ask first — Patch 102.** `POST /v1/friends/add` keeps a request until the other person answers; `GET /v1/friends` also returns `sent`, `/v1/notifications?friends=1` includes `friend` cards, and `/v1/info` says `friendAsks: 1`. No new tables.
-2. **One-minute watch-together invites — Patches 112 → 115.** `POST /v1/messages` limits invite whispers (`Watch together with me: room CODE`) to one from the same account to the same friend per **60 seconds**, with **no hourly cap** (Patch 112's five-minute gap plus three an hour was replaced in Patch 115). Ordinary whispers are unaffected. No new tables.
-3. **Comment likes notify and notifications delete permanently — 2026-12-30.** `POST /v1/comments/:id/vote` adds a `like` notification when someone else likes a comment (and rings their bell); taking the vote back removes it, and deleting the comment removes its like cards. The vote body may carry `title`, `poster` and `href` for the card. `DELETE /v1/notifications/:id` deletes one of the caller's own notifications for good. No new tables or columns.
+1. **Friend codes ask first - Patch 102.** `POST /v1/friends/add` keeps a request until the other person answers; `GET /v1/friends` also returns `sent`, `/v1/notifications?friends=1` includes `friend` cards, and `/v1/info` says `friendAsks: 1`. No new tables.
+2. **One-minute watch-together invites - Patches 112 -> 115.** `POST /v1/messages` limits invite whispers (`Watch together with me: room CODE`) to one from the same account to the same friend per **60 seconds**, with **no hourly cap**. Ordinary whispers are unaffected. No new tables.
+3. **Comment likes notify and notifications delete permanently - 2026-12-30.** `POST /v1/comments/:id/vote` adds a `like` notification when someone else likes a comment (and rings their bell); taking the vote back removes it, and deleting the comment removes its like cards. `DELETE /v1/notifications/:id` deletes one of the caller's own notifications for good. No new tables or columns.
 
-None of these needs a D1 schema run or a secret change. Run `npx wrangler deploy` from `cloud/`, then check `GET /v1/info` answers `ok: true` and `friendAsks: 1`. There is no separate `/v1/info` flag for the invite or notification rules: with two test houses, check that an immediate second invite gets **429** and another after 60 seconds succeeds, and that likes and permanent notification deletion work (`friend-requests-test` covers both with the local server).
+No D1 schema run or secret change was needed. Live `GET /v1/info` returns `ok: true` and `friendAsks: 1`. To check after a future deploy: with two test houses, an immediate second invite gets **429** and another after 60 seconds succeeds, and likes and permanent notification deletion work (`friend-requests-test` covers both with the local server).
 
 ## News the moment it happens (bells)
 
