@@ -51,11 +51,12 @@ function aboutShow(showId: number): Promise<AboutShow | null> {
 	}
 	return show;
 }
-const isAnime = (show: AboutShow) => show.original_language === 'ja' && (show.genres ?? []).some((g) => g.id === 16);
+const animeLanguage = (language?: string) => language === 'ja' || language === 'zh';
+const isAnime = (show: AboutShow) => animeLanguage(show.original_language) && (show.genres ?? []).some((g) => g.id === 16);
 
-/** Whether a show is anime: Japanese, and animated. Kept a month. */
+/** Whether a show is anime: Japanese or Chinese animation. Kept a month. */
 export async function isAnimeShow(showId: number): Promise<boolean> {
-	const cacheKey = `show-anime|${showId}`;
+	const cacheKey = `show-anime2|${showId}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < 30 * DAY) return kept.value === true;
 	const show = await aboutShow(showId);
@@ -67,7 +68,7 @@ export async function isAnimeShow(showId: number): Promise<boolean> {
 const askingFilms = new Map<number, Promise<ShowFilm[]>>();
 /** The show's films, oldest first (TMDB, three pages of its search at most). Kept a week. */
 export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
-	const kept = getOrderCache(`show-films3|${showId}`);
+	const kept = getOrderCache(`show-films4|${showId}`);
 	if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as ShowFilm[];
 	// (Its page, the player and the Specials list all ask at about the same moment.)
 	let films = askingFilms.get(showId);
@@ -79,7 +80,7 @@ export async function filmsOfShow(showId: number): Promise<ShowFilm[]> {
 }
 
 async function findFilms(showId: number): Promise<ShowFilm[]> {
-	const cacheKey = `show-films3|${showId}`;
+	const cacheKey = `show-films4|${showId}`;
 	const show = await aboutShow(showId);
 	if (!show?.name) return [];
 	const key = franchiseKey(show.name);
@@ -107,7 +108,7 @@ async function findFilms(showId: number): Promise<ShowFilm[]> {
 		if (!found) break;
 		for (const r of found.results) {
 			if (!r.release_date || r.release_date > today) continue;
-			if (r.original_language !== 'ja' || !(r.genre_ids ?? []).includes(16)) continue;
+			if (!animeLanguage(r.original_language) || !(r.genre_ids ?? []).includes(16)) continue;
 			if (!isOurs(r.title)) continue;
 			films.set(r.id, {
 				id: r.id,
@@ -142,14 +143,14 @@ async function findFilms(showId: number): Promise<ShowFilm[]> {
 type Series = { name: string; original: string; key: string; start: string; votes: number };
 /** The Japanese animated series TMDB finds by a name. Kept a week. */
 async function seriesNamed(key: string): Promise<Series[]> {
-	const cacheKey = `series-named|${key}`;
+	const cacheKey = `series-named2|${key}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < 7 * DAY) return kept.value as Series[];
 	type Row = { name?: string; original_name?: string; first_air_date?: string; original_language?: string; genre_ids?: number[]; vote_count?: number };
 	const found = await tmdbGet<{ results?: Row[] }>('/search/tv', { query: key });
 	if (!found) return [];
 	const series = (found.results ?? [])
-		.filter((r) => r.name && r.first_air_date && r.original_language === 'ja' && (r.genre_ids ?? []).includes(16))
+		.filter((r) => r.name && r.first_air_date && animeLanguage(r.original_language) && (r.genre_ids ?? []).includes(16))
 		.map((r) => ({ name: normalizeTitle(r.name!), original: normalizeTitle(r.original_name ?? ''), key: franchiseKey(r.name!), start: r.first_air_date!, votes: r.vote_count ?? 0 }));
 	saveOrderCache(cacheKey, series, Date.now());
 	return series;
@@ -184,7 +185,7 @@ export async function spinOffsOf(name: string): Promise<string[]> {
  * 200 most-voted Japanese animated series, made again weekly; the shows Browse itself lists are
  * added as they come.
  */
-const KEYS_CACHE = 'anime-show-keys1';
+const KEYS_CACHE = 'anime-show-keys2';
 let showKeys: Set<string> | null = null;
 let makingKeys: Promise<void> | null = null;
 
@@ -199,7 +200,7 @@ function startShowKeys(): void {
 		for (let page = 1; page <= 10; page++) {
 			const answer = await tmdbGet<{ results?: { name?: string }[] }>('/discover/tv', {
 				page: String(page),
-				with_original_language: 'ja',
+				with_original_language: 'ja|zh',
 				with_genres: '16',
 				sort_by: 'vote_count.desc',
 				include_adult: 'false'

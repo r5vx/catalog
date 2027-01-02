@@ -450,6 +450,52 @@ export interface BrowseFilters {
 	genre?: number;
 	genres?: number[];
 	excludeGenres?: number[];
+	/** Anime tab: AniList genre names and descriptive tags (Isekai, Time Skip, ...). */
+	animeGenres?: string[];
+	animeExcludeGenres?: string[];
+	tags?: string[];
+	excludeTags?: string[];
+}
+
+const TV_GENRE_IDS = new Set([10759, 16, 35, 80, 99, 18, 10751, 10762, 9648, 10763, 10764, 10765, 10766, 10767, 10768, 37]);
+
+/** TV's own genre numbers go straight to TMDB; older film-style numbers still map (keywords included). */
+function applySeriesGenreFilters(url: URL, includeIds: number[], excludeIds: number[]): void {
+	const withGenres = new Set<string>();
+	const withoutGenres = new Set<string>((url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean));
+	const withKeywords: string[] = [];
+	const withoutKeywords: string[] = [];
+	for (const id of includeIds) {
+		if (TV_GENRE_IDS.has(id)) {
+			withGenres.add(String(id));
+			continue;
+		}
+		const mapped = SERIES_GENRE[id];
+		if (!mapped) {
+			withGenres.add(String(id));
+			continue;
+		}
+		if (mapped.genre) withGenres.add(mapped.genre);
+		if (mapped.keyword) withKeywords.push(mapped.keyword);
+		for (const g of (mapped.without ?? '').split(',').filter(Boolean)) withoutGenres.add(g);
+	}
+	for (const id of excludeIds) {
+		if (TV_GENRE_IDS.has(id)) {
+			withoutGenres.add(String(id));
+			continue;
+		}
+		const mapped = SERIES_GENRE[id];
+		if (!mapped) {
+			withoutGenres.add(String(id));
+			continue;
+		}
+		if (mapped.genre) withoutGenres.add(mapped.genre);
+		if (mapped.keyword) withoutKeywords.push(mapped.keyword);
+	}
+	if (withGenres.size) url.searchParams.set('with_genres', [...withGenres].join(','));
+	if (withKeywords.length) url.searchParams.set('with_keywords', withKeywords.join(','));
+	if (withoutGenres.size) url.searchParams.set('without_genres', [...withoutGenres].join(','));
+	if (withoutKeywords.length) url.searchParams.set('without_keywords', withoutKeywords.join(','));
 }
 
 /** Throws when TMDB doesn't answer, so a list that's really empty can be told from one that didn't come. */
@@ -463,7 +509,7 @@ export async function trendingTmdb(
 	const key = tmdbKey();
 	if (!key) return [];
 
-	const hasFilters = filters && (filters.yearFrom || filters.yearTo || filters.sort || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
+	const hasFilters = filters && (filters.yearFrom || filters.yearTo || filters.sort || filters.genre || filters.genres?.length || filters.excludeGenres?.length || filters.animeGenres?.length || filters.animeExcludeGenres?.length || filters.tags?.length || filters.excludeTags?.length);
 	const useDiscover = mode === 'popular' || hasFilters;
 
 	const url = useDiscover
@@ -497,22 +543,15 @@ export async function trendingTmdb(
 		}
 
 		const includeIds = [...new Set([...(filters?.genre ? [filters.genre] : []), ...(filters?.genres ?? [])])];
-		if (includeIds.length === 1) {
-			const asSeries = kind === 'tv' ? seriesGenreParams(includeIds[0], false, url.searchParams.get('without_genres') ?? '') : null;
-			if (asSeries) for (const [name, value] of Object.entries(asSeries)) url.searchParams.set(name, value);
-			else url.searchParams.set('with_genres', String(includeIds[0]));
-		} else if (includeIds.length > 1) {
-			const mapped = kind === 'tv'
-				? [...new Set(includeIds.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean))]
-				: includeIds.map(String);
-			if (mapped.length) url.searchParams.set('with_genres', mapped.join(','));
-		}
-		if (filters?.excludeGenres?.length) {
-			const existing = (url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean);
-			const mapped = kind === 'tv'
-				? filters.excludeGenres.map((id) => SERIES_GENRE[id]?.genre ?? String(id)).filter(Boolean)
-				: filters.excludeGenres.map(String);
-			url.searchParams.set('without_genres', [...new Set([...existing, ...mapped])].join(','));
+		if (kind === 'tv') {
+			applySeriesGenreFilters(url, includeIds, filters?.excludeGenres ?? []);
+		} else {
+			if (includeIds.length) url.searchParams.set('with_genres', includeIds.map(String).join(','));
+			if (filters?.excludeGenres?.length) {
+				const existing = (url.searchParams.get('without_genres') ?? '').split(',').filter(Boolean);
+				const mapped = filters.excludeGenres.map(String);
+				url.searchParams.set('without_genres', [...new Set([...existing, ...mapped])].join(','));
+			}
 		}
 
 		if (filters?.yearFrom) {
@@ -674,7 +713,10 @@ async function deepPick(kind: 'movies' | 'tv' | 'anime', genre: number | undefin
 	} else {
 		params['vote_count.gte'] = '25';
 		params.without_genres = '16,99,10762,10763,10764,10766,10767';
-		if (genre) Object.assign(params, seriesGenreParams(genre, false, params.without_genres) ?? { with_genres: String(genre) });
+		if (genre) {
+			if (TV_GENRE_IDS.has(genre)) params.with_genres = String(genre);
+			else Object.assign(params, seriesGenreParams(genre, false, params.without_genres) ?? { with_genres: String(genre) });
+		}
 	}
 	const path = asMovie ? '/discover/movie' : '/discover/tv';
 	const known = `${path}|${JSON.stringify(params)}`;
@@ -721,7 +763,10 @@ export async function randomPick(kind: 'movies' | 'tv' | 'anime', genre: number 
 		params['vote_count.gte'] = '300';
 		// Not cartoons, children's, news, reality or talk shows.
 		params.without_genres = '16,10762,10763,10764,10767';
-		if (genre) Object.assign(params, seriesGenreParams(genre, false, params.without_genres) ?? { with_genres: String(genre) });
+		if (genre) {
+			if (TV_GENRE_IDS.has(genre)) params.with_genres = String(genre);
+			else Object.assign(params, seriesGenreParams(genre, false, params.without_genres) ?? { with_genres: String(genre) });
+		}
 	} else {
 		params['vote_count.gte'] = '80';
 		params.with_original_language = 'ja';

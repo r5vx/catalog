@@ -154,7 +154,7 @@ const PLAYER_LIST_KEPT = 60 * 24 * 60 * 60 * 1000;
 
 const playerListKey = (label: string, requestedYear: string) => {
 	const { title, year } = releaseParts(label, requestedYear);
-	return `tv-episodes2|${title.toLowerCase()}|${year}`;
+	return `tv-episodes3|${title.toLowerCase()}|${year}`;
 };
 
 export function keptPlayerList(title: string, year: string): { list: PlayerList; at: number } | null {

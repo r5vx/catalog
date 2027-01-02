@@ -127,6 +127,7 @@ await offlineRun({
 			return playing(episode ?? 1);
 		};
 		const go = async (episode) => {
+			if (!(await page.eval(`Boolean(document.querySelector('.sidebar .ep-btn'))`))) await page.eval(`document.querySelector('.episodes-btn').click()`);
 			await page.eval(`[...document.querySelectorAll('.ep-btn')].find((b) => b.querySelector('.ep-num')?.textContent.trim() === 'E${episode}')?.click()`);
 			return playing(episode);
 		};

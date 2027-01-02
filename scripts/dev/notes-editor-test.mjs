@@ -216,6 +216,32 @@ await offlineRun({
 		await open('<p>x</p><img src="/media/none.png" alt="" style="width: 240px; max-width: 100%; position: fixed">');
 		check('a picture keeps the width it was dragged to, and nothing else', /<img src="\/media\/none\.png" alt="" style="width: 240px" \/>/.test(saved()), saved());
 
+		// ---- typing above a picture on the next line: no scroll anchor jumps, room under the toolbar
+		const noteRoom = await page.eval(`(() => {
+			const wrap = document.querySelector('.wrap');
+			return {
+				anchor: wrap && getComputedStyle(wrap).overflowAnchor,
+				classed: document.documentElement.classList.contains('note-editing'),
+				padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0,
+				sticky: getComputedStyle(document.querySelector('.toolbar')).position
+			};
+		})()`);
+		check('typing above a picture keeps the caret clear of the sticky toolbar', noteRoom.anchor === 'none' && noteRoom.classed && noteRoom.padding >= 50 && noteRoom.sticky === 'sticky', JSON.stringify(noteRoom));
+
+		// Actually type until the line wraps with a picture below: scroll anchoring used to move the
+		// picture back and drag the words being typed up under the sticky toolbar.
+		await page.size(900, 520);
+		await open('<p>Start here</p><p><img src="/media/none.png" alt="" width="420" height="900"></p><p>Bottom</p>');
+		await page.eval("scrollTo(0, 0); ed.focus(); (() => { const p = ed.querySelector('p'); const r = document.createRange(); r.setStart(p.firstChild, p.firstChild.length); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()");
+		const beforeWrap = await page.eval("({ scrollY: Math.round(scrollY), caretTop: Math.round(getSelection().getRangeAt(0).getBoundingClientRect().top), barBottom: Math.round(document.querySelector('.toolbar').getBoundingClientRect().bottom) })");
+		await type(' ' + 'more words '.repeat(14));
+		const afterWrap = await page.eval(`(() => {
+			const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+			const bar = document.querySelector('.toolbar').getBoundingClientRect();
+			return { scrollY: Math.round(scrollY), caretTop: Math.round(rect.top), caretBottom: Math.round(rect.bottom), toolbarBottom: Math.round(bar.bottom), viewport: innerHeight, wrapped: ed.querySelector('p').getBoundingClientRect().height > 30 };
+		})()`);
+		check('typing a line above a picture wraps without scrolling the line under the toolbar', afterWrap.wrapped && afterWrap.scrollY === beforeWrap.scrollY && afterWrap.caretTop >= afterWrap.toolbarBottom - 1 && afterWrap.caretBottom <= afterWrap.viewport + 1, JSON.stringify({ beforeWrap, afterWrap }));
+
 		// ---- how it looks
 		const sample = '<h2>Weekend plan</h2><p>Book the cabin at https://example.com/cabin and <span style="color: rgb(224, 62, 62)">pay by Friday</span>. <span style="background-color: rgb(255, 221, 87)">Bring the projector</span>, <b>two blankets</b> and <code>hdmi</code>.</p><ul class="checks"><li class="done">Snacks</li><li>Download the films</li><li>Charge the speaker</li></ul><table><tbody><tr><td><b>Night</b></td><td><b>Film</b></td></tr><tr><td>Friday</td><td>Heat</td></tr></tbody></table><blockquote>Checkout is at eleven</blockquote>';
 		for (const theme of ['dark', 'light', 'sepia']) {

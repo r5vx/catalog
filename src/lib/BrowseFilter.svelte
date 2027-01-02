@@ -16,8 +16,13 @@
 	</button>
 	{#if open}
 		<div class="browse-filter-panel" role="dialog" aria-label="Filter">
-			{@render children()}
-			{#if count}<button type="button" class="browse-filter-clear" onclick={clear}>Clear all</button>{/if}
+			<div class="browse-filter-scroll">
+				{@render children()}
+			</div>
+			<div class="browse-filter-foot">
+				{#if count}<button type="button" class="browse-filter-clear" onclick={clear}>Clear all</button>{/if}
+				<button type="button" class="browse-filter-done" onclick={() => (open = false)}>Done</button>
+			</div>
 		</div>
 		<!-- (After the panel so dropdownKeys still finds the panel next to its button.) -->
 		<button type="button" class="browse-filter-backdrop" aria-label="Close" tabindex="-1" onclick={() => (open = false)}></button>
@@ -34,38 +39,77 @@
 
 	.browse-filter-panel {
 		position: absolute;
-		top: calc(100% + 6px);
+		top: calc(100% + 8px);
 		inset-inline-start: 0;
 		z-index: 20;
-		width: 390px;
+		width: 480px;
 		max-width: calc(100vw - 32px);
-		max-height: min(76vh, 600px);
-		overflow-y: auto;
-		scrollbar-width: thin;
-		scrollbar-color: var(--rule-firm) transparent;
+		max-height: min(760px, calc(100vh - 380px));
 		background: var(--surface);
 		border: 1px solid var(--rule-firm);
-		border-radius: var(--radius);
-		box-shadow: var(--shadow);
-		padding: 12px;
+		border-radius: 16px;
+		box-shadow: 0 18px 50px rgb(0 0 0 / 35%), var(--shadow);
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		overflow: hidden;
 	}
-	.browse-filter-panel::-webkit-scrollbar { width: 6px; }
-	.browse-filter-panel::-webkit-scrollbar-track { background: transparent; }
-	.browse-filter-panel::-webkit-scrollbar-thumb { background: var(--rule-firm); border-radius: 999px; }
+	.browse-filter-scroll {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 16px 18px 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		scrollbar-width: thin;
+		scrollbar-color: var(--rule-firm) transparent;
+	}
+	.browse-filter-scroll::-webkit-scrollbar { width: 7px; }
+	.browse-filter-scroll::-webkit-scrollbar-track { background: transparent; }
+	.browse-filter-scroll::-webkit-scrollbar-thumb { background: var(--rule-firm); border-radius: 999px; }
 
+	.browse-filter-foot {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 10px 18px;
+		border-top: 1px solid var(--rule);
+		background: color-mix(in srgb, var(--surface) 92%, var(--sunk));
+	}
 	.browse-filter-clear {
 		background: none;
 		border: none;
-		border-top: 1px solid var(--rule);
-		padding: 8px 0 0;
+		padding: 6px 2px;
 		color: var(--accent);
-font-size: var(--text-sm);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 600;
 		text-align: start;
 		cursor: pointer;
 	}
+	.browse-filter-clear:hover {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	.browse-filter-done {
+		margin-inline-start: auto;
+		padding: 7px 18px;
+		border-radius: 999px;
+		border: 1px solid var(--rule-firm);
+		background: var(--sunk);
+		color: var(--ink);
+		font: inherit;
+		font-size: var(--text-sm);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.browse-filter-done:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
 	@media (max-width: 560px) {
 		.browse-filter-wrap {
 			position: static;
@@ -81,15 +125,21 @@ font-size: var(--text-sm);
 		}
 		.browse-filter-panel {
 			position: fixed;
-			left: 12px;
-			right: 12px;
+			left: 10px;
+			right: 10px;
 			top: auto;
-			bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+			bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 			z-index: 81;
 			width: auto;
 			max-width: none;
-			max-height: min(76dvh, calc(100dvh - 24px));
-			border-radius: 16px;
+			max-height: min(84dvh, calc(100dvh - 20px));
+			border-radius: 18px;
+		}
+		.browse-filter-scroll {
+			padding: 16px 14px 12px;
+		}
+		.browse-filter-foot {
+			padding: 10px 14px;
 		}
 	}
 </style>

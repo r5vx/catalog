@@ -351,5 +351,65 @@ function namesIn(bytes) {
 	assert.deepEqual(asked.at(-1).searchParams.getAll('status[]'), ['completed']);
 }
 
+/* ---- MangaDex demographics, tag aliases and caching (owner: Josei then Clear all) ---- */
+{
+	const calls = [];
+	let failCovers = true;
+	const mangaRow = {
+		id: '11111111-1111-1111-1111-111111111111',
+		attributes: { title: { en: 'Josei Story' }, altTitles: [], description: {}, originalLanguage: 'ja', contentRating: 'safe', year: 2024, tags: [] },
+		relationships: [{ type: 'cover_art', attributes: { fileName: 'latest.jpg' } }]
+	};
+	globalThis.fetch = async (address) => {
+		const url = new URL(address);
+		calls.push(url);
+		if (url.pathname === '/manga/tag') {
+			return Response.json({ data: [
+				{ id: 't-action', attributes: { name: { en: 'Action' } } },
+				{ id: 't-vr', attributes: { name: { en: 'Virtual Reality' } } },
+				{ id: 't-cook', attributes: { name: { en: 'Cooking' } } }
+			] });
+		}
+		if (url.pathname === '/cover') {
+			if (failCovers) return new Response('', { status: 503 });
+			return Response.json({ data: [] });
+		}
+		if (url.pathname === '/manga') return Response.json({ data: [mangaRow], total: 1 });
+		return Response.json({ data: [], total: 0 });
+	};
+	const { mangaDexBrowsePage } = loadTs('src/lib/server/mangaDexBrowse.ts', { '$lib/manga': manga });
+	const browse = (more) => mangaDexBrowsePage({ query: '', genre: '', genres: [], excludeGenres: [], tags: [], excludeTags: [], kind: '', status: '', yearFrom: 0, yearTo: 0, sort: '', page: 1, adult: false, ...more });
+	const mangaCall = () => calls.filter((u) => u.pathname === '/manga').at(-1);
+	const josei = await browse({ tags: ['Josei'] });
+	assert.ok(josei && josei.results.length === 1, 'Josei is answered by MangaDex, not AniList');
+	assert.deepEqual(mangaCall().searchParams.getAll('publicationDemographic[]'), ['josei']);
+	for (const [name, expected] of [['Shounen', 'shounen'], ['Shoujo', 'shoujo'], ['Seinen', 'seinen']]) {
+		calls.length = 0;
+		assert.ok(await browse({ tags: [name] }), name);
+		assert.deepEqual(mangaCall().searchParams.getAll('publicationDemographic[]'), [expected], name);
+	}
+	assert.equal(await browse({ excludeTags: ['Josei'] }), null, 'excluding a demographic is still AniList’s');
+	calls.length = 0;
+	assert.ok(await browse({ tags: ['Josei', 'Shounen'] }));
+	assert.deepEqual(mangaCall().searchParams.getAll('publicationDemographic[]'), ['josei', 'shounen']);
+	calls.length = 0;
+	assert.ok(await browse({ tags: ['Virtual World'] }));
+	assert.deepEqual(mangaCall().searchParams.getAll('includedTags[]'), ['t-vr'], 'Virtual World maps to MangaDex Virtual Reality');
+	assert.ok(await browse({ tags: ['Food'] }));
+	assert.deepEqual(mangaCall().searchParams.getAll('includedTags[]'), ['t-cook'], 'Food maps to MangaDex Cooking');
+	// Volume 1 cover API failing: the page still shows (default cover) and is cached briefly,
+	// so asking again doesn’t hit the network or wait for covers again.
+	failCovers = true;
+	calls.length = 0;
+	const first = await browse({ tags: ['Action'] });
+	assert.ok(first?.results.length);
+	assert.ok(calls.some((u) => u.pathname === '/cover'), 'tried Volume 1 covers');
+	assert.equal(first.results[0].posterUrl, '/api/manga/cover?id=11111111-1111-1111-1111-111111111111&file=latest.jpg&size=256', 'falls back to MangaDex’s own cover');
+	const before = calls.length;
+	const again = await browse({ tags: ['Action'] });
+	assert.equal(calls.length, before, 'the page with incomplete covers is still cached');
+	assert.equal(again.results[0].key, first.results[0].key);
+}
+
 console.log('manga: what AniList is asked, Continue reading, downloads and Browse all as they should be');
 process.exit();

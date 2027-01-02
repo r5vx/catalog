@@ -20,10 +20,10 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	import { p, pRandom } from '$lib/altText';
 	import { nativeCopy, automaticEpisodeBudget, episodeChecks, matchesEpisodeCheck, episodeFailure, mayDownload, mergeLateEpisodes, ordinaryCopies, resolveCopies } from '$lib/sourceFallback';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { animeInEnglish, bothLanguages, bytesOf, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, showsCuts, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isHevcName, isImaxCopy, matchesAudio, movieCopyKey as copyKey, pickFile, playableHere } from '$lib/watch';
+	import { animeInEnglish, bothLanguages, bytesOf, canPlayHevc, changedMovieCut, cutOf, movieCopyLabel, movieWarning, sameMovieCut, savedMovieCut, showsCuts, hasImaxLabel, inCatalogsWindow, isCinemaRecording, isFourK, isHdr, isHevcName, isImaxCopy, matchesAudio, movieCopyKey as copyKey, pickFile, playableHere } from '$lib/watch';
 	import { streamInfoText } from '$lib/streamInfo';
 	import { audioWanted, bestCopy, inWantedAudio, isSharpest, ownLanguage, siteOf, speaks, toMeasure, WEAK_MBPS, type Choosing, type LastCopy } from '$lib/copyChoice';
-	import { cappedStartLevel } from '$lib/hlsStart';
+	import { cappedStartLevel, chooseStartLevel, clearAudioLevel, isDolbyAudioLevel, isHevcLevel, levelBelow as hlsLevelBelow, menuLevels, otherAudioLevel, playableLevelIndices, type LevelChoice } from '$lib/hlsStart';
 	import { isTv, tvPlayer } from '$lib/tv';
 	import { playerPrefs } from '$lib/playerPrefs';
 	import { askOnce, A_WHILE } from '$lib/askOnce';
@@ -587,6 +587,43 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 
 	/** Playing a 4K Showbox file because 1080p was wanted (not because the 4K copy was picked by hand). */
 	const fourKStandIn = (file: FileOption | null) => !!file && !file.source && isFourK(file) && preferredQuality === '1080p';
+
+	/**
+	 * True when someone picked a Resolution row by hand: don't auto-lower under them.
+	 * (No navigator.connection.downlink gate on auto-starting 4K HEVC: Electron reports ~1.55 Mbps
+	 * on a fast line, which left Doomsday on its low-quality 1080p H.264 level. guardHevcStart and
+	 * noteSlowStop lower it if the line really can't keep up.)
+	 */
+	let levelPickedByHand = false;
+
+	/**
+	 * A 4K HEVC start that hasn't begun playing by the time this fires gets switched to the
+	 * best H.264 level instead of leaving the loading spinner up forever (Doomsday on a line
+	 * that can't carry the 9 Mbps 4K segments in time).
+	 */
+	let hevcStartTimer: ReturnType<typeof setTimeout> | undefined;
+	function clearHevcStartGuard() {
+		if (hevcStartTimer) {
+			clearTimeout(hevcStartTimer);
+			hevcStartTimer = undefined;
+		}
+	}
+	function guardHevcStart(hls: Hls, chosen: number) {
+		clearHevcStartGuard();
+		if (!isHevcLevel(hls.levels[chosen])) return;
+		hevcStartTimer = setTimeout(() => {
+			hevcStartTimer = undefined;
+			if (hlsInstance !== hls || !videoEl || videoEl.currentTime >= 0.2 || userPaused) return;
+			const h264 = playableLevels.filter((i) => !isHevcLevel(hls.levels[i]));
+			if (!h264.length) return;
+			const safe = clearAudioLevel(hls.levels, h264, chooseStartLevel(hls.levels, h264, preferredQuality === '4K' ? '1080p' : preferredQuality));
+			if (safe === chosen || !playableLevels.includes(safe)) return;
+			notePlayerEvent(`4K HEVC level ${chosen} did not start; switching to level ${safe}`);
+			hls.loadLevel = safe;
+			setHlsLevel(safe);
+			showQualityToast('Switching quality…', 3000);
+		}, 18_000);
+	}
 
 	/** A 1080p level: 1920 wide or 1080 tall (wide films are 1920×800, IMAX ones 2050×1080), not 4K. */
 	const is1080Level = (l: { width?: number; height?: number }) =>
@@ -1589,12 +1626,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	let activeChoice = $state.raw<FileOption | null>(null);
 	const activeFileFid = $derived(activeChoice?.fid ?? 0);
 	let preferredQuality = $state(playerPrefs.quality);
-	let sidebarOpen = $state(true);
-	/** A phone held upright: don't open the episode list over the video by default. */
-	const smallTouch = () =>
-		typeof window !== 'undefined' &&
-		(window.matchMedia('(max-width: 720px)').matches ||
-			(window.matchMedia('(pointer: coarse)').matches && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)));
+	/** The episodes sidebar starts hidden after Watch: the Episodes button opens it. */
+	let sidebarOpen = $state(false);
 
 	/**
 	 * An Android phone turns sideways while a video plays, then gives the screen back. In a browser's tab it may only
@@ -1608,29 +1641,9 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		return () => unlockWatchOrientation();
 	});
 
-	/* Shows whose episode list you closed: it stays closed next time you open them. */
-	const EPISODES_HIDDEN = 'catalog:episodesHidden';
-
-	function episodesHiddenFor(): Set<string> {
-		try {
-			return new Set(JSON.parse(localStorage.getItem(EPISODES_HIDDEN) ?? '[]'));
-		} catch {
-			return new Set();
-		}
-	}
-
 	function toggleEpisodes() {
 		sidebarOpen = !sidebarOpen;
 		if (sidebarOpen) castOpen = false;
-		const show = bareTitle();
-		if (!show) return;
-		const hidden = episodesHiddenFor();
-		if (sidebarOpen) hidden.delete(show);
-		else hidden.add(show);
-		try {
-			// Newest last; a few hundred shows is plenty.
-			localStorage.setItem(EPISODES_HIDDEN, JSON.stringify([...hidden].slice(-300)));
-		} catch {}
 	}
 	let loadingEpisode = $state(false);
 	let changingQuality = $state(false);
@@ -3087,6 +3100,8 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	type NativeAudioTrack = { language: string; label: string; enabled: boolean };
 	let hlsActiveAudio = $state(-1);
 	let hlsLevels = $state<{ index: number; height: number; width: number; bitrate: number }[]>([]);
+	/** The rows in the Resolution menu: playable heights only, one each, clear audio. */
+	let resolutionChoices = $state<LevelChoice[]>([]);
 	let hlsActiveLevel = $state(-1);
 	let videoResolution = $state('');
 
@@ -3538,6 +3553,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 			if (to !== null) seekTo(to);
 		}, JUMP_SETTLE_MS);
 	}
+	onDestroy(() => clearHevcStartGuard());
 	onDestroy(() => clearTimeout(jumpTimer));
 
 	/** An intro or recap lands on its last second (owner: Skip Intro cut into the start of Dungeon Meshi's story). */
@@ -4287,10 +4303,9 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		hls.config.minAutoBitrate = hls.levels[level]?.maxBitrate ?? 0;
 	}
 
-	/** The next playable quality below `level`, or −1. */
+	/** The next playable quality below `level`, or -1. (By picture size/bitrate: 4K can be listed first.) */
 	function levelBelow(level: number): number {
-		const lower = playableLevels.filter((i) => i < level);
-		return lower.length ? lower[lower.length - 1] : -1;
+		return hlsInstance ? hlsLevelBelow(hlsInstance.levels, playableLevels, level) : -1;
 	}
 
 	/*
@@ -4349,7 +4364,15 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		slowStops.push(now);
 		if (slowStops.length < 3) return;
 		slowStops = [];
-		const lower = hlsInstance ? levelBelow(hlsInstance.loadLevel) : -1;
+		const at = hlsInstance ? (hlsInstance.loadLevel >= 0 ? hlsInstance.loadLevel : hlsInstance.currentLevel) : -1;
+		const lower = at >= 0 ? levelBelow(at) : -1;
+		// Auto-started 4K HEVC that keeps stopping: lower to clear-audio H.264 by itself rather than
+		// sit buffering (a hand-picked 4K row still offers the choice instead).
+		if (lower >= 0 && hlsInstance && at >= 0 && isHevcLevel(hlsInstance.levels[at]) && !levelPickedByHand) {
+			setHlsLevel(clearAudioLevel(hlsInstance.levels, playableLevels, lower));
+			showQualityToast('Switching quality…', 3000);
+			return;
+		}
 		const freshLink = Boolean(activeFile?.fid && shareOf(activeFile));
 		const other = otherSource();
 		if (lower < 0 && !freshLink && !other) return;
@@ -4581,6 +4604,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 	const PLAYER_WARNINGS: Record<string, string> = {
 		bufferAppendNoProgress: "a piece wouldn't go in (damaged or starts late in this copy)",
 		bufferAppendError: "a piece wouldn't go in",
+		bufferAddCodecError: "this copy's picture or sound format can't be decoded here",
 		bufferStalledError: 'the picture stalled',
 		bufferNudgeOnStall: 'nudged past a stall',
 		bufferSeekOverHole: 'skipped a hole in the video',
@@ -4878,7 +4902,7 @@ import { lockWatchLandscape, unlockWatchOrientation } from '$lib/phoneApp';
 		slowOffer = null;
 		if (!offer) return;
 		if (choice === 'fresh') refreshStream();
-		else if (choice === 'lower' && offer.lower >= 0) setHlsLevel(offer.lower);
+		else if (choice === 'lower' && offer.lower >= 0) setHlsLevel(hlsInstance ? clearAudioLevel(hlsInstance.levels, playableLevels, offer.lower) : offer.lower);
 		else if (choice === 'other' && offer.other) changeToFile(offer.other);
 		else slowOfferDeclined = true;
 	}
@@ -9656,6 +9680,7 @@ async function togglePiP() {
 		}
 		dashAudioTracks = [];
 		hlsLevels = [];
+		resolutionChoices = [];
 		hlsActiveLevel = -1;
 		videoResolution = '';
 
@@ -9874,25 +9899,35 @@ async function togglePiP() {
 					hlsActiveLevel = hls.currentLevel;
 					playableLevels = hls.levels.map((_, i) => i);
 				} else if (hls.levels.length > 1) {
-					const isH264 = (i: number) => /avc[13]/.test(hls.levels[i].codecSet || hls.levels[i].videoCodec || '');
-					playableLevels = hls.levels.map((_, i) => i).filter(isH264);
+					// (HEVC 4K levels are playable on devices that decode HEVC; elsewhere keep to H.264.)
+					const canHevc = canPlayHevc();
+					playableLevels = playableLevelIndices(hls.levels, canHevc);
 					if (!playableLevels.length) playableLevels = hls.levels.map((_, i) => i);
-					// (Its 1080p in H.264: one only in HEVC, or none at all, sends it to a plain 1080p file.)
-					const hd = standIn ? playableLevels.filter((i) => is1080Level(hls.levels[i])) : [];
+					// (Its 1080p in H.264, or its HEVC 4K where decodable: one with neither sends it to a plain 1080p file.)
+					const hd = standIn
+						? playableLevels.filter((i) => is1080Level(hls.levels[i]) || (canHevc && isHevcLevel(hls.levels[i]) && (hls.levels[i].height ?? 0) >= 1500))
+						: [];
 					if (standIn && !hd.length && untrack(() => leaveFourK(heights))) return;
 					// The mini player: the big player's quality (`height`), when this copy has it.
 					const bigHeight = miniMode ? Number(startParams.get('height')) : 0;
 					const same = bigHeight ? playableLevels.filter((i) => hls.levels[i].height === bigHeight) : [];
-					const best = same.length ? same[same.length - 1] : hd.length ? hd[hd.length - 1] : cappedStartLevel(hls.levels, playableLevels, preferredQuality);
+					const picked = same.length
+						? same[same.length - 1]
+						: chooseStartLevel(hls.levels, playableLevels, preferredQuality, { standIn, canHevc });
+					levelPickedByHand = false;
+					// Showbox lists each quality twice (AAC and Dolby E-AC-3); start on the AAC one, which every build decodes.
+					const best = clearAudioLevel(hls.levels, playableLevels, picked);
 					// Chosen before loading starts: no first piece in another quality to throw away.
 					hls.startLevel = best;
 					holdLevel(hls, best);
 					hls.loadLevel = best;
 					hlsActiveLevel = best;
+					untrack(() => guardHevcStart(hls, best));
 				} else {
 					playableLevels = [];
 					hlsActiveLevel = 0;
 				}
+				resolutionChoices = menuLevels(hls.levels, playableLevels);
 				untrack(() => noteCopyAudio(loadingCopy, hls.audioTracks.length ? hls.audioTracks : hls.allAudioTracks));
 				if (untrack(() => showboxHeldBack(hls.levels.map((l) => l.height)))) return;
 				// A copy in none of the languages wanted (once the title's own is known): another copy.
@@ -10017,14 +10052,35 @@ async function togglePiP() {
 					mediaRecoveredAt = now;
 					const tries = decoderErrors.length;
 					notePlayerEvent(`picture decoder failed (${errDetail}), ${tries} in 2 minutes`);
-					// A level hls.js shouldn't have picked (no H.264 codec said): the playable one instead.
+					// A level hls.js shouldn't have picked (no H.264 codec said), or a 4K HEVC level this
+					// device can't decode smoothly: the safe playable one instead.
 					const failedLevel = hls.loadLevel >= 0 ? hls.loadLevel : hls.currentLevel;
-					if (tries === 1 && failedLevel >= 0 && !playableLevels.includes(failedLevel) && playableLevels.length) {
-						const safe = cappedStartLevel(hls.levels, playableLevels, preferredQuality);
+					const failedHevc = failedLevel >= 0 && isHevcLevel(hls.levels[failedLevel]);
+					if (tries === 1 && failedLevel >= 0 && (!playableLevels.includes(failedLevel) || failedHevc) && playableLevels.length) {
+						const safePool = failedHevc ? playableLevels.filter((i) => !isHevcLevel(hls.levels[i])) : playableLevels;
+						const pool = safePool.length ? safePool : playableLevels;
+						const safe = clearAudioLevel(hls.levels, pool, chooseStartLevel(hls.levels, pool, preferredQuality));
 						if (safe !== failedLevel) {
 							notePlayerEvent(`level ${failedLevel} can't be decoded here: playing level ${safe}`);
 							setHlsLevel(safe);
 							reloadingByItself(diag('changed to a playable picture level after an error'), videoEl?.currentTime ?? 0);
+							hls.recoverMediaError();
+							return;
+						}
+					}
+					// Report #405: the Dolby (E-AC-3) sound level's decoder couldn't be opened (`bufferAddCodecError`).
+					// Switch to the same quality in another sound format on this copy before giving up on it.
+					const audioTrouble = (data as { sourceBufferName?: string }).sourceBufferName === 'audio' ||
+						/(^|[^a-z0-9])(ec-?3|eac-?3|ac-?3)([^a-z0-9]|$)/i.test(String((data as { mimeType?: string }).mimeType ?? '')) ||
+						(failedLevel >= 0 && isDolbyAudioLevel(hls.levels[failedLevel]));
+					if (tries === 1 && audioTrouble && failedLevel >= 0 && hls.levels.length > 1) {
+						const allLevels = hls.levels.map((_, i) => i);
+						const playable = playableLevels.length ? playableLevels : allLevels;
+						const safe = otherAudioLevel(hls.levels, playable, failedLevel);
+						if (safe >= 0 && safe !== failedLevel) {
+							notePlayerEvent(`sound format on level ${failedLevel} can't be decoded here: playing level ${safe}`);
+							setHlsLevel(safe);
+							reloadingByItself(diag('changed to another sound format after an error'), videoEl?.currentTime ?? 0);
 							hls.recoverMediaError();
 							return;
 						}
@@ -10678,8 +10734,8 @@ async function togglePiP() {
 			resolvedTmdbId = data.tmdbId ?? 0;
 			playedSeconds = 0;
 			playedFrom = -1;
-			// On the TV the picture gets the whole screen; the Episodes button opens the list.
-			sidebarOpen = !tvMode && !smallTouch() && !episodesHiddenFor().has(data.title);
+			// The episodes sidebar stays closed after Watch until the Episodes button opens it.
+			sidebarOpen = false;
 			shareKey = data.shareKey;
 			mainShareKey = data.shareKey;
 			libraryEntryId = data.libraryEntry?.id ?? null;
@@ -11796,8 +11852,6 @@ async function togglePiP() {
 			<div class="video-area">
 				{#if qualityToast}
 						<div style:top={toastTop} class="quality-toast">{qualityToast}</div>
-					{:else if cameraWarning && showControls && !miniMode}
-						<div style:top={toastTop} class="quality-toast" role="status">{cameraWarning}</div>
 					{:else if timingNoteShows}
 						<div style:top={toastTop} class="quality-toast timing-note">Timing subtitles to the video…</div>
 					{:else if timingLive && subtitlesOn}
@@ -11960,10 +12014,6 @@ async function togglePiP() {
 									title="Subtitles and audio (c: subtitles on or off)"
 								>
 									<Icon name="captions" size={22} />
-								</button>
-
-								<button class="ctrl-btn feedback-ctrl-btn" onclick={openFeedback} title="Send feedback" aria-label="Send feedback">
-									<Icon name="message-square" size={22} />
 								</button>
 
 								<button
@@ -12345,13 +12395,13 @@ async function togglePiP() {
 								{/if}
 								<hr class="popup-divider" />
 							{/if}
-							{#if hlsLevels.length > 1}
+							{#if resolutionChoices.length > 1}
 								<p class="popup-label">Resolution <span class="popup-hint" title="On a slow connection, a higher quality may stop to load">?</span></p>
-								{#each [...hlsLevels].sort((a, b) => b.height - a.height) as lvl (lvl.index)}
+								{#each resolutionChoices as lvl (lvl.index)}
 									<button
 										class="popup-item"
 										class:active={hlsActiveLevel === lvl.index}
-										onclick={() => { setHlsLevel(lvl.index); showSettings = false; }}
+										onclick={() => { levelPickedByHand = true; setHlsLevel(lvl.index); showSettings = false; }}
 									>
 										{#if hlsActiveLevel === lvl.index}<span class="popup-check"><Icon name="check" size={14} /></span>{/if}
 										{qualityName(lvl.height, lvl.width)}
@@ -12362,18 +12412,6 @@ async function togglePiP() {
 								<!-- Only one to play: said the way the choices are (it read as if the copy had none). -->
 								<p class="popup-label">Resolution</p>
 								<p class="popup-item active"><span class="popup-check"><Icon name="check" size={14} /></span>{qualityName(videoEl?.videoHeight ?? 0, videoEl?.videoWidth)}<span class="popup-sub">{videoResolution}</span></p>
-							{/if}
-							{#if shownDebugInfo}
-								<hr class="popup-divider" />
-								<p class="popup-label">Stream info
-									<button type="button" class="copy-debug-btn" onclick={() => infoCopier.copy(shownDebugInfo)}>{infoCopier.done ? 'Copied' : 'Copy'}</button>
-								</p>
-								<p class="popup-item popup-info file-name-info" data-no-translate>{shownDebugInfo}</p>
-							{/if}
-							{#if activeFile}
-								<hr class="popup-divider" />
-								<p class="popup-label">File</p>
-								<p class="popup-item popup-info file-name-info">{#each parseFileTokens(activeFile.name) as tok}{#if tok.tip}<span class="file-token" data-tip={tok.tip}>{tok.text}</span>{:else}{tok.text}{/if}{/each} ({activeFile.size ? `${activeFile.size} · ` : ''}{activeFile.source ?? 'Showbox'})</p>
 							{/if}
 							<hr class="popup-divider" />
 							<button class="popup-item" onclick={toggleStats}>Playback stats: {showStats ? 'On' : 'Off'}</button>
@@ -12437,6 +12475,20 @@ async function togglePiP() {
 								Wrong one?
 								<span class="popup-sub">Go back to search results</span>
 							</button>
+							{#if shownDebugInfo || activeFile}
+								<hr class="popup-divider" />
+								<p class="popup-label">Stream info
+									{#if shownDebugInfo}
+										<button type="button" class="copy-debug-btn" onclick={() => infoCopier.copy(shownDebugInfo)}>{infoCopier.done ? 'Copied' : 'Copy'}</button>
+									{/if}
+								</p>
+								{#if shownDebugInfo}
+									<p class="popup-item popup-info file-name-info" data-no-translate>{shownDebugInfo}</p>
+								{/if}
+								{#if activeFile}
+									<p class="popup-item popup-info file-name-info">{#each parseFileTokens(activeFile.name) as tok}{#if tok.tip}<span class="file-token" data-tip={tok.tip}>{tok.text}</span>{:else}{tok.text}{/if}{/each} ({activeFile.size ? `${activeFile.size} · ` : ''}{activeFile.source ?? 'Showbox'})</p>
+								{/if}
+							{/if}
 						</div>
 					{/if}
 
@@ -13378,7 +13430,6 @@ async function togglePiP() {
 		/* The time gets a line of its own above the buttons (the spacer breaks the line): beside them, the last ones
 		   (picture in picture, full screen) were past the screen's edge on a phone. */
 		.player-page:not(.mini) .controls { padding: 40px 8px 12px; }
-		.player-page:not(.mini) .feedback-ctrl-btn { display: none; }
 		.player-page:not(.mini) .ctrl-row { flex-wrap: wrap; justify-content: space-between; gap: 0; }
 		.player-page:not(.mini) .ctrl-row :is(.time-display, .go-live) { order: -2; }
 		.player-page:not(.mini) .ctrl-spacer { order: -1; flex: 0 0 100%; }

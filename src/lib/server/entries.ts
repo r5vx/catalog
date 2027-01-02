@@ -69,7 +69,7 @@ export function createFromResult(result: SearchResult, overrides: Overrides = {}
 		soon(async () => {
 			const details = await fetchDetails(result.source, result.sourceId);
 			if (!details.title) return false;
-			setTags(id, details.tags);
+			setTags(id, details.tags, result.source === 'tmdb');
 			setCast(id, details.cast);
 			// Runtime only comes back from the detail endpoint, never search.
 			saveFacts(id, {
@@ -82,6 +82,13 @@ export function createFromResult(result: SearchResult, overrides: Overrides = {}
 		});
 		// Its other names, so searching finds it by either ("Dungeon Meshi").
 		soon(() => fillOtherNames(id));
+		// A TMDB anime gets AniList's descriptive tags too, as soon as its other names are in.
+		if (result.source === 'tmdb' && result.categorySlug === 'anime') {
+			soon(async () => {
+				const { fillAnimeTags } = await import('./backfill');
+				await fillAnimeTags();
+			});
+		}
 	}
 
 	return id;

@@ -36,6 +36,8 @@ const TAG_ALIASES: Record<string, string> = {
 	'demon': 'demons',
 	'monster': 'monsters',
 	'webtoon': 'long strip',
+	'virtual world': ['virtual', 'reality'].join(' '),
+	'food': 'cooking',
 	'full color': 'full color',
 	'4-koma': '4-koma',
 	'anthology': 'anthology',
@@ -48,6 +50,20 @@ const TAG_ALIASES: Record<string, string> = {
 	'magical girl': 'magical girls',
 	'mahou shoujo': 'magical girls',
 	'sci-fi': 'sci-fi'
+};
+
+/**
+ * AniList calls the four publication demographics genres/tags; MangaDex has no tag for them and
+ * uses `publicationDemographic[]` instead. (Josei used to fall back to AniList on every click,
+ * which took seconds and made Browse feel stuck.)
+ */
+const DEMOGRAPHIC_NAMES: Record<string, string> = {
+	shounen: 'shounen',
+	shonen: 'shounen',
+	shoujo: 'shoujo',
+	shojo: 'shoujo',
+	seinen: 'seinen',
+	josei: 'josei'
 };
 
 const LANG_TO_KIND: Record<string, string> = {
@@ -95,7 +111,7 @@ function resolveTagId(name: string, byName: Map<string, string>): string | null 
 	const key = name.trim().toLowerCase();
 	if (byName.has(key)) return byName.get(key)!;
 	const aliased = TAG_ALIASES[key];
-	if (aliased && byName.has(aliased)) return byName.get(aliased)!;
+	if (aliased && byName.has(aliased.toLowerCase())) return byName.get(aliased.toLowerCase())!;
 	return null;
 }
 
@@ -121,13 +137,35 @@ function cleanDescription(desc?: Record<string, string>): string | undefined {
 	return stripped ? stripped.slice(0, 260) : undefined;
 }
 
-const pageCache = new Map<string, { at: number; value: { results: MangaBrowseCard[]; next: boolean; page: number } }>();
+const pageCache = new Map<string, { at: number; ttl?: number; value: { results: MangaBrowseCard[]; next: boolean; page: number } }>();
 /** One request per page at a time: the page and its background prefetch share the same work. */
 const pagePending = new Map<string, Promise<{ results: MangaBrowseCard[]; next: boolean; page: number } | null>>();
+const PAGE_TTL = 15 * 60_000;
+/** A page shown before its Volume 1 covers arrived: kept briefly so asking again is instant. */
+const INCOMPLETE_COVER_TTL = 2 * 60_000;
+/** How long a page waits for nicer Volume 1 covers before falling back to MangaDex's own. */
+const COVER_WAIT_MS = 1800;
 const vol1CoverCache = new Map<string, { at: number; file: string | null; ttl?: number }>();
 const VOL1_TTL = 6 * 60 * 60_000;
 /** A real answer with no Volume 1 cover is tried again sooner than a found one is refreshed. */
 const VOL1_MISS_TTL = 15 * 60_000;
+
+/** Volume 1 covers, but the page never waits long: a slow cover API gets the default covers instead. */
+async function vol1CoversWithin(
+	rows: { id: string; attributes: { originalLanguage?: string } }[]
+): Promise<{ covers: Map<string, string>; complete: boolean }> {
+	const work = resolveVol1Covers(rows).catch(() => ({ covers: new Map<string, string>(), complete: false }));
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timed = new Promise<{ covers: Map<string, string>; complete: boolean }>((resolve) => {
+		timer = setTimeout(() => resolve({ covers: new Map(), complete: false }), COVER_WAIT_MS);
+		timer.unref?.();
+	});
+	try {
+		return await Promise.race([work, timed]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 /**
  * MangaDex's default `cover_art` relationship is the *latest* volume cover (e.g. Vol. 15 for Frieren),
@@ -242,15 +280,28 @@ export async function mangaDexBrowsePage(
 
 	const includeNames = [...new Set([genre, ...genres, ...tags].filter(Boolean))];
 	const excludeNames = [...new Set([...excludeGenres, ...excludeTags].filter(Boolean))];
+	const includedDemographics: string[] = [];
+	const includedTagNames: string[] = [];
+	for (const name of includeNames) {
+		const demo = DEMOGRAPHIC_NAMES[name.trim().toLowerCase()];
+		if (demo) includedDemographics.push(demo);
+		else includedTagNames.push(name);
+	}
+	const excludedTagNames: string[] = [];
+	for (const name of excludeNames) {
+		// MangaDex can't leave a demographic out (only list them): let AniList handle that filter.
+		if (DEMOGRAPHIC_NAMES[name.trim().toLowerCase()]) return null;
+		excludedTagNames.push(name);
+	}
 
 	let byName: Map<string, string> | null = null;
-	if (includeNames.length || excludeNames.length || kind === 'webtoon' || !adult) {
+	if (includedTagNames.length || excludedTagNames.length || kind === 'webtoon' || !adult) {
 		byName = await mangaDexTags();
 		if (!byName) return null;
 	}
 
 	const includedTagIds: string[] = [];
-	for (const name of includeNames) {
+	for (const name of includedTagNames) {
 		const id = resolveTagId(name, byName!);
 		if (!id) return null; // Unmapped AniList-specific tag → let AniList handle it accurately.
 		includedTagIds.push(id);
@@ -261,7 +312,7 @@ export async function mangaDexBrowsePage(
 	}
 
 	const excludedTagIds: string[] = [];
-	for (const name of excludeNames) {
+	for (const name of excludedTagNames) {
 		const id = resolveTagId(name, byName!);
 		if (!id) return null;
 		excludedTagIds.push(id);
@@ -304,6 +355,7 @@ export async function mangaDexBrowsePage(
 	if (status) params.append('status[]', STATUS_MAP[status]);
 	if (yearFrom && yearFrom === yearTo) params.set('year', String(yearFrom));
 
+	for (const demo of [...new Set(includedDemographics)]) params.append('publicationDemographic[]', demo);
 	for (const id of includedTagIds) params.append('includedTags[]', id);
 	for (const id of excludedTagIds) params.append('excludedTags[]', id);
 
@@ -340,7 +392,7 @@ export async function mangaDexBrowsePage(
 
 	const cacheKey = params.toString();
 	const cached = pageCache.get(cacheKey);
-	if (cached && Date.now() - cached.at < 15 * 60_000) return cached.value;
+	if (cached && Date.now() - cached.at < (cached.ttl ?? PAGE_TTL)) return cached.value;
 	const pending = pagePending.get(cacheKey);
 	if (pending) return pending;
 
@@ -372,7 +424,7 @@ export async function mangaDexBrowsePage(
 		if (!Array.isArray(rawRows)) return null;
 		const rows = adult ? rawRows : rawRows.filter((m) => !m.attributes.contentRating || m.attributes.contentRating === 'safe');
 
-		const { covers: vol1Covers, complete: coversComplete } = await resolveVol1Covers(rows);
+		const { covers: vol1Covers, complete: coversComplete } = await vol1CoversWithin(rows);
 
 		const results: MangaBrowseCard[] = rows.map((m) => {
 			const { display, canonical } = pickTitle(m.attributes);
@@ -410,12 +462,10 @@ export async function mangaDexBrowsePage(
 			next: rows.length >= PER_PAGE && offset + rows.length < Math.min(total, 5000) && page < 100,
 			page
 		};
-		// (Some Volume 1 covers didn't get an answer: don't keep this page with fallback covers for
-		// fifteen minutes; the next look asks for those covers again.)
-		if (coversComplete) {
-			if (pageCache.size >= 200) pageCache.delete(pageCache.keys().next().value!);
-			pageCache.set(cacheKey, { at: Date.now(), value });
-		}
+		// (Even when some Volume 1 covers didn't arrive in time, keep the page: a short TTL means
+		// the next visit asks again, instead of waiting for the cover API on every filter click.)
+		if (pageCache.size >= 200) pageCache.delete(pageCache.keys().next().value!);
+		pageCache.set(cacheKey, { at: Date.now(), ttl: coversComplete ? PAGE_TTL : INCOMPLETE_COVER_TTL, value });
 		// Silently prefetch the next page into pageCache so fast scrolling hits RAM in 0 ms.
 		if (value.next && !filters._prefetch && page < 20) {
 			void mangaDexBrowsePage({ ...filters, page: page + 1, _prefetch: true }).catch(() => {});

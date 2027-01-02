@@ -36,7 +36,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		const details = await fetchDetails(entry.source, entry.sourceId);
 
 		if (details.overview) saveOverview(entry.id, details.overview);
-		if (details.tags.length > 0) setTags(entry.id, details.tags);
+		if (details.tags.length > 0) setTags(entry.id, details.tags, entry.source === 'tmdb');
 		if (details.cast.length > 0) setCast(entry.id, details.cast);
 
 		saveFacts(entry.id, {

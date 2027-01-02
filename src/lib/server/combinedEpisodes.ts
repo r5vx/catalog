@@ -107,8 +107,8 @@ export type ListedEpisode = EpisodeInfo & {
 export type EpisodeList = { seasons: number[]; episodes: ListedEpisode[]; qualities: string[]; partial?: boolean; pendingSources?: string[] };
 
 export type TmdbSeason = { number: number; name: string; count: number; airDate: string | null };
-/** `anime`: Japanese animation, the shows other sources are asked about. */
-export type TmdbShow = { id: number; name: string; /** Its name in its own language (missing from answers kept before 4.16.1). */ original?: string; anime: boolean; poster: string | null; seasons: TmdbSeason[]; /** Its original language ("en", "ja"). */ language?: string };
+/** `anime`: Japanese or Chinese animation, the shows other sources are asked about. */
+export type TmdbShow = { id: number; name: string; /** Its name in its own language (missing from answers kept before 4.16.1). */ original?: string; anime: boolean; poster: string | null; seasons: TmdbSeason[]; /** Its original language ("en", "ja", "zh"). */ language?: string };
 /** Another Showbox entry for the same show, and the TMDB season its season 1 is. */
 type Companion = { title: string; shareKey: string; firstSeason: number };
 
@@ -129,8 +129,8 @@ function save(key: string, value: unknown): void {
 
 export async function tmdbShow(title: string, year: string, selectedId = 0): Promise<TmdbShow | null> {
 	({ title, year } = releaseParts(title, year));
-	const nameKey = `tmdb-show4|${normalizeTitle(title)}|${year}`;
-	const key = selectedId ? `tmdb-show-id|${selectedId}` : nameKey;
+	const nameKey = `tmdb-show5|${normalizeTitle(title)}|${year}`;
+	const key = selectedId ? `tmdb-show-id2|${selectedId}` : nameKey;
 	const known = saved<TmdbShow | null>(key, 3 * DAY) ?? saved<TmdbShow | null>(nameKey, 3 * DAY);
 	if (known?.seasons?.length && (selectedId ? known.id === selectedId : !expandedSeriesName(title, known.name))) return known;
 
@@ -160,8 +160,9 @@ export async function tmdbShow(title: string, year: string, selectedId = 0): Pro
 			id,
 			name: details.name ?? title,
 			original: details.original_name,
-			// TMDB's "Animation" genre is 16.
-			anime: details.original_language === 'ja' && (details.genres ?? []).some((g) => g.id === 16),
+			// TMDB's "Animation" genre is 16. Chinese animation (donghua, e.g. Scissor Seven) uses the same
+			// anime sources and specials as Japanese anime.
+			anime: (details.original_language === 'ja' || details.original_language === 'zh') && (details.genres ?? []).some((g) => g.id === 16),
 			language: details.original_language ?? '',
 			poster: details.poster_path ? `https://image.tmdb.org/t/p/w342${details.poster_path}` : null,
 			seasons: (details.seasons ?? []).map((s) => ({

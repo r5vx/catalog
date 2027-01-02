@@ -145,8 +145,9 @@
 	});
 	const sportsShown = $derived(SPORTS.filter((s) => (counts[s.key] && isMine(s.key)) || sport === s.key));
 
-	function pickSport(next: Sport | 'all') {
-		sport = next;
+	function pickSport(next: Sport | 'all', toggle = true) {
+		// Clicking the sport already picked takes the filter off again.
+		sport = toggle && next !== 'all' && sport === next ? 'all' : next;
 		replayGame = '';
 		league = '';
 		window.scrollTo({ top: 0 });
@@ -163,6 +164,7 @@
 	function pickSports(list: Sport[]) {
 		picking = false;
 		if (sport !== 'all' && list.length && !list.includes(sport)) sport = 'all';
+		if (replaySport !== 'all' && list.length && !list.includes(replaySport)) replaySport = 'all';
 		void live.pickSports(list);
 	}
 
@@ -231,7 +233,7 @@
 			label: `More ${sportInSentence(game.sport)}`,
 			run: () => {
 				tab = 'games';
-				pickSport(game.sport);
+				pickSport(game.sport, false);
 			}
 		}
 	];
@@ -257,10 +259,17 @@
 	let replayCounts = $state.raw<Record<string, number>>({});
 	let replayGames = $state.raw<Record<string, number>>({});
 	let replayGame = $state('');
+	/** Replays have a sport filter of their own: picking badminton there didn't filter the schedule too. */
+	let replaySport = $state<Sport | 'all'>('all');
+	function pickReplaySport(next: Sport | 'all') {
+		replaySport = next !== 'all' && replaySport === next ? 'all' : next;
+		replayGame = '';
+		window.scrollTo({ top: 0 });
+	}
 	const replayFilters = $derived(new URLSearchParams({
 		sports: searched ? '' : [...(live.picked ?? [])].join(','),
-		sport,
-		game: sport === 'esports' ? replayGame : '',
+		sport: replaySport,
+		game: replaySport === 'esports' ? replayGame : '',
 		q: searched
 	}).toString());
 
@@ -574,9 +583,9 @@
 		{/if}
 	{:else if tab === 'replays'}
 		<div class="sports" role="group" aria-label="Sport">
-			<button type="button" class="chip" class:on={sport === 'all'} onclick={() => pickSport('all')}>All</button>
-			{#each SPORTS.filter((s) => (isMine(s.key) && replayCounts[s.key]) || s.key === sport) as s (s.key)}
-				<button type="button" class="chip" class:on={sport === s.key} onclick={() => pickSport(s.key)}>
+			<button type="button" class="chip" class:on={replaySport === 'all'} onclick={() => pickReplaySport('all')}>All</button>
+			{#each SPORTS.filter((s) => (isMine(s.key) && replayCounts[s.key]) || s.key === replaySport) as s (s.key)}
+				<button type="button" class="chip" class:on={replaySport === s.key} onclick={() => pickReplaySport(s.key)}>
 					{s.label}<span class="count">{replayCounts[s.key] ?? 0}</span>
 				</button>
 			{/each}
@@ -585,7 +594,7 @@
 				Sports
 			</button>
 		</div>
-		{#if sport === 'esports'}
+		{#if replaySport === 'esports'}
 			<div class="sports" role="group" aria-label="Esports game">
 				<button type="button" class="chip" class:on={!replayGame} data-tv-item aria-pressed={!replayGame} onclick={() => (replayGame = '')}>All games</button>
 				{#each ESPORTS_GAMES.filter((game) => replayGames[game] || replayGame === game) as game (game)}

@@ -20,6 +20,17 @@ globalThis.fetch = async (input, options) => {
 			}], pageInfo: { hasNextPage: !second && !variables.search } };
 			return Response.json({ data: { Page: page, trending: page, popular: page, newest: page, manhwa: page } });
 		}
+		if (query.includes('media(type: ANIME') && (query.includes('tag_in') || query.includes('genre_in'))) {
+			const vars = JSON.parse(options?.body ?? '{}').variables ?? {};
+			const tags = Array.isArray(vars.tagIn) ? vars.tagIn : [];
+			const genres = Array.isArray(vars.genreIn) ? vars.genreIn : [];
+			const all = [
+				{ id: 901, title: { romaji: 'Isekai Fixture', english: 'Isekai Fixture' }, startDate: { year: 2024 }, episodes: 12, duration: 24, format: 'TV', popularity: 1000, averageScore: 80, coverImage: { large: '/fixture.jpg' }, description: 'An isekai fixture.', tags: ['Isekai', 'Time Skip'] },
+				{ id: 902, title: { romaji: 'Action Fixture', english: 'Action Fixture' }, startDate: { year: 2023 }, episodes: 24, duration: 24, format: 'TV', popularity: 900, averageScore: 78, coverImage: { large: '/fixture.jpg' }, description: 'An action fixture.', tags: ['Action'] }
+			];
+			const media = all.filter((m) => (!tags.length || tags.some((t) => m.tags.includes(t))) && (!genres.length || genres.some((g) => g === 'Action' ? m.id === 902 : false))).map(({ tags: _tags, ...rest }) => rest);
+			return Response.json({ data: { Page: { pageInfo: { hasNextPage: false }, media } } });
+		}
 		if (query.includes('recommendations(')) {
 			return Response.json({ data: { Media: {
 				id: Number(variables.id) || 21,

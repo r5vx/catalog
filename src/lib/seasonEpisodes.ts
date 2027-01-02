@@ -67,7 +67,12 @@ export async function playerSeason(list: PlayerList, wanted: number, base: Show 
 	]);
 	const offset = whole ? before : 0;
 	const out: SeasonEpisode[] = eps.map((e) => {
-		const theirs = tmdb.find((t) => t.episode === e.episode + offset && (!e.name || t.name === e.name));
+		// A regular episode's number is the same episode even when the anime site and TMDB name it
+		// differently (Scissor Seven's list showed grey boxes for every one: the names never matched).
+		// Specials keep matching by name: sites number their own specials differently after TMDB's.
+		const theirs = wanted === 0
+			? tmdb.find((t) => t.episode === e.episode + offset && (!e.name || t.name === e.name))
+			: tmdb.find((t) => t.episode === e.episode + offset);
 		return {
 			episode: e.episode,
 			name: e.name ?? names[e.episode] ?? `Episode ${e.episode}`,

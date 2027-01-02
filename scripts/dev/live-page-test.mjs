@@ -310,6 +310,21 @@ await offlineRun({
 			await page.eval("(() => { const box = document.querySelector('.live input[type=search]'); box.value = 'turkgucu'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
 			await until("document.querySelectorAll('.replays .replay').length === 1", 'the one replay');
 		});
+		await check('a sport picked in Replays stays off the schedule, and clicking it again takes it off', async () => {
+			await page.eval("(() => { const box = document.querySelector('.live input[type=search]'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
+			await until("document.querySelectorAll('.replays .replay').length > 10", 'all replays again', 20);
+			await press('.sports .chip', 'Soccer');
+			await until("document.querySelector('.sports .chip.on')?.innerText.trim().startsWith('Soccer')");
+			await wait(300);
+			await press('.tabs button', 'Schedule');
+			await until("[...document.querySelectorAll('.live section h2')].some((one) => one.textContent === 'Basketball')", 'the schedule is not filtered to soccer');
+			assert.ok(await page.eval("document.querySelector('.sports .chip.on')?.innerText.trim().startsWith('All')"), 'Schedule stays on All');
+			await press('.tabs button', 'Replays');
+			await until("document.querySelector('.replays .replay')");
+			assert.ok(await page.eval("document.querySelector('.sports .chip.on')?.innerText.trim().startsWith('Soccer')"), 'Replays keeps its own sport');
+			await press('.sports .chip', 'Soccer');
+			await until("document.querySelector('.sports .chip.on')?.innerText.trim().startsWith('All')", 'clicking the picked sport again takes it off');
+		});
 
 		await asDevice(PHONE);
 		await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

@@ -127,10 +127,10 @@
 						<a class="title" href={href(item)} title={item.title} data-no-translate>{item.title}</a>
 						{#if item.episode}<span class="episode tabular">{placeTag(item)}</span>{/if}
 						{#if item.year}<span class="faint small">{item.year}</span>{/if}
-						<span class="who">
+						<a class="who" href={`/friends/${item.friend.id}`}>
 							<Avatar id={item.friend.id} name={item.friend.name} rev={item.friend.avatar} size={20} />
 							<span class="person-name" data-no-translate>{item.friend.name}</span>
-						</span>
+						</a>
 						<span class="small">
 							{#if item.rating != null}<span class="rating tabular"><Icon name="star" size="1em" filled inline /> {item.rating}/10</span>{' · '}{/if}<span class="faint">{ago(item.at)}</span>
 						</span>
@@ -319,6 +319,15 @@
 		gap: 6px;
 		min-width: 0;
 		font-size: var(--text-sm);
+		color: var(--ink-soft);
+		text-decoration: none;
+		align-self: flex-start;
+	}
+	.who:hover {
+		color: var(--accent);
+	}
+	.who:hover .person-name {
+		text-decoration: underline;
 	}
 
 	.rating {

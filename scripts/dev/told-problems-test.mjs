@@ -120,16 +120,19 @@ try {
 			await wait(1500);
 			check("a busy site, the player's own lookups and a missing page are no reports", told().length === quiet, told().slice(quiet));
 
-			// Feedback written while watching: the button in the player opens a box and sends what was typed.
+			// Feedback written while watching: it sits quietly in the player's Settings menu, away from the controls.
 			await madeUp.into(page);
 			await page.nav(`${base}/watch?${new URLSearchParams({ title: FEEDBACK_TITLE, type: 'tv', year: '2004', auto: '1', resume_s: '1', resume_e: '1' })}`);
 			let playerReady = false;
 			for (let i = 0; i < 120 && !playerReady; i++) {
-				playerReady = await page.eval(`Boolean(document.querySelector('.player-page button[title="Send feedback"]'))`).catch(() => false);
+				playerReady = await page.eval(`Boolean(document.querySelector('.player-page button[title="Settings"]'))`).catch(() => false);
 				if (!playerReady) await wait(200);
 			}
-			check('the player has a Send feedback button while watching', playerReady);
-			await page.eval(`document.querySelector('.player-page button[title="Send feedback"]').click()`);
+			check('the player opens with its options menu button (not a feedback button on the controls)', playerReady && await page.eval(`!document.querySelector('.player-page button[title="Send feedback"]')`));
+			await page.eval(`document.querySelector('.player-page button[title="Settings"]').click()`);
+			await wait(150);
+			check('Send feedback is in the player options menu', await page.eval(`Boolean([...document.querySelectorAll('.player-page .popup .popup-item')].find((one) => one.textContent.trim() === 'Send feedback'))`));
+			await page.eval(`[...document.querySelectorAll('.player-page .popup .popup-item')].find((one) => one.textContent.trim() === 'Send feedback').click()`);
 			await wait(150);
 			const emptyDisabled = await page.eval(`(() => {
 				const box = document.querySelector('.feedback-box');

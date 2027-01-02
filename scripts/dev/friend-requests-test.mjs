@@ -27,9 +27,16 @@ try {
 		work,
 		test: async (page, base) => {
 			const api = (path, body) => page.eval(`fetch(${JSON.stringify(path)}, ${body ? `{ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }` : '{}'}).then((r) => r.json())`);
-			const text = () => page.eval('document.querySelector("main")?.innerText ?? document.body.innerText');
+			const text = () => page.eval('document.querySelector("main")?.innerText ?? document.body?.innerText ?? ""');
 			const press = (words) => page.eval(`(() => { const b = [...document.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.trim() === ${JSON.stringify(words)}); b?.click(); return Boolean(b); })()`);
 			const open = async () => (await page.nav(`${base}/?cat=friends`), await wait(2500));
+			const waitFor = async (ok, tries = 50) => {
+				for (let i = 0; i < tries; i++) {
+					if (await ok().catch(() => false)) return true;
+					await wait(200);
+				}
+				return false;
+			};
 			await page.size?.(1440, 900);
 			await page.nav(`${base}/settings`);
 			await wait(1500);
@@ -54,6 +61,8 @@ try {
 			check('Home says who wants to be friends', /wants to be friends/.test(await text()));
 			await open();
 			check('both are on the Friends page', /Friend requests/i.test(await text()) && /Ann/.test(await text()) && /Ben/.test(await text()));
+			const addFriends = await page.eval(`[...document.querySelectorAll('button')].filter((b) => b.offsetParent && b.textContent.trim() === 'Add a friend').length`);
+			check('with no friends yet, one Add a friend button (not a second pink one below)', addFriends === 1, addFriends);
 			await page.shot(join(folder, 'requests.png'));
 			check('Accept', await press('Accept'));
 			await wait(1200);
@@ -95,6 +104,8 @@ try {
 			// (Whichever of the two was declined asks again; Ann is let in, so someone is watching something.)
 			await ann.ask('friends/add', { code: mine.code });
 			await api('/api/online/c/friends/answer', { from: ann.id, yes: true });
+			// What Ann watched lately, so the Friends page has a feed to show.
+			await ann.ask('activity', { items: [{ key: 'tmdb:movie:603', title: 'The Matrix', year: '1999', type: 'movie', poster: '', rating: 8, at: Date.now() }] }, 'PUT');
 
 			// Friends' recommendations and replies stay in the Friends page history after Home clears them.
 			await ann.ask('recommendations', { to: robinId, tkey: 'tmdb:movie:603', title: 'The Matrix', href: '/title/tmdb/movie%3A603', note: 'Watch this' });
@@ -138,6 +149,15 @@ try {
 			check('no sideways scroll on a phone', await page.eval('document.documentElement.scrollWidth <= innerWidth + 1'));
 			await page.shot(join(folder, 'phone.png'));
 			check('no errors on the pages', page.problems.length === 0, page.problems);
+			await page.size?.(1440, 900);
+			await open();
+			await waitFor(() => page.eval("Boolean(document.querySelector('.feed .who'))"));
+			const who = await page.eval(`(() => { const a = document.querySelector('.feed .who'); return a ? { href: a.getAttribute('href'), text: a.innerText.trim() } : null; })()`);
+			check('a username in Friends watched lately links to their profile', who?.href === `/friends/${ann.id}` && /Ann/.test(who?.text ?? ''), who);
+			await page.eval("document.querySelector('.feed .who')?.click()");
+			const onProfile = await waitFor(() => page.eval(`location.pathname === '/friends/${ann.id}'`));
+			check('clicking that username opens their profile', onProfile, await page.eval('location.pathname'));
+			await open();
 
 			// What friends sent stays on Home while their server doesn't answer.
 			const until = async (ok) => {

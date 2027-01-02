@@ -511,7 +511,6 @@
 		{:else}
 			<div class="nobody">
 				<p>{t('Nobody yet.')}</p>
-				{#if !adding}<button type="button" class="friend-btn main" onclick={openAdding}>{t('Add a friend')}</button>{/if}
 			</div>
 		{/if}
 

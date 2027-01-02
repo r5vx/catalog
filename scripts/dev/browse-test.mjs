@@ -175,6 +175,27 @@ await offlineRun({
 			await until(shows('Fixture shelf 0 page 1'));
 			assert.equal((await names()).some((name) => name.startsWith('Fixture shelf 18')), false, 'Drama left out');
 		});
+		await check('the Random box recoils at once when clicked, and the filter panel has a single scroll', async () => {
+			await open('/browse?cat=movies');
+			await click('.random-button');
+			await until("document.querySelector('.crate')");
+			assert.match(await run("getComputedStyle(document.querySelector('.crate')).animationName"), /crate-in/, 'the box pops in');
+			await run("document.querySelector('.crate').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+			await until("document.querySelector('.crate').classList.contains('pressed')");
+			await run("document.querySelector('.crate').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))");
+			await click('.crate');
+			await until("document.querySelector('.crate')?.classList.contains('shaking')");
+			assert.match(await run("getComputedStyle(document.querySelector('.crate')).animationName"), /crate-recoil/, 'the box recoils when clicked');
+			assert.match(await run("document.querySelector('.crate').parentElement.querySelector('.hint').textContent.trim()"), /Picking one/, 'the hint responds too');
+			await page.key('Escape');
+			await wait(250);
+			await open('/browse?cat=comics');
+			await click('.browse-filter-wrap .dropdown-trigger');
+			await until("document.querySelector('.browse-filter-scroll .tags-box')");
+			assert.equal(await run("getComputedStyle(document.querySelector('.tags-box')).overflowY"), 'visible', 'the tags have no scrollbar of their own');
+			assert.equal(await run("document.querySelector('.tags-box').scrollHeight > document.querySelector('.tags-box').clientHeight + 1"), false, 'all tags show in the panel');
+			assert.match(await run("getComputedStyle(document.querySelector('.browse-filter-scroll')).overflowY"), /auto|scroll/, 'only the filter panel scrolls');
+		});
 		await check('Random starts with the genre Browse is showing', async () => {
 			await open('/browse?cat=movies&genres=18');
 			await click('.random-button');
@@ -287,6 +308,46 @@ await offlineRun({
 			await open('/browse');
 			assert.ok((await tabs()).includes('Actors'), 'shown again');
 		});
+		await check('the Everything filter hides each category and Clear all brings them back', async () => {
+			await open('/browse');
+			await until(shows('Fixture shelf 0 page 1'));
+			await until(shows('Fixture Manga'));
+			await click('.browse-filter-wrap .dropdown-trigger');
+			await until("document.querySelector('.browse-filter-panel .category-toggle') !== null");
+			const labels = () => run("[...document.querySelectorAll('.browse-filter-panel .category-toggle')].map((one) => one.textContent.trim())");
+			assert.deepEqual(await labels(), ['Movies', 'TV Shows', 'Anime', 'Manga & Webtoons']);
+			for (const label of ['Movies', 'TV Shows', 'Anime', 'Manga & Webtoons']) {
+				if (!(await run("Boolean(document.querySelector('.browse-filter-panel'))"))) await click('.browse-filter-wrap .dropdown-trigger');
+				await run(`[...document.querySelectorAll('.browse-filter-panel .category-toggle')].find((one) => one.textContent.trim() === ${JSON.stringify(label)}).click()`);
+				await until(`![...document.querySelectorAll('.cat-tab')].some((one) => one.textContent.trim() === ${JSON.stringify(label)})`);
+				await until(`[...document.querySelectorAll('.browse-filter-panel .category-toggle')].find((one) => one.textContent.trim() === ${JSON.stringify(label)})?.classList.contains('off')`);
+			}
+			assert.match(await run("document.querySelector('.browse-filter-wrap .dropdown-trigger').textContent"), /4 filters/);
+			assert.deepEqual(await tabNames(), ['Everything', 'Actors']);
+			for (const cat of ['movies', 'tv', 'anime', 'manga']) {
+				const answer = await fetch(`${base}/api/browse?cat=${cat}&page=1`).then((r) => r.json());
+				assert.deepEqual(answer.results, [], `${cat} empty from the next-page API`);
+			}
+			for (const kind of ['movies', 'tv', 'anime', 'comics']) {
+				assert.equal((await fetch(`${base}/api/browse/random?kind=${kind}`)).status, 400, `${kind} is not offered by Random while hidden`);
+			}
+			await open('/browse?q=Fixture');
+			await until("document.querySelector('.empty') !== null");
+			assert.equal(await run("[...document.querySelectorAll('.card')].length"), 0, 'nothing hidden shows in an Everything search');
+			assert.equal(await run("Boolean(document.querySelector('.browse-filter-wrap'))"), false, 'no filter menu while searching');
+			await open('/browse');
+			await until("document.querySelector('.empty') !== null");
+			await click('.browse-filter-wrap .dropdown-trigger');
+			await until("document.querySelector('.browse-filter-clear') !== null");
+			await click('.browse-filter-clear');
+			await until("[...document.querySelectorAll('.cat-tab')].some((one) => one.textContent.trim() === 'Manga & Webtoons')");
+			await until(shows('Fixture shelf 0 page 1'));
+			await until(shows('Fixture Manga'));
+			assert.ok((await tabNames()).includes('Movies'), 'tabs back');
+			await open('/browse?q=Fixture');
+			await until(shows('Fixture Film'));
+			await until(shows('Fixture Manga'));
+		});
 		await check('hiding manga removes it from Browse tabs, search, direct links and the API', async () => {
 			await open('/browse?q=Fixture');
 			await until(shows('Fixture Manga'));
@@ -330,23 +391,49 @@ await offlineRun({
 			await open('/browse?q=Fixture');
 			await until(shows('Fixture Anime'));
 		});
-		await check('Hide watched / read in the filter leaves out watched titles and read manga', async () => {
+		await check('Anime has its own genres and all tags (Isekai filters through AniList), and tab switches clear old filters', async () => {
+			await open('/browse?cat=movies&genres=18');
+			await until(shows('Fixture shelf 18 page 1'));
+			await click('.browse-filter-wrap .dropdown-trigger');
+			assert.ok(await run(`[...document.querySelectorAll('.browse-filter-panel .tri-chip')].some((one) => one.textContent.includes('History'))`), 'Movies has film genres');
+			await press('Anime', '.cat-tab');
+			await until(`location.search.includes('cat=anime') && document.querySelector('.cat-tab[aria-pressed=true]')?.textContent.trim() === 'Anime'`);
+			assert.equal(await run(`location.search.includes('genres=')`), false, 'movie genre did not follow into Anime');
+			if (!(await run(`Boolean(document.querySelector('.browse-filter-panel'))`))) await click('.browse-filter-wrap .dropdown-trigger');
+			assert.ok(await run(`[...document.querySelectorAll('.browse-filter-panel .tri-chip')].some((one) => one.textContent.includes('Mahou Shoujo'))`), 'Anime shows AniList genres');
+			assert.ok(await run(`[...document.querySelectorAll('.browse-filter-panel .tri-chip')].some((one) => one.textContent.trim() === 'Isekai')`), 'Anime shows its tags');
+			await run(`(() => { const search = document.querySelector('.tag-search-input'); search.value = 'Isekai'; search.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+			await until(`[...document.querySelectorAll('.browse-filter-panel .tri-chip')].some((one) => one.textContent.trim() === 'Isekai')`);
+			await press('Isekai', '.tri-chip');
+			await until(`${shows('Isekai Fixture')} && location.search.includes('tags=Isekai')`);
+			assert.equal(await run(shows('Action Fixture')), false, 'only the tagged anime is shown');
+			const api = await fetch(`${base}/api/browse?page=1&cat=anime&tags=Isekai`).then((r) => r.json());
+			assert.deepEqual(api.results.map((one) => one.title), ['Isekai Fixture'], 'the next-page API uses the Anime tag too');
+		});
+		await check('The library slider hides watched/read or everything in the library (including Want to watch/read)', async () => {
 			const db = new DatabaseSync(library);
 			const now = new Date().toISOString();
 			const category = db.prepare('SELECT id FROM categories LIMIT 1').get().id;
 			db.prepare("INSERT INTO entries (category_id, title, year, status, source, source_id, created_at, updated_at) VALUES (?, 'Fixture shelf 0 page 1', 2016, 'completed', 'tmdb', 'movie:1001', ?, ?)").run(category, now, now);
+			db.prepare("INSERT INTO entries (category_id, title, year, status, source, source_id, created_at, updated_at) VALUES (?, 'Fixture shelf 0 page 2', 2016, 'planned', 'tmdb', 'movie:1002', ?, ?)").run(category, now, now);
 			db.prepare("INSERT OR REPLACE INTO manga_added (profile, series, title, cover, metadata, status, added_at) VALUES (0, ?, 'Fixture Manga', NULL, 55, 'completed', ?)").run(JSON.stringify(['fixture manga', 2016, '']), Date.now());
+			db.prepare("INSERT OR REPLACE INTO manga_added (profile, series, title, cover, metadata, status, added_at) VALUES (0, ?, 'Fixture Next Manga', NULL, 56, 'planned', ?)").run(JSON.stringify(['fixture next manga', 2016, '']), Date.now());
 			db.close();
+			const setSlider = (value) => `(() => {
+				const input = document.querySelector('.browse-filter-panel input[type=range][aria-label="In your library"]');
+				if (!input) return false;
+				input.value = '${value}';
+				input.dispatchEvent(new Event('change', { bubbles: true }));
+				return true;
+			})()`;
+			const mode = () => fetch(`${base}/api/browse-watched`).then((r) => r.json()).then((x) => x.mode);
 			try {
 				await open('/browse?cat=movies');
 				await until(shows('Fixture shelf 0 page 1'));
-				const checkBox = `(() => {
-					const label = [...document.querySelectorAll('.browse-filter-panel label')].find((one) => one.textContent.includes('Hide watched / read'));
-					const box = label?.querySelector('input'); if (!box) return false; box.click(); return true;
-				})()`;
 				await click('.browse-filter-wrap .dropdown-trigger');
-				assert.equal(await run(checkBox), true, 'the toggle is in the Browse filter');
-				for (let i = 0; i < 80 && !(await fetch(`${base}/api/browse-watched`).then((r) => r.json()).then((x) => x.on)); i++) await wait(100);
+				assert.equal(await run(setSlider(1)), true, 'the library slider is in the Browse filter');
+				for (let i = 0; i < 80 && (await mode()) !== 'watched'; i++) await wait(100);
+				assert.equal(await mode(), 'watched');
 				await open('/browse?cat=movies');
 				await until(`document.querySelector('.shelf') !== null`);
 				assert.equal(await run(shows('Fixture shelf 0 page 1')), false, 'a watched film is left out');
@@ -354,15 +441,32 @@ await offlineRun({
 				assert.equal(page1.results.some((one) => one.title === 'Fixture shelf 0 page 1'), false, 'and out of the next-page API');
 				assert.equal(page1.next, true, 'more pages are still asked for');
 				const page2 = await fetch(`${base}/api/browse?cat=movies&page=2`).then((r) => r.json());
-				assert.ok(page2.results.some((one) => one.title === 'Fixture shelf 0 page 2'), 'an unwatched film still comes next');
+				assert.ok(page2.results.some((one) => one.title === 'Fixture shelf 0 page 2'), 'an unwatched wanted film still comes next in watched-only mode');
 				await open('/browse?cat=comics');
 				await until(`document.querySelector('.shelf') !== null`);
 				assert.equal(await run(shows('Fixture Manga')), false, 'a manga marked completed is left out');
 				const comics = await fetch(`${base}/api/browse?cat=comics&page=1`).then((r) => r.json());
 				assert.equal(comics.results.some((one) => one.key === 'manga:55'), false, 'and out of the manga API');
+				const comics2 = await fetch(`${base}/api/browse?cat=comics&page=2`).then((r) => r.json());
+				assert.ok(comics2.results.some((one) => one.key === 'manga:56'), 'a planned manga stays in watched-only mode');
+
+				await open('/browse?cat=movies');
 				await click('.browse-filter-wrap .dropdown-trigger');
-				await run(checkBox);
-				for (let i = 0; i < 80 && (await fetch(`${base}/api/browse-watched`).then((r) => r.json()).then((x) => x.on)); i++) await wait(100);
+				assert.equal(await run(setSlider(2)), true);
+				for (let i = 0; i < 80 && (await mode()) !== 'library'; i++) await wait(100);
+				assert.equal(await mode(), 'library');
+				const allPage1 = await fetch(`${base}/api/browse?cat=movies&page=1`).then((r) => r.json());
+				assert.equal(allPage1.results.some((one) => one.title === 'Fixture shelf 0 page 1'), false, 'library mode hides watched titles');
+				const allPage2 = await fetch(`${base}/api/browse?cat=movies&page=2`).then((r) => r.json());
+				assert.equal(allPage2.results.some((one) => one.title === 'Fixture shelf 0 page 2'), false, 'and Want to watch too');
+				const allPage3 = await fetch(`${base}/api/browse?cat=movies&page=3`).then((r) => r.json());
+				assert.ok(allPage3.results.some((one) => one.title === 'Fixture shelf 0 page 3'), 'a title not in the library still comes');
+				const allComics = await fetch(`${base}/api/browse?cat=comics&page=2`).then((r) => r.json());
+				assert.equal(allComics.results.some((one) => one.key === 'manga:56'), false, 'and planned/read manga are hidden in library mode');
+				await open('/browse?cat=comics');
+				await click('.browse-filter-wrap .dropdown-trigger');
+				await run(setSlider(0));
+				for (let i = 0; i < 80 && (await mode()) !== 'off'; i++) await wait(100);
 				await open('/browse?cat=comics');
 				await until(shows('Fixture Manga'));
 				await open('/browse?cat=movies');
@@ -370,8 +474,8 @@ await offlineRun({
 			} finally {
 				await fetch(`${base}/api/browse-watched`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) }).catch(() => {});
 				const clean = new DatabaseSync(library);
-				clean.prepare("DELETE FROM entries WHERE source = 'tmdb' AND source_id = 'movie:1001'").run();
-				clean.prepare("DELETE FROM manga_added WHERE profile = 0 AND series = ?").run(JSON.stringify(['fixture manga', 2016, '']));
+				clean.prepare("DELETE FROM entries WHERE source = 'tmdb' AND source_id IN ('movie:1001', 'movie:1002')").run();
+				clean.prepare("DELETE FROM manga_added WHERE profile = 0 AND series IN (?, ?)").run(JSON.stringify(['fixture manga', 2016, '']), JSON.stringify(['fixture next manga', 2016, '']));
 				clean.close();
 			}
 		});

@@ -12,7 +12,9 @@ import { join, resolve } from 'node:path';
 import { offlineRun, wait } from './offline-run.mjs';
 
 const [from, scratch, asked] = process.argv.slice(2);
-const year = Number(asked ?? new Date().getFullYear());
+const now = new Date();
+// (This year from December; the one just finished from January, as src/lib/wrapped.ts wrappedYears.)
+const year = Number(asked ?? (now.getMonth() === 11 ? now.getFullYear() : now.getFullYear() - 1));
 const work = resolve(scratch, 'wrapped');
 const library = join(work, 'library.db');
 mkdirSync(work, { recursive: true });
@@ -88,16 +90,16 @@ await offlineRun({
 		// (December 1 to January 15, and not before FIRST_WRAPPED_YEAR in src/lib/wrapped.ts.)
 		const now = new Date();
 		const offered = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 && now.getDate() <= 15 ? now.getFullYear() - 1 : 0;
-		check('Home offers it only in its weeks, from 2027', (await there('.wrapped-card a')) === offered >= 2027);
+		check('Home offers it only in its weeks, from 2027', (await there('.wrapped-card a')) === Boolean(offered && offered >= 2027));
 		await page.nav(`${base}/wrapped?year=${year}`);
 		await there('.wrapped .slide');
 		await wait(8500);
 		check('moves on by itself', (await at()) === 'time', await at());
 		await page.click(1200, 600);
-		await wait(500);
+		for (let i = 0; i < 20 && (await at()) !== 'count'; i++) await wait(100);
 		check('a click goes on', (await at()) === 'count', await at());
 		await page.click(200, 600);
-		await wait(500);
+		for (let i = 0; i < 20 && (await at()) !== 'time'; i++) await wait(100);
 		check('a click on the left goes back', (await at()) === 'time', await at());
 		await page.drag(900, 900, 500, 900);
 		await wait(400);

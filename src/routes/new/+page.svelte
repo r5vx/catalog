@@ -232,6 +232,12 @@
 {#if data.wrapped}<WrappedCard offer={data.wrapped} />{/if}
 <HomeNotifications />
 
+<!-- The library's own rows share the width: with only a few of them (or a few things in them)
+     they sit side by side instead of leaving the right half of Home empty. -->
+{#snippet failure()}
+	<p class="failure" role="status">Couldn't load. <button type="button" onclick={() => invalidateAll()}>Try again</button></p>
+{/snippet}
+<div class="home-library">
 {#await data.continueWatching then items}
 	{@const cards = watching.left(items)}
 	{#if cards.length && !hiddenHome.includes('continue')}
@@ -264,10 +270,6 @@
 {/await}
 
 {#if !hiddenHome.includes('watchlist')}{@render row('watchlist', 'From your Want to watch list', data.watchList, { what: true, exact: true })}{/if}
-
-{#snippet failure()}
-	<p class="failure" role="status">Couldn't load. <button type="button" onclick={() => invalidateAll()}>Try again</button></p>
-{/snippet}
 
 {#if !hiddenHome.includes('yours')}
 {#await data.yours}
@@ -310,6 +312,7 @@
 	{/if}
 {/await}
 {/if}
+</div>
 
 {#if !hiddenHome.includes('popular')}{@render row('popular', 'Popular right now', data.lists.popular.then(({ items, failed }) => ({ items: items.map((item) => ({ ...item, date: '' })), failed })), { what: true })}{/if}
 {#if !hiddenHome.includes('streaming')}{@render row('streaming', 'New movies to stream', data.lists.streaming)}{/if}
@@ -465,6 +468,18 @@
 	.home-sections {
 		grid-area: 2 / 1 / 3 / -1;
 		padding: 0 14px 12px;
+	}
+	.home-library {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0;
+	}
+	.home-library > .block {
+		flex: none;
+		width: 100%;
+		min-width: 0;
+		max-width: none;
 	}
 	.continue-list .has-more { position: relative; min-width: 0; }
 	.continue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 20px 16px; }

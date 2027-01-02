@@ -6,13 +6,14 @@ const DAY = 24 * 60 * 60 * 1000;
 import { env } from '$env/dynamic/private';
 import { readSettings } from '../settings';
 import { plainText } from './types';
+import { descriptiveAnimeTags } from './animeTags';
 import { askTmdb } from './tmdb';
 import { allDates, onlyInCinemas } from './cinemas';
 import { plainWriting } from '../plainWriting';
 import { lastAndNext } from '../releaseDates';
 
 /** A tag and what sort of thing it is, so the filter can group them. */
-export type DerivedTag = { name: string; kind: 'genre' | 'studio' | 'director' | 'franchise' };
+export type DerivedTag = { name: string; kind: 'genre' | 'studio' | 'director' | 'franchise' | 'tag' };
 
 export type DerivedCast = {
 	sourceId: string;
@@ -30,6 +31,8 @@ export type DerivedCast = {
  */
 export type TitleDetails = {
 	tags: DerivedTag[];
+	/** AniList's own descriptive tags (isekai, time skip…) were included; older kept answers don't have them. */
+	tagsVersion?: number;
 	cast: DerivedCast[];
 	title: string | null;
 	altTitle: string | null;
@@ -102,7 +105,8 @@ export async function fetchDetails(source: string, sourceId: string, fresh = fal
 	// fresh answer can't be had, the last one kept is used, however old.
 	const key = `details|${source}|${sourceId}`;
 	const kept = getOrderCache(key);
-	if (kept && !fresh && source === 'anilist' && Date.now() - kept.at < 3 * DAY) return kept.value as TitleDetails;
+	// (AniList answers kept before its descriptive tags were read are fetched again once.)
+	if (kept && !fresh && source === 'anilist' && (kept.value as TitleDetails).tagsVersion === 1 && Date.now() - kept.at < 3 * DAY) return kept.value as TitleDetails;
 	// A page opened again (Back, a list's next title and the one before) waited on TMDB every time, up to
 	// two seconds when it was slow. What it said earlier today shows at once, and is asked for again behind it.
 	const recent = askedLately.get(key);
@@ -482,6 +486,7 @@ async function fromAniList(id: string): Promise<TitleDetails> {
 			bannerImage
 			trailer{ id site }
 			genres
+			tags{ name rank isGeneralSpoiler isMediaSpoiler }
 			studios(isMain:true){nodes{name}}
 			characters(sort:ROLE, perPage:20){
 				edges{
@@ -498,6 +503,9 @@ async function fromAniList(id: string): Promise<TitleDetails> {
 	for (const studio of media.studios?.nodes ?? []) {
 		if (studio?.name) tags.push({ name: studio.name, kind: 'studio' });
 	}
+	// AniList's descriptive tags (Isekai, Time Skip, Female Protagonist…): the broad genres alone
+	// don't let the library filter by what an anime is really about. Spoilers and vague ones left out.
+	tags.push(...descriptiveAnimeTags(media.tags, tags.map((t) => t.name)));
 
 	// For anime the "cast" is the voice actors, labelled with who they play.
 	const cast: DerivedCast[] = [];
@@ -524,6 +532,7 @@ async function fromAniList(id: string): Promise<TitleDetails> {
 
 	return {
 		tags,
+		tagsVersion: 1,
 		cast,
 		title: english || romaji,
 		// Show the other name underneath, but never the same one twice.

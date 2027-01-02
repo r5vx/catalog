@@ -180,6 +180,68 @@ export async function trendingAniList(
 
 const A_MONTH = 30 * 24;
 
+const BROWSE_QUERY = `
+query ($page: Int, $perPage: Int, $sort: [MediaSort], $isAdult: Boolean, $genreIn: [String], $genreNotIn: [String], $tagIn: [String], $tagNotIn: [String], $yearGreater: FuzzyDateInt, $yearLesser: FuzzyDateInt) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo { hasNextPage }
+    media(type: ANIME, isAdult: $isAdult, genre_in: $genreIn, genre_not_in: $genreNotIn, tag_in: $tagIn, tag_not_in: $tagNotIn, startDate_greater: $yearGreater, startDate_lesser: $yearLesser, sort: $sort) {
+      id
+      title { romaji english }
+      startDate { year month day }
+      episodes
+      duration
+      format
+      popularity
+      averageScore
+      coverImage { large }
+      description(asHtml: false)
+    }
+  }
+}`;
+
+export type AnimeBrowseFilters = {
+	yearFrom?: number;
+	yearTo?: number;
+	sort?: BrowseSort;
+	animeGenres?: string[];
+	animeExcludeGenres?: string[];
+	tags?: string[];
+	excludeTags?: string[];
+};
+
+/**
+ * Anime Browse with AniList's own genres and tags: Isekai, Time Skip, Mecha, Sports and the rest.
+ * TMDB has none of those descriptive tags. Returns [] when AniList has no answer.
+ */
+export async function browseAnimeAnilist(
+	page: number,
+	mode: 'trending' | 'popular',
+	filters: AnimeBrowseFilters = {},
+	adult = false
+): Promise<SearchResult[]> {
+	const sort = filters.sort && SORT_MAP[filters.sort]
+		? SORT_MAP[filters.sort]
+		: mode === 'popular' ? ['POPULARITY_DESC'] : ['TRENDING_DESC', 'POPULARITY_DESC'];
+	const variables: Record<string, unknown> = { page, perPage: 30, sort };
+	if (!adult) {
+		variables.isAdult = false;
+		variables.genreNotIn = [...new Set([...(filters.animeExcludeGenres ?? []), 'Ecchi', 'Hentai'])];
+	} else if (filters.animeExcludeGenres?.length) {
+		variables.genreNotIn = filters.animeExcludeGenres;
+	}
+	if (filters.animeGenres?.length) variables.genreIn = filters.animeGenres;
+	if (filters.tags?.length) variables.tagIn = filters.tags;
+	if (filters.excludeTags?.length) variables.tagNotIn = filters.excludeTags;
+	if (filters.yearFrom) variables.yearGreater = filters.yearFrom * 10000;
+	if (filters.yearTo) variables.yearLesser = (filters.yearTo + 1) * 10000;
+	else if (filters.sort === 'release_date_desc') variables.yearLesser = (new Date().getFullYear() + 1) * 10000;
+	const media = (await askAniList<MediaPage>(BROWSE_QUERY, variables, { ms: 10_000 }))?.Page?.media;
+	if (!media) return [];
+	rememberAnime(media as never);
+	const dateSort = filters.sort === 'release_date_desc' || filters.sort === 'release_date_asc';
+	return media.filter((m) => !dateSort || m.startDate?.year != null).map(toResult);
+}
+
 /**
  * AniList's other name for a title: the Japanese one in letters, or the English one.
  * Remembered for a month, and not asked while AniList wants Catalog to slow down (so title

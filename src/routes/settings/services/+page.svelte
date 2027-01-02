@@ -8,6 +8,7 @@
 	import { save } from '$lib/save.svelte';
 	import type { PageData, ActionData } from './$types';
 	import { Copier } from '$lib/copyText.svelte';
+	import TmdbGuide from '$lib/TmdbGuide.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	let loggingIn = $state(false);
@@ -82,7 +83,7 @@
 <svelte:head><title>Services · Catalog</title></svelte:head>
 
 <div class="sections">
-	<section>
+	<section class="wide-full">
 		<div class="head">
 			<h2>Movie and TV search</h2>
 			<span class="pill" class:completed={data.tmdbKeySaved} class:planned={!data.tmdbKeySaved}>
@@ -133,6 +134,8 @@
 				<button type="submit" class="btn btn-primary">Save</button>
 			</form>
 		{/if}
+
+		<TmdbGuide startOpen={!data.tmdbKeySaved} />
 	</section>
 
 	<section>

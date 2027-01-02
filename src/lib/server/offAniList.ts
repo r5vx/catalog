@@ -87,7 +87,7 @@ export async function moveOffAniList(dryRun = false): Promise<MoveReport> {
 		}
 		updateEntrySource(row.id, 'tmdb', match.sourceId);
 		if (details.overview) saveOverview(row.id, details.overview);
-		if (details.tags.length) setTags(row.id, details.tags);
+		if (details.tags.length) setTags(row.id, details.tags, true);
 		if (details.cast.length) setCast(row.id, details.cast);
 		saveFacts(row.id, { runtimeMinutes: details.runtimeMinutes, episodesTotal: details.episodesTotal, checked: true });
 		db.prepare('UPDATE entries SET external_rating = ?, external_votes = ? WHERE id = ?').run(

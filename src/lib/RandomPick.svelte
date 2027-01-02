@@ -31,9 +31,15 @@
 		{ value: 'anime', label: 'Anime' },
 		{ value: 'comics', label: 'Manga & Webtoons' }
 	];
-	/** The kinds that can be picked: hidden manga/anime aren't offered at all. */
-	const allowedKinds = $derived(KINDS.filter((option) =>
-		!(option.value === 'anime' && page.data.hideAnime) && !(option.value === 'comics' && page.data.hideManga)));
+	/** The kinds that can be picked: hidden categories (globally, or by the Everything filter) aren't offered at all. */
+	const allowedKinds = $derived.by(() => {
+		const hidden = new Set<string>(page.data.hiddenBrowse ?? []);
+		return KINDS.filter((option) =>
+			!(option.value === 'anime' && (page.data.hideAnime || hidden.has('anime'))) &&
+			!(option.value === 'comics' && (page.data.hideManga || hidden.has('comics'))) &&
+			!(option.value === 'movies' && hidden.has('movies')) &&
+			!(option.value === 'tv' && hidden.has('tv')));
+	});
 
 	let open = $state(false);
 	let phase = $state<Phase>('idle');
@@ -51,6 +57,8 @@
 	let added = $state('');
 	let adding = $state(false);
 	let crateEl = $state<HTMLButtonElement | null>(null);
+	/** Pressed down (before the click opens it) so the box gives at once under the finger. */
+	let pressing = $state(false);
 	let saved: { kinds: Kind[]; deep: boolean; library: boolean; quick: boolean } | null = null;
 	let rollAsked = 0;
 
@@ -260,7 +268,12 @@
 						style:--box={boxColor}
 						class:shaking={phase === 'shaking'}
 						class:opening={phase === 'opening'}
+						class:pressed={pressing}
 						bind:this={crateEl}
+						onpointerdown={() => (pressing = true)}
+						onpointerup={() => (pressing = false)}
+						onpointerleave={() => (pressing = false)}
+						onpointercancel={() => (pressing = false)}
 						onclick={roll}
 						disabled={phase === 'shaking' || phase === 'opening'}
 						aria-label={t('Open the box')}
@@ -292,7 +305,7 @@
 						</svg>
 					</button>
 					<p class="hint">
-						{#if phase === 'idle'}{t('Click the box')}{:else if phase === 'failed'}{problem}{:else}&nbsp;{/if}
+						{#if phase === 'idle'}{t('Click the box')}{:else if phase === 'failed'}{problem}{:else}{t('Picking one…')}{/if}
 					</p>
 				{/if}
 
@@ -393,6 +406,10 @@
 		transform: translateY(-1px);
 		box-shadow: 0 5px 16px -4px color-mix(in srgb, var(--accent) 80%, transparent);
 	}
+	.random-button:active {
+		transform: translateY(1px) scale(0.94);
+		box-shadow: 0 1px 4px -2px color-mix(in srgb, var(--accent) 70%, transparent);
+	}
 	.random-button:hover :global(svg) {
 		animation: tumble 0.6s ease;
 	}
@@ -483,12 +500,17 @@
 		border: 0;
 		background: none;
 		cursor: pointer;
-		animation: float 3s ease-in-out infinite; animation-play-state: var(--decor-play, running);
+		animation: crate-in 0.46s cubic-bezier(0.22, 0.9, 0.3, 1.25) both, float 3s ease-in-out 0.46s infinite;
 		filter: drop-shadow(0 0 18px color-mix(in srgb, var(--box) 45%, transparent));
 	}
 
 	.crate:hover:not(:disabled) :global(svg) {
 		transform: scale(1.05) rotate(-2deg);
+	}
+
+	.crate.pressed:not(:disabled) {
+		transform: scale(0.94) translateY(3px);
+		animation: none;
 	}
 
 	.crate:disabled {
@@ -499,6 +521,7 @@
 		width: 100%;
 		height: 100%;
 		overflow: visible;
+		transform-origin: 50% 92%;
 		transition: transform 0.2s;
 	}
 
@@ -540,17 +563,17 @@
 		transform-origin: 50% 100%;
 	}
 
-	/* Waiting for the pick: it rattles. */
+	/* Clicked: the whole box recoils at once (squash, spring up, settle), then the lid rattles. */
 	.crate.shaking {
-		animation: none;
+		animation: crate-recoil 0.32s cubic-bezier(0.2, 0.8, 0.25, 1) both;
 	}
 
 	.crate.shaking :global(svg) {
-		animation: shake 0.32s linear infinite;
+		animation: shake 0.3s linear 0.12s infinite;
 	}
 
 	.crate.shaking .lid {
-		animation: rattle 0.32s linear infinite;
+		animation: rattle 0.3s linear 0.12s infinite;
 	}
 
 	/* Open: the lid flies off and the box sinks away. */
@@ -826,6 +849,39 @@
 		}
 	}
 
+	@keyframes crate-in {
+		0% {
+			opacity: 0;
+			transform: translateY(18px) scale(0.72) rotate(-6deg);
+		}
+		60% {
+			opacity: 1;
+			transform: translateY(-6px) scale(1.06) rotate(2deg);
+		}
+		100% {
+			opacity: 1;
+			transform: translateY(0) scale(1) rotate(0);
+		}
+	}
+
+	@keyframes crate-recoil {
+		0% {
+			transform: translateY(0) scale(1, 1);
+		}
+		22% {
+			transform: translateY(10px) scale(1.1, 0.86);
+		}
+		48% {
+			transform: translateY(-14px) scale(0.92, 1.08);
+		}
+		72% {
+			transform: translateY(4px) scale(1.04, 0.97);
+		}
+		100% {
+			transform: translateY(0) scale(1, 1);
+		}
+	}
+
 	@keyframes shake {
 		0% {
 			transform: rotate(0) translateX(0);
@@ -948,6 +1004,10 @@
 		.spark,
 		.about {
 			animation: none !important;
+		}
+
+		.crate :global(svg) {
+			transition: none;
 		}
 
 		.spark {

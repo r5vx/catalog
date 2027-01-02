@@ -278,7 +278,7 @@
 					{/if}
 					{#if w.url && !isReply}
 						<a class="cs-site-btn" href={w.url} target="_blank" rel="noopener noreferrer">
-							View on {w.source} <Icon name="external-link" size="1em" inline />
+							View on {w.source} <Icon name="external-link" size="0.9em" inline />
 						</a>
 					{/if}
 				</div>
@@ -682,19 +682,20 @@
 	.cs-site-btn {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
+		gap: 3px;
 		font-size: var(--text-xs);
-		font-weight: 600;
-		padding: 3px 10px;
-		border-radius: 999px;
-		border: 1px solid var(--rule);
-		background: color-mix(in srgb, var(--surface) 80%, transparent);
-		color: var(--ink-soft);
+		font-weight: 500;
+		padding: 2px 4px;
+		margin-left: auto;
+		border: 0;
+		background: none;
+		color: var(--ink-faint);
 		text-decoration: none;
+		opacity: 0.8;
 	}
 	.cs-site-btn:hover {
-		border-color: var(--accent);
 		color: var(--accent);
+		opacity: 1;
 	}
 	.cs-replies {
 		list-style: none;

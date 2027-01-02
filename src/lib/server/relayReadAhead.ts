@@ -78,7 +78,8 @@ async function fetchOnce(url: string, headers: Record<string, string>): Promise<
  * 48 Mbps in parts against 50–60 whole, so it costs nothing when the server is quick.
  */
 const PART_BYTES = 700_000;
-const PARTS_AT_ONCE = 6;
+/** A piece is split into ~700 KB ranges over up to 20 connections (4K pieces use all 20). */
+const PARTS_AT_ONCE = 20;
 
 async function readAll(answer: Awaited<ReturnType<typeof fetchSteadily>>): Promise<Buffer> {
 	const parts: Uint8Array[] = [];

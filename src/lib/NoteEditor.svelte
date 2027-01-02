@@ -104,6 +104,13 @@
 		lastSnapshot = { html: editor.innerHTML, caret: null };
 		countWords();
 	});
+	// Typing near the top of a long page (a picture on the next line makes it long): the browser
+	// scrolls the caret into view, and without room for the sticky toolbar it sat hidden under it.
+	onMount(() => {
+		const root = document.documentElement;
+		root.classList.add('note-editing');
+		return () => root.classList.remove('note-editing');
+	});
 
 	function pushUndoState() {
 		clearTimeout(undoTimer);
@@ -1035,6 +1042,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0;
+		/* Typing above a picture (the next line) makes the page taller; Chrome's scroll anchoring
+		   kept the picture still by scrolling the words being typed up under the sticky toolbar.
+		   No anchoring here: the caret stays in view and the toolbar never covers the line. */
+		overflow-anchor: none;
 	}
 
 	.title {
@@ -1054,6 +1065,10 @@
 		outline-offset: -2px;
 	}
 
+	/* Keeps the line being typed at below the sticky toolbar (and the top bar where there is one). */
+	:global(html.note-editing) {
+		scroll-padding-top: calc(var(--titlebar-h, 0px) + 96px);
+	}
 	.toolbar {
 		display: flex;
 		flex-wrap: wrap;
@@ -1063,7 +1078,7 @@
 		background: var(--surface-2);
 		border-inline: 1px solid var(--rule);
 		position: sticky;
-		top: 0;
+		top: var(--titlebar-h, 0px);
 		z-index: 2;
 	}
 

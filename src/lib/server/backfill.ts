@@ -3,10 +3,11 @@ import { warmWatchOrders } from './watchOrders';
 import { fillAllOtherNames } from './otherNames';
 import { eraseExpiredNotes } from './db/notes';
 import { db } from './db';
-import { getEntry, saveScores, saveOverview, saveFacts } from './db/queries';
-import { setTags } from './db/tags';
+import { getEntry, getOrderCache, saveScores, saveOverview, saveFacts, saveOrderCache } from './db/queries';
+import { addTags, setTags } from './db/tags';
 import { setCast } from './db/people';
 import { fetchDetails } from './metadata/details';
+import { animeTagsForTmdb } from './metadata/animeTags';
 import { fetchScores, omdbConfigured } from './metadata/omdb';
 
 /**
@@ -75,6 +76,8 @@ export function missingCount(): number {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const DAY = 24 * 60 * 60 * 1000;
+
 /** Gentle on the APIs — a few hundred calls shouldn't look like an attack. */
 const BETWEEN_CALLS = 120;
 
@@ -133,7 +136,7 @@ async function run(ids: number[]) {
 						saveOverview(id, details.overview);
 						better = true;
 					}
-					if (details.tags.length > 0) setTags(id, details.tags);
+					if (details.tags.length > 0) setTags(id, details.tags, entry.source === 'tmdb');
 					if (details.cast.length > 0) setCast(id, details.cast);
 					if (mixed && details.cast.length > 0) better = true;
 
@@ -221,6 +224,79 @@ function summarise(gained: number, empty: number, unreachable: number): string {
 	return parts.join(' ') || 'Nothing was missing.';
 }
 
+let fillingAnimeTags = false;
+
+/**
+ * AniList's own descriptive tags (Isekai, Time Skip, Female Protagonist…) for anime already in
+ * the library, whether the library got it from AniList or from TMDB. Entries added before those
+ * were read only had genres and studios. Asked one at a time with a breath between; the first
+ * that can't be reached stops this run, and a later run goes on from there. A title AniList has
+ * no match for is left alone for a week, a matched one for 30 days (or until its row changes).
+ */
+export async function fillAnimeTags(): Promise<void> {
+	if (fillingAnimeTags) return;
+	fillingAnimeTags = true;
+	try {
+		const rows = db
+			.prepare(
+				`SELECT e.id, e.source, e.source_id AS sourceId, e.title, e.year, e.other_titles AS otherTitles
+				 FROM entries e LEFT JOIN categories c ON c.id = e.category_id
+				 WHERE e.source_id IS NOT NULL AND e.source_id != ''
+				   AND (e.source = 'anilist' OR (e.source = 'tmdb' AND c.slug = 'anime'))
+				   AND NOT EXISTS (
+					 SELECT 1 FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+					 WHERE et.entry_id = e.id AND t.kind = 'tag'
+				   )
+				 ORDER BY e.id`
+			)
+			.all() as { id: number; source: string; sourceId: string; title: string; year: number | null; otherTitles: string | null }[];
+		let retryLater = false;
+		for (const row of rows) {
+			// A title whose TMDB alternative names are still on their way: wait for them once.
+			if (row.source === 'tmdb' && row.otherTitles === null) {
+				retryLater = true;
+				continue;
+			}
+			const doneKey = `anime-tags-done2|${row.id}|${row.source}|${row.sourceId}|${row.year ?? ''}`;
+			const done = getOrderCache(doneKey);
+			if (done) {
+				const freshFor = done.value === 'tags' ? 30 * DAY : done.value === 'none' ? 7 * DAY : 0;
+				if (freshFor && Date.now() - done.at < freshFor) continue;
+			}
+			if (state.status === 'working') {
+				// (The ordinary backfill is asking AniList too: let it finish first.)
+				retryLater = true;
+				break;
+			}
+			if (row.source === 'anilist') {
+				const details = await fetchDetails('anilist', row.sourceId, true);
+				// Unanswered or still the old cached answer without descriptive tags: try again later,
+				// and never cache that as done or replace the tags it has with the older ones.
+				if (!details.title || details.tagsVersion !== 1) {
+					retryLater = true;
+					break;
+				}
+				setTags(row.id, details.tags);
+				saveOrderCache(doneKey, details.tags.some((tag) => tag.kind === 'tag') ? 'tags' : 'none', Date.now());
+			} else {
+				const names = [row.title, ...(row.otherTitles ?? '').split('\n').map((name) => name.trim()).filter(Boolean)];
+				const tags = await animeTagsForTmdb(names, row.year, row.sourceId.startsWith('movie:'));
+				if (tags === null) {
+					retryLater = true;
+					break;
+				}
+				if (tags.length) addTags(row.id, tags);
+				saveOrderCache(doneKey, tags.length ? 'tags' : 'none', Date.now());
+			}
+			// AniList allows about 30 requests a minute, shared with pages and searches: leave some room.
+			await pause(2500);
+		}
+		if (retryLater) setTimeout(() => fillAnimeTags().catch(() => {}), 60_000).unref?.();
+	} finally {
+		fillingAnimeTags = false;
+	}
+}
+
 /* ------------------------------------------------------------- on its own */
 
 /** So a reload of this module in dev doesn't queue a second run. */
@@ -258,6 +334,11 @@ export function scheduleBackfill(delayMs = 8000): void {
 	setTimeout(() => {
 		warmWatchOrders().catch((error) => console.error('[watch-orders]', error));
 	}, 15_000).unref?.();
+
+	// AniList's descriptive tags (Isekai, Time Skip…) for anime already in the library. One at a time, gently.
+	setTimeout(() => {
+		fillAnimeTags().catch((error) => console.error('[anime-tags]', error));
+	}, 75_000).unref?.();
 
 	const timer = setTimeout(() => {
 		try {

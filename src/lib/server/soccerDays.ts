@@ -36,7 +36,7 @@ async function playedIn(path: string, month: string): Promise<Played[]> {
 
 /** "202612", so many months ago. */
 function monthBack(back: number): string {
-	const now = new Date();
+	const now = new Date(Date.now());
 	const month = new Date(now.getFullYear(), now.getMonth() - back, 1);
 	return `${month.getFullYear()}${String(month.getMonth() + 1).padStart(2, '0')}`;
 }

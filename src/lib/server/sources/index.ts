@@ -8,7 +8,7 @@
  * second half). Entries whose names add something else ("Kaiju No. 8: Narumi's Week at Work")
  * only fill a season that is still short of episodes.
  *
- * Only anime is looked up (TMDB: Japanese, animation).
+ * Only anime is looked up (TMDB: Japanese or Chinese, animation).
  */
 import { normalizeTitle, withoutQualifier } from '../metadata/types';
 import { fetchRomajiTitle, fetchAnimeFilm } from '../metadata/anilist';
@@ -272,11 +272,14 @@ async function videoSearch<T>(show: TmdbShow, terms: string[], search: (term: st
 const extraType = /^(ova|oad|specials?|tv[ _-]special|movie)$/i;
 
 function placeExtra(show: TmdbShow, names: string[], season: Specials, type: string, year: number | null, ...labels: string[]) {
-	const film = /^movie$/i.test(type.trim());
+	const trimmed = type.trim();
+	const film = /^movie$/i.test(trimmed);
 	const label = labels.find(Boolean);
 	if (label && isOwnRun(show, season, ...labels)) return { label, film };
-	if (!label || !extraType.test(type.trim())) return null;
-	if (relatedExtra(show, names, ...labels)) return { label, film };
+	// An ONA of the show's own franchise can be a special (Scissor Seven Extras), not a season.
+	const related = relatedExtra(show, names, ...labels);
+	if (!label || (!extraType.test(trimmed) && !(/^ona$/i.test(trimmed) && related))) return null;
+	if (related) return { label, film };
 	if (film || !year) return null;
 	const titles = labels.filter(Boolean).map(normalizeTitle);
 	const hits = season.filter(e => e.airDate?.startsWith(String(year)) && titles.includes(normalizeTitle(e.name)));
@@ -962,7 +965,7 @@ type KaaPlaced = Placed & { slug: string; label?: string; film?: boolean; releas
 
 async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
 	const since = Date.now();
-	const key = `kaa-placed-v5|${show.id}`;
+	const key = `kaa-placed-v6|${show.id}`;
 	const known = saved<KaaPlaced[]>(key, 6 * HOUR);
 	if (known?.length) return known;
 
@@ -991,12 +994,15 @@ async function placeKaa(show: TmdbShow, title: string): Promise<KaaPlaced[]> {
 	// OVAs, specials and films → Season 0 (Specials tab), ordered chronologically.
 	const inSeasons = new Set(placed.map((p) => p.slug));
 	const extras = [...found.values()]
-		.filter(e => !inSeasons.has(e.slug) && (extraType.test(e.type.trim()) || isOwnRun(show, season, e.name, e.en)))
+		.filter(e => !inSeasons.has(e.slug) && (extraType.test(e.type.trim()) || isOwnRun(show, season, e.name, e.en) ||
+			(/^ona$/i.test(e.type.trim()) && relatedExtra(show, names, e.en, e.name))))
 		.sort((a, b) => Date.parse(a.start ?? '9999-01-01') - Date.parse(b.start ?? '9999-01-01'));
 	for (const e of extras) {
-		const year = Number(e.start?.slice(0, 4)) || null;
+		let start = e.start;
+		if (/^ona$/i.test(e.type.trim())) start = (await kaaShowDetails(e.slug).catch(() => null))?.start ?? start;
+		const year = Number(start?.slice(0, 4)) || null;
 		const match = placeExtra(show, names, season, e.type, year, e.en, e.name);
-		if (match) placed.push({ key: e.slug, slug: e.slug, season: 0, offset: 0, ...match, release: { names: [e.en, e.name].filter(Boolean), year, film: match.film, count: 0 } });
+		if (match) placed.push({ key: e.slug, slug: e.slug, season: 0, offset: 0, ...match, release: { names: [e.en, e.name].filter(Boolean), year, start, film: match.film, count: 0 } });
 	}
 
 	savePlacement('KickAssAnime', since, key, placed);
@@ -1040,7 +1046,7 @@ function anidreamDate(entry: AnidreamEntry): string | null {
 
 async function placeAnidream(show: TmdbShow, title: string): Promise<AnidreamPlaced[]> {
 	const since = Date.now();
-	const key = `anidream-placed-v1|${show.id}`;
+	const key = `anidream-placed-v2|${show.id}`;
 	const known = saved<AnidreamPlaced[]>(key, 6 * HOUR);
 	if (known?.length) return known;
 	const names = await namesFor(show, title);
@@ -1065,15 +1071,24 @@ async function placeAnidream(show: TmdbShow, title: string): Promise<AnidreamPla
 	const placed: AnidreamPlaced[] = (await place(show, names, candidates)).map((one) => ({ ...one, id: Number(one.key) }));
 	const inSeasons = new Set(placed.map((one) => one.id));
 	const extras = [...found.values()]
-		.filter((entry) => !inSeasons.has(entry.id) && (extraType.test((entry.format ?? '').trim()) || isOwnRun(show, season, ...anidreamLabels(entry))))
+		.filter((entry) => {
+			if (inSeasons.has(entry.id)) return false;
+			const labels = anidreamLabels(entry);
+			return extraType.test((entry.format ?? '').trim()) || isOwnRun(show, season, ...labels) ||
+				(/^ona$/i.test((entry.format ?? '').trim()) && Boolean(entry.mal_id || entry.anilist_id || entry.id) && relatedExtra(show, names, ...labels));
+		})
 		.sort((a, b) => Date.parse(anidreamDate(a) ?? '9999-01-01') - Date.parse(anidreamDate(b) ?? '9999-01-01'));
 	for (const entry of extras) {
 		const labels = anidreamLabels(entry);
-		const year = Number(anidreamDate(entry)?.slice(0, 4)) || null;
+		const start = anidreamDate(entry);
+		const year = Number(start?.slice(0, 4)) || null;
 		const match = placeExtra(show, names, season, entry.format ?? '', year, ...labels);
 		if (match) placed.push({
 			key: String(entry.id), id: entry.id, season: 0, offset: 0, ...match,
-			release: { names: labels, year, film: match.film, count: 0 }
+			release: {
+				mal: entry.mal_id ?? undefined, anilist: entry.anilist_id ?? entry.id,
+				names: labels, year, start, film: match.film, count: Number(entry.episodes_total) || 0
+			}
 		});
 	}
 	savePlacement('AniDream', since, key, placed);
@@ -1313,7 +1328,7 @@ type AnipmPlaced = Placed & { id: number; source: 'anilist' | 'settlar'; label?:
 
 async function placeAnipm(show: TmdbShow, title: string): Promise<AnipmPlaced[]> {
 	const since = Date.now();
-	const key = `anipm-placed-v8|${show.id}`;
+	const key = `anipm-placed-v9|${show.id}`;
 	const known = saved<AnipmPlaced[]>(key, 6 * HOUR);
 	if (known?.length) return known;
 
@@ -1343,14 +1358,18 @@ async function placeAnipm(show: TmdbShow, title: string): Promise<AnipmPlaced[]>
 
 	// OVAs, specials and films → Season 0 (Specials tab), ordered chronologically.
 	const inSeasons = new Set(placed.map((p) => p.key));
+	const anipmLabels = (e: AnipmItem) => [e.title, e.native, ...e.names];
 	const extras = [...found.values()]
-		.filter(e => !inSeasons.has(`${e.source}|${e.id}`) && (extraType.test(e.type.trim()) || isOwnRun(show, season, e.title, ...e.names)))
+		.filter(e => !inSeasons.has(`${e.source}|${e.id}`) && (
+			extraType.test(e.type.trim()) || isOwnRun(show, season, e.title, ...e.names) ||
+			(/^ona$/i.test(e.type.trim()) && Boolean(e.mal || e.anilist) && relatedExtra(show, names, ...anipmLabels(e)))
+		))
 		.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
 	for (const e of extras) {
-		const match = placeExtra(show, names, season, e.type, e.year, e.title, e.native, ...e.names);
+		const match = placeExtra(show, names, season, e.type, e.year, ...anipmLabels(e));
 		if (match) placed.push({
 			key: `${e.source}|${e.id}`, source: e.source, id: e.id, season: 0, offset: 0, ...match,
-			release: { mal: e.mal, anilist: e.anilist, names: [...new Set([e.title, e.native, ...e.names])].filter(Boolean), year: e.year, film: match.film, count: e.count }
+			release: { mal: e.mal, anilist: e.anilist, names: [...new Set(anipmLabels(e))].filter(Boolean), year: e.year, film: match.film, count: e.count }
 		});
 	}
 
@@ -1415,7 +1434,7 @@ type AnimesugePlaced = Placed & { slug: string; showId: number; label?: string; 
 
 async function placeAnimesuge(show: TmdbShow, title: string): Promise<AnimesugePlaced[]> {
 	const since = Date.now();
-	const key = `animesuge-placed-v6|${show.id}`;
+	const key = `animesuge-placed-v7|${show.id}`;
 	const known = saved<AnimesugePlaced[]>(key, 6 * HOUR);
 	if (known?.length) return known;
 
@@ -1450,8 +1469,19 @@ async function placeAnimesuge(show: TmdbShow, title: string): Promise<AnimesugeP
 		.filter(e => !inSeasons.has(e.slug) && (extraType.test(e.type.trim()) || isOwnRun(show, season, e.name, e.jp)))
 		.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
 	for (const e of extras) {
-		const match = placeExtra(show, names, season, e.type, e.year, e.name, e.jp);
-		if (match) placed.push({ key: e.slug, showId: e.showId ?? 0, slug: e.slug, season: 0, offset: 0, ...match, release: { names: [e.name, e.jp].filter(Boolean), year: e.year, film: match.film, count: 0 } });
+		const info = await animesugeShowInfo(e.slug).catch(() => null);
+		const showId = e.showId ?? info?.id ?? 0;
+		const listing = showId ? await animesugeListing(showId).catch(() => null) : null;
+		const start = info?.start ?? null;
+		const year = e.year ?? (start ? Number(start.slice(0, 4)) || null : null);
+		const match = placeExtra(show, names, season, e.type, year, e.name, e.jp);
+		if (match) placed.push({
+			key: e.slug, showId, slug: e.slug, season: 0, offset: 0, ...match,
+			release: {
+				mal: listing?.mal, names: [e.name, e.jp].filter(Boolean), year, start,
+				film: match.film, count: listing?.episodes.size ?? 0
+			}
+		});
 	}
 
 	savePlacement('AnimeSuge', since, key, placed);

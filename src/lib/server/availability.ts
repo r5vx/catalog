@@ -233,7 +233,7 @@ async function onFanyme(list: SourceCheck[], title: string, type: string, year: 
 	const since = Date.now();
 	try {
 		if (type === 'movie') {
-			const copies = await waitForListing('Fanyme', fanymeFilm(title, year, false, selectedId), 8000);
+			const copies = await waitForListing('Fanyme', fanymeFilm(title, year, false, selectedId), 50_000);
 			if (copies?.length) {
 				entry.state = 'yes';
 				if (selectedId) entry.tmdb = `movie:${selectedId}`;
@@ -242,7 +242,7 @@ async function onFanyme(list: SourceCheck[], title: string, type: string, year: 
 		} else {
 			const show = await seriesFor(title, year, selectedId);
 			if (show?.anime) {
-				const copies = await fanymeFiles(show, title, 8000, () => noteNoAnswer('Fanyme'));
+				const copies = await fanymeFiles(show, title, 50_000, () => noteNoAnswer('Fanyme'));
 				if (copies.size) {
 					Object.assign(entry, { state: 'yes', tmdb: `tv:${show.id}`, pilotListed: copies.has('1-1') });
 					return true;
@@ -681,12 +681,13 @@ function startCheck(key: string, title: string, type: string, year: string, sele
 /** Only a new visit retries a failed lookup. Ordinary progress polls share its result. */
 function retryUnanswered(key: string, title: string, type: string, year: string, selectedId: number, sources: SourceCheck[], cachedAt: number) {
 	if (sources.some(s => s.state === 'checking')) return sources;
-	const retry = sources.filter(s => s.state === 'unanswered' && ['AniPM', 'Rive', 'HydraHD'].includes(s.name));
+	const retry = sources.filter(s => s.state === 'unanswered' && ['AniPM', 'Fanyme', 'Rive', 'HydraHD'].includes(s.name));
 	if (!retry.length) return sources;
 	const since = Date.now();
 	const list = sources.filter(s => !retry.includes(s));
 	const checks = [Promise.resolve(list.some(watchableSource))];
 	if (retry.some(s => s.name === 'AniPM')) checks.push(noted(list, 'AniPM', onAnipm(title, type, year, selectedId)));
+	if (retry.some(s => s.name === 'Fanyme')) checks.push(onFanyme(list, title, type, year, selectedId));
 	if (retry.some(s => s.name === 'Rive' || s.name === 'HydraHD')) {
 		const release = { key, lookup: byTmdbId(title, type, year, selectedId) };
 		if (retry.some(s => s.name === 'Rive')) checks.push(onRiveToo(list, release));
@@ -879,9 +880,9 @@ export async function inventoryCheck(source: string, kind: 'movie' | 'tv', id: n
 	case 'AniDream': return onAnidream(title, kind, year, id);
 			case 'AnimeSuge': return onAnimesuge(title, kind, year, id);
 			case 'Fanyme': {
-				if (kind === 'movie') return Boolean(await waitForListing('Fanyme', fanymeFilm(title, year, true, id), 8000));
+				if (kind === 'movie') return Boolean(await waitForListing('Fanyme', fanymeFilm(title, year, true, id), 50_000));
 				const series = await tmdbShow(title, year, id);
-				return Boolean(series && (await fanymeFiles(series, title, 8000, () => noteNoAnswer('Fanyme'))).size);
+				return Boolean(series && (await fanymeFiles(series, title, 50_000, () => noteNoAnswer('Fanyme'))).size);
 			}
 			case 'Animegg': {
 				if (kind === 'movie') return Boolean((await waitForListing('Animegg', animeggFilm(title, year), 50_000))?.length);

@@ -58,7 +58,7 @@ async function verifySource(entry: { id: number; title: string; year: number | n
 		updateEntrySource(entry.id, match.source, match.sourceId);
 		const correct = await fetchDetails(match.source, match.sourceId);
 		if (correct.cast.length > 0) setCast(entry.id, correct.cast);
-		if (correct.tags.length > 0) setTags(entry.id, correct.tags);
+		if (correct.tags.length > 0) setTags(entry.id, correct.tags, match.source === 'tmdb');
 		if (correct.overview) saveOverview(entry.id, correct.overview);
 		return true;
 	} catch {
@@ -172,6 +172,7 @@ export const actions: Actions = {
 		}
 
 		let details = await fetchDetails(entry.source, entry.sourceId, true);
+		let source = entry.source;
 
 		// If the stored sourceId points to a different title, re-search and
 		// pick the correct one. This fixes entries that were added with a
@@ -181,6 +182,7 @@ export const actions: Actions = {
 			const match = sameTitle(entry, results);
 			if (match?.sourceId) {
 				updateEntrySource(entry.id, match.source, match.sourceId);
+				source = match.source;
 				details = await fetchDetails(match.source, match.sourceId, true);
 			}
 		}
@@ -190,7 +192,7 @@ export const actions: Actions = {
 		}
 
 		if (details.overview) saveOverview(entry.id, details.overview);
-		if (details.tags.length > 0) setTags(entry.id, details.tags);
+		if (details.tags.length > 0) setTags(entry.id, details.tags, source === 'tmdb');
 		if (details.cast.length > 0) setCast(entry.id, details.cast);
 
 		saveFacts(entry.id, {

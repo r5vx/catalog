@@ -1276,9 +1276,9 @@ function unassignedRelease(title: string, type: string) {
 	// Older libraries can have TMDB answers for both releases but no year on their progress.
 	const name = normalizeTitle(title);
 	return Boolean(db.prepare(`SELECT 1 FROM watch_order_cache WHERE
-		((key BETWEEN ? AND ?) OR (key BETWEEN ? AND ?)) AND json_type(value, '$.id') = 'integer'
+		((key BETWEEN ? AND ?) OR (key BETWEEN ? AND ?) OR (key BETWEEN ? AND ?)) AND json_type(value, '$.id') = 'integer'
 		GROUP BY lower(json_extract(value, '$.name')) HAVING COUNT(DISTINCT json_extract(value, '$.id')) > 1`)
-		.get(`tmdb-show3|${name}|`, `tmdb-show3|${name}|9999`, `tmdb-show4|${name}|`, `tmdb-show4|${name}|9999`));
+		.get(`tmdb-show3|${name}|`, `tmdb-show3|${name}|9999`, `tmdb-show4|${name}|`, `tmdb-show4|${name}|9999`, `tmdb-show5|${name}|`, `tmdb-show5|${name}|9999`));
 }
 
 export type ContinueItem = WatchProgress & {

@@ -114,6 +114,20 @@ try {
 				await until(async () => (await ann.ask(`comments?tkey=${tkey}`)).comments.find((one) => one.id === 1).votes === 1, 'the vote on the server');
 				assert.equal(votes(), 0);
 			});
+			await check('web reviews\' View on links are quiet text links, not pill buttons', async () => {
+				await until("document.querySelectorAll('.cs-site-btn').length > 0", 'the web review links');
+				const links = await page.eval(`[...document.querySelectorAll('.cs-site-btn')].map((a) => { const s = getComputedStyle(a); return { text: a.innerText.trim(), href: a.href, border: s.borderTopWidth, background: s.backgroundColor, radius: s.borderRadius, decoration: s.textDecorationLine, weight: Number(s.fontWeight) }; })`);
+				assert.ok(links.length >= 1, JSON.stringify(links));
+				for (const look of links) {
+					assert.match(look.text, /^View on \S+/);
+					assert.match(look.href, /^https:\/\//);
+					assert.equal(look.border, '0px', JSON.stringify(look));
+					assert.equal(look.background, 'rgba(0, 0, 0, 0)', JSON.stringify(look));
+					assert.equal(look.radius, '0px', JSON.stringify(look));
+					assert.equal(look.decoration, 'none', JSON.stringify(look));
+					assert.ok(look.weight <= 500, JSON.stringify(look));
+				}
+			});
 			await page.shot(join(folder, 'comments.png'));
 			await check('deleting one asks first, and leaves the others alone', async () => {
 				const remove = () => press('Delete', `${item('A fine film')}.closest('.cs-feed > .cs-item')`);

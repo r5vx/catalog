@@ -66,16 +66,25 @@ export function noteSpeechOutcome(fid: SpeechKey, language: string, outcome: str
 
 export const speechJobs = () => jobs.map((j) => ({ ...j }));
 
-export function keepSpeech(fid: SpeechKey, language: string, bytes: Uint8Array, partial = false): void {
+export function keepSpeech(fid: SpeechKey, language: string, bytes: Uint8Array, partial = false): boolean {
+	// An episode is a few thousand bytes a minute; anything far bigger isn't one of these.
+	if (!bytes.length || bytes.length > 2_000_000) return false;
+	// A finished one is never replaced by part of one.
+	if (partial && existsSync(fileFor(fid, language)) && !speechIsPartial(fid, language)) return false;
+	try {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(fileFor(fid, language), bytes);
+		if (partial) writeFileSync(partialMark(fid, language), '');
+		else rmSync(partialMark(fid, language), { force: true });
+	} catch (error) {
+		// Heard speech is only a shortcut for timing subtitles again: a full disk must not fail the
+		// request (report #407: ENOSPC in keepSpeech became a 500).
+		const problem = error as NodeJS.ErrnoException;
+		if (problem?.code === 'ENOSPC' || problem?.code === 'EDQUOT') return false;
+		throw error;
+	}
 	const job = jobFor(fid, language);
 	if (job && partial) job.parts++;
 	else if (job) Object.assign(job, { finished: new Date().toISOString(), outcome: 'heard it all' });
-	// An episode is a few thousand bytes a minute; anything far bigger isn't one of these.
-	if (!bytes.length || bytes.length > 2_000_000) return;
-	// A finished one is never replaced by part of one.
-	if (partial && existsSync(fileFor(fid, language)) && !speechIsPartial(fid, language)) return;
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(fileFor(fid, language), bytes);
-	if (partial) writeFileSync(partialMark(fid, language), '');
-	else rmSync(partialMark(fid, language), { force: true });
+	return true;
 }

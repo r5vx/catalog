@@ -62,7 +62,7 @@ db.exec(`
 `);
 for (const [n, title] of ['First Manga', 'Second Manga'].entries()) {
 	const series = JSON.stringify([title.toLowerCase(), 2001, '']);
-	run('INSERT INTO manga_progress VALUES (0, ?, ?, ?, ?, 4, 0, ?)', series, 'number:5', 'weebcentral', 'x', Date.now() - n * 60_000);
+	run('INSERT INTO manga_progress (profile, series, chapter, source, edition, page, finished, updated_at) VALUES (0, ?, ?, ?, ?, 4, 0, ?)', series, 'number:5', 'weebcentral', 'x', Date.now() - n * 60_000);
 	run('INSERT INTO manga_progress_art VALUES (0, ?, ?, ?, ?, ?, 20, NULL)', series, 'number:5', title, 'https://temp.compsci88.com/cover/none.webp', 'Chapter 5');
 }
 
@@ -111,6 +111,17 @@ await offlineRun({
 		const entry = (title) => row('SELECT * FROM entries WHERE title = ?', title);
 
 		await page.size(1280, 900);
+		await check('library rows stack full width and share the left edge with the rest of Home', async () => {
+			await open();
+			const rows = await page.eval(`(() => { const wrap = document.querySelector('.home-library').getBoundingClientRect(); return { wrap: { left: Math.round(wrap.left), width: Math.round(wrap.width) }, rows: [...document.querySelectorAll('.home-library > section')].filter((s) => s.querySelector('h2') && !s.querySelector('.loading')).map((s) => ({ title: s.querySelector('h2').innerText, top: Math.round(s.getBoundingClientRect().top), left: Math.round(s.getBoundingClientRect().left), width: Math.round(s.getBoundingClientRect().width), headingLeft: Math.round(s.querySelector('h2').getBoundingClientRect().left) })) }; })()`);
+			assert.equal(rows.rows.length, 2, JSON.stringify(rows));
+			assert.ok(rows.rows[1].top > rows.rows[0].top + 20, 'stacked, not side by side: ' + JSON.stringify(rows));
+			assert.ok(Math.abs(rows.rows[0].left - rows.rows[1].left) <= 1, 'same left edge: ' + JSON.stringify(rows));
+			for (const row of rows.rows) {
+				assert.ok(Math.abs(row.left - rows.wrap.left) <= 1 && row.width >= rows.wrap.width - 2, 'full width, not a centred column: ' + JSON.stringify({ row, wrap: rows.wrap }));
+				assert.ok(Math.abs(row.headingLeft - rows.wrap.left) <= 1, 'heading stays left aligned: ' + JSON.stringify(row));
+			}
+		});
 		await check('what each card says, newest first', async () => {
 			await open();
 			assert.deepEqual((await cards())[0], [
@@ -203,10 +214,13 @@ await offlineRun({
 			assert.equal(row("SELECT COUNT(*) AS n FROM manga_progress WHERE series LIKE '[\"first manga\"%'").n, 1);
 			assert.ok(await page.eval(CARD('Second Manga') + ' !== undefined'));
 		});
-		await check('on a phone ⋯ opens the same menu', async () => {
+		await check('on a phone ⋯ opens the same menu, with the Home rows stacked', async () => {
 			await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 			await page.size(390, 844, true);
 			await open();
+			const homeRows = await page.eval(`[...document.querySelectorAll('.home-library > section')].map((s) => { const r = s.getBoundingClientRect(); return { top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width) }; })`);
+			assert.equal(homeRows.length, 2, JSON.stringify(homeRows));
+			assert.ok(homeRows[1].top > homeRows[0].top && Math.abs(homeRows[0].left - homeRows[1].left) <= 1 && homeRows[0].width > 330, JSON.stringify(homeRows));
 			for (const title of ['Dark', 'Second Manga']) {
 				const [x, y, seen] = await page.eval(`(() => { const one = ${CARD(title)}.querySelector('button.more'); one.scrollIntoView({ block: 'center' }); const { x, y, width, height } = one.getBoundingClientRect(); return [x + width / 2, y + height / 2, Number(getComputedStyle(one).opacity)]; })()`);
 				assert.ok(seen > 0.5, `${title}: it shows`);
@@ -219,6 +233,18 @@ await offlineRun({
 				await until("!document.querySelector('.ctx-menu')");
 			}
 			await page.shot(join(folder, 'phone.png'));
+		});
+		await check('a single remaining Home row fills the page from the left like the others', async () => {
+			await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+			const saved = await page.eval(`fetch('/api/tabs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: ['watchlist', 'yours', 'popular', 'cinemas', 'streaming', 'shows', 'anime', 'comics', 'reading'], home: true }) }).then((r) => r.ok)`);
+			assert.ok(saved);
+			await page.size(1280, 900);
+			await page.nav(`${base}/new`);
+			await until("document.querySelectorAll('.home-library > .block').length === 1 && document.querySelector('.home-library > .block h2')?.innerText === 'Continue watching'");
+			await wait(300);
+			const box = await page.eval(`(() => { const wrap = document.querySelector('.home-library').getBoundingClientRect(); const block = document.querySelector('.home-library > .block').getBoundingClientRect(); const h = document.querySelector('.home-library > .block h2').getBoundingClientRect(); return { wrapLeft: wrap.left, wrapRight: wrap.right, wrapWidth: wrap.width, blockLeft: block.left, blockWidth: block.width, headingLeft: h.left }; })()`);
+			assert.ok(Math.abs(box.blockLeft - box.wrapLeft) <= 1 && Math.abs(box.blockWidth - box.wrapWidth) <= 2, JSON.stringify(box));
+			assert.ok(Math.abs(box.headingLeft - box.wrapLeft) <= 1, 'heading starts at the page edge, not centered: ' + JSON.stringify(box));
 		});
 		await check("the library's old Continue watching address goes to Home", async () => {
 			await page.nav(`${base}/?cat=watching`);

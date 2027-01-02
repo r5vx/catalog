@@ -14,7 +14,7 @@ export type TitleLanguage = { anime: boolean; original: string };
 
 /** What `ask` says of a title, kept a month. Null isn't kept: TMDB not answering isn't "not anime". */
 export async function keptLanguage(title: string, ask: () => Promise<TitleLanguage | null>): Promise<TitleLanguage | null> {
-	const key = `is-anime2|${title}`;
+	const key = `is-anime3|${title}`;
 	const kept = getOrderCache(key);
 	if (kept && Date.now() - kept.at < 30 * 24 * 60 * 60 * 1000) return kept.value as TitleLanguage;
 	const answer = await ask().catch(() => null);
@@ -33,7 +33,7 @@ export const filmLanguage = (title: string, year: string, id = 0) =>
 		if (!found) return null;
 		const film = found.find((one) => id || one.title?.toLowerCase() === title.toLowerCase()) ?? found[0];
 		const genres = film?.genre_ids ?? film?.genres?.map((genre) => genre.id) ?? [];
-		return { anime: film?.original_language === 'ja' && genres.includes(16), original: film?.original_language ?? '' };
+		return { anime: (film?.original_language === 'ja' || film?.original_language === 'zh') && genres.includes(16), original: film?.original_language ?? '' };
 	});
 
 /** Null when TMDB didn't answer. */
@@ -55,7 +55,7 @@ export async function isAnimeKey(key?: string | null): Promise<boolean> {
 	if (key.startsWith('anilist:')) return true;
 	const match = /^tmdb:(movie|tv):(\d+)$/.exec(key);
 	if (!match) return false;
-	const cacheKey = `is-anime-key|${key}`;
+	const cacheKey = `is-anime-key2|${key}`;
 	const kept = getOrderCache(cacheKey);
 	if (kept && Date.now() - kept.at < 30 * 24 * 60 * 60 * 1000) return kept.value === true;
 	let ask = askingKeys.get(key);
@@ -63,7 +63,7 @@ export async function isAnimeKey(key?: string | null): Promise<boolean> {
 		ask = tmdbGet<{ original_language?: string; genres?: { id: number }[] }>(`/${match[1]}/${match[2]}`)
 			.then((detail) => {
 				if (!detail) return false;
-				const anime = detail.original_language === 'ja' && Boolean(detail.genres?.some((genre) => genre.id === 16));
+				const anime = (detail.original_language === 'ja' || detail.original_language === 'zh') && Boolean(detail.genres?.some((genre) => genre.id === 16));
 				saveOrderCache(cacheKey, anime, Date.now());
 				return anime;
 			})

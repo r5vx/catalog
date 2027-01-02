@@ -80,6 +80,9 @@ await offlineRun({
 		await follow(WATCH);
 		let now = await madeUp.playing(page, 1);
 		check('from another page: plays', plays(now), now);
+		check('episodes sidebar starts closed, with an Episodes button', await page.eval(`!document.querySelector('.sidebar') && document.querySelector('.episodes-btn')?.textContent.trim() === 'Episodes'`));
+		await page.eval(`document.querySelector('.episodes-btn').click()`);
+		check('Episodes button opens the sidebar', (await until(`Boolean(document.querySelector('.sidebar .ep-btn'))`)) && (await page.eval(`document.querySelector('.episodes-btn')?.textContent.trim() === 'Hide episodes'`)));
 
 		await page.eval(`(() => { const v = [...document.querySelectorAll('video')].find((one) => !one.classList.contains('standby')); v.dataset.mark = 'mine'; v.currentTime = 40; })()`);
 		await wait(900);
@@ -133,8 +136,11 @@ await offlineRun({
 		await wait(1500);
 		now = await madeUp.playing(page, 2);
 		check('the page opened again: still that episode', now?.title.includes('E2') && now.at > 0.5 && !now.problem, now);
+		check('and the episodes sidebar is closed again', await page.eval(`!document.querySelector('.sidebar') && document.querySelector('.episodes-btn')?.textContent.trim() === 'Episodes'`));
 		await page.eval(`${marked}.pause()`);
 		await wait(300);
+		await page.eval(`document.querySelector('.episodes-btn').click()`);
+		await until(`Boolean(document.querySelector('.sidebar .ep-btn'))`);
 		await page.eval(`[...document.querySelectorAll('.ep-btn')].find((one) => one.querySelector('.ep-num')?.textContent.trim() === 'E1').click()`);
 		now = await madeUp.playing(page, 1);
 		await wait(1500);

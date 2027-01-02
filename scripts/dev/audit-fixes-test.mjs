@@ -102,7 +102,8 @@ const check = (name, test) => {
 		assert.match(player, /kind: 'feedback'/);
 		assert.match(player, /title: message\.replace\(/);
 		assert.match(player, /class="feedback-text"/);
-		assert.match(player, /title="Send feedback"/);
+		assert.match(player, /Send feedback/);
+		assert.doesNotMatch(player, /feedback-ctrl-btn/);
 		assert.match(player, /onclick=\{openFeedback\}/);
 		assert.match(player, /details: \{[\s\S]*?message,/);
 		assert.match(report, /body\?\.kind === 'feedback'/);
@@ -340,7 +341,9 @@ const check = (name, test) => {
 		assert.match(browse, /const VOL1_MISS_TTL = 15 \* 60_000/);
 		assert.match(browse, /for \(const id of ids\) answered\.add\(id\)/);
 		assert.match(browse, /if \(!answered\.has\(m\.id\)\) \{\s*complete = false;\s*continue;/);
-		assert.match(browse, /if \(coversComplete\)/);
+		assert.match(browse, /ttl: coversComplete \? PAGE_TTL : INCOMPLETE_COVER_TTL/, 'pages with missing covers are cached briefly instead of refetched');
+		assert.match(browse, /DEMOGRAPHIC_NAMES/, 'MangaDex demographics use publicationDemographic[] instead of AniList');
+		assert.match(browse, /publicationDemographic\[\]/);
 		const manga = read('src/lib/server/mangaProgress.ts');
 		assert.match(manga, /function statusOfPicks\(picks: StatusPick\[\], name: string, year\?: number \| null\)/);
 		assert.match(manga, /export function mangaLibraryStatus\(title: string, year\?: number \| null\)/);
@@ -910,6 +913,378 @@ const check = (name, test) => {
 		assert.match(queries, /w\.type IN \('movie', 'replay'\)/);
 		assert.match(queries, /new URLSearchParams\(\{ replay: replay\.id, name: item\.title \}\)/);
 	});
+	check('anime tags, friend links, quiet comment links, Home columns, notes caret room and replay filter fixes', () => {
+		const details = read('src/lib/server/metadata/details.ts');
+		const animeTags = read('src/lib/server/metadata/animeTags.ts');
+		assert.match(details, /kind: 'genre' \| 'studio' \| 'director' \| 'franchise' \| 'tag'/);
+		assert.match(details, /tags\{ name rank isGeneralSpoiler isMediaSpoiler \}/);
+		assert.match(animeTags, /tags\.push\(\{ name, kind: 'tag' \}\)/);
+		assert.match(details, /tagsVersion: 1/);
+		assert.match(details, /descriptiveAnimeTags\(media\.tags/);
+		const backfill = read('src/lib/server/backfill.ts');
+		assert.match(backfill, /export async function fillAnimeTags/);
+		assert.match(backfill, /animeTagsForTmdb/);
+		assert.match(backfill, /t\.kind = 'tag'/);
+		assert.match(backfill, /details\.tagsVersion !== 1/);
+		assert.match(backfill, /startsWith\('movie:'\)/);
+		const scores = read('src/routes/api/scores/+server.ts');
+		assert.match(scores, /setTags\(entry\.id, details\.tags, entry\.source === 'tmdb'\)/);
+		const entryPage = read('src/routes/entry/[id]/+page.server.ts');
+		assert.match(entryPage, /setTags\(entry\.id, details\.tags, source === 'tmdb'\)/);
+		const tagFilter = read('src/lib/TagFilter.svelte');
+		assert.match(tagFilter, /tag: 'Tags'/);
+		assert.match(tagFilter, /\['genre', 'tag', 'studio', 'director', 'franchise', 'other'\]/);
+		const feed = read('src/lib/FriendsFeed.svelte');
+		assert.match(feed, /<a class="who" href=\{`\/friends\/\$\{item\.friend\.id\}`\}>/);
+		const online = read('src/lib/OnlineFriends.svelte');
+		assert.match(online, /<div class="nobody">\s*<p>\{t\('Nobody yet\.'\)\}<\/p>\s*<\/div>/);
+		assert.doesNotMatch(online, /class="nobody"[\s\S]*?<button[^>]*>\{t\('Add a friend'\)\}<\/button>/);
+		const comments = read('src/lib/CommentsSection.svelte');
+		const siteCss = comments.match(/\.cs-site-btn \{([^}]*)\}/)?.[1] ?? '';
+		assert.match(siteCss, /border:\s*0;/);
+		assert.match(siteCss, /background:\s*none;/);
+		assert.doesNotMatch(siteCss, /999px|border:\s*1px/);
+		assert.match(siteCss, /color: var\(--ink-faint\)/);
+		const home = read('src/routes/new/+page.svelte');
+		assert.match(home, /<div class="home-library">/);
+		assert.match(home, /\.home-library \{[\s\S]*?flex-direction: column;/);
+		assert.doesNotMatch(home, /\.home-library > \.block:only-child/, 'Home rows stack full width instead of a centred lone row');
+		const notes = read('src/lib/NoteEditor.svelte');
+		assert.match(notes, /root\.classList\.add\('note-editing'\)/);
+		assert.match(notes, /scroll-padding-top: calc\(var\(--titlebar-h, 0px\) \+ 96px\)/);
+		assert.match(notes, /overflow-anchor: none/);
+		const live = read('src/routes/live/+page.svelte');
+		assert.match(live, /let replaySport = \$state<Sport \| 'all'>\('all'\)/);
+		assert.match(live, /function pickReplaySport\(next: Sport \| 'all'\)/);
+		assert.match(live, /sport: replaySport/);
+		assert.match(live, /sport = toggle && next !== 'all' && sport === next \? 'all' : next;/);
+		const player = read('src/lib/WatchPlayer.svelte');
+		assert.doesNotMatch(player, /feedback-ctrl-btn/);
+		assert.match(player, /<button class="popup-item" onclick=\{openFeedback\}>/);
+		assert.match(player, /function openFeedback\(\) \{\s*showSettings = showCaptions = showFilePicker = false;/);
+		const settings = player.slice(player.indexOf('class="popup popup-settings"'), player.indexOf('<!-- captions popup -->'));
+		assert.ok(settings.lastIndexOf('popup-label">Stream info') > settings.lastIndexOf('Send feedback'), 'Stream info and File sit at the very bottom of player Settings');
+		assert.doesNotMatch(settings, /popup-label">File/, 'File shares the Stream info category');
+		assert.match(settings, /popup-label">Stream info[\s\S]*copy-debug-btn[\s\S]*shownDebugInfo[\s\S]*activeFile/, 'both Stream info and File share one heading');
+		const picker = read('src/lib/EpisodePicker.svelte');
+		assert.doesNotMatch(picker, /\$bindable\(false\)/, 'title-page episodes are always shown');
+		assert.doesNotMatch(picker, /Show episodes/, 'no collapse toggle on title pages');
+		assert.ok(!player.includes('episodesHiddenFor'), 'player episodes sidebar no longer remembers collapsed shows');
+		assert.match(player, /let sidebarOpen = \$state\(false\)/, 'player episodes sidebar starts hidden');
+		assert.match(player, /sidebarOpen = false;/, 'gone on every new Watch open');
+		const taxonomy = read('src/lib/browseTaxonomy.ts');
+		assert.match(taxonomy, /'Isekai'/, 'Anime Browse has Isekai among its tags');
+		const browsePage = read('src/routes/browse/+page.svelte');
+		assert.match(browsePage, /visibleTags as t/);
+		assert.match(browsePage, /type="range"/);
+		assert.match(browsePage, /setHideMode/);
+		const rangeInput = browsePage.match(/<input[^>]*type="range"[^>]*>/)?.[0] ?? '';
+		assert.doesNotMatch(rangeInput, /\btitle=/, 'no long native tooltip over the library slider');
+		assert.match(browsePage, /class="category-toggle"/, 'Everything filter can hide each category');
+		assert.match(browsePage, /toggleBrowseCategory/);
+		const filter = read('src/lib/BrowseFilter.svelte');
+		assert.match(filter, /browse-filter-scroll/);
+		const tagsBoxCss = browsePage.match(/\.tags-box \{([^}]*)\}/)?.[1] ?? '';
+		assert.doesNotMatch(tagsBoxCss, /overflow-y:\s*auto/, 'the tags no longer have a second scrollbar inside the filter panel');
+		assert.doesNotMatch(tagsBoxCss, /max-height/, 'the tags wrap naturally in the panel');
+		assert.match(browsePage, /navigationPending/, 'filter changes show a loading state at once');
+		const guide = read('src/lib/TmdbGuide.svelte');
+		assert.match(guide, /tmdb-key-1-focus\.png/, 'TMDB guide shows focused, readable screenshots inline');
+		assert.match(guide, /src: '\/guide\/tmdb-key-4\.png'/, 'step 4 shows the full screenshot with the example words to copy');
+		assert.match(guide, /No real information needed/, 'the guide says no real information is needed');
+		assert.match(read('src/routes/welcome/+page.svelte'), /no real information is needed/i, 'Welcome also says no real information is needed');
+		assert.match(guide, /flex-direction: column/, 'TMDB guide steps stack one per row');
+		const welcome = read('src/routes/welcome/+page.svelte');
+		assert.match(welcome, /Get your free TMDB key/);
+		assert.match(welcome, /https:\/\/www\.themoviedb\.org\/signup/);
+		assert.match(welcome, /https:\/\/www\.themoviedb\.org\/settings\/api/);
+		assert.match(welcome, /<TmdbGuide startOpen \/>/);
+		const services = read('src/routes/settings/services/+page.svelte');
+		assert.match(services, /<section class="wide-full">\s*<div class="head">\s*<h2>Movie and TV search<\/h2>/, 'the movie search section spans wide layout for the guide');
+		assert.match(player, /resolutionChoices/);
+		assert.match(player, /playableLevelIndices\(hls\.levels, canHevc\)/, 'HEVC levels are playable when the device decodes them');
+		assert.match(player, /chooseStartLevel\(hls\.levels, playableLevels, preferredQuality, \{ standIn, canHevc \}\)/, 'a 4K Showbox stand-in can start on a 4K HEVC level that fits');
+		assert.doesNotMatch(player, /networkIsWeak|weakNetwork/, 'auto-4K start is not gated on Chromium\'s unreliable downlink estimate');
+		assert.match(player, /levelPickedByHand/, 'auto-started 4K lowers itself on slow stops unless picked by hand');
+		assert.match(player, /guardHevcStart\(hls, best\)/, 'a 4K HEVC start that never plays falls back instead of loading forever');
+		assert.match(player, /clearAudioLevel\(hls\.levels, h264, chooseStartLevel/, 'the HEVC fallback also picks clear AAC audio');
+		assert.doesNotMatch(player, /cameraWarning && showControls/, 'the camera warning no longer flashes as a toast over the picture');
+		assert.match(player, /menuLevels\(hls\.levels, playableLevels\)/);
+		const hlsStart = read('src/lib/hlsStart.ts');
+		assert.match(hlsStart, /prefer.*AAC|clearAudioLevel|isDolbyAudioLevel/);
+		assert.match(player, /clearAudioLevel\(hls\.levels/);
+		assert.match(player, /otherAudioLevel\(hls\.levels/);
+		const seasons = read('src/lib/seasonEpisodes.ts');
+		assert.match(seasons, /const theirs = wanted === 0/);
+		assert.match(seasons, /: tmdb\.find\(\(t\) => t\.episode === e\.episode \+ offset\);/);
+		assert.match(seasons, /t\.episode === e\.episode \+ offset && \(!e\.name \|\| t\.name === e\.name\)/);
+		const main = read('electron/main.cjs');
+		assert.match(main, /if \(finished \|\| checking \|\| status !== 200 \|\| candidates \|\| !win \|\| win\.isDestroyed\(\) \|\| win\.webContents\.isDestroyed\?\.\(\) \|\| win\.webContents\.getURL\(\) !== pageUrl\) return;/);
+		const homePage = read('src/routes/new/+page.svelte');
+		assert.match(homePage, /\.home-library \{\s*display: flex;\s*flex-direction: column;/, 'Home library rows stack in one full-width column');
+		assert.doesNotMatch(homePage, /\.block:only-child/, 'no lone centred Home row rule');
+		assert.doesNotMatch(homePage, /gap: 0 28px/, 'no side-by-side Home row gap');
+		assert.match(read('src/lib/HomeNotifications.svelte'), /\.notif-head h2 \{[^}]*font-size: 1\.5rem;/, 'friends strip heading matches Home section headings');
+		assert.match(main, /ORDINARY_KILL = new Set\(\[1, 15,/, 'external TerminateProcess/taskkill (code 1) is not reported as an app crash');
+		assert.match(main, /let lastOrdinaryKill = 0/);
+		assert.match(main, /const externalWave = code === 1/);
+		assert.match(read('src/lib/server/heardSpeech.ts'), /problem\?\.code === 'ENOSPC'/, 'a full disk does not fail saving heard speech');
+		const downloads = read('src/lib/server/episodeDownloads.ts');
+		assert.match(downloads, /vidfast: 6, other: 4 \}/);
+		assert.match(downloads, /copy\.startsWith\('vidfast:'\)\) return 'vidfast'/);
+		assert.match(downloads, /job\.kind === 'other' \|\| job\.kind === 'vidfast'\) return 15 \* 60/);
+		assert.match(downloads, /showbox: 2, vidfast: 6/, 'Showbox downloads one picture piece at a time plus sound');
+		assert.match(downloads, /isShowboxSound/);
+		assert.match(downloads, /pictureGoing/);
+		assert.match(downloads, /soundGoing/);
+		assert.match(downloads, /const keep = keepRoom\(\)/);
+		assert.match(downloads, /if \(!keep\) \{/);
+		assert.match(downloads, /beganPiece\(job, n\)/);
+		const pieceDownload = read('src/lib/server/pieceDownload.ts');
+		assert.match(pieceDownload, /MAX_CONNECTIONS = 20/, 'Showbox 4K pieces split over up to 20 range connections');
+		assert.match(pieceDownload, /BYTES_PER_CONNECTION = 450_000/, 'every 9 MB+ Showbox piece uses the full 20 connections');
+		assert.match(pieceDownload, /Math\.ceil\(likely \/ BYTES_PER_CONNECTION\)/);
+		assert.match(read('src/lib/server/relayReadAhead.ts'), /PARTS_AT_ONCE = 20/);
+	});
+}
+
+/* ---- anime descriptive tags: AniList matching for TMDB anime ---- */
+try {
+	const types = loadTs('src/lib/server/metadata/types.ts');
+	const { descriptiveAnimeTags, bestAniListMatch, animeTagsForTmdb } = loadTs('src/lib/server/metadata/animeTags.ts', {
+		'./types': types,
+		'./anilistNodes': { askAniList: async () => null }
+	});
+	const picked = descriptiveAnimeTags(
+		[
+			{ name: 'Isekai', rank: 90 },
+			{ name: 'Time Skip', rank: 70 },
+			{ name: 'Spoiler Tag', rank: 99, isGeneralSpoiler: true },
+			{ name: 'Media Spoiler', rank: 99, isMediaSpoiler: true },
+			{ name: 'Vague', rank: 49 },
+			{ name: 'isekai', rank: 80 },
+			...Array.from({ length: 24 }, (_, i) => ({ name: `Tag ${i}`, rank: 60 + i }))
+		],
+		['Time Skip']
+	);
+	assert.equal(picked.length, 20);
+	assert.equal(picked[0].name, 'Isekai');
+	assert.equal(picked[0].kind, 'tag');
+	assert.equal(picked[1].name, 'Tag 23');
+	assert.equal(picked.filter((tag) => tag.name.toLowerCase() === 'isekai').length, 1, 'duplicates by case are kept once');
+	assert.ok(!picked.some((tag) => /Time Skip|Spoiler|Vague/i.test(tag.name)), JSON.stringify(picked));
+
+	const searchMedia = [
+		{ title: { english: 'Suntory Minami Alps no Tennen Mizu' }, synonyms: ['Your Name.'], startDate: { year: 2016 }, format: 'SPECIAL', tags: [] },
+		{ title: { english: 'Your Name.', romaji: 'Kimi no Na wa.' }, startDate: { year: 2016 }, format: 'MOVIE', tags: [{ name: 'Romance', rank: 90 }] },
+		{ title: { english: 'Blue Exorcist Specials' }, startDate: { year: 2011 }, format: 'SPECIAL', tags: [] },
+		{ title: { english: 'Blue Exorcist' }, startDate: { year: 2011 }, format: 'TV', tags: [{ name: 'Demons', rank: 80 }] },
+		{ title: { romaji: 'Dandadan' }, startDate: { year: 2024 }, format: 'TV', tags: [{ name: 'Youkai', rank: 80 }] },
+		{ title: { english: 'Bakemonogatari' }, synonyms: ['Monogatari'], startDate: { year: 2009 }, format: 'TV', tags: [{ name: 'Supernatural', rank: 80 }] }
+	];
+	assert.equal(bestAniListMatch(searchMedia, ['Your Name.', 'Kimi no Na wa.'], 2016, true)?.format, 'MOVIE');
+	assert.equal(bestAniListMatch(searchMedia, ['Blue Exorcist'], 2011, false)?.format, 'TV');
+	assert.equal(bestAniListMatch(searchMedia, ['DAN DA DAN'], 2024, false)?.format, 'TV');
+	assert.equal(bestAniListMatch(searchMedia, ['Monogatari'], 2009, false)?.format, 'TV');
+	assert.equal(bestAniListMatch(searchMedia, ['Your Name.'], 2026, true), null, 'years apart are not a match');
+	assert.equal(bestAniListMatch([{ title: { english: 'Only A Series' }, startDate: { year: 2020 }, format: 'TV', tags: [] }], ['Only A Series'], 2020, true), null, 'a film is not matched to a series');
+	assert.equal(bestAniListMatch([{ title: { english: 'Only A Film' }, startDate: { year: 2020 }, format: 'MOVIE', tags: [] }], ['Only A Film'], 2020, false), null, 'a series is not matched to a film');
+	assert.equal(bestAniListMatch([{ title: { english: 'Frozen OVA' }, startDate: { year: 2018 }, format: 'OVA', tags: [] }], ['Frozen OVA'], 2019, true)?.format, 'OVA', 'a film can match an OVA');
+
+	const loads = [];
+	const mockAsk = async (_query, { search }) => {
+		loads.push(search);
+		if (search === 'Unavailable') return null;
+		if (search === 'Local Name') return { Page: { media: [] } };
+		return { Page: { media: searchMedia } };
+	};
+	const tagsModule = loadTs('src/lib/server/metadata/animeTags.ts', {
+		'./types': types,
+		'./anilistNodes': { askAniList: mockAsk }
+	});
+	const noAnswer = await tagsModule.animeTagsForTmdb(['Unavailable'], 2020, false);
+	assert.equal(noAnswer, null);
+	const found = await tagsModule.animeTagsForTmdb(['Local Name', 'Your Name.', 'Kimi no Na wa.'], 2016, true);
+	assert.deepEqual(found, [{ name: 'Romance', kind: 'tag' }]);
+	assert.deepEqual(loads, ['Unavailable', 'Local Name', 'Your Name.']);
+	const noMatch = await tagsModule.animeTagsForTmdb(['Nothing Like It', 'Still Nothing'], 2020, false);
+	assert.deepEqual(noMatch, []);
+	passed++;
+	console.log('ok   AniList descriptive tags: filters spoilers/vague ranks, matches TMDB names and years, prefers the right kind, and tells unavailable from no match');
+} catch (error) {
+	console.error('FAIL anime tags module:', error.stack || error.message);
+	process.exitCode = 1;
+}
+
+/* ---- Vidfast download-ahead has its own connection pool; other relayed sources stay at four ---- */
+try {
+	const downloads = loadTs('src/lib/server/episodeDownloads.ts', {
+		'node:crypto': await import('node:crypto'),
+		'node:fs': await import('node:fs'),
+		'node:path': await import('node:path'),
+		'./db': { dataDir: join(root, 'tmp-not-used') },
+		'./settings': { readSettings: () => ({}) },
+		'./pieceDownload': { downloadPiece: () => {} },
+		'./showboxDownloadRoom': { showboxAheadAllowed: async () => false },
+		'./lineRoom': { beforeDownloads() {}, giveWay() {} }
+	});
+	assert.equal(downloads.downloadKindOf('vidfast:tv:123:1:1'), 'vidfast');
+	assert.equal(downloads.downloadKindOf('vidfast:movie:123:0:0~v0'), 'vidfast');
+	assert.equal(downloads.downloadKindOf('ride:tv:123:1:1'), 'other');
+	assert.equal(downloads.downloadKindOf('showbox:tv:1:1:1'), 'showbox');
+	assert.equal(downloads.downloadKindOf('debrid:1080p'), null);
+	passed++;
+	console.log('ok   Vidfast copies are classified as their own download kind, other relayed sources stay other');
+} catch (error) {
+	console.error('FAIL download kind classification:', error.stack || error.message);
+	process.exitCode = 1;
+}
+
+/* ---- With less than the 5 GB disk reserve free nothing can be kept: download only asked-for pieces, once ---- */
+try {
+	const fs = await import('node:fs');
+	const os = await import('node:os');
+	const path = await import('node:path');
+	const scratch = path.join(os.tmpdir(), `catalog-audit-nostore-${process.pid}`);
+	fs.rmSync(scratch, { recursive: true, force: true });
+	let calls = 0;
+	const downloads = loadTs('src/lib/server/episodeDownloads.ts', {
+		'node:crypto': await import('node:crypto'),
+		'node:fs': { ...fs, statfsSync: () => ({ bavail: 100, bsize: 4096 }) },
+		'node:path': await import('node:path'),
+		'./db': { dataDir: scratch },
+		'./settings': { readSettings: () => ({}) },
+		'./pieceDownload': {
+			downloadPiece: (url) => {
+				calls++;
+				const bytes = new Promise((resolve) => setTimeout(() => resolve(Buffer.alloc(2000, url.endsWith('1') ? 2 : 1)), 10));
+				return { bytes, hurry() {}, stop() {}, share: () => 1 };
+			}
+		},
+		'./showboxDownloadRoom': { showboxAheadAllowed: async () => false },
+		'./lineRoom': { beforeDownloads() {}, giveWay() {} }
+	});
+	const copy = 'showbox:1~video_4k.h25';
+	downloads.noteEpisode(copy, ['https://example.test/0', 'https://example.test/1'], {}, [{ seconds: 10, bytes: 12_000_000 }, { seconds: 10, bytes: 12_000_000 }]);
+	downloads.watching(copy, 0);
+	assert.equal(calls, 0, 'pump downloads nothing ahead when the disk reserve leaves no room to keep it');
+	const first = await downloads.wantedPiece(copy, 0, 0);
+	assert.equal(first?.length, 2000);
+	assert.equal(calls, 1);
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(calls, 1, 'a completed piece that could not be kept is not downloaded again by the pump');
+	const second = await downloads.pieceInTurn(copy, 1);
+	assert.equal(second?.length, 2000);
+	assert.equal(calls, 2, 'a piece a player is waiting for still starts in no-room mode');
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(calls, 2);
+	fs.rmSync(scratch, { recursive: true, force: true });
+	passed++;
+	console.log('ok   low disk: download-ahead starts only asked-for pieces and never re-downloads discarded ones');
+} catch (error) {
+	console.error('FAIL low-disk download-ahead:', error.stack || error.message);
+	process.exitCode = 1;
+}
+
+/* ---- Everything mixes manga in less often than the film, TV and anime shelves ---- */
+try {
+	const { mixShelfPools } = loadTs('src/lib/browseMix.ts');
+	const make = (prefix, n) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}` }));
+	const pools = [
+		{ key: 'movies', items: make('m', 30), active: true },
+		{ key: 'tv', items: make('t', 30), active: true },
+		{ key: 'anime', items: make('a', 30), active: true },
+		{ key: 'manga', items: make('g', 30), active: true }
+	];
+	const mixed = mixShelfPools(pools);
+	assert.equal(mixed.length, 100, '30 films + 30 TV + 30 anime + 10 manga');
+	assert.equal(mixed.filter((one) => one.id.startsWith('g')).length, 10, 'manga is one in ten, not an equal quarter');
+	assert.deepEqual(mixed.slice(0, 10).map((one) => one.id[0]), ['m', 't', 'a', 'm', 't', 'a', 'm', 't', 'a', 'g'], 'manga comes after three rounds of the other shelves');
+	assert.equal(mixShelfPools(pools.slice(0, 3)).length, 90, 'without manga, the three shelves still alternate evenly');
+	const withEnded = mixShelfPools([
+		{ key: 'movies', items: make('m', 40), active: true },
+		{ key: 'tv', items: make('t', 40), active: true },
+		{ key: 'anime', items: make('a', 20), active: false },
+		{ key: 'manga', items: make('g', 20), active: true }
+	]);
+	assert.ok(withEnded.length > 100 && withEnded.filter((one) => one.id.startsWith('g')).length <= 14, 'an ended shorter shelf does not cap the active shelves');
+	passed++;
+	console.log('ok   Browse Everything gives manga one slot after three rounds of the other shelves');
+} catch (error) {
+	console.error('FAIL Browse Everything manga mix:', error.stack || error.message);
+	process.exitCode = 1;
+}
+
+/* ---- a full disk while saving heard speech returns false instead of a 500 ---- */
+try {
+	const fs = await import('node:fs');
+	const os = await import('node:os');
+	const path = await import('node:path');
+	const scratch = path.join(os.tmpdir(), `catalog-audit-speech-${process.pid}`);
+	const speech = loadTs('src/lib/server/heardSpeech.ts', {
+		'node:fs': {
+			...fs,
+			mkdirSync: () => {},
+			existsSync: () => false,
+			writeFileSync: () => {
+				const error = new Error('no space left on device');
+				error.code = 'ENOSPC';
+				throw error;
+			}
+		},
+		'node:path': path,
+		'node:crypto': await import('node:crypto'),
+		'./db': { dataDir: scratch }
+	});
+	assert.equal(speech.keepSpeech(42, 'en', new Uint8Array(4000), true), false, 'ENOSPC is swallowed');
+	assert.equal(speech.keepSpeech(42, 'en', new Uint8Array(0), true), false, 'empty bytes are ignored');
+	passed++;
+	console.log('ok   a full disk does not fail /api/watch/speech with a 500');
+} catch (error) {
+	console.error('FAIL full-disk heard speech:', error.stack || error.message);
+	process.exitCode = 1;
+}
+
+/* ---- episode stills match by number when the anime site and TMDB name an episode differently ---- */
+try {
+	const season = loadTs('src/lib/seasonEpisodes.ts', {
+		'./askOnce': {
+			A_WHILE: 1,
+			askOnce: (url) => {
+				if (url.startsWith('/api/watch/episode-names')) return Promise.resolve(Response.json({ 1: 'How to Get Rich' }));
+				if (url.startsWith('/api/watch/progress')) return Promise.resolve(Response.json([]));
+				if (url.startsWith('/api/tv/season')) return Promise.resolve(Response.json({ episodes: [{ episode: 1, name: 'Different Site Name', still: 'https://image.tmdb.org/t/p/w300/s1.jpg', airDate: '2018-04-25', runtime: 15, overview: null }] }));
+				return Promise.resolve(Response.json({}));
+			}
+		},
+		'./server/tvEpisodes': {}
+	});
+	const list = { title: 'Scissor Seven', seasons: [{ number: 1, count: 10 }], episodes: [{ season: 1, episode: 1, available: true, name: 'Episode 1', airDate: null }] };
+	const base = { showId: 79141, seasons: [{ number: 1, count: 10 }] };
+	const got = await season.playerSeason(list, 1, base);
+	assert.equal(got[0].still, 'https://image.tmdb.org/t/p/w300/s1.jpg');
+	assert.equal(got[0].name, 'Episode 1');
+	// Specials still go by name, so a site's own special numbering doesn't take another special's picture.
+	const specials = loadTs('src/lib/seasonEpisodes.ts', {
+		'./askOnce': {
+			A_WHILE: 1,
+			askOnce: (url) => {
+				if (url.startsWith('/api/watch/episode-names')) return Promise.resolve(Response.json({}));
+				if (url.startsWith('/api/watch/progress')) return Promise.resolve(Response.json([]));
+				if (url.startsWith('/api/tv/season')) return Promise.resolve(Response.json({ episodes: [{ episode: 1, name: 'TMDB Special One', still: 'https://image.tmdb.org/t/p/w300/special.jpg', airDate: null, runtime: null, overview: null }] }));
+				return Promise.resolve(Response.json({}));
+			}
+		},
+		'./server/tvEpisodes': {}
+	});
+	const specialList = { title: 'Show', seasons: [{ number: 0, count: 1 }], episodes: [{ season: 0, episode: 1, available: true, name: 'Site Special One', airDate: null }] };
+	const specialBase = { showId: 1, seasons: [{ number: 0, count: 1 }] };
+	assert.equal((await specials.playerSeason(specialList, 0, specialBase))[0].still, null);
+	passed++;
+	console.log('ok   episode stills match by number when the anime site and TMDB name an episode differently');
+} catch (error) {
+	console.error('FAIL episode stills fallback:', error.message);
+	process.exitCode = 1;
 }
 
 console.log(`all ${passed} audit fix checks passed`);

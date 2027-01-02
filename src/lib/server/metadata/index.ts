@@ -1,4 +1,5 @@
 import { searchTmdb, trendingTmdb, trendingAnimeTmdb, trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, hasTmdbKey, browseShowsAdult, type BrowseFilters, type PersonRoleFilter } from './tmdb';
+import { browseAnimeAnilist } from './anilist';
 export { trendingPeopleTmdb, popularPeoplePage, peopleByRoleTmdb, searchPeopleTmdb, type PersonRoleFilter };
 import { normalizeTitle, withoutQualifier, type SearchResult } from './types';
 import { watchRegion as getWatchRegion } from './providers';
@@ -365,6 +366,25 @@ const LABELS: Record<string, Record<BrowseMode, string>> = {
 const browseCache = new Map<string, { data: SearchResult[]; time: number }>();
 const BROWSE_TTL = 10 * 60 * 1000;
 
+/** A stable key for the filters that matter; no filters (or an all-empty object) is the same as none. */
+function browseFilterKey(filters?: BrowseFilters): string {
+	if (!filters) return '';
+	const list = (values?: string[] | number[]) => [...(values ?? [])].map(String).sort().join(',');
+	const fields = [
+		filters.yearFrom ?? '',
+		filters.yearTo ?? '',
+		filters.sort ?? '',
+		filters.genre ?? '',
+		list(filters.genres),
+		list(filters.excludeGenres),
+		list(filters.animeGenres),
+		list(filters.animeExcludeGenres),
+		list(filters.tags),
+		list(filters.excludeTags)
+	];
+	return fields.some((field) => field !== '') ? fields.join('-') : '';
+}
+
 export async function browsePage(
 	category: string,
 	mode: BrowseMode,
@@ -372,7 +392,7 @@ export async function browsePage(
 	region?: string,
 	filters?: BrowseFilters
 ): Promise<SearchResult[]> {
-	const filterKey = filters ? `${filters.yearFrom ?? ''}-${filters.yearTo ?? ''}-${filters.sort ?? ''}-${filters.genre ?? ''}-${(filters.genres ?? []).join(',')}-${(filters.excludeGenres ?? []).join(',')}` : '';
+	const filterKey = browseFilterKey(filters);
 	const key = `${category}:${mode}:${page}:${region ?? ''}:${filterKey}:${browseShowsAdult() ? 'adult' : ''}:${browseGroupsFilms() ? 'grouped' : ''}`;
 	const cached = browseCache.get(key);
 	if (cached && Date.now() - cached.time < BROWSE_TTL) return cached.data;
@@ -412,7 +432,14 @@ async function fetchBrowsePage(
 ): Promise<SearchResult[]> {
 	let data: SearchResult[];
 	if (category === 'anime') {
-		data = await trendingAnimeTmdb(page, mode, filters);
+		const byAniList = Boolean(filters?.animeGenres?.length || filters?.animeExcludeGenres?.length || filters?.tags?.length || filters?.excludeTags?.length);
+		data = byAniList
+			? await browseAnimeAnilist(page, mode, {
+				yearFrom: filters?.yearFrom, yearTo: filters?.yearTo, sort: filters?.sort,
+				animeGenres: filters?.animeGenres, animeExcludeGenres: filters?.animeExcludeGenres,
+				tags: filters?.tags, excludeTags: filters?.excludeTags
+			}, browseShowsAdult())
+			: await trendingAnimeTmdb(page, mode, filters);
 		// A film with a show of its own is in that show's Specials tab instead (showFilms.ts).
 		if (browseGroupsFilms()) {
 			await showKeysReady();
@@ -443,12 +470,12 @@ export function warmBrowseCache(): void {
 
 const INITIAL_PAGES = 3;
 
-export async function browseShelves(only?: string, mode: BrowseMode = 'trending', region?: string, filters?: BrowseFilters): Promise<Shelf[]> {
-	const wanted = only
+export async function browseShelves(only?: string, mode: BrowseMode = 'trending', region?: string, filters?: BrowseFilters, hidden?: ReadonlySet<string>): Promise<Shelf[]> {
+	const wanted = (only
 		? BROWSE_CATEGORIES.filter((one) => one === only)
-		: [...BROWSE_CATEGORIES];
+		: [...BROWSE_CATEGORIES]).filter((key) => !hidden?.has(key));
 
-	const hasNarrowingFilter = filters && (filters.yearFrom || filters.yearTo || filters.genre || filters.genres?.length || filters.excludeGenres?.length);
+	const hasNarrowingFilter = filters && (filters.yearFrom || filters.yearTo || filters.genre || filters.genres?.length || filters.excludeGenres?.length || filters.animeGenres?.length || filters.animeExcludeGenres?.length || filters.tags?.length || filters.excludeTags?.length);
 	const pageCount = hasNarrowingFilter ? 1 : INITIAL_PAGES;
 
 	// A shelf whose site is slow (AniList locks out for a minute when asked too often) is left off

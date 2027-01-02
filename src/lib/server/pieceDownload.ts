@@ -33,7 +33,17 @@ type Options = {
 	holdUp?: (bytes: number, hurried: () => boolean) => Promise<number>;
 };
 
-const CONNECTIONS = 6;
+/**
+ * Febbox (Showbox) gives each download ~1 Mbps on a busy evening (2026-12-05/2027-01-01) and
+ * about 13 Mbps together, so a 4K piece (9-13 MB, ~9 Mbps needed) can't keep up over 6 connections:
+ * more parts (one per ~450 KB, up to 20) are fetched at once. At 700 KB a 9.6 MB piece got only 14
+ * connections and fell to ~7 Mbps; ~450 KB gives every 9 MB+ piece the full 20 (measured ~10.6 Mbps
+ * over 12 real 4K pieces, enough for the ~9 Mbps level). Other sources' servers don't do parts, so
+ * this only applies to Showbox pieces.
+ */
+const MAX_CONNECTIONS = 20;
+const MIN_CONNECTIONS = 6;
+const BYTES_PER_CONNECTION = 450_000;
 /** Less than this isn't worth another connection. */
 const LEAST_PART = 250_000;
 const TRIES = 3;
@@ -45,6 +55,7 @@ type Stretch = { from: number; to: number; got: number; parts: Uint8Array[]; tri
 
 export function downloadPiece(url: string, headers: Record<string, string>, { parts = false, hurried: hurriedFromStart = false, likely = 0, holdUp }: Options = {}): PieceDownload {
 	const began = Date.now();
+	const connections = likely > 0 ? Math.min(MAX_CONNECTIONS, Math.max(MIN_CONNECTIONS, Math.ceil(likely / BYTES_PER_CONNECTION))) : MAX_CONNECTIONS;
 	let heldUp = 0;
 	let size = Infinity;
 	let hurried = parts && hurriedFromStart;
@@ -91,7 +102,7 @@ export function downloadPiece(url: string, headers: Record<string, string>, { pa
 		const longest = coming[0];
 		if (!longest) return;
 		const left = longest.to - at(longest);
-		const helpers = Math.min(CONNECTIONS - coming.length, Math.floor(left / LEAST_PART) - 1);
+		const helpers = Math.min(connections - coming.length, Math.floor(left / LEAST_PART) - 1);
 		if (helpers < 1) return;
 		const each = Math.ceil(left / (helpers + 1));
 		const until = longest.to;
@@ -163,7 +174,7 @@ export function downloadPiece(url: string, headers: Record<string, string>, { pa
 		}
 	}
 
-	const count = hurried ? Math.min(CONNECTIONS, Math.floor(likely / LEAST_PART / 2)) : 1;
+	const count = hurried ? Math.min(connections, Math.max(1, Math.floor(likely / LEAST_PART / 2))) : 1;
 	if (count > 1) {
 		const each = Math.ceil(likely / count);
 		for (let i = 0; i < count; i++) add(i * each, i === count - 1 ? Infinity : (i + 1) * each);

@@ -42,14 +42,20 @@ import { downloadPiece, type PieceDownload } from './pieceDownload';
 import { showboxAheadAllowed } from './showboxDownloadRoom';
 import { beforeDownloads, giveWay } from './lineRoom';
 
-export type DownloadKind = 'vidrift' | 'movy' | 'showbox' | 'other';
+export type DownloadKind = 'vidrift' | 'movy' | 'showbox' | 'vidfast' | 'other';
 
 /** Downloads at once, for all viewers together. Movy refuses a sixth; one is left for the rest. */
 // (Febbox gives each download 2-5 Mbps and about 13 together, so six fill it: a 1080p copy needs ~3.4.
-// Other sources' servers send each one fast, and how many at once they put up with isn't known.)
-const AT_ONCE: Record<DownloadKind, number> = { vidrift: 10, movy: 4, showbox: 6, other: 4 };
+// Vidfast sends each connection about 1.2 Mbps (report #401): four came to 4.8 Mbps and its 6.1 Mbps
+// 1080p copy ran dry, so it gets six of its own. Other sources' servers send each one fast, and how
+// many at once they put up with isn't known: they keep four.)
+// Showbox: one picture piece at a time (pieceDownload splits it over up to 20 connections so a
+// 4K piece can keep up with ~9 Mbps) plus the sound piece. Six picture pieces at once over one
+// connection each competed for Febbox's ~13 Mbps total and starved the piece being watched
+// (Doomsday's 4K file loaded for ~20 s, then buffered; 2027-01-01).
+const AT_ONCE: Record<DownloadKind, number> = { vidrift: 10, movy: 4, showbox: 2, vidfast: 6, other: 4 };
 /** Servers that send part of a piece when asked, so one can come over several connections. */
-const IN_PARTS: Record<DownloadKind, boolean> = { vidrift: false, movy: false, showbox: true, other: false };
+const IN_PARTS: Record<DownloadKind, boolean> = { vidrift: false, movy: false, showbox: true, vidfast: false, other: false };
 /** The next pieces after the one the player asked for last never wait for anything else on the line. */
 const SOON = 8;
 /** A piece the video gets to within this many seconds is hurried. */
@@ -109,7 +115,7 @@ type Job = {
 const jobs = new Map<string, Job>();
 /** Which copy and number each piece address is (for the relay's long-piece parts). */
 const addresses = new Map<string, { copy: string; n: number }>();
-const running: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0, other: 0 };
+const running: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0, vidfast: 0, other: 0 };
 
 /** The video a copy is of: its picture and its sound ("…~v0", "…~a0") are downloaded as copies of their own. */
 const videoOf = (copy: string) => copy.split('~')[0];
@@ -131,6 +137,7 @@ export function downloadKindOf(copy: string): DownloadKind | null {
 	if (copy.startsWith('vidrift:')) return 'vidrift';
 	if (copy.startsWith('movy:')) return 'movy';
 	if (copy.startsWith('showbox:')) return 'showbox';
+	if (copy.startsWith('vidfast:')) return 'vidfast';
 	if (/^[a-z0-9_-]+:/i.test(copy) && !copy.startsWith('debrid:')) return 'other';
 	return null;
 }
@@ -327,6 +334,16 @@ export async function pieceInTurn(copy: string, n: number): Promise<Buffer | nul
 }
 /** Pieces waiting for their turn, oldest first. */
 const inTurn: { job: Job; n: number; begun: () => void }[] = [];
+/** A piece requested through pieceInTurn has started downloading: wake its waiter. */
+function beganPiece(job: Job, n: number): void {
+	for (let i = inTurn.length - 1; i >= 0; i--) {
+		const asked = inTurn[i];
+		if (asked.job === job && asked.n === n) {
+			inTurn.splice(i, 1);
+			asked.begun();
+		}
+	}
+}
 
 /**
  * Where a Skip button would land in the video being watched, in seconds. The piece there (and the
@@ -471,17 +488,55 @@ let knownBytes: number | null = null;
 /* ------------------------------------------------ the pool */
 
 /** Pieces the video is waiting for, or nearly: while there are any, nothing else of that kind starts. */
-const hurrying: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0, other: 0 };
+const hurrying: Record<DownloadKind, number> = { vidrift: 0, movy: 0, showbox: 0, vidfast: 0, other: 0 };
 
 function pump(): void {
 	cleanUp();
 	askForRoom();
+	// With less than the 5 GB disk reserve free (or at the downloads limit) no piece can be kept:
+	// don't fetch ahead, or every piece would be downloaded over and over and thrown away, taking
+	// the line from the piece the video is waiting for (a nearly full disk, 2027-01-02).
+	const keep = keepRoom();
 	for (const kind of Object.keys(AT_ONCE) as DownloadKind[]) {
+		if (kind === 'showbox') {
+			if (!keep) {
+				// Only pieces a player or the relay is waiting for, in request order.
+				for (const asked of inTurn.filter((a) => a.job.kind === 'showbox')) {
+					if (running[kind] >= AT_ONCE[kind]) break;
+					const at = inTurn.indexOf(asked);
+					if (at < 0) continue;
+					inTurn.splice(at, 1);
+					if (!asked.job.done.has(asked.n) && !asked.job.going.has(asked.n)) start(asked.job, asked.n, false, !asked.job.later && !isShowboxSound(asked.job.copy));
+					asked.begun();
+				}
+				continue;
+			}
+			// One picture piece at a time over many connections (pieceDownload.ts); its sound piece
+			// runs alongside, but only as far as the video's timeline: choosing the earliest missing
+			// piece of either keeps sound from racing minutes ahead (171 audio pieces while 21 video
+			// pieces came in the first 90 s, 2027-01-02) and taking the line from the picture.
+			while (running[kind] < AT_ONCE[kind]) {
+				let pictureGoing = false;
+				let soundGoing = false;
+				for (const job of jobs.values()) {
+					if (job.kind !== 'showbox' || job.later || !job.going.size) continue;
+					if (isShowboxSound(job.copy)) soundGoing = true;
+					else pictureGoing = true;
+				}
+				const next = nextPiece('showbox');
+				if (!next) break;
+				const sound = isShowboxSound(next.job.copy);
+				if (sound ? soundGoing : pictureGoing) break;
+				// The watched video's pieces come over many connections; sound and for-later pieces stay small.
+				start(next.job, next.n, false, !next.job.later && !sound);
+			}
+			continue;
+		}
 		// A piece over several connections takes about all its server gives: only the one after it starts
 		// meanwhile, so it's under way when the video gets to it. (Others are sent whole, and don't
 		// come any sooner for keeping the rest waiting.)
 		if (IN_PARTS[kind] && hurrying[kind]) {
-			const next = running[kind] <= hurrying[kind] ? nextPiece(kind) : null;
+			const next = keep && running[kind] <= hurrying[kind] ? nextPiece(kind) : null;
 			if (next && !next.job.later) start(next.job, next.n, false);
 			continue;
 		}
@@ -489,11 +544,13 @@ function pump(): void {
 		const most = IN_PARTS[kind] ? AT_ONCE[kind] * 2 : AT_ONCE[kind];
 		for (const asked of inTurn.filter((a) => a.job.kind === kind)) {
 			if (running[kind] >= most) break;
-			inTurn.splice(inTurn.indexOf(asked), 1);
+			const at = inTurn.indexOf(asked);
+			if (at < 0) continue;
+			inTurn.splice(at, 1);
 			if (!asked.job.done.has(asked.n) && !asked.job.going.has(asked.n)) start(asked.job, asked.n, false);
 			asked.begun();
 		}
-		while (running[kind] < AT_ONCE[kind]) {
+		while (keep && running[kind] < AT_ONCE[kind]) {
 			const next = nextPiece(kind);
 			if (!next) break;
 			start(next.job, next.n, false);
@@ -520,7 +577,7 @@ function askForRoom(): void {
 function reachOf(job: Job): number {
 	if (job.kind === 'showbox') return showboxRoom ? Infinity : job.later ? 100 : 10 * 60;
 	// (Far enough for any slow moment; a whole film in 4K would be 15 GB.)
-	if (job.kind === 'other') return 15 * 60;
+	if (job.kind === 'other' || job.kind === 'vidfast') return 15 * 60;
 	return Infinity;
 }
 
@@ -530,6 +587,8 @@ function reachOf(job: Job): number {
  * downloads first, the one with the least on its way going first; what's left over goes to
  * whichever can use it. Of one video's picture and sound, the one that runs out first.
  */
+const isShowboxSound = (copy: string) => copy.startsWith('showbox:') && /~audio_/i.test(copy);
+
 function nextPiece(kind: DownloadKind): { job: Job; n: number } | null {
 	const now = Date.now();
 	const videos = new Map<string, { jobs: Job[]; later: boolean; going: number; askedAt: number }>();
@@ -595,9 +654,11 @@ function start(job: Job, n: number, urgent: boolean, hurried = false): void {
 	}
 	let wasStopped = false;
 	running[job.kind]++;
+	const sound = isShowboxSound(job.copy);
+	beganPiece(job, n);
 	const going = downloadPiece(job.urls[n], job.headers, {
-		parts: IN_PARTS[job.kind],
-		hurried,
+		parts: IN_PARTS[job.kind] && !sound,
+		hurried: hurried && !sound,
 		likely: job.sizes[n] || job.usualBytes,
 		holdUp: (bytes, hurriedNow) => giveWay(bytes, () => hurriedNow() || (!job.later && n < job.from + SOON))
 	});
@@ -612,13 +673,21 @@ function start(job: Job, n: number, urgent: boolean, hurried = false): void {
 		running[job.kind]--;
 		job.going.delete(n);
 		if (got) job.usualBytes = job.usualBytes ? Math.round(job.usualBytes * 0.7 + got.length * 0.3) : got.length;
-		if (got && roomFor(got.length)) {
-			try {
-				writeFileSync(join(job.dir, String(n)), got);
-				job.done.add(n);
-				if (knownBytes !== null) knownBytes += got.length;
-			} catch {}
-		} else if (!got && !wasStopped) {
+		if (got) {
+			let kept = false;
+			if (roomFor(got.length)) {
+				try {
+					writeFileSync(join(job.dir, String(n)), got);
+					job.done.add(n);
+					if (knownBytes !== null) knownBytes += got.length;
+					kept = true;
+				} catch {}
+			}
+			if (!kept) {
+				keepPossible = false;
+				keepCheckedAt = Date.now();
+			}
+		} else if (!wasStopped) {
 			job.failures.set(n, (job.failures.get(n) ?? 0) + 1);
 		}
 		pump();
@@ -644,6 +713,22 @@ function folderBytes(dir: string): number {
 		} catch {}
 	}
 	return total;
+}
+
+/** Checked for pump every few seconds: is there room to keep another piece? (Same limits as roomFor, without deleting.) */
+let keepCheckedAt = 0;
+let keepPossible = true;
+function keepRoom(): boolean {
+	const now = Date.now();
+	if (now - keepCheckedAt < 3000) return keepPossible;
+	keepCheckedAt = now;
+	let ok = true;
+	try {
+		const disk = statfsSync(root());
+		if (disk.bavail * disk.bsize < MIN_FREE) ok = false;
+	} catch {}
+	if (ok) ok = downloadsAheadBytes() < downloadsAheadLimitGb() * 1024 ** 3;
+	return (keepPossible = ok);
 }
 
 /** Room for this many more bytes: within the limit altogether and 5 GB left free (old episodes go first). */

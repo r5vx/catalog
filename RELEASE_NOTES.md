@@ -12,7 +12,47 @@ without both.
 
 ## Unreleased
 
-## 4.20.0 — 2026-12-30 — Auto captions, more languages and steadier playback
+## 4.20.1 — 2027-01-02 — Steadier 4K playback, a calmer Home and cleaner Browsing
+
+### New
+
+- **Library**
+  - **Anime tags:** anime in your library now carry AniList's own tags (Isekai, Time Skip, Slapstick and many more), so you can filter by them in the Filter menu. Anime already in the library fill theirs in quietly in the background.
+- **Live TV**
+  - **Replays filter:** Replays has its own sport filter, separate from the schedule. Click the picked sport again to clear it.
+- **Browse**
+  - **Genre and tag filters for every tab:** Movies, TV Shows, Anime, and Manga & Webtoons each have their own genres. Anime also has AniList tags such as Isekai, Time Skip and Mecha, and every tag is shown and searchable.
+  - **Everything categories:** hide Movies, TV Shows, Anime or Manga & Webtoons from Everything with the checkboxes in its Filter menu. They also leave the tabs, Load more and Random, and Clear all brings them back.
+  - **Library slider:** choose Show all, hide watched/read, or hide everything in your library (including Want to watch/read).
+- **Services**
+  - **TMDB guide:** Settings → Services shows the annotated pictures for each step large enough to read without clicking, with click-to-enlarge still there. Step 4 shows the whole screenshot with the example words to copy, and the guide and Welcome both say plainly that **no real information is needed** — any name and a summary of 8 or more characters works. The welcome page lays out exactly how to get a free key, with direct buttons for creating a TMDB account and opening the API settings.
+
+### Improved
+
+- **Browse filters:** the Filter menu is roomier and easier to read, with larger genre and tag buttons, clearer year/type/status controls, and a Done button in the footer. The tags wrap in the panel instead of having a second scrollbar inside it, so there is only one scrollbar. Hovering no longer covers the controls with long tooltips.
+- **Browse speed:** Manga & Webtoons filters are much faster — Josei, Shounen, Shoujo and Seinen now go straight to MangaDex instead of waiting on AniList, so Josei then Clear all updates right away. Manga pages stay cached briefly even when their nicer covers are slow, and the loading line shows as soon as a filter or Clear all is clicked. Movies, TV and Anime filter pages also share their cache correctly when no filter is set.
+- **Random:** the Random box now pops in, presses under the pointer, visibly recoils when clicked and shakes while picking, with **Picking one…** under it.
+- **Browse:** in Everything, manga now appears after every three rounds of Movies, TV and Anime (about one in ten titles) instead of taking an equal share of the page.
+- **Home:** Continue watching, Continue reading and the other Home rows are stacked in one full-width, left-aligned column again, with the Friends strip heading matching the other section headings, instead of narrow centred columns.
+- **Notes:** typing above a picture no longer scrolls your words under the toolbar or hides them.
+- **Comments:** "View on …" links are quiet links now, not a bright button on every comment.
+- **Friends:** names under Friends watched lately open that friend's profile, and an empty Friends page has one Add a friend button instead of two.
+- **Player:** Send feedback now sits quietly in the player's Settings menu instead of on the playback controls. Stream info and File sit together at the very bottom of player Settings. The episodes sidebar starts hidden when you click Watch; use the Episodes button in the bar to open it and Hide to close it.
+- **Title pages:** episodes are always shown straight away again. Episode previews now show for anime whose episode names differ between sites (no more grey boxes).
+- **Playback:** Vidfast copies download ahead on more connections, so slower 1080p servers keep up better.
+
+### Fixed
+
+- **Sources:** every source was checked live (movies, TV, anime, manga, live and subtitles). None has stopped working; Cloudflare-protected sites still work through the app's browser session. Fanyme's first check now waits up to 50 seconds for its slower browser-session pages and retries on the next visit (the first lookup can take about 50 seconds, then is cached), so it no longer says there was no answer while it is finishing.
+- **Desktop app:** closing while a source lookup was finishing no longer leaves an "Object has been destroyed" error report. Force-ending Catalog's helper processes from outside (Task Manager or antivirus, exit code 1) no longer files a "Desktop app error" on the next launch.
+- **Playback:** if the disk is full while saving heard-speech data for subtitle timing, Catalog now skips saving it instead of showing a 500 Server error; playback carries on.
+- **Anime:** Chinese animation such as Scissor Seven is treated as anime again, so its specials are found and named properly instead of all showing Not available.
+- **Playback**
+  - Showbox copies with both AAC and Dolby sound now start on AAC and fall back to another sound format before switching copies, fixing a "Changed copy by itself" error.
+  - A real 4K Showbox copy of Doomsday is no longer labelled CAMRip — DCPRip copies say DCPRip, and its in-cinemas warning no longer calls them camera recordings. The camera warning no longer flashes over the picture when pausing or moving the mouse; when it applies, it sits quietly in the Sources menu.
+  - Doomsday's 4K Showbox copy was slow and buffered because Showbox downloaded six picture pieces at once over one connection each (about 1 Mbps per connection, ~13 Mbps in total from Febbox) while the 4K level needs ~9 Mbps. Showbox now downloads one picture piece at a time over up to 20 range connections, with its sound piece alongside but only as far ahead as the video's timeline: a real-piece probe fetched each 10.4 s 4K piece (8.7–12.7 MB) in ~4.7–7.1 s with 20 connections instead of 20+ s, and a built-server 90 s playback simulation of the 4K HEVC level with AAC sound ran with no stalls or errors (opening pieces in 0.2–1.2 s, the first 12.7 MB piece in 2.6 s, later pieces served from the download-ahead pool in 0.0–0.4 s). This also fixes the 30-second piece wait reported on the previous test build. When the disk has less than Catalog's 5 GB free reserve, it no longer downloads ahead and throws pieces away or re-downloads the same piece; it downloads only what playback asks for. A 4K Showbox file now starts on its 4K HEVC level with AAC sound (~9 Mbps) when the PC decodes HEVC and the level is at most 10.5 Mbps; heavier 4K levels stay a manual Resolution choice, and 4K/1080p/720p/360p are each listed once. If a 4K HEVC start hasn't begun in 18 seconds, or a 4K auto-start keeps stopping, Catalog lowers itself to 1080p H.264 AAC with a “Switching quality…” note. The 1080p Showbox file is still Febbox's ~3.4 Mbps H.264 transcode; Vidfast's 4K (~16 Mbps) copy is also among the sources.
+
+## 4.20.0 - 2026-12-30 - Auto captions, more languages and steadier playback
 
 ### New
 

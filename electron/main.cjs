@@ -106,10 +106,16 @@ function quittingSafe() {
 // Not when Windows itself is shutting down or signing out: it ends every program's processes, with these
 // codes, before telling Catalog. Two friends' "crashes" of 2026-12-13 were that.
 const WINDOWS_CLOSING = new Set([0x40010004, 0xc000026b | 0]);
-// An external, ordinary end: SIGTERM (macOS quit/sleep) or Windows' console-closed status. These
-// are not crashes and used to file a "Desktop app error" every time one happened.
-const ORDINARY_KILL = new Set([15, 0xc000013a | 0]);
-const ordinaryKill = (details) => details.reason === 'killed' && ORDINARY_KILL.has(details.exitCode);
+// An external, ordinary end: SIGTERM (macOS quit/sleep), Windows' console-closed status, or
+// TerminateProcess/Task Manager (code 1 on Windows). These are not crashes and used to file a
+// "Desktop app error" every time one happened (report #406: every child killed with code 1).
+const ORDINARY_KILL = new Set([1, 15, 0xc000013a | 0]);
+let lastOrdinaryKill = 0;
+const ordinaryKill = (details) => {
+	if (details.reason !== 'killed' || !ORDINARY_KILL.has(details.exitCode)) return false;
+	lastOrdinaryKill = Date.now();
+	return true;
+};
 app.on('child-process-gone', (_event, details) => {
 	if (details.reason === 'clean-exit' || WINDOWS_CLOSING.has(details.exitCode) || ordinaryKill(details) || quittingSafe()) return;
 	noteMainError(`${details.type} process gone: ${details.reason} (code ${details.exitCode})${details.name ? ` ${details.name}` : ''}`);
@@ -2485,14 +2491,14 @@ function findOnRiveNow(pageUrl, onStop, onPlaylist) {
 
 			win.webContents.on('dom-ready', () => {
 				clearTimeout(retryTimer);
-				if (status !== 200 || win.webContents.getURL() !== pageUrl) return;
+				if (finished || !win || win.isDestroyed() || win.webContents.isDestroyed?.() || status !== 200 || win.webContents.getURL() !== pageUrl) return;
 				win.webContents.executeJavaScript(`(${selectRivePlayback.toString()})()`).catch(() => {});
 				// A loaded page can stay on an empty Direct menu for the whole lookup.
 				// Give a second page load time to start within the original deadline.
 				const delay = Math.min(9000, 14000 - (Date.now() - started));
 				if (retried || delay < 4000) return;
 				retryTimer = setTimeout(() => {
-					if (finished || checking || status !== 200 || candidates || win.webContents.getURL() !== pageUrl) return;
+					if (finished || checking || status !== 200 || candidates || !win || win.isDestroyed() || win.webContents.isDestroyed?.() || win.webContents.getURL() !== pageUrl) return;
 					retried = true;
 					noteSiteCheck(`rive: ${pageUrl} · no playlist after HTTP 200, reloading once`);
 					win.webContents.reload();
@@ -3956,10 +3962,13 @@ function startServer(restarted = false) {
 		if (stopping() || WINDOWS_CLOSING.has(code | 0)) return;
 		const ran = Date.now() - startedAt;
 		const inUse = ran > 60_000;
+		// The same external kill wave that took the page or utility processes (code 1, nothing said):
+		// still start the server again, but don't file it as an app error on its own.
+		const externalWave = code === 1 && !lastWords.trim() && Date.now() - lastOrdinaryKill < 10_000;
 		if (inUse) {
 			serverRestarts = 0;
 			const said = lastWords.trim().split('\n').filter((line) => !/Warning:|--trace-/.test(line)).slice(-8).join(' | ');
-			noteMainError(`server stopped after ${Math.round(ran / 60_000)} min (${signal ?? `code ${code}`}), started again: ${said || 'it said nothing'}`);
+			if (!externalWave) noteMainError(`server stopped after ${Math.round(ran / 60_000)} min (${signal ?? `code ${code}`}), started again: ${said || 'it said nothing'}`);
 		}
 		if (serverRestarts >= 5) return;
 		serverRestarts += 1;

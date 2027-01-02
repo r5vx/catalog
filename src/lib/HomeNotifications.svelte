@@ -85,9 +85,9 @@
 {#if menu}<ContextMenu at={menu.at} items={menu.items} close={() => (menu = null)} />{/if}
 
 <style>
-	.notif-strip { margin: 0 0 24px; }
-	.notif-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-	.notif-head h2 { margin: 0; font-size: var(--text-lg); display: inline-flex; align-items: center; gap: 8px; }
+	.notif-strip { margin: 28px 0 0; }
+	.notif-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+	.notif-head h2 { margin: 0; font-family: var(--display); font-size: 1.5rem; display: inline-flex; align-items: center; gap: 8px; }
 	.notif-actions { display: flex; align-items: center; gap: 14px; }
 	.notif-problem { margin: 0 0 8px; color: var(--danger); font-size: var(--text-xs); }
 	.badge {

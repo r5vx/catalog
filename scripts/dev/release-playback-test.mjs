@@ -419,6 +419,18 @@ globalThis.fetch = async (input) => {
 	assert.equal(bestMeasuredMovie(base, [base, ready], rates), ready);
 	assert.equal(bestMeasuredMovie(ready, [base, ready], rates), ready);
 	const cam = { ...base, name: 'Sunrise.camrip.1080p', fid: 53183764 };
+	// Doomsday's leaked 4K Showbox file: DCPRip is a digital cinema copy, not a camera recording.
+	const dcp4k = { ...base, name: 'Avengers.Doomsday.2026.DCPRip.SDR.2160p-SOFCJ.mkv', quality: '2160p', size: '30.26 GB', fid: 54067314 };
+	const dcp1080 = { ...base, name: 'Avengers Doomsday 2026 1080p DCPRip HEVC x265-RMTeam.mkv', quality: '1080p', size: '1.85 GB', hevc: true, fid: 54067316 };
+	assert.equal(isCinemaRecording(dcp4k.name), false, 'DCPRip is not a camera recording');
+	assert.equal(isCinemaRecording(dcp1080.name), false);
+	assert.equal(movieCopyLabel(dcp4k, false, true), 'DCPRip', 'a named DCPRip is not labelled CAMRip while in cinemas');
+	assert.equal(movieCopyLabel(dcp1080, true, true), 'Theatrical · DCPRip');
+	assert.equal(movieCopyLabel(dcp4k, false, false), 'DCPRip');
+	assert.equal(movieCopyLabel(cam, false, true), 'CAMRip', 'a camrip is still CAMRip');
+	assert.equal(pickFile([dcp4k, dcp1080], '1080p', '', undefined, true), dcp4k, 'without HEVC hardware, the 4K copy stands in for 1080p');
+	const dcpPlayable = { ...dcp1080, hevc: false };
+	assert.equal(pickFile([dcp4k, dcpPlayable], '1080p', '', undefined, true), dcpPlayable, 'with HEVC playable, the 1080p copy is chosen');
 	assert.equal(movieWarning([]), undefined);
 	assert.equal(movieWarning([cam]), cinemaOnlyMessage);
 	assert.equal(movieWarning([cam, { ...ready, pendingLink: true }]), cinemaOnlyMessage);
@@ -434,6 +446,13 @@ globalThis.fetch = async (input) => {
 	}
 	assert.equal(movieWarning([cam, { ...ready, unverifiedAudio: true }]), cinemaOnlyMessage);
 	assert.equal(movieWarning([cam, { ...ready, name: 'Movie.BluRay.1080p' }]), undefined);
+	// A DCPRip is a digital cinema copy, not a camera recording (Doomsday's 4K file while in cinemas).
+	const dcp = { ...ready, name: 'Avengers.Doomsday.2026.DCPRip.SDR.2160p-SOFCJ.mkv' };
+	assert.equal(movieWarning([dcp], true), undefined);
+	assert.equal(movieWarning([dcp, { ...ready, name: 'Avengers Doomsday 2026 1080p DCPRip HEVC x265-RMTeam.mkv' }], true), undefined);
+	assert.equal(movieWarning([dcp]), undefined);
+	assert.equal(movieCopyLabel(dcp, false), 'DCPRip');
+	assert.equal(movieCopyLabel(dcp, false, true), 'DCPRip');
 	assert.equal(pickFile([cam, ready], '1080p', '', undefined, true), ready);
 	assert.equal(pickFile([cam], '1080p', '', undefined, true), cam);
 	assert.equal(isCinemaRecording('Fellowship.1080p.WEB.ts'), false);
@@ -1248,7 +1267,7 @@ try {
 			assert.ok(timedOut);
 			assert.equal(watch.get('1-2').files.length, 2);
 			assert.equal(bootRequests, 1);
-			assert.ok(!q.getOrderCache('anipm-placed-v8|991256'));
+			assert.ok(!q.getOrderCache('anipm-placed-v9|991256'));
 		} finally {
 			finishExtras();
 			await new Promise(resolve => setImmediate(resolve));
@@ -1302,7 +1321,7 @@ try {
 			const initial = await anipmFiles(show, show.name, 1000, () => pending++);
 			assert.equal(pending, 1);
 			assert.equal(initial.size, 2);
-			assert.ok(!q.getOrderCache('anipm-placed-v8|991231'));
+			assert.ok(!q.getOrderCache('anipm-placed-v9|991231'));
 			failed = false;
 			const retried = await anipmFiles(show, show.name, 1000);
 			assert.deepEqual([...retried.values()].map(row => row.files.map(f => f.audio)), [['English'], ['Japanese'], ['Japanese']]);
@@ -1316,10 +1335,10 @@ try {
 			const special = [...standalone.values()][0];
 			assert.equal(special.specialKey, '991233:0:1');
 			assert.deepEqual(special.files.map(f => f.shareKey), ['anipm:settlar:103:1:sub']);
-			q.saveOrderCache('animesuge-placed-v6|991231', [{ key: 'fixture', showId: 105, season: 0, label: 'Sample OVA' }], Date.now());
+			q.saveOrderCache('animesuge-placed-v7|991231', [{ key: 'fixture', showId: 105, season: 0, label: 'Sample OVA' }], Date.now());
 			const suge = await animesugeFiles(show, show.name, 1000);
 			assert.deepEqual([...suge.values()].map(row => row.files.map(f => f.audio)), [['English'], ['Japanese']]);
-			q.saveOrderCache('animesuge-placed-v6|991231', [{ key: 'long', showId: 106, season: 1, offset: 0 }], Date.now());
+			q.saveOrderCache('animesuge-placed-v7|991231', [{ key: 'long', showId: 106, season: 1, offset: 0 }], Date.now());
 			const long = await animesugeFiles(show, show.name, 1000);
 			assert.equal(long.size, 14);
 			assert.equal(long.get('1-14').files.length, 1);
@@ -1431,8 +1450,8 @@ try {
 		const { arrangeSpecials, filmCopiesOfShow } = await get('server/sources/specials');
 		const keep = (key, value) => q.saveOrderCache(key, value, Date.now());
 		const series = (name, start, votes) => ({ name, original: '', key: 'fixture saga', start, votes });
-		keep('series-named|fixture saga', [series('fixture saga', '1993-01-01', 90), series('fixture saga', '2012-10-06', 1700), series('fixture saga next', '2020-01-01', 50)]);
-		keep('show-films3|990001', [
+		keep('series-named2|fixture saga', [series('fixture saga', '1993-01-01', 90), series('fixture saga', '2012-10-06', 1700), series('fixture saga next', '2020-01-01', 50)]);
+		keep('show-films4|990001', [
 			{ id: 71, title: 'Fixture Saga: Winter Tale', year: 2014, date: '2014-12-01' },
 			{ id: 72, title: 'Fixture Saga: Bonus Stage', year: 2019, date: '2019-03-14' }]);
 		keep('show-backdrops|990001', ['https://image.tmdb.org/t/p/w300/a.jpg']);
@@ -1661,7 +1680,7 @@ try {
 	console.log('Episode discovery retains an exact Vidfast lead even without other listed files.');
 	{
 		const name = 'Cold Fixture';
-		q.saveOrderCache('tmdb-show4|cold fixture|2016', {
+		q.saveOrderCache('tmdb-show5|cold fixture|2016', {
 			id: 999998, name, anime: true, seasons: [{number:1, count:2}, {number:2, count:1}]
 		}, Date.now());
 		q.saveOrderCache('same-name|tv|cold fixture', false, Date.now());
@@ -1755,7 +1774,7 @@ try {
 			const baselineURL = performance.now() - started;
 
 			const resumeRequest = (name, fid, share) => {
-				q.saveOrderCache(`tmdb-show4|${name.toLowerCase()}|2016`, {
+				q.saveOrderCache(`tmdb-show5|${name.toLowerCase()}|2016`, {
 					id: 999998, name, anime: true, seasons: [{number:1, count:2}, {number:2, count:1}]
 				}, Date.now());
 				q.saveOrderCache(`same-name|tv|${name.toLowerCase()}`, false, Date.now());
@@ -2062,7 +2081,7 @@ try {
 	globalThis.episodeLookup = key => key === 'Fanyme' ? new Map([['1-2', { files: [{ source: key, shareKey: 'fanyme:listed:last-provider:ep-02' }] }]]) : new Map();
 	try {
 		// The availability fixture delegates tmdbShow to real metadata during lookup.
-		q.saveOrderCache('tmdb-show-id|991234', { id: 991234, name: 'Last Provider', anime: true,
+		q.saveOrderCache('tmdb-show-id2|991234', { id: 991234, name: 'Last Provider', anime: true,
 			seasons: [{ number: 1, count: 2, airDate: '2005-01-01' }] }, Date.now());
 		availabilityNow('Last Provider', 'tv', '2005', 991234);
 		await new Promise(setImmediate);

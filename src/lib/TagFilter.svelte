@@ -24,17 +24,19 @@
 	let all = $state<Tag[] | null>(null);
 	let failed = $state(false);
 	let asking: Promise<void> | null = null;
+	let askedAt = 0;
 	/** Asked as soon as the button is pointed at, so the list is mostly there when the menu opens. */
-	function askForTags() {
-		if (all) return;
+	function askForTags(refresh = false) {
+		if (asking || (all && !refresh)) return;
 		failed = false;
-		asking ??= fetch('/api/tags')
+		asking = fetch('/api/tags')
 			.then(async (r) => {
 				if (!r.ok) throw new Error(String(r.status));
 				all = await r.json();
+				askedAt = Date.now();
 			})
 			.catch(() => {
-				failed = true;
+				if (!all) failed = true;
 			})
 			.finally(() => (asking = null));
 	}
@@ -42,6 +44,7 @@
 
 	const KIND_LABELS: Record<string, string> = {
 		genre: 'Genres',
+		tag: 'Tags',
 		studio: 'Studios',
 		director: 'Directors & creators',
 		franchise: 'Franchises',
@@ -65,7 +68,7 @@
 	const groups = $derived.by(() => {
 		const matching = tags.filter((t) => nameMatches(t.name, filter));
 
-		return ['genre', 'studio', 'director', 'franchise', 'other']
+		return ['genre', 'tag', 'studio', 'director', 'franchise', 'other']
 			.map((kind) => ({
 				kind,
 				label: KIND_LABELS[kind],
@@ -92,11 +95,12 @@
 		class="dropdown-trigger"
 		class:on={activeCount > 0}
 		aria-expanded={open}
-		onpointerenter={askForTags}
-		onfocus={askForTags}
+		onpointerenter={() => askForTags()}
+		onfocus={() => askForTags()}
 		onclick={(e) => {
 			e.stopPropagation();
-			askForTags();
+			// Tags are filled in quietly in the background, so a list fetched minutes ago may be behind.
+			askForTags(Boolean(all) && Date.now() - askedAt > 10_000);
 			open = !open;
 			filter = '';
 		}}

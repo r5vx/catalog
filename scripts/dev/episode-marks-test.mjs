@@ -183,9 +183,21 @@ await offlineRun({
 		check('up to a special: only the specials before it', same(await ticked(), [1, 2]) && seen().length === before + 2 && same(reached(), [2, 3]), [await ticked(), seen().length - before]);
 		// It can't be saved: back as it was, and said so.
 		const connection = (offline) => page.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+		// Let the page's own refresh after "Mark watched up to here" finish before cutting the connection.
+		await wait(2500);
+		await until(`document.querySelectorAll('.episodes li[data-episode]').length > 1`);
 		await connection(true);
+		await wait(500);
 		await fromEpisode(3, 'Mark as watched');
-		check('not saved: the tick goes and it says so', same(await ticked(), [1, 2]) && (await page.eval(`document.querySelector('.notice-line')?.innerText.trim()`)) === "Catalog didn't answer. Try again.", await ticked());
+		let unsavedTicked = [];
+		let unsavedNotice = '';
+		for (let i = 0; i < 40; i++) {
+			unsavedTicked = await ticked();
+			unsavedNotice = await page.eval(`document.querySelector('.notice-line')?.innerText.trim()`);
+			if (same(unsavedTicked, [1, 2]) && unsavedNotice === "Catalog didn't answer. Try again.") break;
+			await wait(100);
+		}
+		check('not saved: the tick goes and it says so', same(unsavedTicked, [1, 2]) && unsavedNotice === "Catalog didn't answer. Try again.", { ticks: unsavedTicked, notice: unsavedNotice });
 		await connection(false);
 		// The same on a TV, with nothing five minutes old.
 		await page.size(1920, 1080);

@@ -203,6 +203,14 @@ export function showsCuts(files: Pickable[]): boolean {
 }
 
 /**
+ * A copy ripped from a cinema's Digital Cinema Package (DCP), not filmed with a camera.
+ * (Doomsday's 4K Showbox file: "DCPRip.SDR.2160p", 30.26 GB, genuinely 3840x1608 HEVC.)
+ */
+export function isDcpRip(name?: string): boolean {
+	return /(^|[^a-z0-9])dcp(?:[ ._-]?rip)?([^a-z0-9]|$)/i.test(name ?? '');
+}
+
+/**
  * A copy's label: its cut when cut names are shown (`showCut`; "Theatrical" when it has none), and
  * CAMRip when that applies. `showCut` is false for a film whose copies are all one cut, so
  * a single-cut title never prints "Theatrical" on every row (even when the resolver filled in the
@@ -212,8 +220,10 @@ export function movieCopyLabel(file: Pickable, showCut: boolean, cinemaLikely = 
 	const cut = showCut ? cutOf(file) || 'Theatrical' : '';
 	// While a film is only in cinemas, even a provider-named copy (just "7Movies", "Movy") is a
 	// recording or a screener in practice. The title's warning says so; the copy rows should
-	// say so too, not leave only a filename tag for Showbox.
-	return [cut, isCinemaRecording(file.name) || cinemaLikely ? 'CAMRip' : ''].filter(Boolean).join(' · ');
+	// say so too, not leave only a filename tag for Showbox. A named DCPRip is a cinema copy
+	// too, but a digital one, not a camera recording (Doomsday's leaked 4K file).
+	const tag = isDcpRip(file.name) ? 'DCPRip' : isCinemaRecording(file.name) || cinemaLikely ? 'CAMRip' : '';
+	return [cut, tag].filter(Boolean).join(' · ');
 }
 
 /** Resume only the actual file that was saved, in the current release's list. */
@@ -257,6 +267,8 @@ export function movieWarning(files: Pickable[], inCinemas = false, anotherCopy =
 	const ready = files.filter(f => !f.pendingLink && !f.unverifiedAudio && playableHere(f));
 	const marked = ready.filter(f => isCinemaRecording(f.name));
 	if (marked.length && marked.length === ready.length && !anotherCopy) return cinemaOnlyMessage;
+	// A DCPRip is a digital copy from a cinema projector, not a camera recording (Doomsday's 4K file).
+	if (!marked.length && ready.some(f => isDcpRip(f.name))) return;
 	if (inCinemas) return possibleCinemaMessage;
 	if (!marked.length) return;
 	const homeCopy = ready.some(f => !isCinemaRecording(f.name) &&

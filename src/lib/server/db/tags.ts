@@ -3,15 +3,18 @@ import type { DerivedTag } from '../metadata/details';
 
 export type TagOption = { id: number; name: string; kind: string; count: number };
 
-/** Replace an entry's tags with the given set. */
-export function setTags(entryId: number, tags: DerivedTag[]): void {
-	together(() => replaceTags(entryId, tags));
+/** Replace an entry's tags with the given set. `preserveAnime` keeps AniList's `tag` entries (a TMDB refresh mustn't wipe them). */
+export function setTags(entryId: number, tags: DerivedTag[], preserveAnime = false): void {
+	together(() => replaceTags(entryId, tags, preserveAnime));
 }
 
-function replaceTags(entryId: number, tags: DerivedTag[]): void {
-	db.prepare('DELETE FROM entry_tags WHERE entry_id = ?').run(entryId);
-	if (tags.length === 0) return;
+/** Add tags without removing any it already has. */
+export function addTags(entryId: number, tags: DerivedTag[]): void {
+	if (!tags.length) return;
+	together(() => linkTags(entryId, tags));
+}
 
+function linkTags(entryId: number, tags: DerivedTag[]): void {
 	const findTag = db.prepare('SELECT id FROM tags WHERE name = ?');
 	const addTag = db.prepare('INSERT INTO tags (name, kind) VALUES (?, ?)');
 	const link = db.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)');
@@ -23,6 +26,20 @@ function replaceTags(entryId: number, tags: DerivedTag[]): void {
 		const existing = findTag.get(name) as { id: number } | undefined;
 		const id = existing?.id ?? Number(addTag.run(name, tag.kind).lastInsertRowid);
 		link.run(entryId, id);
+	}
+}
+
+function replaceTags(entryId: number, tags: DerivedTag[], preserveAnime = false): void {
+	const kept = preserveAnime
+		? (db
+				.prepare("SELECT et.tag_id AS id FROM entry_tags et JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = ? AND t.kind = 'tag'")
+				.all(entryId) as { id: number }[]).map((row) => row.id)
+		: [];
+	db.prepare('DELETE FROM entry_tags WHERE entry_id = ?').run(entryId);
+	linkTags(entryId, tags);
+	if (kept.length) {
+		const link = db.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)');
+		for (const id of kept) link.run(entryId, id);
 	}
 }
 

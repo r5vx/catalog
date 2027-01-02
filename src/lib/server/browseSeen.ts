@@ -1,13 +1,20 @@
 import { ownedId } from '$lib/titleKey';
 import { mangaTitleKey, type MangaBrowseCard } from '$lib/manga';
-import { watchedSourceKeys } from './db/queries';
-import { mangaReadKeys } from './mangaProgress';
+import { existingSourceKeysWithIds, watchedSourceKeys } from './db/queries';
+import { mangaInLibrary, mangaReadKeys } from './mangaProgress';
 import { readSettings } from './settings';
 import type { SearchResult } from './metadata/types';
 
+/** Browse's library filter: off, only finished titles/manga, or everything in the library (including Want to watch/read). */
+export type BrowseHideMode = 'off' | 'watched' | 'library';
+export function browseHideMode(): BrowseHideMode {
+	const saved = readSettings().browseHideWatched;
+	return saved === 'all' ? 'library' : saved === '1' ? 'watched' : 'off';
+}
+
 /**
- * Browse's "Hide watched / read" filter: titles marked watched in the library (Completed,
- * Rewatching, Caught up) and manga marked Completed or Caught up. Null when the setting is off.
+ * Browse's library filter: titles/manga already watched/read, or everything in the library.
+ * Null when the setting is off.
  */
 export type BrowseSeen = {
 	watched: Record<string, number>;
@@ -16,7 +23,12 @@ export type BrowseSeen = {
 };
 
 export function browseSeen(): BrowseSeen | null {
-	if (readSettings().browseHideWatched !== '1') return null;
+	const mode = browseHideMode();
+	if (mode === 'off') return null;
+	if (mode === 'library') {
+		const library = mangaInLibrary();
+		return { watched: existingSourceKeysWithIds(), mangaNames: new Set(library.names), mangaIds: new Set(library.ids) };
+	}
 	const read = mangaReadKeys();
 	return { watched: watchedSourceKeys(), mangaNames: read.names, mangaIds: read.ids };
 }
